@@ -199,7 +199,7 @@ fn paused_nothing_renders_and_no_timer_is_armed() {
 
 #[test]
 fn paused_the_visualizer_comes_to_rest_and_its_clock_stops() {
-    let scene = Scene::new(1280, 800, false, false).expect("scene");
+    let scene = Scene::new(1280, 800, false, true).expect("scene");
     scene.ui.global::<Theme>().set_motion(true);
     scene.theme(true);
     scene.ui.show().expect("show");
