@@ -45,25 +45,27 @@ global BandInk {
     public pure function floored(c: color) -> color {
         return Theme.dark ? oklch(clamp(c.to-oklch().lightness, 0.31, 0.35), min(c.to-oklch().chroma, 0.06), c.to-oklch().hue) : (c.to-oklch().chroma < 0.03 ? oklch(clamp(c.to-oklch().lightness, 0.93, 0.95), 0, 0) : oklch(clamp(c.to-oklch().lightness, 0.89, 0.92), min(c.to-oklch().chroma, 0.035), c.to-oklch().hue));
     }
-    out property <color> ground: self.field ? BandInk.floored(Theme.pick(Theme.field-card-dark, Theme.field-card-light)) : Theme.pick(self.dark.ground, self.light.ground);
-    out property <color> text: Theme.pick(#FFFFFF, self.light.current);
-    out property <color> text2: self.field ? Theme.pick(#FFFFFFBF, #000000B3) : Theme.pick(self.dark.next, self.light.next);
-    out property <color> rule: Theme.pick(#FFFFFF26, #0000001F);
+    // Under a colour theme, toned toward its page as the field under it is (`Theme.page-field`),
+    // so the two meet without a seam.
+    out property <color> ground: Theme.page-field(self.field ? BandInk.floored(Theme.pick(Theme.field-card-dark, Theme.field-card-light)) : Theme.pick(self.dark.ground, self.light.ground));
+    out property <color> text: Theme.pick(Theme.themed ? Theme.text1 : #FFFFFF, self.light.current);
+    out property <color> text2: self.field ? Theme.over(0.749, 0.702) : Theme.pick(self.dark.next, self.light.next);
+    out property <color> rule: Theme.over(0.149, 0.122);
     // A row or line hovered.
-    out property <color> row: Theme.pick(#FFFFFF14, #0000000D);
+    out property <color> row: Theme.over(0.078, 0.051);
     // A round action: at rest, hovered, pressed, unavailable.
     public pure function round(down: bool, over: bool, enabled: bool) -> color {
-        return !enabled ? Theme.pick(#FFFFFF14, #0000000A) : (down ? Theme.pick(#FFFFFF4D, #0000002E) : (over ? Theme.pick(#FFFFFF40, #00000021) : Theme.pick(#FFFFFF26, #00000012)));
+        return !enabled ? Theme.over(0.078, 0.039) : (down ? Theme.over(0.302, 0.18) : (over ? Theme.over(0.251, 0.129) : Theme.over(0.149, 0.071)));
     }
     // On the solid pill (Resume, Play; `Theme.panel-solid-state`): dark on the white pill, white
     // on the black one.
-    out property <color> on-solid: Theme.pick(#0F0F0F, #FFFFFF);
+    out property <color> on-solid: Theme.themed ? Theme.on-solid : Theme.pick(#0F0F0F, #FFFFFF);
     // The tonal pill (the source, Go to album).
     public pure function tonal(down: bool, over: bool) -> color {
-        return down ? Theme.pick(#FFFFFF4D, #00000033) : (over ? Theme.pick(#FFFFFF40, #00000026) : Theme.pick(#FFFFFF2E, #00000017));
+        return down ? Theme.over(0.302, 0.2) : (over ? Theme.over(0.251, 0.149) : Theme.over(0.18, 0.09));
     }
     // The card hovered: a lift over its ground, under the art.
-    out property <color> lift: Theme.pick(#FFFFFF0D, #0000000A);
+    out property <color> lift: Theme.over(0.051, 0.039);
 }
 
 // The card's sizes, and its width in Home's first row.
@@ -644,6 +646,7 @@ component BandFieldBody inherits Rectangle {
         y: round((parent.height - self.height) / 2 / 1phx) * 1phx;
         source: NowPlayingData.backdrop;
         image-fit: fill;
+        colorize: Theme.page-field-tone;
     }
     // The ground at 40 % on the art's edge, 74 % 106 px on, 94 % at 296 px, whole at 476 px.
     property <color> base: BandInk.ground;
