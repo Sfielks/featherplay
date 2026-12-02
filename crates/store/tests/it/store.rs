@@ -51,6 +51,7 @@ fn settings_defaults_when_missing() {
             custom_accent: AccentColour::default(),
             theme: ThemeMode::Dark,
             colour_theme: ColourTheme::Default,
+            custom_theme: None,
             discord_options: DiscordOptions {
                 auto_reconnect: true,
                 clear_on_pause: true,
@@ -147,6 +148,7 @@ fn every_setting_changed() -> Settings {
         custom_accent: AccentColour(0x3A7BFF),
         theme: ThemeMode::Light,
         colour_theme: ColourTheme::CatppuccinMocha,
+        custom_theme: Some("pink".into()),
         discord_options: DiscordOptions {
             auto_reconnect: false,
             clear_on_pause: false,

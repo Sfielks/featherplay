@@ -79,6 +79,10 @@ pub struct Settings {
     /// Gruvbox) that sets every colour, light or dark with it.
     #[serde(deserialize_with = "lenient")]
     pub colour_theme: ColourTheme,
+    /// The theme file `ColourTheme::Custom` uses: its name in the themes folder
+    /// (`Paths::themes`), without `.toml`. Kept while another theme is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_theme: Option<String>,
     /// How the Discord activity looks and when it's cleared; used while `discord` is on.
     pub discord_options: DiscordOptions,
     /// The YouTube Music identity the app acts as, picked in the account menu: the key
@@ -474,10 +478,12 @@ pub enum ColourTheme {
     Nord,
     GruvboxDark,
     GruvboxLight,
+    /// A theme file of the user's (`Settings::custom_theme`).
+    Custom,
 }
 
 impl ColourTheme {
-    /// Every choice, in the order Settings shows them.
+    /// The built-in themes, in the order Settings shows them (the user's files after them).
     pub const ALL: [ColourTheme; 9] = [
         ColourTheme::Default,
         ColourTheme::CatppuccinMocha,
@@ -603,6 +609,7 @@ impl Default for Settings {
             custom_accent: AccentColour::default(),
             theme: ThemeMode::Dark,
             colour_theme: ColourTheme::Default,
+            custom_theme: None,
             discord_options: DiscordOptions::default(),
             identity: None,
             sign_in_browser: None,

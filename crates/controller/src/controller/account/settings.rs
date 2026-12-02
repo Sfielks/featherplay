@@ -152,6 +152,8 @@ pub enum Change {
     BarVisualizer(BarVisualizer),
     /// The colour theme (the window applies it).
     ColourTheme(ColourTheme),
+    /// The theme file the custom theme uses.
+    CustomTheme(Option<String>),
 }
 
 impl Change {
@@ -243,6 +245,7 @@ impl Change {
             Change::SidebarCollapsed(v) => s.sidebar_collapsed = v,
             Change::BarVisualizer(v) => s.bar_visualizer = v,
             Change::ColourTheme(v) => s.colour_theme = v,
+            Change::CustomTheme(v) => s.custom_theme = v,
         }
     }
 }

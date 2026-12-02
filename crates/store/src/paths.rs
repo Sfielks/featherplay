@@ -83,6 +83,12 @@ impl Paths {
             state: home.join("cache"),
         }
     }
+
+    /// The user's colour themes, a `.toml` file each (`ColourTheme::Custom`): `themes` in the
+    /// config folder.
+    pub fn themes(&self) -> PathBuf {
+        self.config.join("themes")
+    }
 }
 
 /// An XDG base directory: the variable's value when it's an absolute path (the spec says to

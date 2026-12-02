@@ -102,6 +102,7 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
     ui.global::<SettingsData>()
         .set_colour_theme(colour_theme_index(theme));
     palettes::apply(&ui, theme);
+    show_theme_note(&ui.global::<SettingsData>(), None);
     apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
     // A theme draws solid: Mica goes while one is on, and comes back with the default.
     let native = ctx.native();
@@ -129,7 +130,7 @@ fn pick_colour_theme(ctx: &Rc<Ctx>, theme: ColourTheme) {
         let s = s.borrow();
         (s.colour_theme, s.accent)
     });
-    if was == theme {
+    if was == theme && theme != ColourTheme::Custom {
         return;
     }
     apply_colour_theme(ctx, theme);
@@ -191,57 +192,166 @@ pub(super) fn pick_language(ctx: &Ctx, i: i32) {
     language::apply(&language::for_setting(code));
 }
 
-/// The Theme row's choices, in `ColourTheme::ALL`'s order: the default in its dark greys and
-/// red, then each palette.
+/// The Theme row's choices: the built-in themes in `ColourTheme::ALL`'s order (the default in
+/// its dark greys and red), then the user's theme files as last loaded (`palettes::customs`),
+/// one that can't be used in the default's greys.
 pub(super) fn colour_theme_cards() -> ModelRc<ThemeCard> {
     let c = |hex: u32| slint::Color::from_argb_encoded(0xFF00_0000 | hex);
-    let cards: Vec<ThemeCard> = ColourTheme::ALL
-        .iter()
-        .map(|&t| {
-            let name = match t {
-                ColourTheme::Default => tr!("colour theme" => "Default").into(),
-                other => palettes::name(other).into(),
-            };
-            match palettes::def(t) {
-                Some(d) => ThemeCard {
-                    name,
-                    ground: c(d.ground),
-                    sidebar: c(d.sidebar),
-                    card: c(d.card),
-                    text: c(d.text1),
-                    accent: c(d.accent),
-                },
-                None => ThemeCard {
-                    name,
-                    ground: c(0x0F0F0F),
-                    sidebar: c(0x030303),
-                    card: c(0x212121),
-                    text: c(0xFFFFFF),
-                    accent: c(0xFF3B55),
-                },
-            }
-        })
-        .collect();
-    ModelRc::new(VecModel::from(cards))
-}
-
-/// The colour theme's place on the Theme row.
-pub(super) fn colour_theme_index(t: ColourTheme) -> i32 {
-    ColourTheme::ALL.iter().position(|&x| x == t).unwrap_or(0) as i32
-}
-
-/// The Theme row's card `i` picked.
-pub(super) fn pick_colour_theme_at(ctx: &Rc<Ctx>, i: i32) {
-    let Some(&theme) = usize::try_from(i)
-        .ok()
-        .and_then(|i| ColourTheme::ALL.get(i))
-    else {
-        return;
+    let card = |name: SharedString, d: Option<palettes::Def>| match d {
+        Some(d) => ThemeCard {
+            name,
+            ground: c(d.ground),
+            sidebar: c(d.sidebar),
+            card: c(d.card),
+            text: c(d.text1),
+            accent: c(d.accent),
+        },
+        None => ThemeCard {
+            name,
+            ground: c(0x0F0F0F),
+            sidebar: c(0x030303),
+            card: c(0x212121),
+            text: c(0xFFFFFF),
+            accent: c(0xFF3B55),
+        },
     };
-    if let Some(ui) = ctx.window() {
-        ui.global::<SettingsData>().set_colour_theme(i);
-    }
+    let built_in = ColourTheme::ALL.iter().map(|&t| {
+        let name = match t {
+            ColourTheme::Default => tr!("colour theme" => "Default").into(),
+            other => palettes::name(other).into(),
+        };
+        card(name, palettes::def(t))
+    });
+    let files = palettes::customs()
+        .into_iter()
+        .map(|t| card(t.name.into(), t.def.ok()));
+    ModelRc::new(VecModel::from(built_in.chain(files).collect::<Vec<_>>()))
+}
+
+/// The colour theme's place on the Theme row: a theme file's after the built-in ones, the
+/// default's while the file is gone.
+pub(super) fn colour_theme_index(t: ColourTheme) -> i32 {
+    let at = match t {
+        ColourTheme::Custom => palettes::chosen()
+            .and_then(|c| palettes::customs().iter().position(|f| f.stem == c.stem))
+            .map_or(0, |i| ColourTheme::ALL.len() + i),
+        t => ColourTheme::ALL.iter().position(|&x| x == t).unwrap_or(0),
+    };
+    at as i32
+}
+
+/// The Theme row's card `i` picked. A theme file that can't be used isn't: the note says why.
+pub(super) fn pick_colour_theme_at(ctx: &Rc<Ctx>, i: i32) {
+    let Ok(i) = usize::try_from(i) else { return };
+    let theme = match ColourTheme::ALL.get(i) {
+        Some(&t) => t,
+        None => {
+            let Some(file) = palettes::customs()
+                .into_iter()
+                .nth(i - ColourTheme::ALL.len())
+            else {
+                return;
+            };
+            if file.def.is_err() {
+                if let Some(ui) = ctx.window() {
+                    show_theme_note(&ui.global::<SettingsData>(), Some(&file));
+                }
+                return;
+            }
+            palettes::choose(Some(&file.stem));
+            commit(ctx, Change::CustomTheme(Some(file.stem)));
+            ColourTheme::Custom
+        }
+    };
     pick_colour_theme(ctx, theme);
+}
+
+/// The note under the Theme row: what's wrong with `refused` (a file just picked that can't be
+/// used), else with the theme file in use, or where it's hard to read; nothing otherwise.
+fn show_theme_note(data: &SettingsData, refused: Option<&palettes::CustomTheme>) {
+    let in_use = SETTINGS.with(|s| s.borrow().colour_theme) == ColourTheme::Custom;
+    let file = refused
+        .cloned()
+        .or_else(|| in_use.then(palettes::chosen).flatten());
+    let (note, error) = match (&file, in_use) {
+        (Some(f), _) => match &f.def {
+            Err(why) => (tr!("{}.toml can't be used: {}", f.stem, why), true),
+            Ok(_) if f.warnings.is_empty() => (String::new(), false),
+            Ok(_) => (
+                tr!(
+                    "Hard to read in places (4.5:1 wanted): {}",
+                    f.warnings.join(", ")
+                ),
+                false,
+            ),
+        },
+        (None, true) => {
+            let stem = SETTINGS
+                .with(|s| s.borrow().custom_theme.clone())
+                .unwrap_or_default();
+            (tr!("{}.toml is gone, so the Default shows.", stem), true)
+        }
+        (None, false) => (String::new(), false),
+    };
+    data.set_theme_note(note.into());
+    data.set_theme_note_error(error);
+}
+
+/// Reads the themes folder again (Settings opened, the window back, Reload): the cards, the
+/// one picked, and the theme file in use if it changed.
+pub fn reload_themes(ctx: &Ctx) {
+    palettes::load(&featherplay_store::Paths::resolve().themes());
+    let Some(ui) = ctx.window() else { return };
+    let data = ui.global::<SettingsData>();
+    data.set_colour_themes(colour_theme_cards());
+    let theme = SETTINGS.with(|s| s.borrow().colour_theme);
+    if theme == ColourTheme::Custom {
+        apply_colour_theme(ctx, theme);
+    } else {
+        data.set_colour_theme(colour_theme_index(theme));
+        show_theme_note(&data, None);
+    }
+}
+
+/// An example theme, written into the themes folder the first time it's opened empty.
+const EXAMPLE: &str = r##"# A featherplay theme: one .toml file in this folder is one theme on Settings' Theme row.
+# Settings reads the folder again when it opens, when the window comes back, or on Reload.
+#
+# Start from a theme and change what you like: extends names catppuccin-mocha,
+# catppuccin-macchiato, catppuccin-frappe, catppuccin-latte, dracula, nord, gruvbox-dark,
+# gruvbox-light, default-dark or default-light. Without extends, give every colour below and
+# dark = true or false.
+name = "My theme"
+extends = "catppuccin-mocha"
+
+# Colours are "#RRGGBB" or "#RGB". All of them:
+#   ground (the page), sidebar, bar (the player bar and the panels), card, menu, toast,
+#   field (inputs), cover-empty, text1, text2, text3, solid (the filled button), on-solid,
+#   ink (hover and selection), accent, error, ok,
+#   and scope: the player bar visualizer's three colours, bass to treble.
+accent = "#F5C2E7"
+scope = ["#F5C2E7", "#CBA6F7", "#89B4FA"]
+"##;
+
+/// "Open themes folder": the folder (made if it isn't there, with `example.toml` in it while
+/// it holds no theme), off the UI thread, as the shell call can take a moment.
+pub(super) fn open_themes_folder() {
+    let dir = featherplay_store::Paths::resolve().themes();
+    let opened = std::thread::Builder::new()
+        .name("featherplay-open-themes".into())
+        .spawn(move || {
+            let made = std::fs::create_dir_all(&dir).map_err(|e| e.to_string());
+            let empty = palettes::load_is_empty(&dir);
+            if made.is_ok() && empty {
+                let _ = std::fs::write(dir.join("example.toml"), EXAMPLE);
+            }
+            if let Err(e) = made.and_then(|()| featherplay_platform::open::path(&dir)) {
+                log!("open the themes folder {}: {e}", dir.display());
+            }
+        });
+    if let Err(e) = opened {
+        log!("open the themes folder: {e}");
+    }
 }
 
 /// The preset accents for the page's swatches (`Accent::COLOURS`), between "From the cover"

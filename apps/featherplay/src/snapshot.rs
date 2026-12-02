@@ -478,9 +478,9 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     frame.set_drawer_open(o.drawer_open);
     frame.set_volume_open(o.volume_open);
     // After `wire` applied the saved Appearance setting and the page showed it.
-    crate::pages::settings::apply_colour_theme(&scene.ctx, o.colour_theme);
-    // As a theme picked in Settings: its own accent.
+    // As a theme picked in Settings: its own accent. Without `--palette`, the saved one.
     if o.colour_theme != ColourTheme::Default {
+        crate::pages::settings::apply_colour_theme(&scene.ctx, o.colour_theme);
         crate::follow::set_accent(
             &scene.ctx,
             featherplay_store::Accent::Theme,

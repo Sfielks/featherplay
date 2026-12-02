@@ -126,6 +126,7 @@ pub fn hidden(ctx: &Ctx, hidden: bool) {
             crate::bar::showing(&ctx);
             crate::follow::showing(&ctx);
             crate::visualizer::showing(&ctx);
+            crate::pages::settings::reload_themes(&ctx);
             crate::pages::home::shown_again(&ctx);
         }
     }

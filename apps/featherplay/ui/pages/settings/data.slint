@@ -476,6 +476,12 @@ export global SettingsData {
     in property <int> colour-theme;
     in property <[ThemeCard]> colour-themes;
     callback pick-colour-theme(int);
+    // The user's theme files (after the built-in ones in `colour-themes`): what's wrong with
+    // the one picked, or where it's hard to read; "" when it's fine.
+    in property <string> theme-note;
+    in property <bool> theme-note-error;
+    callback open-themes-folder();
+    callback reload-themes();
     // The Accent setting: 0 from the cover, then `accents` (Red first), then the custom
     // colour (`accents.length + 1`).
     in property <int> accent;

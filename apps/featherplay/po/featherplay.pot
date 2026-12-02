@@ -5799,3 +5799,19 @@ msgid ""
 "Mica tints the window with your wallpaper, Mica Alt more strongly. Off while "
 "a theme is on: themes draw their own colours."
 msgstr ""
+
+#: src/pages/settings/window.rs:248
+msgid "{}.toml can't be used: {}"
+msgstr ""
+
+#: src/pages/settings/window.rs:251
+msgid "Hard to read in places (4.5:1 wanted): {}"
+msgstr ""
+
+#: src/pages/settings/window.rs:262
+msgid "{}.toml is gone, so the Default shows."
+msgstr ""
+
+#: ui/pages/settings/window.slint:509
+msgid "Open themes folder"
+msgstr ""

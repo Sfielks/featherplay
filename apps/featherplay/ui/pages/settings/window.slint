@@ -522,7 +522,34 @@ export component WindowSection inherits Group {
                 label: @tr("Theme");
                 search: SettingId.colour-theme;
                 detail: @tr("Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring their own light or dark.");
-                ThemeChoices { }
+                VerticalLayout {
+                    spacing: Theme.s2;
+                    ThemeChoices { }
+                    // Your own themes: a TOML file each in the themes folder, read again when
+                    // Settings opens, the window comes back, or Reload is pressed.
+                    HorizontalLayout {
+                        spacing: Theme.s4;
+                        alignment: LayoutAlignment.start;
+                        TextLink {
+                            reveal: true;
+                            text: @tr("Open themes folder");
+                            font-size: Theme.t-meta;
+                            clicked => { SettingsData.open-themes-folder(); }
+                        }
+                        TextLink {
+                            reveal: true;
+                            text: @tr("Reload");
+                            font-size: Theme.t-meta;
+                            clicked => { SettingsData.reload-themes(); }
+                        }
+                    }
+                    if SettingsData.theme-note != "": Body {
+                        text: SettingsData.theme-note;
+                        font-size: Theme.t-meta;
+                        wrap: word-wrap;
+                        color: SettingsData.theme-note-error ? Theme.error : Theme.text2;
+                    }
+                }
             }
             SettingRow {
                 label: @tr("Appearance");

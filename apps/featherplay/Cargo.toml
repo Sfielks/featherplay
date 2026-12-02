@@ -69,14 +69,15 @@ sha2 = { workspace = true }
 slint = { workspace = true, features = ["std", "compat-1-2", "backend-winit", "renderer-skia-software", "raw-window-handle-06", "unstable-winit-030"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 
+# The user's colour themes, a TOML file each (`palettes::custom`); the store's own.
+toml = { workspace = true }
+
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # The tray's menu events go to the one muda handler that Slint's native menus (the search
 # field's Cut, Copy, Paste, Select all) share (vendor/i-slint-backend-winit/VENDORED.md).
 i-slint-backend-winit = { workspace = true }
 
 [dev-dependencies]
-# The settings file's names for the colour themes (`palettes`' tests); the store's own.
-toml = { workspace = true }
 # The text layout cache's counters (`testing`), for `tests/app/list_text_measure.rs`.
 i-slint-core = { workspace = true, features = ["testing"] }
 # This thread's cycles, the process's priority, its private bytes, heaps and allocations,

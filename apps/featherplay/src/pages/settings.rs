@@ -64,7 +64,7 @@ pub use scrobbling::{
 pub use shortcuts::show_shortcuts_for_snapshot;
 pub use sound::show_sound_for_snapshot;
 pub use startup::use_entry as use_autostart_entry;
-pub use window::{apply_colour_theme, apply_theme, check_hotkeys};
+pub use window::{apply_colour_theme, apply_theme, check_hotkeys, reload_themes};
 
 use discord::{
     discord_options, show_discord, show_preview, status_text_choice, time_choice, unlight,
@@ -84,9 +84,9 @@ use sound::{
 use window::{
     CLOSE_ACTIONS, accent_index, accent_swatches, appearance, close_action_index,
     colour_theme_cards, colour_theme_index, custom_hex_entered, custom_hue_moved,
-    fill_default_hotkeys, hotkeys_edited, open_colour_settings, pick_accent, pick_backdrop,
-    pick_card_size, pick_colour_theme_at, pick_language, pick_theme, show_card_size, show_custom,
-    show_languages, theme_mode,
+    fill_default_hotkeys, hotkeys_edited, open_colour_settings, open_themes_folder, pick_accent,
+    pick_backdrop, pick_card_size, pick_colour_theme_at, pick_language, pick_theme, show_card_size,
+    show_custom, show_languages, theme_mode,
 };
 
 /// Shown with `--fixtures`, so snapshots don't depend on the machine.
@@ -393,6 +393,13 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     ui.global::<Theme>()
         .on_dark_changed(move |_| follow::theme_changed(&c));
+    // The user's theme files, before the theme: it may be one.
+    crate::palettes::load(&Paths::resolve().themes());
+    crate::palettes::choose(
+        SETTINGS
+            .with(|s| s.borrow().custom_theme.clone())
+            .as_deref(),
+    );
     crate::palettes::apply(&ui, SETTINGS.with(|s| s.borrow().colour_theme));
     apply_theme(ctx, theme);
     follow::set_accent(ctx, accent, custom);
@@ -443,6 +450,9 @@ pub fn init(ctx: &Rc<Ctx>) {
     data.on_pick_appearance(move |a| pick_theme(&c, theme_mode(a)));
     let c = ctx.clone();
     data.on_pick_colour_theme(move |i| pick_colour_theme_at(&c, i));
+    data.on_open_themes_folder(open_themes_folder);
+    let c = ctx.clone();
+    data.on_reload_themes(move || reload_themes(&c));
     let c = ctx.clone();
     data.on_pick_backdrop(move |i| pick_backdrop(&c, i));
     let c = ctx.clone();
@@ -568,6 +578,8 @@ pub fn open(ctx: &Rc<Ctx>) {
         show_languages(ctx);
     }
     show(ctx);
+    // A theme file may have been edited since.
+    reload_themes(ctx);
     crate::pages::stats::show_brought_in(ctx);
     // Windows' Startup apps may have turned featherplay off since; read off the UI thread.
     startup::show(ctx);
