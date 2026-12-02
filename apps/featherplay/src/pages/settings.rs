@@ -24,8 +24,8 @@ use featherplay_core::tr;
 use featherplay_integrations::local_api::Token;
 use featherplay_platform::{Feature, supports};
 use featherplay_store::{
-    Backdrop, CardSize, CloseAction, DesktopLyrics, Equalizer, Paths, Renderer, Settings,
-    WindowPlace,
+    Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics, Equalizer, Paths, Renderer,
+    Settings, WindowPlace,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -164,6 +164,19 @@ pub fn set_desktop_lyrics(ctx: &Ctx, value: DesktopLyrics) {
 /// of the page, so its search stays as it is.
 fn set_sidebar_collapsed(ctx: &Ctx, collapsed: bool) {
     let change = Change::SidebarCollapsed(collapsed);
+    SETTINGS.with(|s| change.apply(&mut s.borrow_mut()));
+    ctx.send(Action::Account(AccountAction::Set(change)));
+}
+
+/// The player bar's visualizer (`visualizer`).
+pub fn bar_visualizer() -> BarVisualizer {
+    SETTINGS.with(|s| s.borrow().bar_visualizer)
+}
+
+/// Saves the player bar's visualizer (a click on the bar's empty space). Not a row of the
+/// page, so its search stays as it is.
+pub fn set_bar_visualizer(ctx: &Ctx, mode: BarVisualizer) {
+    let change = Change::BarVisualizer(mode);
     SETTINGS.with(|s| change.apply(&mut s.borrow_mut()));
     ctx.send(Action::Account(AccountAction::Set(change)));
 }

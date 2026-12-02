@@ -125,6 +125,7 @@ pub fn hidden(ctx: &Ctx, hidden: bool) {
             crate::pages::now_playing::restore_backdrop(&ctx);
             crate::bar::showing(&ctx);
             crate::follow::showing(&ctx);
+            crate::visualizer::showing(&ctx);
             crate::pages::home::shown_again(&ctx);
         }
     }

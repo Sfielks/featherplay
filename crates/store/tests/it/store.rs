@@ -8,11 +8,11 @@ use featherplay_core::model::{
 use featherplay_core::player::{Input, PlaybackPrefs, Player, Status};
 use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
-    Accent, AccentColour, Backdrop, CardSize, CloseAction, DesktopLyrics, DiscordOptions,
-    DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness, LyricsSize, Paths, Renderer,
-    Settings, SkipSilence, StreamingQuality, StripPlace, StripSize, ThemeMode, WindowPlace,
-    load_client_version, load_session, save_client_version, save_session, save_session_position,
-    write_atomic,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics,
+    DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness, LyricsSize,
+    Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize, ThemeMode,
+    WindowPlace, load_client_version, load_session, save_client_version, save_session,
+    save_session_position, write_atomic,
 };
 
 use crate::home::{self, TestHome};
@@ -36,6 +36,7 @@ fn settings_defaults_when_missing() {
             queue_open: false,
             nowplaying_side_open: true,
             sidebar_collapsed: false,
+            bar_visualizer: BarVisualizer::Off,
             scrobbling: true,
             lastfm_enabled: false,
             listenbrainz_enabled: false,
@@ -130,6 +131,7 @@ fn every_setting_changed() -> Settings {
         queue_open: true,
         nowplaying_side_open: false,
         sidebar_collapsed: true,
+        bar_visualizer: BarVisualizer::Line,
         scrobbling: false,
         lastfm_enabled: true,
         listenbrainz_enabled: true,

@@ -50,6 +50,7 @@ mod media;
 mod mix;
 mod opus;
 mod scan;
+mod scope;
 mod silence;
 #[cfg(test)]
 mod stream_tests;
@@ -69,6 +70,7 @@ pub use engine::AudioEngine;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use engine::FirstSound;
+pub use scope::{Scope, set_scope};
 pub use silence::{Silences, SkipSilence};
 pub use tmp::clear_stale_temp;
 pub use volume::{loudness_gain, perceptual_gain};

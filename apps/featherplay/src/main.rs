@@ -14,7 +14,7 @@
 //! Debug flags: `--play <videoId>`, `--volume <0..1>` (this run only), `--start-at <secs>`,
 //! `--timing` (prints `first_frame_ms=<n>`), and the offscreen render
 //! `--snapshot <page> --fixtures [--theme dark|light] [--size WxH] [--scale F] [--queue]
-//! [--drawer] [--volume-popup] [--hover X,Y | --press X,Y] [--hold-loading | --hold-error] [--signed-out] [--track N] [--shuffle] [--language CODE] --out <png>`.
+//! [--drawer] [--volume-popup] [--hover X,Y | --press X,Y] [--hold-loading | --hold-error] [--signed-out] [--track N] [--shuffle] [--visualizer blocks|line] [--language CODE] --out <png>`.
 //! `--unregister` removes the Start menu shortcut and registry entry that a normal start
 //! adds so the media card names the app (`identity`), then exits.
 //! `--preprocess-player`, alone, is how featherplay starts itself to preprocess a new
@@ -44,11 +44,11 @@ use featherplay::snapshot::{self, Hold, PAGES, SnapshotOptions};
 use featherplay::{autostart, identity, language};
 use featherplay_controller::diagnostics;
 use featherplay_core::model::TrackId;
-use featherplay_store::Paths;
+use featherplay_store::{BarVisualizer, Paths};
 
 const USAGE: &str = "usage: featherplay [--autostart] [--play <videoId>] [--volume <0..1>] [--start-at <secs>] [--timing] [--quick-search]
        featherplay --unregister
-       featherplay --snapshot <page> --fixtures [--theme dark|light] [--size WxH] [--scale F] [--queue] [--drawer] [--volume-popup] [--hover X,Y | --press X,Y] [--hold-loading | --hold-error] [--signed-out] [--track N] [--shuffle] [--language CODE] --out <png>";
+       featherplay --snapshot <page> --fixtures [--theme dark|light] [--size WxH] [--scale F] [--queue] [--drawer] [--volume-popup] [--hover X,Y | --press X,Y] [--hold-loading | --hold-error] [--signed-out] [--track N] [--shuffle] [--visualizer blocks|line] [--language CODE] --out <png>";
 
 enum Mode {
     App(Options, AppOptions),
@@ -73,6 +73,7 @@ fn parse_args() -> Result<Mode, String> {
     let mut hold = Hold::None;
     let mut track = 0;
     let mut shuffle = false;
+    let mut visualizer = BarVisualizer::Off;
     let mut backdrop = 0;
     let mut lang = String::new();
     let mut out: Option<PathBuf> = None;
@@ -154,6 +155,13 @@ fn parse_args() -> Result<Mode, String> {
                 })?;
             }
             "--shuffle" => shuffle = true,
+            "--visualizer" => {
+                visualizer = match value("--visualizer")?.as_str() {
+                    "blocks" => BarVisualizer::Blocks,
+                    "line" => BarVisualizer::Line,
+                    _ => return Err("--visualizer takes blocks or line".into()),
+                };
+            }
             "--backdrop" => {
                 backdrop = match value("--backdrop")?.as_str() {
                     "mica" => 1,
@@ -203,6 +211,7 @@ fn parse_args() -> Result<Mode, String> {
         hold,
         track,
         shuffle,
+        visualizer,
         backdrop,
         language: lang,
         out,

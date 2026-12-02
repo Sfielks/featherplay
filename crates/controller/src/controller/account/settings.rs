@@ -5,9 +5,9 @@ use featherplay_core::player::Input;
 use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
-    Accent, AccentColour, Backdrop, CardSize, CloseAction, DesktopLyrics, DiscordOptions,
-    Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey, Settings, SkipSilence,
-    StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics,
+    DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey, Settings,
+    SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
 };
 
 use super::start_presence;
@@ -147,6 +147,8 @@ pub enum Change {
     MainWindow(WindowPlace),
     /// The sidebar folded to its icon rail, or unfolded (the window applies it).
     SidebarCollapsed(bool),
+    /// The player bar's visualizer (the window applies it).
+    BarVisualizer(BarVisualizer),
 }
 
 impl Change {
@@ -236,6 +238,7 @@ impl Change {
             Change::CardSize(v) => s.card_size = v,
             Change::MainWindow(v) => s.main_window = Some(v),
             Change::SidebarCollapsed(v) => s.sidebar_collapsed = v,
+            Change::BarVisualizer(v) => s.bar_visualizer = v,
         }
     }
 }

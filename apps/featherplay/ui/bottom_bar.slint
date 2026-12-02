@@ -27,6 +27,7 @@ import { NowPlayingData, FieldPiece } from "pages/now_playing.slint";
 import { Chips } from "pages/content.slint";
 import { SettingsData } from "pages/settings/data.slint";
 import { Sleep, SleepButton } from "sleep_timer.slint";
+import { BarScope, BarScopeView } from "bar_scope.slint";
 
 // The bar's colours on the song's cover field (`BottomBar`, `FieldPiece`): on while a song
 // plays and Now playing's bank of rows is in for the theme (made in the frame a song, the theme
@@ -1125,11 +1126,21 @@ export component BottomBar inherits Rectangle {
         border-color: Theme.glass-rim;
     }
 
+    // The visualizer (`bar_scope.slint`), behind everything that follows; clear of the
+    // rounded ends, so it needs no clip.
+    BarScopeView {
+        x: root.r;
+        y: 0;
+        width: root.width - 2 * root.r;
+        height: root.height;
+    }
+
     // The wheel over the bar sets the volume, as over the slider, wherever nothing in the bar
     // takes the wheel itself (the slider and the volume's button do the same), and never
     // scrolls the page under the bar. At every width: below the slider's room it's the
-    // quickest way to the volume.
+    // quickest way to the volume. A click on the same empty space cycles the visualizer.
     TouchArea {
+        clicked => { BarScope.cycle(); }
         scroll-event(e) => {
             if e.delta-y != 0 {
                 volume.wheel(e.delta-y);

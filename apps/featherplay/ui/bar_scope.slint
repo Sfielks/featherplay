@@ -1,0 +1,46 @@
+// The player bar's visualizer, behind the bar's controls (Settings' `bar_visualizer`): off,
+// the spectrum as columns of small blocks rising from the bar's foot, or the waveform as one
+// line across its middle. A click on the bar's empty space cycles them (`BottomBar`).
+// `src/visualizer.rs` reads the output's tap on a 30 fps clock, only while the mode isn't off
+// and sound plays, and writes the shape as one path (one dirty rectangle a frame).
+import { Theme } from "theme.slint";
+
+export enum BarScopeMode { off, blocks, line }
+
+export global BarScope {
+    in-out property <BarScopeMode> mode: BarScopeMode.off;
+    // The shape, in a box `view-w` wide and `view-h` high, stretched to the bar's room.
+    in property <string> commands;
+    in property <float> view-w: 320;
+    in property <float> view-h: 88;
+    // A click on the bar's empty space: the next mode (Rust saves it).
+    callback cycle();
+}
+
+export component BarScopeView inherits Rectangle {
+    if BarScope.mode == BarScopeMode.blocks && BarScope.commands != "": Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: BarScope.view-w;
+        viewbox-height: BarScope.view-h;
+        // Stretched across the bar: the box is the shape's, not the bar's.
+        fit: fill;
+        commands: BarScope.commands;
+        fill: Theme.accent.with-alpha(0.2);
+    }
+    if BarScope.mode == BarScopeMode.line && BarScope.commands != "": Path {
+        width: root.width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: BarScope.view-w;
+        viewbox-height: BarScope.view-h;
+        // Stretched across the bar: the box is the shape's, not the bar's.
+        fit: fill;
+        commands: BarScope.commands;
+        stroke: Theme.accent.with-alpha(0.5);
+        stroke-width: 1.5px;
+    }
+}

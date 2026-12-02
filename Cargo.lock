@@ -1527,6 +1527,7 @@ dependencies = [
  "proptest",
  "reqwest",
  "rodio",
+ "rustfft",
  "serde_json",
  "symphonia",
  "tempfile",

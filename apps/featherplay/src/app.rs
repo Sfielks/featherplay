@@ -717,6 +717,8 @@ pub fn wire(ctx: &Rc<Ctx>, ui: &AppWindow) {
     toast::init(ctx);
     refused::init(ctx);
     pages::init(ctx);
+    // After the settings: the saved mode.
+    crate::visualizer::init(ctx);
     // After the settings: the strip shows if desktop lyrics were left on.
     crate::desktop_lyrics::init(ctx);
 }
@@ -734,6 +736,7 @@ pub fn show_player(ctx: &Rc<Ctx>, state: PlayerState) {
     #[cfg(feature = "perf-harness")]
     crate::perf::player(&state);
     bar::apply(ctx, &state);
+    crate::visualizer::player_changed(ctx, state.audible);
     queue_panel::update(ctx, &state);
     pages::player_changed(ctx, &state);
     prepare::marks(ctx);

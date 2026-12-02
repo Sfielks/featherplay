@@ -48,6 +48,10 @@ pub struct Settings {
     /// The sidebar folded to its icon rail by the user (the sidebar toggle, Ctrl+B), at any
     /// width; off (the full sidebar where it fits) by default.
     pub sidebar_collapsed: bool,
+    /// The player bar's visualizer, behind its controls: off (the default), blocks rising
+    /// with the spectrum, or the waveform as a line. A click on the bar's empty space cycles it.
+    #[serde(deserialize_with = "lenient")]
+    pub bar_visualizer: BarVisualizer,
     /// Scrobbling as a whole (Pear's Scrobbler "Enabled"); each service has its own switch.
     pub scrobbling: bool,
     pub lastfm_enabled: bool,
@@ -435,6 +439,29 @@ impl Accent {
     ];
 }
 
+/// The player bar's visualizer (`Settings::bar_visualizer`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarVisualizer {
+    #[default]
+    Off,
+    /// The spectrum as columns of small blocks, rising from the bar's foot.
+    Blocks,
+    /// The waveform as one line across the bar's middle.
+    Line,
+}
+
+impl BarVisualizer {
+    /// The next one in the cycle a click on the bar steps through.
+    pub fn next(self) -> BarVisualizer {
+        match self {
+            BarVisualizer::Off => BarVisualizer::Blocks,
+            BarVisualizer::Blocks => BarVisualizer::Line,
+            BarVisualizer::Line => BarVisualizer::Off,
+        }
+    }
+}
+
 /// An sRGB colour as `0xRRGGBB`, written `"#RRGGBB"` in the file: the custom accent as the
 /// user picked it. The app adjusts its lightness per theme before using it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -511,6 +538,7 @@ impl Default for Settings {
             queue_open: false,
             nowplaying_side_open: true,
             sidebar_collapsed: false,
+            bar_visualizer: BarVisualizer::Off,
             scrobbling: true,
             lastfm_enabled: false,
             listenbrainz_enabled: false,

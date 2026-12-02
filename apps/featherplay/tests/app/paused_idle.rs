@@ -3,13 +3,14 @@
 //! Windows' animation effects on: on each page once it has loaded, after pausing from the
 //! tray icon's menu, on each page again once a song has played, after opening and closing the
 //! mini player (open and unpinned, its foreground poll is the one timer), and with it pinned.
+//! With the player bar's visualizer on, a pause lets it come to rest and its clock stop.
 //! On a frozen clock, so a timer or an animation that would run in the time checked does.
 
 use std::time::Duration;
 
 use featherplay::snapshot::Scene;
-use featherplay::ui::{Frame, MiniData, Player, Theme};
-use featherplay::{mini, offscreen, shell};
+use featherplay::ui::{BarScope, Frame, MiniData, Player, Theme};
+use featherplay::{mini, offscreen, shell, visualizer};
 use featherplay_platform::tray::TrayChoice;
 use slint::ComponentHandle;
 use slint::platform::WindowEvent;
@@ -194,4 +195,29 @@ fn paused_nothing_renders_and_no_timer_is_armed() {
     run_for(&scene, &[main], 100);
     scene.settle();
     assert_idle(&scene, &[main], "long hide (> 30 s) and restore");
+}
+
+#[test]
+fn paused_the_visualizer_comes_to_rest_and_its_clock_stops() {
+    let scene = Scene::new(1280, 800, false, false).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.theme(true);
+    scene.ui.show().expect("show");
+    scene.open("home").expect("home");
+    scene.settle();
+    offscreen::freeze_clock();
+    let main = scene.ui.window();
+    // Blocks, as a click on the bar's empty space picks them first.
+    scene.ui.global::<BarScope>().invoke_cycle();
+    scene.sound(true).expect("playing");
+    scene.settle();
+    run_for(&scene, &[main], 100);
+    assert!(
+        visualizer::runs(),
+        "playing, the visualizer's clock doesn't run"
+    );
+    scene.sound(false).expect("paused");
+    scene.settle();
+    assert_idle(&scene, &[main], "pausing with the visualizer on");
+    assert!(!visualizer::runs(), "paused, the visualizer's clock runs");
 }

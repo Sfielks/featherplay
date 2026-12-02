@@ -72,6 +72,7 @@ mod backdrop_frames;
 mod bar_clock;
 mod bar_field;
 mod bar_mini_button;
+mod bar_scope;
 mod bar_silences;
 mod bar_tips;
 mod bar_total;

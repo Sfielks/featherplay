@@ -80,6 +80,7 @@ pub mod top_bar;
 pub mod turn;
 pub mod ui_bridge;
 pub mod updates;
+pub mod visualizer;
 pub mod wheel;
 pub mod window_place;
 
