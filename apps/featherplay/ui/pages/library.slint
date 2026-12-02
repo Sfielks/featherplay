@@ -28,7 +28,7 @@ component CardDensity inherits Rectangle {
         border-radius: self.height / 2;
         background: Theme.see-through ? Theme.pick(#0000002B, #0000000B) : Theme.pick(#00000038, #0000000C);
         border-width: 1px;
-        border-color: Theme.pick(#FFFFFF0D, #0000000F);
+        border-color: Theme.over(0.051, 0.059);
         Rectangle {
             x: 3px + root.at * 34px;
             y: 3px;
@@ -37,7 +37,7 @@ component CardDensity inherits Rectangle {
             border-radius: self.height / 2;
             background: Theme.pick(#FFFFFF24, #FFFFFF);
             border-width: 1px;
-            border-color: Theme.pick(#FFFFFF1C, #00000014);
+            border-color: Theme.over(0.11, 0.078);
         }
         for i in 3: Rectangle {
             property <bool> on: i == root.active;
@@ -50,7 +50,7 @@ component CardDensity inherits Rectangle {
             border-radius: self.height / 2;
             background: self.on
                 ? (ta.pressed ? Theme.pick(#00000018, #0000000C) : transparent)
-                : (ta.pressed ? Theme.pick(#FFFFFF16, #00000014) : ta.has-hover ? Theme.pick(#FFFFFF0B, #00000008) : transparent);
+                : (ta.pressed ? Theme.over(0.086, 0.078) : ta.has-hover ? Theme.over(0.043, 0.031) : transparent);
             transform-scale: ta.pressed ? Theme.press-scale : 1.0;
             accessible-role: tab;
             accessible-label: self.name;

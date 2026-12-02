@@ -37,7 +37,7 @@ component Swatch inherits Rectangle {
         border-radius: self.height / 2;
         background: root.colour;
         border-width: 1px;
-        border-color: Theme.pick(#FFFFFF24, #00000018);
+        border-color: Theme.over(0.141, 0.094);
         transform-scale: ta.pressed ? 0.9 : (ta.has-hover && Theme.moving ? 1.08 : 1.0);
         animate transform-scale {
             duration: ta.pressed ? Theme.t-press : (ta.has-hover ? Theme.t-hover : Theme.t-release);

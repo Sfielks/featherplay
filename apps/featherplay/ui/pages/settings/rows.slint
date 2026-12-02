@@ -57,7 +57,7 @@ export component Segmented inherits Rectangle {
         border-radius: self.height / 2;
         background: Theme.see-through ? Theme.pick(#0000002B, #0000000B) : Theme.pick(#00000038, #0000000C);
         border-width: 1px;
-        border-color: Theme.pick(#FFFFFF0D, #0000000F);
+        border-color: Theme.over(0.051, 0.059);
         // Quiet elevated tonal thumb behind the segment labels (no blur shadow so 240 Hz
         // glides stay pure GPU rect draws with zero mask cache churn).
         Rectangle {
@@ -69,7 +69,7 @@ export component Segmented inherits Rectangle {
             border-radius: self.height / 2;
             background: Theme.pick(#FFFFFF24, #FFFFFF);
             border-width: 1px;
-            border-color: Theme.pick(#FFFFFF1C, #00000014);
+            border-color: Theme.over(0.11, 0.078);
             animate x, width {
                 duration: root.thumb-animated && Theme.moving ? Theme.t-morph : 0ms;
                 easing: Curves.glide;
@@ -116,7 +116,7 @@ export component Segmented inherits Rectangle {
                 border-radius: self.height / 2;
                 background: self.on
                     ? (ta.pressed ? Theme.pick(#00000018, #0000000C) : transparent)
-                    : (ta.pressed ? Theme.pick(#FFFFFF16, #00000014) : ta.has-hover ? Theme.pick(#FFFFFF0B, #00000008) : transparent);
+                    : (ta.pressed ? Theme.over(0.086, 0.078) : ta.has-hover ? Theme.over(0.043, 0.031) : transparent);
                 transform-scale: ta.pressed ? Theme.press-scale : 1.0;
                 accessible-role: tab;
                 accessible-label: label;
@@ -211,15 +211,17 @@ export component Switch inherits Rectangle {
     // The track, the root's size, dimmed as a group here (see `Field`).
     Rectangle {
         border-radius: self.height / 2;
+        // On, the solid: a colour theme's own (`Theme.solid`), else these greys.
         background: root.checked
-            ? (sta.pressed && root.enabled ? Theme.pick(#CFCFCF, #383838)
+            ? (Theme.themed ? (sta.pressed && root.enabled ? Theme.solid-pressed : sta.has-hover && root.enabled ? Theme.solid-hover : Theme.solid)
+                : sta.pressed && root.enabled ? Theme.pick(#CFCFCF, #383838)
                 : sta.has-hover && root.enabled ? Theme.pick(#F5F5F5, #292929)
                 : Theme.pick(#E4E4E4, #1A1A1A))
-            : (sta.pressed && root.enabled ? Theme.pick(#FFFFFF1F, #00000022)
-                : sta.has-hover && root.enabled ? Theme.pick(#FFFFFF18, #0000001B)
-                : Theme.pick(#FFFFFF10, #00000012));
+            : (sta.pressed && root.enabled ? Theme.over(0.122, 0.133)
+                : sta.has-hover && root.enabled ? Theme.over(0.094, 0.106)
+                : Theme.over(0.063, 0.071));
         border-width: root.checked ? 0px : 1px;
-        border-color: sta.has-hover && root.enabled ? Theme.pick(#FFFFFF38, #00000038) : Theme.pick(#FFFFFF22, #00000022);
+        border-color: sta.has-hover && root.enabled ? Theme.over(0.22, 0.22) : Theme.over(0.133, 0.133);
         opacity: root.enabled ? 1.0 : 0.4;
         transform-scale: sta.pressed && root.enabled ? Theme.press-scale : 1.0;
         animate background, border-color { duration: Theme.t-hover; }
@@ -418,7 +420,7 @@ component GroupTitle inherits Rectangle {
                 width: 28px;
                 height: 28px;
                 border-radius: Theme.r-m;
-                background: root.pulse ? Theme.pick(#FFFFFF18, #00000012) : transparent;
+                background: root.pulse ? Theme.over(0.094, 0.071) : transparent;
                 animate background {
                     duration: root.pulse ? Theme.t-hover : (Theme.moving ? 550ms : 0ms);
                     easing: Curves.ease-out;
@@ -885,7 +887,7 @@ component RowBack inherits Rectangle {
         width: parent.width + 28px;
         height: max(0px, parent.height - 8px);
         border-radius: Theme.r-m;
-        background: root.hovered ? Theme.pick(#FFFFFF05, #00000005) : transparent;
+        background: root.hovered ? Theme.over(0.02, 0.02) : transparent;
         animate background { duration: Theme.t-hover; easing: Curves.ease-hover; }
     }
     // Across the row, 12 px in from the panel's edges.
@@ -1132,12 +1134,12 @@ component Dropdown inherits Rectangle {
         border-radius: Theme.r-m;
         background: root.open ? Theme.selected
             : ta.pressed ? Theme.pressed
-            : ta.has-hover ? (Theme.see-through ? Theme.pick(#FFFFFF1C, #FFFFFFE0) : Theme.pick(#FFFFFF17, #00000012))
-            : (Theme.see-through ? Theme.pick(#FFFFFF12, #FFFFFFC2) : Theme.pick(#FFFFFF0E, #00000008));
+            : ta.has-hover ? (Theme.see-through ? Theme.pick(#FFFFFF1C, #FFFFFFE0) : Theme.over(0.09, 0.071))
+            : (Theme.see-through ? Theme.pick(#FFFFFF12, #FFFFFFC2) : Theme.over(0.055, 0.031));
         border-width: 1px;
-        border-color: root.open ? Theme.pick(#FFFFFF28, #00000028)
-            : ta.has-hover ? Theme.pick(#FFFFFF2E, #00000028)
-            : Theme.pick(#FFFFFF18, #00000016);
+        border-color: root.open ? Theme.over(0.157, 0.157)
+            : ta.has-hover ? Theme.over(0.18, 0.157)
+            : Theme.over(0.094, 0.086);
         transform-scale: ta.pressed ? Theme.press-scale : 1.0;
         animate background, border-color { duration: Theme.t-hover; }
         animate transform-scale {

@@ -92,7 +92,7 @@ export component MiniPlayer inherits Window {
         visible: Theme.see-through;
         border-radius: MiniData.framed ? 0px : 8px;
         border-width: 1px;
-        border-color: Theme.frosted ? Theme.glass-edge : Theme.pick(#FFFFFF0F, #00000014);
+        border-color: Theme.frosted ? Theme.glass-edge : Theme.over(0.059, 0.078);
     }
     Rectangle {
         visible: Theme.see-through && Theme.frosted;

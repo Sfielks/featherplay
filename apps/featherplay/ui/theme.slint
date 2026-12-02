@@ -149,27 +149,31 @@ export global Theme {
     // active accent (from the cover or a manual choice) unless neutral.
     in-out property <bool> frosted: false;
     out property <length> glass-blur: frosted ? 22px : 0px;
-    pure function glass(dark-base: color, light-base: color, dark-alpha: float, light-alpha: float, tint-dark: float, tint-light: float) -> color {
-        return (neutral ? pick(dark-base, light-base) : pick(dark-base, light-base).mix(accent, 1 - between(tint-dark, tint-light))).with-alpha(between(dark-alpha, light-alpha));
+    // Under a colour theme (`themed`) each glass is its palette's surface (`themed-base`) at
+    // the same alphas, so the blur and the veils stay as they are and the colour is the theme's.
+    pure function glass(dark-base: color, light-base: color, themed-base: color, dark-alpha: float, light-alpha: float, tint-dark: float, tint-light: float) -> color {
+        return (themed ? themed-base : (neutral ? pick(dark-base, light-base) : pick(dark-base, light-base).mix(accent, 1 - between(tint-dark, tint-light)))).with-alpha(between(dark-alpha, light-alpha));
     }
-    out property <color> glass-bar: pick(#1414189E, #F9F9FBAD);
-    out property <color> glass-bar-now: pick(#12121666, #FFFFFF7A);
+    out property <color> glass-bar: themed ? palette.bar.with-alpha(between(0.62, 0.678)) : pick(#1414189E, #F9F9FBAD);
+    out property <color> glass-bar-now: themed ? palette.bar.with-alpha(between(0.4, 0.478)) : pick(#12121666, #FFFFFF7A);
     out property <color> glass-bar-mica: backdrop == 2 ? pick(#16161A47, #FFFFFF66) : pick(#18181C40, #FFFFFF5E);
     out property <color> glass-bar-tint: !neutral ? pick(accent.with-alpha(0.22), accent.with-alpha(0.14)) : transparent;
-    out property <color> glass-menu: glass(#1A1A1E, #FCFCFD, 0.74, 0.78, 0.13, 0.08);
-    out property <color> glass-popover: glass(#1A1A1E, #FCFCFD, 0.75, 0.79, 0.13, 0.08);
-    out property <color> glass-dialog: glass(#19191D, #FCFCFD, 0.79, 0.84, 0.11, 0.07);
-    out property <color> glass-toast: glass(#1E1E22, #FFFFFF, 0.76, 0.81, 0.15, 0.09);
-    out property <color> glass-sheet: glass(#16161A, #F7F7F9, 0.70, 0.75, 0.15, 0.09);
-    out property <color> glass-sheet-now: pick(#1212166B, #FFFFFF80);
-    out property <color> glass-search: see-through ? pick(#FFFFFF14, #FFFFFFBA) : pick(#232326CC, #F3F3F5D4);
-    out property <color> glass-search-hover: see-through ? pick(#FFFFFF1A, #FFFFFFCC) : pick(#28282CD6, #F7F7F9DE);
-    out property <color> glass-search-focus: see-through ? pick(#FFFFFF21, #FFFFFFE0) : pick(#2B2B30E3, #FFFFFFEB);
-    out property <color> glass-pill: pick(#FFFFFF17, #FFFFFF8A);
-    out property <color> glass-pill-hover: pick(#FFFFFF26, #FFFFFFAD);
-    out property <color> glass-pill-pressed: pick(#FFFFFF36, #FFFFFFC7);
-    out property <color> glass-pill-edge: pick(#FFFFFF28, #0000001A);
-    out property <color> glass-edge: pick(#FFFFFF24, #0000001F);
+    out property <color> glass-menu: glass(#1A1A1E, #FCFCFD, palette.menu, 0.74, 0.78, 0.13, 0.08);
+    out property <color> glass-popover: glass(#1A1A1E, #FCFCFD, palette.menu, 0.75, 0.79, 0.13, 0.08);
+    out property <color> glass-dialog: glass(#19191D, #FCFCFD, palette.card, 0.79, 0.84, 0.11, 0.07);
+    out property <color> glass-toast: glass(#1E1E22, #FFFFFF, palette.toast, 0.76, 0.81, 0.15, 0.09);
+    out property <color> glass-sheet: glass(#16161A, #F7F7F9, palette.bar, 0.70, 0.75, 0.15, 0.09);
+    out property <color> glass-sheet-now: themed ? palette.bar.with-alpha(between(0.42, 0.502)) : pick(#1212166B, #FFFFFF80);
+    // A theme draws solid (no Mica), so its search field is the solid branch, in its field.
+    out property <color> glass-search: see-through ? pick(#FFFFFF14, #FFFFFFBA) : (themed ? palette.field.with-alpha(between(0.8, 0.831)) : pick(#232326CC, #F3F3F5D4));
+    out property <color> glass-search-hover: see-through ? pick(#FFFFFF1A, #FFFFFFCC) : (themed ? palette.field.mix(palette.ink, 0.94).with-alpha(between(0.839, 0.871)) : pick(#28282CD6, #F7F7F9DE));
+    out property <color> glass-search-focus: see-through ? pick(#FFFFFF21, #FFFFFFE0) : (themed ? palette.field.mix(palette.ink, 0.9).with-alpha(between(0.89, 0.922)) : pick(#2B2B30E3, #FFFFFFEB));
+    // On light the pills are white glass, whatever the theme; on dark, the theme's ink.
+    out property <color> glass-pill: pick(over(0.09, 0), #FFFFFF8A);
+    out property <color> glass-pill-hover: pick(over(0.149, 0), #FFFFFFAD);
+    out property <color> glass-pill-pressed: pick(over(0.212, 0), #FFFFFFC7);
+    out property <color> glass-pill-edge: over(0.157, 0.102);
+    out property <color> glass-edge: over(0.141, 0.122);
     out property <color> glass-spec-top: pick(#FFFFFF1E, #FFFFFF90);
     out property <color> glass-spec-bottom: pick(#0000002E, #00000010);
     // Seamless inner optical catch-light rim for rounded frosted surfaces: curves around corners
@@ -180,9 +184,9 @@ export global Theme {
     // so DWM's flat grey fallback never shows (distinct per material so switching Mica / Mica Alt
     // / Solid stays visually coherent even while unfocused).
     out property <color> popup-veil: backdrop == 3
-        ? pick(#16161A80, #F9F9FB94)
+        ? (themed ? palette.menu.with-alpha(between(0.502, 0.58)) : pick(#16161A80, #F9F9FB94))
         : (backdrop == 2 ? pick(#14141833, #FFFFFF4A) : (see-through ? pick(#16161A29, #FFFFFF40) : transparent));
-    out property <color> popup-inactive: backdrop == 2
+    out property <color> popup-inactive: themed ? palette.menu : backdrop == 2
         ? pick(#141519, #EAECEF)
         : (backdrop == 1 ? pick(#1C1D21, #F3F3F6) : pick(#1A1A1D, #FAFAFC));
     out property <color> popup-footer-glass: pick(#0000003B, #0000000B);
@@ -198,7 +202,7 @@ export global Theme {
     property <float> layer-alpha: backdrop == 1 ? between(0.165, 0.30) : between(0.25, 0.50);
     property <color> layer-tone: pick(#3A3A3A, #FFFFFF);
     out property <color> page-layer: layer-tone.with-alpha(layer-alpha);
-    out property <color> page-layer-edge: backdrop == 2 ? pick(#FFFFFF17, #00000012) : pick(#FFFFFF12, #0000000F);
+    out property <color> page-layer-edge: backdrop == 2 ? over(0.09, 0.071) : over(0.071, 0.059);
     out property <length> page-layer-r: 8px;
     // The frame runs round the page's layer on every side: the sidebar, the row at the top,
     // the strip the player bar floats in, and the Up next panel beside the page (`side-raw`,
@@ -226,7 +230,8 @@ export global Theme {
     out property <color> bar-tint: see-through && !neutral ? (frosted ? pick(accent.with-alpha(0.20), accent.with-alpha(0.13)) : pick(accent.with-alpha(0.11), accent.with-alpha(0.09))) : transparent;
     // Opaque surface approximation for cutouts on the player bar (Skip silence marks, Up next dot ring)
     // so semi-transparent Mica or Frosted fills never bleed through them.
-    out property <color> bar-cut: see-through ? solid-ground : (frosted ? (neutral ? pick(#141418, #F9F9FB) : pick(#141418, #F9F9FB).mix(accent, between(0.78, 0.86))) : float-bar);
+    out property <color> bar-cut: see-through ? solid-ground : (frosted ? (neutral ? glass-cut : glass-cut.mix(accent, between(0.78, 0.86))) : float-bar);
+    property <color> glass-cut: themed ? palette.bar : pick(#141418, #F9F9FB);
     // The material's plain colour, as Windows shows it when it drops the material (an inactive
     // window, Transparency effects off, battery saver): `SolidBackgroundFillColorBase` (Mica
     // Alt: `BaseAlt`). The frame shows it, the page the layer over it (`solid-ground`).

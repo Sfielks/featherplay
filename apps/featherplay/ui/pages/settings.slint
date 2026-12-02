@@ -48,8 +48,8 @@ component SectionLink inherits Rectangle {
     // Face inside the root so press scale and hover stay one shared component.
     Rectangle {
         border-radius: Theme.r-m;
-        background: ta.pressed ? Theme.pick(#FFFFFF18, #00000014)
-            : (ta.has-hover && !root.active ? Theme.pick(#FFFFFF0C, #00000009) : transparent);
+        background: ta.pressed ? Theme.over(0.094, 0.078)
+            : (ta.has-hover && !root.active ? Theme.over(0.047, 0.035) : transparent);
         transform-scale: ta.pressed && Theme.moving ? 0.985 : 1.0;
         animate background { duration: Theme.t-hover; }
         animate transform-scale {
@@ -547,7 +547,7 @@ export component SettingsPage inherits Rectangle {
             width: parent.width;
             height: Rows.link-h;
             border-radius: Theme.r-m;
-            background: Theme.pick(#FFFFFF18, #00000012);
+            background: Theme.over(0.094, 0.071);
             animate y {
                 duration: Theme.t-morph;
                 easing: Curves.ease-drawer;
