@@ -94,7 +94,7 @@ global Grid {
     out property <length> cover: 40px;
     out property <length> text-x: 72px;
     // The neutral grounds of the calm lines' tiles and the initials' discs.
-    out property <color> mono: Theme.pick(#FFFFFF14, #0000000F);
+    out property <color> mono: Theme.over(0.078, 0.059);
 }
 
 // A key of the footer's actions: a small filled chip, no outline.
@@ -103,7 +103,7 @@ component Cap inherits Rectangle {
     height: 18px;
     min-width: self.height;
     border-radius: 4px;
-    background: Theme.pick(#FFFFFF17, #0000000F);
+    background: Theme.over(0.09, 0.059);
     // ↵ and ⇧ are drawn: the body fonts draw them too small to read.
     property <string> glyph: root.text == "↵" ? "M18 6.5 V11.5 A1.5 1.5 0 0 1 16.5 13 H6.5 M9.5 10 L6.5 13 L9.5 16" : (root.text == "⇧" ? "M12 5.5 L18.5 12 H15 V18.5 H9 V12 H5.5 Z" : "");
     if root.glyph != "": Icon {

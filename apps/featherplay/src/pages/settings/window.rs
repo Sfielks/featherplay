@@ -103,6 +103,23 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
         .set_colour_theme(colour_theme_index(theme));
     palettes::apply(&ui, theme);
     apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
+    // A theme draws solid: Mica goes while one is on, and comes back with the default.
+    let native = ctx.native();
+    crate::backdrop::apply(
+        &ui,
+        native.as_deref(),
+        SETTINGS.with(|s| s.borrow().backdrop),
+    );
+    // Between two dark (or two light) themes nothing flips, so what follows a flip follows
+    // here: the open popups and the title bar.
+    if let Some(native) = &native {
+        crate::title_bar::colours(&ui, &**native);
+    }
+    if let Some(ctx) = Ctx::get() {
+        crate::mini::theme_changed(&ctx);
+        crate::desktop_lyrics::theme_changed(&ctx);
+        crate::quick_search::theme_changed(&ctx);
+    }
 }
 
 /// A colour theme picked. From the default to a theme, the accent becomes the theme's own; back

@@ -252,6 +252,15 @@ pub fn sync_theme(from: &Theme, to: &Theme, appearance: Appearance) {
     to.set_motion(from.get_motion());
     to.set_still(from.get_still());
     to.set_frosted(from.get_frosted());
+    // A colour theme's palette, with its own light or dark rather than the setting's.
+    to.set_palette(from.get_palette());
+    to.set_themed(from.get_themed());
+    to.set_theme_accent(from.get_theme_accent());
+    let appearance = match (from.get_themed(), from.get_dark()) {
+        (false, _) => appearance,
+        (true, true) => Appearance::Dark,
+        (true, false) => Appearance::Light,
+    };
     to.invoke_apply(appearance);
     to.set_preset_dark(from.get_preset_dark());
     to.set_preset_light(from.get_preset_light());

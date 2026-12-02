@@ -16,7 +16,7 @@ component Keycap inherits Rectangle {
     border-radius: Theme.r-s;
     border-width: root.word ? 0 : 1px;
     border-color: Theme.frosted ? Theme.glass-pill-edge : Theme.field-edge;
-    background: root.word ? transparent : (Theme.frosted ? Theme.glass-pill : Theme.pick(#FFFFFF08, Theme.ground));
+    background: root.word ? transparent : (Theme.frosted ? Theme.glass-pill : Theme.pick(Theme.over(0.031, 0), Theme.ground));
     HorizontalLayout {
         padding-left: root.word ? 2px : 6px;
         padding-right: root.word ? 2px : 6px;

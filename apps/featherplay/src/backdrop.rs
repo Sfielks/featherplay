@@ -97,6 +97,12 @@ pub fn install(ui: &AppWindow, window: &dyn NativeWindow, setting: Backdrop) {
 pub fn apply(ui: &AppWindow, window: Option<&dyn NativeWindow>, setting: Backdrop) {
     let (offered, transparency, contrast) =
         window.map_or((false, false, false), |w| w.backdrop_conditions());
+    // A colour theme draws its own solid colours (`palettes`).
+    let setting = if ui.global::<Theme>().get_themed() {
+        Backdrop::Solid
+    } else {
+        setting
+    };
     let mut material = shown(setting, offered, transparency, contrast);
     let theme = ui.global::<Theme>();
     let was = theme.get_backdrop();

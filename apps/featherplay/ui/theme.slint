@@ -292,12 +292,23 @@ export global Theme {
     // 25), with a 1 px edge, `on-field-edge`. Its inks are the field's (`follow::backdrop`'s
     // tests hold their floors on it). Light goes further: its field is near white, so a step
     // toward white is a smaller one.
-    out property <float> on-field-amount: between(0.3, 0.5);
-    out property <color> on-field-tone: pick(#000000, #FFFFFF).with-alpha(on-field-amount);
+    // Under a colour theme the tone is its page instead, and goes further, so the bar and the
+    // cards read as the theme's: the palette's page is dark or light as black or white is, so
+    // the field's inks only gain contrast.
+    out property <float> on-field-amount: themed ? between(0.55, 0.6) : between(0.3, 0.5);
+    property <color> field-tone: themed ? palette.ground : pick(#000000, #FFFFFF);
+    out property <color> on-field-tone: field-tone.with-alpha(on-field-amount);
     out property <color> on-field-edge: over(0.09, 0.129);
     // A colour of the field (its mean) as the toned bar shows it.
     public pure function on-field(c: color) -> color {
-        return c.mix(pick(#000000, #FFFFFF), 1 - on-field-amount);
+        return c.mix(field-tone, 1 - on-field-amount);
+    }
+    // Now playing's page on the field, under a colour theme: the field toned 45 % toward the
+    // theme's page (the picture's `colorize`, and its bands by `page-field`), so the song's
+    // colours sit in the theme. Clear without one, where the field shows as it is.
+    out property <color> page-field-tone: themed ? palette.ground.with-alpha(0.45) : transparent;
+    public pure function page-field(c: color) -> color {
+        return themed ? c.mix(palette.ground, 0.55) : c;
     }
     // On the raw panel (`side-raw`), dark: a step lighter, the sidebar's selected item's weight.
     // Frosted on Now playing or the sheet, on light the pill is white glass, whatever the theme.

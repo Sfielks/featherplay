@@ -688,6 +688,7 @@ component Gutter inherits Rectangle {
         visible: root.pictured;
         source: NowPlayingData.backdrop;
         image-fit: fill;
+        colorize: Theme.page-field-tone;
     }
 }
 
@@ -813,9 +814,9 @@ export component NowPlayingPage inherits Rectangle {
     property <bool> shown: false;
     // The field's bands for the theme, crossfading to the next song's while the fallback bands
     // are shown (snapped while the backdrop picture covers them so they never animate off-screen).
-    property <color> field-top: Theme.pick(NowPlayingData.field-dark.top, NowPlayingData.field-light.top);
-    property <color> field-mid: Theme.pick(NowPlayingData.field-dark.mid, NowPlayingData.field-light.mid);
-    property <color> field-low: Theme.pick(NowPlayingData.field-dark.low, NowPlayingData.field-light.low);
+    property <color> field-top: Theme.page-field(Theme.pick(NowPlayingData.field-dark.top, NowPlayingData.field-light.top));
+    property <color> field-mid: Theme.page-field(Theme.pick(NowPlayingData.field-dark.mid, NowPlayingData.field-light.mid));
+    property <color> field-low: Theme.page-field(Theme.pick(NowPlayingData.field-dark.low, NowPlayingData.field-light.low));
     animate field-top, field-mid, field-low { duration: root.pictured ? 0ms : Theme.t-colour; easing: Curves.ease-hover; }
     // No ground of its own: the window's is under it, and the stage and the side panel are
     // opaque, so a ground here would only be one more 4K fill under them in every frame.
@@ -985,6 +986,7 @@ export component NowPlayingPage inherits Rectangle {
             height: root.height;
             source: NowPlayingData.backdrop;
             image-fit: fill;
+            colorize: Theme.page-field-tone;
         }
     }
 
