@@ -1126,13 +1126,14 @@ export component BottomBar inherits Rectangle {
         border-color: Theme.glass-rim;
     }
 
-    // The visualizer (`bar_scope.slint`), behind everything that follows; clear of the
-    // rounded ends, so it needs no clip.
+    // The visualizer (`bar_scope.slint`), behind everything that follows; it keeps clear of
+    // the rounded ends itself, so it needs no clip.
     BarScopeView {
-        x: root.r;
+        x: 0;
         y: 0;
-        width: root.width - 2 * root.r;
+        width: root.width;
         height: root.height;
+        inset: root.r;
     }
 
     // The wheel over the bar sets the volume, as over the slider, wherever nothing in the bar

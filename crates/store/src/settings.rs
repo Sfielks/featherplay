@@ -48,8 +48,8 @@ pub struct Settings {
     /// The sidebar folded to its icon rail by the user (the sidebar toggle, Ctrl+B), at any
     /// width; off (the full sidebar where it fits) by default.
     pub sidebar_collapsed: bool,
-    /// The player bar's visualizer, behind its controls: off (the default), blocks rising
-    /// with the spectrum, or the waveform as a line. A click on the bar's empty space cycles it.
+    /// The player bar's visualizer, behind its controls: off (the default), bars rising with
+    /// the spectrum, or the waveform as a line. A click on the bar's empty space cycles it.
     #[serde(deserialize_with = "lenient")]
     pub bar_visualizer: BarVisualizer,
     /// Scrobbling as a whole (Pear's Scrobbler "Enabled"); each service has its own switch.
@@ -445,7 +445,7 @@ impl Accent {
 pub enum BarVisualizer {
     #[default]
     Off,
-    /// The spectrum as columns of small blocks, rising from the bar's foot.
+    /// The spectrum as bars rising from the bar's foot, a cap hanging above each.
     Blocks,
     /// The waveform as one line across the bar's middle.
     Line,

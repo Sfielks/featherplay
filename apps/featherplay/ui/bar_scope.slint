@@ -1,46 +1,123 @@
 // The player bar's visualizer, behind the bar's controls (Settings' `bar_visualizer`): off,
-// the spectrum as columns of small blocks rising from the bar's foot, or the waveform as one
-// line across its middle. A click on the bar's empty space cycles them (`BottomBar`).
+// the spectrum as bars rising from the bar's foot with a cap above each, or the waveform as a
+// glowing line across its middle. A click on the bar's empty space cycles them (`BottomBar`).
 // `src/visualizer.rs` reads the output's tap on a 30 fps clock, only while the mode isn't off
-// and sound plays, and writes the shape as one path (one dirty rectangle a frame).
+// and sound plays, and writes the shapes as paths.
+//
+// The look is Spotifast's player bar (MIT): the colour sweeps from the accent at the bass to
+// the accent turned a sixth of the way round the colour wheel at the treble; the bars have a
+// soft glow and a cap that hangs, the bar's foot glows with the bass, and the line is layers
+// of glow over a faint shading to the middle and a dim mirrored echo. Light bars paint 1.5
+// times as strongly, or white would wash them out.
 import { Theme } from "theme.slint";
 
 export enum BarScopeMode { off, blocks, line }
 
 export global BarScope {
     in-out property <BarScopeMode> mode: BarScopeMode.off;
-    // The shape, in a box `view-w` wide and `view-h` high, stretched to the bar's room.
+    // The shapes, in a box `view-w` wide and `view-h` high, stretched to the bar's room:
+    // `commands` is the bars or the line; `caps` the bars' caps; `fill` the shading between the
+    // line and the middle, and `echo` the line mirrored.
     in property <string> commands;
-    in property <float> view-w: 320;
+    in property <string> caps;
+    in property <string> fill;
+    in property <string> echo;
+    // How loud the bass is, 0 to 1: the glow along the bar's foot.
+    in property <float> bass;
+    in property <float> view-w: 750;
     in property <float> view-h: 88;
     // A click on the bar's empty space: the next mode (Rust saves it).
     callback cycle();
 }
 
+// One of the visualizer's paths, stretched over the box.
+component ScopePath inherits Path {
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: BarScope.view-w;
+    viewbox-height: BarScope.view-h;
+    // Stretched across the bar: the box is the shape's, not the bar's.
+    fit: fill;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
+// Laid over the whole bar. The bars keep `inset` (the bar's radius) from either end, clear of
+// the rounded corners they'd rise into; the line runs from end to end, its swing tapering to
+// nothing there (`visualizer::line`), so it meets the sides at the middle, where they're
+// straight.
 export component BarScopeView inherits Rectangle {
-    if BarScope.mode == BarScopeMode.blocks && BarScope.commands != "": Path {
-        width: root.width;
-        height: root.height;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: BarScope.view-w;
-        viewbox-height: BarScope.view-h;
-        // Stretched across the bar: the box is the shape's, not the bar's.
-        fit: fill;
-        commands: BarScope.commands;
-        fill: Theme.accent.with-alpha(0.2);
+    in property <length> inset;
+    property <float> strength: Theme.between(1, 1.5);
+    property <color> low: Theme.accent;
+    property <color> high: hsv(mod(Theme.accent.to-hsv().hue + 60, 360), Theme.accent.to-hsv().saturation, Theme.accent.to-hsv().value);
+    // The sweep from the bass to the treble, at `alpha`.
+    pure function sweep(alpha: float) -> brush {
+        return @linear-gradient(90deg, root.low.with-alpha(alpha * root.strength) 0%, root.high.with-alpha(alpha * root.strength) 100%);
     }
-    if BarScope.mode == BarScopeMode.line && BarScope.commands != "": Path {
-        width: root.width;
-        height: root.height;
-        viewbox-x: 0;
-        viewbox-y: 0;
-        viewbox-width: BarScope.view-w;
-        viewbox-height: BarScope.view-h;
-        // Stretched across the bar: the box is the shape's, not the bar's.
-        fit: fill;
-        commands: BarScope.commands;
-        stroke: Theme.accent.with-alpha(0.5);
-        stroke-width: 1.5px;
+
+    if BarScope.mode == BarScopeMode.blocks: Rectangle {
+        // The bass's glow, the bar's lower half, deepening toward the foot.
+        Rectangle {
+            y: root.height / 2;
+            height: root.height / 2;
+            border-bottom-left-radius: root.inset;
+            border-bottom-right-radius: root.inset;
+            background: @linear-gradient(180deg, transparent 0%, root.low.with-alpha(0.35 * root.strength * BarScope.bass * BarScope.bass) 100%);
+        }
+        // The bars, their glow the same shape's soft edge.
+        if BarScope.commands != "": ScopePath {
+            x: root.inset;
+            width: root.width - 2 * root.inset;
+            height: root.height;
+            commands: BarScope.commands;
+            fill: root.sweep(0.22);
+            stroke: root.sweep(0.12);
+            stroke-width: 3px;
+        }
+        if BarScope.caps != "": ScopePath {
+            x: root.inset;
+            width: root.width - 2 * root.inset;
+            height: root.height;
+            commands: BarScope.caps;
+            fill: root.sweep(0.7);
+        }
+    }
+    if BarScope.mode == BarScopeMode.line && BarScope.commands != "": Rectangle {
+        ScopePath {
+            width: root.width;
+            height: root.height;
+            commands: BarScope.fill;
+            fill: root.sweep(0.14);
+        }
+        ScopePath {
+            width: root.width;
+            height: root.height;
+            commands: BarScope.echo;
+            stroke: root.sweep(0.18);
+            stroke-width: 1px;
+        }
+        // The glow, widest first, then the line itself.
+        ScopePath {
+            width: root.width;
+            height: root.height;
+            commands: BarScope.commands;
+            stroke: root.sweep(0.06);
+            stroke-width: 9px;
+        }
+        ScopePath {
+            width: root.width;
+            height: root.height;
+            commands: BarScope.commands;
+            stroke: root.sweep(0.16);
+            stroke-width: 4px;
+        }
+        ScopePath {
+            width: root.width;
+            height: root.height;
+            commands: BarScope.commands;
+            stroke: root.sweep(0.85);
+            stroke-width: 1.6px;
+        }
     }
 }

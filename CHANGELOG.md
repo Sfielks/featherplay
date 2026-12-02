@@ -13,9 +13,10 @@ Notable changes to featherplay, newest first. The format follows
   Settings › Window › Language picks it. The newest strings are still in English until
   they're translated.
 - **A visualizer in the player bar**, off by default: a click on the bar's empty space
-  switches between blocks that rise with the music's spectrum, a line that follows its
-  waveform across the bar's middle, and off. The choice is kept for the next start. It draws
-  in the accent behind the bar's controls and follows the sound after the equalizer, but not
+  switches between bars that rise with the music's spectrum, each with a cap that hangs and
+  drops, a glowing line that follows its waveform from end to end of the bar, and off. The
+  choice is kept for the next start. It draws behind the bar's controls in the accent, turning
+  toward a neighbouring hue at the treble, and follows the sound after the equalizer, but not
   the volume. While it's off it costs nothing; on, it reads the sound 30 times a second only
   while a song plays and the window shows.
 
