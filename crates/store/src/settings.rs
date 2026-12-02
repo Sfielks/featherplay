@@ -73,7 +73,12 @@ pub struct Settings {
     #[serde(deserialize_with = "lenient")]
     pub custom_accent: AccentColour,
     /// Light or dark. Dark by default, also for files written before the setting existed.
+    /// A colour theme (`colour_theme`) other than the default brings its own.
     pub theme: ThemeMode,
+    /// The colour theme: the default greys, or a palette (Catppuccin, Dracula, Nord,
+    /// Gruvbox) that sets every colour, light or dark with it.
+    #[serde(deserialize_with = "lenient")]
+    pub colour_theme: ColourTheme,
     /// How the Discord activity looks and when it's cleared; used while `discord` is on.
     pub discord_options: DiscordOptions,
     /// The YouTube Music identity the app acts as, picked in the account menu: the key
@@ -439,6 +444,38 @@ impl Accent {
     ];
 }
 
+/// The colour theme (`Settings::colour_theme`): the default greys, or a palette that sets every
+/// colour. The palettes' colours are the app's (`src/palettes.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColourTheme {
+    #[default]
+    Default,
+    CatppuccinMocha,
+    CatppuccinMacchiato,
+    CatppuccinFrappe,
+    CatppuccinLatte,
+    Dracula,
+    Nord,
+    GruvboxDark,
+    GruvboxLight,
+}
+
+impl ColourTheme {
+    /// Every choice, in the order Settings shows them.
+    pub const ALL: [ColourTheme; 9] = [
+        ColourTheme::Default,
+        ColourTheme::CatppuccinMocha,
+        ColourTheme::CatppuccinMacchiato,
+        ColourTheme::CatppuccinFrappe,
+        ColourTheme::CatppuccinLatte,
+        ColourTheme::Dracula,
+        ColourTheme::Nord,
+        ColourTheme::GruvboxDark,
+        ColourTheme::GruvboxLight,
+    ];
+}
+
 /// The player bar's visualizer (`Settings::bar_visualizer`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -550,6 +587,7 @@ impl Default for Settings {
             accent: Accent::Cover,
             custom_accent: AccentColour::default(),
             theme: ThemeMode::Dark,
+            colour_theme: ColourTheme::Default,
             discord_options: DiscordOptions::default(),
             identity: None,
             sign_in_browser: None,

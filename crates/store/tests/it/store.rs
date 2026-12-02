@@ -8,7 +8,7 @@ use featherplay_core::model::{
 use featherplay_core::player::{Input, PlaybackPrefs, Player, Status};
 use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
-    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme, DesktopLyrics,
     DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness, LyricsSize,
     Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize, ThemeMode,
     WindowPlace, load_client_version, load_session, save_client_version, save_session,
@@ -50,6 +50,7 @@ fn settings_defaults_when_missing() {
             accent: Accent::Cover,
             custom_accent: AccentColour::default(),
             theme: ThemeMode::Dark,
+            colour_theme: ColourTheme::Default,
             discord_options: DiscordOptions {
                 auto_reconnect: true,
                 clear_on_pause: true,
@@ -145,6 +146,7 @@ fn every_setting_changed() -> Settings {
         accent: Accent::Teal,
         custom_accent: AccentColour(0x3A7BFF),
         theme: ThemeMode::Light,
+        colour_theme: ColourTheme::CatppuccinMocha,
         discord_options: DiscordOptions {
             auto_reconnect: false,
             clear_on_pause: false,

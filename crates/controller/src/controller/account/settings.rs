@@ -5,7 +5,7 @@ use featherplay_core::player::Input;
 use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
-    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme, DesktopLyrics,
     DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey, Settings,
     SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
 };
@@ -149,6 +149,8 @@ pub enum Change {
     SidebarCollapsed(bool),
     /// The player bar's visualizer (the window applies it).
     BarVisualizer(BarVisualizer),
+    /// The colour theme (the window applies it).
+    ColourTheme(ColourTheme),
 }
 
 impl Change {
@@ -239,6 +241,7 @@ impl Change {
             Change::MainWindow(v) => s.main_window = Some(v),
             Change::SidebarCollapsed(v) => s.sidebar_collapsed = v,
             Change::BarVisualizer(v) => s.bar_visualizer = v,
+            Change::ColourTheme(v) => s.colour_theme = v,
         }
     }
 }

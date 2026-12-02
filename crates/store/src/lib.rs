@@ -24,7 +24,7 @@ pub use session::{
     save_session_position,
 };
 pub use settings::{
-    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, DiscordOptions,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme, DiscordOptions,
     DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, Settings,
     SkipSilence, StreamingQuality, ThemeMode,
 };

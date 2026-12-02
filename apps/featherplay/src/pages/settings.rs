@@ -64,7 +64,7 @@ pub use scrobbling::{
 pub use shortcuts::show_shortcuts_for_snapshot;
 pub use sound::show_sound_for_snapshot;
 pub use startup::use_entry as use_autostart_entry;
-pub use window::{apply_theme, check_hotkeys};
+pub use window::{apply_colour_theme, apply_theme, check_hotkeys};
 
 use discord::{
     discord_options, show_discord, show_preview, status_text_choice, time_choice, unlight,
@@ -392,6 +392,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     ui.global::<Theme>()
         .on_dark_changed(move |_| follow::theme_changed(&c));
+    crate::palettes::apply(&ui, SETTINGS.with(|s| s.borrow().colour_theme));
     apply_theme(ctx, theme);
     follow::set_accent(ctx, accent, custom);
 

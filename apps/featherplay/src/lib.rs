@@ -56,6 +56,7 @@ pub mod mouse_nav;
 pub mod not_for_me;
 pub mod offscreen;
 pub mod pages;
+pub mod palettes;
 #[cfg(feature = "perf-harness")]
 pub mod perf;
 pub mod playlist_menu;

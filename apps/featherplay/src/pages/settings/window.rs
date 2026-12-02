@@ -6,14 +6,14 @@ use std::rc::Rc;
 
 use featherplay_core::tr;
 use featherplay_integrations::parse_hotkey;
-use featherplay_store::{Accent, AccentColour, CardSize, CloseAction, Hotkeys, ThemeMode};
+use featherplay_store::{Accent, AccentColour, CardSize, CloseAction, ColourTheme, Hotkeys, ThemeMode};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{SETTINGS, commit};
 use crate::app::Ctx;
 use crate::controller::Change;
 use crate::ui::{AccentSwatch, Appearance, SettingsData, Theme};
-use crate::{follow, language, shell};
+use crate::{follow, language, palettes, shell};
 
 /// Offered when the hotkeys are first switched on.
 pub(super) const DEFAULT_HOTKEYS: [&str; 3] = ["Ctrl+Alt+Space", "Ctrl+Alt+Right", "Ctrl+Alt+Left"];
@@ -76,13 +76,36 @@ pub(super) fn open_colour_settings(ctx: &Ctx) {
     });
 }
 
-/// Shows `mode` (live, without saving): `--snapshot --theme` forces Dark or Light this way.
+/// Shows `mode` (live, without saving): `--snapshot --theme` forces Dark or Light this way. A
+/// colour theme's palette brings its own light or dark, which wins.
 pub fn apply_theme(ctx: &Ctx, mode: ThemeMode) {
     let Some(ui) = ctx.window() else { return };
+    let mode = match palettes::dark(SETTINGS.with(|s| s.borrow().colour_theme)) {
+        Some(true) => ThemeMode::Dark,
+        Some(false) => ThemeMode::Light,
+        None => mode,
+    };
     // Until the flip's crossfade starts (`follow::theme_changed`).
     follow::hold(&ui);
     ui.global::<Theme>().invoke_apply(appearance(mode));
     ui.global::<SettingsData>().set_appearance(appearance(mode));
+}
+
+/// Shows the colour theme `theme` (live, without saving), with its light or dark, or the
+/// Appearance setting's for the default.
+pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
+    let Some(ui) = ctx.window() else { return };
+    SETTINGS.with(|s| s.borrow_mut().colour_theme = theme);
+    palettes::apply(&ui, theme);
+    apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
+}
+
+pub(super) fn pick_colour_theme(ctx: &Ctx, theme: ColourTheme) {
+    if SETTINGS.with(|s| s.borrow().colour_theme == theme) {
+        return;
+    }
+    apply_colour_theme(ctx, theme);
+    commit(ctx, Change::ColourTheme(theme));
 }
 
 pub(super) fn pick_theme(ctx: &Ctx, mode: ThemeMode) {

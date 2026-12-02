@@ -75,6 +75,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 i-slint-backend-winit = { workspace = true }
 
 [dev-dependencies]
+# The settings file's names for the colour themes (`palettes`' tests); the store's own.
+toml = { workspace = true }
 # The text layout cache's counters (`testing`), for `tests/app/list_text_measure.rs`.
 i-slint-core = { workspace = true, features = ["testing"] }
 # This thread's cycles, the process's priority, its private bytes, heaps and allocations,

@@ -11,6 +11,7 @@
 //! and so another accent; past the radio, its first track wears the cover of one of the
 //! artist fixture's albums and singles. `--shuffle` shows Shuffle on, a lit toggle.
 //! `--visualizer` shows the player bar's visualizer in that mode, still, with a made-up sound.
+//! `--palette` draws in a colour theme (`palettes::key`), light or dark as it is.
 //! `--backdrop` draws the window as it goes over that system backdrop: the PNG's alpha is
 //! what DWM's material shows through.
 
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::fixtures::Fixtures;
 use featherplay_core::model::{AlbumRef, ArtistRef, Track};
-use featherplay_store::{BarVisualizer, Paths, ThemeMode};
+use featherplay_store::{BarVisualizer, ColourTheme, Paths, ThemeMode};
 use i_slint_core::accessibility::AccessibleStringProperty;
 use i_slint_core::item_tree::ItemRc;
 use i_slint_core::items::AccessibleRole;
@@ -157,6 +158,8 @@ pub struct SnapshotOptions {
     pub shuffle: bool,
     /// The player bar's visualizer, still (`visualizer::show_still`).
     pub visualizer: BarVisualizer,
+    /// The colour theme, its light or dark winning over `dark`.
+    pub colour_theme: ColourTheme,
     /// `Theme.backdrop`: 0 Solid, 1 Mica, 2 Mica Alt.
     pub backdrop: i32,
     /// The language to render in ("" or "en" for English), as Settings > Window picks it.
@@ -475,6 +478,7 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     frame.set_drawer_open(o.drawer_open);
     frame.set_volume_open(o.volume_open);
     // After `wire` applied the saved Appearance setting and the page showed it.
+    crate::pages::settings::apply_colour_theme(&scene.ctx, o.colour_theme);
     scene.theme(o.dark);
     ui.global::<Theme>().set_backdrop(o.backdrop);
     let settle = || scene.settle();
