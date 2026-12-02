@@ -7,7 +7,7 @@ import { Theme, Appearance, Curves } from "../../theme.slint";
 import { Frame } from "../../nav.slint";
 import { Body, KeyReveal, TextLink, Pill } from "../../parts.slint";
 import { Chips } from "../content.slint";
-import { SettingId, SettingKey, SettingsData, SettingsDialog, SettingsSearch } from "data.slint";
+import { SettingId, SettingKey, SettingsData, SettingsDialog, SettingsSearch, ThemeCard } from "data.slint";
 import { ExpanderBody, ExpandSwitch, Field, Group, DropdownRow, Rows, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
 import { QuickKeyRows } from "quick_key.slint";
 
@@ -47,6 +47,118 @@ component Swatch inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// A colour theme on the Theme row: a small window in its colours (the sidebar, the page, a
+// card with a line of text and the accent), its name under it, ringed in `text1` when it's
+// the one picked.
+component ThemeChoice inherits Rectangle {
+    in property <ThemeCard> theme;
+    in property <bool> selected;
+    callback clicked();
+    width: 112px;
+    height: 104px;
+    accessible-role: radio-button;
+    accessible-label: root.theme.name;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    preview := Rectangle {
+        y: 0;
+        height: 64px;
+        border-radius: Theme.r-m;
+        clip: true;
+        background: root.theme.ground;
+        Rectangle {
+            x: 0;
+            width: 24px;
+            background: root.theme.sidebar;
+        }
+        Rectangle {
+            x: 32px;
+            y: 10px;
+            width: parent.width - 40px;
+            height: parent.height - 20px;
+            border-radius: Theme.r-s;
+            background: root.theme.card;
+            Rectangle {
+                x: 8px;
+                y: 9px;
+                width: parent.width - 30px;
+                height: 4px;
+                border-radius: 2px;
+                background: root.theme.text;
+            }
+            Rectangle {
+                x: 8px;
+                y: 19px;
+                width: (parent.width - 30px) * 0.6;
+                height: 4px;
+                border-radius: 2px;
+                background: root.theme.text.transparentize(0.45);
+            }
+            Rectangle {
+                x: parent.width - 18px;
+                y: parent.height - 18px;
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: root.theme.accent;
+            }
+        }
+    }
+    // The ring, outside the card, and the hover's veil over it.
+    Rectangle {
+        x: -3px;
+        y: -3px;
+        width: preview.width + 6px;
+        height: preview.height + 6px;
+        border-radius: Theme.r-m + 3px;
+        border-width: root.selected ? 2px : (ta.has-hover ? 1px : 0px);
+        border-color: root.selected ? Theme.text1 : Theme.hairline;
+    }
+    Rectangle {
+        height: preview.height;
+        y: 0;
+        border-radius: Theme.r-m;
+        border-width: 1px;
+        border-color: Theme.card-edge;
+    }
+    // Two lines at most: "Catppuccin" over its flavour.
+    Body {
+        y: preview.height + 4px;
+        width: root.width;
+        height: root.height - preview.height - 4px;
+        text: root.theme.name;
+        horizontal-alignment: center;
+        vertical-alignment: top;
+        wrap: word-wrap;
+        overflow: clip;
+        color: root.selected ? Theme.text1 : Theme.text2;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The Theme row's choices, as many to a line as the row has room for.
+component ThemeChoices inherits Rectangle {
+    property <length> step-x: 112px + Theme.s4;
+    property <length> step-y: 104px + Theme.s2;
+    property <int> per-line: max(1, floor((root.width + Theme.s4) / root.step-x));
+    property <int> lines: ceil(SettingsData.colour-themes.length / root.per-line);
+    preferred-width: SettingsData.colour-themes.length * root.step-x - Theme.s4;
+    min-width: 112px;
+    preferred-height: root.lines * root.step-y - Theme.s2;
+    min-height: self.preferred-height;
+    for theme[i] in SettingsData.colour-themes: ThemeChoice {
+        x: mod(i, root.per-line) * root.step-x;
+        y: floor(i / root.per-line) * root.step-y;
+        theme: theme;
+        selected: SettingsData.colour-theme == i;
+        clicked => { SettingsData.pick-colour-theme(i); }
     }
 }
 
@@ -151,7 +263,8 @@ component HueSlider inherits Rectangle {
     }
 }
 
-// The Accent row's choices: "From the cover", the colours, and the custom colour. In a row
+// The Accent row's choices: "From the theme" while a colour theme is on, "From the cover",
+// the colours, and the custom colour. In a row
 // too narrow for them on one line (a narrow window), the colours go on a line of their own
 // under the chip. Worked out when the width changes, not bound to it, so the row's height
 // feeds nothing back into its width.
@@ -172,13 +285,16 @@ component AccentChoices inherits Rectangle {
     max-width: root.line-w;
     preferred-height: root.two-lines ? 36px + Theme.s2 + 32px : 36px;
     min-height: self.preferred-height;
+    // "From the theme" (`Accent::Theme`, after the custom colour in `Accent::ALL`) comes first
+    // while a colour theme is on, which has an accent of its own.
+    property <int> from-theme: SettingsData.accents.length + 2;
     chip := Chips {
         x: 0;
         y: 0;
         width: min(self.preferred-width, root.width);
-        labels: [@tr("From the cover")];
-        active: SettingsData.accent == 0 ? 0 : -1;
-        selected => { SettingsData.pick-accent(0); }
+        labels: Theme.themed ? [@tr("From the theme"), @tr("From the cover")] : [@tr("From the cover")];
+        active: Theme.themed ? (SettingsData.accent == root.from-theme ? 0 : (SettingsData.accent == 0 ? 1 : -1)) : (SettingsData.accent == 0 ? 0 : -1);
+        selected(i) => { SettingsData.pick-accent(Theme.themed && i == 0 ? root.from-theme : 0); }
     }
     property <length> swatches-x: root.two-lines ? 0px : chip.preferred-width + Theme.s2;
     property <length> swatches-y: root.two-lines ? 36px + Theme.s2 : 2px;
@@ -403,9 +519,16 @@ export component WindowSection inherits Group {
             topic: 18;
             SettingRow {
                 divider: false;
+                label: @tr("Theme");
+                search: SettingId.colour-theme;
+                detail: @tr("Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring their own light or dark.");
+                ThemeChoices { }
+            }
+            SettingRow {
                 label: @tr("Appearance");
                 search: SettingId.appearance;
-                detail: SettingsData.on-windows ? @tr("System follows Windows' light or dark mode.") : @tr("System follows your desktop's light or dark mode.");
+                detail: Theme.themed ? @tr("The theme sets light or dark. This applies to the Default theme.")
+                    : SettingsData.on-windows ? @tr("System follows Windows' light or dark mode.") : @tr("System follows your desktop's light or dark mode.");
                 Segmented {
                     labels: [@tr("appearance" => "Dark"), @tr("appearance" => "Light"), @tr("appearance" => "System")];
                     active: SettingsData.appearance == Appearance.dark ? 0 : (SettingsData.appearance == Appearance.light ? 1 : 2);
@@ -509,7 +632,8 @@ export component WindowSection inherits Group {
             SettingRow {
                 label: @tr("Accent");
                 search: SettingId.accent;
-                detail: @tr("From the cover takes the colour of the song that's playing, and a plain grey when the art has none.");
+                detail: Theme.themed ? @tr("From the theme takes the colour theme's own. From the cover takes the colour of the song that's playing, and a plain grey when the art has none.")
+                    : @tr("From the cover takes the colour of the song that's playing, and a plain grey when the art has none.");
                 AccentChoices { }
             }
             if SettingsData.accent == SettingsData.accents.length + 1 && !SettingsSearch.hit(SettingId.accent).hidden: CustomPicker { }

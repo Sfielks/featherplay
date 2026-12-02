@@ -112,16 +112,19 @@ export global Theme {
     // "on" or selected (the play button, tabs, chips, switches, checks, the bar's toggles) is
     // neutral: the solid, or a neutral round or tonal fill. AA (4.5:1) against the ground,
     // the bar, panels and cards, so it reads as a mark on every surface.
-    out property <color> plain-accent: themed ? palette.accent : pick(preset-dark, preset-light);
+    // The accent is the colour theme's own (Accent "From the theme", `src/follow.rs`); its
+    // visualizer sweep is the palette's too.
+    in-out property <bool> theme-accent: false;
+    out property <color> plain-accent: themed && theme-accent ? palette.accent : pick(preset-dark, preset-light);
     out property <color> accent: follow ? follow-accent : plain-accent;
     // The player bar's visualizer (`bar_scope.slint`): its colours sweep across the bar from the
     // bass (`scope-low`) through `scope-mid` to the treble (`scope-high`), Spotifast's way: the
     // accent, and the accent turned a sixth of the way round the colour wheel, so it follows
     // the cover. A palette can name all three. `scope-strength` scales every layer's alpha:
     // over a light bar the same colour has to paint more strongly, or white washes it out.
-    out property <color> scope-low: themed && !follow ? palette.scope-low : accent;
-    out property <color> scope-high: themed && !follow ? palette.scope-high : hsv(mod(accent.to-hsv().hue + 60, 360), accent.to-hsv().saturation, accent.to-hsv().value);
-    out property <color> scope-mid: themed && !follow ? palette.scope-mid : scope-low.mix(scope-high, 0.5);
+    out property <color> scope-low: themed && theme-accent ? palette.scope-low : accent;
+    out property <color> scope-high: themed && theme-accent ? palette.scope-high : hsv(mod(accent.to-hsv().hue + 60, 360), accent.to-hsv().saturation, accent.to-hsv().value);
+    out property <color> scope-mid: themed && theme-accent ? palette.scope-mid : scope-low.mix(scope-high, 0.5);
     out property <float> scope-strength: between(1, 1.5);
 
     // Grounds and surfaces, neutral greys. Dark is near-black, the sidebar a step darker,

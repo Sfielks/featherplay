@@ -5759,3 +5759,37 @@ msgstr "[Restore]"
 #: ui/top_bar.slint:974
 msgid "Maximise"
 msgstr "[Maximise]"
+
+#: src/pages/settings/search.rs:552 ui/pages/settings/window.slint:497
+msgid "Theme"
+msgstr "[Theme]"
+
+#: src/pages/settings/search.rs:554 src/pages/settings/window.rs:155
+msgctxt "colour theme"
+msgid "Default"
+msgstr "[Default]"
+
+#: src/pages/settings/search.rs:564
+msgctxt "search keywords"
+msgid "colour, color, palette, skin, dark mode, light mode"
+msgstr "[colour, color, palette, skin, dark mode, light mode]"
+
+#: src/pages/settings/search.rs:1023 ui/pages/settings/window.slint:499
+msgid ""
+"Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring "
+"their own light or dark."
+msgstr "[Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring their own light or dark.]"
+
+#: src/pages/settings/window.rs:227 ui/pages/settings/window.slint:282
+msgid "From the theme"
+msgstr "[From the theme]"
+
+#: ui/pages/settings/window.slint:505
+msgid "The theme sets light or dark. This applies to the Default theme."
+msgstr "[The theme sets light or dark. This applies to the Default theme.]"
+
+#: ui/pages/settings/window.slint:574
+msgid ""
+"From the theme takes the colour theme's own. From the cover takes the colour "
+"of the song that's playing, and a plain grey when the art has none."
+msgstr "[From the theme takes the colour theme's own. From the cover takes the colour of the song that's playing, and a plain grey when the art has none.]"

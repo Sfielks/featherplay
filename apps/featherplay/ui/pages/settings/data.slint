@@ -93,6 +93,17 @@ export enum ListenBrainzState {
 }
 
 // A fixed accent on the page: its name and its colour in each theme.
+// A colour theme on Settings' Theme row (`src/pages/settings/window.rs`): its name and the
+// colours its preview card is drawn in.
+export struct ThemeCard {
+    name: string,
+    ground: color,
+    sidebar: color,
+    card: color,
+    text: color,
+    accent: color,
+}
+
 export struct AccentSwatch {
     name: string,
     dark: color,
@@ -215,6 +226,7 @@ export enum SettingId {
     start-minimised,
     close-action,
     tray-click-opens-window,
+    colour-theme,
     appearance,
     title-bar,
     backdrop,
@@ -460,6 +472,10 @@ export global SettingsData {
     in property <bool> offer-languages;
     in property <[string]> language-names;
     in property <int> language;
+    // The colour theme: its place in `colour-themes` (`ColourTheme::ALL`, the default first).
+    in property <int> colour-theme;
+    in property <[ThemeCard]> colour-themes;
+    callback pick-colour-theme(int);
     // The Accent setting: 0 from the cover, then `accents` (Red first), then the custom
     // colour (`accents.length + 1`).
     in property <int> accent;

@@ -6,13 +6,15 @@ use std::rc::Rc;
 
 use featherplay_core::tr;
 use featherplay_integrations::parse_hotkey;
-use featherplay_store::{Accent, AccentColour, CardSize, CloseAction, ColourTheme, Hotkeys, ThemeMode};
+use featherplay_store::{
+    Accent, AccentColour, CardSize, CloseAction, ColourTheme, Hotkeys, ThemeMode,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{SETTINGS, commit};
 use crate::app::Ctx;
 use crate::controller::Change;
-use crate::ui::{AccentSwatch, Appearance, SettingsData, Theme};
+use crate::ui::{AccentSwatch, Appearance, SettingsData, Theme, ThemeCard};
 use crate::{follow, language, palettes, shell};
 
 /// Offered when the hotkeys are first switched on.
@@ -80,15 +82,16 @@ pub(super) fn open_colour_settings(ctx: &Ctx) {
 /// colour theme's palette brings its own light or dark, which wins.
 pub fn apply_theme(ctx: &Ctx, mode: ThemeMode) {
     let Some(ui) = ctx.window() else { return };
-    let mode = match palettes::dark(SETTINGS.with(|s| s.borrow().colour_theme)) {
+    // The Appearance chips keep the setting; the window shows the palette's.
+    ui.global::<SettingsData>().set_appearance(appearance(mode));
+    let shown = match palettes::dark(SETTINGS.with(|s| s.borrow().colour_theme)) {
         Some(true) => ThemeMode::Dark,
         Some(false) => ThemeMode::Light,
         None => mode,
     };
     // Until the flip's crossfade starts (`follow::theme_changed`).
     follow::hold(&ui);
-    ui.global::<Theme>().invoke_apply(appearance(mode));
-    ui.global::<SettingsData>().set_appearance(appearance(mode));
+    ui.global::<Theme>().invoke_apply(appearance(shown));
 }
 
 /// Shows the colour theme `theme` (live, without saving), with its light or dark, or the
@@ -96,16 +99,36 @@ pub fn apply_theme(ctx: &Ctx, mode: ThemeMode) {
 pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
     let Some(ui) = ctx.window() else { return };
     SETTINGS.with(|s| s.borrow_mut().colour_theme = theme);
+    ui.global::<SettingsData>()
+        .set_colour_theme(colour_theme_index(theme));
     palettes::apply(&ui, theme);
     apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
 }
 
-pub(super) fn pick_colour_theme(ctx: &Ctx, theme: ColourTheme) {
-    if SETTINGS.with(|s| s.borrow().colour_theme == theme) {
+/// A colour theme picked. From the default to a theme, the accent becomes the theme's own; back
+/// to the default from "From the theme", it's from the cover again. Between themes it stays.
+fn pick_colour_theme(ctx: &Rc<Ctx>, theme: ColourTheme) {
+    let (was, accent) = SETTINGS.with(|s| {
+        let s = s.borrow();
+        (s.colour_theme, s.accent)
+    });
+    if was == theme {
         return;
     }
     apply_colour_theme(ctx, theme);
     commit(ctx, Change::ColourTheme(theme));
+    let to = match (was, theme) {
+        (ColourTheme::Default, _) => Accent::Theme,
+        (_, ColourTheme::Default) if accent == Accent::Theme => Accent::Cover,
+        _ => accent,
+    };
+    if to != accent {
+        pick_accent(ctx, accent_index(to));
+    } else {
+        // The same choice, now of another palette (or the cover's again).
+        let custom = SETTINGS.with(|s| s.borrow().custom_accent);
+        follow::set_accent(ctx, accent, custom);
+    }
 }
 
 pub(super) fn pick_theme(ctx: &Ctx, mode: ThemeMode) {
@@ -151,11 +174,64 @@ pub(super) fn pick_language(ctx: &Ctx, i: i32) {
     language::apply(&language::for_setting(code));
 }
 
-/// The preset accents for the page's swatches, in `Accent::ALL`'s order between "From the
-/// cover" and the custom colour, which the page draws itself.
+/// The Theme row's choices, in `ColourTheme::ALL`'s order: the default in its dark greys and
+/// red, then each palette.
+pub(super) fn colour_theme_cards() -> ModelRc<ThemeCard> {
+    let c = |hex: u32| slint::Color::from_argb_encoded(0xFF00_0000 | hex);
+    let cards: Vec<ThemeCard> = ColourTheme::ALL
+        .iter()
+        .map(|&t| {
+            let name = match t {
+                ColourTheme::Default => tr!("colour theme" => "Default").into(),
+                other => palettes::name(other).into(),
+            };
+            match palettes::def(t) {
+                Some(d) => ThemeCard {
+                    name,
+                    ground: c(d.ground),
+                    sidebar: c(d.sidebar),
+                    card: c(d.card),
+                    text: c(d.text1),
+                    accent: c(d.accent),
+                },
+                None => ThemeCard {
+                    name,
+                    ground: c(0x0F0F0F),
+                    sidebar: c(0x030303),
+                    card: c(0x212121),
+                    text: c(0xFFFFFF),
+                    accent: c(0xFF3B55),
+                },
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(cards))
+}
+
+/// The colour theme's place on the Theme row.
+pub(super) fn colour_theme_index(t: ColourTheme) -> i32 {
+    ColourTheme::ALL.iter().position(|&x| x == t).unwrap_or(0) as i32
+}
+
+/// The Theme row's card `i` picked.
+pub(super) fn pick_colour_theme_at(ctx: &Rc<Ctx>, i: i32) {
+    let Some(&theme) = usize::try_from(i)
+        .ok()
+        .and_then(|i| ColourTheme::ALL.get(i))
+    else {
+        return;
+    };
+    if let Some(ui) = ctx.window() {
+        ui.global::<SettingsData>().set_colour_theme(i);
+    }
+    pick_colour_theme(ctx, theme);
+}
+
+/// The preset accents for the page's swatches (`Accent::COLOURS`), between "From the cover"
+/// and the custom colour, which the page draws itself.
 pub(super) fn accent_swatches() -> ModelRc<AccentSwatch> {
     let colour = |hex: u32| slint::Color::from_argb_encoded(0xFF00_0000 | hex);
-    let swatches: Vec<AccentSwatch> = Accent::ALL[1..Accent::ALL.len() - 1]
+    let swatches: Vec<AccentSwatch> = Accent::COLOURS
         .iter()
         .map(|&a| {
             let (dark, light) = follow::preset(a);
@@ -178,6 +254,7 @@ fn accent_name(a: Accent) -> &'static str {
         Accent::Teal => tr!("Teal"),
         Accent::Violet => tr!("Violet"),
         Accent::Custom => tr!("Custom colour"),
+        Accent::Theme => tr!("From the theme"),
     }
 }
 
@@ -423,12 +500,17 @@ mod tests {
 
     #[test]
     fn every_accent_has_a_place_on_the_page() {
-        // The swatches are `Accent::ALL` between these two.
+        // The swatches are `Accent::ALL` between these two, then "From the theme".
         assert_eq!(accent_index(Accent::Cover), 0, "From the cover comes first");
         assert_eq!(
             accent_index(Accent::Custom),
-            Accent::ALL.len() as i32 - 1,
-            "the custom colour comes last, after the swatches"
+            Accent::COLOURS.len() as i32 + 1,
+            "the custom colour comes after the swatches"
+        );
+        assert_eq!(
+            accent_index(Accent::Theme),
+            Accent::COLOURS.len() as i32 + 2,
+            "From the theme comes after the custom colour (the page's `from-theme`)"
         );
     }
 

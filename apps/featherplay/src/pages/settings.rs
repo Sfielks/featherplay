@@ -83,9 +83,10 @@ use sound::{
 };
 use window::{
     CLOSE_ACTIONS, accent_index, accent_swatches, appearance, close_action_index,
-    custom_hex_entered, custom_hue_moved, fill_default_hotkeys, hotkeys_edited,
-    open_colour_settings, pick_accent, pick_backdrop, pick_card_size, pick_language, pick_theme,
-    show_card_size, show_custom, show_languages, theme_mode,
+    colour_theme_cards, colour_theme_index, custom_hex_entered, custom_hue_moved,
+    fill_default_hotkeys, hotkeys_edited, open_colour_settings, pick_accent, pick_backdrop,
+    pick_card_size, pick_colour_theme_at, pick_language, pick_theme, show_card_size, show_custom,
+    show_languages, theme_mode,
 };
 
 /// Shown with `--fixtures`, so snapshots don't depend on the machine.
@@ -411,6 +412,8 @@ pub fn init(ctx: &Rc<Ctx>) {
         if let Some(c) = weak.upgrade() {
             if let Some(ui) = c.window() {
                 ui.global::<SettingsData>().set_accents(accent_swatches());
+                ui.global::<SettingsData>()
+                    .set_colour_themes(colour_theme_cards());
             }
             show_languages(&c);
         }
@@ -438,6 +441,8 @@ pub fn init(ctx: &Rc<Ctx>) {
     data.on_pick_device(move |i| pick_device(&c, i));
     let c = ctx.clone();
     data.on_pick_appearance(move |a| pick_theme(&c, theme_mode(a)));
+    let c = ctx.clone();
+    data.on_pick_colour_theme(move |i| pick_colour_theme_at(&c, i));
     let c = ctx.clone();
     data.on_pick_backdrop(move |i| pick_backdrop(&c, i));
     let c = ctx.clone();
@@ -758,6 +763,7 @@ fn show(ctx: &Ctx) {
     ui.global::<SidebarData>()
         .set_show_stats(s.keep_listening_stats);
     data.set_accent(accent_index(s.accent));
+    data.set_colour_theme(colour_theme_index(s.colour_theme));
     data.set_appearance(appearance(s.theme));
     data.set_hotkeys(s.hotkeys.is_some());
     if let Some(h) = &s.hotkeys {

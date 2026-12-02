@@ -145,7 +145,8 @@ fn typing_filters_the_rows_and_the_index_counts_them() {
     assert!(find(&scene, "Crossfade").is_some());
     // The keys stay in the field until the next Escape, which leaves it.
     type_text(&scene, "dark");
-    assert_eq!(counts(&scene), [0, 0, 0, 0, 0, 0, 1, 0]);
+    // Window's Theme and Appearance.
+    assert_eq!(counts(&scene), [0, 0, 0, 0, 0, 0, 2, 0]);
     tap(scene.ui.window(), Key::Escape.into());
     tap(scene.ui.window(), Key::Escape.into());
     scene.settle();
@@ -308,7 +309,8 @@ fn the_top_bar_is_the_settings_search_on_settings() {
     ctrl(&scene, "f");
     type_text(&scene, "dark");
     assert_eq!(search.get_query(), "dark");
-    assert_eq!(counts(&scene), [0, 0, 0, 0, 0, 0, 1, 0]);
+    // Window's Theme and Appearance.
+    assert_eq!(counts(&scene), [0, 0, 0, 0, 0, 0, 2, 0]);
 
     // Leaving Settings and coming back, the search is gone.
     scene.open("home").expect("home");

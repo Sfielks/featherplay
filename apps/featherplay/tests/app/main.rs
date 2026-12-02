@@ -83,6 +83,7 @@ mod card_hint;
 mod card_size;
 mod card_veil;
 mod close_choice;
+mod colour_theme;
 mod content_fade;
 mod cover_crossfade;
 mod covers_kept;

@@ -8,10 +8,10 @@ use featherplay_core::model::{
 use featherplay_core::player::{Input, PlaybackPrefs, Player, Status};
 use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
-    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme, DesktopLyrics,
-    DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness, LyricsSize,
-    Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize, ThemeMode,
-    WindowPlace, load_client_version, load_session, save_client_version, save_session,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
+    DesktopLyrics, DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness,
+    LyricsSize, Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize,
+    ThemeMode, WindowPlace, load_client_version, load_session, save_client_version, save_session,
     save_session_position, write_atomic,
 };
 
@@ -536,6 +536,7 @@ fn each_choice_is_spelled_the_same_in_the_file() {
         ("teal", Accent::Teal),
         ("violet", Accent::Violet),
         ("custom", Accent::Custom),
+        ("theme", Accent::Theme),
     ];
     assert_eq!(accents.map(|(_, a)| a), Accent::ALL, "a row per accent");
     for (name, accent) in accents {

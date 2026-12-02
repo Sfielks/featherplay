@@ -418,6 +418,8 @@ pub enum CloseAction {
 /// The Accent setting: the colour of the app's marks and fills (progress, the play button,
 /// switches, the selected chip). `Cover` takes it from the current cover and falls back to
 /// `Red` when there's no cover or the art is grey. `Custom` is `Settings::custom_accent`.
+/// `Theme` is the colour theme's own accent (`Settings::colour_theme`), and from the cover
+/// under the default theme, which has none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
@@ -429,11 +431,14 @@ pub enum Accent {
     Teal,
     Violet,
     Custom,
+    Theme,
 }
 
 impl Accent {
-    /// Every choice, in the order Settings shows them.
-    pub const ALL: [Accent; 7] = [
+    /// Every choice, in the order of Settings' places for them: "From the cover", the
+    /// colours, the custom colour, then "From the theme" (shown first while a colour theme is
+    /// on, `ui/pages/settings/window.slint`).
+    pub const ALL: [Accent; 8] = [
         Accent::Cover,
         Accent::Red,
         Accent::Rose,
@@ -441,6 +446,16 @@ impl Accent {
         Accent::Teal,
         Accent::Violet,
         Accent::Custom,
+        Accent::Theme,
+    ];
+
+    /// The fixed colours, the page's swatches.
+    pub const COLOURS: [Accent; 5] = [
+        Accent::Red,
+        Accent::Rose,
+        Accent::Amber,
+        Accent::Teal,
+        Accent::Violet,
     ];
 }
 

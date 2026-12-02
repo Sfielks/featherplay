@@ -479,6 +479,14 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     frame.set_volume_open(o.volume_open);
     // After `wire` applied the saved Appearance setting and the page showed it.
     crate::pages::settings::apply_colour_theme(&scene.ctx, o.colour_theme);
+    // As a theme picked in Settings: its own accent.
+    if o.colour_theme != ColourTheme::Default {
+        crate::follow::set_accent(
+            &scene.ctx,
+            featherplay_store::Accent::Theme,
+            featherplay_store::AccentColour::default(),
+        );
+    }
     scene.theme(o.dark);
     ui.global::<Theme>().set_backdrop(o.backdrop);
     let settle = || scene.settle();

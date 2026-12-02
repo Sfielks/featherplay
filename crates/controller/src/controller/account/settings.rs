@@ -5,9 +5,10 @@ use featherplay_core::player::Input;
 use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
-    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme, DesktopLyrics,
-    DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey, Settings,
-    SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
+    Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
+    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey,
+    Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret,
+    set_secret,
 };
 
 use super::start_presence;

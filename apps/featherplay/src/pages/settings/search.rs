@@ -76,7 +76,8 @@ fn topic(id: SettingId) -> usize {
         | S::StartMinimised
         | S::CloseAction
         | S::TrayClickOpensWindow => 17,
-        S::Appearance
+        S::ColourTheme
+        | S::Appearance
         | S::TitleBar
         | S::Backdrop
         | S::FrostedGlass
@@ -580,6 +581,23 @@ fn table() -> Vec<Row> {
             tr!("Turn off the mini player"),
             &[],
             tr!("search keywords" => "tray"),
+        ),
+        row(
+            SettingId::ColourTheme,
+            6,
+            tr!("Theme"),
+            &[
+                tr!("colour theme" => "Default"),
+                "Catppuccin Mocha",
+                "Catppuccin Macchiato",
+                "Catppuccin Frappé",
+                "Catppuccin Latte",
+                "Dracula",
+                "Nord",
+                "Gruvbox Dark",
+                "Gruvbox Light",
+            ],
+            tr!("search keywords" => "colour, color, palette, skin, dark mode, light mode"),
         ),
         row(
             SettingId::Appearance,
@@ -1094,6 +1112,9 @@ impl View {
             }
             S::TrayClickOpensWindow => tr!(
                 "Clicking the tray icon opens the main window instead. Right-click always shows the menu."
+            ),
+            S::ColourTheme => tr!(
+                "Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring their own light or dark."
             ),
             S::Appearance if win => tr!("System follows Windows' light or dark mode."),
             S::Appearance => tr!("System follows your desktop's light or dark mode."),
