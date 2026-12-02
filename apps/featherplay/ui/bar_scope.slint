@@ -42,10 +42,10 @@ component ScopePath inherits Path {
     stroke-line-join: round;
 }
 
-// Laid over the whole bar. The bars keep `inset` (the bar's radius) from either end, clear of
-// the rounded corners they'd rise into; the line runs from end to end, its swing tapering to
-// nothing there (`visualizer::line`), so it meets the sides at the middle, where they're
-// straight.
+// Laid over the whole bar, both from end to end. The bars are clipped to the bar's rounded
+// shape (`inset`, its radius), so the first and last round off at the foot as the bar does;
+// the line's swing tapers to nothing at the ends (`visualizer::line`), so it meets the sides
+// at the middle, where they're straight, and needs no clip.
 export component BarScopeView inherits Rectangle {
     in property <length> inset;
     property <float> strength: Theme.between(1, 1.5);
@@ -57,18 +57,17 @@ export component BarScopeView inherits Rectangle {
     }
 
     if BarScope.mode == BarScopeMode.blocks: Rectangle {
+        clip: true;
+        border-radius: root.inset;
         // The bass's glow, the bar's lower half, deepening toward the foot.
         Rectangle {
             y: root.height / 2;
             height: root.height / 2;
-            border-bottom-left-radius: root.inset;
-            border-bottom-right-radius: root.inset;
             background: @linear-gradient(180deg, transparent 0%, root.low.with-alpha(0.35 * root.strength * BarScope.bass * BarScope.bass) 100%);
         }
         // The bars, their glow the same shape's soft edge.
         if BarScope.commands != "": ScopePath {
-            x: root.inset;
-            width: root.width - 2 * root.inset;
+            width: root.width;
             height: root.height;
             commands: BarScope.commands;
             fill: root.sweep(0.22);
@@ -76,8 +75,7 @@ export component BarScopeView inherits Rectangle {
             stroke-width: 3px;
         }
         if BarScope.caps != "": ScopePath {
-            x: root.inset;
-            width: root.width - 2 * root.inset;
+            width: root.width;
             height: root.height;
             commands: BarScope.caps;
             fill: root.sweep(0.7);

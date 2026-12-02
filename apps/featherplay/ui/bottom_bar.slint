@@ -1126,8 +1126,8 @@ export component BottomBar inherits Rectangle {
         border-color: Theme.glass-rim;
     }
 
-    // The visualizer (`bar_scope.slint`), behind everything that follows; it keeps clear of
-    // the rounded ends itself, so it needs no clip.
+    // The visualizer (`bar_scope.slint`), behind everything that follows; it keeps to the
+    // bar's rounded ends itself.
     BarScopeView {
         x: 0;
         y: 0;
