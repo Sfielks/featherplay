@@ -176,6 +176,14 @@ All off until you turn them on, except Match song volumes.
   Acrylic backdrop to the floating mini player and quick search windows so they blur what sits
   behind them on the desktop (on Mica or Mica Alt they follow that background instead). It
   turns itself off in a contrast theme or when the processor draws.
+- **Player bar visualizer** (Settings > Window; by [babaruh](https://github.com/babaruh),
+  [#27](https://github.com/candygoogy/featherplay/pull/27)): Off (the default), Bars or Line,
+  drawn on the player bar's lowest fifth, under the seek line, so it never crosses the title,
+  the times or a button. Bars show the spectrum in the bar's ink at a low alpha with a 2 px cap
+  in the accent; Line is the waveform as one 1.25 px accent line. It follows the sound after
+  the equalizer but not the volume. With Windows' animation effects off it draws nothing (the
+  choice is kept), and in the narrowest bar, where the seek line runs along the foot, it steps
+  aside. It reads the sound only while it draws: a song plays and the window shows.
 - **Card size** (Compact, Standard or Large, in Settings > Window and on Library's Playlists,
   Albums and Artists tabs) sets card density across Library, Search and artist discographies,
   adjusting column count to the window width.

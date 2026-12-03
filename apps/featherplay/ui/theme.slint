@@ -77,15 +77,6 @@ export global Theme {
     // the bar, panels and cards, so it reads as a mark on every surface.
     out property <color> plain-accent: pick(preset-dark, preset-light);
     out property <color> accent: follow ? follow-accent : plain-accent;
-    // The player bar's visualizer (`bar_scope.slint`): its colours sweep across the bar from the
-    // bass (`scope-low`) through `scope-mid` to the treble (`scope-high`), Spotifast's way: the
-    // accent, and the accent turned a sixth of the way round the colour wheel, so it follows
-    // the cover. A palette can name all three. `scope-strength` scales every layer's alpha:
-    // over a light bar the same colour has to paint more strongly, or white washes it out.
-    out property <color> scope-low: accent;
-    out property <color> scope-high: hsv(mod(accent.to-hsv().hue + 60, 360), accent.to-hsv().saturation, accent.to-hsv().value);
-    out property <color> scope-mid: scope-low.mix(scope-high, 0.5);
-    out property <float> scope-strength: between(1, 1.5);
 
     // Grounds and surfaces, neutral greys. Dark is near-black, the sidebar a step darker,
     // the bar and panels a step lighter, raised cards lighter again; light is white, with

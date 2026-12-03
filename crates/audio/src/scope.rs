@@ -14,9 +14,11 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
+use rustfft::algorithm::Radix4;
 use rustfft::num_complex::Complex32;
-use rustfft::{Fft, FftPlanner};
+use rustfft::{Fft, FftDirection};
 
 /// Frames the ring holds: a power of two, more than one FFT.
 const RING: usize = 4096;
@@ -34,9 +36,20 @@ static SAMPLES: [AtomicU32; RING] = [const { AtomicU32::new(0) }; RING];
 static WRITTEN: AtomicUsize = AtomicUsize::new(0);
 static RATE: AtomicU32 = AtomicU32::new(48_000);
 static ON: AtomicBool = AtomicBool::new(false);
+/// `WRITTEN` when the tap last came on: frames before it are from an earlier play, and read as
+/// silence.
+static ENABLED_AT: AtomicUsize = AtomicUsize::new(0);
+/// The output counts as stopped once nothing new came for this long. An output callback can
+/// fill a whole device buffer at once (4,096 frames, about 43 ms at 96 kHz), longer than a
+/// frame of the window's clock, so a tick between two callbacks reads the latest samples again
+/// rather than silence.
+const STOPPED: Duration = Duration::from_millis(150);
 
 /// Turns the tap on or off. Off, the output callback skips it.
 pub fn set_scope(on: bool) {
+    if on && !ON.load(Ordering::Relaxed) {
+        ENABLED_AT.store(WRITTEN.load(Ordering::Acquire), Ordering::Relaxed);
+    }
     ON.store(on, Ordering::Relaxed);
 }
 
@@ -48,7 +61,12 @@ pub(crate) fn feed(buf: &[f32], channels: usize, gain: f32, rate: u32) {
     }
     RATE.store(rate, Ordering::Relaxed);
     // Muted, there's nothing to undo the volume from: the picture rests, as the sound does.
-    let undo = if gain > 1e-4 { 1.0 / gain } else { 0.0 };
+    // Anything above it is undone, however low: the slider's 2 % is a gain of 8e-6 (its cube).
+    let undo = if gain > f32::MIN_POSITIVE {
+        1.0 / gain
+    } else {
+        0.0
+    };
     let scale = undo / channels as f32;
     let mut at = WRITTEN.load(Ordering::Relaxed);
     for frame in buf.chunks_exact(channels) {
@@ -72,8 +90,10 @@ pub struct Scope {
     buf: Vec<Complex32>,
     scratch: Vec<Complex32>,
     samples: Vec<f32>,
-    /// The ring's count at the last read: unchanged means the output stopped.
+    /// The ring's count at the last read, and when it last moved: unchanged for `STOPPED`
+    /// means the output stopped.
     seen: usize,
+    moved: Option<Instant>,
     levels: Vec<f32>,
     /// Each band's cap, how long it has hung there, and how fast it's falling.
     peaks: Vec<f32>,
@@ -104,7 +124,9 @@ impl Default for Scope {
 
 impl Scope {
     pub fn new() -> Scope {
-        let fft = FftPlanner::new().plan_fft_forward(FFT);
+        // Radix-4 alone, scalar: the planner would bring every SIMD algorithm into the exe
+        // (about 0.8 MB) for one 2,048-point FFT 30 times a second, a few microseconds each.
+        let fft: Arc<dyn Fft<f32>> = Arc::new(Radix4::new(FFT, FftDirection::Forward));
         let scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
         // Hann: keeps a loud band from smearing over its quiet neighbours.
         let window = (0..FFT)
@@ -117,6 +139,7 @@ impl Scope {
             scratch,
             samples: vec![0.0; FFT],
             seen: WRITTEN.load(Ordering::Relaxed),
+            moved: None,
             levels: Vec::new(),
             peaks: Vec::new(),
             held: Vec::new(),
@@ -125,20 +148,34 @@ impl Scope {
         }
     }
 
-    /// The latest `n` frames (at most `FFT`) into `samples`; false when nothing new came since
-    /// the last read (the output stopped), and then they're silence.
+    /// The latest `n` frames (at most `FFT`) into `samples`; false when nothing new came for
+    /// `STOPPED` (the output stopped), and then they're silence. Frames from before the tap
+    /// came on are silence too.
     fn read(&mut self, n: usize) -> bool {
+        self.read_at(n, Instant::now())
+    }
+
+    fn read_at(&mut self, n: usize, now: Instant) -> bool {
         let n = n.min(FFT);
         let written = WRITTEN.load(Ordering::Acquire);
-        let fresh = written != self.seen;
-        self.seen = written;
+        if written != self.seen {
+            self.seen = written;
+            self.moved = Some(now);
+        }
+        let fresh = self
+            .moved
+            .is_some_and(|t| now.saturating_duration_since(t) < STOPPED);
         let out = &mut self.samples[..n];
         if !fresh {
             out.fill(0.0);
             return false;
         }
+        // Only what was written since the tap came on: the rest of the ring is older.
+        let since = written.wrapping_sub(ENABLED_AT.load(Ordering::Relaxed));
+        let old = n.saturating_sub(since);
+        out[..old].fill(0.0);
         let start = written.wrapping_sub(n);
-        for (i, s) in out.iter_mut().enumerate() {
+        for (i, s) in out.iter_mut().enumerate().skip(old) {
             *s = f32::from_bits(SAMPLES[start.wrapping_add(i) % RING].load(Ordering::Relaxed));
         }
         true
@@ -277,7 +314,7 @@ mod tests {
                 Complex32::new(s * window[i], 0.0)
             })
             .collect();
-        FftPlanner::new().plan_fft_forward(FFT).process(&mut buf);
+        Radix4::new(FFT, FftDirection::Forward).process(&mut buf);
         buf
     }
 
@@ -341,6 +378,53 @@ mod tests {
             "{:?}",
             &bands[..10]
         );
+    }
+
+    #[test]
+    fn a_low_volume_is_taken_back_out() {
+        // 2 % on the slider: a gain of 0.02 cubed. The tap sees the sound as at full volume.
+        let gain = 0.02f32.powi(3);
+        set_scope(true);
+        let mut scope = Scope::new();
+        let frames: Vec<f32> = (0..FFT)
+            .flat_map(|i| {
+                let s = 0.5 * (std::f32::consts::TAU * 1_000.0 * i as f32 / 48_000.0).sin();
+                [s * gain, s * gain]
+            })
+            .collect();
+        feed(&frames, 2, gain, 48_000);
+        assert!(scope.read(FFT));
+        let peak = scope.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!((peak - 0.5).abs() < 0.01, "{peak}");
+    }
+
+    #[test]
+    fn a_tick_between_two_callbacks_reads_the_latest_sound_again() {
+        set_scope(true);
+        let mut scope = Scope::new();
+        let t0 = Instant::now();
+        feed(&[0.25; 2 * FFT], 2, 1.0, 48_000);
+        assert!(scope.read_at(FFT, t0));
+        // No callback since: within `STOPPED` the same samples, not silence.
+        assert!(scope.read_at(FFT, t0 + Duration::from_millis(40)));
+        assert!(scope.samples.iter().all(|&s| s == 0.25));
+        // Nothing for longer: the output stopped.
+        assert!(!scope.read_at(FFT, t0 + STOPPED + Duration::from_millis(1)));
+        assert!(scope.samples.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn frames_from_before_the_tap_came_on_are_silence() {
+        set_scope(true);
+        feed(&[0.5; 2 * FFT], 2, 1.0, 48_000);
+        set_scope(false);
+        set_scope(true);
+        let mut scope = Scope::new();
+        // One short callback since it came back on: the rest of the window is the old play's.
+        feed(&[0.25; 2 * 64], 2, 1.0, 48_000);
+        assert!(scope.read_at(FFT, Instant::now()));
+        assert!(scope.samples[..FFT - 64].iter().all(|&s| s == 0.0));
+        assert!(scope.samples[FFT - 64..].iter().all(|&s| s == 0.25));
     }
 
     #[test]

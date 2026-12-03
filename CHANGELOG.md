@@ -12,13 +12,13 @@ Notable changes to featherplay, newest first. The format follows
   featherplay's first translation, by Sfielks. It follows the system's language, or
   Settings › Window › Language picks it. The newest strings are still in English until
   they're translated.
-- **A visualizer in the player bar**, off by default: a click on the bar's empty space
-  switches between bars that rise with the music's spectrum, each with a cap that hangs and
-  drops, a glowing line that follows its waveform from end to end of the bar, and off. The
-  choice is kept for the next start. It draws behind the bar's controls in the accent, turning
-  toward a neighbouring hue at the treble, and follows the sound after the equalizer, but not
-  the volume. While it's off it costs nothing; on, it reads the sound 30 times a second only
-  while a song plays and the window shows.
+- **A visualizer in the player bar** (by [babaruh](https://github.com/babaruh),
+  [#27](https://github.com/candygoogy/featherplay/pull/27)): Settings › Window › Player bar
+  visualizer draws the music along the bar's floor, under the seek line: Bars (the spectrum
+  in a faint ink, each with a thin cap in the accent) or Line (the waveform as one thin accent
+  line). Off by default. It draws nothing while Windows' animation effects are off, and your
+  choice comes back with them. It costs nothing while it's off or nothing plays, and stops
+  while the window is minimised or in the tray.
 
 ### Changed
 

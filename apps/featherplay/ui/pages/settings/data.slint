@@ -219,6 +219,7 @@ export enum SettingId {
     title-bar,
     backdrop,
     frosted-glass,
+    bar-visualizer,
     card-size,
     language,
     accent,
@@ -432,6 +433,8 @@ export global SettingsData {
     in-out property <bool> frosted-glass: true;
     // Settings › Window › Card size: 0 Compact, 1 Standard, 2 Large.
     in-out property <int> card-size: 1;
+    // The player bar's visualizer: 0 Off, 1 Bars, 2 Line (`BarVisualizer::ALL`).
+    in-out property <int> bar-visualizer: 0;
     // Draw with: the processor picked (`processor-draws`), or the graphics card; and the
     // graphics card picked but unusable this run, so the processor draws (`drawing-fallback`),
     // with its "Why?" open (`drawing-why`).
@@ -534,6 +537,7 @@ export global SettingsData {
     callback pick-appearance(Appearance);
     callback pick-backdrop(int);
     callback pick-card-size(int);
+    callback pick-bar-visualizer(int);
     // "Open Windows settings" under Background: Windows' Colors page.
     callback open-colour-settings();
     callback pick-language(int);

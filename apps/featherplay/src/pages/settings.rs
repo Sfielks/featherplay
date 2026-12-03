@@ -173,12 +173,29 @@ pub fn bar_visualizer() -> BarVisualizer {
     SETTINGS.with(|s| s.borrow().bar_visualizer)
 }
 
-/// Saves the player bar's visualizer (a click on the bar's empty space). Not a row of the
-/// page, so its search stays as it is.
-pub fn set_bar_visualizer(ctx: &Ctx, mode: BarVisualizer) {
-    let change = Change::BarVisualizer(mode);
-    SETTINGS.with(|s| change.apply(&mut s.borrow_mut()));
-    ctx.send(Action::Account(AccountAction::Set(change)));
+/// The Player bar visualizer row's choice `i` (`BarVisualizer::ALL`: 0 Off, 1 Bars, 2 Line):
+/// drawn at once and saved.
+fn pick_bar_visualizer(ctx: &Rc<Ctx>, i: i32) {
+    let Some(&mode) = usize::try_from(i)
+        .ok()
+        .and_then(|i| BarVisualizer::ALL.get(i))
+    else {
+        return;
+    };
+    if let Some(ui) = ctx.window() {
+        ui.global::<SettingsData>().set_bar_visualizer(i);
+    }
+    if bar_visualizer() != mode {
+        commit(ctx, Change::BarVisualizer(mode));
+        crate::visualizer::set(ctx, mode);
+    }
+}
+
+fn bar_visualizer_index(mode: BarVisualizer) -> i32 {
+    BarVisualizer::ALL
+        .iter()
+        .position(|&m| m == mode)
+        .unwrap_or(0) as i32
 }
 
 /// Where the main window was left (`window_place`).
@@ -425,6 +442,8 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_pick_card_size(move |i| pick_card_size(&c, i));
     let c = ctx.clone();
+    data.on_pick_bar_visualizer(move |i| pick_bar_visualizer(&c, i));
+    let c = ctx.clone();
     data.on_open_colour_settings(move || open_colour_settings(&c));
     let c = ctx.clone();
     data.on_pick_language(move |i| pick_language(&c, i));
@@ -651,6 +670,7 @@ fn show_shell(ctx: &Ctx) {
     lyrics_data.set_romanization_on(s.lyrics_romanization);
     show_lyrics_size(ctx, s.lyrics_size);
     show_card_size(ctx, s.card_size);
+    data.set_bar_visualizer(bar_visualizer_index(s.bar_visualizer));
     data.set_sleep_timer(s.sleep_timer);
     data.set_crossfade(crossfade_index(s.crossfade));
     data.set_close_action(close_action_index(s.close_action));
@@ -723,6 +743,7 @@ fn show(ctx: &Ctx) {
     data.set_backdrop(crate::backdrop::index(s.backdrop));
     data.set_frosted_glass(s.frosted_glass);
     show_card_size(ctx, s.card_size);
+    data.set_bar_visualizer(bar_visualizer_index(s.bar_visualizer));
     data.set_lyrics_effects(s.lyrics_effects);
     data.set_processor_draws(s.renderer == Renderer::Software);
     data.set_drawing_fallback(crate::app::gpu_unavailable());

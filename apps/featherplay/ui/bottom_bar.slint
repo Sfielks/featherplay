@@ -944,8 +944,16 @@ export component BottomBar inherits Rectangle {
     init => {
         Frame.order-in-sheet = !root.show-order;
         Frame.volume-in-sheet = !root.volume-button;
+        BarScope.room = root.floor;
     }
     changed show-order => { Frame.order-in-sheet = !self.show-order; }
+    // The visualizer's room: the bar shows (immersive mode hides it), and has its times
+    // (without them the seek line runs along the bar's foot).
+    property <bool> floor: root.visible && root.show-times;
+    changed floor => {
+        BarScope.room = self.floor;
+        BarScope.room-changed();
+    }
     changed volume-button => { Frame.volume-in-sheet = !self.volume-button; }
     property <bool> order-mark: !root.show-order && (Player.shuffle || Player.repeat != Repeat.off);
     // The popup closes with its button (the slider back in the bar, or the button gone).
@@ -1126,22 +1134,22 @@ export component BottomBar inherits Rectangle {
         border-color: Theme.glass-rim;
     }
 
-    // The visualizer (`bar_scope.slint`), behind everything that follows; it keeps to the
-    // bar's rounded ends itself.
+    // The visualizer (`bar_scope.slint`) on the bar's floor, behind everything that follows.
     BarScopeView {
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
         inset: root.r;
+        ink: BarField.text1;
+        mark: Theme.accent;
     }
 
     // The wheel over the bar sets the volume, as over the slider, wherever nothing in the bar
     // takes the wheel itself (the slider and the volume's button do the same), and never
     // scrolls the page under the bar. At every width: below the slider's room it's the
-    // quickest way to the volume. A click on the same empty space cycles the visualizer.
+    // quickest way to the volume.
     TouchArea {
-        clicked => { BarScope.cycle(); }
         scroll-event(e) => {
             if e.delta-y != 0 {
                 volume.wheel(e.delta-y);

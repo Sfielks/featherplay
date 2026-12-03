@@ -9,7 +9,7 @@ use crate::{DesktopLyrics, Paths, WindowPlace, atomic};
 
 /// The settings file layout this build writes. Raise it with each change that needs a
 /// migration, and add that step to `MIGRATIONS`.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// User settings, stored in `config/settings.toml`. Missing keys and values of the wrong
 /// type take their defaults (see `load`); unknown keys are ignored, and dropped on save,
@@ -48,8 +48,8 @@ pub struct Settings {
     /// The sidebar folded to its icon rail by the user (the sidebar toggle, Ctrl+B), at any
     /// width; off (the full sidebar where it fits) by default.
     pub sidebar_collapsed: bool,
-    /// The player bar's visualizer, behind its controls: off (the default), bars rising with
-    /// the spectrum, or the waveform as a line. A click on the bar's empty space cycles it.
+    /// The player bar's visualizer, on the bar's floor: off (the default), bars rising with the
+    /// spectrum, or the waveform as a line (Settings › Window › Player bar visualizer).
     #[serde(deserialize_with = "lenient")]
     pub bar_visualizer: BarVisualizer,
     /// Scrobbling as a whole (Pear's Scrobbler "Enabled"); each service has its own switch.
@@ -445,21 +445,19 @@ impl Accent {
 pub enum BarVisualizer {
     #[default]
     Off,
-    /// The spectrum as bars rising from the bar's foot, a cap hanging above each.
+    /// The spectrum as bars rising from the bar's foot, a cap hanging above each ("Bars").
     Blocks,
     /// The waveform as one line across the bar's middle.
     Line,
 }
 
 impl BarVisualizer {
-    /// The next one in the cycle a click on the bar steps through.
-    pub fn next(self) -> BarVisualizer {
-        match self {
-            BarVisualizer::Off => BarVisualizer::Blocks,
-            BarVisualizer::Blocks => BarVisualizer::Line,
-            BarVisualizer::Line => BarVisualizer::Off,
-        }
-    }
+    /// In Settings' order: Off, Bars, Line.
+    pub const ALL: [BarVisualizer; 3] = [
+        BarVisualizer::Off,
+        BarVisualizer::Blocks,
+        BarVisualizer::Line,
+    ];
 }
 
 /// An sRGB colour as `0xRRGGBB`, written `"#RRGGBB"` in the file: the custom accent as the
@@ -804,6 +802,10 @@ fn file(p: &Paths) -> PathBuf {
 /// length is `SCHEMA`, so raising `SCHEMA` without adding the step doesn't compile.
 const MIGRATIONS: [fn(&mut toml::Table); SCHEMA as usize] = [
     // 0 -> 1: the 0.1.0 file. Schema 1 only adds the `schema` key.
+    |_| {},
+    // 1 -> 2: nothing to rewrite. Schema 2 (0.9.1) adds the player bar visualizer; the higher
+    // number is what makes 0.9.0 and earlier keep its key when they save over this build's
+    // file (`save`), so going back a version and forward again loses nothing.
     |_| {},
 ];
 

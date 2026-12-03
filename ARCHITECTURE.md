@@ -144,6 +144,14 @@ In order, from the decoded samples to the device:
    (`crates/audio/src/dsp/eq.rs`, `crates/audio/src/dsp/biquad.rs`), the **compressor**
    for "Even out loudness" (`crates/audio/src/dsp/compressor.rs`), the volume, and a safety
    **limiter** (`crates/audio/src/dsp/limiter.rs`) while the equalizer or compressor is on.
+   After it, while the player bar's visualizer draws, the bus writes the mix as mono into the
+   visualizer's tap (`crates/audio/src/scope.rs`: a ring of atomics, the volume taken back
+   out); off, the tap is one relaxed load per block. The window reads the ring through a
+   `Scope` (an FFT into 75 pitch-spaced bars with falling caps, or the raw waveform) on a
+   30 fps clock in `apps/featherplay/src/visualizer.rs`, which runs only while the visualizer
+   is on, there's motion, a song plays and the window shows, and writes the bars' heights or
+   the line's points into models for `ui/bar_scope.slint`, which draws them as rectangles (a
+   path set anew each frame opened a 64 MB GPU heap at 4K).
 
 Settings reach the audio thread as atomics. Nothing on that thread waits for a lock (a
 gapless join only tries one), allocates or does I/O.

@@ -1,117 +1,92 @@
-// The player bar's visualizer, behind the bar's controls (Settings' `bar_visualizer`): off,
-// the spectrum as bars rising from the bar's foot with a cap above each, or the waveform as a
-// glowing line across its middle. A click on the bar's empty space cycles them (`BottomBar`).
-// `src/visualizer.rs` reads the output's tap on a 30 fps clock, only while the mode isn't off
-// and sound plays, and writes the shapes as paths.
+// The player bar's visualizer (Settings › Window › Player bar visualizer, `bar_visualizer`):
+// off, the spectrum as bars, or the waveform as a line, drawn on the bar's floor: its lowest
+// fifth, under the seek line, between its rounded ends. Nothing crosses the title, the times or
+// a button. The bars are the bar's ink at a low alpha with a cap in the accent, a fixed 2 px
+// thick; the line is one thin stroke in the accent.
 //
-// The look is Spotifast's player bar (MIT): the colour sweeps from the bass to the treble
-// (`Theme.scope-*`, the accent's by default); the bars have a soft glow and a cap that hangs,
-// the bar's foot glows with the bass, and the line is layers of glow over a faint shading to
-// the middle and a dim mirrored echo.
+// `src/visualizer.rs` reads the output's tap on a 30 fps clock and writes the bars' heights or
+// the line's path, only while the mode isn't off, Windows' animation effects are on
+// (`Theme.motion`), a song plays, the window shows and the bar has its floor (`room`). The motion is Spotifast's player
+// bar (MIT), itself Winamp's classic analyser and scope.
 import { Theme } from "theme.slint";
 
 export enum BarScopeMode { off, blocks, line }
 
 export global BarScope {
-    in-out property <BarScopeMode> mode: BarScopeMode.off;
-    // The shapes, in a box `view-w` wide and `view-h` high, stretched to the bar's room:
-    // `commands` is the bars or the line; `caps` the bars' caps; `fill` the shading between the
-    // line and the middle, and `echo` the line mirrored.
-    in property <string> commands;
-    in property <string> caps;
-    in property <string> fill;
-    in property <string> echo;
-    // How loud the bass is, 0 to 1: the glow along the bar's foot.
-    in property <float> bass;
-    in property <float> view-w: 750;
-    in property <float> view-h: 88;
-    // A click on the bar's empty space: the next mode (Rust saves it).
-    callback cycle();
+    // What draws: off while the setting is off and while there's no motion (Rust).
+    in property <BarScopeMode> mode: BarScopeMode.off;
+    // Bars: each bar's height from the floor's foot, and where its cap's bottom is, in pixels
+    // (0: none). Line: the waveform's height at each of its points, in pixels from the floor's
+    // top, drawn while `line-on`. Plain rectangles both: a Path, filled or stroked, set anew
+    // each frame made the GPU renderer open another 64 MB heap at 4K.
+    in property <[float]> bars;
+    in property <[float]> caps;
+    in property <[float]> points;
+    in property <bool> line-on;
+    // The bar shows and has its floor: false while immersive mode hides the bar, and in the
+    // narrowest bar, where the seek line runs along the foot (`BottomBar.floor`). Rust draws
+    // nothing then.
+    in-out property <bool> room: true;
+    callback room-changed();
 }
 
-// One of the visualizer's paths, stretched over the box.
-component ScopePath inherits Path {
-    viewbox-x: 0;
-    viewbox-y: 0;
-    viewbox-width: BarScope.view-w;
-    viewbox-height: BarScope.view-h;
-    // Stretched across the bar: the box is the shape's, not the bar's.
-    fit: fill;
-    stroke-line-cap: round;
-    stroke-line-join: round;
-}
-
-// Laid over the whole bar, both from end to end. The bars are clipped to the bar's rounded
-// shape (`inset`, its radius), so the first and last round off at the foot as the bar does;
-// the line's swing tapers to nothing at the ends (`visualizer::line`), so it meets the sides
-// at the middle, where they're straight, and needs no clip.
+// Laid over the whole bar; draws only on its floor, inset by the bar's radius (`inset`) so the
+// first and last bars stay clear of the rounded ends. `ink` is the bar's text colour (on the
+// cover's field, the field's), `mark` the accent.
 export component BarScopeView inherits Rectangle {
     in property <length> inset;
-    // The sweep from the bass to the treble (`Theme.scope-*`), at `alpha`.
-    pure function sweep(alpha: float) -> brush {
-        return @linear-gradient(90deg, Theme.scope-low.with-alpha(alpha * Theme.scope-strength) 0%, Theme.scope-mid.with-alpha(alpha * Theme.scope-strength) 50%, Theme.scope-high.with-alpha(alpha * Theme.scope-strength) 100%);
-    }
+    in property <color> ink;
+    in property <color> mark;
 
-    if BarScope.mode == BarScopeMode.blocks: Rectangle {
-        clip: true;
-        border-radius: root.inset;
-        // The bass's glow, the bar's lower half, deepening toward the foot.
-        Rectangle {
-            y: root.height / 2;
-            height: root.height / 2;
-            background: @linear-gradient(180deg, transparent 0%, Theme.scope-low.with-alpha(0.35 * Theme.scope-strength * BarScope.bass * BarScope.bass) 100%);
-        }
-        // The bars, their glow the same shape's soft edge.
-        if BarScope.commands != "": ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.commands;
-            fill: root.sweep(0.22);
-            stroke: root.sweep(0.12);
-            stroke-width: 3px;
-        }
-        if BarScope.caps != "": ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.caps;
-            fill: root.sweep(0.7);
+    if BarScope.room && BarScope.mode == BarScopeMode.blocks: Rectangle {
+        x: root.inset;
+        y: root.height * 0.8;
+        width: root.width - 2 * root.inset;
+        height: root.height * 0.2;
+        // A bar's slot; the bar takes 86 % of it, the rest is the gap.
+        property <length> step: self.width / max(1, BarScope.bars.length);
+        property <brush> fill: root.ink.with-alpha(Theme.between(0.09, 0.10));
+        // A bar and, as its child, its cap: one repeated element for both.
+        for h[i] in BarScope.bars: Rectangle {
+            x: (i + 0.07) * parent.step;
+            y: parent.height - h * 1px;
+            width: 0.86 * parent.step;
+            height: h * 1px;
+            background: parent.fill;
+            // The cap, 2 px whatever the bar's size; none at 0 (no height rather than
+            // `visible`, which costs a repeated element a wrapper of its own).
+            Rectangle {
+                property <float> c: BarScope.caps[i];
+                y: (h - self.c) * 1px - 2px;
+                height: self.c > 0 ? 2px : 0px;
+                background: root.mark.with-alpha(0.9);
+            }
         }
     }
-    if BarScope.mode == BarScopeMode.line && BarScope.commands != "": Rectangle {
-        ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.fill;
-            fill: root.sweep(0.14);
-        }
-        ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.echo;
-            stroke: root.sweep(0.18);
-            stroke-width: 1px;
-        }
-        // The glow, widest first, then the line itself.
-        ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.commands;
-            stroke: root.sweep(0.06);
-            stroke-width: 9px;
-        }
-        ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.commands;
-            stroke: root.sweep(0.16);
-            stroke-width: 4px;
-        }
-        ScopePath {
-            width: root.width;
-            height: root.height;
-            commands: BarScope.commands;
-            stroke: root.sweep(0.85);
-            stroke-width: 1.6px;
+    // The line: a 1.25 px segment from each point to the next, turned to meet it, with round
+    // ends that overlap at the joins.
+    if BarScope.room && BarScope.mode == BarScopeMode.line && BarScope.line-on: Rectangle {
+        x: root.inset;
+        y: root.height * 0.8;
+        width: root.width - 2 * root.inset;
+        height: root.height * 0.2;
+        property <float> step: self.width / 1px / max(1, BarScope.points.length - 1);
+        // Opaque: the segments overlap at the joins.
+        property <brush> stroke: root.mark;
+        for y[i] in BarScope.points: Rectangle {
+            property <float> rise: i + 1 < BarScope.points.length ? BarScope.points[i + 1] - y : 0;
+            property <float> run: sqrt(parent.step * parent.step + self.rise * self.rise) + 0.5;
+            x: ((i + 0.5) * parent.step - self.run / 2) * 1px;
+            y: (y + self.rise / 2 - 0.625) * 1px;
+            // The last point starts no segment.
+            width: i + 1 < BarScope.points.length ? self.run * 1px : 0px;
+            height: 1.25px;
+            // Round ends, a quarter pixel past both its points (`run`): two segments meet as one
+            // round join, with no square corner sticking out where the line turns. A longer
+            // overlap doubles the soft edge's coverage there, a brighter speck at each join.
+            border-radius: self.height / 2;
+            transform-rotation: atan2(self.rise, parent.step);
+            background: parent.stroke;
         }
     }
 }

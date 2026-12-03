@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use featherplay::snapshot::Scene;
-use featherplay::ui::{BarScope, Frame, MiniData, Player, Theme};
+use featherplay::ui::{Frame, MiniData, Player, SettingsData, Theme};
 use featherplay::{mini, offscreen, shell, visualizer};
 use featherplay_platform::tray::TrayChoice;
 use slint::ComponentHandle;
@@ -207,8 +207,11 @@ fn paused_the_visualizer_comes_to_rest_and_its_clock_stops() {
     scene.settle();
     offscreen::freeze_clock();
     let main = scene.ui.window();
-    // Blocks, as a click on the bar's empty space picks them first.
-    scene.ui.global::<BarScope>().invoke_cycle();
+    // Bars, as Settings' row picks them.
+    scene
+        .ui
+        .global::<SettingsData>()
+        .invoke_pick_bar_visualizer(1);
     scene.sound(true).expect("playing");
     scene.settle();
     run_for(&scene, &[main], 100);

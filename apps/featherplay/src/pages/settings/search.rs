@@ -80,6 +80,7 @@ fn topic(id: SettingId) -> usize {
         | S::TitleBar
         | S::Backdrop
         | S::FrostedGlass
+        | S::BarVisualizer
         | S::CardSize
         | S::Language
         | S::Accent => 18,
@@ -620,6 +621,17 @@ fn table() -> Vec<Row> {
             tr!("search keywords" => "blur, glass, translucent, translucency, backdrop, GPU, effects"),
         ),
         row(
+            SettingId::BarVisualizer,
+            6,
+            tr!("Player bar visualizer"),
+            &[
+                tr!("visualizer" => "Off"),
+                tr!("visualizer" => "Bars"),
+                tr!("visualizer" => "Line"),
+            ],
+            tr!("search keywords" => "spectrum, waveform, analyser, analyzer, scope, oscilloscope, animation"),
+        ),
+        row(
             SettingId::CardSize,
             6,
             tr!("Card size"),
@@ -1094,6 +1106,7 @@ impl View {
             S::FrostedGlass => tr!(
                 "Translucent blur on the player bar, menus, toasts, mini player and quick search."
             ),
+            S::BarVisualizer => tr!("Moves along the foot of the player bar while music plays."),
             S::CardSize => tr!("How large cards are in Library, Search and discographies."),
             S::Language if win => tr!(
                 "System follows Windows' display language when featherplay has it, and English otherwise."
