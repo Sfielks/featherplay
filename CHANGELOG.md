@@ -13,6 +13,12 @@ Notable changes to featherplay, newest first. The format follows
   Brazilian or plain Portuguese (Portugal's and other Portuguese systems stay in English),
   or Settings › Window › Language (a menu, with room for the translations to come) picks it.
   The newest strings are still in English until they're translated.
+- **An experimental macOS build** ([#23](https://github.com/candygoogy/featherplay/pull/23)),
+  by AG2M4N: built from source for now, with no release file yet. Media keys, AirPods and the
+  Now Playing widget control it, the menu bar icon drops a mini player, the session is kept
+  in your login keychain, and sign-in works through Chrome, Edge, Brave, Vivaldi, Firefox,
+  Opera or Yandex Browser, or a pasted request. What's macOS's own, and its known limits, are
+  in [docs/macos.md](docs/macos.md).
 - **A visualizer in the player bar** (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)): Settings › Window › Player bar
   visualizer draws the music on the seek line, between the times, fading out at both ends:
