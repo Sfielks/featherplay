@@ -31,7 +31,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use crate::common::browsers::*;
@@ -678,21 +678,40 @@ pub fn launch_plain(
     })
 }
 
-unsafe extern "C" {
-    /// `<spawn_private.h>`, in libSystem since macOS 10.14: the child is responsible for
-    /// itself, so the system credits its permission prompts (passkeys, the camera, the
-    /// keychain) to the browser by name, not to featherplay, which started it. Terminal,
-    /// iTerm and LLDB start programs this way.
-    fn responsibility_spawnattrs_setdisclaim(
-        attrs: *mut libc::posix_spawnattr_t,
-        disclaim: libc::c_int,
-    ) -> libc::c_int;
+/// `responsibility_spawnattrs_setdisclaim(attrs, disclaim)` from `<spawn_private.h>`.
+type SetDisclaim = unsafe extern "C" fn(*mut libc::posix_spawnattr_t, libc::c_int) -> libc::c_int;
+
+/// `responsibility_spawnattrs_setdisclaim`, in libSystem since macOS 10.14: the child is
+/// responsible for itself, so the system credits its permission prompts (passkeys, the
+/// camera, the keychain) to the browser by name, not to featherplay, which started it.
+/// Terminal, iTerm and LLDB start programs this way. Private, so it's looked up when first
+/// needed rather than linked: if a later macOS drops it, the browser still starts, with its
+/// prompts credited to featherplay.
+fn set_disclaim() -> Option<SetDisclaim> {
+    static FOUND: OnceLock<Option<SetDisclaim>> = OnceLock::new();
+    *FOUND.get_or_init(|| {
+        // SAFETY: a lookup by a NUL-terminated name in the images already loaded.
+        let symbol = unsafe {
+            libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"responsibility_spawnattrs_setdisclaim".as_ptr(),
+            )
+        };
+        if symbol.is_null() {
+            log::info!(
+                "macOS has no responsibility_spawnattrs_setdisclaim; browsers start as ours"
+            );
+            return None;
+        }
+        // SAFETY: the symbol has had this signature since it appeared (`<spawn_private.h>`).
+        Some(unsafe { std::mem::transmute::<*mut libc::c_void, SetDisclaim>(symbol) })
+    })
 }
 
 /// Starts `exe` with `args` through `posix_spawn`: in a process group of its own, its
 /// standard descriptors /dev/null, no other descriptor of the app's (`POSIX_SPAWN_CLOEXEC_DEFAULT`)
 /// but `pipe`'s two ends as its descriptors 3 and 4 when given, and responsible for itself
-/// (`responsibility_spawnattrs_setdisclaim`). Its pid.
+/// where macOS allows it ([`set_disclaim`]). Its pid.
 fn spawn_disclaimed(
     exe: &Path,
     args: &[OsString],
@@ -761,7 +780,12 @@ fn spawn_disclaimed(
                 flags as libc::c_short,
             ))?;
             check(libc::posix_spawnattr_setpgroup(&mut attrs, 0))?;
-            check(responsibility_spawnattrs_setdisclaim(&mut attrs, 1))?;
+            if let Some(disclaim) = set_disclaim() {
+                // A refusal only costs the prompts' name, so the browser starts regardless.
+                if let Err(e) = check(disclaim(&mut attrs, 1)) {
+                    log::info!("the browser starts as ours: {e}");
+                }
+            }
             for fd in 0..3 {
                 let mode = if fd == 0 {
                     libc::O_RDONLY
@@ -955,6 +979,13 @@ mod tests {
         fn https_bundle_id(&self) -> Option<String> {
             self.https.map(str::to_string)
         }
+    }
+
+    /// The lookup finds it on the macOS versions we build on; if this fails, browsers still
+    /// start, but their permission prompts name featherplay.
+    #[test]
+    fn the_private_disclaim_function_is_found() {
+        assert!(set_disclaim().is_some());
     }
 
     #[test]

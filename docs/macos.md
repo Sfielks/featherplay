@@ -25,7 +25,10 @@ app as on Windows and Linux, built from the same code. These parts are macOS's o
   and never opens your own browser profile. If macOS asks whether featherplay may use a
   "Safe Storage" item, choose **Deny** and tell us. Firefox doesn't encrypt them. Safari
   isn't offered, because no other app may read its cookies. You can also sign in by pasting a request copied from the developer tools
-  (⌥⌘I): Sign in > Paste from any browser.
+  (⌥⌘I): Sign in > Paste from any browser. The browser starts as responsible for itself, so
+  its own prompts (a passkey, the camera) name the browser, not featherplay. That uses a
+  private macOS function; on a macOS without it, the browser still starts, and those prompts
+  name featherplay.
 - **Notifications** are posted through Notification Center by `osascript`. Until
   featherplay is a signed app that posts its own, macOS lists them under Script Editor.
 - **Start when you log in** (Settings > Window) writes a launch agent,
