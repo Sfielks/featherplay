@@ -43,7 +43,7 @@ const FRAME: Duration = Duration::from_millis(16);
 /// surface, and under `Theme.on-accent` (checked in the tests). `Cover` falls back to red.
 pub fn preset(accent: Accent) -> (u32, u32) {
     match accent {
-        Accent::Cover | Accent::Theme | Accent::Red => (0xFF3B55, 0xCC1036),
+        Accent::Cover | Accent::Red => (0xFF3B55, 0xCC1036),
         Accent::Rose => (0xFF6B9A, 0xC2185B),
         Accent::Amber => (0xFFB020, 0x9A5B00),
         Accent::Teal => (0x2DD4BF, 0x0F766E),
@@ -213,24 +213,19 @@ fn remember_seed(key: SeedKey, seed: Lch) {
 }
 
 /// Applies the Accent setting. A fixed colour shows at once; "From the cover" fades from
-/// what's on screen to the current cover's colours.
-pub fn set_accent(ctx: &Rc<Ctx>, accent: Accent, custom_colour: AccentColour) {
+/// what's on screen to the current cover's colours. `from_theme` (`Settings::theme_accent`):
+/// under a colour theme, its own accent instead, fixed; the Default theme has none, so
+/// `accent` shows there.
+pub fn set_accent(ctx: &Rc<Ctx>, accent: Accent, custom_colour: AccentColour, from_theme: bool) {
     let Some(ui) = ctx.window() else { return };
     let theme = ui.global::<Theme>();
-    // "From the theme": the palette's accent, fixed; the default theme has none, so from the
-    // cover there.
-    let from_theme = accent == Accent::Theme && theme.get_themed();
+    let from_theme = from_theme && theme.get_themed();
     theme.set_theme_accent(from_theme);
-    let accent = if accent == Accent::Theme && !from_theme {
-        Accent::Cover
-    } else {
-        accent
-    };
     let (dark, light) = fixed(accent, custom_colour);
     theme.set_preset_dark(to_color(colour::hex(dark)));
     theme.set_preset_light(to_color(colour::hex(light)));
 
-    let on = accent == Accent::Cover;
+    let on = accent == Accent::Cover && !from_theme;
     let was = STATE.with(|s| std::mem::replace(&mut s.borrow_mut().enabled, on));
     if was != on {
         STATE.with(|s| {

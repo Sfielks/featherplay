@@ -9,7 +9,7 @@ use featherplay_integrations::parse_hotkey;
 use featherplay_store::{
     Accent, AccentColour, CardSize, CloseAction, ColourTheme, Hotkeys, ThemeMode,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{SETTINGS, commit};
 use crate::app::Ctx;
@@ -102,7 +102,7 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
     ui.global::<SettingsData>()
         .set_colour_theme(colour_theme_index(theme));
     palettes::apply(&ui, theme);
-    show_theme_note(&ui.global::<SettingsData>(), None);
+    show_theme_note(&ui.global::<SettingsData>());
     apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
     // A theme draws solid: Mica goes while one is on, and comes back with the default.
     let native = ctx.native();
@@ -117,35 +117,54 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
         crate::title_bar::colours(&ui, &**native);
     }
     if let Some(ctx) = Ctx::get() {
+        // The accent follows the theme on or off: its own, or the user's again (a theme file
+        // that can't be used shows the Default, and with it the user's accent).
+        show_accent(&ctx);
         crate::mini::theme_changed(&ctx);
         crate::desktop_lyrics::theme_changed(&ctx);
         crate::quick_search::theme_changed(&ctx);
     }
 }
 
-/// A colour theme picked. From the default to a theme, the accent becomes the theme's own; back
-/// to the default from "From the theme", it's from the cover again. Between themes it stays.
+/// A colour theme picked. From the Default to a theme, the accent becomes the theme's own
+/// (`theme_accent`); the user's accent stays as it is, and shows again under the Default.
 fn pick_colour_theme(ctx: &Rc<Ctx>, theme: ColourTheme) {
-    let (was, accent) = SETTINGS.with(|s| {
+    let (was, theme_accent) = SETTINGS.with(|s| {
         let s = s.borrow();
-        (s.colour_theme, s.accent)
+        (s.colour_theme, s.theme_accent)
     });
     if was == theme && theme != ColourTheme::Custom {
         return;
     }
+    if was == ColourTheme::Default && theme != ColourTheme::Default && !theme_accent {
+        commit(ctx, Change::ThemeAccent(true));
+    }
     apply_colour_theme(ctx, theme);
     commit(ctx, Change::ColourTheme(theme));
-    let to = match (was, theme) {
-        (ColourTheme::Default, _) => Accent::Theme,
-        (_, ColourTheme::Default) if accent == Accent::Theme => Accent::Cover,
-        _ => accent,
-    };
-    if to != accent {
-        pick_accent(ctx, accent_index(to));
+}
+
+/// The Accent row's place for "From the theme": after the custom colour (the page's
+/// `from-theme`).
+const FROM_THEME: i32 = Accent::ALL.len() as i32;
+
+/// The accent's place on the Accent row as the settings have it: "From the theme" while a
+/// colour theme is on and its accent is in use, else the user's accent.
+pub(super) fn shown_accent_index(s: &featherplay_store::Settings) -> i32 {
+    if s.theme_accent && s.colour_theme != ColourTheme::Default {
+        FROM_THEME
     } else {
-        // The same choice, now of another palette (or the cover's again).
-        let custom = SETTINGS.with(|s| s.borrow().custom_accent);
-        follow::set_accent(ctx, accent, custom);
+        accent_index(s.accent)
+    }
+}
+
+/// Puts the accent the settings name on the window and the Accent row: the user's, or under a
+/// colour theme its own (`theme_accent`).
+pub(super) fn show_accent(ctx: &Rc<Ctx>) {
+    let s = SETTINGS.with(|s| s.borrow().clone());
+    follow::set_accent(ctx, s.accent, s.custom_accent, s.theme_accent);
+    if let Some(ui) = ctx.window() {
+        ui.global::<SettingsData>()
+            .set_accent(shown_accent_index(&s));
     }
 }
 
@@ -193,71 +212,67 @@ pub(super) fn pick_language(ctx: &Ctx, i: i32) {
 }
 
 /// The Theme row's choices: the built-in themes in `ColourTheme::ALL`'s order (the default in
-/// its dark greys and red), then the user's theme files as last loaded (`palettes::customs`),
-/// one that can't be used in the default's greys.
+/// its dark greys and red), then the user's theme files that can be used (`usable`). A file
+/// that can't be is no card: the row's note names it (`show_theme_note`).
 pub(super) fn colour_theme_cards() -> ModelRc<ThemeCard> {
     let c = |hex: u32| slint::Color::from_argb_encoded(0xFF00_0000 | hex);
-    let card = |name: SharedString, d: Option<palettes::Def>| match d {
-        Some(d) => ThemeCard {
-            name,
-            ground: c(d.ground),
-            sidebar: c(d.sidebar),
-            card: c(d.card),
-            text: c(d.text1),
-            accent: c(d.accent),
-        },
-        None => ThemeCard {
-            name,
-            ground: c(0x0F0F0F),
-            sidebar: c(0x030303),
-            card: c(0x212121),
-            text: c(0xFFFFFF),
-            accent: c(0xFF3B55),
-        },
+    let card = |name: SharedString, label: SharedString, d: palettes::Def| ThemeCard {
+        name,
+        label,
+        ground: c(d.ground),
+        sidebar: c(d.sidebar),
+        card: c(d.card),
+        text: c(d.text1),
+        accent: c(d.accent),
     };
-    let built_in = ColourTheme::ALL.iter().map(|&t| {
-        let name = match t {
-            ColourTheme::Default => tr!("colour theme" => "Default").into(),
-            other => palettes::name(other).into(),
-        };
-        card(name, palettes::def(t))
+    let built_in = ColourTheme::ALL.iter().map(|&t| match t {
+        ColourTheme::Default => {
+            let name: SharedString = tr!("colour theme" => "Default").into();
+            card(name.clone(), name, palettes::default_dark())
+        }
+        other => card(
+            palettes::name(other).into(),
+            palettes::label(other).into(),
+            palettes::def(other).unwrap_or_else(palettes::default_dark),
+        ),
     });
-    let files = palettes::customs()
-        .into_iter()
-        .map(|t| card(t.name.into(), t.def.ok()));
+    let files = usable().into_iter().filter_map(|t| {
+        let d = t.def.ok()?;
+        let name: SharedString = t.name.into();
+        Some(card(name.clone(), name, d))
+    });
     ModelRc::new(VecModel::from(built_in.chain(files).collect::<Vec<_>>()))
 }
 
+/// The theme files as last loaded that can be used, by name: the cards after the built-in ones.
+fn usable() -> Vec<palettes::CustomTheme> {
+    palettes::customs()
+        .into_iter()
+        .filter(|t| t.def.is_ok())
+        .collect()
+}
+
 /// The colour theme's place on the Theme row: a theme file's after the built-in ones, the
-/// default's while the file is gone.
+/// default's while the file is gone or can't be used.
 pub(super) fn colour_theme_index(t: ColourTheme) -> i32 {
     let at = match t {
         ColourTheme::Custom => palettes::chosen()
-            .and_then(|c| palettes::customs().iter().position(|f| f.stem == c.stem))
+            .and_then(|c| usable().iter().position(|f| f.stem == c.stem))
             .map_or(0, |i| ColourTheme::ALL.len() + i),
         t => ColourTheme::ALL.iter().position(|&x| x == t).unwrap_or(0),
     };
     at as i32
 }
 
-/// The Theme row's card `i` picked. A theme file that can't be used isn't: the note says why.
+/// The Theme row's card `i` picked.
 pub(super) fn pick_colour_theme_at(ctx: &Rc<Ctx>, i: i32) {
     let Ok(i) = usize::try_from(i) else { return };
     let theme = match ColourTheme::ALL.get(i) {
         Some(&t) => t,
         None => {
-            let Some(file) = palettes::customs()
-                .into_iter()
-                .nth(i - ColourTheme::ALL.len())
-            else {
+            let Some(file) = usable().into_iter().nth(i - ColourTheme::ALL.len()) else {
                 return;
             };
-            if file.def.is_err() {
-                if let Some(ui) = ctx.window() {
-                    show_theme_note(&ui.global::<SettingsData>(), Some(&file));
-                }
-                return;
-            }
             palettes::choose(Some(&file.stem));
             commit(ctx, Change::CustomTheme(Some(file.stem)));
             ColourTheme::Custom
@@ -266,50 +281,90 @@ pub(super) fn pick_colour_theme_at(ctx: &Rc<Ctx>, i: i32) {
     pick_colour_theme(ctx, theme);
 }
 
-/// The note under the Theme row: what's wrong with `refused` (a file just picked that can't be
-/// used), else with the theme file in use, or where it's hard to read; nothing otherwise.
-fn show_theme_note(data: &SettingsData, refused: Option<&palettes::CustomTheme>) {
+/// The note at the foot of the Theme row's gallery, one line, with the whole story behind its
+/// Why?: the theme file in use gone or unusable (the Default shows), else the files that can't
+/// be used, else where the file in use is hard to read. Nothing when all's fine.
+fn show_theme_note(data: &SettingsData) {
+    let files = palettes::customs();
     let in_use = SETTINGS.with(|s| s.borrow().colour_theme) == ColourTheme::Custom;
-    let file = refused
-        .cloned()
-        .or_else(|| in_use.then(palettes::chosen).flatten());
-    let (note, error) = match (&file, in_use) {
-        (Some(f), _) => match &f.def {
-            Err(why) => (tr!("{}.toml can't be used: {}", f.stem, why), true),
-            Ok(_) if f.warnings.is_empty() => (String::new(), false),
-            Ok(_) => (
-                tr!(
-                    "Hard to read in places (4.5:1 wanted): {}",
-                    f.warnings.join(", ")
-                ),
-                false,
-            ),
-        },
-        (None, true) => {
-            let stem = SETTINGS
-                .with(|s| s.borrow().custom_theme.clone())
-                .unwrap_or_default();
-            (tr!("{}.toml is gone, so the Default shows.", stem), true)
-        }
-        (None, false) => (String::new(), false),
+    let stem = SETTINGS
+        .with(|s| s.borrow().custom_theme.clone())
+        .unwrap_or_default();
+    let using = files.iter().find(|f| in_use && f.stem == stem);
+    let refused: Vec<&palettes::CustomTheme> = files.iter().filter(|f| f.def.is_err()).collect();
+    let why = |list: &[&palettes::CustomTheme]| {
+        list.iter()
+            .filter_map(|f| {
+                f.def
+                    .as_ref()
+                    .err()
+                    .map(|e| format!("{}.toml: {e}.", palettes::clip(&f.stem)))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     };
+    let (note, error, detail) = match (in_use, using) {
+        (true, None) => (
+            tr!(
+                "{}.toml is gone, so the Default shows.",
+                palettes::clip(&stem)
+            ),
+            true,
+            String::new(),
+        ),
+        (true, Some(f)) if f.def.is_err() => (
+            tr!(
+                "{}.toml can't be used, so the Default shows.",
+                palettes::clip(&f.stem)
+            ),
+            true,
+            why(&[f]),
+        ),
+        _ if !refused.is_empty() => {
+            let names: Vec<String> = refused
+                .iter()
+                .map(|f| format!("{}.toml", palettes::clip(&f.stem)))
+                .collect();
+            (tr!("Not used: {}.", names.join(", ")), true, why(&refused))
+        }
+        (true, Some(f)) if !f.warnings.is_empty() => (
+            tr!(
+                "{}.toml is hard to read in places.",
+                palettes::clip(&f.stem)
+            ),
+            false,
+            tr!(
+                "Text and the accent need 4.5:1 against what they're on. Short of it: {}.",
+                f.warnings.join(", ")
+            ),
+        ),
+        _ => (String::new(), false, String::new()),
+    };
+    data.set_theme_files(!files.is_empty());
     data.set_theme_note(note.into());
     data.set_theme_note_error(error);
+    data.set_theme_why(detail.into());
 }
 
-/// Reads the themes folder again (Settings opened, the window back, Reload): the cards, the
-/// one picked, and the theme file in use if it changed.
+/// Reads the themes folder again (Settings opened, the window back, Reload): when a file was
+/// added, removed or changed, the cards, the one picked, and the theme file in use only if
+/// its palette changed. Nothing when the folder is as it was.
 pub fn reload_themes(ctx: &Ctx) {
-    palettes::load(&featherplay_store::Paths::resolve().themes());
+    let before = palettes::chosen().map(|c| c.def);
+    let changed = palettes::load(&featherplay_store::Paths::resolve().themes());
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<SettingsData>();
+    // The cards are made the first time Settings opens, whether or not the folder changed.
+    if !changed && data.get_colour_themes().row_count() > 0 {
+        return;
+    }
     data.set_colour_themes(colour_theme_cards());
     let theme = SETTINGS.with(|s| s.borrow().colour_theme);
-    if theme == ColourTheme::Custom {
+    if theme == ColourTheme::Custom && palettes::chosen().map(|c| c.def) != before {
         apply_colour_theme(ctx, theme);
     } else {
         data.set_colour_theme(colour_theme_index(theme));
-        show_theme_note(&data, None);
+        show_theme_note(&data);
     }
 }
 
@@ -318,19 +373,17 @@ const EXAMPLE: &str = r##"# A featherplay theme: one .toml file in this folder i
 # Settings reads the folder again when it opens, when the window comes back, or on Reload.
 #
 # Start from a theme and change what you like: extends names catppuccin-mocha,
-# catppuccin-macchiato, catppuccin-frappe, catppuccin-latte, dracula, nord, gruvbox-dark,
-# gruvbox-light, default-dark or default-light. Without extends, give every colour below and
-# dark = true or false.
+# catppuccin-latte, dracula, nord, gruvbox-dark, gruvbox-light, default-dark or default-light.
+# Without extends, give every colour below and dark = true or false.
 name = "My theme"
 extends = "catppuccin-mocha"
 
 # Colours are "#RRGGBB" or "#RGB". All of them:
 #   ground (the page), sidebar, bar (the player bar and the panels), card, menu, toast,
 #   field (inputs), cover-empty, text1, text2, text3, solid (the filled button), on-solid,
-#   ink (hover and selection), accent, error, ok,
-#   and scope: the player bar visualizer's three colours, bass to treble.
+#   ink (hover and selection), accent, error, ok.
+# Text and the accent should keep 4.5:1 against what they're on; Settings says where not.
 accent = "#F5C2E7"
-scope = ["#F5C2E7", "#CBA6F7", "#89B4FA"]
 "##;
 
 /// "Open themes folder": the folder (made if it isn't there, with `example.toml` in it while
@@ -381,7 +434,6 @@ fn accent_name(a: Accent) -> &'static str {
         Accent::Teal => tr!("Teal"),
         Accent::Violet => tr!("Violet"),
         Accent::Custom => tr!("Custom colour"),
-        Accent::Theme => tr!("From the theme"),
     }
 }
 
@@ -396,21 +448,43 @@ pub(super) fn close_action_index(action: CloseAction) -> i32 {
 }
 
 pub(super) fn pick_accent(ctx: &Rc<Ctx>, i: i32) {
-    let Some(&accent) = usize::try_from(i).ok().and_then(|i| Accent::ALL.get(i)) else {
+    let (accent, theme_accent, themed) = SETTINGS.with(|s| {
+        let s = s.borrow();
+        (
+            s.accent,
+            s.theme_accent,
+            s.colour_theme != ColourTheme::Default,
+        )
+    });
+    if i == FROM_THEME {
+        // The theme's own: the user's accent stays for the Default.
+        if !theme_accent {
+            commit(ctx, Change::ThemeAccent(true));
+        }
+        show_accent(ctx);
+        return;
+    }
+    let Some(&picked) = usize::try_from(i).ok().and_then(|i| Accent::ALL.get(i)) else {
         return;
     };
-    if SETTINGS.with(|s| s.borrow().accent == accent) {
+    let leaves_theme = themed && theme_accent;
+    if picked == accent && !leaves_theme {
         return;
     }
-    let custom = SETTINGS.with(|s| s.borrow().custom_accent);
-    if let Some(ui) = ctx.window() {
-        let data = ui.global::<SettingsData>();
-        data.set_accent(i);
-        // The picker opens on the saved colour, not a half-typed one.
-        show_custom(&data, custom);
+    if leaves_theme {
+        commit(ctx, Change::ThemeAccent(false));
     }
-    follow::set_accent(ctx, accent, custom);
-    commit(ctx, Change::Accent(accent));
+    if picked != accent {
+        commit(ctx, Change::Accent(picked));
+    }
+    if let Some(ui) = ctx.window() {
+        // The picker opens on the saved colour, not a half-typed one.
+        show_custom(
+            &ui.global::<SettingsData>(),
+            SETTINGS.with(|s| s.borrow().custom_accent),
+        );
+    }
+    show_accent(ctx);
 }
 
 /// The custom picker's fields for `c`.
@@ -473,7 +547,7 @@ pub(super) fn custom_hue_moved(ctx: &Rc<Ctx>, degrees: f32, done: bool) {
     let c = follow::hue_colour(degrees);
     // Compute the adjusted dark/light pair once inside `follow::set_accent`, then reuse them
     // from `Theme` for the picker notes instead of recomputing `follow::custom(c)` 3× per tick.
-    follow::set_accent(ctx, Accent::Custom, c);
+    follow::set_accent(ctx, Accent::Custom, c, false);
     if let Some(ui) = ctx.window() {
         let data = ui.global::<SettingsData>();
         let theme = ui.global::<Theme>();
@@ -502,7 +576,7 @@ pub(super) fn custom_hex_entered(ctx: &Rc<Ctx>, text: &str) {
         );
         return;
     };
-    follow::set_accent(ctx, Accent::Custom, c);
+    follow::set_accent(ctx, Accent::Custom, c, false);
     let theme = ui.global::<Theme>();
     data.set_custom_hex(c.to_string().into());
     data.set_custom_hue(follow::hue(c));
@@ -635,7 +709,7 @@ mod tests {
             "the custom colour comes after the swatches"
         );
         assert_eq!(
-            accent_index(Accent::Theme),
+            FROM_THEME,
             Accent::COLOURS.len() as i32 + 2,
             "From the theme comes after the custom colour (the page's `from-theme`)"
         );

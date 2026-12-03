@@ -82,11 +82,11 @@ use sound::{
     pick_streaming_quality, set_devices, set_equalizer, show_equalizer, streaming_quality_index,
 };
 use window::{
-    CLOSE_ACTIONS, accent_index, accent_swatches, appearance, close_action_index,
-    colour_theme_cards, colour_theme_index, custom_hex_entered, custom_hue_moved,
-    fill_default_hotkeys, hotkeys_edited, open_colour_settings, open_themes_folder, pick_accent,
-    pick_backdrop, pick_card_size, pick_colour_theme_at, pick_language, pick_theme, show_card_size,
-    show_custom, show_languages, theme_mode,
+    CLOSE_ACTIONS, accent_swatches, appearance, close_action_index, colour_theme_cards,
+    colour_theme_index, custom_hex_entered, custom_hue_moved, fill_default_hotkeys, hotkeys_edited,
+    open_colour_settings, open_themes_folder, pick_accent, pick_backdrop, pick_card_size,
+    pick_colour_theme_at, pick_language, pick_theme, show_accent, show_card_size, show_custom,
+    show_languages, shown_accent_index, theme_mode,
 };
 
 /// Shown with `--fixtures`, so snapshots don't depend on the machine.
@@ -167,6 +167,12 @@ fn set_sidebar_collapsed(ctx: &Ctx, collapsed: bool) {
     let change = Change::SidebarCollapsed(collapsed);
     SETTINGS.with(|s| change.apply(&mut s.borrow_mut()));
     ctx.send(Action::Account(AccountAction::Set(change)));
+}
+
+/// The user's accent (`accent`): under a colour theme the window may show the theme's own
+/// instead (`theme_accent`).
+pub fn accent() -> featherplay_store::Accent {
+    SETTINGS.with(|s| s.borrow().accent)
 }
 
 /// The player bar's visualizer (`visualizer`).
@@ -374,7 +380,6 @@ pub fn init(ctx: &Rc<Ctx>) {
     let settings = AT_START
         .with(|s| s.borrow_mut().take())
         .unwrap_or_else(|| Settings::load(&Paths::resolve()));
-    let (accent, custom) = (settings.accent, settings.custom_accent);
     let theme = settings.theme;
     let show_lyrics = settings.lyrics;
     let language_setting = settings.language.clone();
@@ -402,7 +407,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     );
     crate::palettes::apply(&ui, SETTINGS.with(|s| s.borrow().colour_theme));
     apply_theme(ctx, theme);
-    follow::set_accent(ctx, accent, custom);
+    show_accent(ctx);
 
     let data = ui.global::<SettingsData>();
     data.set_lastfm_builtin_key(build_keys().is_some());
@@ -774,7 +779,7 @@ fn show(ctx: &Ctx) {
     data.set_keep_listening_stats(s.keep_listening_stats);
     ui.global::<SidebarData>()
         .set_show_stats(s.keep_listening_stats);
-    data.set_accent(accent_index(s.accent));
+    data.set_accent(shown_accent_index(&s));
     data.set_colour_theme(colour_theme_index(s.colour_theme));
     data.set_appearance(appearance(s.theme));
     data.set_hotkeys(s.hotkeys.is_some());

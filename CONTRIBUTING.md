@@ -247,7 +247,12 @@ listed in `PAGES` in `apps/featherplay/src/snapshot/table.rs`, and the other fla
 usage line of `apps/featherplay/src/main.rs`; `apps/featherplay/ui/README.md` explains them.
 The window lays out down to 480 px wide, so check a layout change at a narrow `--size` too
 (below 952 px Up next is a sheet, below 560 the sidebar a drawer). For a UI change, attach a
-before and after in dark and light to the pull request.
+before and after in dark and light to the pull request. A change to colours also gets a small
+theme matrix: `--palette catppuccin-latte` and `--palette nord` (a light and a dark theme)
+next to the Default in dark and light, on `home` and `settings-window-themes` (the Theme
+row's gallery open); one to the player bar also `--visualizer blocks` and `--visualizer
+line`. The offscreen renderer draws no blur, so Frosted glass under a theme needs a look
+in a real window drawn by the graphics card.
 
 Recorded fixtures must be scrubbed before they're committed: no account name, email, channel
 ID or personal playlist titles.

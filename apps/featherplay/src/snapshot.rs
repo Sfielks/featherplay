@@ -483,8 +483,9 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         crate::pages::settings::apply_colour_theme(&scene.ctx, o.colour_theme);
         crate::follow::set_accent(
             &scene.ctx,
-            featherplay_store::Accent::Theme,
+            featherplay_store::Accent::Cover,
             featherplay_store::AccentColour::default(),
+            true,
         );
     }
     scene.theme(o.dark);
@@ -1093,6 +1094,10 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         scroll_to_group(window, "Window")?;
         settle();
     }
+    if o.page == "settings-window-themes" {
+        press_button(window, "Theme: ")?;
+        settle();
+    }
     if o.page == "settings-home" {
         scroll_to_group(window, "Home")?;
         settle();
@@ -1378,6 +1383,26 @@ fn scroll_to_group(window: &slint::Window, title: &str) -> Result<(), String> {
         delta_x: 0.0,
         delta_y: PANEL_TOP - top,
     });
+    Ok(())
+}
+
+/// Presses the button whose name starts with `name`, as a click on it does.
+fn press_button(window: &slint::Window, name: &str) -> Result<(), String> {
+    let root = ItemRc::new_root(WindowInner::from_pub(window).component());
+    let mut found = None;
+    root.visit_descendants(|item| {
+        if item.accessible_role() == AccessibleRole::Button
+            && item
+                .accessible_string_property(AccessibleStringProperty::Label)
+                .is_some_and(|v| v.starts_with(name))
+        {
+            found = Some(item.clone());
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    });
+    let item = found.ok_or_else(|| format!("no {name:?} button on the page"))?;
+    item.accessible_action(&i_slint_core::accessibility::AccessibilityAction::Default);
     Ok(())
 }
 

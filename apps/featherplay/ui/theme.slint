@@ -27,9 +27,6 @@ export struct ThemePalette {
     on-solid: color,
     ink: color,         // the overlays' tone
     accent: color,
-    scope-low: color,   // the visualizer's sweep, bass to treble
-    scope-mid: color,
-    scope-high: color,
     error: color,
     ok: color,
 }
@@ -112,20 +109,10 @@ export global Theme {
     // "on" or selected (the play button, tabs, chips, switches, checks, the bar's toggles) is
     // neutral: the solid, or a neutral round or tonal fill. AA (4.5:1) against the ground,
     // the bar, panels and cards, so it reads as a mark on every surface.
-    // The accent is the colour theme's own (Accent "From the theme", `src/follow.rs`); its
-    // visualizer sweep is the palette's too.
+    // The accent is the colour theme's own (Accent "From the theme", `src/follow.rs`).
     in-out property <bool> theme-accent: false;
     out property <color> plain-accent: themed && theme-accent ? palette.accent : pick(preset-dark, preset-light);
     out property <color> accent: follow ? follow-accent : plain-accent;
-    // The player bar's visualizer (`bar_scope.slint`): its colours sweep across the bar from the
-    // bass (`scope-low`) through `scope-mid` to the treble (`scope-high`), Spotifast's way: the
-    // accent, and the accent turned a sixth of the way round the colour wheel, so it follows
-    // the cover. A palette can name all three. `scope-strength` scales every layer's alpha:
-    // over a light bar the same colour has to paint more strongly, or white washes it out.
-    out property <color> scope-low: themed && theme-accent ? palette.scope-low : accent;
-    out property <color> scope-high: themed && theme-accent ? palette.scope-high : hsv(mod(accent.to-hsv().hue + 60, 360), accent.to-hsv().saturation, accent.to-hsv().value);
-    out property <color> scope-mid: themed && theme-accent ? palette.scope-mid : scope-low.mix(scope-high, 0.5);
-    out property <float> scope-strength: between(1, 1.5);
 
     // Grounds and surfaces, neutral greys. Dark is near-black, the sidebar a step darker,
     // the bar and panels a step lighter, raised cards lighter again; light is white, with
@@ -157,7 +144,11 @@ export global Theme {
     out property <color> glass-bar: themed ? palette.bar.with-alpha(between(0.62, 0.678)) : pick(#1414189E, #F9F9FBAD);
     out property <color> glass-bar-now: themed ? palette.bar.with-alpha(between(0.4, 0.478)) : pick(#12121666, #FFFFFF7A);
     out property <color> glass-bar-mica: backdrop == 2 ? pick(#16161A47, #FFFFFF66) : pick(#18181C40, #FFFFFF5E);
-    out property <color> glass-bar-tint: !neutral ? pick(accent.with-alpha(0.22), accent.with-alpha(0.14)) : transparent;
+    // The accent's tint on the bar's glass (and the popups' veils, `bar-tint`): the cover's
+    // colour at full strength; a colour theme's own accent at 40 %, as a constant tint that
+    // strong turns the theme's grey bar into the accent's (Gruvbox Dark's orange made it brown).
+    property <float> tint-scale: themed && theme-accent ? 0.4 : 1;
+    out property <color> glass-bar-tint: !neutral ? pick(accent.with-alpha(0.22 * tint-scale), accent.with-alpha(0.14 * tint-scale)) : transparent;
     out property <color> glass-menu: glass(#1A1A1E, #FCFCFD, palette.menu, 0.74, 0.78, 0.13, 0.08);
     out property <color> glass-popover: glass(#1A1A1E, #FCFCFD, palette.menu, 0.75, 0.79, 0.13, 0.08);
     out property <color> glass-dialog: glass(#19191D, #FCFCFD, palette.card, 0.79, 0.84, 0.11, 0.07);
@@ -227,7 +218,7 @@ export global Theme {
     // (14 px across the diagonal). `BottomBar` turns between this and Now playing's card.
     out property <bool> bar-layer: see-through && !Frame.full-page;
     out property <length> bar-r: bar-layer ? page-layer-r : r-xl;
-    out property <color> bar-tint: see-through && !neutral ? (frosted ? pick(accent.with-alpha(0.20), accent.with-alpha(0.13)) : pick(accent.with-alpha(0.11), accent.with-alpha(0.09))) : transparent;
+    out property <color> bar-tint: see-through && !neutral ? (frosted ? pick(accent.with-alpha(0.20 * tint-scale), accent.with-alpha(0.13 * tint-scale)) : pick(accent.with-alpha(0.11 * tint-scale), accent.with-alpha(0.09 * tint-scale))) : transparent;
     // Opaque surface approximation for cutouts on the player bar (Skip silence marks, Up next dot ring)
     // so semi-transparent Mica or Frosted fills never bleed through them.
     out property <color> bar-cut: see-through ? solid-ground : (frosted ? (neutral ? glass-cut : glass-cut.mix(accent, between(0.78, 0.86))) : float-bar);

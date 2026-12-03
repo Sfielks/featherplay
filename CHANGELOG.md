@@ -19,14 +19,17 @@ Notable changes to featherplay, newest first. The format follows
   line). Off by default. It draws nothing while Windows' animation effects are off, and your
   choice comes back with them. It costs nothing while it's off or nothing plays, and stops
   while the window is minimised or in the tray.
-- **Themes** (Settings › Window › Theme): Catppuccin Mocha, Macchiato, Frappé and Latte,
-  Dracula, Nord, and Gruvbox Dark and Light set every colour in the window, each light or
-  dark as it is, and the accent becomes the theme's own (Accent's new **From the theme**).
-  The song's cover colours on the player bar and Now playing are toned toward the theme, the
-  mini player and the quick search follow it, and Mica is off while one is on. Every theme
-  keeps text and the accent readable (4.5:1) on every surface. Your own themes are a TOML
-  file each in the themes folder (**Open themes folder**), starting from a built-in one with
-  `extends`; see [Themes](docs/themes.md).
+- **Themes** (by [babaruh](https://github.com/babaruh),
+  [#28](https://github.com/candygoogy/featherplay/pull/28)): Settings › Window › Theme sets
+  every colour in the window: Catppuccin Mocha and Latte, Dracula, Nord, and Gruvbox Dark and
+  Light, each light or dark as it is, with its own accent (Accent's new **From the theme**;
+  your own accent comes back with the Default).
+  The song's cover still colours the player bar and Now playing, toned toward the theme; the
+  mini player, quick search, the title bar and Frosted glass follow it, and Mica is off while
+  one is on. Every theme keeps text and the accent readable (4.5:1) on every surface. Your own
+  themes are a TOML file each in the themes folder (**Open themes folder** at the gallery's
+  foot); see [Themes](docs/themes.md). The theme tiles and the accent's colours can now be
+  reached and picked from the keyboard (Tab, then Enter).
 
 ### Changed
 

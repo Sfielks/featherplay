@@ -92,11 +92,12 @@ export enum ListenBrainzState {
     signed-in,
 }
 
-// A fixed accent on the page: its name and its colour in each theme.
-// A colour theme on Settings' Theme row (`src/pages/settings/window.rs`): its name and the
-// colours its preview card is drawn in.
+// A colour theme on Settings' Theme row (`src/pages/settings/window.rs`): its full name (the
+// row's head, screen readers), its one-line label in the gallery ("Mocha"), and the colours
+// its tile is drawn in.
 export struct ThemeCard {
     name: string,
+    label: string,
     ground: color,
     sidebar: color,
     card: color,
@@ -104,6 +105,7 @@ export struct ThemeCard {
     accent: color,
 }
 
+// A fixed accent on the page: its name and its colour in each theme.
 export struct AccentSwatch {
     name: string,
     dark: color,
@@ -226,8 +228,8 @@ export enum SettingId {
     start-minimised,
     close-action,
     tray-click-opens-window,
-    colour-theme,
     appearance,
+    colour-theme,
     title-bar,
     backdrop,
     frosted-glass,
@@ -476,10 +478,15 @@ export global SettingsData {
     in property <int> colour-theme;
     in property <[ThemeCard]> colour-themes;
     callback pick-colour-theme(int);
-    // The user's theme files (after the built-in ones in `colour-themes`): what's wrong with
-    // the one picked, or where it's hard to read; "" when it's fine.
+    // The user's theme files (the usable ones after the built-in ones in `colour-themes`):
+    // whether the folder holds any (Reload shows), and a problem as one line (`theme-note`:
+    // files that can't be used, the one in use gone or hard to read; "" when all's fine) with
+    // the whole list behind its Why? (`theme-why`).
+    in property <bool> theme-files;
     in property <string> theme-note;
     in property <bool> theme-note-error;
+    in property <string> theme-why;
+    in-out property <bool> theme-why-open;
     callback open-themes-folder();
     callback reload-themes();
     // The Accent setting: 0 from the cover, then `accents` (Red first), then the custom

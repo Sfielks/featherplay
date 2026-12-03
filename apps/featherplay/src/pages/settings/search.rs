@@ -583,23 +583,6 @@ fn table() -> Vec<Row> {
             tr!("search keywords" => "tray"),
         ),
         row(
-            SettingId::ColourTheme,
-            6,
-            tr!("Theme"),
-            &[
-                tr!("colour theme" => "Default"),
-                "Catppuccin Mocha",
-                "Catppuccin Macchiato",
-                "Catppuccin Frappé",
-                "Catppuccin Latte",
-                "Dracula",
-                "Nord",
-                "Gruvbox Dark",
-                "Gruvbox Light",
-            ],
-            tr!("search keywords" => "colour, color, palette, skin, dark mode, light mode"),
-        ),
-        row(
             SettingId::Appearance,
             6,
             tr!("Appearance"),
@@ -609,6 +592,21 @@ fn table() -> Vec<Row> {
                 tr!("appearance" => "System"),
             ],
             tr!("search keywords" => "theme, dark mode, light mode, night"),
+        ),
+        row(
+            SettingId::ColourTheme,
+            6,
+            tr!("Theme"),
+            &[
+                tr!("colour theme" => "Default"),
+                "Catppuccin Mocha",
+                "Catppuccin Latte",
+                "Dracula",
+                "Nord",
+                "Gruvbox Dark",
+                "Gruvbox Light",
+            ],
+            tr!("search keywords" => "colour, color, palette, skin, dark mode, light mode"),
         ),
         row(
             SettingId::TitleBar,
@@ -839,6 +837,8 @@ struct View {
     port_error: bool,
     amuse: bool,
     signed_in: bool,
+    /// A colour theme is on: Appearance's line names it.
+    themed: bool,
 }
 
 impl View {
@@ -856,6 +856,7 @@ impl View {
             has_hotkeys: data.get_has_hotkeys(),
             languages: data.get_offer_languages(),
             on_windows: data.get_on_windows(),
+            themed: data.get_colour_theme() != 0,
             backdrop: data.get_offer_backdrop(),
             lyrics: data.get_lyrics(),
             desktop_lyrics_here: data.get_desktop_lyrics_here(),
@@ -1113,11 +1114,13 @@ impl View {
             S::TrayClickOpensWindow => tr!(
                 "Clicking the tray icon opens the main window instead. Right-click always shows the menu."
             ),
-            S::ColourTheme => tr!(
-                "Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring their own light or dark."
-            ),
+            // Under a theme it names the theme: of the moment.
+            S::Appearance if self.themed => "",
             S::Appearance if win => tr!("System follows Windows' light or dark mode."),
             S::Appearance => tr!("System follows your desktop's light or dark mode."),
+            S::ColourTheme => tr!(
+                "Every colour in the window. Default follows Appearance; the others bring their own light or dark."
+            ),
             S::TitleBar => tr!(
                 "Integrated puts search, Back and the window buttons in one row. System is the plain bar Windows draws."
             ),
@@ -1870,6 +1873,7 @@ mod tests {
             port_error: false,
             amuse: false,
             signed_in: true,
+            themed: false,
         };
         for id in [
             SettingId::FadeOnSkip,

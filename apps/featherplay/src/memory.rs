@@ -126,11 +126,21 @@ pub fn hidden(ctx: &Ctx, hidden: bool) {
             crate::bar::showing(&ctx);
             crate::follow::showing(&ctx);
             crate::visualizer::showing(&ctx);
-            crate::pages::settings::reload_themes(&ctx);
             crate::pages::home::shown_again(&ctx);
+            // A theme file may have been edited meanwhile: looked at once the window is back
+            // on screen, so its first frame doesn't wait on the disk.
+            let weak = std::rc::Rc::downgrade(&ctx);
+            slint::Timer::single_shot(THEMES_AFTER_RESTORE, move || {
+                if let Some(ctx) = weak.upgrade() {
+                    crate::pages::settings::reload_themes(&ctx);
+                }
+            });
         }
     }
 }
+
+/// How long after the window is back the themes folder is looked at again (`hidden`).
+const THEMES_AFTER_RESTORE: Duration = Duration::from_millis(500);
 
 /// Whether the window shows nothing (`hidden`).
 pub fn is_hidden() -> bool {

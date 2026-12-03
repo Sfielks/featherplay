@@ -45,6 +45,8 @@ pub enum Change {
     Accent(Accent),
     /// A colour picked for the custom accent, which also becomes the accent.
     CustomAccent(AccentColour),
+    /// Under a colour theme, the theme's own accent (`Settings::theme_accent`).
+    ThemeAccent(bool),
     Theme(ThemeMode),
     Hotkeys(Option<Hotkeys>),
     /// "Quick search from anywhere" on or off (the window registers its key).
@@ -176,6 +178,7 @@ impl Change {
             Change::CloseAction(v) => s.close_action = v,
             Change::TrayNoticeShown => s.tray_notice_shown = true,
             Change::Accent(v) => s.accent = v,
+            Change::ThemeAccent(v) => s.theme_accent = v,
             Change::CustomAccent(v) => {
                 s.accent = Accent::Custom;
                 s.custom_accent = v;

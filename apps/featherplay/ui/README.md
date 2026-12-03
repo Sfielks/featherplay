@@ -345,7 +345,7 @@ such as `now-playing-lyrics-full`, `settings-sound`, `mini-player-paused` or
 - `--shuffle` shows Shuffle on, a lit toggle;
 - `--visualizer blocks|line` shows the player bar's visualizer in that mode, still, drawn from
   a made-up sound;
-- `--palette NAME` draws in a colour theme (`catppuccin-mocha`, `dracula`, `nord`,
+- `--palette NAME` draws in a colour theme (`catppuccin-mocha`, `catppuccin-latte`, `dracula`, `nord`,
   `gruvbox-light`, ...; `src/palettes.rs`), light or dark as the theme is;
 - `--signed-out` renders the page signed out, and `--language CODE` in another language.
 

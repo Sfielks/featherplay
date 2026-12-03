@@ -8,7 +8,7 @@ import { Frame } from "../../nav.slint";
 import { Body, KeyReveal, TextLink, Pill } from "../../parts.slint";
 import { Chips } from "../content.slint";
 import { SettingId, SettingKey, SettingsData, SettingsDialog, SettingsSearch, ThemeCard } from "data.slint";
-import { ExpanderBody, ExpandSwitch, Field, Group, DropdownRow, Rows, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
+import { ExpandButton, ExpanderBody, ExpandSwitch, Field, Group, DropdownRow, Rows, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
 import { QuickKeyRows } from "quick_key.slint";
 
 // An accent: a dot of its colour, ringed in `text1` when it's the one picked.
@@ -44,114 +44,191 @@ component Swatch inherits Rectangle {
             easing: ta.pressed ? Curves.ease-out : (ta.has-hover ? Curves.ease-out : Curves.release);
         }
     }
+    // A tab stop: Enter picks it; the ring shows when Tab brought the keys, not after a click.
+    property <bool> ring;
+    key-reveal := KeyReveal { }
+    focus := FocusScope {
+        focus-gained(reason) => {
+            root.ring = reason == FocusReason.tab-navigation;
+            if root.ring {
+                key-reveal.show();
+            }
+        }
+        focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.ring = true;
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            focus.focus();
+            root.ring = false;
+            root.clicked();
+        }
+    }
+    Rectangle {
+        visible: focus.has-focus && root.ring;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: self.height / 2;
+        border-width: 2px;
+        border-color: Theme.accent;
     }
 }
 
-// A colour theme on the Theme row: a small window in its colours (the sidebar, the page, a
-// card with a line of text and the accent), its name under it, ringed in `text1` when it's
-// the one picked.
+// A small window in a theme's colours: the sidebar, the page, a card with two lines of text
+// and the accent. On the Theme row's head (small) and its gallery.
+component ThemeTile inherits Rectangle {
+    in property <ThemeCard> theme;
+    border-radius: Theme.r-m;
+    clip: true;
+    background: root.theme.ground;
+    Rectangle {
+        x: 0;
+        width: root.width * 0.22;
+        background: root.theme.sidebar;
+    }
+    Rectangle {
+        x: root.width * 0.29;
+        y: root.height * 0.16;
+        width: root.width * 0.64;
+        height: root.height * 0.68;
+        border-radius: Theme.r-s;
+        background: root.theme.card;
+        Rectangle {
+            x: parent.width * 0.11;
+            y: parent.height * 0.2;
+            width: parent.width * 0.6;
+            height: max(2px, parent.height * 0.09);
+            border-radius: self.height / 2;
+            background: root.theme.text;
+        }
+        Rectangle {
+            x: parent.width * 0.11;
+            y: parent.height * 0.42;
+            width: parent.width * 0.36;
+            height: max(2px, parent.height * 0.09);
+            border-radius: self.height / 2;
+            background: root.theme.text.transparentize(0.45);
+        }
+        Rectangle {
+            width: max(4px, parent.height * 0.23);
+            height: self.width;
+            x: parent.width - self.width * 1.8;
+            y: parent.height - self.height * 1.8;
+            border-radius: self.height / 2;
+            background: root.theme.accent;
+        }
+    }
+    Rectangle {
+        border-radius: Theme.r-m;
+        border-width: 1px;
+        border-color: Theme.card-edge;
+    }
+}
+
+// A colour theme in the Theme row's gallery: its tile and its short name on one line ("Mocha"),
+// ringed in `text1` when it's the one picked. A tab stop: Enter picks it, and the accent ring
+// shows when Tab brought the keys.
 component ThemeChoice inherits Rectangle {
     in property <ThemeCard> theme;
     in property <bool> selected;
     callback clicked();
-    width: 112px;
-    height: 104px;
+    width: 104px;
+    height: 60px + 4px + 20px;
     accessible-role: radio-button;
     accessible-label: root.theme.name;
     accessible-checkable: true;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
-    preview := Rectangle {
-        y: 0;
-        height: 64px;
-        border-radius: Theme.r-m;
-        clip: true;
-        background: root.theme.ground;
-        Rectangle {
-            x: 0;
-            width: 24px;
-            background: root.theme.sidebar;
+    property <bool> ring;
+    // First among its children: the keys reach it before anything nested.
+    key-reveal := KeyReveal { }
+    focus := FocusScope {
+        focus-gained(reason) => {
+            root.ring = reason == FocusReason.tab-navigation;
+            if root.ring {
+                key-reveal.show();
+            }
         }
-        Rectangle {
-            x: 32px;
-            y: 10px;
-            width: parent.width - 40px;
-            height: parent.height - 20px;
-            border-radius: Theme.r-s;
-            background: root.theme.card;
-            Rectangle {
-                x: 8px;
-                y: 9px;
-                width: parent.width - 30px;
-                height: 4px;
-                border-radius: 2px;
-                background: root.theme.text;
+        focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.ring = true;
+                root.clicked();
+                return accept;
             }
-            Rectangle {
-                x: 8px;
-                y: 19px;
-                width: (parent.width - 30px) * 0.6;
-                height: 4px;
-                border-radius: 2px;
-                background: root.theme.text.transparentize(0.45);
-            }
-            Rectangle {
-                x: parent.width - 18px;
-                y: parent.height - 18px;
-                width: 10px;
-                height: 10px;
-                border-radius: 5px;
-                background: root.theme.accent;
-            }
+            reject
         }
     }
-    // The ring, outside the card, and the hover's veil over it.
+    tile := ThemeTile {
+        y: 0;
+        height: 60px;
+        theme: root.theme;
+    }
+    // The pick's ring, outside the tile, and the hover's.
     Rectangle {
         x: -3px;
         y: -3px;
-        width: preview.width + 6px;
-        height: preview.height + 6px;
+        width: tile.width + 6px;
+        height: tile.height + 6px;
         border-radius: Theme.r-m + 3px;
-        border-width: root.selected ? 2px : (ta.has-hover ? 1px : 0px);
-        border-color: root.selected ? Theme.text1 : Theme.hairline;
+        border-width: root.selected || root.ring ? 2px : (ta.has-hover ? 1px : 0px);
+        border-color: root.ring ? Theme.accent : root.selected ? Theme.text1 : Theme.hairline;
     }
-    Rectangle {
-        height: preview.height;
-        y: 0;
-        border-radius: Theme.r-m;
-        border-width: 1px;
-        border-color: Theme.card-edge;
-    }
-    // Two lines at most: "Catppuccin" over its flavour.
     Body {
-        y: preview.height + 4px;
+        y: tile.height + 4px;
         width: root.width;
-        height: root.height - preview.height - 4px;
-        text: root.theme.name;
+        height: 20px;
+        text: root.theme.label;
+        font-size: Theme.t-meta;
+        font-weight: root.selected ? 600 : 400;
         horizontal-alignment: center;
-        vertical-alignment: top;
-        wrap: word-wrap;
-        overflow: clip;
+        vertical-alignment: center;
+        overflow: elide;
         color: root.selected ? Theme.text1 : Theme.text2;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            focus.focus();
+            root.ring = false;
+            root.clicked();
+        }
     }
 }
 
-// The Theme row's choices, as many to a line as the row has room for.
+// The Theme row's gallery, as many to a line as the row has room for. Opened, it scrolls
+// into view once it has unfolded (`reveal`), above the floating player bar: Tab skips a
+// tile the bar hides, so the keys reach every tile from the row's button.
 component ThemeChoices inherits Rectangle {
-    property <length> step-x: 112px + Theme.s4;
-    property <length> step-y: 104px + Theme.s2;
-    property <int> per-line: max(1, floor((root.width + Theme.s4) / root.step-x));
+    public function reveal() {
+        later.running = true;
+    }
+    key-reveal := KeyReveal { }
+    later := Timer {
+        interval: Theme.t-expand + 20ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            key-reveal.show();
+        }
+    }
+    property <length> step-x: 104px + Theme.s3;
+    property <length> step-y: 84px + Theme.s3;
+    property <int> per-line: max(1, floor((root.width + Theme.s3) / root.step-x));
     property <int> lines: ceil(SettingsData.colour-themes.length / root.per-line);
-    preferred-width: SettingsData.colour-themes.length * root.step-x - Theme.s4;
-    min-width: 112px;
-    preferred-height: root.lines * root.step-y - Theme.s2;
+    preferred-width: SettingsData.colour-themes.length * root.step-x - Theme.s3;
+    min-width: 104px;
+    preferred-height: root.lines * root.step-y - Theme.s3;
     min-height: self.preferred-height;
     for theme[i] in SettingsData.colour-themes: ThemeChoice {
         x: mod(i, root.per-line) * root.step-x;
@@ -458,6 +535,9 @@ export component WindowSection inherits Group {
     title: @tr("Window");
     section: 6;
     found: !SettingsSearch.active || SettingsSearch.counts[6] > HomeRows.found;
+    // The colour theme picked, for the Theme row's head and Appearance's line.
+    property <ThemeCard> theme-card: SettingsData.colour-themes[SettingsData.colour-theme];
+    property <string> theme-name: root.theme-card.name;
     if root.made >= 4: VerticalLayout {
         // What happens when the app starts, then what happens when it's closed.
         Topic {
@@ -517,50 +597,127 @@ export component WindowSection inherits Group {
         Topic {
             heading: @tr("Look and language");
             topic: 18;
+            // Under a colour theme, Appearance says what it applies to instead of showing a
+            // control that does nothing; its choice is kept for the Default theme.
             SettingRow {
                 divider: false;
+                label: @tr("Appearance");
+                search: SettingId.appearance;
+                detail: Theme.themed
+                    ? (Theme.dark
+                        // {} is the colour theme's name, as "Catppuccin Mocha".
+                        ? @tr("{} is a dark theme. Appearance applies to the Default theme.", root.theme-name)
+                        // {} is the colour theme's name, as "Catppuccin Latte".
+                        : @tr("{} is a light theme. Appearance applies to the Default theme.", root.theme-name))
+                    : SettingsData.on-windows ? @tr("System follows Windows' light or dark mode.") : @tr("System follows your desktop's light or dark mode.");
+                if !Theme.themed: Segmented {
+                    labels: [@tr("appearance" => "Dark"), @tr("appearance" => "Light"), @tr("appearance" => "System")];
+                    active: SettingsData.appearance == Appearance.dark ? 0 : (SettingsData.appearance == Appearance.light ? 1 : 2);
+                    selected(i) => {
+                        SettingsData.pick-appearance(i == 0 ? Appearance.dark : (i == 1 ? Appearance.light : Appearance.system));
+                    }
+                }
+            }
+            // The colour theme: an expander, the current theme's tile and name on the right,
+            // the gallery inside.
+            SettingRow {
                 label: @tr("Theme");
                 search: SettingId.colour-theme;
-                detail: @tr("Sets every colour in the window. Catppuccin, Dracula, Nord and Gruvbox bring their own light or dark.");
-                VerticalLayout {
+                detail: @tr("Every colour in the window. Default follows Appearance; the others bring their own light or dark.");
+                HorizontalLayout {
                     spacing: Theme.s2;
-                    ThemeChoices { }
-                    // Your own themes: a TOML file each in the themes folder, read again when
-                    // Settings opens, the window comes back, or Reload is pressed.
+                    VerticalLayout {
+                        alignment: center;
+                        ThemeTile {
+                            width: 40px;
+                            height: 24px;
+                            theme: root.theme-card;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Body {
+                            text: root.theme-name;
+                            font-weight: 500;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                    }
+                    ExpandButton {
+                        // The button's name for a screen reader: the row's, and what's picked.
+                        label: @tr("Theme: {}", root.theme-name);
+                        open: themes.open;
+                        clicked => {
+                            themes.flip();
+                            if themes.open {
+                                gallery.reveal();
+                            }
+                        }
+                        key-focused => {
+                            if themes.open {
+                                gallery.reveal();
+                            }
+                        }
+                    }
+                }
+            }
+            themes := ExpanderBody {
+                search: SettingId.colour-theme;
+                VerticalLayout {
+                    padding-top: Theme.s1;
+                    padding-bottom: Theme.s2;
+                    spacing: Theme.s2;
+                    gallery := ThemeChoices { }
+                    // Your own themes: one quiet line. A TOML file each in the themes folder,
+                    // read again when Settings opens, the window comes back, or on Reload
+                    // (offered once a file is there).
                     HorizontalLayout {
-                        spacing: Theme.s4;
+                        spacing: Theme.s2;
                         alignment: LayoutAlignment.start;
+                        Body {
+                            text: @tr("Your own themes are files in a folder.");
+                            font-size: Theme.t-meta;
+                            color: Theme.text2;
+                            vertical-alignment: center;
+                        }
                         TextLink {
                             reveal: true;
                             text: @tr("Open themes folder");
                             font-size: Theme.t-meta;
                             clicked => { SettingsData.open-themes-folder(); }
                         }
-                        TextLink {
+                        if SettingsData.theme-files: TextLink {
                             reveal: true;
                             text: @tr("Reload");
                             font-size: Theme.t-meta;
                             clicked => { SettingsData.reload-themes(); }
                         }
                     }
-                    if SettingsData.theme-note != "": Body {
-                        text: SettingsData.theme-note;
-                        font-size: Theme.t-meta;
-                        wrap: word-wrap;
-                        color: SettingsData.theme-note-error ? Theme.error : Theme.text2;
+                    // A theme file's problem as one line; Why? shows the whole list.
+                    if SettingsData.theme-note != "": HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: LayoutAlignment.start;
+                        Body {
+                            text: SettingsData.theme-note;
+                            font-size: Theme.t-meta;
+                            color: SettingsData.theme-note-error ? Theme.error : Theme.text2;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if SettingsData.theme-why != "": TextLink {
+                            reveal: true;
+                            text: @tr("Why?");
+                            font-size: Theme.t-meta;
+                            expands: true;
+                            expanded: SettingsData.theme-why-open;
+                            clicked => { SettingsData.theme-why-open = !SettingsData.theme-why-open; }
+                        }
                     }
-                }
-            }
-            SettingRow {
-                label: @tr("Appearance");
-                search: SettingId.appearance;
-                detail: Theme.themed ? @tr("The theme sets light or dark. This applies to the Default theme.")
-                    : SettingsData.on-windows ? @tr("System follows Windows' light or dark mode.") : @tr("System follows your desktop's light or dark mode.");
-                Segmented {
-                    labels: [@tr("appearance" => "Dark"), @tr("appearance" => "Light"), @tr("appearance" => "System")];
-                    active: SettingsData.appearance == Appearance.dark ? 0 : (SettingsData.appearance == Appearance.light ? 1 : 2);
-                    selected(i) => {
-                        SettingsData.pick-appearance(i == 0 ? Appearance.dark : (i == 1 ? Appearance.light : Appearance.system));
+                    if SettingsData.theme-note != "" && SettingsData.theme-why != "" && SettingsData.theme-why-open: Body {
+                        text: SettingsData.theme-why;
+                        font-size: Theme.t-meta;
+                        color: Theme.text2;
+                        wrap: word-wrap;
                     }
                 }
             }

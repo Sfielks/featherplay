@@ -10,7 +10,8 @@
 //! window's floors: every text level and the accent AA (4.5:1) on every surface.
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use featherplay_store::{AccentColour, ColourTheme};
 use slint::{Color, ComponentHandle};
@@ -18,7 +19,7 @@ use slint::{Color, ComponentHandle};
 use crate::ui::{AppWindow, Theme, ThemePalette};
 
 /// A palette's colours as `0xRRGGBB`, in `ThemePalette`'s order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Def {
     pub dark: bool,
     pub ground: u32,
@@ -36,27 +37,26 @@ pub struct Def {
     pub on_solid: u32,
     pub ink: u32,
     pub accent: u32,
-    pub scope: [u32; 3],
     pub error: u32,
     pub ok: u32,
 }
 
-/// Catppuccin's four flavours (catppuccin.com/palette): the page on Mantle, the sidebar on
-/// Crust, the bar and panels on Base, cards, fields and the toast on Surface 0; Latte, the
-/// light one, the other way round. The accent is Mauve; the visualizer sweeps Mauve, Pink,
-/// Blue. Where a colour misses AA it moves the least it can: Frappé's raised surfaces sit a
-/// little below Surface 0 and its error is Maroon, and Latte's Mauve is a shade deeper as
-/// text (the visualizer keeps the published one).
+/// Catppuccin's Mocha and Latte (catppuccin.com/palette): the page on Mantle, the sidebar on
+/// Crust, the bar and panels on Base, menus, fields and the toast on Surface 0; Latte, the
+/// light one, the other way round. The accent is Mauve. Mocha's cards sit a step below
+/// Surface 0 (`#282839`) and its empty covers on Surface 0, so a card reads as a surface, not
+/// a button; Latte's Mauve is a shade deeper as text, to meet AA. (Macchiato and Frappé were
+/// near-twins of Mocha: a settings file naming one reads as Mocha.)
 const MOCHA: Def = Def {
     dark: true,
     ground: 0x181825,
     sidebar: 0x11111B,
     bar: 0x1E1E2E,
-    card: 0x313244,
+    card: 0x282839,
     menu: 0x313244,
     toast: 0x313244,
     field: 0x313244,
-    cover_empty: 0x45475A,
+    cover_empty: 0x313244,
     text1: 0xCDD6F4,
     text2: 0xBAC2DE,
     text3: 0xA6ADC8,
@@ -64,53 +64,8 @@ const MOCHA: Def = Def {
     on_solid: 0x11111B,
     ink: 0xCDD6F4,
     accent: 0xCBA6F7,
-    scope: [0xCBA6F7, 0xF5C2E7, 0x89B4FA],
     error: 0xF38BA8,
     ok: 0xA6E3A1,
-};
-
-const MACCHIATO: Def = Def {
-    dark: true,
-    ground: 0x1E2030,
-    sidebar: 0x181926,
-    bar: 0x24273A,
-    card: 0x363A4F,
-    menu: 0x363A4F,
-    toast: 0x363A4F,
-    field: 0x363A4F,
-    cover_empty: 0x494D64,
-    text1: 0xCAD3F5,
-    text2: 0xB8C0E0,
-    text3: 0xA5ADCB,
-    solid: 0xCAD3F5,
-    on_solid: 0x181926,
-    ink: 0xCAD3F5,
-    accent: 0xC6A0F6,
-    scope: [0xC6A0F6, 0xF5BDE6, 0x8AADF4],
-    error: 0xED8796,
-    ok: 0xA6DA95,
-};
-
-const FRAPPE: Def = Def {
-    dark: true,
-    ground: 0x292C3C,
-    sidebar: 0x232634,
-    bar: 0x303446,
-    card: 0x383C50,
-    menu: 0x383C50,
-    toast: 0x383C50,
-    field: 0x383C50,
-    cover_empty: 0x51576D,
-    text1: 0xC6D0F5,
-    text2: 0xB5BFE2,
-    text3: 0xA5ADCE,
-    solid: 0xC6D0F5,
-    on_solid: 0x232634,
-    ink: 0xC6D0F5,
-    accent: 0xCA9EE6,
-    scope: [0xCA9EE6, 0xF4B8E4, 0x8CAAEE],
-    error: 0xEA999C,
-    ok: 0xA6D189,
 };
 
 const LATTE: Def = Def {
@@ -130,15 +85,13 @@ const LATTE: Def = Def {
     on_solid: 0xEFF1F5,
     ink: 0x4C4F69,
     accent: 0x7C3DD4,
-    scope: [0x8839EF, 0xEA76CB, 0x1E66F5],
     error: 0xD20F39,
     ok: 0x40A02B,
 };
 
 /// Dracula (draculatheme.com/spec): Background for the page, its darker shade for the sidebar,
 /// cards between Background and Current Line (Purple misses AA on Current Line itself); the
-/// text levels the Foreground over the Background, and Red lightened for errors. Purple, and
-/// the visualizer Purple, Pink, Cyan.
+/// text levels the Foreground over the Background, and Red lightened for errors. Purple.
 const DRACULA: Def = Def {
     dark: true,
     ground: 0x282A36,
@@ -156,13 +109,14 @@ const DRACULA: Def = Def {
     on_solid: 0x21222C,
     ink: 0xF8F8F2,
     accent: 0xBD93F9,
-    scope: [0xBD93F9, 0xFF79C6, 0x8BE9FD],
     error: 0xFF8585,
     ok: 0x50FA7B,
 };
 
 /// Nord (nordtheme.com/docs/colors-and-palettes): Polar Night for the surfaces, Snow Storm for
-/// the text, Frost for the accent; the visualizer from Frost to Aurora's purple.
+/// the text, Frost for the accent. Snow Storm's three are too close to tell apart as text
+/// levels, so the second is its darkest and the third a step below it (`#B4BCCB`); empty covers
+/// sit on Polar Night's third.
 const NORD: Def = Def {
     dark: true,
     ground: 0x2E3440,
@@ -172,22 +126,20 @@ const NORD: Def = Def {
     menu: 0x3B4252,
     toast: 0x3B4252,
     field: 0x3B4252,
-    cover_empty: 0x4C566A,
+    cover_empty: 0x434C5E,
     text1: 0xECEFF4,
-    text2: 0xE5E9F0,
-    text3: 0xD8DEE9,
+    text2: 0xD8DEE9,
+    text3: 0xB4BCCB,
     solid: 0xECEFF4,
     on_solid: 0x2E3440,
     ink: 0xECEFF4,
     accent: 0x88C0D0,
-    scope: [0x88C0D0, 0x81A1C1, 0xB48EAD],
     error: 0xE5A0A6,
     ok: 0xA3BE8C,
 };
 
 /// Gruvbox (github.com/morhetz/gruvbox): bg0 for the page, bg0_h for the sidebar, bg0_s and
-/// bg1 above it; fg, fg2 and fg3 for the text. Orange, and the visualizer Orange, Yellow,
-/// Green.
+/// bg1 above it; fg, fg2 and fg3 for the text. Orange.
 const GRUVBOX_DARK: Def = Def {
     dark: true,
     ground: 0x282828,
@@ -205,13 +157,12 @@ const GRUVBOX_DARK: Def = Def {
     on_solid: 0x1D2021,
     ink: 0xEBDBB2,
     accent: 0xFE8019,
-    scope: [0xFE8019, 0xFABD2F, 0xB8BB26],
     error: 0xFC7F6E,
     ok: 0xB8BB26,
 };
 
 /// Gruvbox's light mode: its faded colours, as its light theme uses them, the orange a shade
-/// deeper as text (the visualizer keeps the published one).
+/// deeper as text, and the third text level fg3 (`#665C54`), so the three can be told apart.
 const GRUVBOX_LIGHT: Def = Def {
     dark: false,
     ground: 0xFBF1C7,
@@ -224,12 +175,11 @@ const GRUVBOX_LIGHT: Def = Def {
     cover_empty: 0xD5C4A1,
     text1: 0x3C3836,
     text2: 0x504945,
-    text3: 0x504945,
+    text3: 0x665C54,
     solid: 0x3C3836,
     on_solid: 0xFBF1C7,
     ink: 0x3C3836,
     accent: 0xA93A06,
-    scope: [0xAF3A03, 0xB57614, 0x79740E],
     error: 0x9D0006,
     ok: 0x79740E,
 };
@@ -253,7 +203,6 @@ const DEFAULT_DARK: Def = Def {
     on_solid: 0x0F0F0F,
     ink: 0xFFFFFF,
     accent: 0xFF3B55,
-    scope: [0xFF3B55, 0xFF5F8A, 0xFF8C5A],
     error: 0xFF99A4,
     ok: 0x30D158,
 };
@@ -275,7 +224,6 @@ const DEFAULT_LIGHT: Def = Def {
     on_solid: 0xFFFFFF,
     ink: 0x000000,
     accent: 0xCC1036,
-    scope: [0xCC1036, 0xC2185B, 0xC4501A],
     error: 0xC42B1C,
     ok: 0x248A3D,
 };
@@ -287,14 +235,17 @@ pub fn def(theme: ColourTheme) -> Option<Def> {
         ColourTheme::Default => return None,
         ColourTheme::Custom => return chosen().and_then(|c| c.def.ok()),
         ColourTheme::CatppuccinMocha => &MOCHA,
-        ColourTheme::CatppuccinMacchiato => &MACCHIATO,
-        ColourTheme::CatppuccinFrappe => &FRAPPE,
         ColourTheme::CatppuccinLatte => &LATTE,
         ColourTheme::Dracula => &DRACULA,
         ColourTheme::Nord => &NORD,
         ColourTheme::GruvboxDark => &GRUVBOX_DARK,
         ColourTheme::GruvboxLight => &GRUVBOX_LIGHT,
     })
+}
+
+/// The default theme's dark greys as a palette: the Default's tile on the Theme row.
+pub fn default_dark() -> Def {
+    DEFAULT_DARK
 }
 
 /// The palette a theme file's `extends` names: a built-in theme by its key, or the default's
@@ -315,8 +266,6 @@ pub fn key(theme: ColourTheme) -> &'static str {
     match theme {
         ColourTheme::Default => "default",
         ColourTheme::CatppuccinMocha => "catppuccin-mocha",
-        ColourTheme::CatppuccinMacchiato => "catppuccin-macchiato",
-        ColourTheme::CatppuccinFrappe => "catppuccin-frappe",
         ColourTheme::CatppuccinLatte => "catppuccin-latte",
         ColourTheme::Dracula => "dracula",
         ColourTheme::Nord => "nord",
@@ -331,14 +280,22 @@ pub fn name(theme: ColourTheme) -> &'static str {
     match theme {
         ColourTheme::Default => "Default",
         ColourTheme::CatppuccinMocha => "Catppuccin Mocha",
-        ColourTheme::CatppuccinMacchiato => "Catppuccin Macchiato",
-        ColourTheme::CatppuccinFrappe => "Catppuccin Frappé",
         ColourTheme::CatppuccinLatte => "Catppuccin Latte",
         ColourTheme::Dracula => "Dracula",
         ColourTheme::Nord => "Nord",
         ColourTheme::GruvboxDark => "Gruvbox Dark",
         ColourTheme::GruvboxLight => "Gruvbox Light",
         ColourTheme::Custom => "Custom",
+    }
+}
+
+/// The one-line label the Theme row's gallery shows for `theme` (its full name on the row's
+/// head and for screen readers).
+pub fn label(theme: ColourTheme) -> &'static str {
+    match theme {
+        ColourTheme::CatppuccinMocha => "Mocha",
+        ColourTheme::CatppuccinLatte => "Latte",
+        other => name(other),
     }
 }
 
@@ -410,38 +367,80 @@ pub struct CustomTheme {
     pub warnings: Vec<String>,
 }
 
+/// A theme file as `load` saw it: its path, change time and size.
+type Seen = (PathBuf, Option<SystemTime>, u64);
+
 thread_local! {
     static CUSTOM: RefCell<Vec<CustomTheme>> = RefCell::default();
     static CHOSEN: RefCell<Option<String>> = RefCell::default();
+    /// The folder as `load` last saw it: each theme file's path, change time and size.
+    static SEEN: RefCell<Option<Vec<Seen>>> = RefCell::default();
+}
+
+/// A theme file larger than this isn't read: a theme is a few hundred bytes.
+const MAX_FILE: u64 = 64 * 1024;
+/// Names, keys and values a problem repeats are cut to this many characters.
+const MAX_SHOWN: usize = 40;
+
+/// `text` cut to `MAX_SHOWN` characters, with "…" if it was longer.
+pub fn clip(text: &str) -> String {
+    match text.char_indices().nth(MAX_SHOWN) {
+        Some((at, _)) => format!("{}…", &text[..at]),
+        None => text.to_owned(),
+    }
 }
 
 /// Reads every `.toml` in `dir` (the themes folder), by name; none when it doesn't exist.
-/// They're what `customs` and `ColourTheme::Custom` see until the next load.
-pub fn load(dir: &Path) -> Vec<CustomTheme> {
-    let mut found: Vec<CustomTheme> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if path.extension().is_none_or(|e| e != "toml") {
-                return None;
-            }
-            let stem = path.file_stem()?.to_string_lossy().into_owned();
-            Some(match std::fs::read_to_string(&path) {
-                Ok(text) => parse(&stem, &text),
-                Err(e) => CustomTheme {
-                    name: stem.clone(),
-                    stem,
-                    def: Err(format!("can't read it: {e}")),
-                    warnings: Vec::new(),
-                },
-            })
-        })
-        .collect();
-    found.sort_by(|a, b| a.stem.cmp(&b.stem));
-    CUSTOM.with(|c| *c.borrow_mut() = found.clone());
-    found
+/// They're what `customs` and `ColourTheme::Custom` see until the next load. Only regular
+/// files up to `MAX_FILE` are read. When no file was added, removed or changed since the last
+/// load (their change times and sizes), nothing is read again and it returns false.
+pub fn load(dir: &Path) -> bool {
+    let mut listing: Vec<Seen> = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "toml") {
+            continue;
+        }
+        // Followed through a link: what counts is what it points to.
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_file() {
+            listing.push((path, meta.modified().ok(), meta.len()));
+        }
+    }
+    listing.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if SEEN.with(|s| s.borrow().as_ref() == Some(&listing)) {
+        return false;
+    }
+    let mut found: Vec<CustomTheme> = Vec::new();
+    // A plain loop: the iterator chain it replaced was 8 KB of the exe.
+    for (path, _, len) in &listing {
+        let Some(stem) = path.file_stem() else {
+            continue;
+        };
+        let stem = stem.to_string_lossy().into_owned();
+        let read = if *len > MAX_FILE {
+            Err(format!(
+                "it's {} KB; a theme is a few hundred bytes",
+                len / 1024
+            ))
+        } else {
+            std::fs::read_to_string(path).map_err(|e| format!("can't read it: {e}"))
+        };
+        found.push(match read {
+            Ok(text) => parse(&stem, &text),
+            Err(why) => CustomTheme {
+                name: stem.clone(),
+                stem,
+                def: Err(why),
+                warnings: Vec::new(),
+            },
+        });
+    }
+    CUSTOM.with(|c| *c.borrow_mut() = found);
+    SEEN.with(|s| *s.borrow_mut() = Some(listing));
+    true
 }
 
 /// Whether `dir` holds no theme file; off the UI thread, it reads only the folder.
@@ -470,7 +469,7 @@ pub fn chosen() -> Option<CustomTheme> {
 }
 
 /// The keys a theme file sets colours with, and where each goes.
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 17] = [
     "ground",
     "sidebar",
     "bar",
@@ -488,7 +487,6 @@ const KEYS: [&str; 18] = [
     "accent",
     "error",
     "ok",
-    "scope",
 ];
 
 fn slot<'a>(d: &'a mut Def, key: &str) -> Option<&'a mut u32> {
@@ -516,9 +514,9 @@ fn slot<'a>(d: &'a mut Def, key: &str) -> Option<&'a mut u32> {
 
 /// A theme file's text, `stem.toml`. `extends` starts from a built-in theme (its key, or
 /// `default-dark`, `default-light`) and the keys change what they name; without it, `dark`
-/// and every colour are needed. Colours are `"#RRGGBB"` or `"#RGB"`; `scope` is three, the
-/// visualizer's sweep from the bass. Keys may use `-` or `_`. Everything wrong is said at
-/// once, and then the file isn't used.
+/// and every colour are needed. Colours are `"#RRGGBB"` or `"#RGB"`. Keys may use `-` or `_`.
+/// Everything wrong is said at once, and then the file isn't used. A file whose text or
+/// accent misses the floors is used, its misses listed (`warnings`, `problems`).
 pub fn parse(stem: &str, text: &str) -> CustomTheme {
     let mut errors: Vec<String> = Vec::new();
     let table: toml::Table = match text.parse() {
@@ -535,7 +533,7 @@ pub fn parse(stem: &str, text: &str) -> CustomTheme {
     };
     let name = match table.get("name") {
         None => stem.to_owned(),
-        Some(toml::Value::String(n)) if !n.trim().is_empty() => n.trim().to_owned(),
+        Some(toml::Value::String(n)) if !n.trim().is_empty() => clip(n.trim()),
         Some(_) => {
             errors.push("name: a name in quotes".into());
             stem.to_owned()
@@ -553,7 +551,8 @@ pub fn parse(stem: &str, text: &str) -> CustomTheme {
                     .collect();
                 keys.extend(["default-dark", "default-light"]);
                 errors.push(format!(
-                    "extends: {v} isn't a theme; one of {}",
+                    "extends: {} isn't a theme; one of {}",
+                    shown(v),
                     keys.join(", ")
                 ));
             }
@@ -565,29 +564,19 @@ pub fn parse(stem: &str, text: &str) -> CustomTheme {
     let colour = |v: &toml::Value| v.as_str().and_then(AccentColour::parse).map(|c| c.0);
     for (k, v) in &table {
         let key = k.replace('_', "-");
+        let k = clip(k);
         match key.as_str() {
             "name" | "extends" => continue,
             "dark" => match v.as_bool() {
                 Some(b) => d.dark = b,
-                None => errors.push(format!("{k}: true or false, not {v}")),
+                None => errors.push(format!("{k}: true or false, not {}", shown(v))),
             },
-            "scope" => {
-                let three = v
-                    .as_array()
-                    .filter(|a| a.len() == 3)
-                    .and_then(|a| a.iter().map(colour).collect::<Option<Vec<u32>>>());
-                match three {
-                    Some(c) => d.scope = [c[0], c[1], c[2]],
-                    None => errors.push(format!(
-                        "{k}: three colours, as [\"#CBA6F7\", \"#F5C2E7\", \"#89B4FA\"]"
-                    )),
-                }
-            }
             other => match (slot(&mut d, other), colour(v)) {
                 (Some(s), Some(c)) => *s = c,
-                (Some(_), None) => {
-                    errors.push(format!("{k}: {v} isn't a colour; write \"#RRGGBB\""))
-                }
+                (Some(_), None) => errors.push(format!(
+                    "{k}: {} isn't a colour; write \"#RRGGBB\"",
+                    shown(v)
+                )),
                 (None, _) => errors.push(format!("{k}: not a key a theme has")),
             },
         }
@@ -624,6 +613,15 @@ pub fn parse(stem: &str, text: &str) -> CustomTheme {
     }
 }
 
+/// A value as a problem names it: a string in quotes, else what it is ("integer", "array"):
+/// enough to find it, without TOML's whole writer in the exe for it.
+fn shown(v: &toml::Value) -> String {
+    match v.as_str() {
+        Some(s) => format!("\"{}\"", clip(s)),
+        None => v.type_str().to_owned(),
+    }
+}
+
 /// Whether `theme` is a light palette; none for the default, which follows Appearance.
 pub fn dark(theme: ColourTheme) -> Option<bool> {
     def(theme).map(|d| d.dark)
@@ -648,9 +646,6 @@ fn palette(d: &Def) -> ThemePalette {
         on_solid: c(d.on_solid),
         ink: c(d.ink),
         accent: c(d.accent),
-        scope_low: c(d.scope[0]),
-        scope_mid: c(d.scope[1]),
-        scope_high: c(d.scope[2]),
         error: c(d.error),
         ok: c(d.ok),
     }
@@ -704,7 +699,7 @@ mod tests {
         let t = parse("half", "dark = true\nground = \"#000000\"");
         let why = t.def.expect_err("half a theme");
         assert!(
-            why.contains("missing sidebar") && why.contains("scope"),
+            why.contains("missing sidebar") && why.contains("ok"),
             "{why}"
         );
         assert_eq!(t.name, "half", "named after its file");
@@ -714,14 +709,14 @@ mod tests {
     fn everything_wrong_is_said_at_once() {
         let t = parse(
             "bad",
-            "extends = \"solarized\"\naccent = \"purple\"\nglow = \"#fff\"\nscope = [\"#fff\"]",
+            "extends = \"solarized\"\naccent = \"purple\"\nglow = \"#fff\"\ndark = 1",
         );
         let why = t.def.expect_err("wrong");
         for part in [
             "extends: \"solarized\"",
             "accent: \"purple\"",
             "glow: not a key",
-            "scope: three",
+            "dark: true or false",
         ] {
             assert!(why.contains(part), "{part} in {why}");
         }
@@ -745,6 +740,53 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_is_read_again_only_when_a_file_changed_and_only_small_regular_files() {
+        let dir = featherplay_store::Paths::resolve()
+            .cache
+            .join("test-palettes-load");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder.toml")).expect("dir");
+        std::fs::write(
+            dir.join("pink.toml"),
+            "extends = \"nord\"
+",
+        )
+        .expect("pink");
+        std::fs::write(dir.join("big.toml"), "# ".repeat(40_000)).expect("big");
+        assert!(load(&dir), "a first look reads");
+        let found = customs();
+        assert_eq!(found.len(), 2, "a folder named .toml isn't a theme");
+        let big = found.iter().find(|t| t.stem == "big").expect("big");
+        assert!(big.def.as_ref().is_err_and(|e| e.contains("KB")), "{big:?}");
+        assert!(!load(&dir), "nothing changed, nothing read");
+        std::fs::write(
+            dir.join("pink.toml"),
+            "extends = \"dracula\"
+",
+        )
+        .expect("edit");
+        assert!(load(&dir), "an edit is read");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_a_problem_repeats_from_the_file_is_cut_short() {
+        let long = "x".repeat(500);
+        let t = parse(
+            "t",
+            &format!(
+                "extends = \"nord\"
+name = \"{long}\"
+{long} = \"#fff\"
+accent = \"{long}\""
+            ),
+        );
+        assert!(t.name.chars().count() <= MAX_SHOWN + 1, "{}", t.name);
+        let why = t.def.expect_err("unknown key, bad colour");
+        assert!(why.len() < 300, "{why}");
+    }
+
+    #[test]
     fn the_defaults_palettes_meet_the_floors_too() {
         assert_eq!(problems(&DEFAULT_DARK), Vec::<String>::new());
         assert_eq!(problems(&DEFAULT_LIGHT), Vec::<String>::new());
@@ -757,6 +799,138 @@ mod tests {
             let Some(d) = def(theme) else { continue };
             let light = luminance(rgb(d.ground)) > 0.5;
             assert_eq!(light, !d.dark, "{theme:?}");
+        }
+    }
+
+    mod props {
+        use proptest::prelude::*;
+
+        use super::super::*;
+
+        /// Every field of a whole theme, in `KEYS`' order, from a `Def`.
+        fn fields(d: &Def) -> [u32; 17] {
+            [
+                d.ground,
+                d.sidebar,
+                d.bar,
+                d.card,
+                d.menu,
+                d.toast,
+                d.field,
+                d.cover_empty,
+                d.text1,
+                d.text2,
+                d.text3,
+                d.solid,
+                d.on_solid,
+                d.ink,
+                d.accent,
+                d.error,
+                d.ok,
+            ]
+        }
+
+        fn any_def() -> impl Strategy<Value = Def> {
+            (any::<bool>(), proptest::array::uniform17(0u32..=0xFF_FFFF)).prop_map(|(dark, c)| {
+                Def {
+                    dark,
+                    ground: c[0],
+                    sidebar: c[1],
+                    bar: c[2],
+                    card: c[3],
+                    menu: c[4],
+                    toast: c[5],
+                    field: c[6],
+                    cover_empty: c[7],
+                    text1: c[8],
+                    text2: c[9],
+                    text3: c[10],
+                    solid: c[11],
+                    on_solid: c[12],
+                    ink: c[13],
+                    accent: c[14],
+                    error: c[15],
+                    ok: c[16],
+                }
+            })
+        }
+
+        /// A whole theme file for `d`, keys spelt with `-` or `_` as `underscores` says.
+        fn file(d: &Def, underscores: bool) -> String {
+            let mut out = format!("name = \"Mine\"\ndark = {}\n", d.dark);
+            for (k, v) in KEYS.iter().zip(fields(d)) {
+                let k = if underscores {
+                    k.replace('-', "_")
+                } else {
+                    (*k).to_owned()
+                };
+                out.push_str(&format!("{k} = \"#{v:06X}\"\n"));
+            }
+            out
+        }
+
+        proptest! {
+            /// Any text at all: an answer, never a panic.
+            #[test]
+            fn any_text_is_read_without_a_panic(text in ".{0,400}") {
+                let _ = parse("t", &text);
+            }
+
+            /// Any TOML-shaped text over the theme's keys: an answer, never a panic.
+            #[test]
+            fn any_keys_and_values_are_read_without_a_panic(
+                lines in proptest::collection::vec(
+                    (
+                        prop::sample::select(vec![
+                            "name", "extends", "dark", "ground", "text1", "on_solid", "cover-empty",
+                            "accent", "scope", "glow",
+                        ]),
+                        prop::sample::select(vec![
+                            "\"#123\"", "\"#ABCDEF\"", "\"#GG0000\"", "true", "1", "[\"#fff\"]",
+                            "\"nord\"", "\"default-light\"", "\"\"", "{ a = 1 }",
+                        ]),
+                    ),
+                    0..12,
+                )
+            ) {
+                let text: String = lines.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+                let _ = parse("t", &text);
+            }
+
+            /// A whole theme written out reads back as the same palette, whatever its colours.
+            #[test]
+            fn a_whole_theme_round_trips(d in any_def(), underscores in any::<bool>()) {
+                let t = parse("mine", &file(&d, underscores));
+                prop_assert_eq!(t.name.as_str(), "Mine");
+                prop_assert_eq!(t.def, Ok(d));
+            }
+
+            /// The floors: a file's warnings name every text level or accent short of 4.5:1
+            /// against a surface it's on, and nothing that isn't.
+            #[test]
+            fn a_file_is_warned_about_exactly_where_it_misses_the_floors(d in any_def()) {
+                let t = parse("mine", &file(&d, false));
+                let surfaces = [d.ground, d.sidebar, d.bar, d.card, d.menu, d.toast, d.field];
+                let low = |fg: u32, bg: u32| contrast(rgb(fg), rgb(bg)) < 4.5;
+                let text_short = [d.text1, d.text2, d.text3]
+                    .iter()
+                    .any(|&fg| surfaces.iter().any(|&bg| low(fg, bg)));
+                let accent_short = surfaces[..5].iter().any(|&bg| low(d.accent, bg));
+                let short = text_short
+                    || accent_short
+                    || low(d.on_solid, d.solid)
+                    || low(d.error, d.toast);
+                prop_assert_eq!(!t.warnings.is_empty(), short, "{:?}", t.warnings);
+                for w in &t.warnings {
+                    let ratio: f32 = w
+                        .rsplit(": ")
+                        .next()
+                        .and_then(|r| r.strip_suffix(":1"))
+                        .and_then(|r| r.parse().ok())
+                        .expect("a ratio");
+                    prop_assert!(ratio < 4.55, "{}", w);
+                }
+            }
         }
     }
 }

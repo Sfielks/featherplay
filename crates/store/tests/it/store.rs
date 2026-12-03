@@ -49,6 +49,7 @@ fn settings_defaults_when_missing() {
             skip_non_music_in_radio: true,
             accent: Accent::Cover,
             custom_accent: AccentColour::default(),
+            theme_accent: true,
             theme: ThemeMode::Dark,
             colour_theme: ColourTheme::Default,
             custom_theme: None,
@@ -146,6 +147,7 @@ fn every_setting_changed() -> Settings {
         skip_non_music_in_radio: false,
         accent: Accent::Teal,
         custom_accent: AccentColour(0x3A7BFF),
+        theme_accent: false,
         theme: ThemeMode::Light,
         colour_theme: ColourTheme::CatppuccinMocha,
         custom_theme: Some("pink".into()),
@@ -263,6 +265,66 @@ fn load_text(p: &Paths, text: &str) -> Settings {
     fs::create_dir_all(&p.config).unwrap();
     fs::write(p.config.join("settings.toml"), text).unwrap();
     Settings::load(p)
+}
+
+/// Catppuccin's Macchiato and Frappé were dropped before a release: a file naming one reads
+/// as Mocha, and the visualizer's setting reads back as written. A test build's accent
+/// "theme" reads as from the cover, the theme's own accent being `theme_accent`.
+#[test]
+fn a_dropped_theme_reads_as_mocha() {
+    let home = TestHome::new("settings-dropped-theme");
+    let paths = home.paths();
+    for old in [
+        "catppuccin-macchiato",
+        "catppuccin-frappe",
+        "catppuccin-mocha",
+    ] {
+        let s = load_text(
+            &paths,
+            &format!(
+                "colour_theme = \"{old}\"
+bar_visualizer = \"line\"
+"
+            ),
+        );
+        assert_eq!(s.colour_theme, ColourTheme::CatppuccinMocha, "{old}");
+        assert_eq!(s.bar_visualizer, BarVisualizer::Line);
+        assert_eq!(s.accent, Accent::Cover);
+        assert!(s.theme_accent, "on unless the file says otherwise");
+    }
+}
+
+/// 0.9.1's keys (the theme, its file, the visualizer, the theme's accent) came with schema 2:
+/// 0.9.0 and earlier write schema 1, so to them this build's file is a newer one, and their
+/// `save` keeps the keys they don't know (`saving_over_a_newer_file_keeps_its_schema_and_unknown_keys`
+/// is that path).
+#[test]
+fn an_older_build_keeps_the_theme_and_visualizer_keys() {
+    let home = TestHome::new("settings-schema-2-older-save");
+    let paths = home.paths();
+    let ours = Settings {
+        colour_theme: ColourTheme::Nord,
+        custom_theme: Some("pink".into()),
+        bar_visualizer: BarVisualizer::Line,
+        theme_accent: false,
+        ..Settings::default()
+    };
+    ours.save(&paths).expect("save");
+    let file = settings_file(&paths);
+    // 0.9.0's `save` keeps a file's unknown keys only when its schema is above 1.
+    assert_eq!(file["schema"].as_integer(), Some(i64::from(SCHEMA)));
+    assert!(
+        file["schema"].as_integer() > Some(1),
+        "0.9.0 would drop the keys"
+    );
+    for key in [
+        "colour_theme",
+        "custom_theme",
+        "bar_visualizer",
+        "theme_accent",
+    ] {
+        assert!(file.contains_key(key), "{key} isn't written");
+    }
 }
 
 /// A value this build can't use (a hand edit, a newer featherplay's) takes that key's
@@ -538,7 +600,6 @@ fn each_choice_is_spelled_the_same_in_the_file() {
         ("teal", Accent::Teal),
         ("violet", Accent::Violet),
         ("custom", Accent::Custom),
-        ("theme", Accent::Theme),
     ];
     assert_eq!(accents.map(|(_, a)| a), Accent::ALL, "a row per accent");
     for (name, accent) in accents {

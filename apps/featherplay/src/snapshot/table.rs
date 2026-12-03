@@ -147,6 +147,8 @@ pub const PAGES: &[&str] = &[
     // As `settings-window` with the graphics card unusable: Performance says the processor
     // draws, its "Why?" open.
     "settings-window-gpu-fallback",
+    // As `settings-window` with the Theme row's gallery open.
+    "settings-window-themes",
     // Settings scrolled to the Lyrics group with desktop lyrics on, its text size at Large;
     // and as on Wayland, where the row says it isn't available, its "Why?" open.
     "settings-lyrics",
@@ -553,6 +555,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "settings-window"
         | "settings-window-no-tray"
         | "settings-window-gpu-fallback"
+        | "settings-window-themes"
         | "settings-lyrics"
         | "settings-lyrics-wayland"
         | "settings-lyrics-reset"

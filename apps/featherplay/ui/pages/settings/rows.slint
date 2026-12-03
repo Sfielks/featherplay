@@ -734,6 +734,8 @@ export component ExpandButton inherits Rectangle {
     in property <string> label;
     in property <bool> open;
     callback clicked();
+    // Tab gave it the keys (the Theme row brings its open gallery into view then).
+    callback key-focused();
     property <bool> ring;
     width: 24px;
     height: 32px;
@@ -749,6 +751,7 @@ export component ExpandButton inherits Rectangle {
             root.ring = reason == FocusReason.tab-navigation;
             if root.ring {
                 key-reveal.show();
+                root.key-focused();
             }
         }
         focus-lost => { root.ring = false; }

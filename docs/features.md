@@ -187,6 +187,14 @@ All off until you turn them on, except Match song volumes.
 - **Card size** (Compact, Standard or Large, in Settings > Window and on Library's Playlists,
   Albums and Artists tabs) sets card density across Library, Search and artist discographies,
   adjusting column count to the window width.
+- **Themes** (Settings > Window > Theme; by [babaruh](https://github.com/babaruh),
+  [#28](https://github.com/candygoogy/featherplay/pull/28)): Default, Catppuccin Mocha and
+  Latte, Dracula, Nord, and Gruvbox Dark and Light set every colour in the window, each light
+  or dark as it is, with its own accent. Every text level and the accent stay at 4.5:1 on
+  every surface; the song's cover still colours the player bar and Now playing, toned toward
+  the theme. Your own themes are a TOML file each in the themes folder; see
+  [Themes](themes.md). The gallery's tiles, like the accent's colours, can be reached and
+  picked with Tab and Enter.
 - The accent comes from the cover that's playing, or pick a fixed colour.
 - **Language** (Settings > Window): English or Português (Brasil). It follows the system's
   language by default; a pick applies on the spot. Strings not translated yet show in English.

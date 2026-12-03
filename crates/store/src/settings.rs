@@ -72,6 +72,12 @@ pub struct Settings {
     /// so it comes back when Custom is picked again. Stored as `"#RRGGBB"`.
     #[serde(deserialize_with = "lenient")]
     pub custom_accent: AccentColour,
+    /// Under a colour theme, the accent is the theme's own ("From the theme"), on by default and
+    /// whenever a theme is picked from the Default; `accent` stays the user's choice, shown
+    /// again under the Default or once another accent is picked. A value that isn't a bool
+    /// loads as on.
+    #[serde(deserialize_with = "lenient_true")]
+    pub theme_accent: bool,
     /// Light or dark. Dark by default, also for files written before the setting existed.
     /// A colour theme (`colour_theme`) other than the default brings its own.
     pub theme: ThemeMode,
@@ -421,13 +427,15 @@ pub enum CloseAction {
 
 /// The Accent setting: the colour of the app's marks and fills (progress, the play button,
 /// switches, the selected chip). `Cover` takes it from the current cover and falls back to
-/// `Red` when there's no cover or the art is grey. `Custom` is `Settings::custom_accent`.
-/// `Theme` is the colour theme's own accent (`Settings::colour_theme`), and from the cover
-/// under the default theme, which has none.
+/// `Red` when there's no cover or the art is grey. `Custom` is `Settings::custom_accent`. A
+/// colour theme's own accent is `Settings::theme_accent`, not one of these, so the user's
+/// choice survives a theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
+    /// Also what a test build's "theme" reads as: the theme's own accent is `theme_accent`.
     #[default]
+    #[serde(alias = "theme")]
     Cover,
     Red,
     Rose,
@@ -435,14 +443,12 @@ pub enum Accent {
     Teal,
     Violet,
     Custom,
-    Theme,
 }
 
 impl Accent {
     /// Every choice, in the order of Settings' places for them: "From the cover", the
-    /// colours, the custom colour, then "From the theme" (shown first while a colour theme is
-    /// on, `ui/pages/settings/window.slint`).
-    pub const ALL: [Accent; 8] = [
+    /// colours, then the custom colour.
+    pub const ALL: [Accent; 7] = [
         Accent::Cover,
         Accent::Red,
         Accent::Rose,
@@ -450,7 +456,6 @@ impl Accent {
         Accent::Teal,
         Accent::Violet,
         Accent::Custom,
-        Accent::Theme,
     ];
 
     /// The fixed colours, the page's swatches.
@@ -470,9 +475,9 @@ impl Accent {
 pub enum ColourTheme {
     #[default]
     Default,
+    /// Also what a file naming Catppuccin's Macchiato or Frappé reads as: test builds had them.
+    #[serde(alias = "catppuccin-macchiato", alias = "catppuccin-frappe")]
     CatppuccinMocha,
-    CatppuccinMacchiato,
-    CatppuccinFrappe,
     CatppuccinLatte,
     Dracula,
     Nord,
@@ -484,11 +489,9 @@ pub enum ColourTheme {
 
 impl ColourTheme {
     /// The built-in themes, in the order Settings shows them (the user's files after them).
-    pub const ALL: [ColourTheme; 9] = [
+    pub const ALL: [ColourTheme; 7] = [
         ColourTheme::Default,
         ColourTheme::CatppuccinMocha,
-        ColourTheme::CatppuccinMacchiato,
-        ColourTheme::CatppuccinFrappe,
         ColourTheme::CatppuccinLatte,
         ColourTheme::Dracula,
         ColourTheme::Nord,
@@ -607,6 +610,7 @@ impl Default for Settings {
             skip_non_music_in_radio: true,
             accent: Accent::Cover,
             custom_accent: AccentColour::default(),
+            theme_accent: true,
             theme: ThemeMode::Dark,
             colour_theme: ColourTheme::Default,
             custom_theme: None,
@@ -863,9 +867,9 @@ fn file(p: &Paths) -> PathBuf {
 const MIGRATIONS: [fn(&mut toml::Table); SCHEMA as usize] = [
     // 0 -> 1: the 0.1.0 file. Schema 1 only adds the `schema` key.
     |_| {},
-    // 1 -> 2: nothing to rewrite. Schema 2 (0.9.1) adds the player bar visualizer; the higher
-    // number is what makes 0.9.0 and earlier keep its key when they save over this build's
-    // file (`save`), so going back a version and forward again loses nothing.
+    // 1 -> 2: nothing to rewrite. Schema 2 (0.9.1) adds the colour theme and the visualizer;
+    // the higher number is what makes 0.9.0 and earlier keep their keys when they save over
+    // this build's file (`save`), so going back a version and forward again loses neither.
     |_| {},
 ];
 
