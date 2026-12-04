@@ -393,8 +393,38 @@ pub fn clip(text: &str) -> String {
 /// Reads every `.toml` in `dir` (the themes folder), by name; none when it doesn't exist.
 /// They're what `customs` and `ColourTheme::Custom` see until the next load. Only regular
 /// files up to `MAX_FILE` are read. When no file was added, removed or changed since the last
-/// load (their change times and sizes), nothing is read again and it returns false.
+/// load (their change times and sizes), nothing is read again and it returns false. On the
+/// UI thread only where the window can't go on without it (tests); elsewhere `reader`.
 pub fn load(dir: &Path) -> bool {
+    match reader(dir.to_path_buf())() {
+        Some(scan) => {
+            install(scan);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The themes folder as a `reader` found it, for `install`.
+pub struct Scan {
+    listing: Vec<Seen>,
+    found: Vec<CustomTheme>,
+}
+
+/// `load`'s reading, to run on another thread: the folder's theme files, or `None` when none
+/// was added, removed or changed since the last `install`. `install` keeps what it found.
+pub fn reader(dir: PathBuf) -> impl FnOnce() -> Option<Scan> + Send + 'static {
+    let seen = SEEN.with(|s| s.borrow().clone());
+    move || scan(&dir, seen.as_deref())
+}
+
+/// What a `reader` found becomes what `customs` and `ColourTheme::Custom` see.
+pub fn install(scan: Scan) {
+    CUSTOM.with(|c| *c.borrow_mut() = scan.found);
+    SEEN.with(|s| *s.borrow_mut() = Some(scan.listing));
+}
+
+fn scan(dir: &Path, seen: Option<&[Seen]>) -> Option<Scan> {
     let mut listing: Vec<Seen> = Vec::new();
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -410,8 +440,8 @@ pub fn load(dir: &Path) -> bool {
         }
     }
     listing.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    if SEEN.with(|s| s.borrow().as_ref() == Some(&listing)) {
-        return false;
+    if seen == Some(listing.as_slice()) {
+        return None;
     }
     let mut found: Vec<CustomTheme> = Vec::new();
     // A plain loop: the iterator chain it replaced was 8 KB of the exe.
@@ -438,9 +468,7 @@ pub fn load(dir: &Path) -> bool {
             },
         });
     }
-    CUSTOM.with(|c| *c.borrow_mut() = found);
-    SEEN.with(|s| *s.borrow_mut() = Some(listing));
-    true
+    Some(Scan { listing, found })
 }
 
 /// Whether `dir` holds no theme file; off the UI thread, it reads only the folder.

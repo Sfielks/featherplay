@@ -215,6 +215,7 @@ mod suggest_open;
 mod tab_pill;
 mod text_sizes;
 mod theme_switch;
+mod themes_read;
 mod title_bar;
 mod title_row;
 mod toasts;

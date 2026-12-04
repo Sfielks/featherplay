@@ -106,6 +106,10 @@ thread_local! {
     static API_TOKEN: RefCell<Option<Token>> = const { RefCell::new(None) };
     /// The settings `app::run` read at startup, for `init`: the file is read once.
     static AT_START: RefCell<Option<Settings>> = const { RefCell::new(None) };
+    /// The themes folder, read on a thread of its own while the window is made
+    /// (`read_at_start`); `init` waits for it.
+    static THEMES_AT_START: RefCell<Option<std::thread::JoinHandle<Option<crate::palettes::Scan>>>> =
+        const { RefCell::new(None) };
     /// Whether Settings-page-only data (swatches, language list) has been populated yet.
     static PAGE_POPULATED: Cell<bool> = const { Cell::new(false) };
 }
@@ -114,6 +118,14 @@ thread_local! {
 /// file again. Without them (tests, snapshots), `init` reads the file.
 pub fn read_at_start(settings: Settings) {
     AT_START.with(|s| *s.borrow_mut() = Some(settings));
+    // The user's theme files, read beside the window's making rather than before it, on the
+    // UI thread: the folder may sit on a slow share.
+    let read = crate::palettes::reader(Paths::resolve().themes());
+    let reading = std::thread::Builder::new()
+        .name("featherplay-themes".into())
+        .spawn(read)
+        .ok();
+    THEMES_AT_START.with(|t| *t.borrow_mut() = reading);
 }
 
 /// Whether the Up next panel was open and Now playing's side panel shown when the app last
@@ -398,8 +410,18 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     ui.global::<Theme>()
         .on_dark_changed(move |_| follow::theme_changed(&c));
-    // The user's theme files, before the theme: it may be one.
-    crate::palettes::load(&Paths::resolve().themes());
+    // The user's theme files, before the theme: it may be one. Read since `read_at_start`;
+    // without it (tests, snapshots), here.
+    let read = THEMES_AT_START
+        .with(|t| t.borrow_mut().take())
+        .map(|t| t.join());
+    match read {
+        Some(Ok(Some(scan))) => crate::palettes::install(scan),
+        Some(Ok(None)) => {}
+        _ => {
+            crate::palettes::load(&Paths::resolve().themes());
+        }
+    }
     crate::palettes::choose(
         SETTINGS
             .with(|s| s.borrow().custom_theme.clone())
@@ -583,8 +605,8 @@ pub fn open(ctx: &Rc<Ctx>) {
         show_languages(ctx);
     }
     show(ctx);
-    // A theme file may have been edited since.
-    reload_themes(ctx);
+    // The gallery, and the folder again: a theme file may have been edited since.
+    window::show_themes(ctx);
     crate::pages::stats::show_brought_in(ctx);
     // Windows' Startup apps may have turned featherplay off since; read off the UI thread.
     startup::show(ctx);

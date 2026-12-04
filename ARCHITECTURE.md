@@ -235,9 +235,10 @@ vendored Skia renderer's changes 24, 25, 32 and 59).
 
 The colour themes (Settings > Window > Theme) live in `apps/featherplay/src/palettes.rs`: each
 built-in palette as a `Def` of `0xRRGGBB` colours, the user's theme files (`.toml` in
-`Paths::themes`, parsed there: looked at when Settings opens, half a second after the window
-comes back and on Reload, and read again only when a file's change time or size moved; no
-watcher; regular files up to 64 KB), and the contrast floors both are checked against (`problems`). `apply`
+`Paths::themes`, parsed there: read off the UI thread, at start beside the window's making
+(`settings::read_at_start`, waited for before the first frame) and on the blocking pool when
+Settings opens, half a second after the window comes back and on Reload, and read again only
+when a file's change time or size moved; no watcher; regular files up to 64 KB), and the contrast floors both are checked against (`problems`). `apply`
 puts a palette on `Theme.palette` (`ThemePalette` in `ui/theme.slint`) and turns
 `Theme.themed` on: the surface and text tokens read it, the overlays take its `ink` through
 `Theme.over`, and Frosted glass takes its surfaces at the Default's alphas. The Default theme

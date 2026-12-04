@@ -353,26 +353,56 @@ fn show_theme_note(data: &SettingsData) {
     data.set_theme_why(detail.into());
 }
 
-/// Reads the themes folder again (Settings opened, the window back, Reload): when a file was
-/// added, removed or changed, the cards, the one picked, and the theme file in use only if
-/// its palette changed. Nothing when the folder is as it was.
-pub fn reload_themes(ctx: &Ctx) {
-    let before = palettes::chosen().map(|c| c.def);
-    let changed = palettes::load(&featherplay_store::Paths::resolve().themes());
-    let Some(ui) = ctx.window() else { return };
-    let data = ui.global::<SettingsData>();
-    // The cards are made the first time Settings opens, whether or not the folder changed.
-    if !changed && data.get_colour_themes().row_count() > 0 {
-        return;
+/// Settings opens: the Theme row's gallery, made the first time from the theme files as last
+/// read (no disk on the UI thread), then the folder looked at again (`reload_themes`).
+pub(super) fn show_themes(ctx: &Rc<Ctx>) {
+    if let Some(ui) = ctx.window() {
+        let data = ui.global::<SettingsData>();
+        if data.get_colour_themes().row_count() == 0 {
+            data.set_colour_themes(colour_theme_cards());
+            let theme = SETTINGS.with(|s| s.borrow().colour_theme);
+            data.set_colour_theme(colour_theme_index(theme));
+            show_theme_note(&data);
+        }
     }
-    data.set_colour_themes(colour_theme_cards());
-    let theme = SETTINGS.with(|s| s.borrow().colour_theme);
-    if theme == ColourTheme::Custom && palettes::chosen().map(|c| c.def) != before {
-        apply_colour_theme(ctx, theme);
-    } else {
-        data.set_colour_theme(colour_theme_index(theme));
-        show_theme_note(&data);
-    }
+    reload_themes(ctx);
+}
+
+/// Reads the themes folder again, off the UI thread, as the folder may sit on a slow share
+/// (Settings opened, the window back, Reload). When a file was added, removed or changed: the
+/// gallery's cards and the one picked, if Settings has made them, and the theme file in use
+/// only if its palette changed. Nothing when the folder is as it was, nor when the window is
+/// hidden again by the time the read is in: the next restore reads it again.
+pub fn reload_themes(ctx: &Rc<Ctx>) {
+    let read = palettes::reader(featherplay_store::Paths::resolve().themes());
+    ctx.load(
+        move |_| async move {
+            featherplay_controller::task::blocking(read)
+                .await
+                .ok()
+                .flatten()
+        },
+        |ctx, ui, scan| {
+            let Some(scan) = scan else { return };
+            if crate::memory::is_hidden() {
+                return;
+            }
+            let before = palettes::chosen().map(|c| c.def);
+            palettes::install(scan);
+            let data = ui.global::<SettingsData>();
+            let made = data.get_colour_themes().row_count() > 0;
+            if made {
+                data.set_colour_themes(colour_theme_cards());
+            }
+            let theme = SETTINGS.with(|s| s.borrow().colour_theme);
+            if theme == ColourTheme::Custom && palettes::chosen().map(|c| c.def) != before {
+                apply_colour_theme(ctx, theme);
+            } else if made {
+                data.set_colour_theme(colour_theme_index(theme));
+                show_theme_note(&data);
+            }
+        },
+    );
 }
 
 /// An example theme, written into the themes folder the first time it's opened empty.
