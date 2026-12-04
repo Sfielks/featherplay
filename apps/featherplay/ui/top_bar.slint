@@ -235,7 +235,12 @@ component SuggestionsPanel inherits Rectangle {
         y: root.nudge;
         padding: Theme.s2;
         for item[i] in TopBarData.suggestions: VerticalLayout {
-            if (i == TopBarData.completions || i == TopBarData.settings-from) && i > 0: Divider { }
+            // Always there, 0 px where it isn't wanted (the column has no spacing): an `if` is
+            // a component of its own, made and dropped as the rows change.
+            Divider {
+                visible: (i == TopBarData.completions || i == TopBarData.settings-from) && i > 0;
+                height: self.visible ? 9px : 0px;
+            }
             SuggestionRow {
                 item: item;
                 enabled: root.open;
