@@ -98,6 +98,7 @@ mod drawing;
 mod elision_weight;
 mod field_swap;
 mod first_frames;
+mod fonts_let_go;
 mod glyph_fallback;
 mod gpu_frames;
 mod gpu_memory;

@@ -1,7 +1,7 @@
 # Vendored: i-slint-renderer-skia 1.19.1
 
-This is the crate as published on crates.io, with sixty-two changes. They keep the numbers they
-had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 68 came after); 1, 2, 3, 20, 21 and 23
+This is the crate as published on crates.io, with sixty-three changes. They keep the numbers they
+had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 69 came after); 1, 2, 3, 20, 21 and 23
 went with 1.19 (see the end). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
 4. `software_surface.rs`: `PRESENTED_PIXELS`, a process-wide count of the physical pixels the
@@ -1022,6 +1022,24 @@ Change 68 makes a cover's layer again at a new scale (2026-12-04):
     takes its layers with it. A frame pays one dirty check. Test: `layer_scale.rs`
     (`layer_cache_bytes` counts them).
 
+Change 69 lets go of the fonts nothing draws with (2026-12-04):
+
+69. `font_cache.rs` (`release_fonts`, `font_cache_len`), `lib.rs` (the exports), marked
+    `featherplay patch (change 69)`: the app can let go of the typefaces of font files nothing
+    draws with any more. `FONT_CACHE` keeps up to 64 typefaces, each holding its file's data and
+    DirectWrite's and Skia's structures for it, and never let go of one: a title in another
+    script left its fallback fonts (Yu Gothic, Microsoft YaHei, Malgun Gothic, Segoe UI Emoji,
+    Nirmala UI...) behind for the rest of the run. `release_fonts` drops a file's typefaces when
+    nothing besides this cache holds the file (the shaped text of a live element holds its
+    runs' fonts: the text layout cache, change 27) and the app doesn't name it. The app calls it
+    once its window has shown nothing for 30 s (`apps/featherplay/src/fonts.rs`, `let_go`),
+    naming the UI's own families. Offscreen, software, 1650x1140 at 150 %, debug, two runs each
+    (2026-12-04): a title in six scripts played, then a Latin one, hidden 31 s: 16 typefaces to
+    6, private 38.3-38.5 to 36.8-36.9 MB; the first frame after the restore the same (278-336
+    against 308-312 Mcycles). With the scripts on screen when it hid, all 16 stay and the restore
+    is unchanged; dropping them anyway (an earlier version kept only the UI's families) cost the
+    first frame back 50-90 ms making them again. Test: `fonts_let_go.rs`.
+
 ## Dropped on the move to 1.19 (2026-11-25)
 
 - **1.** `wgpu-30` out of the default features: featherplay's `slint` feature is now
@@ -1106,6 +1124,7 @@ featherplay uses.
 | 65 the frame after a compaction lets go of the group blurs and the bar blur | Neutral (GPU) | `skia_backend_wgpu` (the counter it reads is `wgpu_30_surface`'s) | The heap it gives back is D3D12MA's on Windows; on Vulkan and Metal it costs one remake of the blurs after a compaction. |
 | 66 a cached group blur's children visited hollow | Neutral | No | Slint's partial renderer and `PropertyTracker`s, the same on every surface; nothing is drawn. |
 | 68 layers cleared on a new scale factor | Neutral | No | Slint's item caches, the same everywhere. |
+| 69 typefaces of unused font files let go of | Neutral | No | Skia's typefaces and fontique's blobs; on Linux FreeType's structures instead of DirectWrite's. |
 
 ## Why
 
@@ -1181,7 +1200,8 @@ licence, which allows modified copies).
    checks it), and change 66 unless the new renderer
    draws a cached group's children through the partial renderer some other way
    (`lyrics_view.rs` checks the repainted share), change 68 unless the new renderer clears the
-   layer cache on a scale change (`layer_scale.rs` checks it).
+   layer cache on a scale change (`layer_scale.rs` checks it), change 69 unless the new font cache
+   lets go of unused typefaces itself (`fonts_let_go.rs` checks it).
 4. Bump the `=x.y.z` pins in the workspace `Cargo.toml`, check `cargo tree -i wgpu-core`
    prints nothing without the `gpu` feature, build (Windows and Linux, see Platforms) and measure the release exe.
 

@@ -41,6 +41,8 @@ mod itemrenderer;
 
 // featherplay patch: the count of glyphs drawn as `.notdef` boxes (see `font_cache.rs`).
 pub use font_cache::NOTDEF_GLYPHS;
+// featherplay patch (change 69): the typefaces of fonts the app no longer draws with let go of.
+pub use font_cache::{font_cache_len, release_fonts};
 // featherplay patch (change 24): the app names the bank of rows its field is drawn from.
 pub use cached_image::field_rows;
 // featherplay patch (change 40, VENDORED.md): covers a GPU window keeps once.

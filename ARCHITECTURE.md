@@ -597,7 +597,7 @@ The rules:
 | `apps/featherplay/src/pages/sign_in/frame.rs` | The sign-in frame window; its Win32 subclass | Subclass: `platform::webview` | The Slint frame |
 | `apps/featherplay/src/pages/sign_in/browser/known.rs`, `apps/featherplay/src/pages/sign_in/browser/launch.rs` | Finding Edge, Chrome, Brave and Vivaldi (registry, file associations); starting one with the DevTools pipe in a kill-on-close job | `platform::browsers` | `browser.rs`, `cdp.rs`, `profile.rs`, `session.rs`: no Win32 there, apart from a test helper in `browser.rs` |
 | `apps/featherplay/src/updates/install.rs` | Install location from the uninstall key; starting the setup outside the job | `platform::installer` | Download and signature checks |
-| `apps/featherplay/src/fonts.rs` | Fallback families by Windows name | The family list: `platform::fonts` | The fontique registration (it uses `i_slint_core`) |
+| `apps/featherplay/src/fonts.rs` | Fallback families by Windows name; letting go of the fonts nothing draws with 30 s after the window hides (`let_go`) | The family list: `platform::fonts` | The fontique registration and its file cache (it uses `i_slint_core`), the renderer's typefaces (`release_fonts`) |
 | `apps/featherplay/src/perf.rs` | Process times, system queries, heap walks, window messages | Moves too (decision 3) | |
 | `crates/integrations/src/tray.rs`, `crates/integrations/src/tray_menu.rs`, `crates/integrations/src/icons.rs`, `crates/integrations/build.rs` | Tray icon, hover text, the themed menu, the icon drawings | `platform::tray` | |
 | `crates/integrations/src/smtc.rs` | Media controls through souvlaki | `platform::media_controls` | |

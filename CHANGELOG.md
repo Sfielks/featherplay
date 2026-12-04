@@ -92,6 +92,11 @@ Notable changes to featherplay, newest first. The format follows
   changes is drawn. At 4K with Frosted glass, a frame of the account menu opening takes about
   a quarter of the work it did, and a row's hover about a sixth.
 
+- **Fonts let go of while hidden**: half a minute after the window was minimised or sent to
+  the tray, featherplay lets go of the fonts it opened for titles in other scripts (Japanese,
+  Chinese, Korean, emoji...) that nothing in the window shows any more: about 1.5 MB after a
+  handful of them. Fonts of what's on screen stay, so the window comes back as quickly.
+
 ### Fixed
 
 - **Search suggestions showed the page through them as they opened**: for a moment the
