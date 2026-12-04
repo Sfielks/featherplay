@@ -121,7 +121,8 @@ struct Library {
     /// What the pins name, so a pin outside the library still has its title and cover.
     pinned: Vec<Entry>,
     /// The Library page's albums and artists as last kept on disk, until the chips fetch
-    /// their own: Shortcuts' library after the playlists.
+    /// their own: Shortcuts' library after the playlists. Let go of once both have (it was
+    /// kept for the session before 2026-12-04).
     stored: Vec<Entry>,
     /// The playlists, albums and artists seen this session (pages opened, Home's feed), by
     /// key: what a play from one of them shows.
@@ -320,7 +321,9 @@ fn load_library(ctx: &Rc<Ctx>) {
                     l.played = played;
                     l.hidden.extend(kept.hidden);
                     l.pinned = kept.pinned;
-                    l.stored = kept.stored;
+                    if l.albums.is_none() || l.artists.is_none() {
+                        l.stored = kept.stored;
+                    }
                 }
                 current
             });
@@ -515,15 +518,26 @@ fn fetch(ctx: &Rc<Ctx>, kind: Kind) {
                 Fetched::Albums(a) => a.iter().map(album_entry).collect(),
                 Fetched::Artists(a) => a.iter().map(artist_entry).collect(),
             };
-            LIBRARY.with_borrow_mut(|l| match kind {
-                Kind::Playlist => l.playlists = Some(entries),
-                Kind::Album => l.albums = Some(entries),
-                Kind::Artist => l.artists = Some(entries),
-            });
+            LIBRARY.with_borrow_mut(|l| l.fetched(kind, entries));
             show(ctx);
             home::shortcuts_changed(ctx);
         },
     );
+}
+
+impl Library {
+    /// `kind`'s list came. Once the albums and the artists both have, the copy of them kept
+    /// on disk (`stored`) goes.
+    fn fetched(&mut self, kind: Kind, entries: Vec<Entry>) {
+        match kind {
+            Kind::Playlist => self.playlists = Some(entries),
+            Kind::Album => self.albums = Some(entries),
+            Kind::Artist => self.artists = Some(entries),
+        }
+        if self.albums.is_some() && self.artists.is_some() {
+            self.stored = Vec::new();
+        }
+    }
 }
 
 /// What a list's call brought.
@@ -1214,7 +1228,31 @@ mod tests {
     use featherplay_core::model::PlaylistId;
     use featherplay_ytm::PlaylistSummary;
 
-    use super::merge_made;
+    use super::{Kind, Library, merge_made};
+
+    /// The albums and artists kept on disk serve until both lists have come.
+    #[test]
+    fn the_stored_albums_and_artists_go_once_both_lists_come() {
+        let album = |id: &str| super::Entry {
+            kind: Kind::Album,
+            id: id.into(),
+            title: String::new(),
+            subtitle: String::new(),
+            count: None,
+            single: false,
+            thumbnail: None,
+        };
+        let mut l = Library {
+            stored: vec![album("MPREb_kept")],
+            ..Library::default()
+        };
+        l.fetched(Kind::Playlist, Vec::new());
+        l.fetched(Kind::Album, vec![album("MPREb_live")]);
+        assert_eq!(l.stored.len(), 1, "gone before the artists came");
+        l.fetched(Kind::Artist, Vec::new());
+        assert!(l.stored.is_empty());
+        assert_eq!(l.stored.capacity(), 0);
+    }
 
     fn playlist(id: &str) -> PlaylistSummary {
         PlaylistSummary {
