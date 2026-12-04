@@ -854,32 +854,36 @@ component PanelPill inherits Rectangle {
     callback clicked();
     height: 40px;
     width: lay.preferred-width;
-    border-radius: self.height / 2;
     property <brush> ground: root.solid
         ? Theme.panel-solid-state(ta.pressed, ta.has-hover)
         : Theme.panel-tonal(ta.pressed, ta.has-hover);
     animate ground { duration: Theme.t-hover; }
-    background: root.ground;
-    transform-scale: ta.pressed ? Theme.press-scale : 1.0;
-    animate transform-scale {
-        duration: ta.pressed ? Theme.t-press : Theme.t-release;
-        easing: ta.pressed ? Curves.ease-out : Curves.release;
-    }
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    lay := HorizontalLayout {
-        padding-left: 20px;
-        padding-right: 20px;
-        Body {
-            text: root.label;
-            font-weight: 600;
-            color: root.solid ? LyricsData.ink.ground : LyricsData.ink.current;
-            vertical-alignment: center;
+    // The pill and its press, on an element of its own: a root's animated `transform-scale`
+    // copies the whole component into each use.
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.ground;
+        transform-scale: ta.pressed ? Theme.press-scale : 1.0;
+        animate transform-scale {
+            duration: ta.pressed ? Theme.t-press : Theme.t-release;
+            easing: ta.pressed ? Curves.ease-out : Curves.release;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
+        lay := HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            Body {
+                text: root.label;
+                font-weight: 600;
+                color: root.solid ? LyricsData.ink.ground : LyricsData.ink.current;
+                vertical-alignment: center;
+            }
         }
     }
 }
@@ -961,18 +965,16 @@ component NoLyrics inherits Rectangle {
             }
         }
         // A song LRCLIB matched wrongly or not at all: the user can look for it.
-        if LyricsData.state == LyricsState.none && !LyricsData.chose-none && LyricsData.lrclib && Player.has-track: VerticalLayout {
+        if LyricsData.state == LyricsState.none && !LyricsData.chose-none && LyricsData.lrclib && Player.has-track: HorizontalLayout {
             padding-top: Theme.s3;
-            HorizontalLayout {
-                alignment: start;
-                TextLink {
-                    text: @tr("Search LRCLIB yourself");
-                    clicked => { LyricsData.choose(); }
-                }
+            alignment: start;
+            TextLink {
+                text: @tr("Search LRCLIB yourself");
+                clicked => { LyricsData.choose(); }
             }
         }
-        if LyricsData.state == LyricsState.error: Rectangle { height: Theme.s5; }
         if LyricsData.state == LyricsState.error: HorizontalLayout {
+            padding-top: Theme.s5;
             alignment: start;
             Pill {
                 label: @tr("Try again");
