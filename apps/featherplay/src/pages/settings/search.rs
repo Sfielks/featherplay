@@ -142,7 +142,8 @@ struct Row {
     keywords: &'static str,
 }
 
-/// The table, in the page's order (`SettingId`'s), in the language shown.
+/// The table, in the page's order (`SettingId`'s), in the language shown. Written in that
+/// order, so `row.id as usize == i + 1` without a sort (the tests hold it to it).
 fn table() -> Vec<Row> {
     let off = tr!("Off");
     let row = |id, section, title, options: &[&'static str], keywords| Row {
@@ -152,7 +153,7 @@ fn table() -> Vec<Row> {
         options: options.to_vec(),
         keywords,
     };
-    let mut rows = vec![
+    vec![
         // Playback.
         row(
             SettingId::PreferSongVersions,
@@ -782,10 +783,7 @@ fn table() -> Vec<Row> {
             &[],
             tr!("search keywords" => "version, licence, license, credits"),
         ),
-    ];
-    // Match `SettingId`'s enum order so `row.id as usize == i + 1`.
-    rows.sort_by_key(|r| r.id as usize);
-    rows
+    ]
 }
 
 /// The sections' names, as the index shows them.
@@ -1640,18 +1638,20 @@ pub fn suggestions(ui: &AppWindow, text: &str) -> Vec<Suggested> {
     }
     let view = View::read(&data);
     with_state(|state| {
-        let mut found: Vec<(u8, &Row)> = state
+        let found: Vec<(u8, &Row)> = state
             .table
             .iter()
             .filter(|row| view.has(row.id))
             .filter_map(|row| suggest_row(&q, row.title, row.keywords).map(|rank| (rank, row)))
             .collect();
-        // Stable: the page's order within a rank.
-        found.sort_by_key(|(rank, _)| *rank);
-        found
-            .into_iter()
+        // By rank, the page's order within one: the two ranks one after the other, as a
+        // stable sort would have them, without a sort's code for it.
+        let named = found.iter().filter(|(rank, _)| *rank == 0);
+        let by_keyword = found.iter().filter(|(rank, _)| *rank != 0);
+        named
+            .chain(by_keyword)
             .take(MAX_SUGGESTED)
-            .map(|(_, row)| Suggested {
+            .map(|&(_, row)| Suggested {
                 id: row.id,
                 title: row.title,
                 subtitle: tr!("Setting • {}", section_name(row.section)),
