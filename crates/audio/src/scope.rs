@@ -99,11 +99,12 @@ pub struct Scope {
 /// How fast a bar falls, in heights a second: two thirds of Winamp's (twelve sixteenths of a
 /// row a sixtieth of a second, over fifteen rows), so a beat's bars settle rather than flicker.
 const FALL: f32 = 0.75 / 15.0 * 60.0 * 2.0 / 3.0;
-/// The line reads every seventh sample, as Winamp's scope did; louder than half full scale
-/// reaches the bar's edge.
+/// The line reads every seventh sample, as Winamp's scope did, through a soft gain: a song's
+/// usual level (a tenth to a quarter of full scale) swings a third to three quarters of the
+/// way to the edge, and a loud stretch rounds off toward it rather than flattening there.
 const SCOPE_STEP: usize = 7;
-const SCOPE_GAIN: f32 = 2.0;
-/// Below this a bar or a cap is at rest.
+const SCOPE_GAIN: f32 = 3.5;
+/// Below this a bar is at rest.
 const REST: f32 = 0.01;
 
 impl Default for Scope {
@@ -199,7 +200,7 @@ impl Scope {
         self.points.resize(points, 0.0);
         let fresh = self.read(points * SCOPE_STEP);
         for (i, p) in self.points.iter_mut().enumerate() {
-            *p = (self.samples[i * SCOPE_STEP] * SCOPE_GAIN).clamp(-1.0, 1.0);
+            *p = (self.samples[i * SCOPE_STEP] * SCOPE_GAIN).tanh();
         }
         (&self.points, fresh)
     }
@@ -358,6 +359,18 @@ mod tests {
         assert!(scope.read_at(FFT, Instant::now()));
         assert!(scope.samples[..FFT - 64].iter().all(|&s| s == 0.0));
         assert!(scope.samples[FFT - 64..].iter().all(|&s| s == 0.25));
+    }
+
+    #[test]
+    fn the_line_shows_a_quiet_song_and_rounds_off_a_loud_one() {
+        set_scope(true);
+        let mut scope = Scope::new();
+        feed(&[0.1; 2 * FFT], 2, 1.0, 48_000);
+        let (points, sounding) = scope.wave(16);
+        assert!(sounding && points.iter().all(|&p| p > 0.3), "{points:?}");
+        feed(&[3.0; 2 * FFT], 2, 1.0, 48_000);
+        let (points, _) = scope.wave(16);
+        assert!(points.iter().all(|&p| p > 0.99 && p <= 1.0), "{points:?}");
     }
 
     #[test]
