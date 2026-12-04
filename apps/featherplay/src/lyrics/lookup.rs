@@ -714,14 +714,19 @@ async fn as_they_come<T: Weigh>(
             continue;
         }
         if misfit || shown.is_none_or(|(at, had_words)| rank < at && (words || !had_words)) {
-            let lines = named(&answer);
+            // Those after it can't take its place any more; the reference is still asked
+            // for, to check timed lines against. Its lines are kept for that only while the
+            // reference's may still come (none to come: a lone source, or its own answer).
+            let checked = rank < last && answer.lines().is_some();
+            let lines = if checked && reference.is_none() {
+                named(&answer)
+            } else {
+                None
+            };
             if !show(answer) {
                 return;
             }
             shown = Some((rank, words));
-            // Those after it can't take its place any more; the reference is still asked
-            // for, to check timed lines against.
-            let checked = rank < last && lines.is_some();
             asking[rank..if checked { last } else { last + 1 }].fill_with(|| None);
             shown_lines = lines;
         }
