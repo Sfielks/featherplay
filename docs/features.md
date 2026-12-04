@@ -55,9 +55,10 @@ Every feature, with its keys and where its setting is. The
   first, then Unison, then LRCLIB; all three are asked at once, the first lyrics found show
   at once, and a preferred source answering later takes their place on the line being sung
   (never lyrics timed by the line over ones timed by the word). Lyrics timed by the word show
-  only if their lines match LRCLIB's (or the song's own) at about the same times: an entry
+  only if they hold LRCLIB's lines (or the song's own) at about the same times: an entry
   with other words, or timed for another cut of the song, gives way to the lyrics that
-  match. Lyrictified keeps a title it
+  match. Lyrics in another script than LRCLIB's (Hangul or kana against romanization) can't
+  be compared, and stay. Lyrictified keeps a title it
   doesn't hold, to look it up on its side for next time. Off, neither is asked. The credit
   under the lines links to the song's page on Unison and to who timed it, or to Lyrictified.
   A song timed only by the line says "Timed by line" in the full view's header, and pointing at
