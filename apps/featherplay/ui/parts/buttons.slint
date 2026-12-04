@@ -160,10 +160,13 @@ export component Pill inherits Rectangle {
     // On, without the fill: a hairline ring (Subscribed), the hover and press as a plain
     // button's.
     in property <bool> ring: false;
+    // The icon alone in a circle, the label kept for screen readers (Library's New playlist
+    // where the window is too narrow for it beside the chips).
+    in property <bool> round: false;
     out property <bool> hovered: ta.has-hover;
     callback clicked();
     height: root.compact ? 32px : 40px;
-    width: lay.preferred-width + max(0px, alt.preferred-width - label.preferred-width);
+    width: root.round ? root.height : lay.preferred-width + max(0px, alt.preferred-width - label.preferred-width);
     border-radius: self.height / 2;
     // Dimmed through each part's colour, not `opacity` (see IconButton.fade).
     property <float> alpha: root.enabled ? 1.0 : 0.4;
@@ -194,9 +197,9 @@ export component Pill inherits Rectangle {
             clicked => { root.clicked(); }
         }
         lay := HorizontalLayout {
-            padding-left: root.compact ? 14px : root.icon == "" ? 20px : 16px;
-            padding-right: root.compact ? 14px : 20px;
-            spacing: 8px;
+            padding-left: root.round ? 0px : root.compact ? 14px : root.icon == "" ? 20px : 16px;
+            padding-right: root.round ? 0px : root.compact ? 14px : 20px;
+            spacing: root.round ? 0px : 8px;
             alignment: center;
             if root.icon != "": Icon {
                 y: (parent.height - self.height) / 2;
@@ -207,7 +210,7 @@ export component Pill inherits Rectangle {
                 stroke: (root.icon-filled ? transparent : (root.solid ? Theme.on-solid : Theme.text1)).transparentize(1 - root.alpha);
             }
             label := Body {
-                text: root.label;
+                text: root.round ? "" : root.label;
                 font-size: root.compact ? Theme.t-meta : Theme.t-body;
                 font-weight: 600;
                 color: (root.solid ? Theme.on-solid : Theme.text1).transparentize(1 - root.alpha);

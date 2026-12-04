@@ -267,3 +267,29 @@ fn the_card_size_capsule_makes_way_before_the_chips_shorten_their_labels() {
     );
     featherplay::language::apply("en");
 }
+
+#[test]
+fn new_playlist_turns_round_where_the_chips_would_shorten_their_labels() {
+    let scene = Scene::new(1280, 900, true, false).expect("scene");
+    scene.open("library").expect("library");
+    resize(&scene, 1280, 900);
+    scene.open("library-playlists").expect("library playlists");
+    scene.settle();
+    let width = |scene: &Scene, name: &str| {
+        label::rect(&label::find(scene, name).expect("New playlist")).width()
+    };
+    assert!(
+        width(&scene, "New playlist") > 60.0,
+        "the pill lost its label at 1280 px"
+    );
+    for (language, name) in [("en", "New playlist"), ("pt-BR", "Nova playlist")] {
+        featherplay::language::apply(language);
+        resize(&scene, 480, 900);
+        // Found by its label: the round button keeps it for screen readers.
+        assert!(
+            (width(&scene, name) - 36.0).abs() < 0.5,
+            "{language}: New playlist kept its label at 480 px"
+        );
+    }
+    featherplay::language::apply("en");
+}

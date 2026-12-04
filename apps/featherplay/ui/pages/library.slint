@@ -6,7 +6,7 @@
 // playlist at the chips' end.
 import { ListView } from "../list_view.slint";
 import { Theme, Icons, Curves } from "../theme.slint";
-import { TrackRow, CardItem, Icon, PageTitle, RowsShown, ShownRows, SongList, Pill } from "../parts.slint";
+import { TrackRow, CardItem, Icon, PageTitle, RowsShown, ShownRows, SongList, Pill, Body } from "../parts.slint";
 import { BarTip } from "../bar_tip.slint";
 import { PlaylistMenu } from "../playlist_menu.slint";
 import { Nav, PageKind } from "../nav.slint";
@@ -124,6 +124,18 @@ export component LibraryPage inherits Rectangle {
         text: @tr("Library");
     }
     property <bool> new-pill: root.account && LibraryData.tab == 2;
+    // New playlist with its label: the pill's padding, icon and gap around the label's width.
+    property <length> new-full: 16px + 18px + 8px + new-label.preferred-width + 20px;
+    // Too narrow for the whole chips beside the labelled pill (480 px, five tabs): New playlist
+    // becomes a round + with a tip, and the chips keep their labels.
+    property <bool> new-round: root.new-pill && chips.whole-width + Theme.s2 + root.new-full > root.width - 2 * root.pad;
+    // Only measured.
+    new-label := Body {
+        visible: false;
+        text: @tr("New playlist");
+        font-size: Theme.t-body;
+        font-weight: 600;
+    }
     // Card size capsule on the grid tabs; tucked away when the page is too narrow for it
     // beside the chips (and New playlist on Playlists), or when the chips would have to
     // shorten their labels to make room for it (five tabs; a longer translation).
@@ -150,7 +162,20 @@ export component LibraryPage inherits Rectangle {
         label: @tr("New playlist");
         icon: Icons.plus;
         icon-filled: false;
-        clicked => { PlaylistMenu.ask-new("", ""); }
+        round: root.new-round;
+        clicked => {
+            new-tip.dismiss();
+            PlaylistMenu.ask-new("", "");
+        }
+    }
+    new-tip := BarTip {
+        x: new-playlist.x;
+        y: new-playlist.y;
+        width: new-playlist.width;
+        height: new-playlist.height;
+        over: root.new-round && new-playlist.hovered;
+        name: @tr("New playlist");
+        under: true;
     }
     // Signed out there are no chips, so the gate keeps History's height, not the list's.
     if !root.account: FadeIn {
