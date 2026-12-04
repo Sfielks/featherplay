@@ -364,6 +364,12 @@ impl Engine {
                     }
                 }
             }
+            Msg::Stretch => {
+                let voices = [&self.current, &self.preloaded].into_iter().flatten();
+                for v in voices.chain(&self.fading) {
+                    v.shared.offer_stretch();
+                }
+            }
             Msg::Paused => {
                 self.report_glitches();
                 self.stop_at

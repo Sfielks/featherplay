@@ -40,6 +40,12 @@ impl VoiceShared {
         let mid_song = self.started.load(Ordering::Relaxed) || self.ramp_in.load(Ordering::Relaxed);
         let level = self.level_for(&controls);
         let level_frames = (LEVEL_RAMP.as_secs_f64() * f64::from(rate.get())).max(1.0) as f32;
+        // At 1.0 none: one comes when the speed changes (`offer_stretch`).
+        let stretch = (controls.speed() != 1.0).then(|| {
+            self.take_stretch()
+                .unwrap_or_else(|| Box::new(Stretch::new(channels.get(), rate.get())))
+        });
+        self.stretching.store(stretch.is_some(), Ordering::Relaxed);
         Some(RingSource {
             voice: self.clone(),
             controls,
@@ -50,7 +56,7 @@ impl VoiceShared {
             // Room for any refill, so the audio thread never allocates.
             local: Vec::with_capacity(TAKE.max(SILENCE_FRAMES * ch).max(declick as usize * ch)),
             idx: 0,
-            stretch: Stretch::new(channels.get(), rate.get()),
+            stretch,
             input: Vec::with_capacity(TAKE),
             phase: f64::from_bits(self.fade_phase.load(Ordering::Relaxed)),
             phase_step: 0.0,
@@ -94,8 +100,9 @@ pub(crate) struct RingSource {
     idx: usize,
     /// Plays the ring at the engine's speed with the pitch kept, from `input`, a chunk of the
     /// ring. Bypassed at 1.0 once it holds nothing (`Stretch::is_idle`): then the ring is
-    /// copied into `local` directly.
-    stretch: Stretch,
+    /// copied into `local` directly. None until the speed first leaves 1.0; then kept, as the
+    /// audio thread doesn't free.
+    stretch: Option<Box<Stretch>>,
     input: Vec<Sample>,
     /// The crossfade phase, and how far it moves per frame (0 while it holds).
     phase: f64,
@@ -158,8 +165,18 @@ impl RingSource {
         } else {
             TAKE as u64 / ch
         };
-        self.stretch.set_speed(self.controls.speed());
-        let read = if self.stretch.is_idle() {
+        let speed = self.controls.speed();
+        if self.stretch.is_none() && speed != 1.0 {
+            self.stretch = self.voice.take_stretch();
+            self.voice
+                .stretching
+                .store(self.stretch.is_some(), Ordering::Relaxed);
+        }
+        let idle = self.stretch.as_deref_mut().is_none_or(|s| {
+            s.set_speed(speed);
+            s.is_idle()
+        });
+        let read = if idle {
             self.read(frames, false)?
         } else {
             self.read_stretched(frames)?
@@ -285,18 +302,22 @@ impl RingSource {
         let v = &*self.voice;
         if v.seek_seq.load(Ordering::Acquire) != v.seek_seen.load(Ordering::Relaxed) {
             // A seek: what the stretcher holds is from before it, so none of it plays.
-            self.stretch.reset();
+            self.stretcher().reset();
         }
         let mut end = None;
         loop {
             self.local.resize(want, 0.0);
-            let got = self.stretch.pull(&mut self.local);
+            let stretch = self
+                .stretch
+                .as_deref_mut()
+                .expect("read_stretched runs with a stretcher");
+            let got = stretch.pull(&mut self.local);
             self.local.truncate(got);
             if got > 0 {
                 // The frames read from the ring, less those the stretcher holds and those
                 // about to play: where the chunk playing now starts, in track time.
-                let speed = f64::from(self.stretch.speed());
-                let behind = self.stretch.latency_frames() as f64 + (got / ch) as f64 * speed;
+                let speed = f64::from(stretch.speed());
+                let behind = stretch.latency_frames() as f64 + (got / ch) as f64 * speed;
                 let front = self.voice.front_frame.load(Ordering::Relaxed);
                 let played = front.saturating_sub(behind.round() as u64);
                 self.voice.played_frame.store(played, Ordering::Relaxed);
@@ -305,7 +326,7 @@ impl RingSource {
             if let Some(seq) = end {
                 return Some(Read::End(seq));
             }
-            let room = self.stretch.room_frames().min(TAKE / ch) as u64;
+            let room = stretch.room_frames().min(TAKE / ch) as u64;
             if room == 0 {
                 // Full yet nothing out: can't happen, but never read what wouldn't fit.
                 return Some(Read::Silence);
@@ -313,16 +334,25 @@ impl RingSource {
             self.input.clear();
             match self.read(room, true)? {
                 Read::Sound => {
-                    self.stretch.push(&self.input);
+                    if let Some(stretch) = self.stretch.as_deref_mut() {
+                        stretch.push(&self.input);
+                    }
                 }
                 Read::Silence => return Some(Read::Silence),
                 Read::End(seq) => {
                     // The stretcher plays out what it holds, then the source ends.
-                    self.stretch.finish();
+                    self.stretcher().finish();
                     end = Some(seq);
                 }
             }
         }
+    }
+
+    /// The stretcher, while `read_stretched` runs (only then).
+    fn stretcher(&mut self) -> &mut Stretch {
+        self.stretch
+            .as_deref_mut()
+            .expect("read_stretched runs with a stretcher")
     }
 
     /// Takes up to `frames` from the ring, following seeks and skips: into `local`, or for
@@ -350,7 +380,9 @@ impl RingSource {
             v.played_frame.store(frame, Ordering::Relaxed);
             v.seek_seen.store(seq, Ordering::Release);
             // What the stretcher holds is from before the seek.
-            self.stretch.reset();
+            if let Some(stretch) = self.stretch.as_deref_mut() {
+                stretch.reset();
+            }
             // The ring is free again from `start` on; the decoder may be waiting for room.
             v.cv.notify_one();
         }
@@ -926,6 +958,37 @@ mod tests {
         assert!(heard > 40_000, "{heard} frames heard of about 44100");
     }
 
+    /// At 1.0 a source holds no stretcher (75 KB at 48 kHz stereo); one offered when the
+    /// speed changes is taken at the next refill, which allocates nothing.
+    #[test]
+    fn a_source_takes_its_stretcher_when_the_speed_changes_without_allocating() {
+        let v = voice();
+        let slots = v.slots.get().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let controls = playing();
+        let mut src = v.source(controls.clone(), tx).unwrap();
+        assert!(src.stretch.is_none(), "a stretcher at 1x");
+        v.push(slots, &vec![0.5; 100_000]);
+        assert_eq!(src.by_ref().take(4_000).count(), 4_000);
+        controls.set_speed(2.0);
+        v.offer_stretch();
+        let before = crate::stretch::tests::allocations();
+        let heard = src.by_ref().take(8_000).filter(|&s| s > 0.0).count();
+        assert_eq!(
+            crate::stretch::tests::allocations() - before,
+            0,
+            "the audio thread allocated"
+        );
+        assert!(heard > 0, "nothing heard");
+        assert!(
+            src.stretch.as_deref().is_some_and(|s| !s.is_idle()),
+            "not stretching at 2x"
+        );
+        // Its source has one: no other is made.
+        v.offer_stretch();
+        assert!(v.take_stretch().is_none(), "a second stretcher");
+    }
+
     #[test]
     fn back_at_1x_the_ring_is_read_directly_again() {
         let v = voice();
@@ -937,7 +1000,10 @@ mod tests {
         controls.set_speed(1.0);
         // The stretcher crossfades back and drains within a chunk or two.
         let _ = play_fed(&v, &mut src, &mut next, 4410);
-        assert!(src.stretch.is_idle(), "still stretching at 1x");
+        assert!(
+            src.stretch.as_deref().is_none_or(Stretch::is_idle),
+            "still stretching at 1x"
+        );
     }
 
     /// The mixer (`mix`) gives the samples rodio's mixer gave, bit for bit: two sources in

@@ -3,7 +3,7 @@
 //! `opus-decoder` (vendored with a fast FFT and unclipped float output,
 //! `vendor/opus-decoder/VENDORED.md`).
 
-use opus_decoder::OpusDecoder;
+use opus_decoder::{OpusDecoder, OpusError};
 use rodio::Sample;
 use symphonia::core::codecs::{CODEC_TYPE_OPUS, CodecParameters};
 use symphonia::core::errors::{Error, Result, decode_error, unsupported_error};
@@ -12,6 +12,9 @@ use symphonia::core::units::TimeBase;
 
 /// The output rate: Opus's own, which its pre-skip and granule positions count in (RFC 7845 §4).
 pub(crate) const RATE: u32 = 48_000;
+
+/// The frames of a 20 ms packet, the length YouTube's Opus streams use.
+const FIRST_FRAMES: usize = RATE as usize / 50;
 
 /// What the `OpusHead` (RFC 7845 §5.1, a WebM track's `CodecPrivate`) says.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -51,7 +54,9 @@ pub(crate) struct OpusTrack {
     decoder: OpusDecoder,
     channels: usize,
     time_base: Option<TimeBase>,
-    /// Interleaved samples of the last decoded packet (`pcm[..len]`).
+    /// Interleaved samples of the last decoded packet (`pcm[..len]`). Room for a 20 ms
+    /// packet, YouTube's, at first (7.5 KB in stereo); a longer one grows it, up to Opus's
+    /// 120 ms (46 KB), which every decoder held before (2026-12-04).
     pcm: Vec<Sample>,
     len: usize,
 }
@@ -70,12 +75,11 @@ impl OpusTrack {
         let channels = usize::from(head.channels);
         let decoder = OpusDecoder::new(RATE, channels)
             .map_err(|_| Error::Unsupported("opus: decoder setup"))?;
-        let max = decoder.max_frame_size_per_channel();
         Ok(OpusTrack {
             decoder,
             channels,
             time_base: params.time_base,
-            pcm: vec![0.0; max * channels],
+            pcm: vec![0.0; FIRST_FRAMES * channels],
             len: 0,
         })
     }
@@ -95,10 +99,18 @@ impl OpusTrack {
 
     /// Decodes `packet` directly into the interleaved buffer; returns decoded frames.
     pub(crate) fn decode(&mut self, packet: &Packet) -> Result<usize> {
-        let frames = match self
+        let mut decoded = self
             .decoder
-            .decode_float(packet.buf(), &mut self.pcm, false)
-        {
+            .decode_float(packet.buf(), &mut self.pcm, false);
+        if matches!(decoded, Err(OpusError::BufferTooSmall)) {
+            // A packet longer than 20 ms: room for the longest there is. Nothing was decoded.
+            let max = self.decoder.max_frame_size_per_channel() * self.channels;
+            self.pcm.resize(max, 0.0);
+            decoded = self
+                .decoder
+                .decode_float(packet.buf(), &mut self.pcm, false);
+        }
+        let frames = match decoded {
             Ok(n) => n,
             Err(_) => {
                 self.len = 0;
@@ -111,5 +123,43 @@ impl OpusTrack {
 
     pub(crate) fn samples(&self) -> &[Sample] {
         &self.pcm[..self.len]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use symphonia::core::codecs::CodecParameters;
+
+    use super::*;
+
+    fn track() -> OpusTrack {
+        let mut head = b"OpusHead".to_vec();
+        head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xBB, 0, 0, 0, 0, 0]);
+        let mut params = CodecParameters::new();
+        params
+            .for_codec(CODEC_TYPE_OPUS)
+            .with_extra_data(head.into());
+        OpusTrack::try_new(&params).expect("an Opus track")
+    }
+
+    /// A CELT fullband packet of `frames` 20 ms frames (TOC config 31, stereo, code 0 or
+    /// 1), each frame the same bytes: any CELT bytes decode to something.
+    fn packet(frames: u8) -> Packet {
+        let code = if frames == 2 { 1 } else { 0 };
+        let mut data = vec![(31 << 3) | 0b100 | code];
+        for _ in 0..frames {
+            data.extend_from_slice(&[0x5A; 40]);
+        }
+        Packet::new_from_slice(0, 0, 0, &data)
+    }
+
+    #[test]
+    fn a_packet_longer_than_twenty_ms_grows_the_buffer_and_decodes_whole() {
+        let mut t = track();
+        assert_eq!(t.pcm.len(), 960 * 2, "room for 20 ms at first");
+        assert_eq!(t.decode(&packet(1)).expect("20 ms"), 960);
+        assert_eq!(t.decode(&packet(2)).expect("40 ms"), 1920);
+        assert_eq!(t.samples().len(), 1920 * 2);
+        assert_eq!(t.decode(&packet(1)).expect("20 ms again"), 960);
     }
 }

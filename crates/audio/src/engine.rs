@@ -78,6 +78,8 @@ pub(crate) enum Msg {
     Paused,
     /// Sent by `wake()`.
     Wake,
+    /// Sent by `set_speed` off 1.0: each voice gets a stretcher (`VoiceShared::offer_stretch`).
+    Stretch,
     Subscribe(Sender<AudioEvent>),
     Shutdown,
     // From decoder threads.
@@ -500,6 +502,9 @@ impl AudioEngine {
     /// track's time.
     pub fn set_speed(&self, speed: f32) {
         self.controls.set_speed(speed);
+        if self.controls.speed() != 1.0 {
+            self.send(Msg::Stretch);
+        }
     }
 
     /// Moves playback to the named device (`None` or unknown: the default device), keeping

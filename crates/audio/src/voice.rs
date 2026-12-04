@@ -16,7 +16,7 @@
 //! overwrite samples the reader is copying at that moment, the reader sees `seek_seq` move
 //! once it's done and drops what it copied.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ use crate::dsp::BusControls;
 use crate::glitches::Glitches;
 use crate::media::Cancel;
 use crate::silence::Silences;
-use crate::stretch::{MAX_SPEED, MIN_SPEED};
+use crate::stretch::{MAX_SPEED, MIN_SPEED, Stretch};
 
 mod decode;
 mod ring;
@@ -212,6 +212,19 @@ pub(crate) struct VoiceShared {
     /// The voice that follows this one with no gap (`AudioEngine::join_next`): its source
     /// goes on into it at the end. The engine sets it; the audio thread only tries the lock.
     next: Mutex<Option<Arc<VoiceShared>>>,
+    /// A stretcher made off the audio thread for the source to take at its next refill
+    /// (`offer_stretch`, `take_stretch`); null when none waits.
+    stretch: AtomicPtr<Stretch>,
+    /// The source holds a stretcher: none needs offering.
+    stretching: AtomicBool,
+}
+
+impl Drop for VoiceShared {
+    fn drop(&mut self) {
+        drop(self.take_stretch());
+        #[cfg(test)]
+        ring::dropped(self);
+    }
 }
 
 impl VoiceShared {
@@ -253,7 +266,43 @@ impl VoiceShared {
             starved: AtomicBool::new(false),
             cancel: Mutex::new(None),
             next: Mutex::new(None),
+            stretch: AtomicPtr::new(std::ptr::null_mut()),
+            stretching: AtomicBool::new(false),
         }
+    }
+
+    /// The speed left 1.0: a stretcher for the voice's source, made here because the audio
+    /// thread never allocates (~75 KB at 48 kHz stereo, which every source held from its
+    /// start before 2026-12-04, at 1.0 too). The source takes it at its next refill, and plays
+    /// at 1.0 until then. Nothing when its source has one, one waits already, or the format
+    /// isn't known yet (the source makes its own then, `source`).
+    pub fn offer_stretch(&self) {
+        let Some((channels, rate)) = self.format.get() else {
+            return;
+        };
+        if self.stretching.load(Ordering::Relaxed)
+            || !self.stretch.load(Ordering::Acquire).is_null()
+        {
+            return;
+        }
+        let made = Box::into_raw(Box::new(Stretch::new(channels.get(), rate.get())));
+        let none = std::ptr::null_mut();
+        if self
+            .stretch
+            .compare_exchange(none, made, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            // SAFETY: `made` came from `Box::into_raw` above and was never published.
+            drop(unsafe { Box::from_raw(made) });
+        }
+    }
+
+    /// The stretcher offered, if one waits: on the audio thread, with no allocation or lock.
+    fn take_stretch(&self) -> Option<Box<Stretch>> {
+        let taken = self.stretch.swap(std::ptr::null_mut(), Ordering::AcqRel);
+        // SAFETY: a non-null pointer here came from `Box::into_raw` in `offer_stretch`, and
+        // the swap gave it to this caller alone.
+        (!taken.is_null()).then(|| unsafe { Box::from_raw(taken) })
     }
 
     pub fn position(&self) -> Duration {

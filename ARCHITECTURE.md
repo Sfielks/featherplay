@@ -134,7 +134,9 @@ In order, from the decoded samples to the device:
 2. **The ring**, a lock-free buffer between the decoder thread and the audio thread
    (`voice.rs`).
 3. **Speed** (`crates/audio/src/stretch.rs`), a time-stretcher that keeps the pitch. At
-   1.0x it passes samples through untouched.
+   1.0x it passes samples through untouched, and a voice holds none until the speed first
+   leaves 1.0x: the engine thread makes one then and hands it over, as the audio thread
+   never allocates (`VoiceShared::offer_stretch`).
 4. **Per-voice gains** (`RingSource` in `voice.rs`): the song's level for "Match song
    volumes" (from the stream's loudness), the **crossfade** gain, and a short de-click ramp
    on pause, stop and skip.
