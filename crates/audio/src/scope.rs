@@ -8,9 +8,8 @@
 //! picture that's harmless.
 //!
 //! The window reads the ring on its own clock through a `Scope`: the spectrum as bars spaced
-//! by pitch with a cap above each (`spectrum`), or the latest stretch of the waveform
-//! (`wave`). When the output stops (a pause), the ring stops moving: the bars and caps fall
-//! to rest, and the line lies flat.
+//! by pitch (`spectrum`), or the latest stretch of the waveform (`wave`). When the output stops
+//! (a pause), the ring stops moving: the bars fall to rest, and the line lies flat.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -78,12 +77,11 @@ pub(crate) fn feed(buf: &[f32], channels: usize, gain: f32, rate: u32) {
 }
 
 /// Reads the ring for the window, on the window's thread. Holds its FFT and buffers, made once,
-/// and the bars and caps it showed last, which move from there.
+/// and the bars it showed last, which move from there.
 ///
 /// The motion is Spotifast's player bar (MIT), itself Winamp's classic analyser and scope: a
-/// bar jumps up to its band at once and falls at `FALL`; above it a cap hangs for `PEAK_HOLD`,
-/// then drops, gathering speed. The line is the raw samples, every `SCOPE_STEP`th, nothing
-/// smoothed, so it trembles as Winamp's did.
+/// bar jumps up to its band at once and falls at `FALL`. The line is the raw samples, every
+/// `SCOPE_STEP`th, nothing smoothed, so it trembles as Winamp's did.
 pub struct Scope {
     fft: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
@@ -95,20 +93,12 @@ pub struct Scope {
     seen: usize,
     moved: Option<Instant>,
     levels: Vec<f32>,
-    /// Each band's cap, how long it has hung there, and how fast it's falling.
-    peaks: Vec<f32>,
-    held: Vec<f32>,
-    speed: Vec<f32>,
     points: Vec<f32>,
 }
 
-/// How fast a bar falls, in heights a second: Winamp's twelve sixteenths of a row a sixtieth
-/// of a second, over fifteen rows.
-const FALL: f32 = 0.75 / 15.0 * 60.0;
-/// How long a cap hangs above its bar before it drops, and how fast it then falls, in heights
-/// a second squared.
-const PEAK_HOLD: f32 = 0.35;
-const PEAK_GRAVITY: f32 = 2.4;
+/// How fast a bar falls, in heights a second: two thirds of Winamp's (twelve sixteenths of a
+/// row a sixtieth of a second, over fifteen rows), so a beat's bars settle rather than flicker.
+const FALL: f32 = 0.75 / 15.0 * 60.0 * 2.0 / 3.0;
 /// The line reads every seventh sample, as Winamp's scope did; louder than half full scale
 /// reaches the bar's edge.
 const SCOPE_STEP: usize = 7;
@@ -141,9 +131,6 @@ impl Scope {
             seen: WRITTEN.load(Ordering::Relaxed),
             moved: None,
             levels: Vec::new(),
-            peaks: Vec::new(),
-            held: Vec::new(),
-            speed: Vec::new(),
             points: Vec::new(),
         }
     }
@@ -181,19 +168,11 @@ impl Scope {
         true
     }
 
-    /// Moves `bands` bars (at most 128) and their caps on by `elapsed` seconds toward the
-    /// latest spectrum, spaced by pitch, low to high (`levels`, `peaks`). True while any bar or
-    /// cap shows.
+    /// Moves `bands` bars (at most 128) on by `elapsed` seconds toward the latest spectrum,
+    /// spaced by pitch, low to high (`levels`). True while any bar shows.
     pub fn spectrum(&mut self, bands: usize, elapsed: f32) -> bool {
         let bands = bands.min(128);
-        for v in [
-            &mut self.levels,
-            &mut self.peaks,
-            &mut self.held,
-            &mut self.speed,
-        ] {
-            v.resize(bands, 0.0);
-        }
+        self.levels.resize(bands, 0.0);
         let mut target = [0.0f32; 128];
         let target = &mut target[..bands];
         if self.read(FFT) {
@@ -205,22 +184,12 @@ impl Scope {
             let rate = RATE.load(Ordering::Relaxed).max(8_000) as f32;
             bands_from(&self.buf[..FFT / 2], rate, target);
         }
-        step(
-            target,
-            elapsed.clamp(0.0, 0.25),
-            &mut self.levels,
-            [&mut self.peaks, &mut self.held, &mut self.speed],
-        )
+        step(target, elapsed.clamp(0.0, 0.25), &mut self.levels)
     }
 
     /// The bars, from 0 to 1, as `spectrum` last left them.
     pub fn levels(&self) -> &[f32] {
         &self.levels
-    }
-
-    /// Where each bar's cap hangs, from 0 to 1.
-    pub fn peaks(&self) -> &[f32] {
-        &self.peaks
     }
 
     /// The latest stretch of the waveform as `points` values from -1 to 1 (`points` times
@@ -236,34 +205,16 @@ impl Scope {
     }
 }
 
-/// One step of the bars and their caps toward `target` over `elapsed` seconds. True while any
-/// shows.
-fn step(
-    target: &[f32],
-    elapsed: f32,
-    levels: &mut [f32],
-    [peaks, held, speed]: [&mut Vec<f32>; 3],
-) -> bool {
+/// One step of the bars toward `target` over `elapsed` seconds: up at once, down at `FALL`.
+/// True while any shows.
+fn step(target: &[f32], elapsed: f32, levels: &mut [f32]) -> bool {
     let mut showing = false;
-    for (i, (level, &t)) in levels.iter_mut().zip(target).enumerate() {
+    for (level, &t) in levels.iter_mut().zip(target) {
         *level = (*level - FALL * elapsed).max(t);
         if *level < REST {
             *level = 0.0;
         }
-        if *level >= peaks[i] {
-            peaks[i] = *level;
-            held[i] = 0.0;
-            speed[i] = 0.0;
-        } else if held[i] < PEAK_HOLD {
-            held[i] += elapsed;
-        } else {
-            speed[i] += PEAK_GRAVITY * elapsed;
-            peaks[i] = (peaks[i] - speed[i] * elapsed).max(*level);
-        }
-        if peaks[i] < REST {
-            peaks[i] = 0.0;
-        }
-        showing |= *level > 0.0 || peaks[i] > 0.0;
+        showing |= *level > 0.0;
     }
     showing
 }
@@ -335,37 +286,19 @@ mod tests {
     }
 
     #[test]
-    fn a_bar_falls_at_once_and_its_cap_hangs_then_drops() {
+    fn a_bar_rises_at_once_and_falls_at_its_pace_to_rest() {
         let mut levels = vec![0.0];
-        let (mut peaks, mut held, mut speed) = (vec![0.0], vec![0.0], vec![0.0]);
-        step(
-            &[1.0],
-            0.0,
-            &mut levels,
-            [&mut peaks, &mut held, &mut speed],
-        );
-        assert_eq!((levels[0], peaks[0]), (1.0, 1.0));
-        // A tenth of a second of silence: the bar falls at `FALL`, the cap still hangs.
-        step(
-            &[0.0],
-            0.1,
-            &mut levels,
-            [&mut peaks, &mut held, &mut speed],
-        );
+        assert!(step(&[1.0], 0.0, &mut levels));
+        assert_eq!(levels[0], 1.0);
+        // A tenth of a second of silence: the bar falls at `FALL`.
+        step(&[0.0], 0.1, &mut levels);
         assert!((levels[0] - (1.0 - FALL * 0.1)).abs() < 1e-6, "{levels:?}");
-        assert_eq!(peaks[0], 1.0);
-        // Past the hold the cap drops, never below its bar, and both come to rest.
+        // And comes to rest, within a second.
         let mut showing = true;
-        for _ in 0..200 {
-            showing = step(
-                &[0.0],
-                1.0 / 30.0,
-                &mut levels,
-                [&mut peaks, &mut held, &mut speed],
-            );
-            assert!(peaks[0] >= levels[0]);
+        for _ in 0..30 {
+            showing = step(&[0.0], 1.0 / 30.0, &mut levels);
         }
-        assert!(!showing && peaks[0] == 0.0);
+        assert!(!showing && levels[0] == 0.0);
     }
 
     #[test]

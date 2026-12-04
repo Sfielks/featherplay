@@ -1,16 +1,18 @@
 //! The player bar's visualizer (`ui/bar_scope.slint`; Settings › Window › Player bar
-//! visualizer, `bar_visualizer`): off, the spectrum as bars with a cap above each, or the
-//! waveform as a thin line, on the bar's floor (its lowest fifth). The motion is Spotifast's
-//! player bar (MIT); `featherplay_audio::Scope` has it.
+//! visualizer, `bar_visualizer`): off, the spectrum as bars, or the waveform as a line, on the
+//! seek line, between the times. The bars are mirrored left and right from the line's middle:
+//! the bass in the middle, under the play button, the treble at both ends. The motion is
+//! Spotifast's player bar (MIT); `featherplay_audio::Scope` has it.
 //!
 //! It costs nothing unless it's drawn: the output's tap (`featherplay_audio::set_scope`) and
 //! the clock run only while the setting isn't Off, Windows' animation effects are on
 //! (`Theme.motion`; without them it draws nothing, and the setting is kept), the bar has its
-//! floor (`BarScope.room`), a song plays and the window shows. Then a 30 fps clock reads the
-//! tap and writes the bars' and caps' heights or the line's points into models, a row only
-//! when it changed: plain rectangles (`bar_scope.slint`), as a path set anew each frame made
-//! the GPU renderer open another 64 MB heap at 4K. On a pause the bars and
-//! caps fall to rest, and then the clock stops until sound plays again.
+//! times (`BarScope.room`), a song plays and the window shows. Then a 30 fps clock reads the
+//! tap and writes the bars' heights or the line's points into models, a row only when it
+//! changed: plain rectangles (`bar_scope.slint`), as a path set anew each frame made the GPU
+//! renderer open another 64 MB heap at 4K. How many bars and points there are follows the
+//! seek line's width (`BarScope.span`). On a pause the bars fall to rest, and then the clock
+//! stops until sound plays again.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,71 +31,85 @@ const FRAME: Duration = Duration::from_millis(33);
 /// How often the clock looks while the window is minimised and nothing will say when it's
 /// back (`tick`).
 const MINIMISED_LOOK: Duration = Duration::from_millis(500);
-/// The floor's height in pixels: a fifth of the bar (`Theme.bar-h`, 88 px).
-const VIEW_H: f32 = 88.0 / 5.0;
-/// Bars: Winamp's 75 semitone columns across the floor, each taking 86 % of its slot
-/// (`bar_scope.slint`); a cap is 2 px thick, `CAP_GAP` above where its bar would end.
-const BANDS: usize = 75;
-const CAP: f32 = 2.0;
-const CAP_GAP: f32 = 1.0;
-/// How high a full bar reaches, with room above it for its cap.
-const REACH: f32 = VIEW_H - CAP_GAP - CAP;
-/// Line: the points across the floor (about one every 8 px on a 1,200 px bar), and how far a
-/// full swing reaches from the floor's middle.
-const POINTS: usize = 160;
-const SWING: f32 = VIEW_H * 0.46;
-/// The share of the points at either end over which the line's swing eases to nothing, so it
-/// starts and ends flat at the floor's middle.
-const TAPER: f32 = 0.06;
+/// Bars: one every `BAR_SLOT` pixels of the seek line, between `MIN_BARS` and `MAX_BARS`
+/// (twice the analysis' 128 bands at most, as each band shows on both sides).
+const BAR_SLOT: f32 = 7.0;
+const MIN_BARS: usize = 12;
+const MAX_BARS: usize = 160;
+/// Line: a point every `POINT_SLOT` pixels, between `MIN_POINTS` and `MAX_POINTS`.
+const POINT_SLOT: f32 = 8.0;
+const MIN_POINTS: usize = 12;
+const MAX_POINTS: usize = 160;
 
-/// What one frame shows: the bars' heights and their caps' places in pixels from the floor's
-/// foot (`BarScope.bars`, `BarScope.caps`, 0 for none), or the line's points in pixels from
-/// the floor's top (`BarScope.points`), shown while `line` is on.
-struct Shapes {
-    bars: Vec<f32>,
-    caps: Vec<f32>,
-    points: Vec<f32>,
-    line: bool,
+/// How many of `slot` fit `span`, within `min` and `max`.
+fn fit(span: f32, slot: f32, min: usize, max: usize) -> usize {
+    ((span / slot).round() as usize).clamp(min, max)
 }
 
-impl Default for Shapes {
-    fn default() -> Self {
-        Shapes {
-            bars: vec![0.0; BANDS],
-            caps: vec![0.0; BANDS],
-            points: vec![VIEW_H / 2.0; POINTS],
-            line: false,
-        }
-    }
+/// The spectrum's bands `n` bars show: one for each pair mirrored about the middle (and the
+/// middle one, for an odd count).
+fn bands(n: usize) -> usize {
+    n.div_ceil(2)
+}
+
+/// What one frame shows: the bars' half-heights, 0 to 1 (`BarScope.bars`), or the line's
+/// points from -1 to 1 (`BarScope.points`), shown while `line` is on.
+#[derive(Default)]
+struct Shapes {
+    bars: Vec<f32>,
+    points: Vec<f32>,
+    line: bool,
 }
 
 impl Shapes {
     fn clear(&mut self) {
         self.bars.fill(0.0);
-        self.caps.fill(0.0);
+        self.points.fill(0.0);
         self.line = false;
     }
 
-    /// The spectrum: `levels` as bars, `peaks` as their caps.
-    fn bars(&mut self, levels: &[f32], peaks: &[f32]) {
-        bars(levels, &mut self.bars);
-        caps(peaks, &mut self.caps);
+    /// Fits the bars and points to a seek line `span` pixels wide.
+    fn fit(&mut self, span: f32) {
+        self.bars
+            .resize(fit(span, BAR_SLOT, MIN_BARS, MAX_BARS), 0.0);
+        self.points
+            .resize(fit(span, POINT_SLOT, MIN_POINTS, MAX_POINTS), 0.0);
     }
 
-    /// The waveform: `points` as the line.
+    /// The spectrum's `levels` (0 to 1, low to high, `bands` of them) as the bars, mirrored:
+    /// the lowest in the middle, the highest at both ends. On 256ths, so a bar that barely
+    /// moved isn't set again; under a 64th (half a pixel), none.
+    fn bars(&mut self, levels: &[f32]) {
+        let n = self.bars.len();
+        for (i, o) in self.bars.iter_mut().enumerate() {
+            // From the middle: 0 for the middle bar or the middle two.
+            let band = (2 * i).abs_diff(n - 1) / 2;
+            let v = levels.get(band).copied().unwrap_or(0.0);
+            *o = if v >= 1.0 / 64.0 {
+                (v.min(1.0) * 256.0).round() / 256.0
+            } else {
+                0.0
+            };
+        }
+    }
+
+    /// The waveform: `points` as the line, on 128ths.
     fn line(&mut self, points: &[f32]) {
-        trace(points, &mut self.points);
+        for (o, &p) in self.points.iter_mut().zip(points) {
+            *o = (p * 128.0).round() / 128.0;
+        }
         self.line = true;
     }
 
-    /// Sets what changed: a bar's, cap's or point's row in its model, and the line on or off.
+    /// Sets what changed: a bar's or point's row in its model (all of them when their number
+    /// changed), and the line on or off.
     fn show(&self, ui: &AppWindow) {
-        MODELS.with(|(bars, caps, points)| {
-            for (model, values) in [
-                (bars, &self.bars),
-                (caps, &self.caps),
-                (points, &self.points),
-            ] {
+        MODELS.with(|(bars, points)| {
+            for (model, values) in [(bars, &self.bars), (points, &self.points)] {
+                if model.row_count() != values.len() {
+                    model.set_vec(values.clone());
+                    continue;
+                }
                 for (i, &v) in values.iter().enumerate() {
                     if model.row_data(i) != Some(v) {
                         model.set_row_data(i, v);
@@ -108,24 +124,19 @@ impl Shapes {
     }
 }
 
-/// A model of one value a row: a bar's height, a cap's place or a point's.
+/// A model of one value a row: a bar's height or a point's.
 type Rows = Rc<VecModel<f32>>;
 
 thread_local! {
-    /// The bars', caps' and line's models, made once (`attach`): a row a band, a row a point.
-    static MODELS: (Rows, Rows, Rows) = (
-        Rc::new(VecModel::from(vec![0.0; BANDS])),
-        Rc::new(VecModel::from(vec![0.0; BANDS])),
-        Rc::new(VecModel::from(vec![VIEW_H / 2.0; POINTS])),
-    );
+    /// The bars' and line's models, made once (`attach`) and fitted to the seek line.
+    static MODELS: (Rows, Rows) = Default::default();
 }
 
 /// Puts the models on `ui`'s `BarScope` (the window, or a snapshot's).
 fn attach(ui: &AppWindow) {
     let data = ui.global::<BarScope>();
-    MODELS.with(|(bars, caps, points)| {
+    MODELS.with(|(bars, points)| {
         data.set_bars(ModelRc::from(bars.clone()));
-        data.set_caps(ModelRc::from(caps.clone()));
         data.set_points(ModelRc::from(points.clone()));
     });
 }
@@ -239,38 +250,46 @@ pub fn analyses() -> bool {
 }
 
 /// For `--snapshot --visualizer`: the mode, drawn still from a made-up sound (a spectrum that
-/// falls off toward the treble, its caps a little above, and a few tones beating), with no
-/// tap and no clock.
+/// falls off toward the treble, and a few tones beating), with no tap and no clock; drawn
+/// again as the seek line's width changes.
 pub fn show_still(ui: &AppWindow, mode: BarVisualizer) {
-    let mut shapes = Shapes::default();
     attach(ui);
-    match mode {
-        BarVisualizer::Off => return,
-        BarVisualizer::Blocks => {
-            let levels: Vec<f32> = (0..BANDS)
-                .map(|i| {
-                    let t = i as f32 / BANDS as f32;
-                    (0.8 - 0.6 * t + 0.15 * (i as f32 * 0.9).sin()).clamp(0.0, 1.0)
-                })
-                .collect();
-            let peaks: Vec<f32> = levels
-                .iter()
-                .enumerate()
-                .map(|(i, l)| (l + 0.04 + 0.06 * (i as f32 * 2.3).sin().abs()).min(1.0))
-                .collect();
-            shapes.bars(&levels, &peaks);
-        }
-        BarVisualizer::Line => {
-            let points: Vec<f32> = (0..POINTS)
-                .map(|i| {
-                    let x = i as f32 / POINTS as f32 * std::f32::consts::TAU;
-                    0.45 * (3.0 * x).sin() + 0.25 * (11.0 * x).sin() + 0.1 * (47.0 * x).sin()
-                })
-                .collect();
-            shapes.line(&points);
-        }
+    if mode == BarVisualizer::Off {
+        return;
     }
     show_mode(ui, mode);
+    still(ui, mode);
+    let weak = ui.as_weak();
+    ui.global::<BarScope>().on_span_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            still(&ui, mode);
+        }
+    });
+}
+
+fn still(ui: &AppWindow, mode: BarVisualizer) {
+    let mut shapes = Shapes::default();
+    shapes.fit(ui.global::<BarScope>().get_span());
+    if mode == BarVisualizer::Blocks {
+        let n = bands(shapes.bars.len());
+        let levels: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / n as f32;
+                let k = t * 37.0;
+                (0.85 - 0.45 * t + 0.15 * (k * 0.9).sin()).clamp(0.0, 1.0)
+            })
+            .collect();
+        shapes.bars(&levels);
+    } else {
+        let n = shapes.points.len();
+        let points: Vec<f32> = (0..n)
+            .map(|i| {
+                let x = i as f32 / n as f32 * std::f32::consts::TAU;
+                0.45 * (3.0 * x).sin() + 0.25 * (11.0 * x).sin() + 0.1 * (47.0 * x).sin()
+            })
+            .collect();
+        shapes.line(&points);
+    }
     shapes.show(ui);
 }
 
@@ -337,17 +356,18 @@ fn tick(ctx: &Rc<Ctx>) {
         .map_or(FRAME, |last| now.saturating_duration_since(last));
     let mut shapes = state.shapes.borrow_mut();
     shapes.clear();
+    shapes.fit(ui.global::<BarScope>().get_span());
     let moving = match drawn(&ui, state.setting.get()) {
         BarVisualizer::Off => false,
         BarVisualizer::Blocks => {
-            let showing = scope.spectrum(BANDS, elapsed.as_secs_f32());
+            let showing = scope.spectrum(bands(shapes.bars.len()), elapsed.as_secs_f32());
             if showing {
-                shapes.bars(scope.levels(), scope.peaks());
+                shapes.bars(scope.levels());
             }
             showing
         }
         BarVisualizer::Line => {
-            let (points, sounding) = scope.wave(POINTS);
+            let (points, sounding) = scope.wave(shapes.points.len());
             if sounding {
                 shapes.line(points);
             }
@@ -361,78 +381,52 @@ fn tick(ctx: &Rc<Ctx>) {
     }
 }
 
-/// The spectrum's `levels` (0 to 1) as bars' heights in pixels, on quarter pixels so a bar
-/// that barely moved isn't set again; below half a pixel, none.
-fn bars(levels: &[f32], out: &mut [f32]) {
-    for (o, &level) in out.iter_mut().zip(levels) {
-        let h = level * REACH;
-        *o = if h >= 0.5 { quarter(h) } else { 0.0 };
-    }
-}
-
-/// The caps at `peaks` (0 to 1): where each cap's bottom is, `CAP_GAP` above where a bar that
-/// high would end; none for a peak under half a pixel.
-fn caps(peaks: &[f32], out: &mut [f32]) {
-    for (o, &peak) in out.iter_mut().zip(peaks) {
-        let h = peak * REACH;
-        *o = if h >= 0.5 { quarter(h + CAP_GAP) } else { 0.0 };
-    }
-}
-
-fn quarter(px: f32) -> f32 {
-    (px * 4.0).round() / 4.0
-}
-
-/// The waveform's `points` (-1 to 1) as heights in the floor, pixels from its top, on tenths
-/// of a pixel: the swing eases to nothing over `TAPER` of the points at either end, so the
-/// line starts and ends at the floor's middle.
-fn trace(points: &[f32], out: &mut [f32]) {
-    let last = points.len().saturating_sub(1) as f32;
-    let fade = (last * TAPER).max(1.0);
-    for (i, (o, &p)) in out.iter_mut().zip(points).enumerate() {
-        let edge = (i as f32).min(last - i as f32);
-        let taper = ((edge / fade).min(1.0) * std::f32::consts::FRAC_PI_2).sin();
-        *o = ((VIEW_H / 2.0 - p * SWING * taper) * 10.0).round() / 10.0;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn silence_draws_no_bars_or_caps_and_a_flat_line() {
+    fn silence_draws_no_bars_and_a_flat_line() {
         let mut shapes = Shapes::default();
-        shapes.bars(&[0.0; BANDS], &[0.0; BANDS]);
-        assert!(shapes.bars.iter().chain(&shapes.caps).all(|&v| v == 0.0));
-        let mut out = [0.0; 3];
-        trace(&[0.0; 3], &mut out);
-        assert_eq!(out, [8.8; 3]);
+        shapes.fit(1000.0);
+        shapes.bars(&vec![0.0; bands(shapes.bars.len())]);
+        shapes.line(&vec![0.0; shapes.points.len()]);
+        assert!(shapes.bars.iter().chain(&shapes.points).all(|&v| v == 0.0));
     }
 
     #[test]
-    fn a_full_bar_and_its_cap_stay_on_the_floor() {
+    fn the_bars_and_points_fit_the_seek_line() {
         let mut shapes = Shapes::default();
-        shapes.bars(&[1.0; BANDS], &[1.0; BANDS]);
-        // The cap's top, 2 px above its bottom, is still inside the floor.
-        assert!(shapes.caps[0] + CAP <= VIEW_H + 0.125, "{}", shapes.caps[0]);
-        assert!(
-            shapes.bars[0] < shapes.caps[0],
-            "the cap sits above its bar"
+        // 2560 px wide: a 488 px line.
+        shapes.fit(488.0);
+        assert_eq!((shapes.bars.len(), shapes.points.len()), (70, 61));
+        // A narrow bar's short line keeps a few, a 4K one no more than the analysis gives.
+        shapes.fit(40.0);
+        assert_eq!(
+            (shapes.bars.len(), shapes.points.len()),
+            (MIN_BARS, MIN_POINTS)
         );
-        assert_eq!(shapes.bars[0], quarter(REACH));
+        shapes.fit(4000.0);
+        assert_eq!(
+            (shapes.bars.len(), shapes.points.len()),
+            (MAX_BARS, MAX_POINTS)
+        );
+        assert!(bands(MAX_BARS) <= 128, "more bands than the analysis gives");
     }
 
     #[test]
-    fn the_line_meets_the_ends_at_the_middle_even_at_full_swing() {
-        let mut ys = [0.0; POINTS];
-        trace(&[1.0; POINTS], &mut ys);
-        let mid = (VIEW_H / 2.0 * 10.0).round() / 10.0;
-        assert_eq!((ys[0], ys[POINTS - 1]), (mid, mid));
-        assert!(
-            (ys[POINTS / 2] - (VIEW_H / 2.0 - SWING)).abs() < 0.06,
-            "full swing in the middle"
-        );
-        assert!(ys.iter().all(|&y| (0.0..=VIEW_H).contains(&y)), "{ys:?}");
+    fn the_bass_is_in_the_middle_and_the_treble_at_both_ends() {
+        let mut shapes = Shapes::default();
+        for span in [140.0, 147.0] {
+            // An even count of bars, then an odd one.
+            shapes.fit(span);
+            let n = shapes.bars.len();
+            let levels: Vec<f32> = (0..bands(n)).map(|b| 1.0 - b as f32 / 64.0).collect();
+            shapes.bars(&levels);
+            let bars = &shapes.bars;
+            assert!(bars.iter().eq(bars.iter().rev()), "not mirrored: {bars:?}");
+            assert_eq!(bars[(n - 1) / 2], 1.0, "{bars:?}");
+            assert_eq!(bars[0], levels[bands(n) - 1], "{bars:?}");
+        }
     }
 }

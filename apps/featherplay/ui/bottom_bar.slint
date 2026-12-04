@@ -948,7 +948,7 @@ export component BottomBar inherits Rectangle {
     }
     changed show-order => { Frame.order-in-sheet = !self.show-order; }
     // The visualizer's room: the bar shows (immersive mode hides it), and has its times
-    // (without them the seek line runs along the bar's foot).
+    // (without them the seek line runs along the bar's foot, under the cover).
     property <bool> floor: root.visible && root.show-times;
     changed floor => {
         BarScope.room = self.floor;
@@ -1134,13 +1134,15 @@ export component BottomBar inherits Rectangle {
         border-color: Theme.glass-rim;
     }
 
-    // The visualizer (`bar_scope.slint`) on the bar's floor, behind everything that follows.
+    // The visualizer (`bar_scope.slint`) on the seek line, behind everything that follows.
     BarScopeView {
         x: 0;
         y: 0;
         width: root.width;
         height: root.height;
-        inset: root.r;
+        from: root.time-x + 44px + Theme.s3;
+        to: root.time-x + root.center-w - 44px - Theme.s3;
+        mid: root.time-y + 8px;
         ink: BarField.text1;
         mark: Theme.accent;
     }

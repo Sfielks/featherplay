@@ -1,7 +1,8 @@
 //! The player bar's visualizer, on the offscreen platform with fixture data (no window is
 //! shown): Settings › Window's Player bar visualizer row switches it and saves it, the search
 //! finds the row by "spectrum" and "waveform", a click on the bar's empty space switches
-//! nothing, and without animation effects it draws nothing and analyses nothing.
+//! nothing, without animation effects it draws nothing and analyses nothing, and both modes
+//! draw only on the seek line.
 
 use featherplay::controller::{AccountAction, Action, Change};
 use featherplay::snapshot::Scene;
@@ -150,6 +151,49 @@ fn bars_and_line_draw_with_no_path() {
         scene.settle();
         scene.ui.window().take_snapshot().expect("frame");
         assert_eq!(bar_paths(&scene), before, "{mode:?} draws a path");
+    }
+}
+
+#[test]
+fn bars_and_line_draw_only_on_the_seek_line() {
+    // Clear of the cover, the title, the times and every button: only on the seek line's
+    // span, at most 12 px (11 and the bar's 1 px rounding) above and below its middle.
+    let scene = Scene::new(1400, 800, true, false).expect("scene");
+    scene.open("home").expect("page");
+    scene.settle();
+    let frame = || scene.ui.window().take_snapshot().expect("frame");
+    let off = frame();
+    let seek = label::rects(&scene, "Seek")[0];
+    let scale = scene.ui.window().scale_factor();
+    let data = scene.ui.global::<BarScope>();
+    assert!(
+        (data.get_span() - seek.width()).abs() < 1.0,
+        "fitted to {}",
+        data.get_span()
+    );
+    for mode in [BarVisualizer::Blocks, BarVisualizer::Line] {
+        visualizer::show_still(&scene.ui, mode);
+        scene.settle();
+        let on = frame();
+        let w = on.width() as usize;
+        let changed: Vec<(f32, f32)> = on
+            .as_slice()
+            .iter()
+            .zip(off.as_slice())
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| ((i % w) as f32 / scale, (i / w) as f32 / scale))
+            .collect();
+        assert!(changed.len() > 500, "{mode:?} draws next to nothing");
+        let mid = seek.center().y;
+        for &(x, y) in &changed {
+            assert!(
+                x >= seek.min_x() - 1.0 && x <= seek.max_x() + 1.0 && (y - mid).abs() <= 13.0,
+                "{mode:?} drew at {x},{y}, off the seek line {seek:?}"
+            );
+        }
+        data.set_mode(BarScopeMode::Off);
+        scene.settle();
     }
 }
 
