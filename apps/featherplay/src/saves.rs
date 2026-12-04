@@ -361,6 +361,25 @@ pub fn lay_over_songs(list: &mut Vec<Track>) {
     STATE.with_borrow_mut(|s| lay_over(&mut s.songs_list, list, |t| &t.id.0));
 }
 
+/// Playlist `id` left the library another way (the playlist menu's Remove from library or
+/// Delete): a bookmark save made here no longer holds, so its page shows it unsaved and the
+/// lists don't put it back. A save still noted for the lists becomes a removal.
+pub fn removed_elsewhere(id: &str) {
+    let id = bare_playlist_id(id);
+    STATE.with_borrow_mut(|s| {
+        if let Some(saved) = s.lists.get_mut(id) {
+            *saved = false;
+        }
+        if let Some((_, saved)) = s
+            .playlists_list
+            .iter_mut()
+            .find(|(p, _)| bare_playlist_id(&p.id.0) == id)
+        {
+            *saved = false;
+        }
+    });
+}
+
 /// Another account or identity: what was changed here was the other's.
 pub fn forget() {
     STATE.with_borrow_mut(|s| *s = State::default());

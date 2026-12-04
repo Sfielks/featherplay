@@ -173,6 +173,7 @@ mod resize_frames;
 mod restore_frames;
 mod row_covers_kept;
 mod row_menus;
+mod saved_removed_elsewhere;
 mod scroll_bar_motion;
 mod scroll_frames;
 mod search_link;

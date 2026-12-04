@@ -468,6 +468,7 @@ enum Change {
 fn changed(ctx: &Rc<Ctx>, change: Change) {
     if let Change::Gone(gone) = &change {
         sidebar::forget_made(&gone.0);
+        crate::saves::removed_elsewhere(&gone.0);
     }
     sidebar::load_playlists(ctx);
     match (ctx.current_page(), change) {
