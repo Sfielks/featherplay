@@ -66,6 +66,14 @@ Notable changes to featherplay, newest first. The format follows
   list, the queue and Up next also hold their songs once instead of several times: with
   5,000 liked songs playing, about 14 MB less, 19 MB if Liked songs is open as a playlist too.
 
+- **Less memory while songs are looked up and played**: when several songs are looked up at
+  once (a list's rows got ready ahead of a click, the queue's next songs), featherplay now
+  loads YouTube's player code once for all of them instead of once each, which held up to
+  85 MB more for a moment; the song you clicked is still answered first. Skip silence no
+  longer keeps the room a long quiet passage took until the song ends (about 2 MB a song),
+  a song at normal speed holds no time-stretcher, and lyrics keep what Translate and
+  Romanize found only for songs that have some.
+
 ### Fixed
 
 - **Search suggestions showed the page through them as they opened**: for a moment the
