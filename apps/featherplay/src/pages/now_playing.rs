@@ -492,19 +492,22 @@ fn show(ctx: &Rc<Ctx>, state: &PlayerState) {
 /// once, and `landing` would put it over the new song's half a second later.
 fn follow_cover(ctx: &Rc<Ctx>, track: Option<&Track>) {
     let Some(ui) = ctx.window() else { return };
-    let url = track.and_then(|t| t.thumbnail.clone()).unwrap_or_default();
+    let url = track
+        .and_then(|t| t.thumbnail.as_deref())
+        .unwrap_or_default();
     if STATE.with(|s| s.borrow().cover_url == url) {
         return;
     }
-    STATE.with(|s| s.borrow_mut().cover_url = url.clone());
+    STATE.with(|s| url.clone_into(&mut s.borrow_mut().cover_url));
     // On the page the last song's art stays until the new one's lands with its colours
     // (`landing`); a song with no art has none to wait for.
-    if url.is_empty() || !ui.global::<NowPlayingData>().get_page_shown() {
-        ui.global::<NowPlayingData>().set_cover(Default::default());
+    let data = ui.global::<NowPlayingData>();
+    if url.is_empty() || !data.get_page_shown() {
+        data.set_cover(Default::default());
     }
     // The wash comes from the cover's colour, which `follow` works out once per song
     // whatever page is shown (`set_cover_colour`).
-    load_cover(ctx, url);
+    load_cover(ctx, url.to_owned());
 }
 
 /// The playing song's cover colour is known (`follow`; `None`: no cover): its wash, for the
