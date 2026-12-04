@@ -9,8 +9,9 @@ Notable changes to featherplay, newest first. The format follows
 ### Added
 
 - **Português (Brasil)** ([#21](https://github.com/candygoogy/featherplay/pull/21)):
-  featherplay's first translation, by Sfielks. It follows the system's language, or
-  Settings › Window › Language (a menu, with room for the translations to come) picks it.
+  featherplay's first translation, by Sfielks. It follows the system's language when that's
+  Brazilian or plain Portuguese (Portugal's and other Portuguese systems stay in English),
+  or Settings › Window › Language (a menu, with room for the translations to come) picks it.
   The newest strings are still in English until they're translated.
 - **A visualizer in the player bar** (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)): Settings › Window › Player bar

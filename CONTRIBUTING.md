@@ -345,8 +345,9 @@ featherplay picks the language by itself at start-up: the first of the system's 
 it has (Windows' display languages in their order; on Linux `LANGUAGE`, then `LC_ALL`,
 `LC_MESSAGES` or `LANG`), by its full tag, a shorter form of it (`pt-BR` finds `pt`) or its
 language alone (`pt` finds `pt-BR`), but never in another script (`zh-TW` and `zh-Hant`
-don't take `zh-Hans`, nor `zh`, which is Simplified), and English otherwise, or when English
-comes first.
+don't take `zh-Hans`, nor `zh`, which is Simplified) or the other Portuguese standard
+(`pt-PT`, `pt-AO` and Portugal's other regions don't take `pt-BR` or `pt`, which is
+Brazilian), and English otherwise, or when English comes first.
 Once a language besides English is bundled, Settings > Window shows a Language row:
 "System (…)", naming the language that picks, English, and each language by its name. A pick
 applies on the spot. A string Rust already put on screen (a toast, the thumb buttons'
