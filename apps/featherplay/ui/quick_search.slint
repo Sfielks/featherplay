@@ -571,21 +571,13 @@ export component QuickSearch inherits Window {
                 visible: QuickData.state == QuickState.waiting;
                 height: self.visible ? 1px : 0px;
             }
-            if QuickData.state == QuickState.fresh: Calm {
-                icon: Icons.note;
-                title: @tr("Nothing picked here yet");
-                line: @tr("Type a song, album, artist or playlist. Enter plays it.");
-            }
-            if QuickData.state == QuickState.none: Calm {
-                icon: Icons.search;
-                title: QuickData.none-title;
-                line: @tr("Check the spelling, or try fewer words.");
-                padding-bottom: Theme.s1;
-            }
-            if QuickData.state == QuickState.offline: Calm {
-                icon: Icons.alert;
-                title: @tr("You're offline");
-                line: @tr("Search comes back with the connection.");
+            // Fresh, no answer and offline: one line, its words by the state (one `if` rather
+            // than one each: each is a component of its own in the exe).
+            if QuickData.state == QuickState.fresh || QuickData.state == QuickState.none || QuickData.state == QuickState.offline: Calm {
+                icon: QuickData.state == QuickState.fresh ? Icons.note : (QuickData.state == QuickState.none ? Icons.search : Icons.alert);
+                title: QuickData.state == QuickState.fresh ? @tr("Nothing picked here yet") : (QuickData.state == QuickState.none ? QuickData.none-title : @tr("You're offline"));
+                line: QuickData.state == QuickState.fresh ? @tr("Type a song, album, artist or playlist. Enter plays it.") : (QuickData.state == QuickState.none ? @tr("Check the spelling, or try fewer words.") : @tr("Search comes back with the connection."));
+                padding-bottom: QuickData.state == QuickState.none ? Theme.s1 : 18px;
             }
             if QuickData.state == QuickState.recent || QuickData.state == QuickState.results || QuickData.state == QuickState.none: VerticalLayout {
                 padding-left: Grid.inset;
@@ -679,7 +671,8 @@ export component QuickSearch inherits Window {
             y: root.height - root.foot-h;
             width: actions.preferred-width;
             height: root.foot-h;
-            if root.has-row: Rectangle {
+            // In the box above, which shows only with a row (a screen reader skips it with it).
+            Rectangle {
                 accessible-role: text;
                 accessible-label: root.on-search ? @tr("Enter searches") : @tr("Enter plays, Shift+Enter plays next");
                 accessible-description: root.on-search ? "" : @tr("Ctrl+Enter opens it in featherplay");
