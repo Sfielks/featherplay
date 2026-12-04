@@ -1105,75 +1105,29 @@ export component Band inherits Rectangle {
         height: root.height;
         clip: true;
 
-        // The 2-row Up next column at the top right: "Up next" and "Show all N" over two rows.
-        Rectangle {
-            visible: root.column2;
-            opacity: root.col-o;
-            x: parent.width - root.end-pad - BandSizes.column2-w + ((BandSizes.column2-w + 28px) - root.col2-reserve);
-            y: root.pad-y;
-            width: BandSizes.column2-w;
-            height: 20px + 2 * BandSizes.row-h;
-            // The hairline, 14 px before the column.
-            Rectangle {
-                x: -14px;
-                y: 4px;
-                width: 1px;
-                height: parent.height - 6px;
-                background: BandInk.rule;
-            }
-            Body {
-                x: 0;
-                y: 0;
-                width: parent.width - 8px - (all2.visible ? all2.width + Theme.s4 : 0px);
-                height: 20px;
-                text: @tr("Up next");
-                font-size: Theme.t-meta;
-                font-weight: 600;
-                color: BandInk.text2;
-                vertical-alignment: center;
-            }
-            all2 := BandLink {
-                x: parent.width - 8px - self.width;
-                y: 0;
-                visible: root.queued > 2;
-                text: @tr("Show all {}", root.queued);
-                clicked => { HomeData.show-queue(); }
-            }
-            for t[i] in HomeData.next: BandRow {
-                visible: i < 2;
-                x: -8px;
-                y: 20px + i * BandSizes.row-h;
-                width: parent.width + 8px;
-                cover: t.cover;
-                title: t.title;
-                subtitle: t.artist;
-                duration: t.duration;
-                clicked => { QueueData.play(i); }
-                menu(x, y) => { SongMenu.show(t, x, y, y); }
-            }
-        }
-
-        // The Up next column at the right end: "Up next" and "Show all N" over three rows, then
-        // "More like this" under a short queue, a hairline before it.
-        Rectangle {
-            visible: root.column;
+        // One column for both, placed and sized by which shows (one set of the queue's rows,
+        // not two): `column2`, the 2-row column at the top right, "Up next" and "Show all N"
+        // over two rows; or `column`, at the right end, "Up next" and "Show all N" over three
+        // rows, then "More like this" under a short queue. A hairline before it.
+        cols := Rectangle {
             opacity: root.col-o;
             property <bool> mixed: root.rows-n > 0 && root.more-n > 0;
-            property <length> row-h: self.mixed ? BandSizes.row-h-tight : BandSizes.row-h;
+            property <length> row-h: !root.column2 && self.mixed ? BandSizes.row-h-tight : BandSizes.row-h;
             // "More like this": under the queue's rows and a 4 px gap, or at the top without a queue.
             property <length> more-y: root.rows-n > 0 ? 20px + root.rows-n * self.row-h + 4px : 0px;
-            x: parent.width - BandSizes.queue-w + (BandSizes.queue-w - root.col-reserve);
-            y: 22px;
-            width: BandSizes.queue-w - 24px;
-            height: root.height - 22px;
+            x: root.column2 ? parent.width - root.end-pad - BandSizes.column2-w + ((BandSizes.column2-w + 28px) - root.col2-reserve) : parent.width - BandSizes.queue-w + (BandSizes.queue-w - root.col-reserve);
+            y: root.column2 ? root.pad-y : 22px;
+            width: root.column2 ? BandSizes.column2-w : BandSizes.queue-w - 24px;
+            height: root.column2 ? 20px + 2 * BandSizes.row-h : root.height - 22px;
             // The hairline, 14 px before the column.
             Rectangle {
                 x: -14px;
-                y: 2px;
+                y: root.column2 ? 4px : 2px;
                 width: 1px;
-                height: root.height - 48px;
+                height: root.column2 ? parent.height - 6px : root.height - 48px;
                 background: BandInk.rule;
             }
+            // `column2` comes only with rows.
             Body {
                 visible: root.rows-n > 0;
                 x: 0;
@@ -1189,11 +1143,12 @@ export component Band inherits Rectangle {
             all := BandLink {
                 x: parent.width - 8px - self.width;
                 y: 0;
-                visible: root.queued > root.rows-n;
+                visible: root.queued > (root.column2 ? 2 : root.rows-n);
                 text: @tr("Show all {}", root.queued);
                 clicked => { HomeData.show-queue(); }
             }
             for t[i] in HomeData.next: BandRow {
+                visible: !root.column2 || i < 2;
                 x: -8px;
                 y: 20px + i * parent.row-h;
                 width: parent.width + 8px;
@@ -1205,29 +1160,36 @@ export component Band inherits Rectangle {
                 clicked => { QueueData.play(i); }
                 menu(x, y) => { SongMenu.show(t, x, y, y); }
             }
-            Body {
-                visible: root.more-n > 0;
+            Rectangle {
+                visible: !root.column2;
                 x: 0;
-                y: parent.more-y;
-                width: parent.width - 8px;
-                height: 20px;
-                text: @tr("More like this");
-                font-size: Theme.t-meta;
-                font-weight: 600;
-                color: BandInk.text2;
-                vertical-alignment: center;
-            }
-            for t[i] in HomeData.related: BandRow {
-                x: -8px;
-                y: parent.more-y + 20px + i * parent.row-h;
-                width: parent.width + 8px;
-                height: parent.row-h;
-                cover: t.cover;
-                title: t.title;
-                subtitle: t.artist;
-                duration: t.duration;
-                clicked => { HomeData.play-related(i); }
-                menu(x, y) => { SongMenu.show(t, x, y, y); }
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                Body {
+                    visible: root.more-n > 0;
+                    x: 0;
+                    y: cols.more-y;
+                    width: parent.width - 8px;
+                    height: 20px;
+                    text: @tr("More like this");
+                    font-size: Theme.t-meta;
+                    font-weight: 600;
+                    color: BandInk.text2;
+                    vertical-alignment: center;
+                }
+                for t[i] in HomeData.related: BandRow {
+                    x: -8px;
+                    y: cols.more-y + 20px + i * cols.row-h;
+                    width: parent.width + 8px;
+                    height: cols.row-h;
+                    cover: t.cover;
+                    title: t.title;
+                    subtitle: t.artist;
+                    duration: t.duration;
+                    clicked => { HomeData.play-related(i); }
+                    menu(x, y) => { SongMenu.show(t, x, y, y); }
+                }
             }
         }
     }
