@@ -178,6 +178,7 @@ mod search_paste;
 mod search_suggestions;
 mod seek_pixels;
 mod setting_switches;
+mod settings_dialog_fields;
 mod settings_dropdown;
 mod settings_fold;
 mod settings_index;

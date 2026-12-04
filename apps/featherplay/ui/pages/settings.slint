@@ -651,20 +651,15 @@ export component SettingsDialogLayer inherits Rectangle {
         ok => { SettingsData.lastfm-keys-save(SettingsData.dialog-key, SettingsData.dialog-secret); }
         cancel => { SettingsData.close-dialog(); }
         extra-clicked => { SettingsData.lastfm-keys-remove(); }
-        DialogField {
-            init => { self.grab-focus(); }
-            label: @tr("API key");
-            placeholder: SettingsData.lastfm-custom-key ? @tr("Enter a new key to replace yours") : @tr("32 letters and digits");
-            text <=> SettingsData.dialog-key;
-            accepted => { SettingsData.lastfm-keys-save(SettingsData.dialog-key, SettingsData.dialog-secret); }
-        }
-        DialogField {
-            label: @tr("Shared secret");
-            placeholder: @tr("Shown below the key on Last.fm");
-            input-type: InputType.password;
-            text <=> SettingsData.dialog-secret;
-            accepted => { SettingsData.lastfm-keys-save(SettingsData.dialog-key, SettingsData.dialog-secret); }
-        }
+        // Its fields as the dialog's own (Enter in either is OK): with children, the whole
+        // dialog would be copied in here.
+        field-label: @tr("API key");
+        field-placeholder: SettingsData.lastfm-custom-key ? @tr("Enter a new key to replace yours") : @tr("32 letters and digits");
+        field-text <=> SettingsData.dialog-key;
+        second-label: @tr("Shared secret");
+        second-placeholder: @tr("Shown below the key on Last.fm");
+        second-type: InputType.password;
+        second-text <=> SettingsData.dialog-secret;
     }
 
     if SettingsData.dialog == SettingsDialog.listenbrainz-token: Dialog {
@@ -678,14 +673,10 @@ export component SettingsDialogLayer inherits Rectangle {
         error: SettingsData.dialog-error;
         ok => { SettingsData.listenbrainz-save(SettingsData.dialog-token); }
         cancel => { SettingsData.close-dialog(); }
-        DialogField {
-            init => { self.grab-focus(); }
-            label: @tr("User token");
-            placeholder: SettingsData.listenbrainz-state == ListenBrainzState.signed-in ? @tr("Paste a new token to replace yours") : @tr("Paste your user token");
-            input-type: InputType.password;
-            text <=> SettingsData.dialog-token;
-            accepted => { SettingsData.listenbrainz-save(SettingsData.dialog-token); }
-        }
+        field-label: @tr("User token");
+        field-placeholder: SettingsData.listenbrainz-state == ListenBrainzState.signed-in ? @tr("Paste a new token to replace yours") : @tr("Paste your user token");
+        field-type: InputType.password;
+        field-text <=> SettingsData.dialog-token;
     }
 
     if SettingsData.dialog == SettingsDialog.equalizer: EqualizerDialog {

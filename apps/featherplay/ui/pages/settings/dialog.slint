@@ -152,6 +152,17 @@ export component Dialog inherits Rectangle {
     in property <string> cancel-label: @tr("Cancel");
     // Off, the confirming button is dimmed and does nothing (a field still empty).
     in property <bool> ok-enabled: true;
+    // Up to two fields of its own, each shown while it has a label: the first takes the keys
+    // as the dialog opens, and Enter in either is OK. Fields given as children work too, but
+    // a dialog with children is copied whole into each place it's used.
+    in property <string> field-label;
+    in property <string> field-placeholder;
+    in property <InputType> field-type: InputType.text;
+    in-out property <string> field-text;
+    in property <string> second-label;
+    in property <string> second-placeholder;
+    in property <InputType> second-type: InputType.text;
+    in-out property <string> second-text;
     callback ok();
     callback cancel();
     callback extra-clicked();
@@ -216,6 +227,21 @@ export component Dialog inherits Rectangle {
                     DialogHead {
                         title: root.title;
                         detail: root.detail;
+                    }
+                    if root.field-label != "": DialogField {
+                        init => { self.grab-focus(); }
+                        label: root.field-label;
+                        placeholder: root.field-placeholder;
+                        input-type: root.field-type;
+                        text <=> root.field-text;
+                        accepted => { root.ok(); }
+                    }
+                    if root.second-label != "": DialogField {
+                        label: root.second-label;
+                        placeholder: root.second-placeholder;
+                        input-type: root.second-type;
+                        text <=> root.second-text;
+                        accepted => { root.ok(); }
                     }
                     @children
                     DialogFoot {
