@@ -327,7 +327,7 @@ mod tests {
 
     fn sources() -> BTreeSet<Key> {
         let app = app_dir();
-        let mut keys = BTreeSet::new();
+        let mut keys = rust_sources();
         let mut slint = Vec::new();
         files(&app.join("ui"), "slint", &mut slint);
         for path in slint {
@@ -337,6 +337,13 @@ mod tests {
                 &mut keys,
             );
         }
+        keys
+    }
+
+    /// The strings the Rust side marks.
+    fn rust_sources() -> BTreeSet<Key> {
+        let app = app_dir();
+        let mut keys = BTreeSet::new();
         let mut rust = Vec::new();
         files(&app.join("src"), "rs", &mut rust);
         let crates = app.join("../../crates");
@@ -380,10 +387,22 @@ mod tests {
     /// Each entry of a `.po` file: its key and whether every msgstr is filled. The header (the
     /// empty msgid) and obsolete entries are left out.
     fn po_entries(path: &Path) -> Vec<(Key, bool)> {
+        po_blocks(path)
+            .into_iter()
+            .map(|(key, filled, _)| (key, filled))
+            .collect()
+    }
+
+    /// `po_entries`, each also saying whether a Rust file is among the places it's used (`#:`).
+    fn po_blocks(path: &Path) -> Vec<(Key, bool, bool)> {
         let text =
             std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let mut out = Vec::new();
         for block in text.replace("\r\n", "\n").split("\n\n") {
+            let in_rust = block.lines().any(|l| {
+                l.strip_prefix("#:")
+                    .is_some_and(|refs| refs.split_whitespace().any(|r| r.contains(".rs:")))
+            });
             let lines: Vec<&str> = block.lines().filter(|l| !l.starts_with('#')).collect();
             let mut fields: Vec<(&str, Vec<&str>)> = Vec::new();
             for line in lines {
@@ -410,7 +429,11 @@ mod tests {
                 .iter()
                 .filter(|(n, _)| n.starts_with("msgstr"))
                 .all(|(_, v)| !po_string(v).is_empty());
-            out.push(((field("msgctxt"), id, field("msgid_plural")), filled));
+            out.push((
+                (field("msgctxt"), id, field("msgid_plural")),
+                filled,
+                in_rust,
+            ));
         }
         out
     }
@@ -554,6 +577,22 @@ mod tests {
             missing.is_empty() && stale.is_empty(),
             "run po/update.sh; missing from the .pot: {missing:?}; no longer in the sources: \
              {stale:?}"
+        );
+    }
+
+    /// The app's build bundles for the Rust side only the strings the template says Rust
+    /// uses (`build.rs`), so it must say so for each.
+    #[test]
+    fn the_pot_says_where_rust_uses_each_string() {
+        let in_rust: BTreeSet<Key> = po_blocks(&app_dir().join("po/featherplay.pot"))
+            .into_iter()
+            .filter(|(_, _, in_rust)| *in_rust)
+            .map(|(key, _, _)| key)
+            .collect();
+        let missing: Vec<_> = rust_sources().difference(&in_rust).cloned().collect();
+        assert!(
+            missing.is_empty(),
+            "run po/update.sh; the .pot doesn't list a Rust file for {missing:?}"
         );
     }
 

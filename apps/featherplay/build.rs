@@ -7,8 +7,8 @@
 //!
 //! The translations in `po/<lang>/LC_MESSAGES/featherplay.po` are bundled twice: Slint
 //! compiles them into the UI's `@tr` strings, and `catalog.rs` in `OUT_DIR` holds them for
-//! the strings Rust shows (`featherplay_core::i18n`, loaded by `src/language.rs`). Only a
-//! debug build has the test language's strings, in both.
+//! the strings Rust shows (`featherplay_core::i18n`, loaded by `src/language.rs`), those
+//! alone. Only a debug build has the test language's strings, in both.
 #![allow(
     clippy::print_stdout,
     reason = "cargo reads a build script's instructions from its stdout"
@@ -235,13 +235,28 @@ fn languages(po: &Path, with_pseudo: bool) -> Vec<PathBuf> {
     dirs
 }
 
+/// The (context, id) of every string the Rust side marks (`tr!`, `trn!`), from where the
+/// template says each is used: the strings only the window's `@tr` uses (more than 40 % of
+/// them) are Slint's bundle's alone, as nothing could look them up here. The template is
+/// kept up to date by `po/update.sh` (the test `the_pot_holds_every_marked_string`).
+fn rust_strings(pot: &Path) -> std::collections::BTreeSet<(String, String)> {
+    let file = rspolib::pofile(pot).unwrap_or_else(|e| panic!("parse {}: {e}", pot.display()));
+    file.entries
+        .iter()
+        .filter(|e| e.occurrences.iter().any(|(f, _)| f.ends_with(".rs")))
+        .map(|e| (e.msgctxt.clone().unwrap_or_default(), e.msgid.clone()))
+        .collect()
+}
+
 /// The Rust source of a `featherplay_core::i18n::Catalog` with the languages in `dirs` and
-/// every translated string, sorted by (context, id) for the lookups' binary search.
+/// every translated string the Rust side marks (`rust_strings`), sorted by (context, id) for
+/// the lookups' binary search.
 fn catalog(dirs: &[PathBuf]) -> String {
     use rspolib::prelude::*;
 
     let mut languages = String::new();
     let mut entries = Entries::new();
+    let rust = rust_strings(Path::new("po/featherplay.pot"));
     for (i, dir) in dirs.iter().enumerate() {
         let code = dir
             .file_name()
@@ -272,6 +287,9 @@ fn catalog(dirs: &[PathBuf]) -> String {
                 None => vec![e.msgstr.clone().unwrap_or_default()],
             };
             let key = (e.msgctxt.clone().unwrap_or_default(), e.msgid.clone());
+            if !rust.contains(&key) {
+                continue;
+            }
             let slot = entries.entry(key).or_insert_with(|| {
                 (
                     e.msgid_plural.clone().unwrap_or_default(),
