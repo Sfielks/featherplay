@@ -197,6 +197,7 @@ fn decode(
         }
 
         if sent == out.len() {
+            let_go_of_room(&mut out);
             batch.clear();
             at_end = !dec.fill(&mut batch, BATCH);
             let mode = SkipSilence::from_u8(controls.skip_silence.load(Ordering::Relaxed));
@@ -233,5 +234,14 @@ fn decode(
                 let _ = tx.send(Msg::VoiceError { voice: v.id, msg });
             }
         }
+    }
+}
+
+/// `out`, all sent, gives back the room a silence held back by skip silence took when it went
+/// on in one go (up to 1.5 s, a 1 MB buffer at 48 kHz stereo): a batch's is kept. Rare, so
+/// the allocation it costs the next such silence is nothing.
+fn let_go_of_room(out: &mut Vec<Sample>) {
+    if out.capacity() > 2 * BATCH {
+        *out = Vec::with_capacity(BATCH);
     }
 }
