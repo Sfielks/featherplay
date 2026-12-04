@@ -1,7 +1,7 @@
 # Vendored: i-slint-renderer-skia 1.19.1
 
-This is the crate as published on crates.io, with fifty-three changes. They keep the numbers they
-had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 59 came after); 1, 2, 3, 20, 21 and 23
+This is the crate as published on crates.io, with sixty-two changes. They keep the numbers they
+had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 68 came after); 1, 2, 3, 20, 21 and 23
 went with 1.19 (see the end). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
 4. `software_surface.rs`: `PRESENTED_PIXELS`, a process-wide count of the physical pixels the
@@ -1007,6 +1007,21 @@ Change 67 gives back the heap the full lyrics view kept with frosted glass off (
     cover, which stays on the GPU, and the lyrics' side is drawn the same; it fails without this
     change, which let go of nothing there).
 
+Change 68 makes a cover's layer again at a new scale (2026-12-04):
+
+68. `lib.rs` (`render_components_to_canvas`, `layer_cache_bytes`), marked `featherplay patch
+    (change 68)`: the layer cache (`cache-rendering-hint`: a cover's art at its size, Home's
+    band) is cleared when the scale factor changes, as the image, path, shadow and group blur
+    caches are (upstream clears those, not this one). A layer is drawn at the scale it was made
+    at, and nothing its entry tracks changes when only the scale does: moved to a screen of
+    twice the scale with the same logical size, Home kept 2 of its 28 layers at the old scale
+    (drawn at half their size, their pixels held beside the new ones). The cache is otherwise
+    bounded by what's on screen: covers that take a layer live in `ListView`s and a shelf's
+    other pages draw without one (`ui/parts/covers.slint`), so the page shown holds 1-16 layers,
+    0.01-5.3 MB at 4K at 150 % (offscreen, software and GPU, 2026-12-04), and a page left
+    takes its layers with it. A frame pays one dirty check. Test: `layer_scale.rs`
+    (`layer_cache_bytes` counts them).
+
 ## Dropped on the move to 1.19 (2026-11-25)
 
 - **1.** `wgpu-30` out of the default features: featherplay's `slint` feature is now
@@ -1090,6 +1105,7 @@ featherplay uses.
 | 63 an occluded DX12 present counts as presented | Windows | `target_family = "windows"` and the `gpu` feature, as 51 | `DXGI_STATUS_OCCLUDED` from the DirectComposition swapchain; the test's own desktop is Win32's. |
 | 65 the frame after a compaction lets go of the group blurs and the bar blur | Neutral (GPU) | `skia_backend_wgpu` (the counter it reads is `wgpu_30_surface`'s) | The heap it gives back is D3D12MA's on Windows; on Vulkan and Metal it costs one remake of the blurs after a compaction. |
 | 66 a cached group blur's children visited hollow | Neutral | No | Slint's partial renderer and `PropertyTracker`s, the same on every surface; nothing is drawn. |
+| 68 layers cleared on a new scale factor | Neutral | No | Slint's item caches, the same everywhere. |
 
 ## Why
 
@@ -1164,7 +1180,8 @@ licence, which allows modified copies).
    covers moved after a compaction, then a whole frame; `gpu_memory.rs` with `--features gpu`
    checks it), and change 66 unless the new renderer
    draws a cached group's children through the partial renderer some other way
-   (`lyrics_view.rs` checks the repainted share).
+   (`lyrics_view.rs` checks the repainted share), change 68 unless the new renderer clears the
+   layer cache on a scale change (`layer_scale.rs` checks it).
 4. Bump the `=x.y.z` pins in the workspace `Cargo.toml`, check `cargo tree -i wgpu-core`
    prints nothing without the `gpu` feature, build (Windows and Linux, see Platforms) and measure the release exe.
 

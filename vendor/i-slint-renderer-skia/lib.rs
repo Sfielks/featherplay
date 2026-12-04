@@ -1519,6 +1519,20 @@ impl SkiaRenderer {
         self.remakes_screen.set(true);
     }
 
+    /// featherplay patch (change 68): the layers this renderer keeps (`cache-rendering-hint`)
+    /// and their pixels' bytes, four a pixel. For tests.
+    #[doc(hidden)]
+    pub fn layer_cache_bytes(&self) -> (usize, usize) {
+        let (mut layers, mut bytes) = (0, 0);
+        self.layer_cache.for_each_mut(|layer| {
+            if let Some((_, image)) = layer {
+                layers += 1;
+                bytes += image.width() as usize * image.height() as usize * 4;
+            }
+        });
+        (layers, bytes)
+    }
+
     /// featherplay patch (GPU, change 43): the bytes of the resources Skia's GPU cache holds
     /// for this renderer's surface; `None` for a surface that isn't on the GPU. For tests.
     #[doc(hidden)]
@@ -1682,6 +1696,11 @@ impl SkiaRenderer {
         let window_adapter = window_inner.window_adapter();
 
         self.image_cache.clear_cache_if_scale_factor_changed(window);
+        // featherplay patch (change 68): the layers too, as the caches above. A layer is drawn
+        // at the scale it was made at, and its entry doesn't track the scale: after a move to
+        // a screen of another scale, a cover whose own properties didn't change kept its old
+        // layer, drawn at the wrong size. Upstream clears the others here, not this one.
+        self.layer_cache.clear_cache_if_scale_factor_changed(window);
         self.path_cache.clear_cache_if_scale_factor_changed(window);
         self.box_shadow_cache.clear_cache_if_scale_factor_changed(window);
         self.group_blur_cache.clear_cache_if_scale_factor_changed(window);

@@ -466,6 +466,11 @@ pub fn gpu_cache_bytes(window: &Window) -> Option<usize> {
     presenting(window).ok()?.renderer.gpu_cache_bytes()
 }
 
+/// The layers the renderer keeps for `window` (`cache-rendering-hint`) and their bytes.
+pub fn layer_cache_bytes(window: &Window) -> Result<(usize, usize), String> {
+    Ok(presenting(window)?.renderer.layer_cache_bytes())
+}
+
 /// Windows drops what the window showed (its surface is reallocated: minimized and
 /// restored, a display change), while the renderer's own buffer survives.
 pub fn lose_surface(window: &Window) -> Result<(), String> {
