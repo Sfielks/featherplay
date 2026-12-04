@@ -66,6 +66,10 @@ Notable changes to featherplay, newest first. The format follows
   ran 10 seconds late. Lyrics timed by the word now show only when their lines match LRCLIB's
   (or the song's own) at about the same times; if they came first and don't, the matching
   lyrics take their place as soon as they arrive.
+- **Lyrics caught up visibly after the window came back**: with the lyrics showing, a
+  window brought back from the taskbar or the tray first showed the line from when it was
+  hidden, then scrolled to the one playing. The first frame back now shows the line playing,
+  in the full view, the side tab and the narrow layout alike.
 
 ## [0.9.0] - 2026-12-03
 

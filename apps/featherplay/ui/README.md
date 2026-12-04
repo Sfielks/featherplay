@@ -228,6 +228,10 @@ tab of `SideTabs` and in Now playing's full lyrics view.
 - Nothing is looked up until a lyrics view is on screen; the desktop lyrics' strip counts as
   one (`LyricsData.desktop`), whatever the window shows. With Settings' "Show lyrics" off
   (`LyricsData.on`), the toggles and the tab are gone and nothing is looked up at all.
+- The lines follow the song only while a view is on screen: minimised or in the tray they
+  stop. Back on screen (or a view opened), they catch up to the line playing at once, with no
+  glide or fade from the line left behind, for a second (`LyricsData.catching-up`, set and
+  cleared by `LyricsWatch`), so the first frame back already shows it.
 - Now playing sits on the cover's field (`src/follow/backdrop.rs`): the cover blurred wide
   and toned dark (or near white), each part keeping its hue where it was, under the whole
   page, the cover view and the lyrics view alike, so the toggle changes no ground. Rust makes

@@ -303,7 +303,14 @@ export component LyricsWatch {
     }
     changed main-live => {
         LyricsData.decorations-on-screen = self.main-live;
+        // Back on screen: the lines catch up at once (`LyricsData.catching-up`).
+        LyricsData.catching-up = self.main-live;
         LyricsData.decorations-live-changed(self.main-live);
+    }
+    Timer {
+        interval: 1s;
+        running: LyricsData.catching-up;
+        triggered => { LyricsData.catching-up = false; }
     }
     property <bool> showing: LyricsData.showing;
     changed showing => {

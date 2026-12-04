@@ -14,7 +14,9 @@
 // (`LyricLine.lag`). A manual scroll pauses that for 5 s; a click on a line
 // seeks there. Nothing ticks: Rust sets `current` when the next
 // line starts (one single-shot timer per line, only while sound plays and the lyrics are on
-// screen), and only that glide and two lines' colours animate.
+// screen), and only that glide and two lines' colours animate. Back on screen after a while
+// away (the window shown again, the view opened), the line playing lands at once, with
+// nothing gliding or fading there from the line left behind (`LyricsData.catching-up`).
 import { Theme, Curves, Icons } from "../theme.slint";
 import { Body, Display, Icon, Pill, TextLink } from "../parts.slint";
 import { Player } from "../player.slint";
@@ -231,6 +233,12 @@ export global LyricsData {
     callback automatic();
     // The lyrics are on screen (`LyricsWatch`): the size keys work only then.
     in-out property <bool> on-screen;
+    // A main-window lyrics view came back on screen (the window shown again from the taskbar
+    // or the tray, or the view opened) less than a second ago: the lines stopped while away,
+    // and their catch-up to the line playing neither glides nor fades, so the first frame
+    // back already shows it. A second is ample for that frame, a GPU surface made again
+    // included; line changes after it ease as always. Set and cleared by `LyricsWatch`.
+    in-out property <bool> catching-up;
     // The lyrics are on screen (`LyricsWatch`, now_playing.slint): Rust asks for lyrics and
     // times the lines only then.
     callback live-changed(bool);
@@ -451,14 +459,16 @@ component LyricLine inherits Rectangle {
         root.lit = root.level;
         root.dof-set = root.target-dof;
     }
+    // Its changes ease: on screen, and not catching up (`LyricsData.catching-up`).
+    property <bool> easing: root.on-screen && !LyricsData.catching-up;
     // The line's level eases on its own; the toggle's fade is applied over it, every frame.
     property <color> ink: root.plain || root.lit == 0 ? LyricsData.ink.current : (root.lit < 0 ? LyricsData.ink.past : LyricsData.ink.next);
-    animate ink { duration: root.on-screen ? Theme.t-line : 0ms; easing: Curves.ease-out; }
+    animate ink { duration: root.easing ? Theme.t-line : 0ms; easing: Curves.ease-out; }
     // What is still to be sung on a line timed by the word, eased as `ink` is: when the inks
     // change under a line being sung (a crossfade's crossing, an accent), its part to come
     // and its part sung turn together.
     property <color> quiet: LyricsData.ink.next;
-    animate quiet { duration: root.on-screen ? Theme.t-line : 0ms; easing: Curves.ease-out; }
+    animate quiet { duration: root.easing ? Theme.t-line : 0ms; easing: Curves.ease-out; }
     property <bool> heavy: root.lit == 0 && root.live && !Theme.dark;
     min-height: root.gap ? root.gap-h : lay.min-height;
     preferred-height: root.gap ? root.gap-h : lay.preferred-height;
@@ -486,8 +496,8 @@ component LyricLine inherits Rectangle {
     // from the text's left edge, which stays where it is. Plain lyrics are all one size.
     property <float> zoom: root.live ? (root.lit != 0 ? Theme.lyric-rest-scale : (LyricsData.effects && Theme.moving ? 1.015 : 1.0)) : 1.0;
     animate zoom {
-        duration: root.on-screen ? Theme.t-follow : 0ms;
-        delay: root.on-screen ? root.lag : 0ms;
+        duration: root.easing ? Theme.t-follow : 0ms;
+        delay: root.easing ? root.lag : 0ms;
         easing: Curves.lyric;
     }
     // Depth-of-field group text blur on surrounding lines; clears smoothly on hover or
@@ -498,7 +508,7 @@ component LyricLine inherits Rectangle {
     changed target-dof => { root.dof-set = root.target-dof; }
     property <length> dof-blur: root.dof-set;
     animate dof-blur {
-        duration: root.on-screen && Theme.fading ? 220ms : 0ms;
+        duration: root.easing && Theme.fading ? 220ms : 0ms;
         easing: Curves.ease-out;
     }
     // While blurred, `reveal` is applied by the outer group-blur `Opacity`, keeping the cached
@@ -508,7 +518,7 @@ component LyricLine inherits Rectangle {
     // during toggle and instrumental fades without lagging behind it), colour, and Gaussian sigma.
     property <float> glow-active: (root.live && root.lit == 0 && LyricsData.effects) ? 1 : 0;
     animate glow-active {
-        duration: root.on-screen && Theme.fading ? 260ms : 0ms;
+        duration: root.easing && Theme.fading ? 260ms : 0ms;
         easing: Curves.ease-out;
     }
     property <float> glow-k: root.on-screen ? root.glow-active * root.reveal : 0;
@@ -1040,7 +1050,7 @@ component SyncedLines inherits Rectangle {
     property <bool> instrumental-hidden: root.active && LyricsData.in-instrumental && !root.peek && root.following;
     property <float> instrumental-fade: root.instrumental-hidden ? 0 : 1;
     animate instrumental-fade {
-        duration: root.live && Theme.fading ? (root.instrumental-hidden ? 500ms : (root.peek ? 200ms : 450ms)) : 0ms;
+        duration: root.live && Theme.fading && !LyricsData.catching-up ? (root.instrumental-hidden ? 500ms : (root.peek ? 200ms : 450ms)) : 0ms;
         easing: root.instrumental-hidden ? Curves.ease-in-out : Curves.ease-out;
     }
     property <float> line-reveal: root.reveal * root.instrumental-fade;
@@ -1113,8 +1123,9 @@ component SyncedLines inherits Rectangle {
         }
         let target = clamp(root.height / 3 - root.line-y - root.line-h / 2, min(0px, flick.height - flick.content-height), 0px);
         // A jump of more than the view's height (a click on a line far off) isn't a ripple:
-        // the lines would fly across the view. It lands at once. Same while faded out.
-        root.gliding = glide && Theme.moving && root.live && !root.instrumental-hidden && abs(target - flick.content-y) < root.height;
+        // the lines would fly across the view. It lands at once. Same while faded out, and
+        // for the catch-up when the lyrics come back on screen.
+        root.gliding = glide && Theme.moving && root.live && !root.instrumental-hidden && !LyricsData.catching-up && abs(target - flick.content-y) < root.height;
         root.back = target > flick.content-y;
         if glide {
             root.hot = -1;

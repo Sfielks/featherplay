@@ -1,0 +1,110 @@
+//! The lyrics stop while the window shows nothing (minimised to the taskbar, or in the tray),
+//! and catch up when it shows again: the first frame back already shows the line playing, lit
+//! where the view keeps it, with nothing gliding there from the line left behind. On the
+//! offscreen platform with the fixtures (the song at 2:41, line 15 playing, the lines 11 s
+//! apart) and a frozen clock; no window is shown. The narrow layout's lyrics and the side
+//! tab draw their lines with the same `SyncedLines`.
+
+use std::time::Duration;
+
+use featherplay::snapshot::Scene;
+use featherplay::ui::{Frame, LyricsData, LyricsState, Theme};
+use featherplay::{memory, offscreen};
+use slint::ComponentHandle;
+
+use crate::support::{FRAME_60, frame};
+
+const W: u32 = 1280;
+const H: u32 = 800;
+
+/// Moves the frozen clock on by `ms` with nothing drawn, as while the window shows nothing.
+fn away_for(scene: &Scene, ms: u64) {
+    for _ in 0..ms / 20 {
+        offscreen::advance(Duration::from_millis(20));
+        scene.run_queued();
+    }
+}
+
+/// Moves the frozen clock on by `ms`, a frame every 16 ms.
+fn shown_for(scene: &Scene, ms: u64) {
+    for _ in 0..ms.div_ceil(16) {
+        offscreen::advance(FRAME_60);
+        scene.run_queued();
+        offscreen::present(scene.ui.window()).expect("present");
+    }
+}
+
+/// The full view's lyrics column at this size: right of the cover, left of the side panel,
+/// between the header and the player bar.
+const COLUMN: (u32, u32, u32, u32) = (260, 56, 860, 690);
+
+/// How many pixels of the lyrics column differ between two frames.
+fn column_changed(a: &image::RgbaImage, b: &image::RgbaImage) -> usize {
+    let (x0, y0, x1, y1) = COLUMN;
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| a.get_pixel(x, y) != b.get_pixel(x, y))
+        .count()
+}
+
+/// One test: the platform can be installed once per process.
+#[test]
+fn the_lyrics_show_the_line_playing_in_the_first_frame_back() {
+    let scene = Scene::new(W, H, false, true).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.sound(true).expect("player");
+    scene.open("now-playing").expect("now playing");
+    scene.theme(true);
+    scene.ui.show().expect("show");
+    let data = scene.ui.global::<LyricsData>();
+    data.invoke_toggle_view();
+    scene.settle();
+    assert_eq!(data.get_state(), LyricsState::Synced);
+    offscreen::freeze_clock();
+    shown_for(&scene, 1500);
+    let w = scene.ui.window();
+
+    for tray in [false, true] {
+        let how = if tray { "the tray" } else { "the taskbar" };
+        let left = data.get_current();
+        assert!(left >= 0, "no line playing before {how}");
+        // Away for 20 s, then 25: two lines on, past a verse's gap the second time, and
+        // nothing follows the song meanwhile.
+        if tray {
+            scene.ui.global::<Frame>().set_hidden(true);
+        } else {
+            w.set_minimized(true);
+        }
+        memory::hidden(&scene.ctx, true);
+        away_for(&scene, if tray { 25_000 } else { 20_000 });
+        assert_eq!(
+            data.get_current(),
+            left,
+            "the lines followed the song in {how}"
+        );
+
+        // Back: the first frame, with no time passed, shows the line playing lit.
+        if tray {
+            scene.ui.global::<Frame>().set_hidden(false);
+        } else {
+            w.set_minimized(false);
+        }
+        memory::hidden(&scene.ctx, false);
+        scene.run_queued();
+        let back = frame(&scene);
+        let now = data.get_current();
+        assert!(
+            now > left,
+            "back from {how}: still on line {left}, not the one playing"
+        );
+        // Then as long as any glide or fade would take: the view stays as it was.
+        shown_for(&scene, 1500);
+        assert_eq!(data.get_current(), now, "the fixture's next line came");
+        let settled = frame(&scene);
+        let moved = column_changed(&back, &settled);
+        assert!(
+            moved == 0,
+            "back from {how}: the lyrics moved on to line {now} after the first frame ({moved} px)"
+        );
+    }
+}
