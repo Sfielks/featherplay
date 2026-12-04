@@ -398,6 +398,36 @@ mod tests {
         );
     }
 
+    /// A list's tracks are the menu's: the same song shown in a second list (Liked songs as a
+    /// playlist) is the same copy; one that differs is the list's own and remembered as it
+    /// is, but without the tokens known it stays the list's and the menu keeps the tokens.
+    #[test]
+    fn lists_share_their_tracks_with_the_menu() {
+        let first = share(vec![track("s1", "One"), track("s2", "Two")]);
+        let again = share(vec![track("s1", "One"), track("s2", "Two, retitled")]);
+        assert!(Rc::ptr_eq(&first[0], &again[0]), "the same song, one copy");
+        assert!(!Rc::ptr_eq(&first[1], &again[1]));
+        assert_eq!(find("s2").map(|t| t.title), Some("Two, retitled".into()));
+
+        let tokens = Some(Box::new(featherplay_core::model::LibraryToggle {
+            saved: false,
+            add: "a".into(),
+            remove: "r".into(),
+        }));
+        let with = share(vec![Track {
+            library: tokens.clone(),
+            ..track("s3", "Three")
+        }]);
+        let without = share(vec![track("s3", "Three")]);
+        assert!(!Rc::ptr_eq(&with[0], &without[0]));
+        assert_eq!(without[0].library, None, "the list's copy as it came");
+        assert_eq!(
+            find("s3").map(|t| t.library),
+            Some(tokens),
+            "the menu keeps them"
+        );
+    }
+
     #[test]
     fn a_copy_without_library_tokens_keeps_the_known_ones() {
         let toggle = |add: &str| {
