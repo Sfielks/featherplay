@@ -501,9 +501,9 @@ pub fn bake_into_from_grid(
 
 /// Two banks of one layout, `t` of the way from `from` to `to` (0 to 1), into `out`: each
 /// byte mixed as the renderer mixes one picture laid over another, 8 bits a channel, sRGB as
-/// stored. Single-threaded (SSE2 on x86-64, scalar fallback elsewhere); `_threads` is kept for
-/// callers' compatibility. `None` if the three differ in size.
-pub fn blend_into(from: &[u8], to: &[u8], t: f32, out: &mut [u8], _threads: usize) -> Option<()> {
+/// stored. Single-threaded (SSE2 on x86-64, scalar fallback elsewhere). `None` if the three
+/// differ in size.
+pub fn blend_into(from: &[u8], to: &[u8], t: f32, out: &mut [u8]) -> Option<()> {
     if from.len() != to.len() || out.len() != from.len() {
         return None;
     }
@@ -1574,12 +1574,12 @@ mod tests {
         let mut want = vec![0u8; from.len()];
         for w in 0..=256u16 {
             let t = f32::from(w) / 256.0;
-            blend_into(&from, &to, t, &mut got, IN_FRAME).expect("same length");
+            blend_into(&from, &to, t, &mut got).expect("same length");
             blend_scalar(&from, &to, w, &mut want);
             assert_eq!(got, want, "weight {w}");
         }
-        assert!(blend_into(&from, &to[..10], 0.5, &mut got, 1).is_none());
-        assert!(blend_into(&[], &[], 0.5, &mut [], 1).is_some());
+        assert!(blend_into(&from, &to[..10], 0.5, &mut got).is_none());
+        assert!(blend_into(&[], &[], 0.5, &mut []).is_some());
     }
 
     #[test]

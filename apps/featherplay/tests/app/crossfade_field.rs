@@ -2,8 +2,8 @@
 //! `cargo nextest run --release -p featherplay --run-ignored only -E 'test(what_the_turn)'`).
 //! In alternation, rounds of: frames that each put one song's bank of rows or the other's on
 //! screen whole (what a song landing on the page costs today, every frame); the turn as
-//! `turn` runs it, the field blended (`follow::backdrop::blend_into`, on `IN_FRAME`
-//! threads, into one of two banks) and put on screen every third frame, the accent moving
+//! `turn` runs it, the field blended (`follow::backdrop::blend_into`, into one of two
+//! banks) and put on screen every third frame, the accent moving
 //! every frame; and the lyrics toggle, a motion with a ceiling. The lyrics view's field
 //! steps also cut the strips the lines fade into. Each frame in this thread's CPU time on
 //! the frozen clock, as `lyrics_frames`.
@@ -133,14 +133,8 @@ fn what_the_turn_costs_4k() {
                 ));
                 if i % 3 == 0 || i == TURN - 1 {
                     let mixed = &mut spare[(i / 3) as usize % 2];
-                    backdrop::blend_into(
-                        a.as_bytes(),
-                        b.as_bytes(),
-                        t,
-                        mixed.make_mut_bytes(),
-                        backdrop::IN_FRAME,
-                    )
-                    .expect("same size");
+                    backdrop::blend_into(a.as_bytes(), b.as_bytes(), t, mixed.make_mut_bytes())
+                        .expect("same size");
                     put(&scene, mixed);
                     if lyrics {
                         strips(&scene, mixed);

@@ -537,7 +537,6 @@ pub fn turn_step(ctx: &Rc<Ctx>, amount: f32) {
             t.to.1.as_bytes(),
             amount,
             out.make_mut_bytes(),
-            backdrop::IN_FRAME,
         )?;
         let size = t.to.0.size;
         let strips =
