@@ -124,7 +124,10 @@ pub fn open(ctx: &Rc<Ctx>, id: &AlbumId) {
   its page shows `AccountGate` (`SidebarData.signed-out`) instead, at `Theme.gate-y`. Calls
   go out once; never loop.
 - Covers: `ctx.covers.load(url, px, |img| …)` or `ctx.covers.fill(model, urls, px, set)`.
-  `px` is the displayed size in logical pixels; decoding happens off the UI thread.
+  `px` is the displayed size in logical pixels; decoding happens off the UI thread. A long
+  list of cards (Home's shelves, Library's grids) asks for its covers as the cards come near
+  the view and lets go of those far off: `covers::NearCards`, told by the list (`CardGrid`'s
+  `near`, Home's `HomeData.shelf-near`).
 - Playing: `ctx.send(Action::Play { tracks, start, radio })`, `Action::Radio(id)`, etc.
   (`crates/controller/src/controller.rs`). The player's state: `ctx.player()` and the `Player` global.
 - Never block the UI thread; never call `block_on` there.

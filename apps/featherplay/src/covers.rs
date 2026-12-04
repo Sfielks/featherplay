@@ -19,6 +19,10 @@
 //! over blank tiles (2026-11-28). Past the hold for a quick restore (`let_go`), only the ones
 //! on screen stay.
 //!
+//! A long list of cards (Home's shelves, Library's grids) asks for its covers as the cards
+//! come near the view, and lets go of those far off (`NearCards`): it had every card's decoded
+//! as the list came and kept them all, past this cache's cap.
+//!
 //! Cards get their covers a few a frame (`PACE_PER_TICK` every `PACE_TICK`), not all in the
 //! frame they're ready: each one's first draw makes its layer, the art resampled to the card's
 //! size (~0.7 ms at 4K), and a page shown again with its covers in memory drew them all in
@@ -357,7 +361,7 @@ impl Covers {
         self.cards_indices_sized(page, model, items, width, height);
     }
 
-    fn cards_indices_sized(
+    pub(crate) fn cards_indices_sized(
         &self,
         page: PageKind,
         model: &Rc<VecModel<CardItem>>,
@@ -432,8 +436,9 @@ impl Covers {
             if inner.shown.get() != Some(page) {
                 return;
             }
-            // Resized or rescaled since: the cards wait for their covers at the new size.
-            if !inner.holds(weak.as_ptr(), size) || inner.key(&key.0, size.0, size.1) != key {
+            // Resized or rescaled since: the cards wait for their covers at the new size. Let
+            // go of since (`forget_cards`): the card stays empty.
+            if !inner.wants(weak.as_ptr(), size, &id) || inner.key(&key.0, size.0, size.1) != key {
                 inner.memory.borrow_mut().remove(&key);
                 return;
             }
@@ -494,6 +499,40 @@ impl Covers {
         }
         if self.0.shown.get() == Some(page) {
             what.refill(self, page, true, false);
+        }
+    }
+
+    /// Rows `rows` of `model` (held by `cards`) no longer want their covers: each card's goes
+    /// (its place empty) and isn't asked for again when the page shows again, nor handed over
+    /// if it's on its way. The in-memory cache keeps it as it keeps any other, so a card asked
+    /// for again soon (`cards_indices`) has it at once.
+    pub fn forget_cards(
+        &self,
+        model: &Rc<VecModel<CardItem>>,
+        rows: impl IntoIterator<Item = usize>,
+    ) {
+        let mut held = self.0.held.borrow_mut();
+        let Some(urls) = held.iter_mut().find_map(|h| match &mut h.what {
+            Holder::Cards { model: m, urls, .. } if m.as_ptr() == Rc::as_ptr(model) => Some(urls),
+            _ => None,
+        }) else {
+            return;
+        };
+        let mut emptied = Vec::new();
+        for i in rows {
+            let Some(mut row) = model.row_data(i) else {
+                continue;
+            };
+            urls.remove(&row.id);
+            if row.cover.size().width > 0 {
+                row.cover = Image::default();
+                emptied.push((i, row));
+            }
+        }
+        // Set once the list is let go: a card set may run a model listener that reads it.
+        drop(held);
+        for (i, row) in emptied {
+            model.set_row_data(i, row);
         }
     }
 
@@ -897,11 +936,11 @@ impl Inner {
         }
     }
 
-    /// Whether the cards of `model` are held at `size` (logical pixels).
-    fn holds(&self, model: *const VecModel<CardItem>, size: (u32, u32)) -> bool {
+    /// Whether the card `id` of `model` is held at `size` (logical pixels).
+    fn wants(&self, model: *const VecModel<CardItem>, size: (u32, u32), id: &SharedString) -> bool {
         self.held.borrow().iter().any(|h| {
-            matches!(&h.what, Holder::Cards { model: m, width, height, .. }
-                if m.as_ptr() == model && (*width, *height) == size)
+            matches!(&h.what, Holder::Cards { model: m, width, height, urls }
+                if m.as_ptr() == model && (*width, *height) == size && urls.contains_key(id))
         })
     }
 }
@@ -1279,7 +1318,7 @@ fn letterbox<P: image::Pixel<Subpixel = u8> + 'static>(img: &resize::Source<P>) 
 }
 
 /// The height of a 16:9 picture `width` wide.
-fn wide_height(width: u32) -> u32 {
+pub(crate) fn wide_height(width: u32) -> u32 {
     ((f64::from(width) * 9.0 / 16.0).round() as u32).max(1)
 }
 
@@ -1736,7 +1775,9 @@ fn file_name(url: &str) -> String {
     format!("{hex}.img")
 }
 
+mod near;
 mod resize;
+pub use near::NearCards;
 #[cfg(test)]
 mod tests;
 

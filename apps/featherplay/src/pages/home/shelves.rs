@@ -2,16 +2,18 @@
 //! Liked Music tile (`without_liked`), and the rows `HomeData` shows them as.
 
 use std::borrow::{Borrow, Cow};
+use std::rc::Rc;
 
 use featherplay_core::model::{Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{HomeItem, HomeShelf};
-use slint::ModelRc;
+use slint::{ModelRc, VecModel};
 
 use crate::app::Ctx;
+use crate::covers::NearCards;
 use crate::pages::content::{CARD_COVER, ROW_COVER};
 use crate::song_menu;
-use crate::ui::{HomeShelfRow, PageKind, ShelfShape};
+use crate::ui::{CardItem, HomeShelfRow, PageKind, ShelfShape};
 use crate::ui_bridge::{home_badge, home_card, home_thumbnail, model, to_rows};
 
 /// A community playlist's avatar badge, in logical pixels.
@@ -25,6 +27,38 @@ pub(crate) fn shelf_row(
     shape: ShelfShape,
     page: PageKind,
 ) -> HomeShelfRow {
+    let (row, cards) = shelf_parts(ctx, s, shape, page);
+    if let Some((model, urls, (width, height))) = cards {
+        let items = urls
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, url)| Some((i, url?)))
+            .collect();
+        ctx.covers
+            .cards_indices_sized(page, &model, items, width, height);
+    }
+    row
+}
+
+/// A shelf for Home: its cards' covers are asked for as they come near (`NearCards`).
+pub(crate) fn home_shelf(
+    ctx: &Ctx,
+    s: &HomeShelf,
+    shape: ShelfShape,
+) -> (HomeShelfRow, Option<NearCards>) {
+    let (row, cards) = shelf_parts(ctx, s, shape, PageKind::Home);
+    let near = cards.map(|(model, urls, size)| NearCards::new(PageKind::Home, model, urls, size));
+    (row, near)
+}
+
+/// A shelf's row, and its cards with their covers' URLs and size (none for Home's song grid,
+/// whose rows' covers are on their way).
+fn shelf_parts(
+    ctx: &Ctx,
+    s: &HomeShelf,
+    shape: ShelfShape,
+    page: PageKind,
+) -> (HomeShelfRow, Option<ShelfCards>) {
     // For the song menu, and so a song card resolved ahead (`RowHover`) is the song Play
     // starts (`Player::play_id`).
     song_menu::remember(s.items.iter().filter_map(as_track));
@@ -36,7 +70,7 @@ pub(crate) fn shelf_row(
         let (rows, songs) = model(to_rows(&tracks));
         ctx.covers
             .fill(&rows, urls, ROW_COVER, |row, img| row.cover = img);
-        return HomeShelfRow {
+        let row = HomeShelfRow {
             title: s.title.as_str().into(),
             lead: lead(s.strapline.as_deref()).into(),
             items: ModelRc::default(),
@@ -44,6 +78,7 @@ pub(crate) fn shelf_row(
             badges: ModelRc::default(),
             shape,
         };
+        return (row, None);
     }
     let (cards, items) = model(s.items.iter().map(home_card).collect());
     // Community playlists' creators, over their collages: an empty image where there's none.
@@ -56,11 +91,11 @@ pub(crate) fn shelf_row(
     } else {
         ModelRc::default()
     };
-    if shape == ShelfShape::Videos {
+    let urls = s.items.iter().map(home_thumbnail).collect();
+    let size = if shape == ShelfShape::Videos {
         // 16:9 art, as the tile shows it (no square's middle band).
-        let urls = s.items.iter().map(home_thumbnail).collect();
-        ctx.covers
-            .cards_wide(page, &cards, urls, cover_px(shape, page));
+        let width = cover_px(shape, page);
+        (width, crate::covers::wide_height(width))
     } else {
         // On Explore / Mood, `explore.slint` renders `ShelfShape::Songs` shelves as standard
         // cards (`ShelfShape::Cards`), so request card-sized covers for `items`.
@@ -69,19 +104,22 @@ pub(crate) fn shelf_row(
         } else {
             shape
         };
-        let urls = s.items.iter().map(home_thumbnail).collect();
-        ctx.covers
-            .cards(page, &cards, urls, cover_px(card_shape, page));
-    }
-    HomeShelfRow {
+        let px = cover_px(card_shape, page);
+        (px, px)
+    };
+    let row = HomeShelfRow {
         title: s.title.as_str().into(),
         lead: lead(s.strapline.as_deref()).into(),
         items,
         songs: ModelRc::default(),
         badges,
         shape,
-    }
+    };
+    (row, Some((cards, urls, size)))
 }
+
+/// A shelf's cards, their covers' URLs by card, and the covers' size in logical pixels.
+type ShelfCards = (Rc<VecModel<CardItem>>, Vec<Option<String>>, (u32, u32));
 
 /// The size, in logical pixels, a shape's covers are fetched at on `page`: a tile's width,
 /// which tiles don't grow past (home.slint: Home's `Rails.tile-w`, Explore's

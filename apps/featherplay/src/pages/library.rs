@@ -21,11 +21,12 @@ use featherplay_store::{LibraryCache, LibraryList, Paths, Settings};
 use featherplay_ytm::{AlbumSummary, ApiError, ArtistSummary, PlaylistSummary};
 
 use featherplay_controller::catalog::Source;
-use slint::{ComponentHandle, Model, VecModel};
+use slint::{ComponentHandle, Model};
 
 use crate::app::Ctx;
 use crate::busy::Busy;
 use crate::controller::PlayerState;
+use crate::covers::NearCards;
 use crate::pages::content::{self, CARD_COVER, TrackList};
 use crate::router::LibraryTab;
 use crate::sidebar;
@@ -35,8 +36,10 @@ use crate::ui_bridge::{album_card, artist_card, model, playlist_card};
 thread_local! {
     static LIKED: RefCell<Option<TrackList>> = const { RefCell::new(None) };
     static SONGS: RefCell<Option<TrackList>> = const { RefCell::new(None) };
-    /// The card tab `LibraryData.cards` holds, and its rows.
-    static CARDS: RefCell<Option<(LibraryTab, Rc<VecModel<CardItem>>)>> = const { RefCell::new(None) };
+    /// The card tab `LibraryData.cards` holds, and its cards.
+    static CARDS: RefCell<Option<Cards>> = const { RefCell::new(None) };
+    /// How many cards the grid last said were near with its top in view (`cards_near`).
+    static TOP_NEAR: Cell<Option<usize>> = const { Cell::new(None) };
     /// Bumped when the account or identity changes: results asked for before are dropped.
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     /// The account changes seen so far (the first is startup's, which changes nothing).
@@ -62,6 +65,10 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_play_card(move |it| content::play_card(&c, &it));
     let c = ctx.clone();
+    data.on_cards_near(move |first, last| {
+        cards_near(&c, first.max(0) as usize, last.max(0) as usize)
+    });
+    let c = ctx.clone();
     data.on_retry(move || {
         // While the stored session can't connect, this load waits for a reconnect.
         c.reconnect();
@@ -72,6 +79,48 @@ pub fn init(ctx: &Rc<Ctx>) {
             );
         }
     });
+}
+
+/// A grid tab's cards, their covers asked for as they come near (`CardGrid.near`), and the
+/// cards the grid last said were near.
+struct Cards {
+    tab: LibraryTab,
+    near: NearCards,
+    shown: Option<(usize, usize)>,
+}
+
+/// The grid's cards `first` to `last` are within a screen of the view: their covers come,
+/// and those of cards more than another screen away go (the range is three screens, so a
+/// screen's worth of cards either side of it is kept, and a card scrolled back and forth
+/// doesn't wait for its cover again).
+fn cards_near(ctx: &Ctx, first: usize, last: usize) {
+    if first == 0 {
+        TOP_NEAR.set(Some(last + 1));
+    }
+    CARDS.with_borrow_mut(|c| {
+        let Some(c) = c.as_mut() else { return };
+        c.shown = Some((first, last));
+        ask_near(ctx, c);
+    });
+}
+
+/// Until the grid tells its range: about the cards two windows high hold, as wide as the
+/// window (a card and its gap 192 px wide, a line 250 px high, logical: content.slint's
+/// `Grid`, Standard).
+fn first_screens(ui: &AppWindow) -> usize {
+    let w = ui.window();
+    let size = w.size().to_logical(w.scale_factor());
+    let per_row = (size.width / 192.0).ceil().max(1.0);
+    let lines = (2.0 * size.height / 250.0).ceil().max(1.0);
+    (per_row * lines) as usize
+}
+
+fn ask_near(ctx: &Ctx, c: &mut Cards) {
+    let Some((first, last)) = c.shown else { return };
+    let screen = (last + 1 - first).div_ceil(3);
+    c.near.ask(&ctx.covers, first..=last);
+    c.near
+        .keep(&ctx.covers, first.saturating_sub(screen)..=last + screen);
 }
 
 /// A song list's thread-local slot.
@@ -153,7 +202,7 @@ fn generation() -> u64 {
 fn showing(tab: LibraryTab) -> bool {
     match cell(tab) {
         Some(cell) => cell.with(|l| l.borrow().is_some()),
-        None => CARDS.with(|c| c.borrow().as_ref().is_some_and(|(t, _)| *t == tab)),
+        None => CARDS.with(|c| c.borrow().as_ref().is_some_and(|c| c.tab == tab)),
     }
 }
 
@@ -463,7 +512,9 @@ fn show_songs(ctx: &Rc<Ctx>, ui: &AppWindow, cell: &'static ListCell, tracks: Ve
 }
 
 /// Cards for a grid tab: a new model for a new tab, else the rows updated in place. A card
-/// still in the list keeps its loaded cover.
+/// still in the list keeps its loaded cover. Covers come as the grid says its cards are near
+/// (`cards_near`): a library of hundreds of albums decoded every one as it arrived, and kept
+/// them all.
 fn show_cards(
     ctx: &Rc<Ctx>,
     ui: &AppWindow,
@@ -473,15 +524,26 @@ fn show_cards(
     let existing = CARDS.with(|c| {
         c.borrow()
             .as_ref()
-            .filter(|(t, _)| *t == tab)
-            .map(|(_, rows)| rows.clone())
+            .filter(|c| c.tab == tab)
+            .map(|c| c.near.model().clone())
     });
     let Some(rows) = existing else {
         let (items, urls): (Vec<_>, Vec<_>) = items.into_iter().unzip();
         let (rows, model) = model(items);
-        CARDS.with(|c| *c.borrow_mut() = Some((tab, rows.clone())));
+        let mut near = NearCards::new(PageKind::Library, rows, urls, (CARD_COVER, CARD_COVER));
+        // Asked for now, before the grid tells its range, so the covers come no later than
+        // when every card's were asked for here: as many as the grid last said were near its
+        // top, or about what two windows hold.
+        let first = TOP_NEAR.get().unwrap_or_else(|| first_screens(ui));
+        near.ask(&ctx.covers, 0..=first.saturating_sub(1));
+        CARDS.with(|c| {
+            *c.borrow_mut() = Some(Cards {
+                tab,
+                near,
+                shown: None,
+            })
+        });
         ui.global::<LibraryData>().set_cards(model);
-        ctx.covers.cards(PageKind::Library, &rows, urls, CARD_COVER);
         return;
     };
     let loaded: std::collections::HashMap<slint::SharedString, slint::Image> = rows
@@ -492,13 +554,10 @@ fn show_cards(
     let count = items.len();
     let mut urls = Vec::with_capacity(count);
     for (i, (mut item, url)) in items.into_iter().enumerate() {
-        match loaded.get(item.id.as_str()) {
-            Some(img) => {
-                item.cover = img.clone();
-                urls.push(None);
-            }
-            None => urls.push(url),
+        if let Some(img) = loaded.get(item.id.as_str()) {
+            item.cover = img.clone();
         }
+        urls.push(url);
         if i < rows.row_count() {
             if rows.row_data(i).as_ref() != Some(&item) {
                 rows.set_row_data(i, item);
@@ -510,7 +569,12 @@ fn show_cards(
     while rows.row_count() > count {
         rows.remove(rows.row_count() - 1);
     }
-    ctx.covers.cards(PageKind::Library, &rows, urls, CARD_COVER);
+    CARDS.with_borrow_mut(|c| {
+        let Some(c) = c.as_mut() else { return };
+        c.near.renew(urls);
+        // The grid says again only if its range moved: the cards near it now come at once.
+        ask_near(ctx, c);
+    });
 }
 
 /// The controller's state changed (track, play/pause, queue).

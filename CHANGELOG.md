@@ -50,6 +50,11 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Changed
 
+- **Less memory on Home and in your Library**: the covers of a shelf or a grid are now loaded
+  as you scroll near them, and the ones far off are let go, instead of every card's cover
+  being loaded at once and kept. On a long Home at 1280x830 (150 %), about 30 MB less while
+  you browse; scrolled quickly, no card shows empty for want of its cover, and going back to
+  a page you just left loads fewer covers again than before.
 - **Signed in sooner after a start**: featherplay now reads only the start of the music
   service's page when it signs in, instead of waiting for the whole page, so your account
   (Library, likes) is ready about half a second sooner, around 0.4 s after a start instead

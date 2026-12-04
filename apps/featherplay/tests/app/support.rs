@@ -213,19 +213,34 @@ pub fn fixture_covers() {
 }
 
 /// Home's shelves repeated to `shelves`, each card shelf filled to `items` cards, all in new
-/// models (so the cards are new items).
+/// models (so the cards are new items). Every card has art: one whose cover Home hasn't asked
+/// for (it asks as cards come near) takes another card's.
 pub fn long_home(ui: &AppWindow, shelves: usize, items: usize) {
     let d = ui.global::<HomeData>();
     let loaded: Vec<HomeShelfRow> = d.get_shelves().iter().collect();
     assert!(!loaded.is_empty(), "no shelves loaded");
+    let art: Vec<slint::Image> = loaded
+        .iter()
+        .flat_map(|s| s.items.iter().map(|c| c.cover).collect::<Vec<_>>())
+        .filter(|c| c.size().width > 0)
+        .collect();
+    let mut next_art = 0usize;
     let many: Vec<HomeShelfRow> = (0..shelves)
         .map(|i| {
             let mut row = loaded[i % loaded.len()].clone();
             let cards: Vec<CardItem> = row.items.iter().collect();
             if !cards.is_empty() {
                 let n = cards.len().max(items);
-                let filled: Vec<CardItem> =
-                    (0..n).map(|k| cards[k % cards.len()].clone()).collect();
+                let filled: Vec<CardItem> = (0..n)
+                    .map(|k| {
+                        let mut card = cards[k % cards.len()].clone();
+                        if card.cover.size().width == 0 && !art.is_empty() {
+                            card.cover = art[next_art % art.len()].clone();
+                            next_art += 1;
+                        }
+                        card
+                    })
+                    .collect();
                 row.items = ModelRc::from(Rc::new(VecModel::from(filled)));
             }
             row

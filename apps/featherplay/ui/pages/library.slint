@@ -104,6 +104,9 @@ export global LibraryData {
     callback retry();
     // A card's play button: plays the album, playlist or artist without opening it.
     callback play-card(CardItem);
+    // The grid's cards from `first` to `last` are within a screen of what shows
+    // (`CardGrid.near`): their covers come, and those farther off go.
+    callback cards-near(int, int);
 }
 
 export component LibraryPage inherits Rectangle {
@@ -219,6 +222,7 @@ export component LibraryPage inherits Rectangle {
                 playable: true;
                 open(it) => { Open.item(it); }
                 play(it) => { LibraryData.play-card(it); }
+                near(first, last) => { LibraryData.cards-near(first, last); }
             }
         }
     }

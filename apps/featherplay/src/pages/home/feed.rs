@@ -484,6 +484,8 @@ pub(super) fn account_news(s: &mut State, signed_in: bool, current: Option<Owner
     let clear = !signed_in || !keeps(s.owner.as_ref(), current.as_ref());
     if clear {
         s.shelves.clear();
+        s.near.clear();
+        s.told = None;
         s.hero = None;
         s.owner = None;
         s.from_cache = false;

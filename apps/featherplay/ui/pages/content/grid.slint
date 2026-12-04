@@ -57,6 +57,10 @@ export component CardGrid inherits Rectangle {
     // A line of cards was made, so it's in or at the edge of the view: its first card's index
     // and how many it holds (the discography asks for their covers then).
     callback line-shown(int, int);
+    // The cards from `first` to `last` are within a screen of what shows, above and below,
+    // told as the range moves: Library asks for their covers and lets go of those farther off
+    // (`covers::NearCards`), so a long grid decodes only what's near.
+    callback near(int, int);
     property <length> inner: root.width - 2 * root.pad;
     property <length> gap: Grid.grid-gap(Theme.card-size);
     property <length> row-gap: Theme.card-size == 0 ? Theme.s5 : Theme.s6;
@@ -66,7 +70,20 @@ export component CardGrid inherits Rectangle {
     // Each card is its line's own data, not read out of `items` by index: a model read by
     // index is one dependency for all of it, so a cover handed to one card repainted them all.
     property <[CardLine]> lines: Grid.lines(root.items, root.per-row);
-    ListView {
+    // The lines a screen above the view's top to a screen below its foot (line 0 starts the
+    // list, `top` taller).
+    property <length> view-top: -list.content-y - root.top;
+    property <int> near-first: max(0, floor((root.view-top - list.visible-height) / root.line-h)) * root.per-row;
+    property <int> near-last: min(root.items.length, (floor((root.view-top + 2 * list.visible-height) / root.line-h) + 1) * root.per-row) - 1;
+    function tell-near() {
+        if root.items.length > 0 && root.near-last >= root.near-first {
+            root.near(root.near-first, root.near-last);
+        }
+    }
+    init => { root.tell-near(); }
+    changed near-first => { root.tell-near(); }
+    changed near-last => { root.tell-near(); }
+    list := ListView {
         for line[r] in root.lines: Rectangle {
             // The last line leaves room to scroll past the floating bar.
             height: (r == 0 ? root.top : 0px) + root.line-h + (r == root.lines.length - 1 ? Theme.page-end - root.row-gap : 0px);

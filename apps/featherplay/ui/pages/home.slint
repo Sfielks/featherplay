@@ -180,6 +180,13 @@ component TileShelf inherits Rectangle {
     in property <length> bleed;
     // Some of it shows: the warming starts then.
     in property <bool> in-sight: true;
+    // Its index in `HomeData.shelves`, its row's top below the view's top and height, and the
+    // view's height, for `HomeData.shelf-near` (-1: a shelf not on Home).
+    in property <int> index: -1;
+    in property <length> row-top;
+    in property <length> row-h;
+    in property <length> view;
+    in property <bool> panel-sliding: false;
     property <ShelfShape> shape: root.shelf.shape;
     property <int> per-row: Rails.per-row(root.shape, root.width);
     property <length> tile-w: Rails.tile-w(root.shape, root.width);
@@ -216,6 +223,25 @@ component TileShelf inherits Rectangle {
             }
         }
     }
+    // The cards a page either side of the rail's page, told as they change (the cards are
+    // made two a tick past the page, but their covers come as they come near).
+    property <int> near-first: max(0, floor(rail.at) - root.per-row);
+    property <int> near-last: min(root.shelf.items.length - 1, ceil(rail.at) + 2 * root.per-row - 1);
+    function tell-near() {
+        if root.index >= 0 && !root.panel-sliding && root.near-last >= root.near-first {
+            HomeData.shelf-near(root.index, root.near-first, root.near-last, root.per-row, root.row-top, root.row-h, root.view);
+        }
+    }
+    // Where its row is, in quarters of the view: told as it moves a quarter (a row is placed
+    // after it's made, so its first word may be from before), so the shelves ahead come a
+    // screen before they show however the page is scrolled.
+    property <int> place: root.view > 0 ? floor(root.row-top * 4 / root.view) : 0;
+    init => { root.tell-near(); }
+    changed index => { root.tell-near(); }
+    changed place => { root.tell-near(); }
+    changed near-first => { root.tell-near(); }
+    changed near-last => { root.tell-near(); }
+    changed panel-sliding => { root.tell-near(); }
     height: Rails.height(root.shape, root.width);
     rail := Rail {
         count: root.shelf.items.length;
@@ -941,6 +967,12 @@ component FeedShelf inherits Rectangle {
     in property <bool> in-sight: true;
     // A song grid's first column shown (the feed's row reports its songs, `RowsShown`).
     in-out property <int> grid-first;
+    // As `TileShelf` has them, for `HomeData.shelf-near`.
+    in property <int> index: -1;
+    in property <length> row-top;
+    in property <length> row-h;
+    in property <length> view;
+    in property <bool> panel-sliding: false;
     height: Rails.height(root.shelf.shape, root.width);
     if root.shelf.shape == ShelfShape.songs: SongGrid {
         width: parent.width;
@@ -954,6 +986,11 @@ component FeedShelf inherits Rectangle {
         shelf: root.shelf;
         bleed: root.bleed;
         in-sight: root.in-sight;
+        index: root.index;
+        row-top: root.row-top;
+        row-h: root.row-h;
+        view: root.view;
+        panel-sliding: root.panel-sliding;
     }
 }
 
@@ -1120,6 +1157,11 @@ export component HomePage inherits Rectangle {
                     bleed: root.pad;
                     in-sight: feed-row.in-sight;
                     grid-first <=> feed-row.grid-first;
+                    index: i - 1;
+                    row-top: feed-row.y + list.content-y;
+                    row-h: feed-row.height;
+                    view: list.visible-height;
+                    panel-sliding: root.panel-sliding;
                 }
                 if i > root.count && HomeData.more == MoreState.loading: MoreSkeleton { }
                 if i > root.count && HomeData.more == MoreState.failed: MoreFailed { }
