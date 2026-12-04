@@ -1,5 +1,5 @@
-// Artist page: a full-width photo banner with the name, Play, Radio and a ⋯ (Play next, Add
-// to queue, Pin) over its foot (a round photo header when the artist has no photo), then top
+// Artist page: a full-width photo banner with the name, Play, Radio, Subscribe and a ⋯ (Play
+// next, Add to queue, Pin, Copy link) over its foot (a round photo header when the artist has no photo), then top
 // songs, albums, singles and EPs, videos (as song rows), the playlists it's featured on and
 // the artists its fans also like (round). A row YouTube Music gives nothing for is left out
 // (hidden: each is placed by hand, so it takes no room in a layout).
@@ -9,7 +9,7 @@ import { Theme, Curves, Icons } from "../theme.slint";
 import { TrackRow, CardItem, ItemKind, ShelfTitle, Shelf, Display, Body, Pill, IconButton, RowsShown, SongList, TextLink } from "../parts.slint";
 import { ItemMenu } from "../item_menu.slint";
 import { SongMenu } from "../song_menu.slint";
-import { CollectionHeader, SongListRow, Skeleton, SkeletonBlock, SkeletonBar, SkeletonRow, ErrorState, FadeIn, Grid, Open, TopScrim } from "content.slint";
+import { CollectionHeader, SubscribePill, SongListRow, Skeleton, SkeletonBlock, SkeletonBar, SkeletonRow, ErrorState, FadeIn, Grid, Open, TopScrim } from "content.slint";
 
 export global ArtistData {
     in property <bool> loading;
@@ -24,6 +24,8 @@ export global ArtistData {
     in property <image> banner;
     // The artist has a photo (it may still be loading): the page opens on a banner.
     in property <bool> has-photo;
+    // The account subscribes to the artist.
+    in property <bool> subscribed;
     in property <[TrackRow]> top-songs;
     in property <[CardItem]> albums;
     in property <[CardItem]> singles;
@@ -36,6 +38,8 @@ export global ArtistData {
     callback play(int);
     // The radio of the first top song.
     callback radio();
+    // Subscribe, or Unsubscribe.
+    callback subscribe();
     callback like(int);
     // The same for the videos.
     callback play-video(int);
@@ -180,6 +184,10 @@ component Banner inherits Rectangle {
             enabled: ArtistData.top-songs.length > 0;
             clicked => { ArtistData.radio(); }
         }
+        SubscribePill {
+            subscribed: ArtistData.subscribed;
+            clicked => { ArtistData.subscribe(); }
+        }
         IconButton {
             width: 40px;
             height: 40px;
@@ -307,6 +315,9 @@ export component ArtistPage inherits Rectangle {
                 secondary: @tr("Radio");
                 secondary-icon: Icons.radio;
                 enabled: ArtistData.top-songs.length > 0;
+                subscribe: true;
+                subscribed: ArtistData.subscribed;
+                subscribe-clicked => { ArtistData.subscribe(); }
                 more: true;
                 more-clicked(x, y, top) => { root.more(x, y, top); }
                 primary-clicked => { ArtistData.play(0); }

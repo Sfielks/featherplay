@@ -1,12 +1,15 @@
-//! Library page (ui/pages/library.slint): Liked (song rows, covers as they scroll in),
-//! Playlists, Albums and Artists (card grids).
+//! Library page (ui/pages/library.slint): Liked and Songs (song rows, covers as they scroll
+//! in; Songs are the songs saved to the library), Playlists, Albums and Artists (card grids;
+//! the artists the account subscribes to).
 //!
 //! Each list shows at once from what it last held: still in memory from an earlier visit,
 //! or the on-disk cache of the last good result (`featherplay_store::LibraryCache`, per
 //! identity), read off the UI thread. One call per visit refreshes it behind that, and the
 //! fresh result updates the rows in place, so the list keeps its scroll position and the
 //! skeleton shows only when there is nothing at all to show. A good result replaces the
-//! cache; a failed refresh keeps the list on screen.
+//! cache; a failed refresh keeps the list on screen. Saves and subscriptions made here this
+//! run are laid over each list read (`saves::lay_over_*`), so a change shows before the
+//! service lists it.
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -31,6 +34,7 @@ use crate::ui_bridge::{album_card, artist_card, model, playlist_card};
 
 thread_local! {
     static LIKED: RefCell<Option<TrackList>> = const { RefCell::new(None) };
+    static SONGS: RefCell<Option<TrackList>> = const { RefCell::new(None) };
     /// The card tab `LibraryData.cards` holds, and its rows.
     static CARDS: RefCell<Option<(LibraryTab, Rc<VecModel<CardItem>>)>> = const { RefCell::new(None) };
     /// Bumped when the account or identity changes: results asked for before are dropped.
@@ -44,11 +48,17 @@ pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<LibraryData>();
     let c = ctx.clone();
-    data.on_play(move |i| with_liked(|l| l.play(&c, i.max(0) as usize, false)));
+    data.on_play(move |i| with_shown(&c, |l| l.play(&c, i.max(0) as usize, false)));
     let c = ctx.clone();
-    data.on_like(move |i| LIKED.with(|l| content::toggle_like_cell(l, &c, i)));
+    data.on_like(move |i| {
+        if let Some(cell) = shown_cell(&c) {
+            cell.with(|l| content::toggle_like_cell(l, &c, i));
+        }
+    });
     let c = ctx.clone();
-    data.on_cover_needed(move |i| with_liked(|l| l.need_cover(&c.covers, i.max(0) as usize)));
+    data.on_cover_needed(move |i| {
+        with_shown(&c, |l| l.need_cover(&c.covers, i.max(0) as usize));
+    });
     let c = ctx.clone();
     data.on_play_card(move |it| content::play_card(&c, &it));
     let c = ctx.clone();
@@ -64,32 +74,70 @@ pub fn init(ctx: &Rc<Ctx>) {
     });
 }
 
-fn with_liked(f: impl FnOnce(&mut TrackList)) {
-    LIKED.with(|l| {
+/// A song list's thread-local slot.
+type ListCell = std::thread::LocalKey<RefCell<Option<TrackList>>>;
+
+/// The song list of `tab`: Liked's, or Songs'.
+fn cell(tab: LibraryTab) -> Option<&'static ListCell> {
+    match tab {
+        LibraryTab::Liked => Some(&LIKED),
+        LibraryTab::Songs => Some(&SONGS),
+        _ => None,
+    }
+}
+
+/// The song list the page shows (`LibraryData.liked`), if it shows one.
+fn shown_cell(ctx: &Ctx) -> Option<&'static ListCell> {
+    let ui = ctx.window()?;
+    cell(LibraryTab::from_index(ui.global::<LibraryData>().get_tab()))
+}
+
+fn with_shown(ctx: &Ctx, f: impl FnOnce(&mut TrackList)) {
+    if let Some(cell) = shown_cell(ctx) {
+        with_list(cell, f);
+    }
+}
+
+fn with_list(cell: &'static ListCell, f: impl FnOnce(&mut TrackList)) {
+    cell.with(|l| {
         if let Some(list) = l.borrow_mut().as_mut() {
             f(list);
         }
     });
 }
 
-/// Drops decoded row covers held by Liked songs when leaving Library or switching off its tab.
+/// Both song lists, Liked's and Songs'.
+fn each_list(mut f: impl FnMut(&mut TrackList)) {
+    with_list(&LIKED, &mut f);
+    with_list(&SONGS, &mut f);
+}
+
+/// Drops decoded row covers held by the song lists when leaving Library or switching off
+/// their tab.
 pub fn release_covers() {
-    with_liked(|l| l.release_covers());
+    each_list(|l| l.release_covers());
 }
 
 /// Drops off-GPU decoded row covers while the window is hidden (`memory::let_go_of_kept`).
 pub fn release_off_gpu_covers() {
-    with_liked(|l| l.release_off_gpu_covers());
+    each_list(|l| l.release_off_gpu_covers());
 }
 
 /// Reloads row covers released during hide when the window shows again.
 pub fn restore_covers(covers: &crate::covers::Covers) {
-    with_liked(|l| l.restore_covers(covers));
+    each_list(|l| l.restore_covers(covers));
 }
 
-/// Updates `liked` on `rows` matching `id` without cloning non-matching `TrackRow`s.
+/// Updates `liked` on both song lists' rows matching `id` (`rows` is the one shown, if any).
 pub fn set_liked(rows: &slint::ModelRc<crate::ui::TrackRow>, id: &str, liked: bool) {
-    LIKED.with(|l| content::set_liked_cell(l, rows, id, liked));
+    let mut done = false;
+    each_list(|l| {
+        done |= l.owns_model(rows);
+        l.set_liked(id, liked);
+    });
+    if !done {
+        content::set_liked(rows, id, liked);
+    }
 }
 
 fn generation() -> u64 {
@@ -98,9 +146,9 @@ fn generation() -> u64 {
 
 /// Whether `tab`'s list is on the page already (from memory, the cache or a refresh).
 fn showing(tab: LibraryTab) -> bool {
-    match tab {
-        LibraryTab::Liked => LIKED.with(|l| l.borrow().is_some()),
-        _ => CARDS.with(|c| c.borrow().as_ref().is_some_and(|(t, _)| *t == tab)),
+    match cell(tab) {
+        Some(cell) => cell.with(|l| l.borrow().is_some()),
+        None => CARDS.with(|c| c.borrow().as_ref().is_some_and(|(t, _)| *t == tab)),
     }
 }
 
@@ -110,14 +158,21 @@ pub fn open(ctx: &Rc<Ctx>, tab: LibraryTab) {
     let data = ui.global::<LibraryData>();
     data.set_tab(tab.index());
     data.set_error("".into());
-    // Another grid tab's cards go; Liked's rows stay for when it's shown again, but its decoded
-    // row covers are let go while another tab is active.
-    if tab != LibraryTab::Liked {
-        release_covers();
-        if !showing(tab) {
+    // Another grid tab's cards go; the song lists' rows stay for when they're shown again,
+    // but their decoded row covers are let go while another tab is active.
+    release_covers();
+    match cell(tab) {
+        // The list kept for this tab, until the cache or a refresh brings one.
+        Some(cell) => data.set_liked(cell.with_borrow(|l| {
+            l.as_ref()
+                .map(|l| slint::ModelRc::from(l.rows.clone()))
+                .unwrap_or_default()
+        })),
+        None if !showing(tab) => {
             CARDS.with(|c| *c.borrow_mut() = None);
             data.set_cards(Default::default());
         }
+        None => {}
     }
     data.set_loading(true);
     let started = Instant::now();
@@ -132,6 +187,7 @@ pub fn open(ctx: &Rc<Ctx>, tab: LibraryTab) {
 pub fn forget(ctx: &Ctx) {
     GENERATION.with(|g| g.set(g.get() + 1));
     LIKED.with(|l| *l.borrow_mut() = None);
+    SONGS.with(|l| *l.borrow_mut() = None);
     CARDS.with(|c| *c.borrow_mut() = None);
     if let Some(ui) = ctx.window() {
         let data = ui.global::<LibraryData>();
@@ -178,6 +234,7 @@ pub(crate) fn source_key(source: &Source) -> Option<String> {
 fn list_of(tab: LibraryTab) -> LibraryList {
     match tab {
         LibraryTab::Liked => LibraryList::Liked,
+        LibraryTab::Songs => LibraryList::Songs,
         LibraryTab::Playlists => LibraryList::Playlists,
         LibraryTab::Albums => LibraryList::Albums,
         LibraryTab::Artists => LibraryList::Artists,
@@ -187,6 +244,7 @@ fn list_of(tab: LibraryTab) -> LibraryList {
 /// A tab's list as the API gives it, so the cache holds no UI types.
 enum Lists {
     Liked(Vec<Track>),
+    Songs(Vec<Track>),
     Playlists(Vec<PlaylistSummary>),
     Albums(Vec<AlbumSummary>),
     Artists(Vec<ArtistSummary>),
@@ -195,7 +253,7 @@ enum Lists {
 impl Lists {
     fn len(&self) -> usize {
         match self {
-            Lists::Liked(l) => l.len(),
+            Lists::Liked(l) | Lists::Songs(l) => l.len(),
             Lists::Playlists(l) => l.len(),
             Lists::Albums(l) => l.len(),
             Lists::Artists(l) => l.len(),
@@ -206,6 +264,7 @@ impl Lists {
         let list = list_of(tab);
         Some(match tab {
             LibraryTab::Liked => Lists::Liked(cache.load(key, list)?),
+            LibraryTab::Songs => Lists::Songs(cache.load(key, list)?),
             LibraryTab::Playlists => Lists::Playlists(cache.load(key, list)?),
             LibraryTab::Albums => Lists::Albums(cache.load(key, list)?),
             LibraryTab::Artists => Lists::Artists(cache.load(key, list)?),
@@ -215,17 +274,29 @@ impl Lists {
     async fn fetch(source: &Source, tab: LibraryTab) -> Result<Lists, ApiError> {
         Ok(match tab {
             LibraryTab::Liked => Lists::Liked(source.liked_songs().await?),
+            LibraryTab::Songs => Lists::Songs(source.library_songs().await?),
             LibraryTab::Playlists => Lists::Playlists(source.library_playlists().await?),
             LibraryTab::Albums => Lists::Albums(source.library_albums().await?),
             LibraryTab::Artists => Lists::Artists(source.library_artists().await?),
         })
     }
 
+    /// Lays the changes made here over the list (`saves`).
+    fn lay_over(&mut self) {
+        match self {
+            Lists::Liked(_) => {}
+            Lists::Songs(l) => crate::saves::lay_over_songs(l),
+            Lists::Playlists(l) => crate::saves::lay_over_playlists(l),
+            Lists::Albums(l) => crate::saves::lay_over_albums(l),
+            Lists::Artists(l) => crate::saves::lay_over_artists(l),
+        }
+    }
+
     /// Replaces the cache of `key`'s list, off the UI thread.
     fn save(&self, ctx: &Ctx, key: String, tab: LibraryTab) {
         type Save = Box<dyn FnOnce(&LibraryCache, &str, LibraryList) -> io::Result<()> + Send>;
         let save: Save = match self {
-            Lists::Liked(l) => {
+            Lists::Liked(l) | Lists::Songs(l) => {
                 let l = l.clone();
                 Box::new(move |c, k, list| c.save(k, list, &l))
             }
@@ -266,7 +337,10 @@ fn show_cached(ctx: &Rc<Ctx>, tab: LibraryTab, started: Instant) {
     });
     let ctx = ctx.clone();
     let spawned = crate::app::spawn_local(async move {
-        let cached = task.await.ok().flatten();
+        let mut cached = task.await.ok().flatten();
+        if let Some(lists) = &mut cached {
+            lists.lay_over();
+        }
         let current = visit == ctx.visit() && generation_then == generation();
         if let Some(lists) = cached
             && current
@@ -301,7 +375,8 @@ fn refresh(ctx: &Rc<Ctx>, tab: LibraryTab, started: Instant) {
             }
             ui.global::<LibraryData>().set_loading(false);
             match result {
-                Ok(lists) => {
+                Ok(mut lists) => {
+                    lists.lay_over();
                     log!(
                         "library {tab:?}: {} fetched in {} ms",
                         lists.len(),
@@ -322,6 +397,7 @@ fn refresh(ctx: &Rc<Ctx>, tab: LibraryTab, started: Instant) {
 fn failed(ctx: &Ctx, ui: &AppWindow, tab: LibraryTab, e: &ApiError) {
     let what = match tab {
         LibraryTab::Liked => "liked songs",
+        LibraryTab::Songs => "library songs",
         LibraryTab::Playlists => "library playlists",
         LibraryTab::Albums => "library albums",
         LibraryTab::Artists => "library artists",
@@ -347,7 +423,8 @@ fn show(ctx: &Rc<Ctx>, ui: &AppWindow, tab: LibraryTab, lists: Lists) {
         _ => {}
     }
     match lists {
-        Lists::Liked(tracks) => show_liked(ctx, ui, tracks),
+        Lists::Liked(tracks) => show_songs(ctx, ui, &LIKED, tracks),
+        Lists::Songs(tracks) => show_songs(ctx, ui, &SONGS, tracks),
         Lists::Playlists(mut list) => cards({
             sidebar::with_made(&mut list);
             list.into_iter()
@@ -370,13 +447,13 @@ fn show(ctx: &Rc<Ctx>, ui: &AppWindow, tab: LibraryTab, lists: Lists) {
 }
 
 /// The first list builds the rows; later ones update them in place.
-fn show_liked(ctx: &Rc<Ctx>, ui: &AppWindow, tracks: Vec<Track>) {
-    let Some(tracks) = LIKED.with(|l| content::refill(&mut l.borrow_mut(), tracks, ctx)) else {
+fn show_songs(ctx: &Rc<Ctx>, ui: &AppWindow, cell: &'static ListCell, tracks: Vec<Track>) {
+    let Some(tracks) = cell.with(|l| content::refill(&mut l.borrow_mut(), tracks, ctx)) else {
         return;
     };
     let (list, model) = TrackList::new(tracks, ctx);
     list.hint_first(ctx);
-    LIKED.with(|l| *l.borrow_mut() = Some(list));
+    cell.with(|l| *l.borrow_mut() = Some(list));
     ui.global::<LibraryData>().set_liked(model);
 }
 
@@ -433,7 +510,15 @@ fn show_cards(
 
 /// The controller's state changed (track, play/pause, queue).
 pub fn player_changed(_ctx: &Rc<Ctx>, state: &PlayerState) {
-    with_liked(|l| l.follow(Some(state)));
+    each_list(|l| l.follow(Some(state)));
+}
+
+/// A save or subscription changed `tab`'s list (`saves`): shown now, it's read again; any
+/// other time its next read has the change laid over.
+pub fn changed(ctx: &Rc<Ctx>, tab: LibraryTab) {
+    if ctx.current_page() == (crate::router::Page::Library { tab }) {
+        refresh(ctx, tab, Instant::now());
+    }
 }
 
 /// Signed in or out, or another session: the lists were someone else's (startup's first
@@ -451,6 +536,7 @@ pub fn account_changed(ctx: &Rc<Ctx>, _signed_in: bool) {
 /// The app acts as another identity: its lists are another's.
 pub fn identity_changed(ctx: &Rc<Ctx>) {
     forget(ctx);
+    crate::saves::forget();
     if let crate::router::Page::Library { tab } = ctx.current_page() {
         open(ctx, tab);
     }

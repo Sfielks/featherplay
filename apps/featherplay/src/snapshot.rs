@@ -512,9 +512,19 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
             scene.settle_once();
         }
     }
-    if o.page == "album-menu" {
+    if o.page.starts_with("album-menu") {
         crate::song_menu::show_for_snapshot(ctx);
+        if o.page == "album-menu-saved" {
+            ui.global::<crate::ui::SongMenu>().set_library(2);
+        }
         settle();
+    }
+    // A save or subscription shown as made (the fixtures' account has none).
+    match o.page.as_str() {
+        "album-saved" => ui.global::<crate::ui::AlbumData>().set_saved(true),
+        "playlist-other-saved" => ui.global::<crate::ui::PlaylistData>().set_saved(true),
+        "artist-subscribed" => ui.global::<crate::ui::ArtistData>().set_subscribed(true),
+        _ => {}
     }
     if o.page.starts_with("album-actions") {
         crate::album_actions::show_for_snapshot(ctx, o.page == "album-actions-confirm");

@@ -115,6 +115,7 @@ mod key_motion;
 mod lastfm_note;
 mod layer_fade;
 mod library_refresh;
+mod library_saves;
 mod list_text_measure;
 mod live_resize;
 mod lyrics_arrive;

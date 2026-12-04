@@ -68,6 +68,7 @@ tokio = { workspace = true, features = ["rt", "time", "fs", "io-util", "sync", "
 featherplay-audio = { path = "../audio", features = ["test-support"] }
 # Multi-threaded runtime for the live probe / timing tests (`tests/it/{live,play_probe,resolve_steps,timing}.rs`).
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+proptest = { workspace = true }
 
 [lints]
 workspace = true

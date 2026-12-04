@@ -19,6 +19,8 @@ use crate::{Paths, atomic};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryList {
     Liked,
+    /// The songs saved to the library (the Library's Songs).
+    Songs,
     Playlists,
     Albums,
     Artists,
@@ -41,9 +43,12 @@ impl LibraryList {
     fn file_name(self) -> &'static str {
         match self {
             LibraryList::Liked => "liked.json",
+            LibraryList::Songs => "songs.json",
             LibraryList::Playlists => "playlists.json",
             LibraryList::Albums => "albums.json",
-            LibraryList::Artists => "artists.json",
+            // The subscriptions since 0.9.1; `artists.json` held the artists of the library's
+            // songs, and is left alone.
+            LibraryList::Artists => "subscriptions.json",
             LibraryList::Recent => "recent.json",
             LibraryList::Played => "played.json",
             LibraryList::Hidden => "hidden.json",

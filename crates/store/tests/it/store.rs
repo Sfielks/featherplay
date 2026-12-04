@@ -705,7 +705,9 @@ fn session_roundtrip() {
             thumbnail: None,
             like: LikeStatus::Indifferent,
             counterpart: None,
+            library: None,
         })),
+        library: None,
     };
     let s = Session {
         queue: vec![
@@ -715,6 +717,7 @@ fn session_roundtrip() {
                 duration: None,
                 thumbnail: None,
                 counterpart: None,
+                library: None,
                 video_type: VideoType::Song,
                 like: LikeStatus::Indifferent,
                 ..track("bbb", &"long ".repeat(60))
@@ -827,6 +830,7 @@ fn queued(ids: &[&str]) -> Session {
         thumbnail: None,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        library: None,
     };
     Session {
         queue: ids.iter().map(|id| track(id)).collect(),

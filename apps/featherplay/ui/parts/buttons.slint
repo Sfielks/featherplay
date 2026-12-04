@@ -157,6 +157,10 @@ export component Pill inherits Rectangle {
     // A label it switches to (Pause, Resume): the pill is as wide as the wider of the two,
     // so what sits beside it doesn't shift.
     in property <string> alt-label;
+    // On, without the fill: a hairline ring (Subscribed), the hover and press as a plain
+    // button's.
+    in property <bool> ring: false;
+    out property <bool> hovered: ta.has-hover;
     callback clicked();
     height: root.compact ? 32px : 40px;
     width: lay.preferred-width + max(0px, alt.preferred-width - label.preferred-width);
@@ -174,7 +178,9 @@ export component Pill inherits Rectangle {
     // The pill's face, the root's size, so it stays one shared component (see IconButton).
     Rectangle {
         border-radius: root.border-radius;
-        background: (root.solid ? Theme.solid-state(ta.pressed, ta.has-hover) : Theme.tonal(ta.pressed, ta.has-hover)).transparentize(1 - root.alpha);
+        background: (root.solid ? Theme.solid-state(ta.pressed, ta.has-hover) : root.ring ? Theme.state(ta.pressed, ta.has-hover) : Theme.tonal(ta.pressed, ta.has-hover)).transparentize(1 - root.alpha);
+        border-width: root.ring ? 1px : 0px;
+        border-color: Theme.text3.transparentize(0.45);
         // Press: a small give under the pointer, then a spring back on release.
         transform-scale: ta.pressed ? Theme.press-scale : 1.0;
         animate background { duration: Theme.t-hover; }

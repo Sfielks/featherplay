@@ -67,6 +67,8 @@ pub mod quick_search;
 pub mod refused;
 pub mod repaint;
 pub mod router;
+pub mod saves;
+pub mod share;
 pub mod shell;
 pub mod sidebar;
 pub mod sleep;

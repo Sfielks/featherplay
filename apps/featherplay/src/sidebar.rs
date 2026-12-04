@@ -375,6 +375,21 @@ pub fn load_playlists(ctx: &Rc<Ctx>) {
     fetch(ctx, Kind::Playlist);
 }
 
+/// A save or subscription changed the `kind` list (`saves`): fetched again if it's loaded,
+/// with the change laid over it.
+pub fn library_changed(ctx: &Rc<Ctx>, kind: Kind) {
+    let loaded = LIBRARY.with_borrow_mut(|l| {
+        let loaded = l.list(kind).is_some();
+        if loaded {
+            l.fetching[slot(kind)] = false;
+        }
+        loaded
+    });
+    if loaded {
+        fetch(ctx, kind);
+    }
+}
+
 /// The playlists' list again after `wait` (`load_playlists`).
 pub fn load_playlists_after(ctx: &Rc<Ctx>, wait: Duration) {
     let ctx = Rc::downgrade(ctx);
@@ -478,6 +493,12 @@ fn fetch(ctx: &Rc<Ctx>, kind: Kind) {
                     return;
                 }
             };
+            // What was saved or subscribed to here may not be listed yet (`saves`).
+            match &mut fetched {
+                Fetched::Playlists(p) => crate::saves::lay_over_playlists(p),
+                Fetched::Albums(a) => crate::saves::lay_over_albums(a),
+                Fetched::Artists(a) => crate::saves::lay_over_artists(a),
+            }
             let entries = match &mut fetched {
                 Fetched::Playlists(p) => {
                     with_made(p);

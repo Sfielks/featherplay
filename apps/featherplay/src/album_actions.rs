@@ -1,7 +1,7 @@
 //! The album page's ⋯ menu (ui/album_menu.slint): Like all songs, Remove likes, Dislike all
-//! songs, Remove dislikes. Only the songs that need it get a write: Like all skips the songs
-//! already liked, Remove likes touches only the liked ones, and so on; when none do, a toast
-//! says so and nothing is sent. Each action asks first.
+//! songs, Remove dislikes; Pin and Copy link (`share`). Only the songs that need it get a
+//! write: Like all skips the songs already liked, Remove likes touches only the liked ones,
+//! and so on; when none do, a toast says so and nothing is sent. Each action asks first.
 //!
 //! Then a job rates the songs, starting the writes in the album's order with up to three on
 //! their way at once (`AT_ONCE`): the next starts as soon as one ends. After the first that
@@ -88,6 +88,13 @@ pub fn init(ctx: &Rc<Ctx>) {
         let pinned = crate::sidebar::toggle_pin(&c, crate::library_list::Kind::Album, &id);
         ui.global::<AlbumMenu>().set_pinned(pinned);
         crate::playlist_menu::pin_toast(&c, &title, pinned);
+    });
+    let c = ctx.clone();
+    menu.on_copy_link(move || {
+        if let Some(ui) = c.window() {
+            let id = ui.global::<AlbumData>().get_id();
+            crate::share::copy(&c, &crate::share::album_link(&id));
+        }
     });
 }
 

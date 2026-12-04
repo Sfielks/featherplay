@@ -149,12 +149,23 @@ impl Source {
         }
     }
 
+    /// The library's artists: the ones the account subscribes to.
     pub async fn library_artists(&self) -> Result<Vec<ArtistSummary>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
-            Source::Live(api) => api.library_artists().await,
+            Source::Live(api) => api.library_subscriptions().await,
             Source::Fixtures(f) => f.library_artists(),
+        }
+    }
+
+    /// The songs saved to the library (its Songs list).
+    pub async fn library_songs(&self) -> Result<Vec<Track>, ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.library_songs().await,
+            Source::Fixtures(f) => f.library_songs(),
         }
     }
 
@@ -340,7 +351,41 @@ impl Source {
         }
     }
 
-    /// A live write. Fixtures accept it and change nothing.
+    /// Saves someone else's playlist, or an album by its audio playlist, to the library: a
+    /// live write. Fixtures accept it and change nothing.
+    pub async fn save_to_library(&self, id: &PlaylistId) -> Result<(), ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.save_playlist_to_library(id).await,
+            Source::Fixtures(_) => Ok(()),
+        }
+    }
+
+    /// Saves a song to the library or removes it, with the token its row gave for that: a
+    /// live write. Fixtures accept it and change nothing.
+    pub async fn song_library(&self, token: &str) -> Result<(), ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.song_library(token).await,
+            Source::Fixtures(_) => Ok(()),
+        }
+    }
+
+    /// Subscribes to an artist's channel, or unsubscribes: a live write. Fixtures accept it
+    /// and change nothing.
+    pub async fn subscribe(&self, channel: &ArtistId, on: bool) -> Result<(), ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.subscribe(channel, on).await,
+            Source::Fixtures(_) => Ok(()),
+        }
+    }
+
+    /// Removes someone else's playlist, or an album by its audio playlist, from the library:
+    /// a live write. Fixtures accept it and change nothing.
     pub async fn remove_playlist_from_library(&self, id: &PlaylistId) -> Result<(), ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),

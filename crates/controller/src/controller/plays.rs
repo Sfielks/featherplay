@@ -253,6 +253,7 @@ mod tests {
             thumbnail: None,
             like: LikeStatus::Indifferent,
             counterpart: None,
+            library: None,
         }
     }
 

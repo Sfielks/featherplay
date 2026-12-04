@@ -1,5 +1,6 @@
-// Library page: chips Liked, Playlists, Albums, Artists, like Search's. Liked is a list of song
-// rows; the others are card grids (round for artists). Data comes from
+// Library page: chips Liked, Songs, Playlists, Albums, Artists, like Search's. Liked and Songs
+// (the songs saved to the library) are lists of song rows; the others are card grids (round for
+// artists, the ones the account subscribes to). Data comes from
 // `src/pages/library.rs`; the tab is part of the route (`Nav.open-library(tab)`). Signed out,
 // the library is the account's: the page asks to sign in instead. The Playlists tab has New
 // playlist at the chips' end.
@@ -88,15 +89,16 @@ component CardDensity inherits Rectangle {
 export global LibraryData {
     in property <bool> loading;
     in property <string> error;
-    // 0 Liked, 1 Playlists, 2 Albums, 3 Artists.
+    // 0 Liked, 1 Songs, 2 Playlists, 3 Albums, 4 Artists.
     in property <int> tab;
+    // The song rows of the tab shown, Liked or Songs.
     in property <[TrackRow]> liked;
     // The current grid tab's cards.
     in property <[CardItem]> cards;
-    // Plays the liked songs from `i`.
+    // Plays the tab's songs from `i`.
     callback play(int);
     callback like(int);
-    // Liked row `i` is on screen and has no cover yet.
+    // Song row `i` is on screen and has no cover yet.
     callback cover-needed(int);
     // Loads the tab again after an error.
     callback retry();
@@ -108,7 +110,9 @@ export component LibraryPage inherits Rectangle {
     property <length> pad: Theme.pad-for(root.width);
     property <length> list-y: Theme.page-top + 48px + Theme.s4 + 36px + Theme.s2;
     property <bool> account: !SidebarData.signed-out;
-    property <bool> empty: root.account && !LibraryData.loading && LibraryData.error == "" && (LibraryData.tab == 0 ? LibraryData.liked.length == 0 : LibraryData.cards.length == 0);
+    // A tab of song rows (Liked, Songs) rather than cards.
+    property <bool> songs: LibraryData.tab <= 1;
+    property <bool> empty: root.account && !LibraryData.loading && LibraryData.error == "" && (root.songs ? LibraryData.liked.length == 0 : LibraryData.cards.length == 0);
 
     PageTitle {
         x: root.pad;
@@ -116,16 +120,16 @@ export component LibraryPage inherits Rectangle {
         width: parent.width - 2 * root.pad;
         text: @tr("Library");
     }
-    property <bool> new-pill: root.account && LibraryData.tab == 1;
+    property <bool> new-pill: root.account && LibraryData.tab == 2;
     // Card size capsule on the grid tabs; tucked away when the page is too narrow for it
     // beside the chips (and New playlist on Playlists).
     property <length> density-w: 106px;
-    property <bool> show-density: root.account && LibraryData.tab != 0 && root.width >= (root.new-pill ? 560px : 440px);
+    property <bool> show-density: root.account && !root.songs && root.width >= (root.new-pill ? 560px : 440px);
     if root.account: Chips {
         x: root.pad;
         y: Theme.page-top + 48px + Theme.s4;
         width: parent.width - 2 * root.pad - (root.new-pill ? new-playlist.width + Theme.s2 : 0px) - (root.show-density ? root.density-w + Theme.s2 : 0px);
-        labels: [@tr("Liked"), @tr("Playlists"), @tr("Albums"), @tr("Artists")];
+        labels: [@tr("Liked"), @tr("Songs"), @tr("Playlists"), @tr("Albums"), @tr("Artists")];
         active: LibraryData.tab;
         selected(i) => { Nav.open-library(i); }
     }
@@ -159,12 +163,12 @@ export component LibraryPage inherits Rectangle {
         height: parent.height - self.y;
         clip: true;
         // Only with nothing to show: a list from the cache stays while it refreshes.
-        if root.account && LibraryData.loading && LibraryData.tab == 0 && LibraryData.liked.length == 0: SkeletonList {
+        if root.account && LibraryData.loading && root.songs && LibraryData.liked.length == 0: SkeletonList {
             top: Theme.s4;
         }
-        if root.account && LibraryData.loading && LibraryData.tab != 0 && LibraryData.cards.length == 0: SkeletonGrid {
+        if root.account && LibraryData.loading && !root.songs && LibraryData.cards.length == 0: SkeletonGrid {
             top: Theme.s5;
-            round: LibraryData.tab == 3;
+            round: LibraryData.tab == 4;
         }
         if root.account && !LibraryData.loading && LibraryData.error != "": ErrorState {
             x: root.pad;
@@ -178,14 +182,14 @@ export component LibraryPage inherits Rectangle {
                 x: root.pad;
                 y: Theme.s5;
                 width: min(480px, parent.width - 2 * root.pad);
-                glyph: LibraryData.tab == 0 ? Icons.heart : (LibraryData.tab == 3 ? Icons.person : Icons.library);
-                title: LibraryData.tab == 0 ? @tr("Songs you like show up here") : (LibraryData.tab == 1 ? @tr("No playlists yet") : (LibraryData.tab == 2 ? @tr("Albums you save show up here") : @tr("Artists you follow show up here")));
-                line: LibraryData.tab == 0 ? @tr("Like a song with its heart to keep it here.") : (LibraryData.tab == 1 ? @tr("Playlists you make or save show up here.") : @tr("Find music on Home or with Search."));
+                glyph: LibraryData.tab == 0 ? Icons.heart : (LibraryData.tab == 1 ? Icons.bookmark : (LibraryData.tab == 4 ? Icons.person : Icons.library));
+                title: LibraryData.tab == 0 ? @tr("Songs you like show up here") : (LibraryData.tab == 1 ? @tr("Songs you save show up here") : (LibraryData.tab == 2 ? @tr("No playlists yet") : (LibraryData.tab == 3 ? @tr("Albums you save show up here") : @tr("Artists you follow show up here"))));
+                line: LibraryData.tab == 0 ? @tr("Like a song with its heart to keep it here.") : (LibraryData.tab == 1 ? @tr("Save a song from its menu to keep it here.") : (LibraryData.tab == 2 ? @tr("Playlists you make or save show up here.") : @tr("Find music on Home or with Search.")));
                 action: @tr("Go to Home");
                 action-clicked => { Nav.go(PageKind.home); }
             }
         }
-        if root.account && LibraryData.tab == 0 && LibraryData.liked.length > 0: FadeIn {
+        if root.account && root.songs && LibraryData.liked.length > 0: FadeIn {
             RowsShown {
                 list: SongList.liked;
                 first: ShownRows.first(-liked.content-y, Theme.s4, Theme.row-h);
@@ -208,7 +212,7 @@ export component LibraryPage inherits Rectangle {
                 }
             }
         }
-        if root.account && LibraryData.tab != 0 && LibraryData.cards.length > 0: FadeIn {
+        if root.account && !root.songs && LibraryData.cards.length > 0: FadeIn {
             CardGrid {
                 items: LibraryData.cards;
                 top: Theme.s5;

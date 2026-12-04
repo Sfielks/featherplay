@@ -51,6 +51,12 @@ export global PlaylistData {
     callback retry();
     // Playlist `id` is the account's own, as the sidebar's list has it (or made here).
     callback is-own(string) -> bool;
+    // Save to library is offered (someone else's playlist: not the account's own, nor Liked
+    // songs), and it's saved.
+    in property <bool> can-save;
+    in property <bool> saved;
+    // Save to library, or Remove from library.
+    callback save();
     // The account may edit the playlist shown: its rows can be picked and moved
     // (`src/pages/playlist/reorder.rs`).
     in property <bool> editable;
@@ -120,6 +126,9 @@ component Header inherits Rectangle {
         }
         primary-clicked => { PlaylistData.play(0); }
         secondary-clicked => { PlaylistData.shuffle(); }
+        save: PlaylistData.can-save;
+        saved: PlaylistData.saved;
+        save-clicked => { PlaylistData.save(); }
     }
 }
 

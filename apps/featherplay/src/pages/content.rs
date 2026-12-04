@@ -1073,6 +1073,7 @@ mod tests {
         video.video_type = VideoType::MusicVideo;
         let song = Track {
             counterpart: Some(Box::new(video)),
+            library: None,
             ..track("s", &[], 1)
         };
         list.follow(Some(&state(Some(song.clone()))));

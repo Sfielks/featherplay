@@ -7,6 +7,9 @@
 //! An artist's songs or videos (the artist page's "Show all") are playlists too, shown here
 //! with a header of the artist's: "All songs" or "Videos", the artist's name linking back, and
 //! the artist's photo, round (`open_from_artist`).
+//!
+//! Someone else's playlist has the header's bookmark, which saves it to the library
+//! (`saves::toggle_playlist`); the account's own and Liked songs don't.
 
 use std::cell::{Cell, RefCell};
 use std::ops::ControlFlow;
@@ -17,7 +20,7 @@ use featherplay_controller::catalog::Source;
 use featherplay_controller::place::Place;
 use featherplay_core::model::{PlaylistId, Track};
 use featherplay_core::tr;
-use featherplay_ytm::{ApiError, Playlist, PlaylistPart};
+use featherplay_ytm::{ApiError, Playlist, PlaylistPart, PlaylistSummary};
 use slint::ComponentHandle;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -38,6 +41,8 @@ thread_local! {
     /// `open`s, counted: a load's late pages never land in a later one's list, even on the
     /// same visit (Liked songs opens again for another account).
     static OPENED: Cell<u64> = const { Cell::new(0) };
+    /// The playlist shown, once its first page is in: what the bookmark saves.
+    static SHOWN: RefCell<Option<PlaylistSummary>> = const { RefCell::new(None) };
 }
 
 /// Drops decoded row covers held by the playlist's `TrackList` when leaving the page.
@@ -172,8 +177,14 @@ pub fn init(ctx: &Rc<Ctx>) {
     data.on_drop_picked(move |i| reorder::drop_picked(&c, i.max(0) as usize));
     let c = ctx.clone();
     data.on_move_picked(move |key| reorder::key_move(&c, key));
-    let c = ctx.clone();
     data.on_is_own(|id| crate::playlist_menu::owned(&id));
+    let c = ctx.clone();
+    data.on_save(move || {
+        if let Some(p) = SHOWN.with_borrow(Clone::clone) {
+            crate::saves::toggle_playlist(&c, p);
+        }
+    });
+    let c = ctx.clone();
     data.on_retry(move || {
         // While the stored session can't connect, this load waits for a reconnect.
         c.reconnect();
@@ -216,6 +227,9 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
     data.set_wash_light(Default::default());
     data.set_tracks(Default::default());
     data.set_editable(false);
+    data.set_can_save(false);
+    data.set_saved(false);
+    SHOWN.with_borrow_mut(|s| *s = None);
     data.set_more_coming(false);
     data.set_dragging(false);
     data.set_picked_count(0);
@@ -270,6 +284,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
     // Its header, kept with the whole list once it's in, for Back and Forward (`ahead`),
     // unless it's changed here meanwhile.
     let mut summary = None;
+    let mut saved = None;
     let asked = ahead::changes();
     ctx.stream(
         // Liked songs loads like any playlist; the header shown for it is ours.
@@ -283,6 +298,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                     }
                     tracks = p.tracks.len();
                     summary = Some(p.summary.clone());
+                    saved = p.saved;
                     log!(
                         "playlist: first page, {tracks} tracks in {} ms{read_ahead}",
                         took.as_millis()
@@ -329,6 +345,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                                         pages,
                                         entries: l.entries.clone(),
                                         editable: l.editable,
+                                        saved,
                                     };
                                     ahead::showing(
                                         &page,
@@ -394,6 +411,13 @@ fn show(
     list.entries = playlist.entries;
     list.editable = playlist.editable;
     data.set_editable(playlist.editable);
+    // Someone else's: neither the account's own nor Liked songs, nor an artist's list. Signed
+    // out the page has no toggle, and the bookmark asks to sign in.
+    let own = playlist.editable || crate::playlist_menu::owned(&s.id.0);
+    let toggle = playlist.saved.is_some() || ctx.signed_out();
+    data.set_can_save(!liked && from.is_none() && !own && toggle);
+    data.set_saved(crate::saves::list_saved(&s.id.0, playlist.saved));
+    SHOWN.with_borrow_mut(|shown| *shown = Some(s.clone()));
     data.set_more_coming(true);
     list.from = PlayingFrom::on_page(label, place);
     list.arriving = Some(arriving.clone());

@@ -1,5 +1,5 @@
 // The song menu: Play next, Add to queue, Like or Dislike, Add to
-// playlist, Start radio. Any track row opens it with `SongMenu.show(row, x, y, top)` (window
+// playlist, Start radio, then Save to library (or Remove from library) and Copy link. Any track row opens it with `SongMenu.show(row, x, y, top)` (window
 // coordinates); `SongMenuLayer` in app.slint draws it over everything. `src/song_menu.rs`
 // connects the actions.
 import { ListView } from "list_view.slint";
@@ -27,6 +27,9 @@ export global SongMenu {
     // A listen brought in by name only (no video id): the actions that need one are
     // hidden, and "Search for this song" stands in their place.
     in property <bool> named;
+    // The song's place in the library, set by Rust when the menu opens: 0 unknown (its row
+    // gave no library tokens: Save to library is hidden), 1 not saved, 2 saved.
+    in property <int> library;
 
     callback opened(string);
     callback play-next(string);
@@ -38,6 +41,9 @@ export global SongMenu {
     callback add-signed-out();
     callback start-radio(string);
     callback search-named(string);
+    // Save to library (true) or Remove from library (false).
+    callback save(string, bool);
+    callback copy-link(string);
 
     // Opens down from (`x`, `y`), or up ending at `top` when there's no room below, so it
     // doesn't cover its own row. For a right-click, `top` is `y`.
@@ -64,6 +70,8 @@ export global MenuIcons {
     // A pushpin, as the sidebar marks a pinned entry; and struck through.
     out property <string> pin: "M9 4.5 H15 M10.2 4.5 V10 L7.5 13.5 H16.5 L13.8 10 V4.5 M12 13.5 V19.5";
     out property <string> unpin: MenuIcons.pin + " M4.5 4.5 L19.5 19.5";
+    // A chain link: Copy link.
+    out property <string> link: "M10.2 13.8 a3.6 3.6 0 0 0 5.1 0 L18.4 10.7 a3.6 3.6 0 0 0 -5.1 -5.1 L11.8 7.1 M13.8 10.2 a3.6 3.6 0 0 0 -5.1 0 L5.6 13.3 a3.6 3.6 0 0 0 5.1 5.1 L12.2 16.9";
 }
 
 // A menu row (this menu and the playlist menu's).
@@ -133,7 +141,7 @@ export component SongMenuLayer inherits Rectangle {
     in property <length> bottom-limit: root.height;
     property <length> w: 256px;
     property <length> head-h: 56px;
-    property <length> actions-h: SongMenu.named ? 36px : 6 * 36px + 2 * 9px;
+    property <length> actions-h: SongMenu.named ? 36px : (7 + (SongMenu.library > 0 ? 1 : 0)) * 36px + 3 * 9px;
     property <length> list-h: min(8, max(1, SongMenu.playlists.length)) * 40px;
     // The playlist list's head: Back, then New playlist… over a hairline.
     property <length> list-head: 36px + 40px + 9px;
@@ -327,6 +335,28 @@ export component SongMenuLayer inherits Rectangle {
                 label: @tr("Start radio");
                 clicked => {
                     SongMenu.start-radio(SongMenu.track.id);
+                    root.close();
+                }
+            }
+            Divider { }
+            MenuItem {
+                visible: SongMenu.library > 0;
+                height: self.visible ? 36px : 0px;
+                enabled: root.open;
+                icon: SongMenu.library == 2 ? Icons.bookmark-filled : Icons.bookmark;
+                icon-filled: SongMenu.library == 2;
+                label: SongMenu.library == 2 ? @tr("Remove from library") : @tr("Save to library");
+                clicked => {
+                    SongMenu.save(SongMenu.track.id, SongMenu.library != 2);
+                    root.close();
+                }
+            }
+            MenuItem {
+                enabled: root.open;
+                icon: MenuIcons.link;
+                label: @tr("Copy link");
+                clicked => {
+                    SongMenu.copy-link(SongMenu.track.id);
                     root.close();
                 }
             }

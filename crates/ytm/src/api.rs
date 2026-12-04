@@ -37,8 +37,8 @@ use featherplay_core::model::{AlbumId, ArtistId, LikeStatus, PlaylistId, Track, 
 use ytmapi_rs::YtMusicBuilder;
 use ytmapi_rs::auth::{AuthToken, BrowserToken};
 use ytmapi_rs::common::{
-    AlbumID, ApiOutcome, ArtistChannelID, LikeStatus as YtLike, LyricsID, PlaylistID, VideoID,
-    YoutubeID,
+    AlbumID, ApiOutcome, ArtistChannelID, FeedbackTokenAddToLibrary, LikeStatus as YtLike,
+    LyricsID, PlaylistID, VideoID, YoutubeID,
 };
 use ytmapi_rs::query::playlist::{DuplicateHandlingMode, PrivacyStatus};
 use ytmapi_rs::query::search::{
@@ -46,10 +46,11 @@ use ytmapi_rs::query::search::{
 };
 use ytmapi_rs::query::{
     AddPlaylistItemsQuery, CreatePlaylistQuery, DeletePlaylistQuery, EditPlaylistQuery,
-    GetAlbumQuery, GetArtistQuery, GetLibraryAlbumsQuery, GetLibraryArtistsQuery,
-    GetLibraryPlaylistsQuery, GetLyricsIDQuery, GetLyricsQuery, GetPlaylistTracksQuery,
-    GetSearchSuggestionsQuery, GetWatchPlaylistQuery, PostQuery, Query, RatePlaylistQuery,
-    RateSongQuery, SearchQuery,
+    EditSongLibraryStatusQuery, GetAlbumQuery, GetArtistQuery, GetLibraryAlbumsQuery,
+    GetLibraryArtistSubscriptionsQuery, GetLibraryPlaylistsQuery, GetLibrarySongsQuery,
+    GetLyricsIDQuery, GetLyricsQuery, GetPlaylistTracksQuery, GetSearchSuggestionsQuery,
+    GetWatchPlaylistQuery, PostQuery, Query, RatePlaylistQuery, RateSongQuery, SearchQuery,
+    SubscribeArtistQuery, UnsubscribeArtistsQuery,
 };
 
 use self::guest::{GuestToken, plausible_version};
@@ -472,12 +473,23 @@ impl YtMusic {
         .await
     }
 
-    /// Paged from raw JSON (`library_pages`, by the shelf's tokens); ytmapi-rs 0.3.3 parses
-    /// each page.
-    pub async fn library_artists(&self) -> Result<Vec<ArtistSummary>, ApiError> {
+    /// The artists the account subscribes to (the library's Artists as YouTube Music shows
+    /// it), paged from raw JSON (`library_pages`, by the shelf's tokens) and read a row at a
+    /// time.
+    pub async fn library_subscriptions(&self) -> Result<Vec<ArtistSummary>, ApiError> {
         self.library_pages(
-            Post::of(&GetLibraryArtistsQuery::default()),
-            convert::library_artists_page,
+            Post::of(&GetLibraryArtistSubscriptionsQuery::default()),
+            convert::library_subscriptions_page,
+        )
+        .await
+    }
+
+    /// The songs saved to the account's library (its Songs list), paged and read from raw
+    /// JSON as `library_subscriptions`, each row as a playlist's.
+    pub async fn library_songs(&self) -> Result<Vec<Track>, ApiError> {
+        self.library_pages(
+            Post::of(&GetLibrarySongsQuery::default()),
+            convert::library_songs_page,
         )
         .await
     }
@@ -731,6 +743,45 @@ impl YtMusic {
             YtLike::Indifferent,
         );
         self.account()?.0.query(query).await.map_err(map_error)
+    }
+
+    /// Saves someone else's playlist, or an album by its audio playlist (`Album::playlist`), to
+    /// the library: the list's rating to like, as the page's save toggle sends it. One write;
+    /// `remove_playlist_from_library` undoes it.
+    pub async fn save_playlist_to_library(&self, p: &PlaylistId) -> Result<(), ApiError> {
+        let query = RatePlaylistQuery::new(
+            PlaylistID::from_raw(convert::bare_playlist_id(&p.0)),
+            YtLike::Liked,
+        );
+        self.account()?.0.query(query).await.map_err(map_error)
+    }
+
+    /// Saves a song to the library, or removes it, with the token its row gave for that
+    /// (`LibraryToggle::token`). One write; the service says whether it took it, and a
+    /// refusal is a `Parse` error. (ytmapi-rs notes it may not work for brand accounts.)
+    pub async fn song_library(&self, token: &str) -> Result<(), ApiError> {
+        // The request is the same for either: the token itself says save or remove.
+        let query = EditSongLibraryStatusQuery::new_from_add_to_library_feedback_tokens([
+            FeedbackTokenAddToLibrary::from_raw(token),
+        ]);
+        let outcomes = self.account()?.0.query(query).await.map_err(map_error)?;
+        match outcomes.as_slice() {
+            [ApiOutcome::Success] => Ok(()),
+            _ => Err(ApiError::Parse("the library change was refused".into())),
+        }
+    }
+
+    /// Subscribes to the artist's `channel` (`Artist::subscribe_to`), or unsubscribes. One
+    /// write; the service's answer has to say it took it.
+    pub async fn subscribe(&self, channel: &ArtistId, on: bool) -> Result<(), ApiError> {
+        let id = ArtistChannelID::from_raw(channel.0.as_str());
+        let client = self.account()?.0;
+        if on {
+            client.query(SubscribeArtistQuery::new(id)).await
+        } else {
+            client.query(UnsubscribeArtistsQuery::new([id])).await
+        }
+        .map_err(map_error)
     }
 
     /// The first batch of a playlist's radio: songs like the playlist's.

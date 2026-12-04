@@ -32,6 +32,16 @@ Every feature, with its keys and where its setting is. The
   its ⋯ too. An album's ⋯ menu likes or dislikes all its songs.
 - New playlist, from the sidebar, the Library's Playlists or a song's Add to playlist (where the
   song goes straight in). New playlists are private.
+- Save to library: the bookmark beside Shuffle on an album or someone else's playlist (it
+  fills once saved; click it again to remove it), and Save to library in a song's menu. An
+  artist's Subscribe sits after Radio, with their subscriber count beside "Artist";
+  Unsubscribe asks nothing, and its toast has Undo. Library lists what you saved: Liked,
+  Songs (the songs saved to your library), Playlists, Albums, and Artists (the ones you
+  subscribe to).
+- Copy link, in a song's menu and in the ⋯ of an album, an artist, a playlist or any card,
+  puts its music.youtube.com link on the clipboard: a song's, an album's (its playlist link,
+  as YouTube Music's own Share gives it, once its page has been open), an artist's or a
+  playlist's.
 - An artist's page has their top songs, albums, singles and EPs, videos (played as songs), the
   albums they're featured on and artists their fans also like. Show all, where a shelf has
   more, opens every song or video, or the artist's whole discography of albums or singles and

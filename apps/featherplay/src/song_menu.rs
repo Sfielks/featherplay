@@ -1,5 +1,6 @@
 //! The song menu (ui/song_menu.slint): Play next, Add to queue, Like or Dislike, Add to
-//! playlist, Start radio. Rows open it from Slint with the row's `TrackRow`; the actions
+//! playlist, Start radio, then Save to library (`saves::toggle_song`, offered when the song's
+//! row gave its library tokens) and Copy link (`share`). Rows open it from Slint with the row's `TrackRow`; the actions
 //! need the full `Track`, so pages hand their loaded tracks to `remember` first.
 //!
 //! Likes from the menu and from the hearts in the rows go through `set_like`, which sends one
@@ -34,7 +35,8 @@ thread_local! {
 }
 
 /// Lets the menu find these tracks by id: one copy of each, none of a track remembered as
-/// it is (a page shown again).
+/// it is (a page shown again). A copy without library tokens (a Home card's, the queue's)
+/// keeps the ones known: Save to library stays offered.
 pub fn remember<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
     let tracks = tracks.into_iter();
     KNOWN.with(|k| {
@@ -47,7 +49,13 @@ pub fn remember<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
         for t in tracks {
             match k.get_mut(t.id.0.as_str()) {
                 Some(known) if known == t => {}
-                Some(known) => known.clone_from(t),
+                Some(known) => {
+                    let library = known.library.take();
+                    known.clone_from(t);
+                    if known.library.is_none() {
+                        known.library = library;
+                    }
+                }
                 None => {
                     if k.len() >= KNOWN_CAP {
                         k.clear();
@@ -98,6 +106,8 @@ pub fn init(ctx: &Rc<Ctx>) {
         let Some(ui) = c.window() else { return };
         let menu = ui.global::<SongMenu>();
         // Album rows carry no per-row cover; inject the album's header cover when opened from it.
+        // (The `opened` this `show` calls again is dropped, as a callback can't run inside itself:
+        // the rest is set up below.)
         let mut row = menu.get_track();
         if row.cover.size().width == 0
             && matches!(c.current_page(), Page::Album { .. })
@@ -112,7 +122,6 @@ pub fn init(ctx: &Rc<Ctx>) {
                     menu.get_anchor_y(),
                     menu.get_anchor_top(),
                 );
-                return;
             }
         }
         // The library playlists the sidebar knows, without Liked songs; reuses loaded covers from
@@ -120,6 +129,9 @@ pub fn init(ctx: &Rc<Ctx>) {
         menu.set_signed_in(!c.signed_out());
         menu.set_playlists(crate::sidebar::playlists_for_menu(&c));
         menu.set_named(id.starts_with(featherplay_controller::stats::import::NAMED));
+        menu.set_library(KNOWN.with_borrow(|k| {
+            crate::saves::song_state(&id, k.get(id.as_str()).and_then(|t| t.library.as_deref()))
+        }));
         crate::pages::stats::menu_line(&c, id.to_string());
     });
 
@@ -174,6 +186,13 @@ pub fn init(ctx: &Rc<Ctx>) {
     });
     let c = ctx.clone();
     menu.on_start_radio(move |id| c.send(Action::Radio(TrackId(id.into()))));
+    let c = ctx.clone();
+    menu.on_save(move |id, save| match find(&id) {
+        Some(t) => crate::saves::toggle_song(&c, t, save),
+        None => log!("save to library: unknown track {id}"),
+    });
+    let c = ctx.clone();
+    menu.on_copy_link(move |id| crate::share::copy(&c, &crate::share::song(&id)));
     let c = ctx.clone();
     menu.on_search_named(move |id| {
         if let Some(t) = find(&id) {
@@ -284,6 +303,7 @@ mod tests {
             thumbnail: None,
             like: LikeStatus::Indifferent,
             counterpart: None,
+            library: None,
         }
     }
 

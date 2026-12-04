@@ -16,12 +16,17 @@ pub const PAGES: &[&str] = &[
     // Home playing a title too long for the band's line, by many artists.
     "home-long",
     "library",
+    "library-songs",
     "library-playlists",
     "library-albums",
     "library-artists",
     "album",
-    // The album with the song menu open on its third track.
+    // The album with the song menu open on its third track; the same with the song saved to
+    // the library.
     "album-menu",
+    "album-menu-saved",
+    // The album saved to the library: its bookmark filled.
+    "album-saved",
     // The album with a toast above the bar: with a button; a short confirmation; an error
     // with a button; a line too long for the toast.
     "album-toast",
@@ -32,8 +37,14 @@ pub const PAGES: &[&str] = &[
     "album-actions",
     "album-actions-confirm",
     "playlist",
+    // Someone else's playlist (the recording under its own id): the header's bookmark; and
+    // saved.
+    "playlist-other",
+    "playlist-other-saved",
     "liked",
     "artist",
+    // The artist subscribed to: the pill a ring with a tick.
+    "artist-subscribed",
     // The artist's albums, all of them (Albums' "Show all"), and its songs (Top songs').
     "discography",
     "artist-songs",
@@ -433,6 +444,9 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         "library" => Page::Library {
             tab: LibraryTab::Liked,
         },
+        "library-songs" => Page::Library {
+            tab: LibraryTab::Songs,
+        },
         "library-playlists" => Page::Library {
             tab: LibraryTab::Playlists,
         },
@@ -444,6 +458,8 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         },
         "album"
         | "album-menu"
+        | "album-menu-saved"
+        | "album-saved"
         | "album-toast"
         | "album-toast-short"
         | "album-toast-error"
@@ -457,10 +473,13 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         "playlist" => Page::Playlist {
             id: f.library_playlists().map_err(e)?.remove(0).id,
         },
+        "playlist-other" | "playlist-other-saved" => Page::Playlist {
+            id: PlaylistId("PLoQ2yyK6btZ8tlpaz4E2owmMT9yOUNM1q".into()),
+        },
         "liked" => Page::Playlist {
             id: PlaylistId("LM".into()),
         },
-        "artist" => Page::Artist {
+        "artist" | "artist-subscribed" => Page::Artist {
             id: f.artist().map_err(e)?.summary.id,
         },
         "discography" | "artist-songs" => {

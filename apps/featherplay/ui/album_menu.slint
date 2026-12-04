@@ -1,5 +1,5 @@
 // The album page's ⋯ menu (2026-11-04): Like all songs, Remove likes; Dislike all songs,
-// Remove dislikes; Pin (or Unpin), as the sidebar's and Shortcuts' menus pin. In the song menu's style (song_menu.slint: the same panel, rows, motion,
+// Remove dislikes; Pin (or Unpin), as the sidebar's and Shortcuts' menus pin; Copy link. In the song menu's style (song_menu.slint: the same panel, rows, motion,
 // placement and dismissal), without a head, since it opens beside the album's own cover. The
 // header's ⋯ opens it with `AlbumMenu.show(x, y, top)` (window coordinates); each action asks
 // first in Settings' `Dialog`. `AlbumMenuLayer` and `AlbumDialogLayer` in app.slint draw them
@@ -35,6 +35,8 @@ export global AlbumMenu {
     callback cancel();
     // Pin, or Unpin.
     callback pin();
+    // Copy link: the album's link on the clipboard (`src/share.rs`).
+    callback copy-link();
 
     public function show(x: length, y: length, top: length) {
         self.anchor-x = x;
@@ -59,7 +61,7 @@ export component AlbumMenuLayer inherits Rectangle {
     // The menu stays above this (the bottom bar's top edge); the layer still covers the bar.
     in property <length> bottom-limit: root.height;
     property <length> w: 232px;
-    property <length> h: 2 * Theme.s2 + 5 * 36px + 2 * 9px;
+    property <length> h: 2 * Theme.s2 + 6 * 36px + 2 * 9px;
 
     // The panel stays instantiated so it can fold away (`MenuPanel`).
     property <bool> open: AlbumMenu.open;
@@ -164,6 +166,15 @@ export component AlbumMenuLayer inherits Rectangle {
                 label: AlbumMenu.pinned ? @tr("Unpin") : @tr("Pin");
                 clicked => {
                     AlbumMenu.pin();
+                    root.close();
+                }
+            }
+            MenuItem {
+                enabled: root.open;
+                icon: MenuIcons.link;
+                label: @tr("Copy link");
+                clicked => {
+                    AlbumMenu.copy-link();
                     root.close();
                 }
             }

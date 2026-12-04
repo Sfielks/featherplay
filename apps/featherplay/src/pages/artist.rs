@@ -12,6 +12,9 @@
 //! Top songs, Albums, Singles & EPs and Videos have a "Show all" when the page links to the
 //! rest (`Artist::songs_all`, …): the songs and videos open on the playlist page under the
 //! artist's header, the albums and singles on the discography page.
+//!
+//! The header's Subscribe subscribes to the header's channel (`saves::toggle_subscribe`), and
+//! the meta line carries the count the page gives ("Artist · 7.2M subscribers").
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -48,6 +51,8 @@ thread_local! {
     /// The banner: the artist's photo, and the size and ground it's made for
     /// (`ArtistData.banner-size`), once each is known; the wait before a new size is made.
     static BANNER: RefCell<Banner> = RefCell::new(Banner::default());
+    /// The artist shown and the channel Subscribe names, once loaded.
+    static SUBSCRIBE: RefCell<Option<(ArtistSummary, ArtistId)>> = const { RefCell::new(None) };
 }
 
 /// The banner's photo is made again this long after its size last changed (a window being
@@ -253,6 +258,12 @@ pub fn init(ctx: &Rc<Ctx>) {
         })
     });
     let c = ctx.clone();
+    data.on_subscribe(move || {
+        if let Some((artist, channel)) = SUBSCRIBE.with_borrow(Clone::clone) {
+            crate::saves::toggle_subscribe(&c, artist, channel);
+        }
+    });
+    let c = ctx.clone();
     data.on_like(move |i| TOP.with(|l| content::toggle_like_cell(l, &c, i)));
     let c = ctx.clone();
     data.on_play_video(move |i| with_videos(|l| l.play(&c, i.max(0) as usize, false)));
@@ -343,6 +354,8 @@ pub fn open(ctx: &Rc<Ctx>, id: &ArtistId) {
     data.set_photo(Default::default());
     data.set_banner(Default::default());
     data.set_has_photo(false);
+    data.set_subscribed(false);
+    SUBSCRIBE.with_borrow_mut(|s| *s = None);
     BANNER.with_borrow_mut(|b| {
         b.url = None;
         b.shown = false;
@@ -394,7 +407,17 @@ pub fn open(ctx: &Rc<Ctx>, id: &ArtistId) {
             data.set_more(slint::ModelRc::new(VecModel::from(links)));
             MORE.with_borrow_mut(|m| *m = Some(more));
             data.set_name(shown(&artist.summary.name));
-            data.set_meta(tr!("Artist").into());
+            let meta = match &artist.subscribers {
+                Some(count) => format!("{} · {count}", tr!("Artist")),
+                None => tr!("Artist").to_string(),
+            };
+            data.set_meta(meta.as_str().into());
+            data.set_subscribed(crate::saves::subscribed(
+                &artist.summary.id.0,
+                artist.subscribed,
+            ));
+            let channel = artist.subscribe_to().clone();
+            SUBSCRIBE.with_borrow_mut(|s| *s = Some((artist.summary.clone(), channel)));
             let wanted = data.get_id();
             crate::pages::stats::header_line(
                 ctx,
@@ -403,7 +426,7 @@ pub fn open(ctx: &Rc<Ctx>, id: &ArtistId) {
                 move |ui, line| {
                     let data = ui.global::<ArtistData>();
                     if data.get_id() == wanted {
-                        data.set_meta(format!("{} · {line}", tr!("Artist")).into());
+                        data.set_meta(format!("{meta} · {line}").into());
                     }
                 },
             );

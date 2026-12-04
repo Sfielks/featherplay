@@ -269,6 +269,12 @@ They talk like this:
   Nothing on the UI thread blocks on the network.
 - **Shared data:** the `Catalog` (`crates/controller/src/catalog.rs`) is the current data
   source (signed-in API, visitor, or fixtures). The UI and the controller both hold it.
+- **The library's writes from the pages:** Save to library and Subscribe
+  (`apps/featherplay/src/saves.rs`) go through `Ctx::load` with the `Catalog`'s source, one
+  write per press: the control switches at once and back on failure. What changed this run
+  is laid over the Library page's and the sidebar's lists as they're fetched, until the
+  service lists it. Copy link (`apps/featherplay/src/share.rs`) builds each kind's link with
+  `featherplay_controller::link::share_link`, the inverse of the link parser.
 
 ## The crates
 
@@ -278,7 +284,7 @@ They talk like this:
 | `crates/platform` | `featherplay-platform` | Everything that talks to the OS, one module per OS (`windows`, `linux`, `macos`), and which features an OS lacks (`supports`), among them the entry that starts featherplay at sign-in (`autostart`: the HKCU `Run` value, or the XDG autostart file). Phase 2 moved the OS code into it and phase 5 wrote the `linux` module ([Target structure](#phase-2-a-platform-crate)); what Linux lacks, `supports` reports. | core |
 | `crates/proxy` | `featherplay-proxy` | The proxy every HTTP client, yt-dlp and sign-in browser go through (custom proxy from Settings supporting HTTP/HTTPS/SOCKS4/SOCKS5 with live route tracking and `shared_api_client()`, else the environment, else Windows' settings), DNS redirect checks (`dns.rs`), optional DNS over HTTPS for YouTube hosts (`doh.rs`, "Look up YouTube directly"), and TLS roots with a built-in fallback when a system has no certificate store (`roots.rs`) | platform |
 | `crates/store` | `featherplay-store` | Paths, settings (with the desktop lyrics' table), the saved session, the lyrics chosen per song, the local listening stats record (`stats.rs`), secrets in Credential Manager or the Secret Service, the library and silence caches | core, platform |
-| `crates/ytm` | `featherplay-ytm` | The YouTube Music client over ytmapi-rs: requests (`crates/ytm/src/api.rs`; the sign-in reads music.youtube.com's page only as far as its client version, `crates/ytm/src/api/page.rs`), parsing (`crates/ytm/src/convert.rs`), and the plays reported to the account's history as the web player reports them (`crates/ytm/src/api/plays.rs`; the controller's `controller/history.rs` decides when) | core, proxy |
+| `crates/ytm` | `featherplay-ytm` | The YouTube Music client over ytmapi-rs: requests (`crates/ytm/src/api.rs`; the sign-in reads music.youtube.com's page only as far as its client version, `crates/ytm/src/api/page.rs`), parsing (`crates/ytm/src/convert.rs`; what a page says about the library, read by icon and endpoint: each song row's library tokens, an album's or playlist's save toggle and audio playlist, an artist's subscribe button, in `convert/library.rs`), the library writes (`save_playlist_to_library`, which saves albums too by their audio playlist, `song_library`, `subscribe`), and the plays reported to the account's history as the web player reports them (`crates/ytm/src/api/plays.rs`; the controller's `controller/history.rs` decides when) | core, proxy |
 | `crates/streams` | `featherplay-streams` | The stream resolver: native step, QuickJS, yt-dlp, the helper downloads | core, proxy, platform |
 | `crates/audio` | `featherplay-audio` | The audio engine: download, decode, sound chain, output | core, proxy, platform |
 | `crates/lastfm` | `featherplay-lastfm` | Last.fm: signing, auth, scrobbles, the offline queue | core, proxy |
@@ -357,7 +363,7 @@ after another on `featherplay-writes`, so the newer copy lands last.
 | `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/pages/stats.rs`, `apps/featherplay/ui/pages/stats.slint`) | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |
 | `{state}/logs/` | `featherplay.log` and `featherplay.1.log` (about 1 MB each), crash files | `crates/controller/src/diagnostics/logfile.rs`, `crates/controller/src/diagnostics/crash.rs` |
 | `{cache}/covers/` | Cover art, an LRU disk cache | `apps/featherplay/src/covers.rs` |
-| `{cache}/library/` | Library lists and the Home feed, per identity; the sidebar's and Home Shortcuts' records (`recent.json`, `played.json`, `hidden.json`, `pinned.json`) | `crates/store/src/library_cache.rs`, `apps/featherplay/src/sidebar.rs` |
+| `{cache}/library/` | Library lists and the Home feed, per identity (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `subscriptions.json`: the Artists tab since 0.9.1, `artists.json` before it); the sidebar's and Home Shortcuts' records (`recent.json`, `played.json`, `hidden.json`, `pinned.json`) | `crates/store/src/library_cache.rs`, `apps/featherplay/src/sidebar.rs` |
 | `{cache}/streams.json` | Resolved streams kept for the next start | `crates/controller/src/controller/streams.rs` |
 | `{cache}/silences.json` | Silences found by skip silence | `crates/store/src/silence_cache.rs` |
 | `{cache}/client-version.txt` | The client version of the last session | `crates/store/src/session.rs` |

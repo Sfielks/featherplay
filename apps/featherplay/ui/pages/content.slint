@@ -4,6 +4,7 @@
 import { Theme, Curves, Icons } from "../theme.slint";
 import { TrackRow, CardItem, ItemKind, Icon, Display, Body, Cover, CoverPlay, IconButton, Pill, HoverIntent, Bands, Refused } from "../parts.slint";
 import { Nav, PageKind } from "../nav.slint";
+import { BarTip } from "../bar_tip.slint";
 
 export { CardLine, Grid, CardGrid } from "content/grid.slint";
 import { HeaderSizes } from "content/header_sizes.slint";
@@ -556,6 +557,67 @@ export component Chips inherits Rectangle {
     }
 }
 
+// Save to library, in an album's or someone else's playlist's header: a 40 px round
+// bookmark that fills once saved, with the bar's tip above it saying what a click does.
+export component SaveButton inherits Rectangle {
+    in property <bool> saved;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    btn := IconButton {
+        width: 40px;
+        height: 40px;
+        icon: root.saved ? Icons.bookmark-filled : Icons.bookmark;
+        filled: root.saved;
+        label: root.saved ? @tr("Remove from library") : @tr("Save to library");
+        tint: Theme.text1;
+        clicked => {
+            tip.dismiss();
+            root.clicked();
+        }
+    }
+    tip := BarTip {
+        over: btn.hovered;
+        name: btn.label;
+    }
+}
+
+// Subscribe, after an artist's Radio: tonal; subscribed, a hairline ring with a tick and no
+// fill, as wide as Subscribe so nothing beside it moves. Its tip then says a click
+// unsubscribes.
+export component SubscribePill inherits Rectangle {
+    in property <bool> subscribed;
+    callback clicked();
+    width: pill.width;
+    height: 40px;
+    // Only measured: the pill is as wide as the wider of its two looks.
+    on-text := Body {
+        visible: false;
+        text: @tr("Subscribed");
+        font-weight: 600;
+    }
+    off-text := Body {
+        visible: false;
+        text: @tr("Subscribe");
+        font-weight: 600;
+    }
+    pill := Pill {
+        width: max(16px + 18px + 8px + on-text.preferred-width, 20px + off-text.preferred-width) + 20px;
+        label: root.subscribed ? on-text.text : off-text.text;
+        icon: root.subscribed ? Icons.tick : "";
+        icon-filled: false;
+        ring: root.subscribed;
+        clicked => {
+            tip.dismiss();
+            root.clicked();
+        }
+    }
+    tip := BarTip {
+        over: pill.hovered && root.subscribed;
+        name: @tr("Unsubscribe");
+    }
+}
+
 // The tall header of an album or a playlist: the cover's colour washes the
 // page top, up under the clear top bar (the page runs beneath it, so the header starts
 // `Theme.top-bar-h` down and its height includes it); a large cover on the left; beside it, stacked up from the cover's bottom edge,
@@ -590,6 +652,14 @@ export component CollectionHeader inherits Rectangle {
     in property <bool> more-enabled: true;
     // Changing this opens the ⋯'s menu as a click does (`--snapshot`, tests).
     in property <int> more-asked;
+    // Save to library before the ⋯ (`SaveButton`), and whether it's saved.
+    in property <bool> save: false;
+    in property <bool> saved: false;
+    // Subscribe after the secondary button (`SubscribePill`), and whether it's on.
+    in property <bool> subscribe: false;
+    in property <bool> subscribed: false;
+    callback save-clicked();
+    callback subscribe-clicked();
     callback byline-clicked();
     callback primary-clicked();
     callback secondary-clicked();
@@ -760,6 +830,14 @@ export component CollectionHeader inherits Rectangle {
             icon-filled: false;
             enabled: root.enabled;
             clicked => { root.secondary-clicked(); }
+        }
+        if root.actions && root.subscribe: SubscribePill {
+            subscribed: root.subscribed;
+            clicked => { root.subscribe-clicked(); }
+        }
+        if root.actions && root.save: SaveButton {
+            saved: root.saved;
+            clicked => { root.save-clicked(); }
         }
         more-btn := IconButton {
             visible: root.more && root.actions;

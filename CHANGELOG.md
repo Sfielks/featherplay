@@ -31,6 +31,22 @@ Notable changes to featherplay, newest first. The format follows
   foot); see [Themes](docs/themes.md). The theme tiles and the accent's colours can now be
   reached and picked from the keyboard (Tab, then Enter).
 
+- **Save to library and Subscribe**: an album's page and someone else's playlist have a
+  bookmark beside Shuffle that saves them to your library (it fills once saved; a click again
+  removes it), and an artist's page has **Subscribe** after Radio, with the artist's
+  subscriber count beside "Artist". Unsubscribing asks nothing: the toast offers **Undo**.
+  The song menu (and Now playing's ⋯) has **Save to library** or **Remove from library** for
+  songs the service offers it for. Each switches at once; if the music service says no, it
+  switches back and a toast says why. Signed out, they ask you to sign in, as the heart does.
+- **Library › Songs**: the songs saved to your library, after Liked, in the same list.
+  **Library › Artists** now lists the artists you subscribe to, as YouTube Music's own
+  library does (it listed the artists of your library's songs). A save, removal or
+  subscription made here shows in Library at once.
+- **Copy link** in the song menu, the album page's ⋯, the artist and playlist pages' ⋯ and
+  every card's menu: a song's link, an album's (its playlist link, what YouTube Music's own
+  Share gives, once its page has been open), an artist's or a playlist's, on
+  music.youtube.com.
+
 ### Changed
 
 - **Signed in sooner after a start**: featherplay now reads only the start of the music
@@ -51,6 +67,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **The song menu on an album page** could keep the play count line and the Add to
+  playlist list from the last song menu opened elsewhere.
 - **Now playing showed the previous song's cover**: a song started while another page
   showed, for example from Search, could open Now playing with the cover of the song played
   before it, while the player bar and Up next showed the right one. The same happened when a

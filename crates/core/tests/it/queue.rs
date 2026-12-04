@@ -263,6 +263,7 @@ fn entries_swap_versions_whole() {
     };
     let with_song = Track {
         counterpart: Some(Box::new(song("s"))),
+        library: None,
         ..video("v")
     };
     let as_song = with_song.clone().into_song_version();
@@ -279,6 +280,7 @@ fn entries_swap_versions_whole() {
     assert!(q.set_song_version(&featherplay_core::model::TrackId("w".into()), &song("t")));
     let w = Track {
         counterpart: Some(Box::new(song("t"))),
+        library: None,
         ..video("w")
     };
     assert_eq!(q.upcoming()[1], w.into_song_version());

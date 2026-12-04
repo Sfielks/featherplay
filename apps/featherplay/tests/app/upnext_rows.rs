@@ -42,6 +42,7 @@ fn track(i: usize) -> Track {
         thumbnail: Some(url(i)),
         like: LikeStatus::Indifferent,
         counterpart: None,
+        library: None,
     }
 }
 

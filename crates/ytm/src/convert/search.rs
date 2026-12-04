@@ -48,6 +48,7 @@ pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
                 thumbnail: best(&s.thumbnails),
                 like: LikeStatus::Indifferent,
                 counterpart: None,
+                library: extra.rows.get(&id).and_then(|r| r.library.clone()),
                 title: s.title,
                 id: TrackId(id),
             }

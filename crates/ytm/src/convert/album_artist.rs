@@ -10,6 +10,7 @@ use ytmapi_rs::query::GetArtistQuery;
 
 use super::explore::base64;
 use super::home::{card_views, home_item, home_shelf};
+use super::library::{header_save, row_library, subscription};
 use super::playlists::{
     first_run_text, flex_column, greyed_out, playlist_row, row_duration, row_like, runs_of,
 };
@@ -151,12 +152,33 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
                 thumbnail: summary.thumbnail.clone(),
                 like: row_like(r),
                 counterpart: None,
+                library: row_library(r),
                 title,
                 id: TrackId(tid.to_string()),
             })
         })
         .collect();
-    Ok(Album { summary, tracks })
+    let save = header_save(h.get("buttons"));
+    Ok(Album {
+        summary,
+        tracks,
+        saved: save.as_ref().map(|(saved, _)| *saved),
+        playlist: save.map(|(_, id)| id).or_else(|| audio_playlist(h)),
+    })
+}
+
+/// The album's audio playlist from its header's play button, for a page without the save
+/// toggle (signed out).
+fn audio_playlist(h: &Value) -> Option<PlaylistId> {
+    h.get("buttons")?
+        .as_array()?
+        .iter()
+        .find_map(|b| {
+            b.pointer("/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint/playlistId")
+        })
+        .and_then(Value::as_str)
+        .filter(|id| id.starts_with("OLAK5uy_"))
+        .map(|id| PlaylistId(id.to_string()))
 }
 
 /// Top songs carry no duration on the artist page. A top song ytmapi-rs can't read is read
@@ -189,6 +211,7 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         .pointer(ARTIST_PAGE_ID)
         .and_then(Value::as_str)
         .map(str::to_string);
+    let subscription = subscription(&v);
     let q = GetArtistQuery::new(ArtistChannelID::from_raw(""));
     let (a, skipped): (GetArtist, _) = process_lenient_value(raw, v, &q)?;
     // The songs shelf is the page's one list of rows; ytmapi-rs reads cards only in the
@@ -197,7 +220,10 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         .into_iter()
         .partition(|s| s.renderer == "musicResponsiveListItemRenderer");
     log_left_out("artist albums", &cards);
-    let channel = ArtistId(a.channel_id.get_raw().to_string());
+    let channel = subscription
+        .as_ref()
+        .map(|s| s.channel.clone())
+        .unwrap_or_else(|| ArtistId(a.channel_id.get_raw().to_string()));
     let summary = ArtistSummary {
         id: page_id.map_or_else(|| channel.clone(), ArtistId),
         name: a.name,
@@ -224,6 +250,7 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
                 thumbnail: extra.rows.get(&id).and_then(|r| r.thumbnail.clone()),
                 like: like(&s.like_status),
                 counterpart: None,
+                library: extra.rows.get(&id).and_then(|r| r.library.clone()),
                 title: s.title,
                 id: TrackId(id),
             }
@@ -260,6 +287,8 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         singles_all: None,
         videos_all: None,
         channel,
+        subscribed: subscription.as_ref().is_some_and(|s| s.subscribed),
+        subscribers: subscription.and_then(|s| s.subscribers),
     };
     let typed_albums = !artist.albums.is_empty();
     for (kind, items, more) in shelves {

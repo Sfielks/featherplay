@@ -1,13 +1,15 @@
 //! Album page (ui/pages/album.slint): the header, then the numbered track list. One call
 //! per visit, started early when the pointer rested on its card (`ahead`); the tracks stay
-//! here for Play, Shuffle and the song menu.
+//! here for Play, Shuffle and the song menu. The header's bookmark saves the album to the
+//! library by its audio playlist (`saves::toggle_album`).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use featherplay_controller::stats::CountOf;
-use featherplay_core::model::{AlbumId, Track};
+use featherplay_core::model::{AlbumId, PlaylistId, Track};
 use featherplay_core::tr;
 use slint::ComponentHandle;
 
@@ -24,6 +26,15 @@ const COVER_SLOT: &str = "album cover";
 
 thread_local! {
     static LIST: RefCell<Option<TrackList>> = const { RefCell::new(None) };
+    /// The album shown and its audio playlist, once loaded: what the bookmark saves.
+    static SHOWN: RefCell<Option<(featherplay_ytm::AlbumSummary, PlaylistId)>> = const { RefCell::new(None) };
+    /// The audio playlist of every album opened this run (Copy link's, `share::album_link`).
+    static PLAYLISTS: RefCell<HashMap<String, PlaylistId>> = RefCell::new(HashMap::new());
+}
+
+/// Album `id`'s audio playlist (`OLAK5uy_…`), if its page has been open this run.
+pub fn audio_playlist(id: &str) -> Option<PlaylistId> {
+    PLAYLISTS.with_borrow(|p| p.get(id).cloned())
 }
 
 /// Once at startup: connect `AlbumData`'s callbacks.
@@ -36,6 +47,12 @@ pub fn init(ctx: &Rc<Ctx>) {
     data.on_shuffle(move || with_list(|l| l.shuffle(&c)));
     let c = ctx.clone();
     data.on_like(move |i| LIST.with(|l| content::toggle_like_cell(l, &c, i)));
+    let c = ctx.clone();
+    data.on_save(move || {
+        if let Some((album, list)) = SHOWN.with_borrow(Clone::clone) {
+            crate::saves::toggle_album(&c, album, list);
+        }
+    });
     let c = ctx.clone();
     data.on_retry(move || {
         // While the stored session can't connect, this load waits for a reconnect.
@@ -103,7 +120,10 @@ pub fn open(ctx: &Rc<Ctx>, id: &AlbumId) {
     data.set_wash_light(Default::default());
     data.set_compilation(false);
     data.set_tracks(Default::default());
+    data.set_can_save(false);
+    data.set_saved(false);
     LIST.with(|l| *l.borrow_mut() = None);
+    SHOWN.with_borrow_mut(|s| *s = None);
 
     let ahead = ahead::album(ctx, id);
     let read_ahead = if ahead.is_some() { " (read ahead)" } else { "" };
@@ -164,6 +184,12 @@ pub fn open(ctx: &Rc<Ctx>, id: &AlbumId) {
                 },
             );
             data.set_compilation(content::is_compilation(&s.artists, &album.tracks));
+            data.set_saved(crate::saves::list_saved(&s.id.0, album.saved));
+            data.set_can_save(album.playlist.is_some());
+            if let Some(list) = &album.playlist {
+                PLAYLISTS.with_borrow_mut(|p| p.insert(s.id.0.clone(), list.clone()));
+                SHOWN.with_borrow_mut(|shown| *shown = Some((s.clone(), list.clone())));
+            }
             let (list, model) = TrackList::new(album.tracks, ctx);
             list.hint_first(ctx);
             data.set_tracks(model);

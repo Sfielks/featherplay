@@ -13,6 +13,7 @@ const MAX_HISTORY: usize = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LibraryTab {
     Liked,
+    Songs,
     Playlists,
     Albums,
     Artists,
@@ -21,9 +22,10 @@ pub enum LibraryTab {
 impl LibraryTab {
     pub fn from_index(i: i32) -> LibraryTab {
         match i {
-            1 => LibraryTab::Playlists,
-            2 => LibraryTab::Albums,
-            3 => LibraryTab::Artists,
+            1 => LibraryTab::Songs,
+            2 => LibraryTab::Playlists,
+            3 => LibraryTab::Albums,
+            4 => LibraryTab::Artists,
             _ => LibraryTab::Liked,
         }
     }

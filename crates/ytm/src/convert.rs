@@ -17,6 +17,7 @@ mod discography;
 mod explore;
 mod history;
 mod home;
+mod library;
 mod lyrics;
 mod playlists;
 mod radio;
@@ -33,11 +34,12 @@ pub use home::{home, home_continuation, home_feed, home_more};
 pub use lyrics::{lyrics, lyrics_browse_id, timed_lyrics};
 pub use playlists::{
     PageRows, PlaylistPaging, PlaylistRest, edit_outcome, grid_continuation, library_albums,
-    library_artists, library_playlists, playlist_first, playlist_summary, playlist_tracks,
-    shelf_continuation,
+    library_playlists, library_songs, library_subscriptions, playlist_first, playlist_saved,
+    playlist_summary, playlist_tracks, shelf_continuation,
 };
 pub(crate) use playlists::{
-    first_page, library_albums_page, library_artists_page, library_playlists_page,
+    first_page, library_albums_page, library_playlists_page, library_songs_page,
+    library_subscriptions_page,
 };
 pub use radio::{radio, seed_track};
 pub use search::{
@@ -51,13 +53,12 @@ use featherplay_core::model::{AlbumId, AlbumRef, ArtistId, ArtistRef, LikeStatus
 use serde_json::Value;
 use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::common::{LikeStatus as YtLike, Thumbnail, YoutubeID};
-use ytmapi_rs::continuations::ParseFromContinuable;
 use ytmapi_rs::error::ErrorKind;
 use ytmapi_rs::json::Json;
 use ytmapi_rs::parse::{
     ParseFrom, ParsedSongAlbum, ParsedSongArtist, ProcessedResult, SearchResultAlbum,
 };
-use ytmapi_rs::query::{GetContinuationsQuery, PostQuery, Query};
+use ytmapi_rs::query::Query;
 
 use self::radio::browse_target;
 use crate::{AlbumSummary, ApiError};
@@ -271,29 +272,6 @@ fn parse_value<Q: Query<BrowserToken>>(v: Value, q: &Q) -> Result<Q::Output, ytm
 fn process_value<Q: Query<BrowserToken>>(v: Value, q: &Q) -> Result<Q::Output, ApiError> {
     check_error(&v)?;
     parse_value(v, q).map_err(map_error)
-}
-
-/// Page `index` of a list ytmapi-rs reads, from an already-parsed `v`: the first page with
-/// `Q`, the others as its continuations, leaving out the items it can't read
-/// (`process_lenient_value`). `what` names the list in the log.
-fn parse_page_value<Q>(
-    raw: &str,
-    v: Value,
-    index: usize,
-    q: &Q,
-    what: &str,
-) -> Result<Q::Output, ApiError>
-where
-    Q: Query<BrowserToken> + PostQuery,
-    Q::Output: ParseFromContinuable<Q>,
-{
-    let (items, skipped) = if index == 0 {
-        process_lenient_value(raw, v, q)?
-    } else {
-        process_lenient_value(raw, v, &GetContinuationsQuery::new_mock_unchecked(q))?
-    };
-    log_left_out(&format!("{what}, page {}", index + 1), &skipped);
-    Ok(items)
 }
 
 /// The renderers of the list items ytmapi-rs parses one by one. One it fails inside is taken
@@ -551,6 +529,8 @@ struct Row {
     /// Linked artists in the second column.
     artists: Vec<ArtistRef>,
     thumbnail: Option<String>,
+    /// A song row's "Save to library" item (`library::row_library`).
+    library: Option<Box<featherplay_core::model::LibraryToggle>>,
 }
 
 impl Extra {
@@ -599,10 +579,12 @@ impl Extra {
                     let thumbnail = best_raw(
                         val.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails"),
                     );
-                    extra
-                        .rows
-                        .entry(key.to_string())
-                        .or_insert(Row { artists, thumbnail });
+                    let library = library::row_library(val);
+                    extra.rows.entry(key.to_string()).or_insert(Row {
+                        artists,
+                        thumbnail,
+                        library,
+                    });
                 }
             }
             _ => {}

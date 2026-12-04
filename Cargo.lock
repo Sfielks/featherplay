@@ -1552,6 +1552,7 @@ dependencies = [
  "featherplay-ytm",
  "log",
  "minisign-verify",
+ "proptest",
  "reqwest",
  "serde",
  "serde_json",

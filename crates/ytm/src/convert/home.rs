@@ -306,6 +306,7 @@ pub(super) fn watch_track(
         thumbnail,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        library: None,
     })
 }
 

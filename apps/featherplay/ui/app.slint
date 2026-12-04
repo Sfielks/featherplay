@@ -117,6 +117,13 @@ export { AgeNote } from "age_note.slint";
 export { LastfmNote } from "lastfm_note.slint";
 
 export component AppWindow inherits Window {
+    // Puts `text` on the clipboard (Copy link in the menus, `src/share.rs`).
+    public function copy-text(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.clear-selection();
+    }
     title: "featherplay";
     preferred-width: 1280px;
     preferred-height: 800px;
@@ -1304,6 +1311,16 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             closed => { keys.focus(); }
+        }
+
+        // Copy link's way to the clipboard (`copy-text`): the platform's, as a copy from a
+        // field.
+        clip := TextInput {
+            width: 0;
+            height: 0;
+            visible: false;
+            read-only: true;
+            single-line: true;
         }
 
         // The song menu, over everything while open.
