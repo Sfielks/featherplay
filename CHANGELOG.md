@@ -41,6 +41,13 @@ Notable changes to featherplay, newest first. The format follows
   images the window's hidden parts still held, such as Now playing's blurred backdrop and covers
   it had already cleared. Drawing with the processor, minimised and playing, it holds about
   18.5 MB instead of 23 MB.
+- **Language in Settings is now a menu**: Settings › Window › Language opens a dropdown menu
+  instead of a row of segments, making room for more translations.
+- **Whole Theme row opens the gallery**: clicking anywhere on Settings › Window › Theme opens
+  or closes the theme gallery, instead of only the chevron on the right.
+- **Background disabled under a theme**: Settings › Window › Background is greyed out and
+  ignores clicks while a colour theme is active, keeping your choice for when you return to
+  the Default theme.
 
 ### Fixed
 

@@ -42,6 +42,7 @@ export global SettingsIcons {
 export component Segmented inherits Rectangle {
     in property <[string]> labels;
     in property <int> active;
+    in property <bool> enabled: true;
     callback selected(int);
     height: 38px;
     preferred-width: full.preferred-width + 6px;
@@ -52,12 +53,14 @@ export component Segmented inherits Rectangle {
     property <length> thumb-w: 0px;
     property <bool> thumb-ready: false;
     property <bool> thumb-animated: false;
-    // Quiet recessed well with concentric pill radii (outer 19 px, 3 px inset -> 16 px thumb).
+    // Quiet recessed well with concentric pill radii (outer 19 px, 3 px inset -> 16 px thumb),
+    // dimmed as a group here when disabled (see `Switch` and `Field`).
     Rectangle {
         border-radius: self.height / 2;
         background: Theme.see-through ? Theme.pick(#0000002B, #0000000B) : Theme.pick(#00000038, #0000000C);
         border-width: 1px;
         border-color: Theme.over(0.051, 0.059);
+        opacity: root.enabled ? 1.0 : 0.4;
         // Quiet elevated tonal thumb behind the segment labels (no blur shadow so 240 Hz
         // glides stay pure GPU rect draws with zero mask cache churn).
         Rectangle {
@@ -115,19 +118,25 @@ export component Segmented inherits Rectangle {
                 horizontal-stretch: 1;
                 border-radius: self.height / 2;
                 background: self.on
-                    ? (ta.pressed ? Theme.pick(#00000018, #0000000C) : transparent)
-                    : (ta.pressed ? Theme.over(0.086, 0.078) : ta.has-hover ? Theme.over(0.043, 0.031) : transparent);
-                transform-scale: ta.pressed ? Theme.press-scale : 1.0;
+                    ? (ta.pressed && root.enabled ? Theme.pick(#00000018, #0000000C) : transparent)
+                    : (ta.pressed && root.enabled ? Theme.over(0.086, 0.078) : ta.has-hover && root.enabled ? Theme.over(0.043, 0.031) : transparent);
+                transform-scale: ta.pressed && root.enabled ? Theme.press-scale : 1.0;
                 accessible-role: tab;
                 accessible-label: label;
                 accessible-item-selected: self.on;
-                accessible-action-default => { root.selected(i); }
+                accessible-enabled: root.enabled;
+                accessible-action-default => {
+                    if root.enabled {
+                        root.selected(i);
+                    }
+                }
                 animate background { duration: Theme.t-hover; }
                 animate transform-scale {
                     duration: ta.pressed ? Theme.t-press : Theme.t-release;
                     easing: ta.pressed ? Curves.ease-out : Curves.release;
                 }
                 ta := TouchArea {
+                    enabled: root.enabled;
                     mouse-cursor: pointer;
                     clicked => { root.selected(i); }
                 }
@@ -138,7 +147,7 @@ export component Segmented inherits Rectangle {
                     text: label;
                     font-size: Theme.t-body;
                     font-weight: 500;
-                    color: parent.on ? Theme.text1 : (ta.has-hover ? Theme.text1.mix(Theme.text2, 0.4) : Theme.text2);
+                    color: parent.on ? Theme.text1 : (ta.has-hover && root.enabled ? Theme.text1.mix(Theme.text2, 0.4) : Theme.text2);
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     animate color { duration: Theme.t-hover; }
@@ -1083,6 +1092,118 @@ export component ToggleRow inherits SettingRow {
         enabled: root.enabled;
         setting: root.search;
         toggled(on) => { SettingsData.toggled(root.key, on); }
+    }
+}
+
+// An expander's head row where the whole row opens and closes its `ExpanderBody` (the Theme
+// row): the row's full width and height take clicks and hover (with the chevron lighting with
+// it), and Tab puts the keys on the row so Enter flips it (Space is left to playback, as on
+// `ExpandButton` and `Switch`).
+export component ExpandRow inherits Rectangle {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> detail-error: false;
+    in property <bool> divider: true;
+    in property <SettingId> search: SettingId.none;
+    // The button's name for screen readers (defaults to `label`; Theme names the theme picked).
+    in property <string> accessible-name: root.label;
+    in property <bool> open;
+    callback clicked();
+    // Tab gave it the keys (the Theme row brings its open gallery into view then).
+    callback key-focused();
+    out property <bool> hidden: row.hidden;
+    property <bool> ring;
+    min-height: row.min-height;
+    preferred-height: row.preferred-height;
+    // Hidden and accessible on the inner rectangle so a hidden row stays out of the
+    // accessibility tree and `ExpandRow` stays one compiled component (see `SettingRow`).
+    Rectangle {
+        visible: !row.hidden;
+        accessible-role: button;
+        accessible-label: root.accessible-name;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        accessible-action-default => { root.clicked(); }
+        // Full-row hover and press wash in `RowBack`'s geometry.
+        Rectangle {
+            x: -14px;
+            y: 4px;
+            width: parent.width + 28px;
+            height: max(0px, parent.height - 8px);
+            border-radius: Theme.r-m;
+            background: Theme.state(ta.pressed, ta.has-hover);
+            animate background { duration: Theme.t-hover; easing: Curves.ease-hover; }
+        }
+        row := SettingRow {
+            width: parent.width;
+            height: parent.height;
+            label: root.label;
+            detail: root.detail;
+            detail-error: root.detail-error;
+            divider: root.divider;
+            row-hover: false;
+            search: root.search;
+            @children
+            // Same 24 px slot as `ExpandButton` (the chevron reaches 8 px past the row's end,
+            // so its glyph lines up with the other rows' controls).
+            Rectangle {
+                width: 24px;
+                height: 32px;
+                Chevron {
+                    x: 0;
+                    open: root.open;
+                    hovered: ta.has-hover;
+                    pressed: ta.pressed;
+                    ring: false;
+                }
+            }
+        }
+        // Focus ring around the row when Tab brings the keys.
+        Rectangle {
+            visible: focus.has-focus && root.ring;
+            x: -14px;
+            y: 4px;
+            width: parent.width + 28px;
+            height: max(0px, parent.height - 8px);
+            border-radius: Theme.r-m;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+        // Under the touch area, which takes the clicks (a focus scope takes them too).
+        key-reveal := KeyReveal {
+            width: parent.width;
+            height: parent.height;
+        }
+        focus := FocusScope {
+            enabled: !row.hidden;
+            focus-gained(reason) => {
+                root.ring = reason == FocusReason.tab-navigation;
+                if root.ring {
+                    key-reveal.show();
+                    root.key-focused();
+                }
+            }
+            focus-lost => { root.ring = false; }
+            key-pressed(e) => {
+                if e.text == Key.Return {
+                    root.ring = true;
+                    root.clicked();
+                    return accept;
+                }
+                reject
+            }
+        }
+        ta := TouchArea {
+            x: -14px;
+            width: parent.width + 28px;
+            enabled: !row.hidden;
+            mouse-cursor: pointer;
+            clicked => {
+                focus.focus();
+                root.ring = false;
+                root.clicked();
+            }
+        }
     }
 }
 

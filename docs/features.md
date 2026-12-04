@@ -168,7 +168,8 @@ All off until you turn them on, except Match song volumes.
   Back and the window buttons in one row) and System (Windows' own plain title bar).
 - **Background** (Settings > Window, Windows 11 22H2 and later) switches live between Solid,
   Mica (tints the window with your wallpaper) and Mica Alt (more strongly), falling back to
-  Solid while Windows' Transparency effects are off or a contrast theme is on.
+  Solid while Windows' Transparency effects are off, a contrast theme is on, or a colour theme
+  is active (where the control is disabled and your choice is kept for the Default theme).
 - **Frosted glass** (Settings > Window, Windows with the graphics card, on by default) adds
   translucent blur to the player bar, menus, search suggestions, dialogs, toasts and sheets
   inside the main window, tinted in the cover's or chosen accent's colour (staying neutral for
@@ -193,11 +194,12 @@ All off until you turn them on, except Match song volumes.
   or dark as it is, with its own accent. Every text level and the accent stay at 4.5:1 on
   every surface; the song's cover still colours the player bar and Now playing, toned toward
   the theme. Your own themes are a TOML file each in the themes folder; see
-  [Themes](themes.md). The gallery's tiles, like the accent's colours, can be reached and
-  picked with Tab and Enter.
+  [Themes](themes.md). Clicking anywhere on the Theme row opens its gallery, and its tiles,
+  like the accent's colours, can be reached and picked with Tab and Enter.
 - The accent comes from the cover that's playing, or pick a fixed colour.
-- **Language** (Settings > Window): English or Português (Brasil). It follows the system's
-  language by default; a pick applies on the spot. Strings not translated yet show in English.
+- **Language** (Settings > Window): a menu with System, English and bundled translations
+  (Português (Brasil)). It follows the system's language by default; a pick applies on the
+  spot. Strings not translated yet show in English.
 - On Settings, the top bar's field searches the settings instead of music (`Ctrl+K` or
   `Ctrl+F` there), and a link after the results searches music for the same words. Settings
   also show in the top search's suggestions on other pages, until you turn off Show settings

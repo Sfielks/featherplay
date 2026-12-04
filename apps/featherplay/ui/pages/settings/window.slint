@@ -8,7 +8,7 @@ import { Frame } from "../../nav.slint";
 import { Body, KeyReveal, TextLink, Pill } from "../../parts.slint";
 import { Chips } from "../content.slint";
 import { SettingId, SettingKey, SettingsData, SettingsDialog, SettingsSearch, ThemeCard } from "data.slint";
-import { ExpandButton, ExpanderBody, ExpandSwitch, Field, Group, DropdownRow, Rows, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
+import { ExpandRow, ExpanderBody, ExpandSwitch, Field, Group, DropdownRow, Rows, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
 import { QuickKeyRows } from "quick_key.slint";
 
 // An accent: a dot of its colour, ringed in `text1` when it's the one picked.
@@ -618,46 +618,41 @@ export component WindowSection inherits Group {
                     }
                 }
             }
-            // The colour theme: an expander, the current theme's tile and name on the right,
-            // the gallery inside.
-            SettingRow {
+            // The colour theme: an expander, the whole row opening and closing the gallery,
+            // with the current theme's tile and name on the right.
+            ExpandRow {
                 label: @tr("Theme");
+                // The button's name for a screen reader: the row's, and what's picked.
+                accessible-name: @tr("Theme: {}", root.theme-name);
                 search: SettingId.colour-theme;
                 detail: @tr("Every colour in the window. Default follows Appearance; the others bring their own light or dark.");
-                HorizontalLayout {
-                    spacing: Theme.s2;
-                    VerticalLayout {
-                        alignment: center;
-                        ThemeTile {
-                            width: 40px;
-                            height: 24px;
-                            theme: root.theme-card;
-                        }
+                open: themes.open;
+                clicked => {
+                    themes.flip();
+                    if themes.open {
+                        gallery.reveal();
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        Body {
-                            text: root.theme-name;
-                            font-weight: 500;
-                            overflow: elide;
-                            accessible-role: none;
-                        }
+                }
+                key-focused => {
+                    if themes.open {
+                        gallery.reveal();
                     }
-                    ExpandButton {
-                        // The button's name for a screen reader: the row's, and what's picked.
-                        label: @tr("Theme: {}", root.theme-name);
-                        open: themes.open;
-                        clicked => {
-                            themes.flip();
-                            if themes.open {
-                                gallery.reveal();
-                            }
-                        }
-                        key-focused => {
-                            if themes.open {
-                                gallery.reveal();
-                            }
-                        }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ThemeTile {
+                        width: 40px;
+                        height: 24px;
+                        theme: root.theme-card;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Body {
+                        text: root.theme-name;
+                        font-weight: 500;
+                        overflow: elide;
+                        accessible-role: none;
                     }
                 }
             }
@@ -748,6 +743,7 @@ export component WindowSection inherits Group {
                     Segmented {
                         labels: [@tr("background" => "Solid"), @tr("background" => "Mica"), @tr("background" => "Mica Alt")];
                         active: SettingsData.backdrop;
+                        enabled: !Theme.themed;
                         selected(i) => { SettingsData.pick-backdrop(i); }
                     }
                 }
@@ -803,16 +799,13 @@ export component WindowSection inherits Group {
                     selected(i) => { SettingsData.pick-card-size(i); }
                 }
             }
-            if SettingsData.offer-languages: SettingRow {
+            if SettingsData.offer-languages: DropdownRow {
                 label: @tr("Language");
                 search: SettingId.language;
                 detail: SettingsData.on-windows ? @tr("System follows Windows' display language when featherplay has it, and English otherwise.")
                     : @tr("System follows your system's language when featherplay has it, and English otherwise.");
-                Segmented {
-                    labels: SettingsData.language-names;
-                    active: SettingsData.language;
-                    selected(i) => { SettingsData.pick-language(i); }
-                }
+                choices: SettingsData.language-names;
+                selected: SettingsData.language;
             }
             SettingRow {
                 label: @tr("Accent");

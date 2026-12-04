@@ -183,6 +183,7 @@ mod settings_link;
 mod settings_search;
 mod settings_shift;
 mod settings_tab_reveal;
+mod settings_window_rows;
 mod shelf_cards_made;
 mod shelf_rail;
 mod shortcut_covers;

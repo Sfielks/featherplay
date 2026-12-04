@@ -117,7 +117,7 @@ fn options_in_menu(id: SettingId) -> bool {
     use SettingId as S;
     matches!(
         id,
-        S::OutputDevice | S::CloseAction | S::DiscordTime | S::DiscordStatusText
+        S::OutputDevice | S::CloseAction | S::DiscordTime | S::DiscordStatusText | S::Language
     )
 }
 

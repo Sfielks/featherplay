@@ -1,8 +1,8 @@
 # Themes
 
 Settings › Window › Theme sets every colour in the window: the page, the sidebar, the player
-bar, cards, menus, text and the accent. The row shows the theme in use; its button opens the
-gallery. Each theme brings its own light or dark, so Appearance (the row above it) applies
+bar, cards, menus, text and the accent. The row shows the theme in use; clicking anywhere on
+the row opens the gallery. Each theme brings its own light or dark, so Appearance (the row above it) applies
 only to the Default theme, and says so while another is on.
 
 Built in and your own themes are by [babaruh](https://github.com/babaruh)
@@ -38,7 +38,8 @@ is on:
   and Frosted glass is the theme's surfaces at the Default's alphas. With the theme's own
   accent, its tint on the player bar's glass is 40 % of the cover's, so a constant accent
   (Gruvbox's orange) doesn't turn the bar its colour.
-- Mica and Mica Alt are off: themes draw their own colours.
+- Mica and Mica Alt are off (Background is disabled while a theme is on, keeping your choice
+  for the Default theme): themes draw their own colours.
 
 ## Your own
 

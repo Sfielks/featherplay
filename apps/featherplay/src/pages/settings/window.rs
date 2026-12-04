@@ -24,7 +24,14 @@ pub(super) const CLOSE_ACTIONS: [CloseAction; 3] =
     [CloseAction::Ask, CloseAction::Quit, CloseAction::Tray];
 
 /// Background's chip `i`: the window shows it at once (`backdrop::apply`), and it's saved.
+/// Ignored while a colour theme is on (themes draw solid; the saved choice comes back with Default).
 pub(super) fn pick_backdrop(ctx: &Ctx, i: i32) {
+    if ctx
+        .window()
+        .is_some_and(|ui| ui.global::<Theme>().get_themed())
+    {
+        return;
+    }
     let Some(&b) = usize::try_from(i)
         .ok()
         .and_then(|i| crate::backdrop::CHOICES.get(i))
