@@ -64,19 +64,22 @@ fn the_lyrics_show_the_line_playing_in_the_first_frame_back() {
     shown_for(&scene, 1500);
     let w = scene.ui.window();
 
-    for tray in [false, true] {
+    // Away 20 s, 25 s, then 40 s: two lines on, past a verse's gap the second time, and the
+    // third past the hidden window's memory release (`memory::hidden`, 30 s), after which the
+    // view comes back a moment after the window does.
+    for (tray, away) in [(false, 20_000), (true, 25_000), (false, 40_000)] {
         let how = if tray { "the tray" } else { "the taskbar" };
+        let how = format!("{how} after {} s", away / 1000);
         let left = data.get_current();
         assert!(left >= 0, "no line playing before {how}");
-        // Away for 20 s, then 25: two lines on, past a verse's gap the second time, and
-        // nothing follows the song meanwhile.
+        // Nothing follows the song meanwhile.
         if tray {
             scene.ui.global::<Frame>().set_hidden(true);
         } else {
             w.set_minimized(true);
         }
         memory::hidden(&scene.ctx, true);
-        away_for(&scene, if tray { 25_000 } else { 20_000 });
+        away_for(&scene, away);
         assert_eq!(
             data.get_current(),
             left,

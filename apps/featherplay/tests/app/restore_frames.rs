@@ -175,9 +175,10 @@ fn a_restore_after_the_gpu_went_settles_to_zero_idle_gpu_work() {
     );
 
     crate::support::settle_in_frames(&scene);
-    // 150 frames at 240 Hz, 625 ms: past the one look at the themes folder half a second
-    // after the restore (`memory::THEMES_AFTER_RESTORE`), which arms a timer until it runs.
-    for _ in 0..150 {
+    // 270 frames at 240 Hz, 1.125 s: past the one look at the themes folder half a second
+    // after the restore (`memory::THEMES_AFTER_RESTORE`) and the second in which a lyrics view
+    // coming back catches up (`LyricsWatch.back`), each a timer armed until it runs.
+    for _ in 0..270 {
         let _ = step(&scene, &cards);
     }
 

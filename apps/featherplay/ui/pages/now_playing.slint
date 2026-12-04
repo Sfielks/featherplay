@@ -304,16 +304,29 @@ export component LyricsWatch {
     changed main-live => {
         LyricsData.decorations-on-screen = self.main-live;
         LyricsData.decorations-live-changed(self.main-live);
+        if (self.main-live && root.back) {
+            LyricsData.catching-up = true;
+        }
     }
     // The window shows something: neither minimized nor hidden in the tray.
     property <bool> shown: !Frame.hidden && !root.minimized;
+    // The window came back on screen less than a second ago (`back-timer`).
+    property <bool> back;
     // The window back on screen with a lyrics view in it: the lines catch up at once
     // (`LyricsData.catching-up`). Not when a view opens in a window already shown: its lines
-    // were following the song meanwhile, and a line change in its first second eases.
+    // were following the song meanwhile, and a line change in its first second eases. After
+    // the hidden window's memory went, the view comes back a moment after the window does
+    // (Rust fills Now playing and the lyrics again), so `back` lets that late view catch up too.
     changed shown => {
+        root.back = self.shown;
         if (self.shown && self.main-live) {
             LyricsData.catching-up = true;
         }
+    }
+    back-timer := Timer {
+        interval: 1s;
+        running: root.back;
+        triggered => { root.back = false; }
     }
     Timer {
         interval: 1s;
