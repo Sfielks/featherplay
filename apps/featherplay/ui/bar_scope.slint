@@ -60,52 +60,50 @@ export component BarScopeView inherits Rectangle {
     property <length> ease: min(96px, self.span / 5);
     property <color> tint: root.ink.mix(root.mark, 0.72);
 
-    if BarScope.room && BarScope.mode == BarScopeMode.blocks: bars := Rectangle {
-        x: root.from;
-        width: root.span;
-        property <length> step: self.width / max(1, BarScope.bars.length);
-        property <float> alpha: Theme.between(0.32, 0.30);
-        // A bar takes 66 % of its slot, the rest is the gap.
-        for h[i] in BarScope.bars: Rectangle {
-            property <float> e: clamp(min(i + 0.5, BarScope.bars.length - i - 0.5) * bars.step / root.ease, 0, 1);
-            property <float> env: self.e * self.e * (3 - 2 * self.e);
-            property <length> half: h * root.reach * self.env;
-            x: (i + 0.17) * bars.step;
-            y: root.mid - self.half - 1px;
-            width: 0.66 * bars.step;
-            height: 2 * self.half + 2px;
-            border-radius: min(2px, self.width / 2);
-            background: root.tint.with-alpha(bars.alpha * (0.35 + 0.65 * self.env));
-        }
+    // Each `for` straight on the view, its model empty while it doesn't draw (as an `if`
+    // around it would be false): one component fewer each.
+    property <bool> bars-shown: BarScope.room && BarScope.mode == BarScopeMode.blocks;
+    property <bool> line-shown: BarScope.room && BarScope.mode == BarScopeMode.line && BarScope.line-on;
+
+    // Bars: each slot's width, and how strong they are.
+    property <length> bar-step: root.span / max(1, BarScope.bars.length);
+    property <float> bar-alpha: Theme.between(0.32, 0.30);
+    // A bar takes 66 % of its slot, the rest is the gap.
+    for h[i] in root.bars-shown ? BarScope.bars : []: Rectangle {
+        property <float> e: clamp(min(i + 0.5, BarScope.bars.length - i - 0.5) * root.bar-step / root.ease, 0, 1);
+        property <float> env: self.e * self.e * (3 - 2 * self.e);
+        property <length> half: h * root.reach * self.env;
+        x: root.from + (i + 0.17) * root.bar-step;
+        y: root.mid - self.half - 1px;
+        width: 0.66 * root.bar-step;
+        height: 2 * self.half + 2px;
+        border-radius: min(2px, self.width / 2);
+        background: root.tint.with-alpha(root.bar-alpha * (0.35 + 0.65 * self.env));
     }
     // The line: a 1.5 px segment from each point to the next, turned to meet it, with round
     // ends that overlap at the joins.
-    if BarScope.room && BarScope.mode == BarScopeMode.line && BarScope.line-on: line := Rectangle {
-        x: root.from;
-        width: root.span;
-        property <float> step: self.width / 1px / max(1, BarScope.points.length - 1);
-        property <float> last: BarScope.points.length - 1;
-        property <float> ease: root.ease / 1px;
-        property <float> alpha: Theme.between(0.75, 0.70);
-        for p[i] in BarScope.points: Rectangle {
-            property <float> e0: clamp(min(i, line.last - i) * line.step / line.ease, 0, 1);
-            property <float> e1: clamp(min(i + 1, line.last - i - 1) * line.step / line.ease, 0, 1);
-            property <float> env: self.e0 * self.e0 * (3 - 2 * self.e0);
-            property <float> y0: root.mid / 1px - p * root.reach / 1px * self.env;
-            property <float> p1: i < line.last ? BarScope.points[i + 1] : 0;
-            property <float> y1: root.mid / 1px - self.p1 * root.reach / 1px * self.e1 * self.e1 * (3 - 2 * self.e1);
-            property <float> rise: self.y1 - self.y0;
-            property <float> run: sqrt(line.step * line.step + self.rise * self.rise) + 0.5;
-            x: ((i + 0.5) * line.step - self.run / 2) * 1px;
-            y: (self.y0 + self.rise / 2 - 0.75) * 1px;
-            // The last point starts no segment.
-            width: i < line.last ? self.run * 1px : 0px;
-            height: 1.5px;
-            // Round ends, a quarter pixel past both its points (`run`): two segments meet as
-            // one round join, with no square corner sticking out where the line turns.
-            border-radius: self.height / 2;
-            transform-rotation: atan2(self.rise, line.step);
-            background: root.tint.with-alpha(line.alpha * (0.35 + 0.65 * self.env));
-        }
+    property <float> line-step: root.span / 1px / max(1, BarScope.points.length - 1);
+    property <float> line-last: BarScope.points.length - 1;
+    property <float> line-ease: root.ease / 1px;
+    property <float> line-alpha: Theme.between(0.75, 0.70);
+    for p[i] in root.line-shown ? BarScope.points : []: Rectangle {
+        property <float> e0: clamp(min(i, root.line-last - i) * root.line-step / root.line-ease, 0, 1);
+        property <float> e1: clamp(min(i + 1, root.line-last - i - 1) * root.line-step / root.line-ease, 0, 1);
+        property <float> env: self.e0 * self.e0 * (3 - 2 * self.e0);
+        property <float> y0: root.mid / 1px - p * root.reach / 1px * self.env;
+        property <float> p1: i < root.line-last ? BarScope.points[i + 1] : 0;
+        property <float> y1: root.mid / 1px - self.p1 * root.reach / 1px * self.e1 * self.e1 * (3 - 2 * self.e1);
+        property <float> rise: self.y1 - self.y0;
+        property <float> run: sqrt(root.line-step * root.line-step + self.rise * self.rise) + 0.5;
+        x: root.from + ((i + 0.5) * root.line-step - self.run / 2) * 1px;
+        y: (self.y0 + self.rise / 2 - 0.75) * 1px;
+        // The last point starts no segment.
+        width: i < root.line-last ? self.run * 1px : 0px;
+        height: 1.5px;
+        // Round ends, a quarter pixel past both its points (`run`): two segments meet as
+        // one round join, with no square corner sticking out where the line turns.
+        border-radius: self.height / 2;
+        transform-rotation: atan2(self.rise, root.line-step);
+        background: root.tint.with-alpha(root.line-alpha * (0.35 + 0.65 * self.env));
     }
 }
