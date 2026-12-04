@@ -266,8 +266,6 @@ pub fn edit_outcome(raw: &str, what: &str) -> Result<(), ApiError> {
     }
 }
 
-/// A playlist's first page has the editable header: the account may edit the playlist
-/// (its own, or one it collaborates on).
 /// Whether a playlist's first page says it's in the library (its header's save toggle);
 /// `None` without the toggle (the account's own, Liked songs, signed out).
 pub fn playlist_saved(raw: &str) -> Option<bool> {
@@ -280,6 +278,8 @@ fn saved(first_page: &Value) -> Option<bool> {
         .map(|(saved, _)| saved)
 }
 
+/// A playlist's first page has the editable header: the account may edit the playlist
+/// (its own, or one it collaborates on).
 fn editable(first_page: &Value) -> bool {
     first_page
         .pointer(PLAYLIST_HEADER_ITEM)
@@ -813,34 +813,23 @@ fn shelf_or_empty<'v>(v: &'v Value, what: &str) -> Result<&'v [Value], ApiError>
 /// playlist's (`playlist_row`), so with its library tokens; the "Shuffle all" row has no
 /// song and is left out.
 pub(crate) fn library_songs_page(raw: &str, _index: usize) -> Page<Vec<Track>> {
-    let Ok(v) = serde_json::from_str::<Value>(raw) else {
-        return Page::not_json();
-    };
-    let items = check_error(&v).and_then(|()| {
-        Ok(shelf_or_empty(&v, "library songs")?
-            .iter()
-            .filter_map(playlist_row)
-            .collect())
-    });
-    Page {
-        logged_in: logged_in_of(&v),
-        items,
-        token: shelf_token(&v),
-    }
+    shelf_page(raw, "library songs", playlist_row)
 }
 
 /// Page `index` of the artists the account subscribes to (`YtMusic::library_subscriptions`),
 /// read from each row: the artist page it opens, its name and photo.
 pub(crate) fn library_subscriptions_page(raw: &str, _index: usize) -> Page<Vec<ArtistSummary>> {
+    shelf_page(raw, "library subscriptions", subscription_row)
+}
+
+/// A library shelf page (`what` names it in an error), parsed once: its rows, each read by
+/// `f` (a row it gives nothing for is left out), and the next page's token (`shelf_token`).
+fn shelf_page<T>(raw: &str, what: &str, f: impl Fn(&Value) -> Option<T>) -> Page<Vec<T>> {
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         return Page::not_json();
     };
-    let items = check_error(&v).and_then(|()| {
-        Ok(shelf_or_empty(&v, "library subscriptions")?
-            .iter()
-            .filter_map(subscription_row)
-            .collect())
-    });
+    let items =
+        check_error(&v).and_then(|()| Ok(shelf_or_empty(&v, what)?.iter().filter_map(f).collect()));
     Page {
         logged_in: logged_in_of(&v),
         items,
