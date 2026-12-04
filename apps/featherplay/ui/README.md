@@ -269,7 +269,10 @@ tab of `SideTabs` and in Now playing's full lyrics view.
   behind them on the desktop. Frosted surfaces carry the active accent (`Theme.accent`, from
   the cover or a chosen colour, staying neutral when `Theme.neutral` is true), keeping WCAG AA
   contrast; on Now playing, the bar and Up next card use lighter veils (`Theme.glass-bar-now`,
-  `Theme.glass-sheet-now`) so the blurred cover field glows through. A pinned mini player over
+  `Theme.glass-sheet-now`) so the blurred cover field glows through. A `backdrop-blur` makes a
+  blur element even at 0 px, and Slint repaints all of a blur element whenever anything under it
+  changes, so a surface that is frosted only sometimes (Up next's card, the sidebar as the drawer)
+  takes its blur on an element of its own, shown only while it's frosted. A pinned mini player over
   Mica, Mica Alt or transient Acrylic crossfades to a material-matched opaque backing
   (`Theme.popup-inactive`) while unfocused (`MiniData.active` false) so DWM's flat grey
   fallback never shows. The Up next card is its pair: one flat

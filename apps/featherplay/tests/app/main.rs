@@ -197,6 +197,7 @@ mod shortcut_covers;
 mod shortcut_list;
 mod shortcuts_row;
 mod sidebar_chips;
+mod sidebar_glass;
 mod sidebar_toggle;
 mod sign_in_page;
 mod sign_in_unsaved;

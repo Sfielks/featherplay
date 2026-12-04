@@ -999,6 +999,20 @@ export component AppWindow inherits Window {
         // the two never meet). The drawer is the full sidebar slid in from the left edge.
         // Beside the page it starts under the row at the window's top (`top-bar`), which holds
         // its first row; as the drawer it runs the window's height, over the row.
+        // The sidebar's frosted glass, as the drawer or lifted over the forced rail: an element
+        // of its own, there only then. Set on the sidebar, `backdrop-blur` made a blur element at
+        // 0 px too, and Slint repaints all of a blur element whenever anything under it changes:
+        // a row's hover or a menu over the sidebar repainted the whole sidebar, and the floating
+        // bar's glass across the window where it reached it (2026-12-04).
+        Rectangle {
+            visible: sidebar.visible && (root.drawer || root.lifted) && Theme.frosted;
+            x: sidebar.x;
+            y: sidebar.y;
+            width: sidebar.width;
+            height: sidebar.height;
+            opacity: sidebar.opacity;
+            backdrop-blur: Theme.glass-blur;
+        }
         sidebar := Sidebar {
             x: root.drawer ? -Theme.sidebar-w * root.d-out : 0;
             y: root.drawer ? 0 : Theme.top-bar-h;
@@ -1016,8 +1030,7 @@ export component AppWindow inherits Window {
             // On a system backdrop the sidebar is the raw material (`Theme.surface`), folding and
             // unfolding too (the page starts at its edge, `page-box.cut`), but as the drawer over
             // its scrim, or lifted over the page beside the forced rail, it takes frosted glass when
-            // enabled, `Theme.menu` on Mica, or `Theme.solid-surface` on Solid.
-            backdrop-blur: (root.drawer || root.lifted) && Theme.frosted ? Theme.glass-blur : 0px;
+            // enabled (the blur behind it, above), `Theme.menu` on Mica, or `Theme.solid-surface` on Solid.
             background: root.drawer || root.lifted
                 ? (Theme.frosted ? Theme.glass-sheet : (Theme.see-through ? Theme.menu : Theme.solid-surface))
                 : Theme.surface;

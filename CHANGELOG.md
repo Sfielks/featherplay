@@ -87,6 +87,11 @@ Notable changes to featherplay, newest first. The format follows
   and the search suggestions now show and go at once, with no fade, so the page never shows
   through them.
 
+- **Smoother sidebar and account menu**: pointing at the sidebar's rows, and the account menu
+  opening over it, redrew the whole sidebar and the player bar in every frame; now only what
+  changes is drawn. At 4K with Frosted glass, a frame of the account menu opening takes about
+  a quarter of the work it did, and a row's hover about a sixth.
+
 ### Fixed
 
 - **Search suggestions showed the page through them as they opened**: for a moment the
