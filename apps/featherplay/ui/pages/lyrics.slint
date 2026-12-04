@@ -14,8 +14,8 @@
 // (`LyricLine.lag`). A manual scroll pauses that for 5 s; a click on a line
 // seeks there. Nothing ticks: Rust sets `current` when the next
 // line starts (one single-shot timer per line, only while sound plays and the lyrics are on
-// screen), and only that glide and two lines' colours animate. Back on screen after a while
-// away (the window shown again, the view opened), the line playing lands at once, with
+// screen), and only that glide and two lines' colours animate. The window back on screen
+// after a while away (from the taskbar or the tray), the line playing lands at once, with
 // nothing gliding or fading there from the line left behind (`LyricsData.catching-up`).
 import { Theme, Curves, Icons } from "../theme.slint";
 import { Body, Display, Icon, Pill, TextLink } from "../parts.slint";
@@ -233,10 +233,10 @@ export global LyricsData {
     callback automatic();
     // The lyrics are on screen (`LyricsWatch`): the size keys work only then.
     in-out property <bool> on-screen;
-    // A main-window lyrics view came back on screen (the window shown again from the taskbar
-    // or the tray, or the view opened) less than a second ago: the lines stopped while away,
-    // and their catch-up to the line playing neither glides nor fades, so the first frame
-    // back already shows it. A second is ample for that frame, a GPU surface made again
+    // A main-window lyrics view came back on screen with the window (shown again from the
+    // taskbar or the tray) less than a second ago, not opened in a window already shown: the
+    // lines stopped while away, and their catch-up to the line playing neither glides nor
+    // fades, so the first frame back already shows it. A second is ample for that frame, a GPU surface made again
     // included; line changes after it ease as always. Set and cleared by `LyricsWatch`.
     in-out property <bool> catching-up;
     // The lyrics are on screen (`LyricsWatch`, now_playing.slint): Rust asks for lyrics and

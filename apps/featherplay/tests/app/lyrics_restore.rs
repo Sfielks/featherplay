@@ -3,7 +3,8 @@
 //! where the view keeps it, with nothing gliding there from the line left behind. On the
 //! offscreen platform with the fixtures (the song at 2:41, line 15 playing, the lines 11 s
 //! apart) and a frozen clock; no window is shown. The narrow layout's lyrics and the side
-//! tab draw their lines with the same `SyncedLines`.
+//! tab draw their lines with the same `SyncedLines`. Opening the view in a window already
+//! shown isn't a catch-up: a line change in its first second eases as any other.
 
 use std::time::Duration;
 
@@ -47,7 +48,6 @@ fn column_changed(a: &image::RgbaImage, b: &image::RgbaImage) -> usize {
         .count()
 }
 
-/// One test: the platform can be installed once per process.
 #[test]
 fn the_lyrics_show_the_line_playing_in_the_first_frame_back() {
     let scene = Scene::new(W, H, false, true).expect("scene");
@@ -92,6 +92,7 @@ fn the_lyrics_show_the_line_playing_in_the_first_frame_back() {
         memory::hidden(&scene.ctx, false);
         scene.run_queued();
         let back = frame(&scene);
+        assert!(data.get_catching_up(), "back from {how}: no catch-up");
         let now = data.get_current();
         assert!(
             now > left,
@@ -106,5 +107,29 @@ fn the_lyrics_show_the_line_playing_in_the_first_frame_back() {
             moved == 0,
             "back from {how}: the lyrics moved on to line {now} after the first frame ({moved} px)"
         );
+    }
+}
+
+#[test]
+fn opening_the_view_eases_from_its_first_frame() {
+    let scene = Scene::new(W, H, false, true).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.sound(true).expect("player");
+    scene.open("now-playing").expect("now playing");
+    scene.ui.show().expect("show");
+    let data = scene.ui.global::<LyricsData>();
+    offscreen::freeze_clock();
+    shown_for(&scene, 500);
+    data.invoke_toggle_view();
+    scene.run_queued();
+    assert!(data.get_wanted(), "the view didn't open");
+    // Through the second a catch-up would last: line changes, a click's glide and the fades
+    // ease.
+    for ms in (0..1200).step_by(16) {
+        assert!(
+            !data.get_catching_up(),
+            "{ms} ms after the view opened, its line changes snap"
+        );
+        shown_for(&scene, 16);
     }
 }

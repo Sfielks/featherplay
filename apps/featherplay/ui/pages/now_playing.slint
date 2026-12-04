@@ -303,9 +303,17 @@ export component LyricsWatch {
     }
     changed main-live => {
         LyricsData.decorations-on-screen = self.main-live;
-        // Back on screen: the lines catch up at once (`LyricsData.catching-up`).
-        LyricsData.catching-up = self.main-live;
         LyricsData.decorations-live-changed(self.main-live);
+    }
+    // The window shows something: neither minimized nor hidden in the tray.
+    property <bool> shown: !Frame.hidden && !root.minimized;
+    // The window back on screen with a lyrics view in it: the lines catch up at once
+    // (`LyricsData.catching-up`). Not when a view opens in a window already shown: its lines
+    // were following the song meanwhile, and a line change in its first second eases.
+    changed shown => {
+        if (self.shown && self.main-live) {
+            LyricsData.catching-up = true;
+        }
     }
     Timer {
         interval: 1s;
