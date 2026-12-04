@@ -362,21 +362,25 @@ pub fn lay_over_songs(list: &mut Vec<Track>) {
 }
 
 /// Playlist `id` left the library another way (the playlist menu's Remove from library or
-/// Delete): a bookmark save made here no longer holds, so its page shows it unsaved and the
-/// lists don't put it back. A save still noted for the lists becomes a removal.
+/// Delete): its page shows it unsaved, and the lists leave it out while the service still
+/// lists it (it does for a while after the write), as they do after a bookmark's removal.
 pub fn removed_elsewhere(id: &str) {
     let id = bare_playlist_id(id);
     STATE.with_borrow_mut(|s| {
-        if let Some(saved) = s.lists.get_mut(id) {
-            *saved = false;
-        }
-        if let Some((_, saved)) = s
-            .playlists_list
-            .iter_mut()
-            .find(|(p, _)| bare_playlist_id(&p.id.0) == id)
-        {
-            *saved = false;
-        }
+        s.lists.insert(id.to_string(), false);
+        let gone = PlaylistSummary {
+            id: PlaylistId(id.to_string()),
+            title: String::new(),
+            author: None,
+            count: None,
+            views: None,
+            avatar: None,
+            thumbnail: None,
+            owned: false,
+        };
+        note(&mut s.playlists_list, gone, false, |p| {
+            bare_playlist_id(&p.id.0)
+        });
     });
 }
 

@@ -463,14 +463,16 @@ enum Change {
     Gone(PlaylistId),
 }
 
-/// After a write: the sidebar's list again, and the page if it shows a playlist (a renamed
-/// one shows its new name; a deleted or removed one is gone, so Home instead).
+/// After a write: the sidebar's list again, Library › Playlists if it shows, and the page if
+/// it shows a playlist (a renamed one shows its new name; a deleted or removed one is gone, so
+/// Home instead).
 fn changed(ctx: &Rc<Ctx>, change: Change) {
     if let Change::Gone(gone) = &change {
         sidebar::forget_made(&gone.0);
         crate::saves::removed_elsewhere(&gone.0);
     }
     sidebar::load_playlists(ctx);
+    crate::pages::library::changed(ctx, crate::router::LibraryTab::Playlists);
     match (ctx.current_page(), change) {
         (Page::Playlist { id }, Change::Gone(gone)) if id == gone => ctx.navigate(Page::Home),
         (Page::Playlist { .. }, Change::Renamed) => ctx.show_current(),
