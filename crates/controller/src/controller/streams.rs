@@ -145,8 +145,9 @@ pub(super) struct Streams {
     page_starts: VecDeque<Instant>,
     /// Rows are resolved: a song plays.
     playing: bool,
-    /// The URLs whose start a rest on their row asked for, newest last (`head_wanted`).
-    heads_asked: VecDeque<String>,
+    /// The URLs whose start a rest on their row asked for, newest last (`head_wanted`), as
+    /// hashes (`url_hash`).
+    heads_asked: VecDeque<u64>,
     /// Sign-outs so far (`forget_all`): a resolve started before the last one plays, but
     /// isn't saved (`unsaved`), so the removed file doesn't come back with it.
     signed_out: u64,
