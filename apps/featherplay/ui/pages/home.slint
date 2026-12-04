@@ -829,11 +829,21 @@ component CardSkeleton inherits Skeleton {
         sweep: root.sweep;
         fade: root.fade;
     }
-    for b[i] in [{ y: 26px, w: 360px, h: 32px }, { y: 76px, w: 260px, h: 14px }]: SkeletonBlock {
+    // The title's and the line's, written out (a `for` over the two is a component of its own).
+    SkeletonBlock {
         x: root.text-x;
-        y: root.slim ? b.y * 0.7 : b.y;
-        width: min(b.w, root.text-w);
-        height: root.slim ? b.h * 0.75 : b.h;
+        y: root.slim ? 26px * 0.7 : 26px;
+        width: min(360px, root.text-w);
+        height: root.slim ? 32px * 0.75 : 32px;
+        border-radius: Theme.r-s;
+        sweep: root.sweep;
+        fade: root.fade;
+    }
+    SkeletonBlock {
+        x: root.text-x;
+        y: root.slim ? 76px * 0.7 : 76px;
+        width: min(260px, root.text-w);
+        height: root.slim ? 14px * 0.75 : 14px;
         border-radius: Theme.r-s;
         sweep: root.sweep;
         fade: root.fade;

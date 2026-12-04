@@ -757,7 +757,8 @@ export component AppWindow inherits Window {
             // The page's layer (`Theme.page-layer`): from under the row at the window's top to the
             // window's right edge, or the panel's, and to `end`, with a 1 px edge and rounded
             // corners where it meets the frame; past the window's right edge, so none shows there.
-            if Theme.see-through && !root.full-page: Rectangle {
+            Rectangle {
+                visible: Theme.see-through && !root.full-page;
                 x: page-box.cut;
                 y: Theme.top-bar-h;
                 width: page-box.width - page-box.cut-r - self.x + (page-box.inside ? 0px : 1px);
@@ -1235,28 +1236,40 @@ export component AppWindow inherits Window {
         // While the search suggestions show, a click beside the pages (the sidebar, the bar,
         // the Up next panel) closes them, as one on a page does (`TopBar`), and goes no
         // further.
-        Rectangle {
+        // Three areas written out, not a `for` over a list of them (a component of its own).
+        beside := Rectangle {
             visible: top-bar.suggestions-open;
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
-            for area in [
-                { x: 0px, y: 0px, w: root.side-w, h: root.height },
-                { x: root.side-w, y: root.bar-top, w: root.width - root.side-w, h: root.height - root.bar-top },
-                { x: root.side-w + root.page-width, y: 0px, w: root.width - root.side-w - root.page-width, h: root.bar-top },
-            ]: TouchArea {
-                x: area.x;
-                y: area.y;
-                width: area.w;
-                height: area.h;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down {
-                        top-bar.close-suggestions(false);
-                        TopBarData.dismissed();
-                        keys.focus();
-                    }
+            function dismiss(e: PointerEvent) {
+                if e.kind == PointerEventKind.down {
+                    top-bar.close-suggestions(false);
+                    TopBarData.dismissed();
+                    keys.focus();
                 }
+            }
+            TouchArea {
+                x: 0px;
+                y: 0px;
+                width: root.side-w;
+                height: root.height;
+                pointer-event(e) => { beside.dismiss(e); }
+            }
+            TouchArea {
+                x: root.side-w;
+                y: root.bar-top;
+                width: root.width - root.side-w;
+                height: root.height - root.bar-top;
+                pointer-event(e) => { beside.dismiss(e); }
+            }
+            TouchArea {
+                x: root.side-w + root.page-width;
+                y: 0px;
+                width: root.width - root.side-w - root.page-width;
+                height: root.bar-top;
+                pointer-event(e) => { beside.dismiss(e); }
             }
         }
 

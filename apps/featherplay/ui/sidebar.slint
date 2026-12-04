@@ -788,7 +788,8 @@ export component Sidebar inherits Rectangle {
                 source: SidebarData.avatar;
             }
         }
-        if root.labelled: VerticalLayout {
+        VerticalLayout {
+            visible: root.labelled;
             x: 44px;
             width: Side.label-w;
             opacity: root.o;

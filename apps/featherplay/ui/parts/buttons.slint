@@ -256,16 +256,18 @@ export component ShelfArrows inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.forward(); }
     }
-    for icon[i] in [Icons.chevron-left, Icons.chevron-right]: Rectangle {
-        property <bool> on: i == 0 ? root.can-back : root.can-forward;
-        x: i * 40px;
+    // The two circles, written out: a `for` over the two made each shelf's arrows two
+    // components at run time, and one more in the exe.
+    Rectangle {
+        property <bool> on: root.can-back;
+        x: 0px;
         width: 32px;
         height: 32px;
         border-radius: 16px;
         // Dimmed through each part's colour, not `opacity` (see IconButton.fade).
         property <float> alpha: self.on ? 1.0 : 0.45;
-        property <bool> down: i == 0 ? back-ta.pressed : forward-ta.pressed;
-        property <bool> over: i == 0 ? back-ta.has-hover : forward-ta.has-hover;
+        property <bool> down: back-ta.pressed;
+        property <bool> over: back-ta.has-hover;
         background: (self.on ? Theme.tonal(self.down, self.over) : Theme.selected).transparentize(1 - self.alpha);
         transform-scale: self.down && self.on ? Theme.press-scale : 1.0;
         animate background { duration: Theme.t-hover; }
@@ -274,15 +276,40 @@ export component ShelfArrows inherits Rectangle {
             easing: self.down ? Curves.ease-out : Curves.release;
         }
         accessible-role: button;
-        accessible-label: i == 0 ? @tr("Scroll left") : @tr("Scroll right");
+        accessible-label: @tr("Scroll left");
         accessible-enabled: self.on;
-        accessible-action-default => {
-            if i == 0 { root.back(); } else { root.forward(); }
-        }
+        accessible-action-default => { root.back(); }
         Icon {
             width: 18px;
             height: 18px;
-            commands: icon;
+            commands: Icons.chevron-left;
+            stroke: Theme.text1.transparentize(1 - parent.alpha);
+        }
+    }
+    Rectangle {
+        property <bool> on: root.can-forward;
+        x: 40px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        property <float> alpha: self.on ? 1.0 : 0.45;
+        property <bool> down: forward-ta.pressed;
+        property <bool> over: forward-ta.has-hover;
+        background: (self.on ? Theme.tonal(self.down, self.over) : Theme.selected).transparentize(1 - self.alpha);
+        transform-scale: self.down && self.on ? Theme.press-scale : 1.0;
+        animate background { duration: Theme.t-hover; }
+        animate transform-scale {
+            duration: self.down ? Theme.t-press : Theme.t-release;
+            easing: self.down ? Curves.ease-out : Curves.release;
+        }
+        accessible-role: button;
+        accessible-label: @tr("Scroll right");
+        accessible-enabled: self.on;
+        accessible-action-default => { root.forward(); }
+        Icon {
+            width: 18px;
+            height: 18px;
+            commands: Icons.chevron-right;
             stroke: Theme.text1.transparentize(1 - parent.alpha);
         }
     }
