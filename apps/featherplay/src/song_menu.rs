@@ -48,12 +48,19 @@ pub fn remember<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
         }
         for t in tracks {
             match k.get_mut(t.id.0.as_str()) {
-                Some(known) if known == t => {}
                 Some(known) => {
-                    let library = known.library.take();
-                    known.clone_from(t);
-                    if known.library.is_none() {
-                        known.library = library;
+                    // Compared without the known tokens when the copy has none, so a copy
+                    // that differs only in them isn't copied again each time it's shown.
+                    let kept = if t.library.is_none() {
+                        known.library.take()
+                    } else {
+                        None
+                    };
+                    if known != t {
+                        known.clone_from(t);
+                    }
+                    if kept.is_some() {
+                        known.library = kept;
                     }
                 }
                 None => {
@@ -321,5 +328,37 @@ mod tests {
             find("b").map(|t| (t.title, t.like)),
             Some(("B, retitled".into(), LikeStatus::Indifferent))
         );
+    }
+
+    #[test]
+    fn a_copy_without_library_tokens_keeps_the_known_ones() {
+        let toggle = |add: &str| {
+            Some(Box::new(featherplay_core::model::LibraryToggle {
+                saved: false,
+                add: add.into(),
+                remove: "r".into(),
+            }))
+        };
+        let with = Track {
+            library: toggle("a1"),
+            ..track("lib", "L")
+        };
+        remember(std::slice::from_ref(&with));
+        // The same song without tokens (a Home card's): the tokens stay.
+        remember(&[track("lib", "L")]);
+        assert_eq!(find("lib"), Some(with.clone()));
+        // Retitled, still without: the title changes, the tokens stay.
+        remember(&[track("lib", "L2")]);
+        assert_eq!(
+            find("lib").map(|t| (t.title, t.library)),
+            Some(("L2".into(), toggle("a1")))
+        );
+        // With other tokens: they replace the known ones.
+        let other = Track {
+            library: toggle("a2"),
+            ..track("lib", "L2")
+        };
+        remember(std::slice::from_ref(&other));
+        assert_eq!(find("lib"), Some(other));
     }
 }
