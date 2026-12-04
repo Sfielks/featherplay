@@ -535,7 +535,9 @@ component LyricsExtraButton inherits Rectangle {
             stroke: LyricsData.ink.current;
         }
         // The ring: the line ink when on; the track under the turning arc while loading.
-        if root.on: Rectangle {
+        // Hidden rather than made and dropped: an `if` costs the exe a component of its own.
+        Rectangle {
+            visible: root.on;
             border-radius: self.height / 2;
             border-width: 1.5px;
             border-color: root.loading ? Theme.panel-tonal(false, true) : LyricsData.ink.current;
