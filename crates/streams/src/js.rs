@@ -10,6 +10,10 @@
 //!   limit (the interrupt handler), which also ends a run nobody waits for any more.
 //!
 //! Nothing outlives a run: the runtime goes with its thread, and its memory with it.
+//! Resolves at once with the same player share one run (`Solver`): a loaded player holds
+//! 12 MB, so seven resolves loading it each held 85 MB more for as long as their requests
+//! took (2026-12-04). The run answers their challenges one set at a time, ~2 ms each, the
+//! player's first, and ends once none of them waits any more.
 //!
 //! Compiling a preprocessed player (4 MB of JS) takes ~190 ms, so its bytecode is kept
 //! beside it (`{id}.bytecode`) and a resolve loads that. QuickJS doesn't check bytecode
@@ -22,9 +26,10 @@ use std::ffi::CStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::{Duration, Instant};
 
+use featherplay_core::sync::LockExt;
 use rquickjs::{Context, Ctx, Function, Object, Runtime, Value, qjs};
 use serde_json::json;
 
@@ -141,6 +146,15 @@ fn spawn<T: Send + 'static>(
     watch: Arc<Watch>,
     job: impl for<'js> FnOnce(&Ctx<'js>) -> T + Send + 'static,
 ) -> std::io::Result<std::thread::JoinHandle<Result<T, String>>> {
+    spawn_stopped_by(limits, move || watch.over(), job)
+}
+
+/// `spawn`, the run stopped whenever `over` says so.
+fn spawn_stopped_by<T: Send + 'static>(
+    limits: Limits,
+    over: impl Fn() -> bool + Send + 'static,
+    job: impl for<'js> FnOnce(&Ctx<'js>) -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<Result<T, String>>> {
     std::thread::Builder::new()
         .name("player-js".into())
         .stack_size(limits.thread_stack)
@@ -156,7 +170,7 @@ fn spawn<T: Send + 'static>(
             };
             runtime.set_memory_limit(limits.memory);
             runtime.set_max_stack_size(limits.stack);
-            runtime.set_interrupt_handler(Some(Box::new(move || watch.over())));
+            runtime.set_interrupt_handler(Some(Box::new(over)));
             // Every intrinsic of the language, and no host function.
             let context = Context::full(&runtime).map_err(failed)?;
             Ok(context.with(|ctx| job(&ctx)))
@@ -721,59 +735,164 @@ impl<'js> Loaded<'js> {
 /// The `n` and `sig` challenges of one answer.
 type Challenges = (Vec<String>, Vec<String>);
 
-/// A thread loading a preprocessed player, waiting for its challenges. A resolve starts it
-/// before its request, so the player is loaded by the time the answer is in. Stopped if
-/// dropped before it answers.
+tokio::task_local! {
+    /// The player waits for the resolve this task runs (`for_player`).
+    static PLAYER_WAITS: std::cell::Cell<bool>;
+}
+
+/// Runs a resolve (`Chain`'s), saying whether the player waits for it (`waits`) or it runs
+/// ahead of a click. A shared run answers the player's challenges first (`Runner`).
+pub(crate) async fn for_player<F: std::future::Future>(waits: bool, resolve: F) -> F::Output {
+    PLAYER_WAITS
+        .scope(std::cell::Cell::new(waits), resolve)
+        .await
+}
+
+/// The player asked for the song this task resolves ahead: from now on it waits for it.
+pub(crate) fn player_waits_now() {
+    let _ = PLAYER_WAITS.try_with(|w| w.set(true));
+}
+
+fn player_waits() -> bool {
+    PLAYER_WAITS.try_with(std::cell::Cell::get).unwrap_or(false)
+}
+
+/// One resolve's challenges for a run (`Runner`), and where its answer goes.
+struct Job {
+    challenges: Challenges,
+    /// The player waits for the resolve (`for_player`): answered before the others.
+    player_waits: bool,
+    /// The resolve's own: its time limit, and whether it still waits.
+    watch: Arc<Watch>,
+    tell: tokio::sync::oneshot::Sender<Result<Answers, String>>,
+}
+
+/// A thread with a preprocessed player loaded, answering the challenges its solvers send,
+/// one set at a time (~2 ms each), those the player waits for first. Seven sent at once
+/// were all answered within 13 ms. It ends once every solver holding it has gone: dropping
+/// the last one closes `jobs`.
+struct Runner {
+    jobs: mpsc::Sender<Job>,
+}
+
+/// The run of each player file with solvers waiting on it, to share (`Solver::start`).
+static RUNNERS: Mutex<Vec<(PathBuf, Weak<Runner>)>> = Mutex::new(Vec::new());
+
+impl Runner {
+    /// Loads `player` on a thread of its own while the solvers' requests run.
+    fn start(player: &Path, limits: Limits) -> std::io::Result<Arc<Self>> {
+        thread_local! {
+            /// What the run's interrupt handler asks, on its own thread: the load's watch,
+            /// then each job's in turn.
+            static WATCHING: std::cell::RefCell<Option<Arc<Watch>>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        let watch = |w: Arc<Watch>| WATCHING.with(|now| *now.borrow_mut() = Some(w));
+        let over = || WATCHING.with(|w| w.borrow().as_ref().is_some_and(|w| w.over()));
+        let (jobs, asked) = mpsc::channel::<Job>();
+        let player = player.to_path_buf();
+        // Not joined: the thread ends once nobody waits.
+        spawn_stopped_by(limits, over, move |ctx| {
+            watch(Watch::new(limits.time));
+            let loaded = load(ctx, &player);
+            let mut queue = std::collections::VecDeque::new();
+            loop {
+                queue.extend(asked.try_iter());
+                if queue.is_empty() {
+                    match asked.recv() {
+                        Ok(job) => queue.push_back(job),
+                        Err(_) => break,
+                    }
+                }
+                let first = queue.iter().position(|j: &Job| j.player_waits);
+                let Some(job) = queue.remove(first.unwrap_or(0)) else {
+                    break;
+                };
+                if job.watch.over() {
+                    // Its resolve stopped waiting while the job was queued.
+                    continue;
+                }
+                job.watch.allow(limits.time);
+                watch(job.watch.clone());
+                let (n, sig) = &job.challenges;
+                let result = match &loaded {
+                    Ok((player, _)) => player.answers(ctx, n, sig),
+                    Err(e) => Err(e.clone()),
+                };
+                let result = result.map_err(|e| match job.watch.timed_out() {
+                    true => OVER_LIMIT.to_string(),
+                    false => e,
+                });
+                let _ = job.tell.send(result);
+            }
+            // Nobody waits any more (or nobody asked: the request failed). The bytecode is
+            // still worth saving, and nobody waits for it (~0.1 s and a 3 MB write).
+            if let Ok((loaded, Some(unsaved))) = &loaded {
+                let saving = Watch::new(limits.time);
+                saving.go_on_alone();
+                watch(saving.clone());
+                unsaved.save(ctx, loaded, &player, &saving);
+            }
+        })?;
+        Ok(Arc::new(Self { jobs }))
+    }
+}
+
+/// A resolve's way to its player's challenges answered. A resolve starts it before its
+/// request, so the player is loaded by the time the answer is in: by a thread of its own
+/// (`Runner`), or by the one another resolve with the same player started and still waits
+/// on. Stopped if dropped before it answers.
 pub(crate) struct Solver {
-    ask: mpsc::Sender<Challenges>,
-    answer: tokio::sync::oneshot::Receiver<Result<Answers, String>>,
+    runner: Arc<Runner>,
     watch: Arc<Watch>,
 }
 
 impl Solver {
     pub(crate) fn start(player: &Path) -> std::io::Result<Self> {
-        Self::with_limits(player, SOLVE)
+        let mut runners = RUNNERS.lock_or_recover();
+        runners.retain(|(_, r)| r.strong_count() > 0);
+        let shared = runners
+            .iter()
+            .find(|(p, _)| p == player)
+            .and_then(|(_, r)| r.upgrade());
+        let runner = match shared {
+            Some(runner) => runner,
+            None => {
+                let runner = Runner::start(player, SOLVE)?;
+                runners.push((player.to_path_buf(), Arc::downgrade(&runner)));
+                runner
+            }
+        };
+        Ok(Self {
+            runner,
+            watch: Watch::new(SOLVE.time),
+        })
     }
 
+    /// A solver on a run of its own, with `limits`.
+    #[cfg(test)]
     fn with_limits(player: &Path, limits: Limits) -> std::io::Result<Self> {
-        let (ask, asked) = mpsc::channel::<Challenges>();
-        let (tell, answer) = tokio::sync::oneshot::channel();
-        let watch = Watch::new(limits.time);
-        let (timer, player) = (watch.clone(), player.to_path_buf());
-        // Not joined: the thread ends once it answered, or once nobody waits.
-        spawn(limits, watch.clone(), move |ctx| {
-            let loaded = load(ctx, &player);
-            // Nobody asking (the request failed): the bytecode is still worth saving.
-            if let Ok((n, sig)) = asked.recv() {
-                timer.allow(limits.time);
-                let result = match &loaded {
-                    Ok((player, _)) => player.answers(ctx, &n, &sig),
-                    Err(e) => Err(e.clone()),
-                };
-                let result = result.map_err(|e| match timer.timed_out() {
-                    true => OVER_LIMIT.to_string(),
-                    false => e,
-                });
-                let _ = tell.send(result);
-            }
-            // After the answer: the song doesn't wait for the save (~0.1 s and a 3 MB write).
-            if let Ok((loaded, Some(unsaved))) = &loaded {
-                timer.go_on_alone();
-                timer.allow(limits.time);
-                unsaved.save(ctx, loaded, &player, &timer);
-            }
-        })?;
-        Ok(Self { ask, answer, watch })
+        Ok(Self {
+            runner: Runner::start(player, limits)?,
+            watch: Watch::new(limits.time),
+        })
     }
 
-    pub(crate) async fn solve(mut self, n: &[String], sig: &[String]) -> Result<Answers, String> {
+    pub(crate) async fn solve(self, n: &[String], sig: &[String]) -> Result<Answers, String> {
         let stopped = || STOPPED.to_string();
-        self.ask
-            .send((n.to_vec(), sig.to_vec()))
+        let (tell, mut answer) = tokio::sync::oneshot::channel();
+        self.runner
+            .jobs
+            .send(Job {
+                challenges: (n.to_vec(), sig.to_vec()),
+                player_waits: player_waits(),
+                watch: self.watch.clone(),
+                tell,
+            })
             .map_err(|_| stopped())?;
         // The thread's own limit ends a run; this one is for a thread that never got to it.
         let limit = self.watch.left() + Duration::from_secs(20);
-        match tokio::time::timeout(limit, &mut self.answer).await {
+        match tokio::time::timeout(limit, &mut answer).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(stopped()),
             Err(_) => Err(TIMED_OUT.into()),
@@ -1073,6 +1192,66 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             from_source,
             "from its bytecode"
         );
+        done(&p);
+    }
+
+    /// Resolves at once with one player share its run: one loaded player (12 MB for
+    /// YouTube's) whatever their number. One that stops waiting leaves the others their
+    /// answers, and once none waits the next starts a run of its own.
+    #[tokio::test]
+    async fn solvers_at_once_share_one_run_and_one_gone_leaves_the_others_theirs() {
+        let p = player("shared", FAKE_PLAYER);
+        let solvers: Vec<Solver> = (0..3).map(|_| Solver::start(&p).unwrap()).collect();
+        assert!(
+            Arc::ptr_eq(&solvers[0].runner, &solvers[2].runner),
+            "two runs"
+        );
+        let mut solvers = solvers.into_iter();
+        drop(solvers.next());
+        for (solver, challenge) in solvers.zip(["abc", "xyz"]) {
+            let a = solver.solve(&[challenge.into()], &[]).await.unwrap();
+            assert_eq!(a.n[challenge], challenge.chars().rev().collect::<String>());
+        }
+        saved_bytecode(&p);
+        let again = Solver::start(&p).unwrap();
+        assert_eq!(
+            Arc::strong_count(&again.runner),
+            1,
+            "a run nobody waits on was kept"
+        );
+        drop(again);
+        done(&p);
+    }
+
+    /// A shared run answers the challenges the player waits for before those of resolves
+    /// ahead that came first.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_challenges_the_player_waits_for_are_answered_first() {
+        let p = player(
+            "first",
+            r#"_result.n = (n) => { if (n === "slow") { const t = Date.now();
+                while (Date.now() - t < 300) {} } return n.split("").reverse().join(""); };"#,
+        );
+        let solvers: Vec<Solver> = (0..3).map(|_| Solver::start(&p).unwrap()).collect();
+        let mut solvers = solvers.into_iter();
+        // Each takes 0.3 s: the one answered second ends 0.3 s after the other.
+        let answered = |s: Solver, waits: bool| {
+            tokio::spawn(for_player(waits, async move {
+                s.solve(&["slow".into()], &[]).await.map(|_| Instant::now())
+            }))
+        };
+        let busy = solvers.next().unwrap();
+        let busy = tokio::spawn(async move { busy.solve(&["slow".into()], &[]).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let ahead = answered(solvers.next().unwrap(), false);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let mine = answered(solvers.next().unwrap(), true);
+        let (ahead, mine) = (ahead.await.unwrap().unwrap(), mine.await.unwrap().unwrap());
+        assert!(
+            mine + Duration::from_millis(150) < ahead,
+            "the resolve ahead was answered first"
+        );
+        busy.await.unwrap().unwrap();
         done(&p);
     }
 

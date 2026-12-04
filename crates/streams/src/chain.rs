@@ -315,7 +315,7 @@ impl Chain {
         s: &impl Steps,
         id: &TrackId,
     ) -> Result<ResolvedStream, ResolveError> {
-        routed(self.run(s, id, None).await)
+        routed(crate::js::for_player(true, self.run(s, id, None)).await)
     }
 
     /// A resolve ahead of a click: see `run`. `urgent` is notified when the player asks
@@ -327,7 +327,8 @@ impl Chain {
         urgent: &Notify,
         ahead: Ahead,
     ) -> Result<ResolvedStream, ResolveError> {
-        routed(self.run(s, id, Some((urgent, ahead))).await)
+        let run = self.run(s, id, Some((urgent, ahead)));
+        routed(crate::js::for_player(false, run).await)
     }
 
     /// In order:
@@ -1122,7 +1123,10 @@ async fn until_asked<F: Future + Unpin>(f: &mut F, urgent: &Notify) -> Option<F:
     tokio::select! {
         biased;
         out = f => Some(out),
-        () = urgent.notified() => None,
+        () = urgent.notified() => {
+            crate::js::player_waits_now();
+            None
+        }
     }
 }
 

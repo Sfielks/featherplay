@@ -68,7 +68,8 @@ only the controller loop ever touches the player.
    `n` and `sig` challenges solved. They're solved in QuickJS, a JavaScript engine built into
    the exe (`crates/streams/src/js.rs`), with yt-dlp's EJS solver scripts. Each new
    YouTube player is preprocessed once, in a short-lived child process of featherplay
-   itself (`--preprocess-player`), and cached.
+   itself (`--preprocess-player`), and cached. Resolves at once with the same player share
+   one loaded copy of it (12 MB), which answers the player's own challenges first.
 2. **yt-dlp with the embedded client**, if step 1 failed on our side.
 3. **yt-dlp's default clients**. If that fails in a way a newer yt-dlp might fix, it runs
    `yt-dlp -U` and tries once more.
@@ -252,7 +253,7 @@ has no palette. Settings' row and gallery are `apps/featherplay/src/pages/settin
 | `featherplay-audio` | The engine: voices, the output device, `AudioEvent`s (invoking the controller's sink directly and sharing `featherplay-tokio` for downloads) | `crates/audio/src/engine.rs` |
 | `featherplay-decode-<n>`, `featherplay-scan-<n>` | One decoder per loaded track; one silence scan per track | `crates/audio/src/voice.rs`, `crates/audio/src/scan.rs` |
 | cpal's output thread | The audio callback: ring to mixer to bus to device | `crates/audio/src/devices.rs` |
-| `player-js` | One QuickJS run (a challenge or a load) | `crates/streams/src/js.rs` |
+| `player-js` | One QuickJS run: a player loaded for the resolves waiting on it, or a load | `crates/streams/src/js.rs` |
 | `featherplay-discord` | Discord's blocking IPC | `crates/controller/src/presence.rs` |
 | `featherplay-proxy` | Asks WinHTTP for a proxy script or auto-detection | `crates/proxy/src/lookups.rs` |
 | `featherplay-log` | Appends log lines to the file | `crates/controller/src/diagnostics.rs` |
