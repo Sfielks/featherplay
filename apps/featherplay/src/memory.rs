@@ -170,6 +170,7 @@ fn let_go_of_kept() {
     crate::sidebar::release_covers(&ctx);
     crate::pages::now_playing::release_memory(&ctx);
     crate::pages::explore::release_memory(&ctx);
+    crate::lyrics::release_memory(&ctx);
     ctx.send(crate::controller::Action::TrimMemory);
     if let Some(ui) = ctx.window() {
         // Re-evaluate every `ImageItem` and `ClippedImage` source binding across the item tree

@@ -1146,6 +1146,15 @@ pub fn songs_chosen() -> bool {
     choose::any()
 }
 
+/// The window has shown nothing for `memory::KEEP_FOR_RESTORE`: what only a closed dialog
+/// held goes (`choose::let_go`). The lyrics and their models stay, so they show at once
+/// when the window comes back.
+pub fn release_memory(ctx: &Rc<Ctx>) {
+    if let Some(ui) = ctx.window() {
+        choose::let_go(&ui);
+    }
+}
+
 /// "Reset lyrics settings": every song's timing and pick are forgotten, and what shows now
 /// is looked up again as it would be without them.
 pub fn forget_choices(ctx: &Rc<Ctx>) {

@@ -224,6 +224,34 @@ fn another_match_picked_is_used_at_once_and_kept_for_the_song() {
     assert_eq!(data.get_why(), "You chose no lyrics for this song.");
 }
 
+/// A closed dialog's matches go once the window has been hidden a while; opened again, it
+/// searches and lists them as before.
+#[test]
+fn a_closed_dialogs_matches_go_while_hidden_and_come_back_when_it_opens() {
+    let scene = scene();
+    let data = scene.ui.global::<LyricsData>();
+    let choose = scene.ui.global::<LyricsChoose>();
+    data.invoke_choose();
+    scene.settle();
+    assert_eq!(choose.get_matches().row_count(), 4);
+    choose.set_open(false);
+    scene.settle();
+
+    scene.ui.window().set_minimized(true);
+    featherplay::memory::hidden(&scene.ctx, true);
+    featherplay::offscreen::advance(featherplay::memory::KEEP_FOR_RESTORE + Duration::from_secs(1));
+    scene.run_queued();
+    assert_eq!(choose.get_matches().row_count(), 0, "kept while hidden");
+    scene.ui.window().set_minimized(false);
+    featherplay::memory::hidden(&scene.ctx, false);
+    scene.settle();
+
+    data.invoke_choose();
+    scene.settle();
+    assert_eq!(choose.get_state(), ChooseState::List);
+    assert_eq!(choose.get_matches().row_count(), 4);
+}
+
 #[test]
 fn none_of_these_says_so_with_the_ways_back_in_the_view_its_menu_and_the_side_tab() {
     let scene = scene();

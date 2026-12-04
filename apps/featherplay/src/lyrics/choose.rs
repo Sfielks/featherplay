@@ -264,6 +264,18 @@ fn open(ctx: &Rc<Ctx>) {
     search(ctx, &query);
 }
 
+/// The window has shown nothing for a while (`lyrics::release_memory`): a closed dialog's
+/// list goes, the records behind it with their lyrics (some 5 KB each, 20 or so a search).
+/// It searches again when it opens, so nothing shows otherwise.
+pub(super) fn let_go(ui: &AppWindow) {
+    let choose = ui.global::<LyricsChoose>();
+    if choose.get_open() {
+        return;
+    }
+    ROWS.with(|r| *r.borrow_mut() = Vec::new());
+    choose.set_matches(ModelRc::default());
+}
+
 /// Asks LRCLIB for `text` (Enter in the dialog's field), and lists what it answers.
 fn search(ctx: &Rc<Ctx>, text: &str) {
     let Some(ui) = ctx.window() else { return };

@@ -75,6 +75,22 @@ impl Cached {
     }
 }
 
+impl Cached {
+    /// Whether the service answered for any of its lines: an entry with nothing but what
+    /// `new` fills in by itself (blank lines, lines in Latin script) is made again the same
+    /// when its song shows again, so it isn't worth keeping.
+    fn answered(&self) -> bool {
+        self.source
+            .iter()
+            .zip(&self.translation)
+            .zip(&self.romanization)
+            .any(|((line, translation), romanization)| {
+                (translation.is_some() && !line.trim().is_empty())
+                    || (romanization.is_some() && service::has_non_latin(line))
+            })
+    }
+}
+
 /// A line's text as lines are matched across a swap: without spaces, in lower case.
 fn same_text(line: &str) -> String {
     line.chars()
@@ -221,6 +237,9 @@ pub(super) fn lines_changed(ctx: &Rc<Ctx>, data: &LyricsData, id: &TrackId, sour
             Some(cached) if cached.source == source => cached,
             old => Cached::new(source, old.as_ref()),
         };
+        // Songs shown with Translate and Romanize off, as by default, kept a copy of their
+        // lines each, up to `MAX_CACHED` (2026-12-04).
+        state.cache.retain(|_, c| c.answered());
         if state.cache.len() >= MAX_CACHED {
             state.cache.clear();
         }
@@ -651,6 +670,19 @@ mod tests {
 
     fn lines(texts: &[&str]) -> Vec<String> {
         texts.iter().map(|t| (*t).to_string()).collect()
+    }
+
+    /// Only entries the service answered for are worth keeping (`lines_changed`).
+    #[test]
+    fn an_entry_is_kept_only_for_what_the_service_answered() {
+        let fresh = Cached::new(lines(&["朝起きて", "", "Good morning"]), None);
+        assert!(!fresh.answered(), "nothing asked yet");
+        let mut romanized = fresh.clone();
+        romanized.romanization[0] = Some("asa okite".into());
+        assert!(romanized.answered());
+        let mut translated = fresh;
+        translated.translation[2] = Some(String::new());
+        assert!(translated.answered(), "an empty answer is an answer");
     }
 
     #[test]
