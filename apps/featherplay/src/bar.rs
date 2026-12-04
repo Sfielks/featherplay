@@ -431,9 +431,14 @@ pub fn show_silences(ctx: &Ctx, marks: &[Mark]) {
     let Some(ui) = ctx.window() else { return };
     let mut kept = marks.to_vec();
     if kept.len() > MAX_MARKS {
-        kept.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+        // Both orders through one sort, by a key: a stable sort is compiled once for each
+        // comparison it's given. `start - end` is exactly minus the length: longest first.
+        let sort = |kept: &mut Vec<Mark>, key: fn(&Mark) -> f32| {
+            kept.sort_by(|a, b| key(a).total_cmp(&key(b)));
+        };
+        sort(&mut kept, |m| m.0 - m.1);
         kept.truncate(MAX_MARKS);
-        kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+        sort(&mut kept, |m| m.0);
     }
     let spans: Vec<SilenceSpan> = kept
         .into_iter()
