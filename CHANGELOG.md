@@ -58,6 +58,13 @@ Notable changes to featherplay, newest first. The format follows
   images the window's hidden parts still held, such as Now playing's blurred backdrop and covers
   it had already cleared. Drawing with the processor, minimised and playing, it holds about
   18.5 MB instead of 23 MB.
+- **Less memory with long lists**: scrolling through thousands of liked songs, a long
+  playlist or a long Up next no longer keeps the cover of every row it passed, only those
+  near the screen (5,000 liked songs scrolled to the end at 150 %: 69 MB of covers, now
+  25 MB, most of it the covers' usual cache), and minimised for half a minute, the covers
+  the graphics card drew as they scrolled by are no longer copied back into memory. A long
+  list, the queue and Up next also hold their songs once instead of several times: with
+  5,000 liked songs playing, about 12 MB less, 18 MB if Liked songs is open as a playlist too.
 
 ### Fixed
 

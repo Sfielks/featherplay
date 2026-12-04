@@ -178,12 +178,24 @@ wait down step by step.
 
 After each change the controller sends `UiEvent::Player` with a `PlayerState`. Its Up next
 (`upcoming`) is a `SharedTracks` (`crates/controller/src/controller/interface.rs`), a shared
-slice: the controller sends the same one again while the queue still matches it, so a pause
-or a seek copies no track, and neither do the window's copies of the state. The
+slice of the queue's own entries (`Queue::shared`; the queue copies them before a change
+while a state still holds them): the controller sends the same one again while the queue
+still matches it, so a pause or a seek copies no track, neither do the window's copies of
+the state, and a long queue is held once. The
 `events` callback in `UiLink` posts it to the UI thread with
 `slint::invoke_from_event_loop`. There, `on_event` (`apps/featherplay/src/app.rs`) updates
 the bar, the queue panel, the pages and, through `apps/featherplay/src/bar.rs`, the media
 controls and the tray (`apps/featherplay/src/shell.rs`).
+
+The song lists hold no rows of their own. Up next's model (`UpNext`,
+`apps/featherplay/src/queue_panel.rs`) makes each row from those shared tracks as Slint asks
+for it; a page's list (`TrackList`, `apps/featherplay/src/pages/content.rs`, its model
+`pages/list_rows.rs`) makes its rows from its tracks, which it shares with the song menu
+(`song_menu::share`: Liked songs on the Library page and as a playlist hold their songs once).
+Both keep only the covers of the rows on screen and 60 either side, from the rows the list
+says it shows (`ShownRows`, through `apps/featherplay/src/prepare.rs`), so a list of thousands
+scrolled through doesn't keep every cover it passed; 30 s hidden, only the rows on screen keep
+the covers the GPU drew (`memory::let_go_of_kept`).
 
 The frame lays itself out by the window's width (`apps/featherplay/ui/app.slint`), down to
 480 px: the full sidebar, the icon rail below 1100 px and a drawer from the top bar's menu

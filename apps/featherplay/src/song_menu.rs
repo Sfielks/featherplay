@@ -9,8 +9,10 @@
 //! A song row or card the pointer rests on (`RowHover`) sends `Action::Prefetch` with its
 //! remembered track, so the controller resolves it before the click.
 
+use std::borrow::Borrow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId};
@@ -30,8 +32,67 @@ use crate::ui::{
 /// Tracks remembered for the menu; the map starts over past this.
 const KNOWN_CAP: usize = 20_000;
 
+/// A remembered track, found by its id. Shared with the page lists that show it
+/// (`share`), so a long list's songs aren't held twice.
+struct Known(Rc<Track>);
+
+impl Borrow<str> for Known {
+    fn borrow(&self) -> &str {
+        &self.0.id.0
+    }
+}
+
+impl Hash for Known {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.id.0.as_str().hash(state);
+    }
+}
+
+impl PartialEq for Known {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.id == other.0.id
+    }
+}
+
+impl Eq for Known {}
+
 thread_local! {
-    static KNOWN: RefCell<HashMap<String, Track>> = RefCell::new(HashMap::new());
+    static KNOWN: RefCell<HashSet<Known>> = RefCell::new(HashSet::new());
+}
+
+/// Room for `more` tracks: the remembered ones start over past `KNOWN_CAP`.
+fn make_room(known: &mut HashSet<Known>, more: usize) {
+    if known.len() + more > KNOWN_CAP {
+        known.clear();
+        known.shrink_to_fit();
+    }
+}
+
+/// Remembers `t` in `known`, as `remember` says, and returns the copy remembered.
+fn keep(known: &mut HashSet<Known>, t: Rc<Track>) -> Rc<Track> {
+    let Some(Known(old)) = known.take(t.id.0.as_str()) else {
+        known.insert(Known(t.clone()));
+        return t;
+    };
+    // Compared without the known tokens when the copy has none, so a copy that differs only
+    // in them isn't copied again each time it's shown.
+    let kept = match (&t.library, &old.library) {
+        (None, Some(tokens)) => Some(tokens.clone()),
+        _ => None,
+    };
+    let new = match kept {
+        None if *old == *t => old,
+        None => t,
+        Some(tokens) => {
+            let with = Track {
+                library: Some(tokens),
+                ..(*t).clone()
+            };
+            if *old == with { old } else { Rc::new(with) }
+        }
+    };
+    known.insert(Known(new.clone()));
+    new
 }
 
 /// Lets the menu find these tracks by id: one copy of each, none of a track remembered as
@@ -42,66 +103,64 @@ pub fn remember<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
     KNOWN.with(|k| {
         let mut k = k.borrow_mut();
         let (least, most) = tracks.size_hint();
-        if k.len() + most.unwrap_or(least) > KNOWN_CAP {
-            k.clear();
-            k.shrink_to_fit();
-        }
+        make_room(&mut k, most.unwrap_or(least));
         for t in tracks {
-            match k.get_mut(t.id.0.as_str()) {
-                Some(known) => {
-                    // Compared without the known tokens when the copy has none, so a copy
-                    // that differs only in them isn't copied again each time it's shown.
-                    let kept = if t.library.is_none() {
-                        known.library.take()
-                    } else {
-                        None
-                    };
-                    if known != t {
-                        known.clone_from(t);
-                    }
-                    if kept.is_some() {
-                        known.library = kept;
-                    }
-                }
-                None => {
-                    if k.len() >= KNOWN_CAP {
-                        k.clear();
-                        k.shrink_to_fit();
-                    }
-                    k.insert(t.id.0.clone(), t.clone());
-                }
+            let unchanged = k.get(t.id.0.as_str()).is_some_and(|known| *known.0 == *t);
+            if !unchanged {
+                make_room(&mut k, 1);
+                keep(&mut k, Rc::new(t.clone()));
             }
         }
     });
 }
 
-/// A page list's tracks, remembered as `remember` does, each in an `Rc` the list holds.
+/// A page list's tracks, remembered as `remember` does, each as the one copy the list and
+/// the menu share: the copy remembered already when it's the same (Liked songs shown on the
+/// Library page and as a playlist hold their songs once), else `t`. A copy without the
+/// known library tokens stays the list's own, and the known one keeps them.
 pub fn share(tracks: Vec<Track>) -> Vec<Rc<Track>> {
-    remember(&tracks);
-    // Not `collect`ed from `tracks`: that would keep their allocation, 22 times the size.
-    let mut shared = Vec::with_capacity(tracks.len());
-    shared.extend(tracks.into_iter().map(Rc::new));
-    shared
+    KNOWN.with(|k| {
+        let mut k = k.borrow_mut();
+        make_room(&mut k, tracks.len());
+        // Not `collect`ed from `tracks`: that would keep their allocation, 22 times the size.
+        let mut shared = Vec::with_capacity(tracks.len());
+        for t in tracks {
+            if let Some(known) = k.get(t.id.0.as_str())
+                && *known.0 == t
+            {
+                shared.push(known.0.clone());
+                continue;
+            }
+            make_room(&mut k, 1);
+            let t = Rc::new(t);
+            let known = keep(&mut k, t.clone());
+            shared.push(if known.library == t.library { known } else { t });
+        }
+        shared
+    })
 }
 
 /// A remembered track, by id.
 pub fn find(id: &str) -> Option<Track> {
-    KNOWN.with(|k| k.borrow().get(id).cloned())
+    KNOWN.with(|k| k.borrow().get(id).map(|t| Track::clone(&t.0)))
 }
 
 /// A rating made here, for the remembered track: its rows and the pages shown again from
 /// what they showed (`pages::ahead`) read it.
 pub fn remember_rating(id: &TrackId, status: LikeStatus) {
     KNOWN.with(|k| {
-        if let Some(t) = k.borrow_mut().get_mut(&id.0) {
-            t.like = status;
+        let mut k = k.borrow_mut();
+        if let Some(Known(mut t)) = k.take(id.0.as_str()) {
+            // The list's copy keeps what it was loaded with, as before.
+            Rc::make_mut(&mut t).like = status;
+            k.insert(Known(t));
         }
     });
 }
 
 /// A remembered track's rating, with the likes made since it was loaded.
 pub fn like_of(id: &TrackId) -> Option<LikeStatus> {
-    KNOWN.with(|k| k.borrow().get(&id.0).map(|t| t.like))
+    KNOWN.with(|k| k.borrow().get(id.0.as_str()).map(|t| t.0.like))
 }
 
 pub fn init(ctx: &Rc<Ctx>) {
@@ -146,7 +205,7 @@ pub fn init(ctx: &Rc<Ctx>) {
         menu.set_playlists(crate::sidebar::playlists_for_menu(&c));
         menu.set_named(id.starts_with(featherplay_controller::stats::import::NAMED));
         menu.set_library(KNOWN.with_borrow(|k| {
-            crate::saves::song_state(&id, k.get(id.as_str()).and_then(|t| t.library.as_deref()))
+            crate::saves::song_state(&id, k.get(id.as_str()).and_then(|t| t.0.library.as_deref()))
         }));
         crate::pages::stats::menu_line(&c, id.to_string());
     });
