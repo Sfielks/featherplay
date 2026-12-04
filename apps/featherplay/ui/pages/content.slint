@@ -137,12 +137,17 @@ export component EmptyState inherits Rectangle {
             color: Theme.text2;
             wrap: word-wrap;
         }
-        if root.action != "": Rectangle { height: Theme.s2; }
-        if root.action != "": HorizontalLayout {
-            alignment: start;
-            Pill {
-                label: root.action;
-                clicked => { root.action-clicked(); }
+        // The gap and the button under one `if`: one sub-component, not two. Its own spacing
+        // is the column's, so they sit where two siblings would.
+        if root.action != "": VerticalLayout {
+            spacing: Theme.s2;
+            Rectangle { height: Theme.s2; }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    label: root.action;
+                    clicked => { root.action-clicked(); }
+                }
             }
         }
     }
@@ -198,24 +203,27 @@ export component AccountGate inherits Rectangle {
     height: lay.preferred-height;
     lay := VerticalLayout {
         alignment: start;
-        if root.glyph != "": HorizontalLayout {
-            alignment: start;
-            Rectangle {
-                width: 56px;
-                height: 56px;
-                border-radius: Theme.r-l;
-                background: Theme.page-card;
-                border-width: 1px;
-                border-color: Theme.card-edge;
-                Icon {
-                    width: 26px;
-                    height: 26px;
-                    commands: root.glyph;
-                    stroke: Theme.text2;
+        // The tile and the gap under it, under one `if`.
+        if root.glyph != "": VerticalLayout {
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 56px;
+                    height: 56px;
+                    border-radius: Theme.r-l;
+                    background: Theme.page-card;
+                    border-width: 1px;
+                    border-color: Theme.card-edge;
+                    Icon {
+                        width: 26px;
+                        height: 26px;
+                        commands: root.glyph;
+                        stroke: Theme.text2;
+                    }
                 }
             }
+            Rectangle { height: Theme.s4; }
         }
-        if root.glyph != "": Rectangle { height: Theme.s4; }
         Display {
             text: root.title;
             font-size: Theme.t-display-xs;
@@ -241,11 +249,13 @@ export component AccountGate inherits Rectangle {
                 clicked => { Nav.go(PageKind.explore); }
             }
         }
-        if root.ghost: Rectangle { height: Theme.s6; }
-        // Each row a step fainter, down into the ground.
-        if root.ghost: GhostRow { title-w: 220px; line-w: 140px; fade: 0.85; }
-        if root.ghost: GhostRow { title-w: 180px; line-w: 140px; fade: 0.5; }
-        if root.ghost: GhostRow { title-w: 250px; line-w: 100px; fade: 0.3; }
+        // The gap, then each row a step fainter, down into the ground: under one `if`.
+        if root.ghost: VerticalLayout {
+            Rectangle { height: Theme.s6; }
+            GhostRow { title-w: 220px; line-w: 140px; fade: 0.85; }
+            GhostRow { title-w: 180px; line-w: 140px; fade: 0.5; }
+            GhostRow { title-w: 250px; line-w: 100px; fade: 0.3; }
+        }
     }
 }
 
@@ -817,19 +827,23 @@ export component CollectionHeader inherits Rectangle {
         height: 40px;
         spacing: Theme.s2;
         alignment: start;
-        if root.actions && root.plays: Pill {
-            label: root.primary;
-            icon: Icons.play;
-            solid: true;
-            enabled: root.enabled;
-            clicked => { root.primary-clicked(); }
-        }
-        if root.actions && root.plays && root.secondary != "": Pill {
-            label: root.secondary;
-            icon: root.secondary-icon;
-            icon-filled: false;
-            enabled: root.enabled;
-            clicked => { root.secondary-clicked(); }
+        // Play and the secondary button under one `if`, with the row's spacing between them.
+        if root.actions && root.plays: HorizontalLayout {
+            spacing: Theme.s2;
+            Pill {
+                label: root.primary;
+                icon: Icons.play;
+                solid: true;
+                enabled: root.enabled;
+                clicked => { root.primary-clicked(); }
+            }
+            Pill {
+                label: root.secondary;
+                icon: root.secondary-icon;
+                icon-filled: false;
+                enabled: root.enabled;
+                clicked => { root.secondary-clicked(); }
+            }
         }
         if root.actions && root.subscribe: SubscribePill {
             subscribed: root.subscribed;
