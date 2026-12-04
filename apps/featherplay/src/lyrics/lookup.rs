@@ -629,22 +629,59 @@ fn unison_client() -> Option<Unison> {
 /// A source's answer on its way.
 type Asking<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+/// What `as_they_come` reads of an answer.
+trait Weigh {
+    /// It's timed by the word.
+    fn by_word(&self) -> bool;
+    /// Its timed lines, to check them against another source's.
+    fn lines(&self) -> Option<&[Line]>;
+    /// What the log calls it.
+    fn name(&self) -> &str;
+}
+
+impl Weigh for Answer {
+    fn by_word(&self) -> bool {
+        self.as_ref().is_ok_and(|f| !f.words.is_empty())
+    }
+
+    fn lines(&self) -> Option<&[Line]> {
+        match self.as_ref().ok()?.lyrics.as_ref()? {
+            Lyrics::Synced(lines) => Some(lines),
+            Lyrics::Plain(_) => None,
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.as_ref().map_or("", |f| f.credit.as_str())
+    }
+}
+
 /// Asks every source at once and hands `show` the first answer that comes, whichever source
 /// it's from (`None` is a miss), then each later one from a source before the one shown in
 /// `sources`' order (their order is the preference), unless it would lose the timing by the
-/// word (`timed_by_word`) that shows: a late answer timed by the line never replaces one
-/// timed by the word. So a slow source holds nothing up. A source that can no longer be shown
-/// is dropped, and its request with it; all of them are once `show` says nobody takes its
-/// answers, or once something shows and `stopped` comes (another track plays).
-async fn as_they_come<T>(
+/// word that shows: a late answer timed by the line never replaces one timed by the word. So a
+/// slow source holds nothing up. A source that can no longer be shown is dropped, and its
+/// request with it; all of them are once `show` says nobody takes its answers, or once
+/// something shows and `stopped` comes (another track plays).
+///
+/// The last source (LRCLIB, or the song's own lyrics) matches the song by its length and is
+/// the reference: once its timed lines are known, an answer from an earlier source shows only
+/// if it has the same lyrics at about the same times (`agree::agrees`), and one that shows
+/// already but doesn't gives way to the reference's. Unison is timed by anyone: an entry can be
+/// another text, or timed for another cut of the song.
+async fn as_they_come<T: Weigh>(
+    title: &str,
     sources: Vec<Asking<'_, Option<T>>>,
-    timed_by_word: impl Fn(&T) -> bool,
     stopped: impl Future<Output = ()>,
     mut show: impl FnMut(T) -> bool,
 ) {
+    let last = sources.len().saturating_sub(1);
     let mut asking: Vec<Option<Asking<'_, Option<T>>>> = sources.into_iter().map(Some).collect();
-    // Where the answer shown stands in the order, and whether it's timed by the word.
+    // Where the answer shown stands in the order, whether it's timed by the word, and its
+    // name and lines, to check against the reference's once they come.
     let mut shown: Option<(usize, bool)> = None;
+    let mut shown_lines: Option<(String, Vec<Line>)> = None;
+    let mut reference: Option<(String, Vec<Line>)> = None;
     let mut stopped = std::pin::pin!(stopped);
     while asking.iter().any(Option::is_some) {
         let answer = std::future::poll_fn(|cx| {
@@ -664,16 +701,41 @@ async fn as_they_come<T>(
         .await;
         let Some((rank, answer)) = answer else { return };
         let Some(answer) = answer else { continue };
-        let words = timed_by_word(&answer);
-        if shown.is_none_or(|(at, had_words)| rank < at && (words || !had_words)) {
+        let words = answer.by_word();
+        let named = |a: &T| a.lines().map(|l| (a.name().to_string(), l.to_vec()));
+        let mut misfit = false;
+        if rank == last && rank > 0 {
+            reference = named(&answer);
+            misfit = matches!((&shown_lines, &reference), (Some((name, lines)), Some((r, theirs)))
+                if !agrees(title, name, lines, r, theirs));
+        } else if let (Some(lines), Some((r, theirs))) = (answer.lines(), &reference)
+            && !agrees(title, answer.name(), lines, r, theirs)
+        {
+            continue;
+        }
+        if misfit || shown.is_none_or(|(at, had_words)| rank < at && (words || !had_words)) {
+            let lines = named(&answer);
             if !show(answer) {
                 return;
             }
             shown = Some((rank, words));
-            // Those after it can't take its place any more.
-            asking[rank..].fill_with(|| None);
+            // Those after it can't take its place any more; the reference is still asked
+            // for, to check timed lines against.
+            let checked = rank < last && lines.is_some();
+            asking[rank..if checked { last } else { last + 1 }].fill_with(|| None);
+            shown_lines = lines;
         }
     }
+}
+
+/// Whether `lines`, from `name`, are the lyrics `theirs` (the reference's, from `reference`)
+/// are, timed alike; logs a pass over.
+fn agrees(title: &str, name: &str, lines: &[Line], reference: &str, theirs: &[Line]) -> bool {
+    let agree = featherplay_lyrics::agree::agrees(lines, theirs);
+    if !agree {
+        log!("lyrics {title:?}: passed over {name:?}, not {reference:?}'s lines at their times");
+    }
+    agree
 }
 
 /// LRCLIB's synced lyrics for the track, or what it said short of them.
@@ -744,8 +806,7 @@ async fn look_up(
     sources.push(Box::pin(async {
         Some(lrclib_or_song(&source, use_lrclib, &track).await)
     }));
-    let timed_by_word = |a: &Answer| a.as_ref().is_ok_and(|f| !f.words.is_empty());
-    as_they_come(sources, timed_by_word, stopped, show).await;
+    as_they_come(&track.title, sources, stopped, show).await;
 }
 
 /// LRCLIB's synced lyrics when allowed; short of them, the song's own lyrics (`settle` picks).
@@ -1021,32 +1082,77 @@ mod tests {
     /// An answer in these tests: whose it is, and whether it's timed by the word.
     type Said = (&'static str, bool);
 
+    impl Weigh for Said {
+        fn by_word(&self) -> bool {
+            self.1
+        }
+
+        fn lines(&self) -> Option<&[Line]> {
+            None
+        }
+
+        fn name(&self) -> &str {
+            self.0
+        }
+    }
+
+    /// An answer with its lines: whose it is, whether it's timed by the word, and the lines.
+    type Lined = (&'static str, bool, Vec<Line>);
+
+    impl Weigh for Lined {
+        fn by_word(&self) -> bool {
+            self.1
+        }
+
+        fn lines(&self) -> Option<&[Line]> {
+            Some(&self.2)
+        }
+
+        fn name(&self) -> &str {
+            self.0
+        }
+    }
+
+    /// Whose an answer in these tests is.
+    trait Who {
+        fn who(&self) -> &'static str;
+    }
+
+    impl Who for Said {
+        fn who(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    impl Who for Lined {
+        fn who(&self) -> &'static str {
+            self.0
+        }
+    }
+
     /// What `as_they_come` shows of `sources`, in order, and when, on tokio's paused clock;
     /// and when it ended.
-    async fn shown_until(
-        sources: Vec<Asking<'static, Option<Said>>>,
+    async fn shown_until<T: Weigh + Who + Send + 'static>(
+        sources: Vec<Asking<'static, Option<T>>>,
         stopped: impl Future<Output = ()>,
         mut on_show: impl FnMut(),
     ) -> (Vec<(&'static str, Duration)>, Duration) {
         let start = tokio::time::Instant::now();
         let mut shown = Vec::new();
-        let asked = as_they_come(
-            sources,
-            |s: &Said| s.1,
-            stopped,
-            |s| {
-                shown.push((s.0, start.elapsed()));
-                on_show();
-                true
-            },
-        );
+        let asked = as_they_come("", sources, stopped, |s: T| {
+            shown.push((s.who(), start.elapsed()));
+            on_show();
+            true
+        });
         tokio::time::timeout(Duration::from_secs(60), asked)
             .await
             .expect("ended");
         (shown, start.elapsed())
     }
 
-    async fn shown(sources: Vec<Asking<'static, Option<Said>>>) -> Vec<(&'static str, Duration)> {
+    async fn shown<T: Weigh + Who + Send + 'static>(
+        sources: Vec<Asking<'static, Option<T>>>,
+    ) -> Vec<(&'static str, Duration)> {
         shown_until(sources, std::future::pending(), || {}).await.0
     }
 
@@ -1165,6 +1271,51 @@ mod tests {
         .await;
         let who: Vec<&str> = got.iter().map(|(w, _)| *w).collect();
         assert_eq!(who, ["lrclib", "unison", "lyrictified"]);
+    }
+
+    /// Made-up lines, one every four seconds from `first` ms: the song's (`made_up` false), or
+    /// with every other line another text.
+    fn lines_from(first: u64, made_up: bool) -> Vec<Line> {
+        (0..12u64)
+            .map(|i| Line {
+                start: ms(first + 4000 * i),
+                text: if made_up && i % 2 == 1 {
+                    "Send a parcel to the moon".into()
+                } else {
+                    format!("Verse{i}x line{i}y sung{i}z")
+                },
+            })
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn lyrics_timed_by_the_word_that_arent_the_songs_should_never_replace_ones_that_are() {
+        // (Lyrictified, Unison, LRCLIB). Unison's lines are timed 10 s late (another cut):
+        // LRCLIB's show first and stay; Lyrictified's, the same lines timed by the line, swap
+        // in later as before.
+        let got = shown(vec![
+            after(8000, Some(("lyrictified", false, lines_from(500, false)))),
+            after(300, Some(("unison", true, lines_from(10_500, false)))),
+            after(100, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(got, [("lrclib", ms(100)), ("lyrictified", ms(8000))]);
+        // Unison first, with lines made up: it shows until LRCLIB's lines come, which take its
+        // place; Lyrictified's after that don't (timed by the word, but not the song's either).
+        let got = shown(vec![
+            after(8000, Some(("lyrictified", true, lines_from(500, true)))),
+            after(100, Some(("unison", true, lines_from(500, true)))),
+            after(900, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(got, [("unison", ms(100)), ("lrclib", ms(900))]);
+        // The song's lines timed by the word, a little later than LRCLIB's: they take its place.
+        let got = shown(vec![
+            after(300, Some(("unison", true, lines_from(800, false)))),
+            after(100, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(got, [("lrclib", ms(100)), ("unison", ms(300))]);
     }
 
     #[tokio::test(start_paused = true)]

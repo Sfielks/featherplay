@@ -60,6 +60,12 @@ Notable changes to featherplay, newest first. The format follows
   view no longer keeps 64 MB of graphics memory for as long as it's open: within half a minute of opening it, the memory goes back
   as it does with Frosted glass on (at 1920x1245, 167 → 103 MB of graphics memory and
   297 → 233 MB private). Nothing looks different.
+- **Lyrics timed by the word from another version of the song**: with Lyrics timed by the
+  word on, Unison's lyrics took the place of LRCLIB's even when they weren't the song's: an
+  entry with made-up lines, or timed for another cut, so the lyrics vanished for the intro and
+  ran 10 seconds late. Lyrics timed by the word now show only when their lines match LRCLIB's
+  (or the song's own) at about the same times; if they came first and don't, the matching
+  lyrics take their place as soon as they arrive.
 
 ## [0.9.0] - 2026-12-03
 

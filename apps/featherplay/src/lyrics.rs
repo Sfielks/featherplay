@@ -11,7 +11,9 @@
 //! artist, album and length, and no cookies), all three asked at once; then the song's own timed lyrics
 //! from YouTube Music, then LRCLIB's plain lyrics, then the song's own plain ones (`settle`).
 //! The first answer shows; a source earlier in that order answering later takes its place,
-//! on the line playing, while the track plays, unless it would lose the timing by the word.
+//! on the line playing, while the track plays, unless it would lose the timing by the word,
+//! or its lines aren't the last source's at about the same times (`agree`): those come
+//! matched to the song's length, and lyrics that don't match them give way to them.
 //! Results are kept per track for the session (a bounded map); failures aren't, so the tab asks
 //! again the next time it opens on that track. Nor is the song's plain text when LRCLIB failed
 //! rather than missed: a passing error mustn't hide synced lyrics. Shown, that fallback says
