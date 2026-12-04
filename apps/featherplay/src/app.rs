@@ -866,7 +866,10 @@ pub fn on_event(ev: UiEvent) {
 /// Shown, it sits minimised on the taskbar until Explorer has made that button (or
 /// `BUTTON_WAIT` has passed); restored before, the animation would have nowhere to start
 /// from. With Windows' animations off there's nothing to wait for.
+#[track_caller]
 pub fn show_window(ctx: &Ctx) {
+    // Who asked: a window that comes back by itself names its caller in the log.
+    log!("show window ({})", std::panic::Location::caller());
     mini::close_unpinned();
     // Still on its way to the tray: it stays, and restores out of its taskbar button below.
     close::cancel_hide();
