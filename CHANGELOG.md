@@ -64,7 +64,7 @@ Notable changes to featherplay, newest first. The format follows
   25 MB, most of it the covers' usual cache), and minimised for half a minute, the covers
   the graphics card drew as they scrolled by are no longer copied back into memory. A long
   list, the queue and Up next also hold their songs once instead of several times: with
-  5,000 liked songs playing, about 12 MB less, 18 MB if Liked songs is open as a playlist too.
+  5,000 liked songs playing, about 14 MB less, 19 MB if Liked songs is open as a playlist too.
 
 ### Fixed
 

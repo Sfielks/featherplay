@@ -2,6 +2,8 @@
 //! tokens, an album's or playlist's save toggle, and an artist's subscribe button. Each is
 //! read by its icon or its endpoint, never by its words, so a page in any language reads.
 
+use std::sync::Arc;
+
 use featherplay_core::model::{ArtistId, LibraryToggle, PlaylistId};
 use serde_json::Value;
 
@@ -20,13 +22,13 @@ const FEEDBACK_TOKEN: &str = "/feedbackEndpoint/feedbackToken";
 /// `playlistPanelVideoRenderer`, `musicTwoRowItemRenderer`): whether the song is saved, and
 /// the tokens that save and remove it. `None` when the menu has no such item, or either
 /// token is missing.
-pub(super) fn row_library(r: &Value) -> Option<Box<LibraryToggle>> {
+pub(super) fn row_library(r: &Value) -> Option<Arc<LibraryToggle>> {
     r.pointer(ROW_MENU)?
         .as_array()?
         .iter()
         .filter_map(|item| item.get("toggleMenuServiceItemRenderer"))
         .find_map(toggle)
-        .map(Box::new)
+        .map(Arc::new)
 }
 
 fn toggle(t: &Value) -> Option<LibraryToggle> {
@@ -137,7 +139,7 @@ mod tests {
     #[test]
     fn the_bookmark_says_saved_by_its_toggle_and_the_books_by_their_icon() {
         let toggle = |saved: bool, add: &str, remove: &str| {
-            Some(Box::new(LibraryToggle {
+            Some(Arc::new(LibraryToggle {
                 saved,
                 add: add.into(),
                 remove: remove.into(),

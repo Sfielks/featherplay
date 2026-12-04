@@ -108,3 +108,47 @@ fn forgetting_a_list_drops_it_for_every_identity_and_keeps_the_others() {
         .forget(LibraryList::Home)
         .expect("forget with no cache");
 }
+
+/// A song's library tokens go in its cached row and come back with it (the song menu offers
+/// Save to library from a list shown from the cache), shared by the track's copies; a file
+/// from before the tokens loads too.
+#[test]
+fn library_tokens_are_kept_and_older_files_load() {
+    let home = TestHome::new("library-tokens");
+    let cache = home.cache();
+    let tokens = std::sync::Arc::new(featherplay_core::model::LibraryToggle {
+        saved: false,
+        add: "add-token".into(),
+        remove: "remove-token".into(),
+    });
+    let with = Track {
+        library: Some(tokens.clone()),
+        ..track("t")
+    };
+    let copy = with.clone();
+    assert!(std::sync::Arc::ptr_eq(
+        copy.library.as_ref().expect("tokens"),
+        &tokens
+    ));
+    cache
+        .save("", LibraryList::Songs, &vec![with.clone(), track("u")])
+        .expect("save");
+    let read = cache
+        .load::<Vec<Track>>("", LibraryList::Songs)
+        .expect("load");
+    assert_eq!(read, [with, track("u")]);
+
+    let old = r#"[{"id":"v","title":"Old","artists":[],"album":null,"duration":null,
+        "video_type":"Song","thumbnail":null,"like":"Like"}]"#;
+    let file = home
+        .paths()
+        .cache
+        .join("library")
+        .join("own")
+        .join("songs.json");
+    fs::write(&file, old).expect("old file");
+    let read = cache
+        .load::<Vec<Track>>("", LibraryList::Songs)
+        .expect("old file loads");
+    assert_eq!(read[0].library, None);
+}

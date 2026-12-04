@@ -409,11 +409,13 @@ mod tests {
         assert!(!Rc::ptr_eq(&first[1], &again[1]));
         assert_eq!(find("s2").map(|t| t.title), Some("Two, retitled".into()));
 
-        let tokens = Some(Box::new(featherplay_core::model::LibraryToggle {
-            saved: false,
-            add: "a".into(),
-            remove: "r".into(),
-        }));
+        let tokens = Some(std::sync::Arc::new(
+            featherplay_core::model::LibraryToggle {
+                saved: false,
+                add: "a".into(),
+                remove: "r".into(),
+            },
+        ));
         let with = share(vec![Track {
             library: tokens.clone(),
             ..track("s3", "Three")
@@ -431,11 +433,13 @@ mod tests {
     #[test]
     fn a_copy_without_library_tokens_keeps_the_known_ones() {
         let toggle = |add: &str| {
-            Some(Box::new(featherplay_core::model::LibraryToggle {
-                saved: false,
-                add: add.into(),
-                remove: "r".into(),
-            }))
+            Some(std::sync::Arc::new(
+                featherplay_core::model::LibraryToggle {
+                    saved: false,
+                    add: add.into(),
+                    remove: "r".into(),
+                },
+            ))
         };
         let with = Track {
             library: toggle("a1"),

@@ -530,7 +530,7 @@ struct Row {
     artists: Vec<ArtistRef>,
     thumbnail: Option<String>,
     /// A song row's "Save to library" item (`library::row_library`).
-    library: Option<Box<featherplay_core::model::LibraryToggle>>,
+    library: Option<std::sync::Arc<featherplay_core::model::LibraryToggle>>,
 }
 
 impl Extra {

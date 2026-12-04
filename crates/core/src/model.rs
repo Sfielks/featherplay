@@ -1,6 +1,7 @@
 //! Track and session types shared by every crate.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -64,9 +65,11 @@ pub struct Track {
     pub counterpart: Option<Box<Track>>,
     /// The song's place in the account's library, as its row's menu offers it ("Save to
     /// library"). `None` where the row has no such item: signed out, most videos, and what
-    /// earlier versions saved. Boxed: most lists hold many tracks, and the tokens are long.
+    /// earlier versions saved. Shared: the tokens are long (two of 120-160 characters, some
+    /// 400 bytes a song held), and a copy of the track (a list's play into the queue, the
+    /// queue's state for the window, the session) holds the same ones, not another copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub library: Option<Box<LibraryToggle>>,
+    pub library: Option<Arc<LibraryToggle>>,
 }
 
 /// Whether a song is in the account's library, and the two feedback tokens its row carries:
