@@ -69,7 +69,7 @@ pub fn tracks() -> Vec<Track> {
     LIST.with(|l| {
         l.borrow()
             .as_ref()
-            .map(|list| list.tracks.clone())
+            .map(TrackList::to_vec)
             .unwrap_or_default()
     })
 }
@@ -79,7 +79,7 @@ pub fn has_track(id: &str) -> bool {
     LIST.with(|l| {
         l.borrow()
             .as_ref()
-            .is_some_and(|list| list.tracks.iter().any(|t| t.id.0 == id))
+            .is_some_and(|list| list.tracks().iter().any(|t| t.id.0 == id))
     })
 }
 

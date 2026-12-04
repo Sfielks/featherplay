@@ -19,6 +19,7 @@ pub mod grid;
 pub mod history;
 pub mod home;
 pub mod library;
+pub mod list_rows;
 pub mod now_playing;
 pub mod playlist;
 pub mod search;

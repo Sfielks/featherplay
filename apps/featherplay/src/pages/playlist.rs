@@ -60,6 +60,11 @@ pub fn restore_covers(covers: &crate::covers::Covers) {
     with_list(|l| l.restore_covers(covers));
 }
 
+/// The list shows rows `first` to `last` (`TrackList::rows_shown`).
+pub fn rows_shown(covers: &crate::covers::Covers, first: i32, last: i32) {
+    with_list(|l| l.rows_shown(covers, first, last));
+}
+
 /// Updates `liked` on `rows` matching `id` without cloning non-matching `TrackRow`s.
 pub fn set_liked(rows: &slint::ModelRc<crate::ui::TrackRow>, id: &str, liked: bool) {
     LIST.with(|l| content::set_liked_cell(l, rows, id, liked));
@@ -319,7 +324,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                         with_list(|l| {
                             l.append(more);
                             l.entries.extend(entries);
-                            set_meta(ui, &l.tracks);
+                            set_meta(ui, &l.tracks());
                         });
                     }
                     if here || joined {
@@ -341,7 +346,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                                 with_list(|l| {
                                     let whole = Playlist {
                                         summary,
-                                        tracks: l.tracks.clone(),
+                                        tracks: l.to_vec(),
                                         pages,
                                         entries: l.entries.clone(),
                                         editable: l.editable,
@@ -463,7 +468,7 @@ fn header_cover(ctx: &Rc<Ctx>, ui: &AppWindow, url: &str) {
 
 /// The header's song count and length, for the songs arrived so far. An empty playlist
 /// says it has no songs yet, and one made here this run that it's private.
-fn set_meta(ui: &AppWindow, tracks: &[Track]) {
+fn set_meta<T: std::borrow::Borrow<Track>>(ui: &AppWindow, tracks: &[T]) {
     let data = ui.global::<PlaylistData>();
     if tracks.is_empty() {
         let made = crate::playlist_menu::made_here(&data.get_id());

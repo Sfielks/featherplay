@@ -34,9 +34,8 @@ use crate::ui::{
 const SETTLE: Duration = Duration::from_millis(300);
 /// The rows sent at most: the controller resolves no more for one screen.
 const ROWS: usize = crate::controller::PREPARE_ROWS;
-/// Rows past a list's last on screen that still count for the mark: those under the bar,
-/// which floats over the pages (`Theme.bar-clear`, under two rows).
-const UNDER_BAR: usize = 2;
+/// Rows past a list's last on screen that still count for the mark: those under the bar.
+const UNDER_BAR: usize = crate::pages::content::UNDER_BAR;
 
 /// A list's rows on screen: a list, its part (a Home shelf, a side panel), first, last.
 type Shown = (SongList, i32, i32, i32);
@@ -98,9 +97,12 @@ pub fn init(ctx: &Rc<Ctx>) {
             let Some(ctx) = c.upgrade() else { return };
             let on = is_on(list, part, ctx.current_page().kind());
             let last = if on { last } else { -1 };
-            // Up next asks for its covers by the same rows.
+            // Up next and the long page lists ask for their covers, and let go of those far
+            // off, by the same rows.
             if list == SongList::UpNext {
                 crate::queue_panel::rows_shown(&ctx, part, first, last);
+            } else {
+                crate::pages::content::rows_shown(&ctx, list, first, last);
             }
             shown(list, part, first, last);
             marks(&ctx);
@@ -167,9 +169,16 @@ pub fn marks(ctx: &Ctx) {
                 SongList::Home => (0, rows.row_count()),
                 _ => (first, last + UNDER_BAR),
             };
-            (first..=last)
-                .filter_map(|i| rows.row_data(i))
-                .any(|r| r.playing)
+            // A page list's rows aren't made for it (`ListRows`).
+            match rows
+                .as_any()
+                .downcast_ref::<crate::pages::list_rows::ListRows>()
+            {
+                Some(list) => (first..=last).any(|i| list.playing(i)),
+                None => (first..=last)
+                    .filter_map(|i| rows.row_data(i))
+                    .any(|r| r.playing),
+            }
         })
     }) || (ctx.current_page().kind() == PageKind::Artist
         && ui

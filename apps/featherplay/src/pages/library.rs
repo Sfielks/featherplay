@@ -128,6 +128,11 @@ pub fn restore_covers(covers: &crate::covers::Covers) {
     each_list(|l| l.restore_covers(covers));
 }
 
+/// The song list shown shows rows `first` to `last` (`TrackList::rows_shown`).
+pub fn rows_shown(ctx: &Ctx, first: i32, last: i32) {
+    with_shown(ctx, |l| l.rows_shown(&ctx.covers, first, last));
+}
+
 /// Updates `liked` on both song lists' rows matching `id` (`rows` is the one shown, if any).
 pub fn set_liked(rows: &slint::ModelRc<crate::ui::TrackRow>, id: &str, liked: bool) {
     let mut done = false;

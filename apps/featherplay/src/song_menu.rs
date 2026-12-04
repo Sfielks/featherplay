@@ -75,6 +75,15 @@ pub fn remember<'a>(tracks: impl IntoIterator<Item = &'a Track>) {
     });
 }
 
+/// A page list's tracks, remembered as `remember` does, each in an `Rc` the list holds.
+pub fn share(tracks: Vec<Track>) -> Vec<Rc<Track>> {
+    remember(&tracks);
+    // Not `collect`ed from `tracks`: that would keep their allocation, 22 times the size.
+    let mut shared = Vec::with_capacity(tracks.len());
+    shared.extend(tracks.into_iter().map(Rc::new));
+    shared
+}
+
 /// A remembered track, by id.
 pub fn find(id: &str) -> Option<Track> {
     KNOWN.with(|k| k.borrow().get(id).cloned())

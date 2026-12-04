@@ -13,15 +13,15 @@ use featherplay_controller::playlist_edit::{self, Moved};
 use featherplay_core::model::{AlbumId, ArtistRef, PlaylistId, Track, TrackId};
 use featherplay_core::{tr, trn};
 use featherplay_ytm::{ApiError, EntryId, PlaylistPart};
-use slint::{Image, Model, ModelRc, SharedString, VecModel};
+use slint::{Image, Model, ModelRc};
 
 use crate::app::Ctx;
 use crate::controller::{Action, PlayerState, PlayingFrom, QueueAction};
 use crate::covers::Covers;
+use crate::pages::list_rows::ListRows;
 use crate::pages::{ahead, artist, history, library, playlist, search, stats};
 use crate::song_menu;
-use crate::ui::{CardItem, ItemKind, PageKind, TrackRow};
-use crate::ui_bridge::{model, to_rows, to_rows_after};
+use crate::ui::{CardItem, ItemKind, PageKind, SongList, TrackRow};
 
 /// Row covers, in logical pixels.
 pub const ROW_COVER: u32 = 40;
@@ -29,11 +29,24 @@ pub const ROW_COVER: u32 = 40;
 pub const CARD_COVER: u32 = 200;
 /// The header cover of an album, playlist or artist.
 pub const HEADER_COVER: u32 = 232;
+/// Rows either side of those on screen whose covers are asked for before they show: a
+/// scroll's next rows have theirs already, even back over rows whose covers were let go of.
+const AHEAD: usize = 10;
+/// Rows either side of those on screen whose covers a long list keeps; those further off are
+/// let go of as it scrolls (`TrackList::rows_shown`). A 5,000-song list scrolled to its end
+/// held every row's cover, 72 MB at 150 %; the rows kept now hold some 2 MB, and the covers
+/// let go of stay in the covers' own in-memory cache a while, so a row scrolled back to
+/// shows its cover at once.
+const KEEP: usize = 60;
+/// Rows past a list's last on screen that still show: those under the bar, which floats over
+/// the pages (`Theme.bar-clear`, under two rows).
+pub const UNDER_BAR: usize = 2;
 
-/// A page's tracks and the rows showing them, in the same order.
+/// A page's tracks and the rows showing them, in the same order (`ListRows`: each row made
+/// from its track as Slint asks for it). The tracks are shared with the song menu's
+/// (`song_menu::share`), so a long list isn't held twice.
 pub struct TrackList {
-    pub tracks: Vec<Track>,
-    pub rows: Rc<VecModel<TrackRow>>,
+    pub rows: Rc<ListRows>,
     /// The Up next panel's "Playing from" for a play from this list ("Liked songs", a
     /// playlist's title) and its page; an empty label lets the controller name it (an
     /// album, a radio).
@@ -44,6 +57,9 @@ pub struct TrackList {
     released_for_hide: Vec<usize>,
     /// Bumped when `release_covers` drops row covers, so late decodes don't repopulate hidden rows.
     cover_generation: Rc<Cell<u64>>,
+    /// The rows on screen, first to last, as the list last said (`rows_shown`); `None` before
+    /// it has or when it shows none. Late covers for rows outside its `KEEP` window are dropped.
+    shown: Rc<Cell<Option<(usize, usize)>>>,
     playing: Option<Playing>,
     /// While the list's songs are still arriving (a long playlist's later pages): where a
     /// play from it is noted, so the songs to come join its queue.
@@ -135,13 +151,15 @@ impl TrackList {
     /// Builds the rows (numbered from 1), marks the playing one and lets the song menu
     /// find the tracks. Returns the model to hand to Slint.
     pub fn new(tracks: Vec<Track>, ctx: &Ctx) -> (TrackList, ModelRc<TrackRow>) {
-        song_menu::remember(&tracks);
-        let (rows, model) = model(to_rows(&tracks));
+        let tracks = song_menu::share(tracks);
+        let asked = vec![false; tracks.len()];
+        let rows = Rc::new(ListRows::new(tracks));
+        let model = ModelRc::from(rows.clone());
         let mut list = TrackList {
-            asked: vec![false; tracks.len()],
+            asked,
             released_for_hide: Vec::new(),
             cover_generation: Rc::new(Cell::new(0)),
-            tracks,
+            shown: Rc::new(Cell::new(None)),
             rows,
             from: PlayingFrom::default(),
             playing: None,
@@ -154,45 +172,48 @@ impl TrackList {
         (list, model)
     }
 
+    /// The tracks, in row order.
+    pub fn tracks(&self) -> std::cell::Ref<'_, Vec<Rc<Track>>> {
+        self.rows.tracks()
+    }
+
+    /// A copy of the tracks, to hand on (a play, a page kept for later).
+    pub fn to_vec(&self) -> Vec<Track> {
+        self.tracks().iter().map(|t| Track::clone(t)).collect()
+    }
+
     /// Shows `tracks` in place of the current ones, in the same model: only the rows that
-    /// changed are set, so a list on screen keeps its scroll position and doesn't flash. A
+    /// changed are told of, so a list on screen keeps its scroll position and doesn't flash. A
     /// song still in the list keeps the cover already loaded for it, wherever it moved.
     ///
     /// Returns the rows to load a cover for now (`need_cover`): a row Slint has already made
     /// asks only once (`init`), so a new song in its place (the newest at History's top)
     /// would otherwise stay without one.
     pub fn replace(&mut self, tracks: Vec<Track>, state: Option<&PlayerState>) -> Vec<usize> {
-        song_menu::remember(&tracks);
+        let tracks = song_menu::share(tracks);
         // Only the rows asked for can have one.
-        let mut covers: HashMap<SharedString, Image> = HashMap::new();
-        for (i, _) in self.asked.iter().enumerate().filter(|(_, asked)| **asked) {
-            if let Some(row) = self.rows.row_data(i)
-                && row.cover.size().width > 0
+        let mut by_id: HashMap<&str, Image> = HashMap::new();
+        let old = self.rows.tracks().clone();
+        for (i, t) in old.iter().enumerate() {
+            if self.asked.get(i) == Some(&true)
+                && let Some(cover) = self.rows.cover(i)
             {
-                covers.insert(row.id, row.cover);
+                by_id.insert(t.id.0.as_str(), cover);
             }
         }
         let mut asked = Vec::with_capacity(tracks.len());
-        for (i, mut row) in to_rows(&tracks).into_iter().enumerate() {
-            let cover = covers.get(row.id.as_str());
+        let mut covers = HashMap::new();
+        for (i, t) in tracks.iter().enumerate() {
+            let cover = by_id.get(t.id.0.as_str());
             asked.push(cover.is_some());
             if let Some(img) = cover {
-                row.cover = img.clone();
-            }
-            if i < self.rows.row_count() {
-                if self.rows.row_data(i).as_ref() != Some(&row) {
-                    self.rows.set_row_data(i, row);
-                }
-            } else {
-                self.rows.push(row);
+                covers.insert(i, img.clone());
             }
         }
-        while self.rows.row_count() > tracks.len() {
-            self.rows.remove(self.rows.row_count() - 1);
-        }
+        drop(by_id);
+        self.rows.set_tracks(tracks, covers);
         let made = std::mem::replace(&mut self.asked, asked);
         self.released_for_hide.clear();
-        self.tracks = tracks;
         self.entries.clear();
         self.playing = None;
         self.follow(state);
@@ -208,27 +229,19 @@ impl TrackList {
         if tracks.is_empty() {
             return;
         }
-        song_menu::remember(&tracks);
-        let base = self.tracks.len();
-        let playing = self.playing.as_ref();
-        let rows: Vec<TrackRow> = to_rows_after(&tracks, base)
-            .into_iter()
-            .zip(&tracks)
-            .map(|(mut row, t)| {
-                row.playing = playing.is_some_and(|p| p.is(&t.id));
-                row
-            })
-            .collect();
-        self.rows.extend(rows);
-        self.asked.resize(base + tracks.len(), false);
-        self.tracks.extend(tracks);
+        let tracks = song_menu::share(tracks);
+        let n = self.rows.len() + tracks.len();
+        let playing = self.playing.clone();
+        self.rows
+            .extend(tracks, |t| playing.as_ref().is_some_and(|p| p.is(&t.id)));
+        self.asked.resize(n, false);
     }
 
     /// Moves the rows at `picked` together to right before the row at `before`, or to the
     /// end (`playlist_edit::move_rows`): the songs, their entries and the rows shown, which
     /// keep their covers and marks. The moves to send, or `None` when nothing moved.
     pub fn move_rows(&mut self, picked: &[usize], before: Option<usize>) -> Option<Moved> {
-        let mut order: Vec<usize> = (0..self.tracks.len()).collect();
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
         let moved = playlist_edit::move_rows(&mut order, &mut self.entries, picked, before)?;
         self.reorder(&order);
         Some(moved)
@@ -236,7 +249,7 @@ impl TrackList {
 
     /// Puts the list back as it was before `moved` (its write failed); `false` if it can't.
     pub fn put_back(&mut self, moved: &Moved) -> bool {
-        let mut order: Vec<usize> = (0..self.tracks.len()).collect();
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
         if !moved.put_back(&mut order, &mut self.entries) {
             return false;
         }
@@ -245,8 +258,7 @@ impl TrackList {
     }
 
     /// Row `i` becomes the one that was at `order[i]`: the songs, their covers asked and the
-    /// rows shown (numbered by their new place). Only the rows that changed are set, and
-    /// nothing is copied but the rows' data.
+    /// rows shown (numbered by their new place). Only the rows that changed are told of.
     fn reorder(&mut self, order: &[usize]) {
         // The rows that move lie between the first and the last that changed place.
         let changed = |(i, &was): (usize, &usize)| i != was;
@@ -261,34 +273,25 @@ impl TrackList {
                 .position(changed)
                 .unwrap_or(0);
         let window: Vec<usize> = order[lo..hi].iter().map(|&was| was - lo).collect();
-        permute(&mut self.tracks[lo..hi], &window);
         permute(&mut self.asked[lo..hi], &window);
         self.released_for_hide.clear();
-        let mut rows: Vec<Option<TrackRow>> = (lo..hi).map(|i| self.rows.row_data(i)).collect();
-        for (k, &was) in window.iter().enumerate() {
-            if k != was
-                && let Some(mut row) = rows[was].take()
-            {
-                row.index = (lo + k + 1).to_string().into();
-                self.rows.set_row_data(lo + k, row);
-            }
-        }
+        self.rows.permute(lo, &window);
     }
 
     /// Resolves the first row's stream ahead: when a list opens, it's the likeliest click
     /// and what Play starts with. Only that row (the controller bounds resolves ahead).
     pub fn hint_first(&self, ctx: &Ctx) {
-        if let Some(t) = self.tracks.first() {
+        if let Some(t) = self.tracks().first() {
             ctx.send(Action::Prefetch {
                 id: t.id.clone(),
-                track: Some(t.clone()),
+                track: Some(Track::clone(t)),
             });
         }
     }
 
     /// Loads every row's cover now (short lists).
     pub fn fill_covers(&mut self, covers: &Covers) {
-        for i in 0..self.tracks.len() {
+        for i in 0..self.rows.len() {
             self.need_cover(covers, i);
         }
     }
@@ -304,35 +307,65 @@ impl TrackList {
                 continue;
             }
             *asked = false;
-            if let Some(mut row) = self.rows.row_data(i)
-                && row.cover.size().width > 0
-            {
-                row.cover = Image::default();
-                self.rows.set_row_data(i, row);
-            }
+            self.rows.set_cover(i, Image::default());
         }
     }
 
-    /// Drops decoded row covers that aren't kept on the GPU, remembering which rows were released
-    /// so `restore_covers` reloads them when the window shows again (Slint `ListView` rows only
-    /// emit `cover-needed` once in `init`, and short lists use `fill_covers`). Visible GPU-drawn
-    /// rows keep their covers across `let_go` so the first restored frame never flashes blank.
+    /// The list shows rows `first` to `last` (none when `last < first`), as it opens and as it
+    /// scrolls (`ShownRows`): the covers of the rows `AHEAD` either side are asked for, and
+    /// those of rows more than `KEEP` away are let go of (asked for again as they come back:
+    /// from the covers' in-memory cache, at once, when it still has them).
+    pub fn rows_shown(&mut self, covers: &Covers, first: i32, last: i32) {
+        let (Ok(first), Ok(last)) = (usize::try_from(first), usize::try_from(last)) else {
+            self.shown.set(None);
+            return;
+        };
+        if last < first || self.asked.is_empty() {
+            self.shown.set(None);
+            return;
+        }
+        self.shown.set(Some((first, last)));
+        let keep = first.saturating_sub(KEEP)..=last.saturating_add(KEEP);
+        for (i, asked) in self.asked.iter_mut().enumerate() {
+            if !*asked || keep.contains(&i) {
+                continue;
+            }
+            *asked = false;
+            self.rows.set_cover(i, Image::default());
+        }
+        self.released_for_hide.retain(|i| keep.contains(i));
+        let end = last.saturating_add(AHEAD).min(self.asked.len() - 1);
+        for i in first.saturating_sub(AHEAD)..=end {
+            self.need_cover(covers, i);
+        }
+    }
+
+    /// Drops decoded row covers but those the GPU has drawn on screen, remembering which rows
+    /// were released so `restore_covers` reloads them when the window shows again (Slint
+    /// `ListView` rows only emit `cover-needed` once in `init`, and short lists use
+    /// `fill_covers`). The rows on screen keep their GPU-drawn covers across `let_go` (read back
+    /// into pixels as the GPU goes) so the first restored frame never flashes blank; the rest go,
+    /// though the GPU drew them as they scrolled by. A list that hasn't said which rows it shows
+    /// keeps every GPU-drawn cover.
     pub fn release_off_gpu_covers(&mut self) {
         self.cover_generation
             .set(self.cover_generation.get().wrapping_add(1));
         self.released_for_hide.clear();
+        let on_screen = self
+            .shown
+            .get()
+            .map(|(first, last)| first..=last.saturating_add(UNDER_BAR));
         for (i, asked) in self.asked.iter_mut().enumerate() {
             if !*asked {
                 continue;
             }
-            if let Some(mut row) = self.rows.row_data(i)
-                && row.cover.size().width > 0
-            {
-                if i_slint_renderer_skia::is_cover_on_gpu(&row.cover) {
+            if let Some(cover) = self.rows.cover(i) {
+                if i_slint_renderer_skia::is_cover_on_gpu(&cover)
+                    && on_screen.as_ref().is_none_or(|r| r.contains(&i))
+                {
                     continue;
                 }
-                row.cover = Image::default();
-                self.rows.set_row_data(i, row);
+                self.rows.set_cover(i, Image::default());
             }
             *asked = false;
             self.released_for_hide.push(i);
@@ -351,25 +384,23 @@ impl TrackList {
         }
     }
 
-    /// Whether `model` is backed by this `TrackList`'s `VecModel`.
+    /// Whether `model` is this list's rows.
     pub fn owns_model(&self, model: &ModelRc<TrackRow>) -> bool {
-        model
-            .as_any()
-            .downcast_ref::<VecModel<TrackRow>>()
-            .is_some_and(|m| std::ptr::eq(m, &*self.rows))
+        self.rows.is(model)
     }
 
-    /// Sets `liked` on every row matching `id`, scanning `self.tracks` by reference so
-    /// non-matching rows never clone a `TrackRow`.
+    /// Sets `liked` on every row matching `id`, scanning the tracks by reference so no row
+    /// is made.
     pub fn set_liked(&self, id: &str, liked: bool) {
-        for (i, t) in self.tracks.iter().enumerate() {
-            if t.id.0 == id
-                && let Some(mut row) = self.rows.row_data(i)
-                && row.liked != liked
-            {
-                row.liked = liked;
-                self.rows.set_row_data(i, row);
-            }
+        let rows: Vec<usize> = self
+            .tracks()
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.id.0 == id)
+            .map(|(i, _)| i)
+            .collect();
+        for i in rows {
+            self.rows.set_liked(i, liked);
         }
     }
 
@@ -388,24 +419,30 @@ impl TrackList {
             return;
         }
         *asked = true;
-        let Some(url) = self.tracks[i].thumbnail.as_deref() else {
-            return;
+        let (url, id) = {
+            let tracks = self.tracks();
+            let Some(url) = tracks[i].thumbnail.clone() else {
+                return;
+            };
+            (url, tracks[i].id.0.clone())
         };
         let weak = Rc::downgrade(&self.rows);
-        let id = self.tracks[i].id.0.clone();
         let generation = self.cover_generation.clone();
         let expected = generation.get();
-        covers.load(url, ROW_COVER, move |img| {
-            if generation.get() != expected {
+        let shown = self.shown.clone();
+        covers.load(&url, ROW_COVER, move |img| {
+            // Let go of since (`rows_shown`): scrolled far off while it was decoded.
+            let far = shown.get().is_some_and(|(first, last)| {
+                i < first.saturating_sub(KEEP) || i > last.saturating_add(KEEP)
+            });
+            if generation.get() != expected || far {
                 return;
             }
             let Some(rows) = weak.upgrade() else { return };
             // The row is still the one the cover was asked for.
-            if let Some(mut row) = rows.row_data(i)
-                && row.id.as_str() == id
-            {
-                row.cover = img;
-                rows.set_row_data(i, row);
+            let same = rows.tracks().get(i).is_some_and(|t| t.id.0 == id);
+            if same {
+                rows.set_cover(i, img);
             }
         });
     }
@@ -429,32 +466,36 @@ impl TrackList {
         if self.playing.as_ref() == playing {
             return;
         }
-        for (i, t) in self.tracks.iter().enumerate() {
-            let now = playing.is_some_and(|p| p.is(&t.id));
-            let was = self.playing.as_ref().is_some_and(|p| p.is(&t.id));
-            if now != was
-                && let Some(mut row) = self.rows.row_data(i)
-            {
-                row.playing = now;
-                self.rows.set_row_data(i, row);
-            }
+        let changes: Vec<(usize, bool)> = self
+            .tracks()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let now = playing.is_some_and(|p| p.is(&t.id));
+                let was = self.playing.as_ref().is_some_and(|p| p.is(&t.id));
+                (now != was).then_some((i, now))
+            })
+            .collect();
+        for (i, now) in changes {
+            self.rows.set_playing(i, now);
         }
         self.playing = playing.cloned();
     }
 
     /// Plays the list from `start`.
     pub fn play(&self, ctx: &Ctx, start: usize, radio: bool) {
-        if start < self.tracks.len() {
-            self.send_play(ctx, self.tracks.clone(), start, radio, false);
+        if start < self.rows.len() {
+            self.send_play(ctx, self.to_vec(), start, radio, false);
         }
     }
 
     /// Plays track `i` alone, with its radio after it (search results, Home cards).
     pub fn play_one(&self, ctx: &Ctx, i: usize) {
-        if let Some(t) = self.tracks.get(i) {
+        let track = self.tracks().get(i).map(|t| Track::clone(t));
+        if let Some(t) = track {
             started_play();
             ctx.send(Action::Play {
-                tracks: vec![t.clone()],
+                tracks: vec![t],
                 start: 0,
                 radio: true,
             });
@@ -463,8 +504,8 @@ impl TrackList {
 
     /// Plays the list in a random order.
     pub fn shuffle(&self, ctx: &Ctx) {
-        if !self.tracks.is_empty() {
-            self.send_play(ctx, shuffled(&self.tracks, seed()), 0, false, true);
+        if !self.rows.is_empty() {
+            self.send_play(ctx, shuffled(&self.to_vec(), seed()), 0, false, true);
         }
     }
 
@@ -494,8 +535,8 @@ impl TrackList {
     /// The track id and next liked state for row `i`, so callers can release any `RefCell`
     /// borrow before invoking `song_menu::set_like` (which re-enters `set_liked` across pages).
     pub fn toggle_like_target(&self, i: usize) -> Option<(TrackId, bool)> {
-        let row = self.rows.row_data(i)?;
-        Some((TrackId(row.id.to_string()), !row.liked))
+        let id = self.tracks().get(i)?.id.clone();
+        Some((id, !self.rows.liked(i)))
     }
 }
 
@@ -533,6 +574,16 @@ pub fn release_active_page_off_gpu(shown: PageKind) {
         PageKind::Search => search::release_off_gpu_covers(),
         PageKind::Artist => artist::release_off_gpu_covers(),
         PageKind::Stats => stats::release_off_gpu_covers(),
+        _ => {}
+    }
+}
+
+/// A page's song list shows rows `first` to `last` (`ShownRows`): the long lists' covers follow
+/// (`TrackList::rows_shown`). The others load all their covers or have none.
+pub fn rows_shown(ctx: &Ctx, list: SongList, first: i32, last: i32) {
+    match list {
+        SongList::Playlist => playlist::rows_shown(&ctx.covers, first, last),
+        SongList::Liked => library::rows_shown(ctx, first, last),
         _ => {}
     }
 }
@@ -632,8 +683,8 @@ pub fn songs(n: usize) -> String {
 
 /// The length of a list: `"1 hour 14 minutes"`, `"48 minutes"`, `"1 minute"`. `None` when
 /// no track has a duration. No comma inside, so it can follow a song count after one.
-pub fn total_length(tracks: &[Track]) -> Option<String> {
-    let total: Duration = tracks.iter().filter_map(|t| t.duration).sum();
+pub fn total_length<T: std::borrow::Borrow<Track>>(tracks: &[T]) -> Option<String> {
+    let total: Duration = tracks.iter().filter_map(|t| t.borrow().duration).sum();
     if total.is_zero() {
         return None;
     }
@@ -941,13 +992,14 @@ mod tests {
 
     #[test]
     fn replacing_the_tracks_updates_rows_in_place_and_keeps_loaded_covers() {
-        let old = vec![track("a", &[], 1), track("b", &[], 1)];
-        let (rows, model) = model(to_rows(&old));
+        let old = [track("a", &[], 1), track("b", &[], 1)];
+        let rows = Rc::new(ListRows::new(old.iter().cloned().map(Rc::new).collect()));
+        let model = ModelRc::from(rows.clone());
         let mut list = TrackList {
             asked: vec![true, true],
             released_for_hide: Vec::new(),
             cover_generation: Rc::new(Cell::new(0)),
-            tracks: old,
+            shown: Rc::new(Cell::new(None)),
             rows,
             from: PlayingFrom::default(),
             playing: None,
@@ -990,13 +1042,14 @@ mod tests {
     /// and the rows shown stay as they were (their covers too), so nothing on screen moves.
     #[test]
     fn appended_tracks_follow_the_rows_shown_numbered_on() {
-        let old = vec![track("a", &[], 1), track("b", &[], 1)];
-        let (rows, model) = model(to_rows(&old));
+        let old = [track("a", &[], 1), track("b", &[], 1)];
+        let rows = Rc::new(ListRows::new(old.iter().cloned().map(Rc::new).collect()));
+        let model = ModelRc::from(rows.clone());
         let mut list = TrackList {
             asked: vec![true, false],
             released_for_hide: Vec::new(),
             cover_generation: Rc::new(Cell::new(0)),
-            tracks: old,
+            shown: Rc::new(Cell::new(None)),
             rows,
             from: PlayingFrom::default(),
             playing: None,
@@ -1027,7 +1080,7 @@ mod tests {
         assert!(row(2).playing, "the playing song arrived unmarked");
         assert!(!row(3).playing);
         assert_eq!(list.asked, [true, false, false, false]);
-        assert_eq!(list.tracks.len(), 4);
+        assert_eq!(list.rows.len(), 4);
     }
 
     /// The list marks the current track's row, or the music video's that it plays in the
@@ -1035,13 +1088,14 @@ mod tests {
     #[test]
     fn the_list_follows_the_current_track() {
         use featherplay_core::model::{RepeatMode, VideoType};
-        let tracks = vec![track("a", &[], 1), track("v", &[], 1)];
-        let (rows, model) = model(to_rows(&tracks));
+        let tracks = [track("a", &[], 1), track("v", &[], 1)];
+        let rows = Rc::new(ListRows::new(tracks.iter().cloned().map(Rc::new).collect()));
+        let model = ModelRc::from(rows.clone());
         let mut list = TrackList {
             asked: vec![false; 2],
             released_for_hide: Vec::new(),
             cover_generation: Rc::new(Cell::new(0)),
-            tracks,
+            shown: Rc::new(Cell::new(None)),
             rows,
             from: PlayingFrom::default(),
             playing: None,
@@ -1123,13 +1177,14 @@ mod tests {
 
     #[test]
     fn release_covers_clears_loaded_rows_and_resets_asked() {
-        let tracks = vec![track("a", &[], 1), track("b", &[], 1), track("c", &[], 1)];
-        let (rows, model) = model(to_rows(&tracks));
+        let tracks = [track("a", &[], 1), track("b", &[], 1), track("c", &[], 1)];
+        let rows = Rc::new(ListRows::new(tracks.iter().cloned().map(Rc::new).collect()));
+        let model = ModelRc::from(rows.clone());
         let mut list = TrackList {
             asked: vec![true, false, true],
             released_for_hide: Vec::new(),
             cover_generation: Rc::new(Cell::new(0)),
-            tracks,
+            shown: Rc::new(Cell::new(None)),
             rows,
             from: PlayingFrom::default(),
             playing: None,
@@ -1153,13 +1208,14 @@ mod tests {
 
     #[test]
     fn release_off_gpu_covers_records_released_rows_and_set_liked_updates_matches() {
-        let tracks = vec![track("a", &[], 1), track("b", &[], 1), track("a", &[], 1)];
-        let (rows, model) = model(to_rows(&tracks));
+        let tracks = [track("a", &[], 1), track("b", &[], 1), track("a", &[], 1)];
+        let rows = Rc::new(ListRows::new(tracks.iter().cloned().map(Rc::new).collect()));
+        let model = ModelRc::from(rows.clone());
         let mut list = TrackList {
             asked: vec![true, false, true],
             released_for_hide: Vec::new(),
             cover_generation: Rc::new(Cell::new(0)),
-            tracks,
+            shown: Rc::new(Cell::new(None)),
             rows,
             from: PlayingFrom::default(),
             playing: None,

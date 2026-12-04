@@ -252,7 +252,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_radio(move || {
         with_top(|l| {
-            if let Some(t) = l.tracks.first() {
+            if let Some(t) = l.tracks().first() {
                 c.send(Action::Radio(t.id.clone()));
             }
         })

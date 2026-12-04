@@ -2,6 +2,7 @@
 //! no event loop, so they are unit-tested below. Covers start empty;
 //! `covers::Covers` fills them in when they arrive.
 
+use std::borrow::Borrow;
 use std::fmt::{self, Write};
 use std::rc::Rc;
 use std::time::Duration;
@@ -71,43 +72,48 @@ fn shown_artists(artists: &[ArtistRef]) -> SharedString {
 
 /// One row per track, numbered from 1, in order. Titles are only `shown`; eliding long ones
 /// is Slint's job.
-pub fn to_rows(tracks: &[Track]) -> Vec<TrackRow> {
+pub fn to_rows<T: Borrow<Track>>(tracks: &[T]) -> Vec<TrackRow> {
     to_rows_after(tracks, 0)
 }
 
 /// `to_rows` for tracks after the first `base` of a list: numbered from `base + 1`.
-pub fn to_rows_after(tracks: &[Track], base: usize) -> Vec<TrackRow> {
+pub fn to_rows_after<T: Borrow<Track>>(tracks: &[T], base: usize) -> Vec<TrackRow> {
     tracks
         .iter()
         .enumerate()
-        .map(|(i, t)| TrackRow {
-            id: t.id.0.as_str().into(),
-            index: slint::format!("{}", base + i + 1),
-            title: shown(&t.display_title()),
-            artist: shown_artists(&t.artists),
-            artist_id: t
-                .artists
-                .iter()
-                .find_map(|a| a.id.as_ref())
-                .map(|id| SharedString::from(id.0.as_str()))
-                .unwrap_or_default(),
-            album: t
-                .album
-                .as_ref()
-                .map(|a| shown(&a.title))
-                .unwrap_or_default(),
-            album_id: t
-                .album
-                .as_ref()
-                .map(|a| SharedString::from(a.id.0.as_str()))
-                .unwrap_or_default(),
-            duration: t.duration.map(shown_duration).unwrap_or_default(),
-            cover: Default::default(),
-            liked: t.like == LikeStatus::Like,
-            playing: false,
-            selected: false,
-        })
+        .map(|(i, t)| to_row(t.borrow(), base + i))
         .collect()
+}
+
+/// Track `t`'s row as the `i`th of its list (numbered `i + 1`).
+pub fn to_row(t: &Track, i: usize) -> TrackRow {
+    TrackRow {
+        id: t.id.0.as_str().into(),
+        index: slint::format!("{}", i + 1),
+        title: shown(&t.display_title()),
+        artist: shown_artists(&t.artists),
+        artist_id: t
+            .artists
+            .iter()
+            .find_map(|a| a.id.as_ref())
+            .map(|id| SharedString::from(id.0.as_str()))
+            .unwrap_or_default(),
+        album: t
+            .album
+            .as_ref()
+            .map(|a| shown(&a.title))
+            .unwrap_or_default(),
+        album_id: t
+            .album
+            .as_ref()
+            .map(|a| SharedString::from(a.id.0.as_str()))
+            .unwrap_or_default(),
+        duration: t.duration.map(shown_duration).unwrap_or_default(),
+        cover: Default::default(),
+        liked: t.like == LikeStatus::Like,
+        playing: false,
+        selected: false,
+    }
 }
 
 /// "Daft Punk, 1996": an album card's subtitle, the artists, then the year, as written.

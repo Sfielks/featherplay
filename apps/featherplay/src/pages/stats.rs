@@ -135,7 +135,7 @@ pub fn init(ctx: &Rc<Ctx>) {
         // A listen brought in by name only can't play: it opens a search for it.
         let named = LIST.with_borrow(|l| {
             l.as_ref()
-                .and_then(|l| l.tracks.get(i))
+                .and_then(|l| l.tracks().get(i).cloned())
                 .filter(|t| t.id.0.starts_with(import::NAMED))
                 .map(|t| format!("{} {}", artist_names(&t.artists), t.title))
         });
