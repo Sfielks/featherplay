@@ -81,12 +81,48 @@ pub fn song_state(id: &str, library: Option<&LibraryToggle>) -> i32 {
 /// removes it.
 pub fn toggle_album(ctx: &Rc<Ctx>, album: AlbumSummary, list: PlaylistId) {
     let id = album.id.0.clone();
-    if ctx.needs_account(tr!("Sign in to save albums to your library")) || !start(&id) {
+    toggle_list(ctx, id, list, Bookmarked::Album(album));
+}
+
+/// A playlist page's bookmark (`PlaylistData.save`), on someone else's playlist.
+pub fn toggle_playlist(ctx: &Rc<Ctx>, playlist: PlaylistSummary) {
+    let id = bare_playlist_id(&playlist.id.0).to_string();
+    toggle_list(
+        ctx,
+        id.clone(),
+        PlaylistId(id),
+        Bookmarked::Playlist(playlist),
+    );
+}
+
+/// What a header's bookmark saves.
+enum Bookmarked {
+    Album(AlbumSummary),
+    Playlist(PlaylistSummary),
+}
+
+/// The bookmark on the page of `item` (its key `id`), which saves or removes `list`: one
+/// path for albums and playlists, so the write and its answer are compiled once.
+fn toggle_list(ctx: &Rc<Ctx>, id: String, list: PlaylistId, item: Bookmarked) {
+    let (kind, why) = match item {
+        Bookmarked::Album(_) => (Kind::Album, tr!("Sign in to save albums to your library")),
+        Bookmarked::Playlist(_) => (
+            Kind::Playlist,
+            tr!("Sign in to save playlists to your library"),
+        ),
+    };
+    if ctx.needs_account(why) || !start(&id) {
         return;
     }
-    let save = !shown_saved(ctx, Kind::Album);
-    set_list(ctx, Kind::Album, &id, save);
-    let title = album.title.clone();
+    let save = !shown_saved(ctx, kind);
+    set_list(ctx, kind, &id, save);
+    let title = match &item {
+        Bookmarked::Album(a) => a.title.clone(),
+        Bookmarked::Playlist(p) => p.title.clone(),
+    };
+    if kind == Kind::Playlist {
+        crate::pages::ahead::forget_playlist(&list);
+    }
     ctx.load(
         move |source| async move {
             if save {
@@ -101,56 +137,26 @@ pub fn toggle_album(ctx: &Rc<Ctx>, album: AlbumSummary, list: PlaylistId) {
                 Ok(()) => {
                     STATE.with_borrow_mut(|s| {
                         s.lists.insert(id.clone(), save);
-                        note(&mut s.albums_list, album, save, |a| &a.id.0);
+                        match item {
+                            Bookmarked::Album(a) => note(&mut s.albums_list, a, save, |a| &a.id.0),
+                            Bookmarked::Playlist(p) => {
+                                note(&mut s.playlists_list, p, save, |p| {
+                                    bare_playlist_id(&p.id.0)
+                                });
+                            }
+                        }
                     });
                     saved_toast(ctx, &title, save);
-                    crate::sidebar::library_changed(ctx, Kind::Album);
-                    crate::pages::library::changed(ctx, LibraryTab::Albums);
+                    if kind == Kind::Album {
+                        crate::sidebar::library_changed(ctx, Kind::Album);
+                        crate::pages::library::changed(ctx, LibraryTab::Albums);
+                    } else {
+                        crate::sidebar::load_playlists(ctx);
+                        crate::pages::library::changed(ctx, LibraryTab::Playlists);
+                    }
                 }
                 Err(e) => {
-                    set_list(ctx, Kind::Album, &id, !save);
-                    write_failed(ctx, &title, save, &e);
-                }
-            }
-        },
-    );
-}
-
-/// A playlist page's bookmark (`PlaylistData.save`), on someone else's playlist.
-pub fn toggle_playlist(ctx: &Rc<Ctx>, playlist: PlaylistSummary) {
-    let id = bare_playlist_id(&playlist.id.0).to_string();
-    if ctx.needs_account(tr!("Sign in to save playlists to your library")) || !start(&id) {
-        return;
-    }
-    let save = !shown_saved(ctx, Kind::Playlist);
-    set_list(ctx, Kind::Playlist, &id, save);
-    let title = playlist.title.clone();
-    let pid = PlaylistId(id.clone());
-    crate::pages::ahead::forget_playlist(&pid);
-    ctx.load(
-        move |source| async move {
-            if save {
-                source.save_to_library(&pid).await
-            } else {
-                source.remove_playlist_from_library(&pid).await
-            }
-        },
-        move |ctx, _, result| {
-            finish(&id);
-            match result {
-                Ok(()) => {
-                    STATE.with_borrow_mut(|s| {
-                        s.lists.insert(id.clone(), save);
-                        note(&mut s.playlists_list, playlist, save, |p| {
-                            bare_playlist_id(&p.id.0)
-                        });
-                    });
-                    saved_toast(ctx, &title, save);
-                    crate::sidebar::load_playlists(ctx);
-                    crate::pages::library::changed(ctx, LibraryTab::Playlists);
-                }
-                Err(e) => {
-                    set_list(ctx, Kind::Playlist, &id, !save);
+                    set_list(ctx, kind, &id, !save);
                     write_failed(ctx, &title, save, &e);
                 }
             }
