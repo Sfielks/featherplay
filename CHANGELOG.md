@@ -61,6 +61,10 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **Search suggestions showed the page through them as they opened**: for a moment the
+  page under the list, its titles and covers, showed through the suggestions as they faded
+  in. The list now unfolds under the search field as menus do, solid (or frosted) from its
+  first frame. With Windows' animation effects off it fades in briefly, as menus do.
 - **The song menu on an album page** could keep the play count line and the Add to
   playlist list from the last song menu opened elsewhere.
 - **Now playing showed the previous song's cover**: a song started while another page

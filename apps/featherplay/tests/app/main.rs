@@ -208,6 +208,7 @@ mod start_show_order;
 mod start_with_system;
 mod startup_session;
 mod stats_page;
+mod suggest_open;
 mod tab_pill;
 mod text_sizes;
 mod theme_switch;
