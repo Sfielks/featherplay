@@ -10,15 +10,15 @@ Notable changes to featherplay, newest first. The format follows
 
 - **Português (Brasil)** ([#21](https://github.com/candygoogy/featherplay/pull/21)):
   featherplay's first translation, by Sfielks. It follows the system's language, or
-  Settings › Window › Language picks it. The newest strings are still in English until
-  they're translated.
+  Settings › Window › Language (a menu, with room for the translations to come) picks it.
+  The newest strings are still in English until they're translated.
 - **A visualizer in the player bar** (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)): Settings › Window › Player bar
   visualizer draws the music on the seek line, between the times, fading out at both ends:
   Bars (the spectrum, mirrored above and below the line, the bass in the middle under the
   play button) or Line (the waveform across it), in the bar's ink tinted by the cover, so
-  it never touches the cover or a button. Off by default. It draws nothing while Windows' animation effects are off, and your
-  choice comes back with them. It costs nothing while it's off or nothing plays, and stops
+  it never touches the cover or a button. Off by default. It draws nothing while Windows'
+  animation effects are off, and your choice comes back with them. It costs nothing while it's off or nothing plays, and stops
   while the window is minimised or in the tray.
 - **Themes** (by [babaruh](https://github.com/babaruh),
   [#28](https://github.com/candygoogy/featherplay/pull/28)): Settings › Window › Theme sets
@@ -27,11 +27,11 @@ Notable changes to featherplay, newest first. The format follows
   your own accent comes back with the Default).
   The song's cover still colours the player bar and Now playing, toned toward the theme; the
   mini player, quick search, the title bar and Frosted glass follow it, and Mica is off while
-  one is on. Every theme keeps text and the accent readable (4.5:1) on every surface. Your own
+  one is on (Background is greyed out then, keeping your choice for the Default). A click
+  anywhere on the Theme row opens its gallery. Every theme keeps text and the accent readable (4.5:1) on every surface. Your own
   themes are a TOML file each in the themes folder (**Open themes folder** at the gallery's
   foot); see [Themes](docs/themes.md). The theme tiles and the accent's colours can now be
   reached and picked from the keyboard (Tab, then Enter).
-
 - **Save to library and Subscribe**: an album's page and someone else's playlist have a
   bookmark beside Shuffle that saves them to your library (it fills once saved; a click again
   removes it), and an artist's page has **Subscribe** after Radio, with the artist's
@@ -58,13 +58,6 @@ Notable changes to featherplay, newest first. The format follows
   images the window's hidden parts still held, such as Now playing's blurred backdrop and covers
   it had already cleared. Drawing with the processor, minimised and playing, it holds about
   18.5 MB instead of 23 MB.
-- **Language in Settings is now a menu**: Settings › Window › Language opens a dropdown menu
-  instead of a row of segments, making room for more translations.
-- **Whole Theme row opens the gallery**: clicking anywhere on Settings › Window › Theme opens
-  or closes the theme gallery, instead of only the chevron on the right.
-- **Background disabled under a theme**: Settings › Window › Background is greyed out and
-  ignores clicks while a colour theme is active, keeping your choice for when you return to
-  the Default theme.
 
 ### Fixed
 
