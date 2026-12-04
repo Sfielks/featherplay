@@ -82,12 +82,17 @@ Notable changes to featherplay, newest first. The format follows
   a song at normal speed holds no time-stretcher, and lyrics keep what Translate and
   Romanize found only for songs that have some.
 
+- **Menus without animation effects**: with Windows' animation effects off, every menu in the
+  window (song, playlist, album, account, lyrics, Settings' choice menus, Explore's countries)
+  and the search suggestions now show and go at once, with no fade, so the page never shows
+  through them.
+
 ### Fixed
 
 - **Search suggestions showed the page through them as they opened**: for a moment the
   page under the list, its titles and covers, showed through the suggestions as they faded
   in. The list now unfolds under the search field as menus do, solid (or frosted) from its
-  first frame. With Windows' animation effects off it fades in briefly, as menus do.
+  first frame. With Windows' animation effects off it shows at once.
 - **The song menu on an album page** could keep the play count line and the Add to
   playlist list from the last song menu opened elsewhere.
 - **Now playing showed the previous song's cover**: a song started while another page

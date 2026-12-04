@@ -182,7 +182,7 @@ component SuggestionRow inherits Rectangle {
 // the card unfolds from the field's side over `t-expand`, the rows riding its moving edge,
 // clipped by it, drawn whole from the first frame, so the page never shows through them as it
 // would through a fade; closing, it folds back over `t-fast`, Escape quicker (`quick`). With
-// Windows' animation effects off it fades in place instead. Its own look stays: the panel's
+// Windows' animation effects off it shows and goes at once, whole. Its own look stays: the panel's
 // fill and edge, Frosted glass's blur. Emptied (the field cleared), it goes at once.
 component SuggestionsPanel inherits Rectangle {
     in property <bool> open;
@@ -193,14 +193,13 @@ component SuggestionsPanel inherits Rectangle {
 
     // 0 folded, 1 open.
     property <float> reveal: root.open ? 1 : 0;
-    property <duration> t-open: Theme.moving ? Theme.t-expand : Theme.t-menu;
+    // Without motion, none: it's there or gone in one frame.
     animate reveal {
-        duration: root.open ? root.t-open : (root.quick ? min(root.t-open * 0.8, Theme.t-fast) : Theme.t-fast);
+        duration: !Theme.moving ? 0ms : root.open ? Theme.t-expand : (root.quick ? min(Theme.t-expand * 0.8, Theme.t-fast) : Theme.t-fast);
         easing: Curves.ease-drawer;
     }
     property <length> full-h: min(rows.preferred-height, root.room);
     height: root.reveal > 0 ? root.full-h : 0px;
-    opacity: Theme.moving ? 1 : root.reveal;
     // Hidden while folded, so nothing in it repaints.
     visible: root.reveal > 0 && TopBarData.suggestions.length > 0;
     accessible-role: list;
