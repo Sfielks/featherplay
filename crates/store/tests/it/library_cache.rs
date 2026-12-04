@@ -152,3 +152,29 @@ fn library_tokens_are_kept_and_older_files_load() {
         .expect("old file loads");
     assert_eq!(read[0].library, None);
 }
+
+#[test]
+fn artists_show_the_older_list_until_the_subscriptions_are_saved() {
+    let home = TestHome::new("library-artists-before");
+    let cache = home.cache();
+    // What 0.9.0 kept: the artists of the library's songs.
+    let dir = home.0.join("cache/library/own");
+    fs::create_dir_all(&dir).expect("dir");
+    let older = vec![track("older")];
+    fs::write(
+        dir.join("artists.json"),
+        serde_json::to_vec(&older).expect("json"),
+    )
+    .expect("write");
+    let read = || cache.load::<Vec<Track>>("", LibraryList::Artists);
+    assert_eq!(read(), Some(older), "the upgrade emptied the list");
+    // The first fetch saves the subscriptions: they're what shows from then on.
+    let subscriptions = vec![track("subscribed")];
+    cache
+        .save("", LibraryList::Artists, &subscriptions)
+        .expect("save");
+    assert_eq!(read(), Some(subscriptions));
+    // Forgetting the list forgets the older one too, so it doesn't come back.
+    cache.forget(LibraryList::Artists).expect("forget");
+    assert_eq!(read(), None);
+}

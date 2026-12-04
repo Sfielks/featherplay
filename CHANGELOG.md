@@ -42,8 +42,10 @@ Notable changes to featherplay, newest first. The format follows
   switches back and a toast says why. Signed out, they ask you to sign in, as the heart does.
 - **Library › Songs**: the songs saved to your library, after Liked, in the same list.
   **Library › Artists** now lists the artists you subscribe to, as YouTube Music's own
-  library does (it listed the artists of your library's songs). A save, removal or
-  subscription made here shows in Library at once.
+  library does (it listed the artists of your library's songs), and so do the sidebar's
+  Artists list and the artists Home's Shortcuts fill in from your library. Until the list
+  is first fetched after the update, they show the artists they showed before. A save,
+  removal or subscription made here shows in Library at once.
 - **Copy link** in the song menu, the album page's ⋯, the artist and playlist pages' ⋯ and
   every card's menu: a song's link, an album's (its playlist link, what YouTube Music's own
   Share gives, once its page has been open), an artist's or a playlist's, on
