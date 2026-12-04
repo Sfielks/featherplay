@@ -493,6 +493,9 @@ export component Chips inherits Rectangle {
     property <length> natural: full.preferred-width;
     property <length> pad: Theme.s4 + 2px;
     property <float> scale: 1;
+    // The least width that shows every label whole: their padding at its narrowest, `s2` a
+    // side. What sits beside the chips can make way below it (Library's card size).
+    out property <length> whole-width: root.natural - root.n * 2 * (Theme.s4 + 2px - Theme.s2);
     function fit() {
         let labels = root.natural - root.gaps - root.n * 2 * (Theme.s4 + 2px);
         if root.n == 0 || root.natural <= root.width {

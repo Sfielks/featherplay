@@ -125,10 +125,14 @@ export component LibraryPage inherits Rectangle {
     }
     property <bool> new-pill: root.account && LibraryData.tab == 2;
     // Card size capsule on the grid tabs; tucked away when the page is too narrow for it
-    // beside the chips (and New playlist on Playlists).
+    // beside the chips (and New playlist on Playlists), or when the chips would have to
+    // shorten their labels to make room for it (five tabs; a longer translation).
     property <length> density-w: 106px;
-    property <bool> show-density: root.account && !root.songs && root.width >= (root.new-pill ? 560px : 440px);
-    if root.account: Chips {
+    property <bool> show-density: root.account && !root.songs && root.width >= (root.new-pill ? 560px : 440px)
+        && chips.whole-width + Theme.s2 + root.density-w + (root.new-pill ? new-playlist.width + Theme.s2 : 0px) <= root.width - 2 * root.pad;
+    // Kept while signed out, hidden, so its width can be asked for above.
+    chips := Chips {
+        visible: root.account;
         x: root.pad;
         y: Theme.page-top + 48px + Theme.s4;
         width: parent.width - 2 * root.pad - (root.new-pill ? new-playlist.width + Theme.s2 : 0px) - (root.show-density ? root.density-w + Theme.s2 : 0px);

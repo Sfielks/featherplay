@@ -238,3 +238,32 @@ fn saved_card_size_applies_at_startup_before_settings_is_opened() {
     assert_eq!(featherplay::pages::settings::card_size(), CardSize::Compact);
     assert_eq!(first_row_cards(&scene).len(), 6);
 }
+
+/// Library's shown tabs: its five chips, and the card size capsule's three when it shows.
+fn shown_tabs(scene: &Scene) -> usize {
+    label::shown_where(scene, |item, _| {
+        item.accessible_role() == AccessibleRole::Tab
+    })
+    .len()
+}
+
+#[test]
+fn the_card_size_capsule_makes_way_before_the_chips_shorten_their_labels() {
+    let scene = Scene::new(480, 900, true, false).expect("scene");
+    scene.open("library-artists").expect("library artists");
+    resize(&scene, 480, 900);
+    // English: the five chips and the capsule fit side by side in Segoe UI. Inter (Linux) is
+    // wider, and there the capsule makes way in English too.
+    if cfg!(windows) {
+        assert_eq!(shown_tabs(&scene), 8, "the capsule went with room for it");
+    }
+    // A longer translation: the capsule goes, so the chips keep their labels whole.
+    featherplay::language::apply("pt-BR");
+    resize(&scene, 480, 900);
+    assert_eq!(
+        shown_tabs(&scene),
+        5,
+        "the capsule stayed and the chips shortened their labels"
+    );
+    featherplay::language::apply("en");
+}
