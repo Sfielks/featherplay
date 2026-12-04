@@ -183,12 +183,20 @@ pub fn rows_shown(ctx: &Ctx, first: i32, last: i32) {
 }
 
 /// Updates `liked` on both song lists' rows matching `id` (`rows` is the one shown, if any).
+/// A like can come while a list is borrowed (a callback from inside its work): that list is
+/// skipped rather than borrowed again, and the rows shown are updated by themselves.
 pub fn set_liked(rows: &slint::ModelRc<crate::ui::TrackRow>, id: &str, liked: bool) {
     let mut done = false;
-    each_list(|l| {
-        done |= l.owns_model(rows);
-        l.set_liked(id, liked);
-    });
+    for cell in [&LIKED, &SONGS] {
+        cell.with(|l| {
+            if let Ok(list) = l.try_borrow()
+                && let Some(list) = list.as_ref()
+            {
+                done |= list.owns_model(rows);
+                list.set_liked(id, liked);
+            }
+        });
+    }
     if !done {
         content::set_liked(rows, id, liked);
     }
@@ -608,5 +616,35 @@ pub fn identity_changed(ctx: &Rc<Ctx>) {
     crate::saves::forget();
     if let crate::router::Page::Library { tab } = ctx.current_page() {
         open(ctx, tab);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::TrackRow;
+    use slint::VecModel;
+
+    #[test]
+    fn a_like_while_a_song_list_is_borrowed_updates_the_rows_shown() {
+        let rows = Rc::new(VecModel::from(vec![TrackRow {
+            id: "song".into(),
+            ..Default::default()
+        }]));
+        let shown = slint::ModelRc::from(rows.clone());
+        for cell in [&LIKED, &SONGS] {
+            cell.with(|l| {
+                let _held = l.borrow_mut();
+                set_liked(&shown, "song", true);
+            });
+            assert!(rows.row_data(0).expect("the row").liked);
+            rows.set_row_data(
+                0,
+                TrackRow {
+                    id: "song".into(),
+                    ..Default::default()
+                },
+            );
+        }
     }
 }
