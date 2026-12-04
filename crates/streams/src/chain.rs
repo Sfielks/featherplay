@@ -69,13 +69,19 @@ pub(crate) enum Check {
 
 /// The steps of a resolve, each on its own. A URL a step gives may be refused until its
 /// `available_at` (the ads before the song): the chain waits that out.
-pub(crate) trait Steps {
+pub(crate) trait Steps: Sync {
     /// The embedded client asked from Rust. `None` when there's no such step (no HTTP
     /// client, or cookies, which it doesn't take).
-    async fn native(&self, id: &TrackId) -> Option<Result<ResolvedStream, NativeError>>;
+    fn native(
+        &self,
+        id: &TrackId,
+    ) -> impl Future<Output = Option<Result<ResolvedStream, NativeError>>> + Send;
     /// The native step once more, from a fresh embed page (a new visitor, as each yt-dlp
     /// run is), kept for this one answer. `None` as for `native`.
-    async fn native_fresh(&self, id: &TrackId) -> Option<Result<ResolvedStream, NativeError>>;
+    fn native_fresh(
+        &self,
+        id: &TrackId,
+    ) -> impl Future<Output = Option<Result<ResolvedStream, NativeError>>> + Send;
     /// The native step once more after its request got no answer: as `native`, but its
     /// failure doesn't count towards turning the step off. `None` as for `native`.
     async fn native_again(&self, id: &TrackId) -> Option<Result<ResolvedStream, NativeError>>;
@@ -93,7 +99,7 @@ pub(crate) trait Steps {
     /// `yt-dlp -U` after a failure: true when trying again may help.
     async fn update(&self) -> bool;
     /// Asks for the first byte of `url`.
-    async fn check(&self, url: &str) -> Check;
+    fn check(&self, url: &str) -> impl Future<Output = Check> + Send;
     /// A resolve ahead of a click for `id` starts to wait out its native URL's ad gate.
     fn waits_at_gate(&self, _id: &TrackId) {}
     /// The native step as the signed-in account, for an age-restricted song. `None` while
@@ -403,10 +409,8 @@ impl Chain {
         let one = if !native {
             None
         } else if doubt && ahead.is_none() {
-            match self
-                .race(s, id, self.native_step(s, id, true), true, by_song)
-                .await
-            {
+            let native = std::pin::pin!(self.native_step(s, id, true));
+            match self.race(s, id, native, true, by_song).await {
                 Some(r) => return r,
                 None => Some(One::NotEmbeddable),
             }
@@ -427,9 +431,10 @@ impl Chain {
                             tokio::pin!(rest);
                             match until_asked(&mut rest, urgent).await {
                                 Some(one) => Ok(one),
-                                None => Err(self
-                                    .race(s, id, async { Some(rest.await) }, doubt, by_song)
-                                    .await),
+                                None => {
+                                    let rest = std::pin::pin!(async { Some(rest.await) });
+                                    Err(self.race(s, id, rest, doubt, by_song).await)
+                                }
                             }
                         }
                         _ => {
@@ -441,9 +446,9 @@ impl Chain {
                             match waited {
                                 Some(one) => Ok(one),
                                 None => {
-                                    let rest = async {
+                                    let rest = std::pin::pin!(async {
                                         Some(self.gated_for_player(s, id, wait, doubt).await)
-                                    };
+                                    });
                                     Err(self.race(s, id, rest, doubt, by_song).await)
                                 }
                             }
@@ -636,12 +641,12 @@ impl Chain {
         &self,
         s: &impl Steps,
         id: &TrackId,
-        native: impl Future<Output = Option<One>>,
+        mut native: std::pin::Pin<&mut (dyn Future<Output = Option<One>> + Send)>,
         doubt: bool,
         by_song: bool,
     ) -> Option<Result<ResolvedStream, ResolveError>> {
         let ytdlp = self.embedded_step(s, id, doubt);
-        tokio::pin!(native, ytdlp);
+        tokio::pin!(ytdlp);
         let first = if s.helpers_ready() {
             // The native step first when both are ready: it has no process to wait for.
             tokio::select! {

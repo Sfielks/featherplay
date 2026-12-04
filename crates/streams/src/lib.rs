@@ -14,6 +14,7 @@ mod js;
 mod lenient;
 mod native;
 mod sidecars;
+mod task;
 mod ytdlp;
 
 use std::fmt;

@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -7,8 +8,9 @@ use std::time::{Duration, Instant, SystemTime};
 use featherplay_core::failure::HelperFault;
 use featherplay_core::sync::LockExt;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
+use crate::task;
 use crate::{ResolveError, SidecarError};
 
 // The releases a first run installs, pinned with their sha256. A checksum file fetched
@@ -353,7 +355,7 @@ impl Installer {
         );
         let started = Instant::now();
         let result = sidecars
-            .install(&self.downloads, |name, done, total| {
+            .install(&self.downloads, &|name, done, total| {
                 if done == 0 {
                     log::info!("downloading {name} ({:.1} MB)", total as f64 / 1e6);
                 }
@@ -386,8 +388,11 @@ impl Sidecars {
     /// Downloads whichever sidecar is missing from the pinned releases and checks it
     /// against its pinned sha256. `progress(name, bytes_done, bytes_total)`; `bytes_total`
     /// is 0 when the server doesn't say.
-    pub async fn ensure(&self, progress: impl Fn(&str, u64, u64)) -> Result<(), ResolveError> {
-        self.install(&Downloads::pinned(), progress).await
+    pub async fn ensure(
+        &self,
+        progress: impl Fn(&str, u64, u64) + Sync,
+    ) -> Result<(), ResolveError> {
+        self.install(&Downloads::pinned(), &progress).await
     }
 
     /// Both sidecars are there.
@@ -399,16 +404,17 @@ impl Sidecars {
     pub(crate) async fn install(
         &self,
         from: &Downloads,
-        progress: impl Fn(&str, u64, u64),
+        progress: &(dyn Fn(&str, u64, u64) + Sync),
     ) -> Result<(), ResolveError> {
-        tokio::fs::create_dir_all(&self.dir)
+        let dir = self.dir.clone();
+        task::on_disk(move || std::fs::create_dir_all(&dir))
             .await
             .map_err(|e| io_err(HelperFault::NoSpace, "creating the sidecar dir", e))?;
         let http = from.client()?;
 
         if !self.ytdlp().is_file() {
             let part = self.dir.join(format!("{YTDLP_EXE}.part"));
-            fetch(&http, from, &from.ytdlp, &part, "yt-dlp", &progress).await?;
+            fetch(&http, from, &from.ytdlp, &part, "yt-dlp", progress).await?;
             put_in_place(&part, &self.ytdlp()).await?;
             // The pinned release counts as today's update: no `yt-dlp -U` right after it.
             touch(&self.dir.join(UPDATE_STAMP)).await;
@@ -416,21 +422,17 @@ impl Sidecars {
 
         if !self.deno().is_file() {
             let zip = self.dir.join(format!("{DENO_ZIP}.part"));
-            fetch(&http, from, &from.deno, &zip, "deno", &progress).await?;
+            fetch(&http, from, &from.deno, &zip, "deno", progress).await?;
             let exe_part = self.dir.join(format!("{DENO_EXE}.part"));
             let extracted = patiently(|| {
                 let (z, e) = (zip.clone(), exe_part.clone());
-                async move {
-                    tokio::task::spawn_blocking(move || extract_deno(&z, &e))
-                        .await
-                        .map_err(std::io::Error::other)?
-                }
+                async move { task::on_disk(move || extract_deno(&z, &e)).await }
             })
             .await
             .map_err(|e| io_err(HelperFault::Blocked, &format!("extracting {DENO_EXE}"), e));
-            let _ = tokio::fs::remove_file(&zip).await;
+            let _ = remove_file(&zip).await;
             if let Err(e) = extracted {
-                let _ = tokio::fs::remove_file(&exe_part).await;
+                let _ = remove_file(&exe_part).await;
                 return Err(e);
             }
             put_in_place(&exe_part, &self.deno()).await?;
@@ -594,10 +596,13 @@ pub(crate) fn tail(s: &str, max: usize) -> String {
 /// written over an empty one keeps its old time on Windows.
 async fn touch(stamp: &Path) {
     let stamp = stamp.to_path_buf();
-    let _ = tokio::task::spawn_blocking(move || {
-        std::fs::File::create(&stamp)?.set_modified(SystemTime::now())
-    })
-    .await;
+    let _ = task::blocking(move || std::fs::File::create(&stamp)?.set_modified(SystemTime::now()))
+        .await;
+}
+
+async fn remove_file(path: &Path) -> std::io::Result<()> {
+    let path = path.to_path_buf();
+    task::on_disk(move || std::fs::remove_file(&path)).await
 }
 
 fn is_recent(stamp: &Path) -> bool {
@@ -701,7 +706,7 @@ async fn fetch(
     asset: &Asset,
     dest: &Path,
     name: &str,
-    progress: &impl Fn(&str, u64, u64),
+    progress: &(dyn Fn(&str, u64, u64) + Sync),
 ) -> Result<(), ResolveError> {
     let mut first = None;
     for (i, source) in asset.sources.iter().enumerate() {
@@ -747,7 +752,7 @@ async fn download_patiently(
     url: &str,
     dest: &Path,
     name: &str,
-    progress: &impl Fn(&str, u64, u64),
+    progress: &(dyn Fn(&str, u64, u64) + Sync),
 ) -> Result<(), ResolveError> {
     let mut waits = DOWNLOAD_WAITS.iter();
     loop {
@@ -771,7 +776,7 @@ async fn download(
     url: &str,
     dest: &Path,
     name: &str,
-    progress: &impl Fn(&str, u64, u64),
+    progress: &(dyn Fn(&str, u64, u64) + Sync),
 ) -> Result<(), Failed> {
     if !reqwest::Url::parse(url).is_ok_and(|u| from.allows(&u)) {
         return Err(Failed {
@@ -811,7 +816,7 @@ async fn download(
     }
     .await;
     if result.is_err() {
-        let _ = tokio::fs::remove_file(dest).await;
+        let _ = remove_file(dest).await;
     }
     result
 }
@@ -846,13 +851,19 @@ async fn put_in_place(part: &Path, exe: &Path) -> Result<(), ResolveError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(part, std::fs::Permissions::from_mode(0o755))
-            .await
-            .map_err(|e| io_err(HelperFault::Blocked, &format!("installing {name}"), e))?;
-    }
-    patiently(|| tokio::fs::rename(part, exe))
+        let part_unix = part.to_path_buf();
+        task::on_disk(move || {
+            std::fs::set_permissions(&part_unix, std::fs::Permissions::from_mode(0o755))
+        })
         .await
         .map_err(|e| io_err(HelperFault::Blocked, &format!("installing {name}"), e))?;
+    }
+    patiently(|| {
+        let (src, dst) = (part.to_path_buf(), exe.to_path_buf());
+        async move { task::on_disk(move || std::fs::rename(&src, &dst)).await }
+    })
+    .await
+    .map_err(|e| io_err(HelperFault::Blocked, &format!("installing {name}"), e))?;
     if !exe.is_file() {
         return Err(sidecar_err(
             HelperFault::Blocked,
@@ -882,26 +893,30 @@ async fn verify_or_delete(path: &Path, expected_hex: &str) -> Result<(), Resolve
             e,
         ),
     };
-    let _ = tokio::fs::remove_file(path).await;
+    let _ = remove_file(path).await;
     Err(result)
 }
 
 async fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let mut file = tokio::fs::File::open(path).await?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = file.read(&mut buf).await?;
-        if n == 0 {
-            break;
+    let path = path.to_path_buf();
+    task::on_disk(move || {
+        let mut file = std::fs::File::open(&path)?;
+        let mut hasher = Sha256::new();
+        let mut buf = vec![0u8; 1 << 16];
+        loop {
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
         }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+        Ok(hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect())
+    })
+    .await
 }
 
 /// Writes the zip's `deno.exe` (`deno`) to `exe_dest`. A zip that can't be read is `InvalidData`; the

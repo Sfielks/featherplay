@@ -498,7 +498,7 @@ impl NativeResolver {
             // An update left its bytecode to another build: made again now, not in front
             // of the first song (~0.2 s).
             let path = player.path.clone();
-            let stale = tokio::task::spawn_blocking(move || !js::has_bytecode(&path));
+            let stale = crate::task::blocking(move || !js::has_bytecode(&path));
             if stale.await.unwrap_or(true) {
                 warm(&player).await;
             }
@@ -636,7 +636,7 @@ impl NativeResolver {
             return;
         }
         let video = video.to_string();
-        tokio::spawn(async move {
+        crate::task::spawn_boxed(async move {
             let old = inner.state.lock().await.as_ref().map(|r| r.player.clone());
             if let Ok(mut ready) = inner.fetch_ready(&video, old).await {
                 let mut st = inner.state.lock().await;
@@ -1003,7 +1003,7 @@ impl Inner {
             return;
         }
         let (inner, id) = (self.clone(), id.to_string());
-        tokio::spawn(async move {
+        crate::task::spawn_boxed(async move {
             let started = Instant::now();
             match inner.install_player(&id).await {
                 Ok(player) => {
