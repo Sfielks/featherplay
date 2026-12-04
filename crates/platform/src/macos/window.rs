@@ -288,6 +288,14 @@ pub fn fill(_h: Handle, _colour: Option<Rgb>) -> Result<(), String> {
     Ok(())
 }
 
+/// Nothing to do: the window draws in software, and its surface stays while hidden.
+pub fn keep_bitmap_when_erased(
+    _h: Handle,
+    _keep: impl Fn() -> bool + 'static,
+) -> Result<(), String> {
+    Ok(())
+}
+
 /// Nothing to do: a window is never shown before it's maximised here (`maximise_quietly`).
 pub fn cloak(_h: Handle, _cloaked: bool) -> Result<(), String> {
     Ok(())

@@ -1471,6 +1471,17 @@ fn run_window(
         if let Err(e) = watched {
             log!("repaint on invalidate: {e}");
         }
+        // The ground `memory::restored` paints in the window's bitmap stays there until the
+        // GPU's first frame covers it, but under see-through frames (a system backdrop).
+        let erased = weak.clone();
+        let watched = window::keep_bitmap_when_erased(handle, move || {
+            erased
+                .upgrade()
+                .is_some_and(|ui| !ui.global::<Theme>().get_see_through())
+        });
+        if let Err(e) = watched {
+            log!("bitmap on erase: {e}");
+        }
         // The window icon has a dark and a light drawing, picked by the taskbar's theme. The
         // colours hold until the app mode's flip, if this is one, starts its crossfade
         // (`follow::hold`): this runs before the window hears of it.

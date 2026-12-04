@@ -1144,6 +1144,50 @@ pub fn fill(h: Handle, colour: Option<Rgb>) -> Result<(), String> {
     }
 }
 
+/// The subclass that keeps the window's bitmap through an erase (`keep_bitmap_when_erased`).
+const ERASE_SUBCLASS: usize = 0xfea7_0013;
+
+/// While `keep()` says so, a WM_ERASEBKGND leaves the window's own bitmap as it is: what `fill`
+/// put there stays until the GPU surface's first frame covers it. Slint's winit
+/// backend clears it to black on an erase for a surface that may present with alpha, which a
+/// restore's first paint after the GPU surface went did, so the window showed black until that
+/// frame. `keep` says no where the frames are see-through (a system backdrop) and the bitmap
+/// must stay transparent black under them.
+pub fn keep_bitmap_when_erased(h: Handle, keep: impl Fn() -> bool + 'static) -> Result<(), String> {
+    let keep: Box<dyn Fn() -> bool> = Box::new(keep);
+    // SAFETY: a live HWND on this thread; `erase_proc` reads its data as the box and frees it
+    // at WM_NCDESTROY.
+    unsafe { subclass(h.hwnd(), Some(erase_proc), ERASE_SUBCLASS, keep) }?;
+    Ok(())
+}
+
+unsafe extern "system" fn erase_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND;
+    if msg == WM_ERASEBKGND {
+        // SAFETY: `data` is the box from `keep_bitmap_when_erased`, alive until WM_NCDESTROY.
+        let keep = unsafe { &*(data as *const Box<dyn Fn() -> bool>) };
+        if keep() {
+            // Erased, as far as Windows is concerned.
+            return LRESULT(1);
+        }
+    } else if msg == WM_NCDESTROY {
+        // SAFETY: the window is going; nothing calls this subclass with `data` again.
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(erase_proc), ERASE_SUBCLASS);
+            drop(Box::from_raw(data as *mut Box<dyn Fn() -> bool>));
+        }
+    }
+    // SAFETY: the arguments this subclass was called with.
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
 /// Hides the window from the screen while Windows still counts it shown (DWM's cloak), or
 /// shows it again: what it draws meanwhile is kept, and appears with it.
 pub fn cloak(h: Handle, cloaked: bool) -> Result<(), String> {
