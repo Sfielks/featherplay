@@ -311,3 +311,31 @@ fn the_revision_moves_with_the_entries_only() {
     q.enqueue(tracks(&["d"]));
     assert_ne!(q.revision(), timed);
 }
+
+/// The window's copy of up next shares the queue's entries (`shared`): moving through the
+/// queue keeps them shared, a change copies them first and leaves the shared copy as it was,
+/// and nothing that changes nothing copies them.
+#[test]
+fn shared_entries_are_copied_only_when_they_change() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a", "b", "c", "d"]), 0, false);
+    let (shown, from) = q.shared();
+    assert_eq!((ids(&shown[from..]), from), (vec!["b", "c", "d"], 1));
+    q.advance();
+    q.set_like(&track("a").id, track("a").like);
+    q.set_versions(true);
+    let (still, from) = q.shared();
+    assert!(std::sync::Arc::ptr_eq(&shown, &still), "nothing changed");
+    assert_eq!(from, 2);
+
+    q.remove(0);
+    assert_eq!(ids(q.upcoming()), ["d"]);
+    assert_eq!(
+        ids(&shown),
+        ["a", "b", "c", "d"],
+        "the shared copy as it was"
+    );
+    q.clear_upcoming();
+    assert!(q.upcoming().is_empty());
+    assert_eq!(shown.len(), 4);
+}

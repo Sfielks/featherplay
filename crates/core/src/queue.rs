@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -23,10 +24,38 @@ static REVISIONS: AtomicU64 = AtomicU64::new(0);
 
 /// A queue's entries. Every mutable access gives them a new revision, so no change to them
 /// can go unseen (a spurious one only costs the session a whole save).
+///
+/// Shared with the window's copy of what's up next (`Queue::shared`), so a long queue is held
+/// once, not twice: a change copies them first while that copy still holds them
+/// (`Arc::make_mut`), as the window's copy was made again on each change before.
 #[derive(Clone, Debug, Default)]
 struct Tracks {
-    list: Vec<Track>,
+    list: Arc<Vec<Track>>,
     revision: u64,
+}
+
+impl Tracks {
+    fn bump(&mut self) {
+        self.revision = REVISIONS.fetch_add(1, Ordering::Relaxed) + 1;
+    }
+
+    /// `list` in place of the entries, without copying the old ones first.
+    fn set(&mut self, list: Vec<Track>) {
+        self.bump();
+        self.list = Arc::new(list);
+    }
+
+    /// Keeps the first `len` entries, copying only those when the rest are shared.
+    fn keep_first(&mut self, len: usize) {
+        if len >= self.list.len() {
+            return;
+        }
+        self.bump();
+        match Arc::get_mut(&mut self.list) {
+            Some(list) => list.truncate(len),
+            None => self.list = Arc::new(self.list[..len].to_vec()),
+        }
+    }
 }
 
 impl Deref for Tracks {
@@ -39,8 +68,8 @@ impl Deref for Tracks {
 
 impl DerefMut for Tracks {
     fn deref_mut(&mut self) -> &mut Vec<Track> {
-        self.revision = REVISIONS.fetch_add(1, Ordering::Relaxed) + 1;
-        &mut self.list
+        self.bump();
+        Arc::make_mut(&mut self.list)
     }
 }
 
@@ -90,7 +119,7 @@ impl Queue {
     pub fn replace(&mut self, tracks: Vec<Track>, start: usize, radio: bool) {
         self.keys = (0..tracks.len()).map(|_| self.new_key()).collect();
         self.index = start.min(tracks.len().saturating_sub(1));
-        *self.tracks = tracks;
+        self.tracks.set(tracks);
         self.radio = radio;
         self.original.clear();
         self.continued.clear();
@@ -301,7 +330,7 @@ impl Queue {
     pub fn clear_upcoming(&mut self) {
         self.list_cleared = true;
         let keep = (self.index + 1).min(self.tracks.len());
-        self.tracks.truncate(keep);
+        self.tracks.keep_first(keep);
         self.keys.truncate(keep);
     }
 
@@ -351,6 +380,13 @@ impl Queue {
         self.tracks.get(self.index + 1..).unwrap_or(&[])
     }
 
+    /// Every entry, shared rather than copied, and where `upcoming` starts in them: the
+    /// window's copy of what's up next holds these until the queue changes.
+    pub fn shared(&self) -> (Arc<Vec<Track>>, usize) {
+        let from = (self.index + 1).min(self.tracks.len());
+        (self.tracks.list.clone(), from)
+    }
+
     /// Sets `duration` on every entry `matches` picks. Returns whether any entry changed.
     pub fn set_duration(&mut self, matches: impl Fn(&Track) -> bool, duration: Duration) -> bool {
         let changes = |t: &Track| t.duration != Some(duration) && matches(t);
@@ -398,19 +434,21 @@ impl Queue {
     /// or as the videos. Returns whether any changed.
     pub fn set_versions(&mut self, songs: bool) -> bool {
         let base = (self.index + 1).min(self.tracks.len());
-        let mut changed = false;
-        for t in &mut self.tracks[base..] {
-            let swap = if songs {
+        let swaps = |t: &Track| {
+            if songs {
                 t.song_version().is_some()
             } else {
                 t.video_version().is_some()
-            };
-            if swap {
-                swap_version(t);
-                changed = true;
             }
+        };
+        // Looked at first: a mutable access copies entries the window shares.
+        if !self.tracks[base..].iter().any(swaps) {
+            return false;
         }
-        changed
+        for t in self.tracks[base..].iter_mut().filter(|t| swaps(t)) {
+            swap_version(t);
+        }
+        true
     }
 
     /// Whether this is a radio queue (it continues by itself).

@@ -139,17 +139,24 @@ pub struct PlayerState {
 /// Tracks shared by every copy of the state that has them (each one sent, the window's,
 /// `Ctx::player`'s): a clone counts a reference instead of copying a long queue. Reads as a
 /// `&[Track]`. A song change keeps the copy too: what's left of it after the tracks played
-/// (`tail`).
+/// (`tail`). Up next shares the queue's own entries (`Queue::shared`) when it shows them as
+/// they are.
 #[derive(Clone)]
 pub struct SharedTracks {
-    all: Arc<[Track]>,
+    all: Arc<Vec<Track>>,
     /// Where these start in `all`.
     from: usize,
 }
 
 impl SharedTracks {
-    fn new(all: Arc<[Track]>) -> Self {
+    fn new(all: Arc<Vec<Track>>) -> Self {
         SharedTracks { all, from: 0 }
+    }
+
+    /// `all` from `from` on (at most its length), sharing them.
+    pub(super) fn of(all: Arc<Vec<Track>>, from: usize) -> Self {
+        let from = from.min(all.len());
+        SharedTracks { all, from }
     }
 
     /// The last `len` of these, sharing them (`len` at most `self.len()`).
@@ -163,7 +170,7 @@ impl SharedTracks {
 
 impl Default for SharedTracks {
     fn default() -> Self {
-        SharedTracks::new(Arc::new([]))
+        SharedTracks::new(Arc::default())
     }
 }
 
@@ -201,19 +208,19 @@ impl<'a> IntoIterator for &'a SharedTracks {
 
 impl From<Vec<Track>> for SharedTracks {
     fn from(tracks: Vec<Track>) -> Self {
-        SharedTracks::new(tracks.into())
+        SharedTracks::new(Arc::new(tracks))
     }
 }
 
 impl From<&[Track]> for SharedTracks {
     fn from(tracks: &[Track]) -> Self {
-        SharedTracks::new(tracks.into())
+        SharedTracks::new(Arc::new(tracks.to_vec()))
     }
 }
 
 impl FromIterator<Track> for SharedTracks {
     fn from_iter<I: IntoIterator<Item = Track>>(tracks: I) -> Self {
-        SharedTracks::new(tracks.into_iter().collect())
+        SharedTracks::new(Arc::new(tracks.into_iter().collect()))
     }
 }
 

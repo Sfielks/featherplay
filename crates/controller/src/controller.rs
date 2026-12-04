@@ -693,7 +693,7 @@ impl Controller {
                         self.shown_upcoming.tail(upcoming.len())
                     }
                 }
-                _ => shown_upcoming(&self.shown_upcoming, upcoming, &self.likes),
+                _ => shown_upcoming(&self.shown_upcoming, queue.shared(), &self.likes),
             };
             self.shown_upcoming_key = Some(upcoming_key);
         }
