@@ -17,10 +17,11 @@ Notable changes to featherplay, newest first. The format follows
   [#27](https://github.com/candygoogy/featherplay/pull/27)): Settings › Window › Player bar
   visualizer draws the music on the seek line, between the times, fading out at both ends:
   Bars (the spectrum, mirrored above and below the line, the bass in the middle under the
-  play button) or Line (the waveform across it), in the bar's ink tinted by the cover, so
-  it never touches the cover or a button. Off by default. It draws nothing while Windows'
-  animation effects are off, and your choice comes back with them. It costs nothing while it's off or nothing plays, and stops
-  while the window is minimised or in the tray.
+  play button) or Line (the waveform across it), in the bar's ink tinted by the cover. Off by
+  default. It draws nothing while Windows' animation effects are off, and your choice comes
+  back with them. It costs nothing while it's off or nothing plays, and stops while the
+  window is minimised or in the tray. This is a first version: its look will change in a
+  later release.
 - **Themes** (by [babaruh](https://github.com/babaruh),
   [#28](https://github.com/candygoogy/featherplay/pull/28)): Settings › Window › Theme sets
   every colour in the window: Catppuccin Mocha and Latte, Dracula, Nord, and Gruvbox Dark and
