@@ -157,7 +157,7 @@ test("the sizes are weighed like with like, installed against installed, and dra
   const ours = weigh.locator('[data-scale="featherplay"]');
   const pear = weigh.locator('[data-scale="pear"]');
   await expect(weigh.locator(".weigh-h")).toHaveText("Installed");
-  await expect(ours).toContainText("about 42 MB");
+  await expect(ours).toContainText("about 43 MB");
   await expect(pear).toContainText("Pear Desktop");
   await expect(pear).toContainText("396 MB");
   await expect(weigh).toContainText("uninstaller");
@@ -170,7 +170,7 @@ test("the sizes are weighed like with like, installed against installed, and dra
   expect(a / b).toBeCloseTo(installed / installFolders.pear.bytes, 2);
   // The exe in its own window, its size as Explorer shows it.
   await expect(leaves(page).locator(".ours")).toContainText("featherplay.exe");
-  await expect(leaves(page).locator(".ours .status")).toContainText("37.34 MB");
+  await expect(leaves(page).locator(".ours .status")).toContainText("37.69 MB");
   await expect(leaves(page)).not.toContainText(/nothing to install|needs no install/i);
 });
 
