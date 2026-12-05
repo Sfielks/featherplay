@@ -1,13 +1,12 @@
 msgid ""
 msgstr ""
+"Project-Id-Version: featherplay\n"
+"Language: pt_BR\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"X-Generator: POEditor.com\n"
-"X-Language-Name: Portuguese (Brazil)\n"
-"Project-Id-Version: featherplay\n"
-"Language: pt-br\n"
-"Plural-Forms: nplurals=3; plural=((n == 1) ? 0 : ((n != 0 && n % 1000000 == 0) ? 1 : 2));\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"X-Language-Name: Português (Brasil)\n"
 
 #: ../../crates/controller/src/controller.rs:751
 msgid "No sound output found. Connect speakers or headphones."
@@ -391,28 +390,24 @@ msgid "Like {n} song on {}?"
 msgid_plural "Like {n} songs on {}?"
 msgstr[0] "Curtir {n} música em {}?"
 msgstr[1] "Curtir {n} músicas em {}?"
-msgstr[2] "Curtir {n} músicas em {}?"
 
 #: src/album_actions.rs:270
 msgid "Remove the like from {n} song on {}?"
 msgid_plural "Remove likes from {n} songs on {}?"
 msgstr[0] "Remover a curtida de {n} música em {}?"
 msgstr[1] "Remover as curtidas de {n} músicas em {}?"
-msgstr[2] "Remover as curtidas de {n} músicas em {}?"
 
 #: src/album_actions.rs:275
 msgid "Dislike {n} song on {}?"
 msgid_plural "Dislike {n} songs on {}?"
 msgstr[0] "Não curtir {n} música em {}?"
 msgstr[1] "Não curtir {n} músicas em {}?"
-msgstr[2] "Não curtir {n} músicas em {}?"
 
 #: src/album_actions.rs:280
 msgid "Remove the dislike from {n} song on {}?"
 msgid_plural "Remove dislikes from {n} songs on {}?"
 msgstr[0] "Remover a marcação de não curtida de {n} música em {}?"
 msgstr[1] "Remover as marcações de não curtida de {n} músicas em {}?"
-msgstr[2] "Remover as marcações de não curtida de {n} músicas em {}?"
 
 #: src/album_actions.rs:290 ui/album_menu.slint:146
 msgid "Remove likes"
@@ -463,28 +458,24 @@ msgid "Liked {n} song"
 msgid_plural "Liked {n} songs"
 msgstr[0] "{n} música curtida"
 msgstr[1] "{n} músicas curtidas"
-msgstr[2] "{n} músicas curtidas"
 
 #: src/album_actions.rs:318
 msgid "Removed {n} like"
 msgid_plural "Removed {n} likes"
 msgstr[0] "{n} curtida removida"
 msgstr[1] "{n} curtidas removidas"
-msgstr[2] "{n} curtidas removidas"
 
 #: src/album_actions.rs:319
 msgid "Disliked {n} song"
 msgid_plural "Disliked {n} songs"
 msgstr[0] "{n} música marcada como não curtida"
 msgstr[1] "{n} músicas marcadas como não curtidas"
-msgstr[2] "{n} músicas marcadas como não curtidas"
 
 #: src/album_actions.rs:321
 msgid "Removed {n} dislike"
 msgid_plural "Removed {n} dislikes"
 msgstr[0] "{n} marcação de não curtida removida"
 msgstr[1] "{n} marcações de não curtida removidas"
-msgstr[2] "{n} marcações de não curtida removidas"
 
 #: src/album_actions.rs:329
 msgid "sign in again"
@@ -619,7 +610,6 @@ msgid "Playlist · {n} song"
 msgid_plural "Playlist · {n} songs"
 msgstr[0] "Playlist · {n} música"
 msgstr[1] "Playlist · {n} músicas"
-msgstr[2] "Playlist · {n} músicas"
 
 #: src/library_list.rs:311 src/pages/playlist.rs:220 src/quick_search.rs:762
 msgid "Playlist"
@@ -754,21 +744,18 @@ msgid "Up to date. Checked {n} minute ago."
 msgid_plural "Up to date. Checked {n} minutes ago."
 msgstr[0] "Atualizado. Verificado há {n} minuto."
 msgstr[1] "Atualizado. Verificado há {n} minutos."
-msgstr[2] "Atualizado. Verificado há {n} minutos."
 
 #: src/pages/about.rs:166
 msgid "Up to date. Checked {n} hour ago."
 msgid_plural "Up to date. Checked {n} hours ago."
 msgstr[0] "Atualizado. Verificado há {n} hora."
 msgstr[1] "Atualizado. Verificado há {n} horas."
-msgstr[2] "Atualizado. Verificado há {n} horas."
 
 #: src/pages/about.rs:168
 msgid "Up to date. Checked {n} day ago."
 msgid_plural "Up to date. Checked {n} days ago."
 msgstr[0] "Atualizado. Verificado há {n} dia."
 msgstr[1] "Atualizado. Verificado há {n} dias."
-msgstr[2] "Atualizado. Verificado há {n} dias."
 
 #: src/pages/about.rs:226
 msgid "SIL Open Font License 1.1. The body face, embedded."
@@ -788,21 +775,18 @@ msgid "{n} song"
 msgid_plural "{n} songs"
 msgstr[0] "{n} música"
 msgstr[1] "{n} músicas"
-msgstr[2] "{n} músicas"
 
 #: src/pages/content.rs:642
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] "{n} hora"
 msgstr[1] "{n} horas"
-msgstr[2] "{n} horas"
 
 #: src/pages/content.rs:643
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] "{n} minuto"
 msgstr[1] "{n} minutos"
-msgstr[2] "{n} minutos"
 
 #: src/pages/content.rs:700
 msgid "Your session has ended. Sign in to see this."
@@ -3655,7 +3639,6 @@ msgid "{n} min"
 msgid_plural "{n} min"
 msgstr[0] "{n} min"
 msgstr[1] "{n} min"
-msgstr[2] "{n} min"
 
 #: ui/pages/settings/discord.slint:64
 msgid "Longer"
@@ -3998,7 +3981,6 @@ msgid "{n} degree"
 msgid_plural "{n} degrees"
 msgstr[0] "{n} grau"
 msgstr[1] "{n} graus"
-msgstr[2] "{n} graus"
 
 #: ui/pages/settings/window.slint:412
 msgid "Custom colour as shown"
@@ -4874,7 +4856,6 @@ msgid "{} listen brought in, the latest from {}."
 msgid_plural "{} listens brought in, the latest from {}."
 msgstr[0] "{} escuta importada, registrada em {}."
 msgstr[1] "{} escutas importadas, a mais recente registrada em {}."
-msgstr[2] "{} escutas importadas, a mais recente registrada em {}."
 
 #: src/pages/stats.rs:329
 msgid "The listens couldn't be taken out"
@@ -4885,7 +4866,6 @@ msgid "Played {} time"
 msgid_plural "Played {} times"
 msgstr[0] ""
 msgstr[1] ""
-msgstr[2] ""
 
 #: src/pages/stats.rs:377
 msgid "first on {}"
@@ -4908,11 +4888,10 @@ msgid "Includes {} listen brought in from ListenBrainz."
 msgid_plural "Includes {} listens brought in from ListenBrainz."
 msgstr[0] "Inclui {} escuta importada do ListenBrainz."
 msgstr[1] "Inclui {} escutas importadas do ListenBrainz."
-msgstr[2] "Inclui {} escutas importadas do ListenBrainz."
 
 #: src/pages/stats.rs:477
 msgid "Listened"
-msgstr ""
+msgstr "Tempo de reprodução"
 
 #: src/pages/stats.rs:478
 msgid "Plays"
@@ -4940,11 +4919,11 @@ msgstr "Principalmente à tarde, das {} às {}"
 
 #: src/pages/stats.rs:774
 msgid "Mostly in the evening, {} to {}"
-msgstr ""
+msgstr "Principalmente à noite, das {} às {}"
 
 #: src/pages/stats.rs:775
 msgid "Mostly at night, {} to {}"
-msgstr ""
+msgstr "Principalmente durante a madrugada, das {} às {}"
 
 #: src/pages/stats.rs:793
 msgid "You've played something every day since {}."
@@ -4963,7 +4942,6 @@ msgid "{} day"
 msgid_plural "{} days"
 msgstr[0] "{} dia"
 msgstr[1] "{} dias"
-msgstr[2] "{} dias"
 
 #: src/pages/stats.rs:805
 msgid "Busiest day"
@@ -4982,14 +4960,12 @@ msgid "{} song"
 msgid_plural "{} songs"
 msgstr[0] "{} música"
 msgstr[1] "{} músicas"
-msgstr[2] "{} músicas"
 
 #: src/pages/stats.rs:816
 msgid "{} artist"
 msgid_plural "{} artists"
 msgstr[0] "{} artista"
 msgstr[1] "{} artistas"
-msgstr[2] "{} artistas"
 
 #: src/pages/stats.rs:826
 msgid "First song of the week"
@@ -5024,7 +5000,6 @@ msgid "{} hour"
 msgid_plural "{} hours"
 msgstr[0] "{} hora"
 msgstr[1] "{} horas"
-msgstr[2] "{} horas"
 
 #: src/pages/stats.rs:883
 msgid "{} was with you most: {}."
@@ -5039,7 +5014,6 @@ msgid "You found {} artist new to you."
 msgid_plural "You found {} artists new to you."
 msgstr[0] "Você descobriu {} novo artista."
 msgstr[1] "Você descobriu {} novos artistas."
-msgstr[2] "Você descobriu {} novos artistas."
 
 #: src/pages/stats.rs:914
 msgid "The first was {}, on {}."
@@ -5063,7 +5037,6 @@ msgid "{} play"
 msgid_plural "{} plays"
 msgstr[0] "{} reprodução"
 msgstr[1] "{} reproduções"
-msgstr[2] "{} reproduções"
 
 #: src/pages/stats.rs:1077
 msgid "January"
@@ -5486,7 +5459,6 @@ msgid "Not sending · {n} scrobble waiting. Last.fm takes scrobbles up to 14 day
 msgid_plural "Not sending · {n} scrobbles waiting. Last.fm takes them up to 14 days old."
 msgstr[0] ""
 msgstr[1] ""
-msgstr[2] ""
 
 #: ui/pages/settings/scrobbling.slint:192 ui/pages/stats.slint:569
 #: ui/pages/settings/scrobbling.slint:192 ui/pages/stats.slint:569 ui/sidebar.slint:456
