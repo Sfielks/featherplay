@@ -128,6 +128,11 @@ Notable changes to featherplay, newest first. The format follows
   window brought back from the taskbar or the tray first showed the line from when it was
   hidden, then scrolled to the one playing. The first frame back now shows the line playing,
   in the full view, the side tab and the narrow layout alike.
+- **Lyrics vanished during a song's intro**: with synced lyrics showing, a song whose
+  singing starts 10 seconds or more in hid its lines until the first one came, so starting it
+  again with Previous, seeking near its start or opening the lyrics there left an empty view
+  that came back only under the pointer. The lines now show through the intro, none lit yet;
+  only a break after singing fades them out.
 
 ## [0.9.0] - 2026-12-03
 

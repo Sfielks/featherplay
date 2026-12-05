@@ -304,7 +304,8 @@ tab of `SideTabs` and in Now playing's full lyrics view.
   scroll, and sung words wear a unified back-layer luminous glow (`LyricGlowSyllable`,
   vendored Skia renderer changes 55, 58 and 59). During long instrumental breaks (10 s or more,
   `LyricsData.instrumental`), synced lines fade out after an 800 ms settle until pointer
-  movement or 1.2 s before vocals return.
+  movement or 1.2 s before vocals return. A break follows a sung line: the intro before the
+  first one keeps its lines on screen, none lit.
 - The text size (`LyricsData.size`: Small, Medium, Large) sets the lines in the tab and in
   the full view; Settings > Lyrics, the lyrics menu and Ctrl+= / Ctrl+- change it.
 - Translate and Romanize are two round tonal buttons left of the full view's ⋯, built as it

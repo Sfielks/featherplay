@@ -180,6 +180,66 @@ Carrying the chorus forward\n",
     unsafe { std::env::set_var("FEATHERPLAY_FIXTURE_LYRICS", file) };
 }
 
+/// Writes a fixture LRCLIB record whose first line comes at 3:20, so the fixture's position
+/// (`2:41`) is 39 s into its intro.
+fn long_intro_fixture_lyrics() {
+    let mut synced = String::new();
+    let mut plain = String::new();
+    for i in 0..20u32 {
+        let secs = 200 + i * 4;
+        let text = format!("Sung line {} after a long intro", i + 1);
+        synced.push_str(&format!("[{:02}:{:02}.00] {text}\n", secs / 60, secs % 60));
+        plain.push_str(&text);
+        plain.push('\n');
+    }
+    let record = serde_json::json!({
+        "id": 98, "name": "Intro", "trackName": "Intro", "artistName": "Fixture",
+        "albumName": "Fixture", "duration": 367.0, "instrumental": false,
+        "plainLyrics": plain, "syncedLyrics": synced,
+    });
+    let file = own_home().join("lyrics-intro.json");
+    std::fs::write(&file, record.to_string()).expect("lyrics file");
+    // SAFETY: set before the scene starts any other thread.
+    unsafe { std::env::set_var("FEATHERPLAY_FIXTURE_LYRICS", file) };
+}
+
+/// A song's intro, however long, isn't an instrumental break: playing through it, the lines
+/// show, none lit, as they do paused. They faded out there (2026-12-05: a song started again
+/// from its start emptied the view for the 14 s before its first line).
+#[test]
+fn an_intro_shows_its_lines_none_lit() {
+    long_intro_fixture_lyrics();
+    let scene = Scene::new(W, H, false, true).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.sound(true).expect("player");
+    scene.open("now-playing").expect("now playing");
+    scene.theme(true);
+    scene.ui.show().expect("show");
+    scene.settle();
+    let data = scene.ui.global::<LyricsData>();
+    data.invoke_toggle_view();
+    scene.settle();
+    assert_eq!(data.get_state(), LyricsState::Synced);
+    offscreen::freeze_clock();
+    // Past the instrumental fade's 500 ms.
+    advance_ms(&scene, 700);
+    assert_eq!(data.get_current(), -1, "a line lit before the first one");
+    let full_area = (420, 120, 820, 620);
+    let playing = frame(&scene);
+    let faded = data.get_instrumental();
+
+    // Paused there: nothing fades, so the lines show as they should.
+    scene.sound(false).expect("pause");
+    advance_ms(&scene, 700);
+    let paused = frame(&scene);
+    let missing = diff_pixels(&playing, &paused, full_area);
+    assert_eq!(
+        missing, 0,
+        "the intro's lines differ from paused ({missing} px)"
+    );
+    assert!(!faded, "the intro counts as a break");
+}
+
 /// A >= 10 s instrumental break fades synced lyrics out while playing, reveals them cleanly
 /// (unblurred, no glow) on mouse movement, fades them back out after 2.5 s of rest, fades them
 /// back in during lead-in before vocals return, and clears immediately with zero timers left

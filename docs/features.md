@@ -76,8 +76,9 @@ Every feature, with its keys and where its setting is. The
 - **Lyrics glow and depth** (Settings > Lyrics or the ⋯ beside the Lyrics pill; Windows with
   the graphics card, on by default): the line being sung glows softly, and the lines around
   it blur a little more the further they are from it, until you hover or scroll. It turns
-  itself off in a contrast theme. In an instrumental break of 10 seconds or more, synced
-  lyrics fade out until the singing comes back or you move the pointer.
+  itself off in a contrast theme. In an instrumental break of 10 seconds or more after the
+  singing has started, synced lyrics fade out until it comes back or you move the pointer; a
+  song's intro keeps its lines on screen.
 - In Now playing's full lyrics view, Translate adds an English line under each lyric and
   Romanize the line in Latin letters, for lyrics written in another script. Both are off until
   you turn them on, with the round buttons beside the ⋯ or in Settings > Lyrics.

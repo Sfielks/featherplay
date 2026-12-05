@@ -836,7 +836,9 @@ fn check_break(
 }
 
 /// Whether `at` lies inside a `>= 10 s` instrumental / non-lyric break (or its lead-in), and the
-/// earliest future song time (`> at`) where that state changes.
+/// earliest future song time (`> at`) where that state changes. A break comes after a sung
+/// line: the intro before the first one isn't one, so the lines show through it, none lit,
+/// as they do when the view opens or the song starts again there.
 fn instrumental_at(
     lines: &[Line],
     line_ends: &[Option<Duration>],
@@ -847,15 +849,7 @@ fn instrumental_at(
     let Some(first) = lines.iter().position(|l| !l.text.is_empty()) else {
         return (Instrumental::Active, None);
     };
-    // 1. Intro gap before the first non-empty line.
-    let first_start = nudged(lines[first].start, nudge_ms);
-    if first_start >= INSTRUMENTAL_GAP {
-        let exit = first_start.saturating_sub(INSTRUMENTAL_LEAD_IN);
-        if let Some(found) = check_break(Duration::ZERO, Some(exit), Some(first_start), at) {
-            return found;
-        }
-    }
-    // 2. Mid-song gaps between consecutive non-empty lines.
+    // 1. Gaps between consecutive non-empty lines.
     let mut a = first;
     while let Some(offset) = lines[a + 1..].iter().position(|l| !l.text.is_empty()) {
         let b = a + 1 + offset;
@@ -884,7 +878,7 @@ fn instrumental_at(
         }
         a = b;
     }
-    // 3. Outro gap after the last non-empty line.
+    // 2. Outro gap after the last non-empty line.
     if let Some(dur) = duration {
         let last_start = nudged(lines[a].start, nudge_ms);
         let enter = if let Some(raw_end) = line_ends.get(a).copied().flatten() {
@@ -1470,36 +1464,23 @@ mod tests {
     }
 
     #[test]
-    fn intro_instrumental_requires_at_least_ten_seconds_and_leads_back_in() {
+    fn an_intro_is_never_a_break_however_long() {
         let ms = Duration::from_millis;
-        // 9.5 s intro: too short to fade out.
-        let short = [line(9_500, "First"), line(14_000, "Second")];
+        // A 14.4 s intro (a song restarted from its start, 2026-12-05), and a long one nudged
+        // later still: the lines show through it.
+        let long = [line(14_400, "First"), line(18_000, "Second")];
+        for (nudge, at) in [(0, 0), (0, 13_199), (0, 13_200), (500, 0), (0, 14_400)] {
+            assert_eq!(
+                instrumental_at(&long, &[], nudge, Some(ms(24_000)), ms(at)),
+                (Instrumental::Active, None),
+                "{at} ms in, nudged {nudge} ms"
+            );
+        }
+        // A spacer before the first line changes nothing.
+        let spaced = [line(0, ""), line(30_000, "First"), line(34_000, "Second")];
         assert_eq!(
-            instrumental_at(&short, &[], 0, Some(ms(22_000)), ms(0)),
+            instrumental_at(&spaced, &[], 0, Some(ms(40_000)), ms(5_000)),
             (Instrumental::Active, None)
-        );
-        // 12 s intro: faded from 0 until lead-in (10.8 s), then LeadIn until 12 s, then Active.
-        let long = [line(12_000, "First"), line(16_000, "Second")];
-        assert_eq!(
-            instrumental_at(&long, &[], 0, Some(ms(22_000)), ms(0)),
-            (Instrumental::Break, Some(ms(10_800)))
-        );
-        assert_eq!(
-            instrumental_at(&long, &[], 0, Some(ms(22_000)), ms(10_799)),
-            (Instrumental::Break, Some(ms(10_800)))
-        );
-        assert_eq!(
-            instrumental_at(&long, &[], 0, Some(ms(22_000)), ms(10_800)),
-            (Instrumental::LeadIn, Some(ms(12_000)))
-        );
-        assert_eq!(
-            instrumental_at(&long, &[], 0, Some(ms(22_000)), ms(12_000)),
-            (Instrumental::Active, None)
-        );
-        // Nudging a 9.5 s intro +500 ms crosses the 10 s threshold.
-        assert_eq!(
-            instrumental_at(&short, &[], 500, Some(ms(22_000)), ms(0)),
-            (Instrumental::Break, Some(ms(8_800)))
         );
     }
 

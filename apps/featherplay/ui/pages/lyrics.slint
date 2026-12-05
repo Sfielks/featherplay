@@ -138,8 +138,9 @@ export global LyricsData {
     // Soft glow on sung words and depth-of-field blur on surrounding lines (Settings › Lyrics
     // › Lyrics glow and depth): on while the setting is on and the graphics card draws.
     in property <bool> effects: false;
-    // Currently inside a >= 10 s instrumental / non-lyric break while playing synced lyrics:
-    // the lines fade out until the mouse moves over them or vocals are about to return.
+    // Currently inside a >= 10 s instrumental / non-lyric break after a sung line while playing
+    // synced lyrics (never the intro): the lines fade out until the mouse moves over them or
+    // vocals are about to return.
     in property <bool> instrumental: false;
     // Past the active line in a >= 10 s instrumental break (including its short lead-in before
     // the next line starts): keeps the previous line from re-lighting, glowing or blurring.
