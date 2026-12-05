@@ -372,7 +372,9 @@ mod tests {
     fn asking_to_show_reaches_the_first_past_a_crashed_runs_socket() {
         let key = test_key("show");
         let path = socket_for(&key);
-        // What a crash leaves: the socket file, with nothing listening.
+        // What a crash leaves: the socket file, with nothing listening. Its folder is made
+        // here, as a first run's `serve` makes it, since this test may run before any other.
+        private_dir(&runtime_dir()).unwrap();
         drop(UnixListener::bind(&path).unwrap());
         assert!(path.exists());
         assert!(!ask_to_show(&key).unwrap(), "a stale socket answered");
