@@ -31,6 +31,9 @@ export global SongMenu {
     // gave no library tokens: Save to library is hidden), 1 not saved, 2 saved.
     in property <int> library;
 
+    // Position in the upcoming queue; -1 for regular song menus.
+    out property <int> queue-index: -1;
+
     callback opened(string);
     callback play-next(string);
     callback add-to-queue(string);
@@ -48,6 +51,11 @@ export global SongMenu {
     // Opens down from (`x`, `y`), or up ending at `top` when there's no room below, so it
     // doesn't cover its own row. For a right-click, `top` is `y`.
     public function show(t: TrackRow, x: length, y: length, top: length) {
+        self.show-queue(t, -1, x, y, top);
+    }
+
+    public function show-queue(t: TrackRow, index: int, x: length, y: length, top: length) {
+        self.queue-index = index;
         self.track = t;
         self.anchor-x = x;
         self.anchor-y = y;
@@ -56,9 +64,11 @@ export global SongMenu {
         self.open = true;
         self.opened(t.id);
     }
+
     public function close() {
         self.open = false;
         self.choosing = false;
+        self.queue-index = -1;
     }
 }
 

@@ -406,6 +406,7 @@ pub fn init(ctx: &Rc<Ctx>) {
             rows.notify.row_added(to, 1);
             true
         }) {
+            close_queue_menu(&c);
             c.send(Action::Queue(QueueAction::Move { from, to }));
             load_shown(&c);
         }
@@ -423,6 +424,7 @@ pub fn init(ctx: &Rc<Ctx>) {
             rows.notify.row_removed(i, 1);
             true
         }) {
+            close_queue_menu(&c);
             c.send(Action::Queue(QueueAction::Remove(i)));
             // A row comes up from below the list's end.
             load_shown(&c);
@@ -435,11 +437,13 @@ pub fn init(ctx: &Rc<Ctx>) {
             rows.notify.reset();
             true
         });
+        close_queue_menu(&c);
         c.send(Action::Queue(QueueAction::Clear));
     });
     let c = ctx.clone();
     data.on_play(move |i| {
         if let Ok(i) = usize::try_from(i) {
+            close_queue_menu(&c);
             c.send(Action::Queue(QueueAction::SkipTo(i)));
         }
     });
@@ -562,6 +566,16 @@ fn load_shown(ctx: &Ctx) {
     }
 }
 
+// Close a queue context menu when its selected position may be stale.
+fn close_queue_menu(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let menu = ui.global::<crate::ui::SongMenu>();
+
+    if menu.get_open() && menu.get_queue_index() >= 0 {
+        menu.invoke_close();
+    }
+}
+
 pub fn update(ctx: &Rc<Ctx>, state: &PlayerState) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<QueueData>();
@@ -658,6 +672,10 @@ pub fn update(ctx: &Rc<Ctx>, state: &PlayerState) {
             }
         }
     });
+    if changed || current_changed || autoplay_changed {
+        close_queue_menu(ctx);
+    }
+
     if changed {
         crate::prepare::rows_changed(SongList::UpNext);
         load_shown(ctx);

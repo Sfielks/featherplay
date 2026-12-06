@@ -10,6 +10,7 @@ import { Theme, Icons, Curves } from "theme.slint";
 import { TrackRow, Body, SongRow, Cover, IconButton, RowsShown, ShownRows, SongList } from "parts.slint";
 import { Frame } from "nav.slint";
 import { Player, Repeat } from "player.slint";
+import { SongMenu } from "song_menu.slint";
 
 export global QueueData {
     in property <TrackRow> current;
@@ -65,6 +66,7 @@ component TextButton inherits Rectangle {
 
 // One upcoming track: click plays it, drag reorders it, the × on hover removes it.
 component QueueRow inherits Rectangle {
+    in property <int> queue-index: -1;
     in property <TrackRow> track;
     in property <bool> can-play-next: false;
     // The autoplay divider sits above this row.
@@ -133,6 +135,15 @@ component QueueRow inherits Rectangle {
             if e.kind == PointerEventKind.move {
                 root.pointer-moved(root.track.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
+            if e.button == PointerEventButton.right
+                && e.kind == PointerEventKind.up
+                && !root.drag-active {
+                let x = self.absolute-position.x + self.mouse-x;
+                let y = self.absolute-position.y + self.mouse-y;
+                SongMenu.show-queue(root.track, root.queue-index, x, y, y);
+                return;
+            }
+
             if e.button != PointerEventButton.left {
                 return;
             }
@@ -364,6 +375,7 @@ export component UpNext inherits Rectangle {
         height: parent.height - self.y - Theme.bar-clear;
         for t[i] in QueueData.upcoming: QueueRow {
             track: t;
+            queue-index: i;
             can-play-next: i > 0;
             gutter: root.gutter;
             divider: i == root.at;
