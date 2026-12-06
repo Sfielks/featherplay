@@ -221,10 +221,11 @@ pub fn init(ctx: &Rc<Ctx>) {
             let queue = ui.global::<QueueData>();
             let upcoming = queue.get_upcoming();
 
-            if let Some(row) = upcoming.row_data(index as usize) {
-                if row.id == id && index > 0 {
-                    queue.invoke_move(index, 0);
-                }
+            if let Some(row) = upcoming.row_data(index as usize)
+                && row.id == id
+                && index > 0
+            {
+                queue.invoke_move(index, 0);
             }
             return;
         }
