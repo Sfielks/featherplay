@@ -41,6 +41,14 @@ const MAX_BARS: usize = 128;
 const POINT_SLOT: f32 = 10.0;
 const MIN_POINTS: usize = 64;
 const MAX_POINTS: usize = 144;
+/// Line opacity fade rates (per second): quick rise when sound arrives (~125 ms), gentle decay
+/// when paused or during digital silence (~220 ms) while damping the trace toward the midline.
+const LINE_FADE_IN: f32 = 8.0;
+const LINE_FADE_OUT: f32 = 4.5;
+const LINE_DAMP: f32 = 8.0;
+/// Peak amplitude below which a waveform frame counts as digital silence (avoids a static flat
+/// wire cutting across the bar during silent intros, outros or pause drain).
+const LINE_SILENCE: f32 = 0.008;
 
 /// How many of `slot` fit `span`, within `min` and `max`.
 fn fit(span: f32, slot: f32, min: usize, max: usize) -> usize {
@@ -67,15 +75,14 @@ struct Shapes {
     bass: f32,
     points: Vec<f32>,
     line: bool,
+    line_alpha: f32,
 }
 
 impl Shapes {
-    fn clear(&mut self) {
+    fn clear_bars(&mut self) {
         self.bars.fill(0.0);
         self.peaks.fill(0.0);
         self.bass = 0.0;
-        self.points.fill(0.0);
-        self.line = false;
     }
 
     /// Fits the bars, peak caps and line points to a player bar `span` pixels wide.
@@ -85,6 +92,21 @@ impl Shapes {
         self.peaks.resize(n, 0.0);
         self.points
             .resize(fit(span, POINT_SLOT, MIN_POINTS, MAX_POINTS), 0.0);
+    }
+
+    fn fit_for(&mut self, span: f32, mode: BarVisualizer) {
+        match mode {
+            BarVisualizer::Blocks => {
+                let n = fit(span, BAR_SLOT, MIN_BARS, MAX_BARS);
+                self.bars.resize(n, 0.0);
+                self.peaks.resize(n, 0.0);
+            }
+            BarVisualizer::Line => {
+                self.points
+                    .resize(fit(span, POINT_SLOT, MIN_POINTS, MAX_POINTS), 0.0);
+            }
+            BarVisualizer::Off => {}
+        }
     }
 
     /// The spectrum's `levels` and `peaks` (0 to 1, bass to treble, 1:1 left to right) on 256ths
@@ -110,6 +132,35 @@ impl Shapes {
             *o = (p * 128.0).round() / 128.0;
         }
         self.line = true;
+    }
+
+    /// Steps the line's opacity envelope over `dt` seconds: rises cleanly when `active` (audible
+    /// non-silent audio), and otherwise gently damps the previous waveform toward the midline
+    /// while fading opacity to 0 so pausing or silent gaps never leave a harsh flatline or pop.
+    /// Returns true while the line is active or still fading out.
+    fn step_line_fade(&mut self, active: bool, dt: f32) -> bool {
+        if active {
+            self.line_alpha = (self.line_alpha + LINE_FADE_IN * dt).min(1.0);
+            self.line = true;
+            return true;
+        }
+        if self.line_alpha <= 0.0 {
+            self.line = false;
+            return false;
+        }
+        self.line_alpha = (self.line_alpha - LINE_FADE_OUT * dt).max(0.0);
+        if self.line_alpha < 1.0 / 128.0 {
+            self.line_alpha = 0.0;
+            self.points.fill(0.0);
+            self.line = false;
+            return false;
+        }
+        let damp = (-LINE_DAMP * dt).exp();
+        for p in &mut self.points {
+            *p = ((*p * damp) * 128.0).round() / 128.0;
+        }
+        self.line = true;
+        true
     }
 
     /// Sets what changed in the active mode's model(s), leaving inactive models untouched on the
@@ -151,6 +202,10 @@ impl Shapes {
         if data.get_bass() != self.bass {
             data.set_bass(self.bass);
         }
+        let alpha = (self.line_alpha.clamp(0.0, 1.0) * 128.0).round() / 128.0;
+        if data.get_line_alpha() != alpha {
+            data.set_line_alpha(alpha);
+        }
         if data.get_line_on() != self.line {
             data.set_line_on(self.line);
         }
@@ -162,6 +217,7 @@ impl Shapes {
         self.bass = 0.0;
         self.points.clear();
         self.line = false;
+        self.line_alpha = 0.0;
         self.show_for(ui, BarVisualizer::Off);
     }
 }
@@ -367,6 +423,7 @@ fn still(ui: &AppWindow, mode: BarVisualizer) {
             })
             .collect();
         shapes.line(&points);
+        shapes.line_alpha = 1.0;
     }
     shapes.show_for(ui, mode);
 }
@@ -433,24 +490,39 @@ fn tick(ctx: &Rc<Ctx>) {
         .replace(Some(now))
         .map_or(FRAME, |last| now.saturating_duration_since(last));
     let mode = drawn(&ui, state.setting.get());
+    let span = ui.global::<BarScope>().get_span();
+    let dt = elapsed.as_secs_f32().clamp(0.0, 0.25);
     let mut shapes = state.shapes.borrow_mut();
-    shapes.clear();
-    shapes.fit(ui.global::<BarScope>().get_span());
+    shapes.fit_for(span, mode);
     let moving = match mode {
-        BarVisualizer::Off => false,
+        BarVisualizer::Off => {
+            shapes.clear_bars();
+            shapes.line = false;
+            shapes.line_alpha = 0.0;
+            false
+        }
         BarVisualizer::Blocks => {
-            let showing = scope.spectrum(shapes.bars.len(), elapsed.as_secs_f32());
+            shapes.clear_bars();
+            shapes.line = false;
+            shapes.line_alpha = 0.0;
+            let showing = scope.spectrum(shapes.bars.len(), dt);
             if showing {
                 shapes.bars(scope.levels(), scope.peaks(), scope.bass());
             }
             showing
         }
         BarVisualizer::Line => {
-            let (points, sounding) = scope.wave(shapes.points.len());
-            if sounding {
-                shapes.line(points);
-            }
-            sounding
+            let active = if state.audible.get() {
+                let (points, sounding) = scope.wave(shapes.points.len());
+                let has_signal = sounding && points.iter().any(|p| p.abs() >= LINE_SILENCE);
+                if has_signal {
+                    shapes.line(points);
+                }
+                has_signal
+            } else {
+                false
+            };
+            shapes.step_line_fade(active, dt)
         }
     };
     shapes.show_for(&ui, mode);
@@ -529,5 +601,34 @@ mod tests {
         );
         assert!(shapes.peaks[n / 2] > shapes.bars[n / 2]);
         assert_eq!(shapes.bass, 0.75);
+    }
+
+    #[test]
+    fn line_fades_in_on_signal_and_damps_and_fades_out_on_pause_or_silence() {
+        let mut shapes = Shapes::default();
+        shapes.fit_for(1080.0, BarVisualizer::Line);
+        let wave = vec![0.8; shapes.points.len()];
+        shapes.line(&wave);
+        // Active signal ramps opacity up to 1.0 smoothly.
+        for _ in 0..6 {
+            assert!(shapes.step_line_fade(true, 1.0 / 30.0));
+        }
+        assert_eq!(shapes.line_alpha, 1.0);
+        assert!(shapes.line);
+
+        // Pausing or hitting silence damps amplitude while fading opacity down without snapping.
+        assert!(shapes.step_line_fade(false, 1.0 / 30.0));
+        assert!(shapes.line_alpha < 1.0 && shapes.line_alpha > 0.0);
+        assert!(shapes.points[0] < 0.8 && shapes.points[0] > 0.0);
+
+        // Within ~300 ms it reaches full rest and clears points + line.
+        let mut moving = true;
+        for _ in 0..12 {
+            moving = shapes.step_line_fade(false, 1.0 / 30.0);
+        }
+        assert!(!moving);
+        assert_eq!(shapes.line_alpha, 0.0);
+        assert!(!shapes.line);
+        assert!(shapes.points.iter().all(|&p| p == 0.0));
     }
 }

@@ -30,6 +30,7 @@ export global BarScope {
     in property <float> bass: 0;
     in property <[float]> points;
     in property <bool> line-on;
+    in property <float> line-alpha: 1;
     // The bar is visible (false while immersive mode hides it). Rust draws nothing then.
     in-out property <bool> room: true;
     callback room-changed();
@@ -74,7 +75,7 @@ export component BarScopeView inherits Rectangle {
     // Each `for` straight on the view, its model empty while it doesn't draw (as an `if`
     // around it would be false): one component fewer each.
     property <bool> bars-shown: BarScope.room && BarScope.mode == BarScopeMode.blocks;
-    property <bool> line-shown: BarScope.room && BarScope.mode == BarScopeMode.line && BarScope.line-on;
+    property <bool> line-shown: BarScope.room && BarScope.mode == BarScopeMode.line && BarScope.line-on && BarScope.line-alpha > 0.005;
 
     // Bass-reactive floor glow (single Rectangle with vertical linear gradient).
     Rectangle {
@@ -162,10 +163,10 @@ export component BarScopeView inherits Rectangle {
     property <float> line-last: max(1, BarScope.points.length - 1);
     property <float> line-step: root.width / 1px / self.line-last;
     property <float> line-ease: min(46px, max(1px, root.width / 8)) / 1px;
-    property <float> shade-a: Theme.between(0.16, 0.105);
-    property <float> echo-a: Theme.between(0.28, 0.22);
-    property <float> halo-a: Theme.between(0.24, 0.15);
-    property <float> core-a: Theme.between(0.90, 0.82);
+    property <float> shade-a: Theme.between(0.16, 0.105) * BarScope.line-alpha;
+    property <float> echo-a: Theme.between(0.28, 0.22) * BarScope.line-alpha;
+    property <float> halo-a: Theme.between(0.24, 0.15) * BarScope.line-alpha;
+    property <float> core-a: Theme.between(0.90, 0.82) * BarScope.line-alpha;
 
     pure function line-env(idx: float) -> float {
         let e = clamp(min(idx, root.line-last - idx) * root.line-step / root.line-ease, 0, 1);
