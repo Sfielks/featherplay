@@ -8,8 +8,9 @@
 //! picture that's harmless.
 //!
 //! The window reads the ring on its own clock through a `Scope`: the spectrum as bars spaced
-//! by pitch (`spectrum`), or the latest stretch of the waveform (`wave`). When the output stops
-//! (a pause), the ring stops moving: the bars fall to rest, and the line lies flat.
+//! by pitch (`spectrum`, with falling peak caps in `peaks` and low-band energy in `bass`), or
+//! the latest stretch of the waveform (`wave`). When the output stops (a pause), the ring stops
+//! moving: the bars and their caps fall to rest, and the line lies flat.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -77,10 +78,12 @@ pub(crate) fn feed(buf: &[f32], channels: usize, gain: f32, rate: u32) {
 }
 
 /// Reads the ring for the window, on the window's thread. Holds its FFT and buffers, made once,
-/// and the bars it showed last, which move from there.
+/// and the bars and peak caps it showed last, which move from there.
 ///
 /// The motion is Spotifast's player bar (MIT), itself Winamp's classic analyser and scope: a
-/// bar jumps up to its band at once and falls at `FALL`. The line is the raw samples, every
+/// bar jumps up to its band at once and falls at `FALL`, while its peak cap hangs for
+/// `PEAK_HOLD` seconds and then accelerates down under `PEAK_GRAVITY`. `bass()` reports the
+/// mean energy of the lowest eighth of the bars. The line is the raw samples, every
 /// `SCOPE_STEP`th, nothing smoothed, so it trembles as Winamp's did.
 pub struct Scope {
     fft: Arc<dyn Fft<f32>>,
@@ -93,18 +96,26 @@ pub struct Scope {
     seen: usize,
     moved: Option<Instant>,
     levels: Vec<f32>,
+    peaks: Vec<f32>,
+    held: Vec<f32>,
+    speed: Vec<f32>,
     points: Vec<f32>,
 }
 
 /// How fast a bar falls, in heights a second: two thirds of Winamp's (twelve sixteenths of a
 /// row a sixtieth of a second, over fifteen rows), so a beat's bars settle rather than flicker.
 const FALL: f32 = 0.75 / 15.0 * 60.0 * 2.0 / 3.0;
+/// Seconds a peak cap hangs above its bar before falling.
+const PEAK_HOLD: f32 = 0.35;
+/// Downward acceleration of a peak cap once its hold expires, in heights a second squared,
+/// crisp enough that caps settle smoothly after a pause.
+const PEAK_GRAVITY: f32 = 3.2;
 /// The line reads every seventh sample, as Winamp's scope did, through a soft gain: a song's
 /// usual level (a tenth to a quarter of full scale) swings a third to three quarters of the
 /// way to the edge, and a loud stretch rounds off toward it rather than flattening there.
 const SCOPE_STEP: usize = 7;
 const SCOPE_GAIN: f32 = 3.5;
-/// Below this a bar is at rest.
+/// Below this a bar or peak cap is at rest.
 const REST: f32 = 0.01;
 
 impl Default for Scope {
@@ -132,6 +143,9 @@ impl Scope {
             seen: WRITTEN.load(Ordering::Relaxed),
             moved: None,
             levels: Vec::new(),
+            peaks: Vec::new(),
+            held: Vec::new(),
+            speed: Vec::new(),
             points: Vec::new(),
         }
     }
@@ -169,11 +183,15 @@ impl Scope {
         true
     }
 
-    /// Moves `bands` bars (at most 128) on by `elapsed` seconds toward the latest spectrum,
-    /// spaced by pitch, low to high (`levels`). True while any bar shows.
+    /// Moves `bands` bars and their peak caps (at most 128) on by `elapsed` seconds toward the
+    /// latest spectrum, spaced by pitch, low to high (`levels`, `peaks`, `bass`). True while any
+    /// bar or cap shows.
     pub fn spectrum(&mut self, bands: usize, elapsed: f32) -> bool {
         let bands = bands.min(128);
         self.levels.resize(bands, 0.0);
+        self.peaks.resize(bands, 0.0);
+        self.held.resize(bands, 0.0);
+        self.speed.resize(bands, 0.0);
         let mut target = [0.0f32; 128];
         let target = &mut target[..bands];
         if self.read(FFT) {
@@ -185,12 +203,34 @@ impl Scope {
             let rate = RATE.load(Ordering::Relaxed).max(8_000) as f32;
             bands_from(&self.buf[..FFT / 2], rate, target);
         }
-        step(target, elapsed.clamp(0.0, 0.25), &mut self.levels)
+        step(
+            target,
+            elapsed.clamp(0.0, 0.25),
+            &mut self.levels,
+            &mut self.peaks,
+            &mut self.held,
+            &mut self.speed,
+        )
     }
 
     /// The bars, from 0 to 1, as `spectrum` last left them.
     pub fn levels(&self) -> &[f32] {
         &self.levels
+    }
+
+    /// The peak caps, from 0 to 1, as `spectrum` last left them.
+    pub fn peaks(&self) -> &[f32] {
+        &self.peaks
+    }
+
+    /// The mean energy of the lowest eighth of the spectrum bars, from 0 to 1 (0 when empty).
+    pub fn bass(&self) -> f32 {
+        if self.levels.is_empty() {
+            return 0.0;
+        }
+        let n = (self.levels.len() / 8).clamp(1, self.levels.len());
+        let sum: f32 = self.levels[..n].iter().sum();
+        (sum / n as f32).clamp(0.0, 1.0)
     }
 
     /// The latest stretch of the waveform as `points` values from -1 to 1 (`points` times
@@ -206,16 +246,36 @@ impl Scope {
     }
 }
 
-/// One step of the bars toward `target` over `elapsed` seconds: up at once, down at `FALL`.
-/// True while any shows.
-fn step(target: &[f32], elapsed: f32, levels: &mut [f32]) -> bool {
+/// One step of the bars and their peak caps toward `target` over `elapsed` seconds: bars rise
+/// at once and fall at `FALL`; caps hang for `PEAK_HOLD` seconds and then accelerate down under
+/// `PEAK_GRAVITY`, never below their bar. True while any bar or cap shows.
+fn step(
+    target: &[f32],
+    elapsed: f32,
+    levels: &mut [f32],
+    peaks: &mut [f32],
+    held: &mut [f32],
+    speed: &mut [f32],
+) -> bool {
     let mut showing = false;
-    for (level, &t) in levels.iter_mut().zip(target) {
-        *level = (*level - FALL * elapsed).max(t);
-        if *level < REST {
-            *level = 0.0;
+    for (i, &t) in target.iter().enumerate() {
+        let level = (levels[i] - FALL * elapsed).max(t);
+        let level = if level < REST { 0.0 } else { level };
+        levels[i] = level;
+        if level >= peaks[i] {
+            peaks[i] = level;
+            held[i] = 0.0;
+            speed[i] = 0.0;
+        } else if held[i] < PEAK_HOLD {
+            held[i] += elapsed;
+        } else {
+            speed[i] += PEAK_GRAVITY * elapsed;
+            peaks[i] = (peaks[i] - speed[i] * elapsed).max(level);
         }
-        showing |= *level > 0.0;
+        if peaks[i] < REST {
+            peaks[i] = 0.0;
+        }
+        showing |= level > 0.0 || peaks[i] > 0.0;
     }
     showing
 }
@@ -289,17 +349,145 @@ mod tests {
     #[test]
     fn a_bar_rises_at_once_and_falls_at_its_pace_to_rest() {
         let mut levels = vec![0.0];
-        assert!(step(&[1.0], 0.0, &mut levels));
+        let mut peaks = vec![0.0];
+        let mut held = vec![0.0];
+        let mut speed = vec![0.0];
+
+        assert!(step(
+            &[1.0],
+            0.0,
+            &mut levels,
+            &mut peaks,
+            &mut held,
+            &mut speed
+        ));
         assert_eq!(levels[0], 1.0);
-        // A tenth of a second of silence: the bar falls at `FALL`.
-        step(&[0.0], 0.1, &mut levels);
+        assert_eq!(peaks[0], 1.0);
+
+        // A tenth of a second of silence: the bar falls at `FALL`, while the cap hangs.
+        assert!(step(
+            &[0.0],
+            0.1,
+            &mut levels,
+            &mut peaks,
+            &mut held,
+            &mut speed
+        ));
         assert!((levels[0] - (1.0 - FALL * 0.1)).abs() < 1e-6, "{levels:?}");
-        // And comes to rest, within a second.
-        let mut showing = true;
+        assert_eq!(peaks[0], 1.0);
+        assert!((held[0] - 0.1).abs() < 1e-6, "{held:?}");
+        assert_eq!(speed[0], 0.0);
+
+        // Reaching `PEAK_HOLD`: still holding on this step, then drops under `PEAK_GRAVITY`.
+        assert!(step(
+            &[0.0],
+            PEAK_HOLD - 0.1,
+            &mut levels,
+            &mut peaks,
+            &mut held,
+            &mut speed
+        ));
+        assert_eq!(peaks[0], 1.0);
+
+        let dt = 0.1;
+        assert!(step(
+            &[0.0],
+            dt,
+            &mut levels,
+            &mut peaks,
+            &mut held,
+            &mut speed
+        ));
+        let drop1 = 1.0 - peaks[0];
+        let expected_drop1 = PEAK_GRAVITY * dt * dt;
+        assert!(
+            (drop1 - expected_drop1).abs() < 1e-6,
+            "drop1={drop1} expected={expected_drop1}"
+        );
+
+        let prev_peak = peaks[0];
+        assert!(step(
+            &[0.0],
+            dt,
+            &mut levels,
+            &mut peaks,
+            &mut held,
+            &mut speed
+        ));
+        let drop2 = prev_peak - peaks[0];
+        assert!(drop2 > drop1, "cap should accelerate: {drop1} -> {drop2}");
+
+        // While the bar holds at a mid level, the falling cap stops at the bar, never below it.
         for _ in 0..30 {
-            showing = step(&[0.0], 1.0 / 30.0, &mut levels);
+            assert!(step(
+                &[0.5],
+                1.0 / 30.0,
+                &mut levels,
+                &mut peaks,
+                &mut held,
+                &mut speed
+            ));
+            assert!(
+                peaks[0] >= levels[0],
+                "cap fell below bar: peak={} level={}",
+                peaks[0],
+                levels[0]
+            );
         }
-        assert!(!showing && levels[0] == 0.0);
+        assert_eq!(levels[0], 0.5);
+        assert_eq!(peaks[0], 0.5);
+
+        // And both bar and cap come to rest at 0.0, so `showing` turns false.
+        let mut showing = true;
+        for _ in 0..60 {
+            showing = step(
+                &[0.0],
+                1.0 / 30.0,
+                &mut levels,
+                &mut peaks,
+                &mut held,
+                &mut speed,
+            );
+            assert!(peaks[0] >= levels[0]);
+        }
+        assert!(!showing && levels[0] == 0.0 && peaks[0] == 0.0);
+    }
+
+    #[test]
+    fn bass_reads_lowest_eighth_and_zero_when_empty_or_silent() {
+        let mut scope = Scope::new();
+        assert_eq!(scope.bass(), 0.0);
+        assert!(scope.peaks().is_empty());
+
+        // Silent spectrum leaves bass at 0.0.
+        scope.levels = vec![0.0; 24];
+        assert_eq!(scope.bass(), 0.0);
+
+        // Lowest eighth of 24 bands is 3 bands; higher bands do not affect bass().
+        scope.levels = vec![1.0; 24];
+        scope.levels[0] = 0.6;
+        scope.levels[1] = 0.9;
+        scope.levels[2] = 0.3;
+        assert!((scope.bass() - 0.6).abs() < 1e-6, "{}", scope.bass());
+
+        // Fewer than 8 bands still averages at least 1 band.
+        scope.levels = vec![0.4, 1.0, 1.0, 1.0];
+        assert!((scope.bass() - 0.4).abs() < 1e-6, "{}", scope.bass());
+
+        // Real bass tone lights bass() and peaks() through spectrum().
+        set_scope(true);
+        let mut live = Scope::new();
+        let frames: Vec<f32> = (0..FFT)
+            .flat_map(|i| {
+                let s = 0.5 * (std::f32::consts::TAU * 60.0 * i as f32 / 48_000.0).sin();
+                [s, s]
+            })
+            .collect();
+        feed(&frames, 2, 1.0, 48_000);
+        assert!(live.spectrum(24, 1.0 / 30.0));
+        assert!(live.bass() > 0.3, "expected bass energy: {}", live.bass());
+        assert_eq!(live.peaks().len(), 24);
+        assert_eq!(live.peaks(), live.levels());
     }
 
     #[test]

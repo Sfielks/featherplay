@@ -2,7 +2,7 @@
 //! shown): Settings › Window's Player bar visualizer row switches it and saves it, the search
 //! finds the row by "spectrum" and "waveform", a click on the bar's empty space switches
 //! nothing, without animation effects it draws nothing and analyses nothing, and both modes
-//! draw only on the seek line.
+//! draw across and inside the player bar without paths.
 
 use featherplay::controller::{AccountAction, Action, Change};
 use featherplay::snapshot::Scene;
@@ -15,7 +15,7 @@ use std::ops::ControlFlow;
 use i_slint_core::item_tree::ItemRc;
 use i_slint_core::items::AccessibleRole;
 use i_slint_core::window::WindowInner;
-use slint::{ComponentHandle, LogicalPosition};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 use crate::support::{self, label};
 
@@ -121,15 +121,17 @@ fn without_animation_effects_it_draws_and_analyses_nothing_and_keeps_the_choice(
     assert_eq!(scene.ui.global::<SettingsData>().get_bar_visualizer(), 1);
 }
 
-/// Paths drawn in the window's bottom stretch (the player bar), shown.
+/// Paths drawn in the player bar, shown.
 fn bar_paths(scene: &Scene) -> usize {
-    let bottom = scene.ui.window().size().height as f32 / scene.ui.window().scale_factor() - 30.0;
+    let scale = scene.ui.window().scale_factor();
+    let h = scene.ui.window().size().height as f32 / scale;
+    let bar_top = h - scene.ui.global::<Theme>().get_bar_clear();
     let root = ItemRc::new_root(WindowInner::from_pub(scene.ui.window()).component());
     let mut n = 0;
     root.visit_descendants(|item| {
         if item.downcast::<i_slint_core::items::Path>().is_some()
             && item.is_visible()
-            && label::rect(item).min_y() >= bottom
+            && label::rect(item).min_y() >= bar_top - 1.0
         {
             n += 1;
         }
@@ -141,7 +143,7 @@ fn bar_paths(scene: &Scene) -> usize {
 #[test]
 fn bars_and_line_draw_with_no_path() {
     // A path set anew each frame made the GPU renderer open another 64 MB heap at 4K: both
-    // modes are plain rectangles on the bar's floor.
+    // modes are plain rectangles across the player bar.
     let scene = Scene::new(1400, 800, true, false).expect("scene");
     scene.open("home").expect("page");
     scene.settle();
@@ -155,25 +157,50 @@ fn bars_and_line_draw_with_no_path() {
 }
 
 #[test]
-fn bars_and_line_draw_only_on_the_seek_line() {
-    // Clear of the cover, the title, the times and every button: only on the seek line's
-    // span, at most 12 px (11 and the bar's 1 px rounding) above and below its middle.
+fn bars_and_line_draw_across_and_inside_the_player_bar() {
+    // Full-bar ambient visualizer: spans the floating player bar's width and stays strictly
+    // inside its rounded rectangle (never spilling above the bar onto the page).
     let scene = Scene::new(1400, 800, true, false).expect("scene");
     scene.open("home").expect("page");
     scene.settle();
     let frame = || scene.ui.window().take_snapshot().expect("frame");
     let off = frame();
-    let seek = label::rects(&scene, "Seek")[0];
     let scale = scene.ui.window().scale_factor();
+    let size = scene.ui.window().size();
+    let w_log = size.width as f32 / scale;
+    let h_log = size.height as f32 / scale;
+    let theme = scene.ui.global::<Theme>();
+    let inset = theme.get_bar_inset();
+    let bar_min_x = inset;
+    let bar_max_x = w_log - inset;
+    let bar_w = bar_max_x - bar_min_x;
+    let bar_min_y = h_log - theme.get_bar_clear();
+    let bar_max_y = h_log - inset;
     let data = scene.ui.global::<BarScope>();
     assert!(
-        (data.get_span() - seek.width()).abs() < 1.0,
-        "fitted to {}",
+        (data.get_span() - bar_w).abs() < 1.0,
+        "fitted to {}, expected bar width {bar_w}",
         data.get_span()
     );
-    for mode in [BarVisualizer::Blocks, BarVisualizer::Line] {
+    for (mode, choice) in [(BarVisualizer::Blocks, 1), (BarVisualizer::Line, 2)] {
+        scene
+            .ui
+            .global::<SettingsData>()
+            .invoke_pick_bar_visualizer(choice);
         visualizer::show_still(&scene.ui, mode);
         scene.settle();
+        if mode == BarVisualizer::Blocks {
+            let peaks = data.get_peaks();
+            assert_eq!(peaks.row_count(), data.get_bars().row_count());
+            assert!(
+                peaks.iter().any(|p| p > 0.0),
+                "Blocks mode did not populate peaks"
+            );
+            assert!(
+                data.get_bass() > 0.0,
+                "Blocks mode did not populate bass glow"
+            );
+        }
         let on = frame();
         let w = on.width() as usize;
         let changed: Vec<(f32, f32)> = on
@@ -184,16 +211,39 @@ fn bars_and_line_draw_only_on_the_seek_line() {
             .filter(|(_, (a, b))| a != b)
             .map(|(i, _)| ((i % w) as f32 / scale, (i / w) as f32 / scale))
             .collect();
-        assert!(changed.len() > 500, "{mode:?} draws next to nothing");
-        let mid = seek.center().y;
+        assert!(changed.len() > 2000, "{mode:?} draws next to nothing");
+        let min_x = changed
+            .iter()
+            .map(|&(x, _)| x)
+            .fold(f32::INFINITY, f32::min);
+        let max_x = changed
+            .iter()
+            .map(|&(x, _)| x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            min_x < bar_min_x + bar_w * 0.25 && max_x > bar_max_x - bar_w * 0.25,
+            "{mode:?} did not span the full player bar ({min_x}..{max_x} in {bar_min_x}..{bar_max_x})"
+        );
         for &(x, y) in &changed {
             assert!(
-                x >= seek.min_x() - 1.0 && x <= seek.max_x() + 1.0 && (y - mid).abs() <= 13.0,
-                "{mode:?} drew at {x},{y}, off the seek line {seek:?}"
+                x >= bar_min_x - 1.0
+                    && x <= bar_max_x + 1.0
+                    && y >= bar_min_y - 1.0
+                    && y <= bar_max_y + 1.0,
+                "{mode:?} drew at {x},{y}, outside the player bar ({bar_min_x}..{bar_max_x}, {bar_min_y}..{bar_max_y})"
             );
         }
-        data.set_mode(BarScopeMode::Off);
+        scene
+            .ui
+            .global::<SettingsData>()
+            .invoke_pick_bar_visualizer(0);
         scene.settle();
+        assert_eq!(data.get_mode(), BarScopeMode::Off);
+        assert!(
+            data.get_peaks().iter().all(|p| p == 0.0),
+            "Off did not clear peaks"
+        );
+        assert_eq!(data.get_bass(), 0.0, "Off did not clear bass");
     }
 }
 

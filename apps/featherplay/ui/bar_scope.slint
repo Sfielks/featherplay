@@ -1,19 +1,18 @@
 // The player bar's visualizer (Settings › Window › Player bar visualizer, `bar_visualizer`):
-// off, the spectrum as bars, or the waveform as a line, both on the seek line: along its span,
-// between the times, reaching 11 px above and below it, the line drawn over them. Nothing else
-// is behind them (the transport ends 12 px above, the times sit either side), so the controls
-// stay the clearest thing. Both ease out to nothing at either end, and are the bar's ink with a
-// little of the cover's accent; the accent itself stays the seek line's fill (`Theme.accent` on
-// thin marks only).
+// off, the spectrum as full-bar bars with hanging peak caps and a subtle bass-reactive floor
+// glow, or the waveform as a full-bar oscilloscope line with midline shading, a soft bloom halo
+// and a mirrored echo. Drawn behind the bar's controls and clipped
+// to the floating bar's rounded shape; both modes ease out cleanly at the left and right ends.
 //
-// Bars: mirrored both ways, up and down from the line and left and right from its middle, so
-// the bass sits under the play button and the treble at the ends. Line: the latest stretch of
-// the waveform, across the line.
+// Bars: left to right from bass to treble, density-fitted to the bar's width, with an analogous
+// +28 deg hue sweep from `Theme.accent` (warm-hue guarded, and locked to monochrome silver/slate
+// when `Theme.neutral` or desaturated). Line: full-bar waveform in the same colour sweep.
 //
-// `src/visualizer.rs` reads the output's tap on a 30 fps clock and writes the bars' heights or
-// the line's points, only while the mode isn't off, Windows' animation effects are on
-// (`Theme.motion`), a song plays, the window shows and the bar has its times (`room`). The
-// motion is Spotifast's player bar (MIT), itself Winamp's classic analyser and scope.
+// `src/visualizer.rs` reads the output's tap on a 30 fps clock and writes the bars, peak caps,
+// bass level or waveform points only while the mode isn't off, Windows' animation effects are on
+// (`Theme.motion`), a song plays, the window shows and the bar is visible (`room`). Plain
+// rectangles only: a Path set anew each frame made the GPU renderer open another 64 MB heap at
+// 4K. The motion is Spotifast's player bar (MIT), itself Winamp's classic analyser and scope.
 import { Theme } from "theme.slint";
 
 export enum BarScopeMode { off, blocks, line }
@@ -21,89 +20,229 @@ export enum BarScopeMode { off, blocks, line }
 export global BarScope {
     // What draws: off while the setting is off and while there's no motion (Rust).
     in property <BarScopeMode> mode: BarScopeMode.off;
-    // Bars: each bar's half-height, 0 to 1 of `BarScopeView.reach`, left to right. Line: the
+    // Bars: each band's height, 0 to 1, left (bass) to right (treble). Peaks: hanging peak caps,
+    // 0 to 1, same length as `bars`. Bass: 0 to 1, drives the subtle floor glow. Line: the
     // waveform at each of its points, -1 to 1, drawn while `line-on`. Plain rectangles both: a
     // Path, filled or stroked, set anew each frame made the GPU renderer open another 64 MB
     // heap at 4K.
     in property <[float]> bars;
+    in property <[float]> peaks;
+    in property <float> bass: 0;
     in property <[float]> points;
     in property <bool> line-on;
-    // The bar shows and has its times: false while immersive mode hides the bar, and in the
-    // narrowest bar, where the seek line runs along the foot (`BottomBar.floor`). Rust draws
-    // nothing then.
+    // The bar is visible (false while immersive mode hides it). Rust draws nothing then.
     in-out property <bool> room: true;
     callback room-changed();
-    // The seek line's width in logical pixels: Rust fits the number of bars and points to it
+    // The player bar's width in logical pixels: Rust fits the number of bars and points to it
     // (`visualizer::Shapes::fit`), told when it changes.
     in-out property <float> span: 0;
     callback span-changed();
 }
 
-// Laid over the whole bar: `from` and `to` are the seek line's ends, `mid` its middle's height.
-// `ink` is the bar's text colour (on the cover's field, the field's), `mark` the accent.
+// Laid over the whole bar behind its controls, clipped to the floating bar's rounded shape.
+// `mark` is the active accent (`Theme.accent`).
 export component BarScopeView inherits Rectangle {
-    in property <length> from;
-    in property <length> to;
-    in property <length> mid;
-    in property <color> ink;
+    in property <length> radius;
     in property <color> mark;
 
-    property <length> span: max(0px, self.to - self.from);
+    clip: true;
+    border-radius: root.radius;
+
+    property <length> span: root.width;
     changed span => {
         BarScope.span = self.span / 1px;
         BarScope.span-changed();
     }
-    init => { BarScope.span = self.span / 1px; }
-    // How far a full bar or swing reaches either side of the line.
-    property <length> reach: 11px;
-    // Both ends ease out over this much (smoothstep), in size and in strength.
-    property <length> ease: min(96px, self.span / 5);
-    property <color> tint: root.ink.mix(root.mark, 0.72);
+    init => {
+        BarScope.span = self.span / 1px;
+        BarScope.span-changed();
+    }
+
+    // Harmonious +28 deg analogous colour sweep from `mark` (warm-hue guarded so reds and
+    // oranges stay coral-to-apricot rather than drifting into olive, and monochrome-safe).
+    property <float> mark-h: root.mark.to-hsv().hue;
+    property <float> mark-s: root.mark.to-hsv().saturation;
+    property <float> mark-v: root.mark.to-hsv().value;
+    property <bool> mono: Theme.neutral || self.mark-s < 0.12;
+    property <float> eff-sweep: (self.mark-h >= 8 && self.mark-h <= 42) ? min(28, max(14, 42 - self.mark-h)) : 28;
+    property <color> scope-low: self.mono ? Theme.pick(#D8DEE8, #484E58) : root.mark;
+    property <color> scope-high: self.mono ? Theme.pick(#BAC4D4, #5E6674) : hsv(mod(self.mark-h + self.eff-sweep, 360), min(0.88, self.mark-s * 1.04), self.mark-v);
+    pure function sweep-at(t: float) -> color {
+        return root.scope-low.mix(root.scope-high, 1 - clamp(t, 0, 1));
+    }
 
     // Each `for` straight on the view, its model empty while it doesn't draw (as an `if`
     // around it would be false): one component fewer each.
     property <bool> bars-shown: BarScope.room && BarScope.mode == BarScopeMode.blocks;
     property <bool> line-shown: BarScope.room && BarScope.mode == BarScopeMode.line && BarScope.line-on;
 
-    // Bars: each slot's width, and how strong they are.
-    property <length> bar-step: root.span / max(1, BarScope.bars.length);
-    property <float> bar-alpha: Theme.between(0.32, 0.30);
-    // A bar takes 66 % of its slot, the rest is the gap.
-    for h[i] in root.bars-shown ? BarScope.bars : []: Rectangle {
-        property <float> e: clamp(min(i + 0.5, BarScope.bars.length - i - 0.5) * root.bar-step / root.ease, 0, 1);
-        property <float> env: self.e * self.e * (3 - 2 * self.e);
-        property <length> half: h * root.reach * self.env;
-        x: root.from + (i + 0.17) * root.bar-step;
-        y: root.mid - self.half - 1px;
-        width: 0.66 * root.bar-step;
-        height: 2 * self.half + 2px;
-        border-radius: min(2px, self.width / 2);
-        background: root.tint.with-alpha(root.bar-alpha * (0.35 + 0.65 * self.env));
+    // Bass-reactive floor glow (single Rectangle with vertical linear gradient).
+    Rectangle {
+        visible: root.bars-shown && BarScope.bass > 0.005;
+        x: 0;
+        y: root.height - 44px;
+        width: root.width;
+        height: 44px;
+        property <float> glow-base: Theme.between(0.20, 0.11);
+        property <float> glow-a: self.glow-base * (0.55 + 0.45 * BarScope.bass) * min(1, BarScope.bass * 4);
+        property <color> glow-c: root.sweep-at(0.12);
+        background: @linear-gradient(
+            180deg,
+            transparent 0%,
+            self.glow-c.with-alpha(self.glow-a * 0.35) 45%,
+            self.glow-c.with-alpha(self.glow-a) 100%
+        );
     }
-    // The line: a 1.5 px segment from each point to the next, turned to meet it, with round
-    // ends that overlap at the joins.
-    property <float> line-step: root.span / 1px / max(1, BarScope.points.length - 1);
-    property <float> line-last: BarScope.points.length - 1;
-    property <float> line-ease: root.ease / 1px;
-    property <float> line-alpha: Theme.between(0.75, 0.70);
+
+    // Bars geometry: density-fitted across the full bar width, rising up to 76 % height with
+    // hanging 2 px peak caps and smoothstep edge easing.
+    property <length> bar-step: root.width / max(1, BarScope.bars.length);
+    property <length> bar-w: min(self.bar-step * 0.66, 11px);
+    property <length> bar-xoff: (self.bar-step - self.bar-w) / 2;
+    property <length> max-h: min(67px, root.height * 0.76);
+    property <length> cap-h: 2px;
+    property <length> cap-gap: 2px;
+    property <length> max-body: max(0px, self.max-h - self.cap-h - self.cap-gap);
+    property <length> bar-fade: min(28px, max(1px, root.width / 10));
+
+    // Bar bodies: bottom-heavy vertical gradient so track text and controls stay crisp.
+    for h[i] in root.bars-shown ? BarScope.bars : []: Rectangle {
+        property <length> cx: (i + 0.5) * root.bar-step;
+        property <float> e: clamp(min(self.cx, root.width - self.cx) / root.bar-fade, 0, 1);
+        property <float> env: self.e * self.e * (3 - 2 * self.e);
+        property <float> h-scale: 0.52 + 0.48 * self.env;
+        property <float> a-scale: 0.18 + 0.82 * self.env;
+        property <length> bar-h: h > 0 ? max(2px, h * root.max-body * self.h-scale) : 0px;
+        property <color> tint: root.sweep-at(BarScope.bars.length > 1 ? i / (BarScope.bars.length - 1) : 0);
+        x: i * root.bar-step + root.bar-xoff;
+        y: root.height - self.bar-h;
+        width: root.bar-w;
+        height: self.bar-h;
+        border-top-left-radius: min(2px, root.bar-w / 2);
+        border-top-right-radius: min(2px, root.bar-w / 2);
+        background: @linear-gradient(
+            180deg,
+            self.tint.with-alpha(Theme.between(0.16, 0.10) * self.a-scale) 0%,
+            self.tint.with-alpha(Theme.between(0.27, 0.18) * self.a-scale) 42%,
+            self.tint.with-alpha(Theme.between(0.44, 0.30) * self.a-scale) 100%
+        );
+    }
+
+    // Hanging peak caps: 2 px luminous rectangles floating above each bar.
+    for p[i] in root.bars-shown ? BarScope.peaks : []: Rectangle {
+        property <length> cx: (i + 0.5) * root.bar-step;
+        property <float> e: clamp(min(self.cx, root.width - self.cx) / root.bar-fade, 0, 1);
+        property <float> env: self.e * self.e * (3 - 2 * self.e);
+        property <float> h-scale: 0.52 + 0.48 * self.env;
+        property <float> a-scale: 0.18 + 0.82 * self.env;
+        property <float> lvl: max(p, i < BarScope.bars.length ? BarScope.bars[i] : 0);
+        property <bool> shown: self.lvl > 0;
+        property <length> cap-top: min(root.max-h, self.lvl * root.max-body * self.h-scale + root.cap-gap + root.cap-h);
+        property <color> tint: root.sweep-at(BarScope.peaks.length > 1 ? i / (BarScope.peaks.length - 1) : 0);
+        property <color> cap-tint: Theme.pick(self.tint.mix(#FFFFFF, 0.76), self.tint);
+        x: i * root.bar-step + root.bar-xoff;
+        y: max(4px, root.height - self.cap-top);
+        width: root.bar-w;
+        height: self.shown ? root.cap-h : 0px;
+        border-radius: 1px;
+        background: self.cap-tint.with-alpha(Theme.between(0.88, 0.80) * self.a-scale);
+    }
+
+    // Full-bar oscilloscope line: four plain-rectangle layers (midline shading, mirrored echo,
+    // soft bloom halo, crisp core), eased out smoothly at both ends.
+    property <length> mid: root.height / 2;
+    property <length> reach: min(36px, root.height * 0.41);
+    property <float> mid-px: self.mid / 1px;
+    property <float> reach-px: self.reach / 1px;
+    property <float> line-last: max(1, BarScope.points.length - 1);
+    property <float> line-step: root.width / 1px / self.line-last;
+    property <float> line-ease: min(46px, max(1px, root.width / 8)) / 1px;
+
+    pure function line-env(idx: float) -> float {
+        let e = clamp(min(idx, root.line-last - idx) * root.line-step / root.line-ease, 0, 1);
+        return e * e * (3 - 2 * e);
+    }
+
+    // Layer 1: Midline shading strips (axis-aligned vertical Rectangles from midline to trace).
     for p[i] in root.line-shown ? BarScope.points : []: Rectangle {
-        property <float> e0: clamp(min(i, root.line-last - i) * root.line-step / root.line-ease, 0, 1);
-        property <float> e1: clamp(min(i + 1, root.line-last - i - 1) * root.line-step / root.line-ease, 0, 1);
-        property <float> env: self.e0 * self.e0 * (3 - 2 * self.e0);
-        property <float> y0: root.mid / 1px - p * root.reach / 1px * self.env;
-        property <float> p1: i < root.line-last ? BarScope.points[i + 1] : 0;
-        property <float> y1: root.mid / 1px - self.p1 * root.reach / 1px * self.e1 * self.e1 * (3 - 2 * self.e1);
+        property <float> env0: root.line-env(i);
+        property <float> env1: root.line-env(i + 1);
+        property <float> env-avg: 0.5 * (self.env0 + self.env1);
+        property <float> p1: i + 1 < BarScope.points.length ? BarScope.points[i + 1] : 0;
+        property <float> y0: root.mid-px - p * root.reach-px * self.env0;
+        property <float> y1: root.mid-px - self.p1 * root.reach-px * self.env1;
+        property <float> y-avg: 0.5 * (self.y0 + self.y1);
+        property <float> top: min(root.mid-px, self.y-avg);
+        property <float> sh-h: abs(self.y-avg - root.mid-px);
+        property <bool> above: self.y-avg < root.mid-px;
+        property <color> tint: root.sweep-at((i + 0.5) / root.line-last);
+        property <float> a-edge: Theme.between(0.16, 0.105) * (0.35 + 0.65 * self.env-avg);
+        x: i * root.line-step * 1px;
+        y: self.top * 1px;
+        width: i + 1 < BarScope.points.length ? (root.line-step + 0.5) * 1px : 0px;
+        height: self.sh-h >= 0.6 ? self.sh-h * 1px : 0px;
+        background: self.above
+            ? @linear-gradient(180deg, self.tint.with-alpha(self.a-edge) 0%, self.tint.with-alpha(self.a-edge * 0.14) 100%)
+            : @linear-gradient(0deg, self.tint.with-alpha(self.a-edge) 0%, self.tint.with-alpha(self.a-edge * 0.14) 100%);
+    }
+
+    // Layer 2: Mirrored echo (1 px rotated round-ended Rectangles, -0.55x scale, lagged 2 samples).
+    for p[i] in root.line-shown ? BarScope.points : []: Rectangle {
+        property <int> i0: max(0, i - 2);
+        property <int> i1: max(0, i - 1);
+        property <float> env-avg: 0.5 * (root.line-env(i) + root.line-env(i + 1));
+        property <float> y0: root.mid-px + BarScope.points[self.i0] * root.reach-px * 0.55 * root.line-env(self.i0);
+        property <float> y1: root.mid-px + BarScope.points[self.i1] * root.reach-px * 0.55 * root.line-env(self.i1);
         property <float> rise: self.y1 - self.y0;
-        property <float> run: sqrt(root.line-step * root.line-step + self.rise * self.rise) + 0.5;
-        x: root.from + ((i + 0.5) * root.line-step - self.run / 2) * 1px;
-        y: (self.y0 + self.rise / 2 - 0.75) * 1px;
-        // The last point starts no segment.
-        width: i < root.line-last ? self.run * 1px : 0px;
-        height: 1.5px;
-        // Round ends, a quarter pixel past both its points (`run`): two segments meet as
-        // one round join, with no square corner sticking out where the line turns.
+        property <float> run: sqrt(root.line-step * root.line-step + self.rise * self.rise) + 0.42;
+        property <color> tint: root.sweep-at((i + 0.5) / root.line-last);
+        x: ((i + 0.5) * root.line-step - self.run / 2) * 1px;
+        y: (self.y0 + self.rise / 2 - 0.5) * 1px;
+        width: i + 1 < BarScope.points.length ? self.run * 1px : 0px;
+        height: 1px;
         border-radius: self.height / 2;
         transform-rotation: atan2(self.rise, root.line-step);
-        background: root.tint.with-alpha(root.line-alpha * (0.35 + 0.65 * self.env));
+        background: self.tint.with-alpha(Theme.between(0.28, 0.22) * (0.25 + 0.75 * self.env-avg));
+    }
+
+    // Layer 3: Soft bloom halo (5.5 px rotated round-ended Rectangles, no blur pass).
+    for p[i] in root.line-shown ? BarScope.points : []: Rectangle {
+        property <float> env0: root.line-env(i);
+        property <float> env1: root.line-env(i + 1);
+        property <float> env-avg: 0.5 * (self.env0 + self.env1);
+        property <float> p1: i + 1 < BarScope.points.length ? BarScope.points[i + 1] : 0;
+        property <float> y0: root.mid-px - p * root.reach-px * self.env0;
+        property <float> y1: root.mid-px - self.p1 * root.reach-px * self.env1;
+        property <float> rise: self.y1 - self.y0;
+        property <float> run: sqrt(root.line-step * root.line-step + self.rise * self.rise) + 2.3;
+        property <color> tint: root.sweep-at((i + 0.5) / root.line-last);
+        x: ((i + 0.5) * root.line-step - self.run / 2) * 1px;
+        y: (self.y0 + self.rise / 2 - 2.75) * 1px;
+        width: i + 1 < BarScope.points.length ? self.run * 1px : 0px;
+        height: 5.5px;
+        border-radius: self.height / 2;
+        transform-rotation: atan2(self.rise, root.line-step);
+        background: self.tint.with-alpha(Theme.between(0.24, 0.15) * (0.25 + 0.75 * self.env-avg));
+    }
+
+    // Layer 4: Crisp core oscilloscope line (1.75 px rotated round-ended Rectangles).
+    for p[i] in root.line-shown ? BarScope.points : []: Rectangle {
+        property <float> env0: root.line-env(i);
+        property <float> env1: root.line-env(i + 1);
+        property <float> env-avg: 0.5 * (self.env0 + self.env1);
+        property <float> p1: i + 1 < BarScope.points.length ? BarScope.points[i + 1] : 0;
+        property <float> y0: root.mid-px - p * root.reach-px * self.env0;
+        property <float> y1: root.mid-px - self.p1 * root.reach-px * self.env1;
+        property <float> rise: self.y1 - self.y0;
+        property <float> run: sqrt(root.line-step * root.line-step + self.rise * self.rise) + 0.75;
+        property <color> tint: root.sweep-at((i + 0.5) / root.line-last);
+        property <color> core-tint: Theme.pick(self.tint.mix(#FFFFFF, 0.80), self.tint);
+        x: ((i + 0.5) * root.line-step - self.run / 2) * 1px;
+        y: (self.y0 + self.rise / 2 - 0.875) * 1px;
+        width: i + 1 < BarScope.points.length ? self.run * 1px : 0px;
+        height: 1.75px;
+        border-radius: self.height / 2;
+        transform-rotation: atan2(self.rise, root.line-step);
+        background: self.core-tint.with-alpha(Theme.between(0.90, 0.82) * (0.35 + 0.65 * self.env-avg));
     }
 }

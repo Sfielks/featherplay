@@ -1,18 +1,19 @@
 //! The player bar's visualizer (`ui/bar_scope.slint`; Settings › Window › Player bar
-//! visualizer, `bar_visualizer`): off, the spectrum as bars, or the waveform as a line, on the
-//! seek line, between the times. The bars are mirrored left and right from the line's middle:
-//! the bass in the middle, under the play button, the treble at both ends. The motion is
-//! Spotifast's player bar (MIT); `featherplay_audio::Scope` has it.
+//! visualizer, `bar_visualizer`): off, the spectrum as full-bar bars with hanging peak caps and
+//! a subtle bass-reactive floor glow, or the waveform as a full-bar oscilloscope line with
+//! midline shading, a soft halo and a mirrored echo. Bars run left to right from bass to treble,
+//! density-fitted to the player bar's width. The motion is Spotifast's player bar (MIT);
+//! `featherplay_audio::Scope` has it.
 //!
 //! It costs nothing unless it's drawn: the output's tap (`featherplay_audio::set_scope`) and
 //! the clock run only while the setting isn't Off, Windows' animation effects are on
-//! (`Theme.motion`; without them it draws nothing, and the setting is kept), the bar has its
-//! times (`BarScope.room`), a song plays and the window shows. Then a 30 fps clock reads the
-//! tap and writes the bars' heights or the line's points into models, a row only when it
+//! (`Theme.motion`; without them it draws nothing, and the setting is kept), the bar is visible
+//! (`BarScope.room`), a song plays and the window shows. Then a 30 fps clock reads the tap and
+//! writes the bars, peak caps, bass level or line points into models, a row only when it
 //! changed: plain rectangles (`bar_scope.slint`), as a path set anew each frame made the GPU
-//! renderer open another 64 MB heap at 4K. How many bars and points there are follows the
-//! seek line's width (`BarScope.span`). On a pause the bars fall to rest, and then the clock
-//! stops until sound plays again.
+//! renderer open another 64 MB heap at 4K. How many bars and points there are follows the player
+//! bar's width (`BarScope.span`). On a pause the bars and peak caps fall to rest, and then the
+//! clock stops until sound plays again.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,32 +32,39 @@ const FRAME: Duration = Duration::from_millis(33);
 /// How often the clock looks while the window is minimised and nothing will say when it's
 /// back (`tick`).
 const MINIMISED_LOOK: Duration = Duration::from_millis(500);
-/// Bars: one every `BAR_SLOT` pixels of the seek line, between `MIN_BARS` and `MAX_BARS`
-/// (twice the analysis' 128 bands at most, as each band shows on both sides).
-const BAR_SLOT: f32 = 7.0;
-const MIN_BARS: usize = 12;
-const MAX_BARS: usize = 160;
+/// Bars: one every `BAR_SLOT` pixels of the player bar, between `MIN_BARS` and `MAX_BARS`
+/// (128 matches the analysis' maximum band count).
+const BAR_SLOT: f32 = 9.0;
+const MIN_BARS: usize = 48;
+const MAX_BARS: usize = 128;
 /// Line: a point every `POINT_SLOT` pixels, between `MIN_POINTS` and `MAX_POINTS`.
-const POINT_SLOT: f32 = 8.0;
-const MIN_POINTS: usize = 12;
-const MAX_POINTS: usize = 160;
+const POINT_SLOT: f32 = 10.0;
+const MIN_POINTS: usize = 64;
+const MAX_POINTS: usize = 144;
 
 /// How many of `slot` fit `span`, within `min` and `max`.
 fn fit(span: f32, slot: f32, min: usize, max: usize) -> usize {
     ((span / slot).round() as usize).clamp(min, max)
 }
 
-/// The spectrum's bands `n` bars show: one for each pair mirrored about the middle (and the
-/// middle one, for an odd count).
-fn bands(n: usize) -> usize {
-    n.div_ceil(2)
+/// Quantises a 0..1 bar or peak height onto 256ths so tiny jitter isn't pushed to the model;
+/// values under a 64th drop to 0.
+fn quantize_bar(v: f32) -> f32 {
+    if v >= 1.0 / 64.0 {
+        (v.min(1.0) * 256.0).round() / 256.0
+    } else {
+        0.0
+    }
 }
 
-/// What one frame shows: the bars' half-heights, 0 to 1 (`BarScope.bars`), or the line's
-/// points from -1 to 1 (`BarScope.points`), shown while `line` is on.
+/// What one frame shows: the bars' heights and hanging peak caps (`0..1`, left = bass to
+/// right = treble), the bass floor glow energy (`0..1`), or the line's points from -1 to 1
+/// (`BarScope.points`), shown while `line` is on.
 #[derive(Default)]
 struct Shapes {
     bars: Vec<f32>,
+    peaks: Vec<f32>,
+    bass: f32,
     points: Vec<f32>,
     line: bool,
 }
@@ -64,33 +72,36 @@ struct Shapes {
 impl Shapes {
     fn clear(&mut self) {
         self.bars.fill(0.0);
+        self.peaks.fill(0.0);
+        self.bass = 0.0;
         self.points.fill(0.0);
         self.line = false;
     }
 
-    /// Fits the bars and points to a seek line `span` pixels wide.
+    /// Fits the bars, peak caps and line points to a player bar `span` pixels wide.
     fn fit(&mut self, span: f32) {
-        self.bars
-            .resize(fit(span, BAR_SLOT, MIN_BARS, MAX_BARS), 0.0);
+        let n = fit(span, BAR_SLOT, MIN_BARS, MAX_BARS);
+        self.bars.resize(n, 0.0);
+        self.peaks.resize(n, 0.0);
         self.points
             .resize(fit(span, POINT_SLOT, MIN_POINTS, MAX_POINTS), 0.0);
     }
 
-    /// The spectrum's `levels` (0 to 1, low to high, `bands` of them) as the bars, mirrored:
-    /// the lowest in the middle, the highest at both ends. On 256ths, so a bar that barely
-    /// moved isn't set again; under a 64th (half a pixel), none.
-    fn bars(&mut self, levels: &[f32]) {
-        let n = self.bars.len();
+    /// The spectrum's `levels` and `peaks` (0 to 1, bass to treble, 1:1 left to right) on 256ths
+    /// so a bar that barely moved isn't set again; under a 64th, none. `bass` (0 to 1) is
+    /// quantised on 128ths.
+    fn bars(&mut self, levels: &[f32], peaks: &[f32], bass: f32) {
         for (i, o) in self.bars.iter_mut().enumerate() {
-            // From the middle: 0 for the middle bar or the middle two.
-            let band = (2 * i).abs_diff(n - 1) / 2;
-            let v = levels.get(band).copied().unwrap_or(0.0);
-            *o = if v >= 1.0 / 64.0 {
-                (v.min(1.0) * 256.0).round() / 256.0
-            } else {
-                0.0
-            };
+            *o = quantize_bar(levels.get(i).copied().unwrap_or(0.0));
         }
+        for (i, o) in self.peaks.iter_mut().enumerate() {
+            *o = quantize_bar(peaks.get(i).copied().unwrap_or(0.0));
+        }
+        self.bass = if bass >= 1.0 / 64.0 {
+            (bass.min(1.0) * 128.0).round() / 128.0
+        } else {
+            0.0
+        };
     }
 
     /// The waveform: `points` as the line, on 128ths.
@@ -101,11 +112,15 @@ impl Shapes {
         self.line = true;
     }
 
-    /// Sets what changed: a bar's or point's row in its model (all of them when their number
-    /// changed), and the line on or off.
+    /// Sets what changed: a bar's, peak's or point's row in its model (all of them when their
+    /// number changed), the bass energy and the line on or off.
     fn show(&self, ui: &AppWindow) {
-        MODELS.with(|(bars, points)| {
-            for (model, values) in [(bars, &self.bars), (points, &self.points)] {
+        MODELS.with(|(bars, peaks, points)| {
+            for (model, values) in [
+                (bars, &self.bars),
+                (peaks, &self.peaks),
+                (points, &self.points),
+            ] {
                 if model.row_count() != values.len() {
                     model.set_vec(values.clone());
                     continue;
@@ -118,25 +133,29 @@ impl Shapes {
             }
         });
         let data = ui.global::<BarScope>();
+        if data.get_bass() != self.bass {
+            data.set_bass(self.bass);
+        }
         if data.get_line_on() != self.line {
             data.set_line_on(self.line);
         }
     }
 }
 
-/// A model of one value a row: a bar's height or a point's.
+/// A model of one value a row: a bar's height, a peak cap's height or a point's.
 type Rows = Rc<VecModel<f32>>;
 
 thread_local! {
-    /// The bars' and line's models, made once (`attach`) and fitted to the seek line.
-    static MODELS: (Rows, Rows) = Default::default();
+    /// The bars', peaks' and line's models, made once (`attach`) and fitted to the bar's width.
+    static MODELS: (Rows, Rows, Rows) = Default::default();
 }
 
 /// Puts the models on `ui`'s `BarScope` (the window, or a snapshot's).
 fn attach(ui: &AppWindow) {
     let data = ui.global::<BarScope>();
-    MODELS.with(|(bars, points)| {
+    MODELS.with(|(bars, peaks, points)| {
         data.set_bars(ModelRc::from(bars.clone()));
+        data.set_peaks(ModelRc::from(peaks.clone()));
         data.set_points(ModelRc::from(points.clone()));
     });
 }
@@ -164,7 +183,7 @@ thread_local! {
     });
 }
 
-/// Once at startup, after the settings: shows the saved setting, and follows the bar's floor.
+/// Once at startup, after the settings: shows the saved setting, and follows the bar's visibility.
 pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     attach(&ui);
@@ -198,7 +217,7 @@ pub fn showing(ctx: &Rc<Ctx>) {
     wake(ctx);
 }
 
-/// What draws now: the setting, unless there's no motion or the bar has no floor.
+/// What draws now: the setting, unless there's no motion or the bar is hidden.
 fn drawn(ui: &AppWindow, setting: BarVisualizer) -> BarVisualizer {
     let room = ui.global::<BarScope>().get_room();
     if ui.global::<Theme>().get_motion() && room {
@@ -239,7 +258,7 @@ fn show_mode(ui: &AppWindow, mode: BarVisualizer) {
 }
 
 /// Whether the clock runs: only while something draws, sound plays and the window shows, and
-/// on a pause until the bars are at rest.
+/// on a pause until the bars and peak caps are at rest.
 pub fn runs() -> bool {
     STATE.with(|s| s.timer.running())
 }
@@ -249,9 +268,9 @@ pub fn analyses() -> bool {
     STATE.with(|s| s.scope.borrow().is_some())
 }
 
-/// For `--snapshot --visualizer`: the mode, drawn still from a made-up sound (a spectrum that
-/// falls off toward the treble, and a few tones beating), with no tap and no clock; drawn
-/// again as the seek line's width changes.
+/// For `--snapshot --visualizer`: the mode, drawn still from a deterministic musical spectrum
+/// (with hanging peak caps and bass glow) or waveform, with no tap and no clock; drawn again as
+/// the player bar's width changes.
 pub fn show_still(ui: &AppWindow, mode: BarVisualizer) {
     attach(ui);
     if mode == BarVisualizer::Off {
@@ -271,21 +290,57 @@ fn still(ui: &AppWindow, mode: BarVisualizer) {
     let mut shapes = Shapes::default();
     shapes.fit(ui.global::<BarScope>().get_span());
     if mode == BarVisualizer::Blocks {
-        let n = bands(shapes.bars.len());
-        let levels: Vec<f32> = (0..n)
-            .map(|i| {
-                let t = i as f32 / n as f32;
-                let k = t * 37.0;
-                (0.85 - 0.45 * t + 0.15 * (k * 0.9).sin()).clamp(0.0, 1.0)
-            })
-            .collect();
-        shapes.bars(&levels);
+        let n = shapes.bars.len();
+        let denom = n.saturating_sub(1).max(1) as f32;
+        let mut levels = Vec::with_capacity(n);
+        let mut peaks = Vec::with_capacity(n);
+        for i in 0..n {
+            let t = i as f32 / denom;
+            let bass = 0.78 * (-((t - 0.055) / 0.13).powi(2)).exp();
+            let low_mid = 0.56 * (-((t - 0.24) / 0.16).powi(2)).exp();
+            let mid = 0.58 * (-((t - 0.48) / 0.18).powi(2)).exp();
+            let hi_mid = 0.42 * (-((t - 0.72) / 0.16).powi(2)).exp();
+            let air = 0.24 * (-((t - 0.90) / 0.11).powi(2)).exp();
+            let base_env = bass
+                .max(low_mid * 0.92)
+                .max(mid * 0.90)
+                .max(hi_mid * 0.88)
+                .max(air * 0.85)
+                + 0.12 * (1.0 - t);
+            let fi = i as f32;
+            let modulation = 0.13 * (t * 29.0 + 0.6).sin()
+                + 0.09 * (t * 53.0 - 1.1).sin()
+                + 0.065 * (t * 97.0 + 2.3).cos()
+                + 0.055 * (fi * 1.85 + 0.4).sin()
+                + 0.04 * (fi * 3.35 - 0.9).cos();
+            let v = (base_env + modulation).clamp(0.06, 0.94);
+            let decay_hang = 0.11 * (t * 21.0 + 2.2).sin().max(0.0).powf(1.6)
+                + 0.08 * (t * 47.0 - 0.5).cos().max(0.0).powf(1.8)
+                + 0.045 * (fi * 2.1 + 1.1).sin().max(0.0);
+            levels.push(v);
+            peaks.push((v + decay_hang).min(0.98));
+        }
+        shapes.bars(&levels, &peaks, 0.82);
     } else {
         let n = shapes.points.len();
+        let denom = n.saturating_sub(1).max(1) as f32;
         let points: Vec<f32> = (0..n)
             .map(|i| {
-                let x = i as f32 / n as f32 * std::f32::consts::TAU;
-                0.45 * (3.0 * x).sin() + 0.25 * (11.0 * x).sin() + 0.1 * (47.0 * x).sin()
+                let t = i as f32 / denom;
+                let x = t * std::f32::consts::TAU;
+                let phr = 0.66
+                    + 0.34 * (-((t - 0.14) / 0.10).powi(2)).exp()
+                    + 0.40 * (-((t - 0.40) / 0.12).powi(2)).exp()
+                    + 0.38 * (-((t - 0.72) / 0.11).powi(2)).exp()
+                    + 0.24 * (-((t - 0.90) / 0.07).powi(2)).exp()
+                    - 0.18 * (-((t - 0.27) / 0.06).powi(2)).exp()
+                    - 0.20 * (-((t - 0.58) / 0.06).powi(2)).exp();
+                let raw = 0.52 * (2.5 * x + 0.4).sin()
+                    + 0.30 * (7.0 * x - 0.9).sin()
+                    + 0.20 * (15.0 * x + 1.5).sin()
+                    + 0.11 * (29.0 * x - 0.3).sin()
+                    + 0.06 * (53.0 * x + 2.2).sin();
+                (raw * phr).clamp(-0.96, 0.96)
             })
             .collect();
         shapes.line(&points);
@@ -360,9 +415,9 @@ fn tick(ctx: &Rc<Ctx>) {
     let moving = match drawn(&ui, state.setting.get()) {
         BarVisualizer::Off => false,
         BarVisualizer::Blocks => {
-            let showing = scope.spectrum(bands(shapes.bars.len()), elapsed.as_secs_f32());
+            let showing = scope.spectrum(shapes.bars.len(), elapsed.as_secs_f32());
             if showing {
-                shapes.bars(scope.levels());
+                shapes.bars(scope.levels(), scope.peaks(), scope.bass());
             }
             showing
         }
@@ -386,21 +441,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn silence_draws_no_bars_and_a_flat_line() {
+    fn silence_draws_nothing_and_a_flat_line() {
         let mut shapes = Shapes::default();
-        shapes.fit(1000.0);
-        shapes.bars(&vec![0.0; bands(shapes.bars.len())]);
+        shapes.fit(1080.0);
+        let n = shapes.bars.len();
+        shapes.bars(&vec![0.0; n], &vec![0.0; n], 0.0);
         shapes.line(&vec![0.0; shapes.points.len()]);
-        assert!(shapes.bars.iter().chain(&shapes.points).all(|&v| v == 0.0));
+        assert_eq!(shapes.bass, 0.0);
+        assert!(
+            shapes
+                .bars
+                .iter()
+                .chain(&shapes.peaks)
+                .chain(&shapes.points)
+                .all(|&v| v == 0.0)
+        );
     }
 
     #[test]
-    fn the_bars_and_points_fit_the_seek_line() {
+    fn the_bars_and_points_fit_the_bar_width() {
         let mut shapes = Shapes::default();
-        // 2560 px wide: a 488 px line.
-        shapes.fit(488.0);
-        assert_eq!((shapes.bars.len(), shapes.points.len()), (70, 61));
-        // A narrow bar's short line keeps a few, a 4K one no more than the analysis gives.
+        // 1100 px window: a 1080 px bar.
+        shapes.fit(1080.0);
+        assert_eq!((shapes.bars.len(), shapes.points.len()), (120, 108));
+        assert_eq!(shapes.peaks.len(), shapes.bars.len());
+        // 2560 px window: a 2540 px bar hits the caps cleanly.
+        shapes.fit(2540.0);
+        assert_eq!(
+            (shapes.bars.len(), shapes.points.len()),
+            (MAX_BARS, MAX_POINTS)
+        );
+        // Narrow bar keeps a crisp minimum, 4K never asks for more than the analysis gives.
         shapes.fit(40.0);
         assert_eq!(
             (shapes.bars.len(), shapes.points.len()),
@@ -411,22 +482,28 @@ mod tests {
             (shapes.bars.len(), shapes.points.len()),
             (MAX_BARS, MAX_POINTS)
         );
-        assert!(bands(MAX_BARS) <= 128, "more bands than the analysis gives");
+        const { assert!(MAX_BARS <= 128, "more bands than the analysis gives") };
     }
 
     #[test]
-    fn the_bass_is_in_the_middle_and_the_treble_at_both_ends() {
+    fn bars_map_bass_to_treble_left_to_right_with_peak_caps() {
         let mut shapes = Shapes::default();
-        for span in [140.0, 147.0] {
-            // An even count of bars, then an odd one.
-            shapes.fit(span);
-            let n = shapes.bars.len();
-            let levels: Vec<f32> = (0..bands(n)).map(|b| 1.0 - b as f32 / 64.0).collect();
-            shapes.bars(&levels);
-            let bars = &shapes.bars;
-            assert!(bars.iter().eq(bars.iter().rev()), "not mirrored: {bars:?}");
-            assert_eq!(bars[(n - 1) / 2], 1.0, "{bars:?}");
-            assert_eq!(bars[0], levels[bands(n) - 1], "{bars:?}");
-        }
+        shapes.fit(900.0);
+        let n = shapes.bars.len();
+        let levels: Vec<f32> = (0..n).map(|b| 1.0 - b as f32 / n as f32).collect();
+        let peaks: Vec<f32> = levels.iter().map(|&v| (v + 0.1).min(1.0)).collect();
+        shapes.bars(&levels, &peaks, 0.75);
+        assert_eq!(shapes.bars[0], 1.0);
+        assert!(
+            shapes.bars[0] > shapes.bars[n / 2] && shapes.bars[n / 2] > shapes.bars[n - 1],
+            "expected bass-to-treble left-to-right: {:?}",
+            shapes.bars
+        );
+        assert!(
+            shapes.peaks.iter().zip(&shapes.bars).all(|(&p, &b)| p >= b),
+            "peak caps dropped below bars"
+        );
+        assert!(shapes.peaks[n / 2] > shapes.bars[n / 2]);
+        assert_eq!(shapes.bass, 0.75);
     }
 }

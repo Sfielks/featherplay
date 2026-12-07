@@ -150,13 +150,14 @@ In order, from the decoded samples to the device:
    After it, while the player bar's visualizer draws, the bus writes the mix as mono into the
    visualizer's tap (`crates/audio/src/scope.rs`: a ring of atomics, the volume taken back
    out); off, the tap is one relaxed load per block. The window reads the ring through a
-   `Scope` (an FFT into pitch-spaced bands that rise at once and fall slowly, or the
-   waveform through a soft gain) on a 30 fps clock in `apps/featherplay/src/visualizer.rs`, which runs only while
-   the visualizer is on, there's motion, a song plays and the window shows, and writes the
-   bars' heights (each band twice, mirrored about the seek line's middle) or the line's points
-   into models for `ui/bar_scope.slint`, which draws them as rectangles on the seek line (a
-   path set anew each frame opened a 64 MB GPU heap at 4K). How many there are follows the
-   seek line's width (`BarScope.span`).
+   `Scope` (an FFT into pitch-spaced bands that rise at once and fall slowly, with hanging peak
+   caps and bass energy, or the waveform through a soft gain) on a 30 fps clock in
+   `apps/featherplay/src/visualizer.rs`, which runs only while the visualizer is on, there's
+   motion, a song plays and the window shows, and writes the bars' heights, peak caps and bass
+   energy (left to right from bass to treble) or the line's points into models for
+   `ui/bar_scope.slint`, which draws them as plain rectangles across the player bar, behind the
+   controls and clipped to the bar's rounded shape (a path set anew each frame opened a 64 MB
+   GPU heap at 4K). How many there are follows the player bar's width (`BarScope.span`).
 
 Settings reach the audio thread as atomics. Nothing on that thread waits for a lock (a
 gapless join only tries one), allocates or does I/O.

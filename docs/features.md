@@ -194,15 +194,15 @@ All off until you turn them on, except Match song volumes.
   turns itself off in a contrast theme or when the processor draws.
 - **Player bar visualizer** (Settings > Window; by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)): Off (the default), Bars or Line,
-  drawn on the seek line, between the times, reaching 11 px above and below it and fading out
-  at both ends, clear of the cover, the title and the times. Bars show the
-  spectrum mirrored both ways (the bass in the middle, under the play button, the treble at the
-  ends); Line is the waveform as one 1.5 px line. Both are the bar's ink tinted toward the
-  cover's accent, under the seek line, whose fill stays the accent. It follows the sound after
-  the equalizer but not the volume. With Windows' animation effects off it draws nothing (the
-  choice is kept), and in the narrowest bar, where the seek line runs along the foot, it steps
-  aside. It reads the sound only while it draws: a song plays and the window shows. A first
-  version: its look will change in a later release.
+  drawn across the full player bar behind the controls, clipped to the bar's rounded shape and
+  fading out at both ends. Bars show the spectrum from bass on the left to treble on the right,
+  density-fitted to the bar's width, with vertical-gradient bodies, hanging peak caps and a
+  subtle bass-reactive floor glow; Line draws the full-bar waveform with midline shading, a
+  mirrored echo, a soft bloom halo and a crisp core. Both carry a gentle analogous hue sweep
+  from the cover's or chosen accent (staying monochrome silver/slate for black-and-white art),
+  and follow the sound after the equalizer but not the volume. With Windows' animation effects
+  off it draws nothing (the choice is kept), and it stops while immersive mode hides the bar.
+  It reads the sound only while it draws: a song plays and the window shows.
 - **Card size** (Compact, Standard or Large, in Settings > Window and on Library's Playlists,
   Albums and Artists tabs) sets card density across Library, Search and artist discographies,
   adjusting column count to the window width.
