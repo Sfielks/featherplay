@@ -502,12 +502,20 @@ fn tick(ctx: &Rc<Ctx>) {
             false
         }
         BarVisualizer::Blocks => {
+            let prev_bass = shapes.bass;
             shapes.clear_bars();
             shapes.line = false;
             shapes.line_alpha = 0.0;
             let showing = scope.spectrum(shapes.bars.len(), dt);
             if showing {
-                shapes.bars(scope.levels(), scope.peaks(), scope.bass());
+                let raw_bass = scope.bass();
+                // Fast attack on bass hits, gentler release so the floor glow breathes smoothly.
+                let smooth_bass = if raw_bass >= prev_bass {
+                    prev_bass + (raw_bass - prev_bass) * 0.65
+                } else {
+                    prev_bass + (raw_bass - prev_bass) * 0.25
+                };
+                shapes.bars(scope.levels(), scope.peaks(), smooth_bass);
             }
             showing
         }
