@@ -112,23 +112,38 @@ impl Shapes {
         self.line = true;
     }
 
-    /// Sets what changed: a bar's, peak's or point's row in its model (all of them when their
-    /// number changed), the bass energy and the line on or off.
-    fn show(&self, ui: &AppWindow) {
-        MODELS.with(|(bars, peaks, points)| {
-            for (model, values) in [
-                (bars, &self.bars),
-                (peaks, &self.peaks),
-                (points, &self.points),
-            ] {
-                if model.row_count() != values.len() {
-                    model.set_vec(values.clone());
-                    continue;
+    /// Sets what changed in the active mode's model(s), leaving inactive models untouched on the
+    /// hot 30 fps tick (mode switches call `clear_models` in `refresh`).
+    fn sync_model(model: &Rows, values: &[f32]) {
+        if model.row_count() != values.len() {
+            model.set_vec(values.to_vec());
+            return;
+        }
+        for (i, &v) in values.iter().enumerate() {
+            if model.row_data(i) != Some(v) {
+                model.set_row_data(i, v);
+            }
+        }
+    }
+
+    fn show_for(&self, ui: &AppWindow, mode: BarVisualizer) {
+        MODELS.with(|(bars, peaks, points)| match mode {
+            BarVisualizer::Blocks => {
+                Self::sync_model(bars, &self.bars);
+                Self::sync_model(peaks, &self.peaks);
+            }
+            BarVisualizer::Line => {
+                Self::sync_model(points, &self.points);
+            }
+            BarVisualizer::Off => {
+                if bars.row_count() != 0 {
+                    bars.set_vec(Vec::new());
                 }
-                for (i, &v) in values.iter().enumerate() {
-                    if model.row_data(i) != Some(v) {
-                        model.set_row_data(i, v);
-                    }
+                if peaks.row_count() != 0 {
+                    peaks.set_vec(Vec::new());
+                }
+                if points.row_count() != 0 {
+                    points.set_vec(Vec::new());
                 }
             }
         });
@@ -139,6 +154,15 @@ impl Shapes {
         if data.get_line_on() != self.line {
             data.set_line_on(self.line);
         }
+    }
+
+    fn clear_all(&mut self, ui: &AppWindow) {
+        self.bars.clear();
+        self.peaks.clear();
+        self.bass = 0.0;
+        self.points.clear();
+        self.line = false;
+        self.show_for(ui, BarVisualizer::Off);
     }
 }
 
@@ -240,8 +264,7 @@ fn refresh(ctx: &Rc<Ctx>) {
         state.scope.borrow_mut().take();
     }
     let mut shapes = state.shapes.borrow_mut();
-    shapes.clear();
-    shapes.show(&ui);
+    shapes.clear_all(&ui);
     drop(shapes);
     show_mode(&ui, mode);
     wake(ctx);
@@ -345,7 +368,7 @@ fn still(ui: &AppWindow, mode: BarVisualizer) {
             .collect();
         shapes.line(&points);
     }
-    shapes.show(ui);
+    shapes.show_for(ui, mode);
 }
 
 /// Starts the clock if it should run and doesn't.
@@ -409,10 +432,11 @@ fn tick(ctx: &Rc<Ctx>) {
         .last
         .replace(Some(now))
         .map_or(FRAME, |last| now.saturating_duration_since(last));
+    let mode = drawn(&ui, state.setting.get());
     let mut shapes = state.shapes.borrow_mut();
     shapes.clear();
     shapes.fit(ui.global::<BarScope>().get_span());
-    let moving = match drawn(&ui, state.setting.get()) {
+    let moving = match mode {
         BarVisualizer::Off => false,
         BarVisualizer::Blocks => {
             let showing = scope.spectrum(shapes.bars.len(), elapsed.as_secs_f32());
@@ -429,7 +453,7 @@ fn tick(ctx: &Rc<Ctx>) {
             sounding
         }
     };
-    shapes.show(&ui);
+    shapes.show_for(&ui, mode);
     // At rest after a pause: the clock waits for the next sound (`player_changed`).
     if !moving && !state.audible.get() {
         rest(&state);

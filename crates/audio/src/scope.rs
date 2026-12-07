@@ -304,7 +304,12 @@ fn bands_from(bins: &[Complex32], rate: f32, out: &mut [f32]) {
             let lo = ((lo_hz / hz_per_bin) as usize).min(bins.len() - 1);
             let hi = ((hi_hz / hz_per_bin).ceil() as usize).clamp(lo + 1, bins.len());
             // The loudest bin in the band: a band of many bins isn't louder for being wide.
-            bins[lo..hi].iter().map(|c| c.norm()).fold(0.0f32, f32::max)
+            // Compare squared magnitudes and take one sqrt per band instead of hypot per bin.
+            bins[lo..hi]
+                .iter()
+                .map(|c| c.norm_sqr())
+                .fold(0.0f32, f32::max)
+                .sqrt()
         } / full;
         let db = 20.0 * peak.max(1e-9).log10();
         *level = ((db - FLOOR_DB) / (CEIL_DB - FLOOR_DB)).clamp(0.0, 1.0);
