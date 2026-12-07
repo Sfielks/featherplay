@@ -267,8 +267,8 @@ fn link(prefix: &str, id: Option<&str>) -> Option<String> {
 /// The cover URL for Discord's `assets.large_image`, if it is a valid `https://` URL
 /// within Discord's URL limit (`MAX_URL`). A cut URL would point nowhere, so a URL over
 /// the limit is shortened only when a shorter valid URL can be formed: stripping the
-/// query string from `i.ytimg.com/vi/` thumbnails, or dropping googleusercontent image
-/// options after the size (`=w544-h544-l90-rj` becomes `=w544-h544`).
+/// query string from `i.ytimg.com/vi/` (or `vi_webp/`) thumbnails, or dropping
+/// googleusercontent image options after the size (`=w544-h544-l90-rj` becomes `=w544-h544`).
 pub fn art_url(url: &str) -> Option<String> {
     if !url.starts_with("https://")
         || url.len() <= "https://".len()
@@ -279,33 +279,41 @@ pub fn art_url(url: &str) -> Option<String> {
     if url.len() <= MAX_URL {
         return Some(url.to_string());
     }
-    if url.starts_with("https://i.ytimg.com/vi/") {
+    if url.starts_with("https://i.ytimg.com/vi/") || url.starts_with("https://i.ytimg.com/vi_webp/")
+    {
         let (base, _) = url.split_once('?')?;
         return (base.len() <= MAX_URL).then(|| base.to_string());
     }
     let (base, opts) = url.rsplit_once('=')?;
-    if base.contains('?') {
+    if base.len() >= MAX_URL || base.contains('?') {
         return None;
     }
-    let size: Vec<&str> = opts
-        .split('-')
-        .filter(|o| o.starts_with(['w', 'h', 's']))
-        .collect();
-    if size.is_empty() {
-        return None;
+    let mut size = opts.split('-').filter(|o| o.starts_with(['w', 'h', 's']));
+    let first = size.next()?;
+    let mut short = String::with_capacity((base.len() + 1 + opts.len()).min(MAX_URL));
+    short.push_str(base);
+    short.push('=');
+    short.push_str(first);
+    for opt in size {
+        short.push('-');
+        short.push_str(opt);
+        if short.len() > MAX_URL {
+            return None;
+        }
     }
-    let short = format!("{base}={}", size.join("-"));
     (short.len() <= MAX_URL).then_some(short)
 }
 
 /// Fallback thumbnail URL from a video ID when no usable cover URL was provided.
 fn fallback_art(track_id: Option<&str>) -> Option<String> {
+    const PREFIX: &str = "https://i.ytimg.com/vi/";
+    const SUFFIX: &str = "/hqdefault.jpg";
     let id = track_id.filter(|id| {
         !id.is_empty()
+            && PREFIX.len() + id.len() + SUFFIX.len() <= MAX_URL
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     })?;
-    let url = format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg");
-    (url.len() <= MAX_URL).then_some(url)
+    Some(format!("{PREFIX}{id}{SUFFIX}"))
 }

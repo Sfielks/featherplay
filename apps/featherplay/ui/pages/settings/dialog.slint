@@ -158,6 +158,7 @@ export component Dialog inherits Rectangle {
     in property <string> field-label;
     in property <string> field-placeholder;
     in property <InputType> field-type: InputType.text;
+    in property <bool> field-select-all: false;
     in-out property <string> field-text;
     in property <string> second-label;
     in property <string> second-placeholder;
@@ -229,7 +230,12 @@ export component Dialog inherits Rectangle {
                         detail: root.detail;
                     }
                     if root.field-label != "": DialogField {
-                        init => { self.grab-focus(); }
+                        init => {
+                            self.grab-focus();
+                            if root.field-select-all {
+                                self.select-all();
+                            }
+                        }
                         label: root.field-label;
                         placeholder: root.field-placeholder;
                         input-type: root.field-type;

@@ -4,7 +4,7 @@ import { Theme, Icons } from "theme.slint";
 import { MenuPanel } from "menu_panel.slint";
 import { Icon, Body, Cover } from "parts.slint";
 import { MenuItem, Divider, MenuIcons } from "song_menu.slint";
-import { Dialog, DialogField } from "pages/settings.slint";
+import { Dialog } from "pages/settings.slint";
 import { PlaylistMenu, PlaylistKind, PlaylistDialog } from "playlist_menu.slint";
 
 // Glyphs only this menu uses, on the same 24 px grid as `Icons`.
@@ -320,16 +320,10 @@ export component PlaylistDialogLayer inherits Rectangle {
             PlaylistMenu.close-dialog();
             root.closed();
         }
-        DialogField {
-            init => {
-                self.grab-focus();
-                self.select-all();
-            }
-            label: @tr("Name");
-            placeholder: @tr("Playlist name");
-            text <=> PlaylistMenu.draft;
-            accepted => { root.save(); }
-        }
+        field-label: @tr("Name");
+        field-placeholder: @tr("Playlist name");
+        field-select-all: true;
+        field-text <=> PlaylistMenu.draft;
     }
 
     // Rename's dialog, empty, for a new playlist; from the song menu it says which song goes
@@ -346,13 +340,9 @@ export component PlaylistDialogLayer inherits Rectangle {
             PlaylistMenu.close-dialog();
             root.closed();
         }
-        DialogField {
-            init => { self.grab-focus(); }
-            label: @tr("Name");
-            placeholder: @tr("Playlist name");
-            text <=> PlaylistMenu.draft;
-            accepted => { root.create(); }
-        }
+        field-label: @tr("Name");
+        field-placeholder: @tr("Playlist name");
+        field-text <=> PlaylistMenu.draft;
     }
 
     if PlaylistMenu.dialog == PlaylistDialog.delete: Dialog {

@@ -791,8 +791,8 @@ fn run_effects(
         }
         let was_load = matches!(effect, Effect::Load { .. } | Effect::Crossfade { .. });
         let next = run(effect);
-        if was_load && matches!(next, Some(Input::StreamExpired)) {
-            load_missed = true;
+        if was_load {
+            load_missed = matches!(next, Some(Input::StreamExpired));
         }
         inputs.extend(next);
     }

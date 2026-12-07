@@ -804,12 +804,7 @@ impl Player {
 
     fn toggle(&mut self, out: &mut Vec<Effect>) {
         match self.status {
-            Status::Playing => {
-                self.play_intent = false;
-                out.push(Effect::Pause);
-                self.set_status(Status::Paused, out);
-            }
-            Status::Loading => {
+            Status::Playing | Status::Loading => {
                 self.play_intent = false;
                 out.push(Effect::Pause);
                 self.set_status(Status::Paused, out);
