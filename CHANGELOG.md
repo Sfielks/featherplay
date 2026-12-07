@@ -6,6 +6,45 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-07
+
+### Added
+
+- **Quick Play next button in Up next** (by [Sfielks](https://github.com/Sfielks),
+  [#31](https://github.com/candygoogy/featherplay/pull/31)): hovering an upcoming song after the
+  next one in Up next shows a Play next button that moves it to the front of the queue without
+  interrupting playback. Promoting an autoplay song moves it above the autoplay divider into the
+  user queue.
+
+### Changed
+
+- **Redesigned full-bar player visualizer** (following feedback on
+  [#27](https://github.com/candygoogy/featherplay/pull/27)): the visualizer now spans the full
+  width of the floating player bar behind the controls, clipped to its rounded shape and eased
+  out at both ends. **Bars** renders the spectrum left to right from bass to treble (up to 128
+  density-fitted bands) with vertical-gradient bodies, hanging peak caps, a subtle bass-reactive
+  floor glow, and a gentle high-frequency tilt so treble stays lively. **Line** draws a
+  phase-locked, smoothed waveform as a dual-bloom luminous ribbon over a soft mirrored echo,
+  damping and fading out cleanly on pause or silence instead of flatlining. Both carry a
+  warm-hue-guarded +28 deg analogous colour sweep from the active accent (monochrome silver/slate
+  for neutral covers), stay rectangle-only to avoid extra 4K GPU memory, and initialize the FFT
+  lazily so Line mode allocates no FFT buffers.
+- **Expanded Brazilian Portuguese translation** (by [Sfielks](https://github.com/Sfielks),
+  [#29](https://github.com/candygoogy/featherplay/pull/29)): covers 99% of strings (1,299 of
+  1,310 entries) with refined terminology and consistent phrasing across the app.
+
+### Fixed
+
+- **Playback desync when switching to an uncached song**: clicking a new song while another is
+  playing now pauses the current audio immediately while the new stream resolves, instead of
+  letting the previous song keep playing out of sync with the player bar. Pressing Play/Pause
+  while a song is loading also cancels playback cleanly instead of starting once resolution
+  finishes.
+- **Discord status showing the default icon instead of album art**: Discord cover URLs up to
+  Discord's 256-character URL limit (including longer `lh3.googleusercontent.com` and
+  `i.ytimg.com` thumbnail URLs) are now kept instead of being rejected at 128 characters, with
+  query-string stripping and a `hqdefault.jpg` video-ID fallback when needed.
+
 ## [0.9.1] - 2026-12-05
 
 ### Added
@@ -1407,7 +1446,8 @@ as a per-user installer or a portable exe.
 - A Language setting. featherplay ships in English and is ready for translations
   (CONTRIBUTING.md says how to add one).
 
-[Unreleased]: https://github.com/candygoogy/featherplay/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/candygoogy/featherplay/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/candygoogy/featherplay/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/candygoogy/featherplay/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/candygoogy/featherplay/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/candygoogy/featherplay/compare/v0.8.0...v0.8.1
