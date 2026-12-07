@@ -1499,3 +1499,40 @@ fn heard_fires_after_five_seconds_not_on_a_skip() {
     // b started at the 1 s tick: heard 5 s at the 6 s one.
     assert_eq!(heard, [("b".to_string(), 6)]);
 }
+
+#[test]
+fn stream_expired_pauses_before_re_resolving_and_toggle_while_resolving_pauses() {
+    let mut p = playing(&["a", "b"]);
+    run(&mut p, ok("b"));
+    run(&mut p, Input::Next);
+    assert_eq!(p.status(), &Status::Loading);
+
+    // Load missed the cache: Player pauses before re-resolving "b".
+    let fx = run(&mut p, Input::StreamExpired);
+    assert_eq!(fx, [Effect::Pause, Effect::Resolve(id("b"))]);
+    assert_eq!(p.status(), &Status::Loading);
+
+    // Pressing Pause while resolving still emits Effect::Pause so audio cannot keep playing.
+    let fx = run(&mut p, Input::Toggle);
+    assert_eq!(fx, [Effect::Pause]);
+    assert_eq!(p.status(), &Status::Paused);
+
+    // StreamExpired while a track is actively playing also pauses before re-resolving.
+    let mut p = playing(&["a"]);
+    let fx = run(&mut p, Input::StreamExpired);
+    assert_eq!(fx, [Effect::Pause, Effect::Resolve(id("a"))]);
+}
+
+#[test]
+fn stop_emits_pause_when_playback_fails_while_loaded() {
+    let mut p = playing(&["a"]);
+    let fx = run(&mut p, Input::AudioFailed("decode error".into()));
+    assert!(matches!(p.status(), Status::Stopped(_)));
+    assert_eq!(stop_of(&fx).map(|s| s.cause), Some(StopCause::Other));
+    let pause_at = fx.iter().position(|e| matches!(e, Effect::Pause));
+    let error_at = fx.iter().position(|e| matches!(e, Effect::ShowError(_)));
+    assert!(
+        pause_at.is_some() && pause_at < error_at,
+        "stop must pause before showing the error: {fx:?}"
+    );
+}

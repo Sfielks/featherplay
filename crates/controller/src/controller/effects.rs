@@ -17,8 +17,10 @@ impl Controller {
             Effect::Load { id, start } => {
                 let Some(src) = self.source(&id) else {
                     // Dropped from the cache (a long session of hints, or a refused
-                    // preload): resolve it again.
+                    // preload): resolve it again, and pause whatever is still in the engine.
                     log!("load {}: no stream kept, resolving again", id.0);
+                    self.crossfade = None;
+                    self.audio.pause();
                     return Some(Input::StreamExpired);
                 };
                 log!("load {} at {:.1}s", id.0, start.as_secs_f64());
@@ -30,6 +32,8 @@ impl Controller {
             Effect::Crossfade { id, fade } => {
                 let Some(src) = self.source(&id) else {
                     log!("crossfade to {}: no stream kept, resolving again", id.0);
+                    self.crossfade = None;
+                    self.audio.pause();
                     return Some(Input::StreamExpired);
                 };
                 log!("crossfade to {} over {:.1}s", id.0, fade.as_secs_f64());

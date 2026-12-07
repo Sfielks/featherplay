@@ -41,7 +41,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_audio::{AudioEngine, Compressor, StreamSource};
 use featherplay_core::model::{LikeStatus, Track, TrackId};
-use featherplay_core::player::{Input, ListEnd, PlaybackPrefs, Player, Status, StreamInfo};
+use featherplay_core::player::{Effect, Input, ListEnd, PlaybackPrefs, Player, Status, StreamInfo};
 use featherplay_core::scrobble::Alternates;
 use featherplay_core::tr;
 use featherplay_integrations::sponsorblock::{self, Segment};
@@ -529,9 +529,7 @@ impl Controller {
             if restore {
                 self.session_file.restored(&self.player);
             }
-            for effect in effects {
-                inputs.extend(self.effect(effect));
-            }
+            run_effects(effects, &mut inputs, |effect| self.effect(effect));
         }
     }
 
@@ -777,6 +775,29 @@ pub fn now_playing(t: &Track, playing: bool, position: Duration) -> NowPlaying {
     }
 }
 
+/// Runs one `Player::handle` batch of effects, queueing any follow-up inputs.
+/// If a `Load` or `Crossfade` misses the stream cache (`Input::StreamExpired`), any
+/// `Effect::Play` later in the same batch is skipped so it cannot unpause the previous
+/// track still sitting in the audio engine.
+fn run_effects(
+    effects: impl IntoIterator<Item = Effect>,
+    inputs: &mut VecDeque<Input>,
+    mut run: impl FnMut(Effect) -> Option<Input>,
+) {
+    let mut load_missed = false;
+    for effect in effects {
+        if load_missed && matches!(effect, Effect::Play) {
+            continue;
+        }
+        let was_load = matches!(effect, Effect::Load { .. } | Effect::Crossfade { .. });
+        let next = run(effect);
+        if was_load && matches!(next, Some(Input::StreamExpired)) {
+            load_missed = true;
+        }
+        inputs.extend(next);
+    }
+}
+
 fn source(s: &ResolvedStream) -> StreamSource {
     StreamSource {
         url: s.url.clone(),
@@ -853,5 +874,140 @@ fn compressor(l: Loudness) -> Compressor {
         Loudness::Off => Compressor::Off,
         Loudness::Light => Compressor::Light,
         Loudness::Strong => Compressor::Strong,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use featherplay_core::model::VideoType;
+
+    use super::*;
+
+    fn id(s: &str) -> TrackId {
+        TrackId(s.into())
+    }
+
+    fn track(s: &str) -> Track {
+        Track {
+            id: id(s),
+            title: format!("Title {s}"),
+            artists: Vec::new(),
+            album: None,
+            duration: Some(Duration::from_secs(200)),
+            video_type: VideoType::Song,
+            thumbnail: None,
+            like: LikeStatus::Indifferent,
+            counterpart: None,
+            library: None,
+        }
+    }
+
+    #[test]
+    fn run_effects_skips_play_after_load_or_crossfade_cache_miss() {
+        for miss in [
+            Effect::Load {
+                id: id("b"),
+                start: Duration::ZERO,
+            },
+            Effect::Crossfade {
+                id: id("b"),
+                fade: Duration::from_secs(3),
+            },
+        ] {
+            let mut ran = Vec::new();
+            let mut inputs = VecDeque::new();
+            run_effects(
+                [
+                    Effect::Pause,
+                    miss.clone(),
+                    Effect::Play,
+                    Effect::StateChanged,
+                ],
+                &mut inputs,
+                |effect| {
+                    ran.push(effect.clone());
+                    matches!(effect, Effect::Load { .. } | Effect::Crossfade { .. })
+                        .then_some(Input::StreamExpired)
+                },
+            );
+            assert_eq!(
+                ran,
+                [Effect::Pause, miss, Effect::StateChanged],
+                "Play must be skipped after a cache miss"
+            );
+            assert!(matches!(inputs.pop_front(), Some(Input::StreamExpired)));
+            assert!(inputs.is_empty());
+        }
+
+        // Normal load (cache hit): the following Play still runs.
+        let mut ran = Vec::new();
+        let mut inputs = VecDeque::new();
+        run_effects(
+            [
+                Effect::Pause,
+                Effect::Load {
+                    id: id("b"),
+                    start: Duration::ZERO,
+                },
+                Effect::Play,
+            ],
+            &mut inputs,
+            |effect| {
+                ran.push(effect);
+                None
+            },
+        );
+        assert!(ran.contains(&Effect::Play));
+        assert!(inputs.is_empty());
+    }
+
+    #[test]
+    fn evicted_preload_on_next_never_unpauses_old_audio() {
+        let mut player = Player::new(prefs(&Settings::default()));
+        let ok = |s: &str| Input::Resolved {
+            id: id(s),
+            result: Ok(StreamInfo {
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+                duration: Some(Duration::from_secs(200)),
+            }),
+        };
+        player.handle(Input::PlayTracks {
+            tracks: vec![track("a"), track("b")],
+            start: 0,
+            radio: false,
+        });
+        player.handle(ok("a"));
+        player.handle(Input::AudioStarted);
+        player.handle(ok("b"));
+
+        // Drive Controller::feed's loop with "b" evicted from the stream cache.
+        let mut audible = true;
+        let mut resolved = Vec::new();
+        let mut inputs = VecDeque::from([Input::Next]);
+        while let Some(input) = inputs.pop_front() {
+            let effects = player.handle(input);
+            run_effects(effects, &mut inputs, |effect| match effect {
+                Effect::Pause => {
+                    audible = false;
+                    None
+                }
+                Effect::Play => {
+                    audible = true;
+                    None
+                }
+                Effect::Load { id, .. } | Effect::Crossfade { id, .. } if id.0 == "b" => {
+                    audible = false;
+                    Some(Input::StreamExpired)
+                }
+                Effect::Resolve(id) => {
+                    resolved.push(id.0);
+                    None
+                }
+                _ => None,
+            });
+        }
+        assert!(!audible, "evicted preload must not unpause the old track");
+        assert_eq!(resolved, ["b"]);
+        assert_eq!(player.status(), &Status::Loading);
     }
 }

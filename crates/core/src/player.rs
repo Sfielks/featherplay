@@ -811,9 +811,7 @@ impl Player {
             }
             Status::Loading => {
                 self.play_intent = false;
-                if matches!(self.phase, Phase::Loaded { .. }) {
-                    out.push(Effect::Pause);
-                }
+                out.push(Effect::Pause);
                 self.set_status(Status::Paused, out);
             }
             Status::Paused => {
@@ -1170,6 +1168,9 @@ impl Player {
         let asked = self.join.take();
         if asked.is_none() || asked != self.joins_next() {
             self.audio_ended(out);
+            if !out.iter().any(|e| matches!(e, Effect::Load { .. })) {
+                out.push(Effect::Pause);
+            }
             return;
         }
         self.expired_retries = 0;
@@ -1244,6 +1245,7 @@ impl Player {
         if !matches!(self.phase, Phase::Loaded { .. }) {
             return;
         }
+        out.push(Effect::Pause);
         self.expired_retries += 1;
         if self.expired_retries > MAX_EXPIRED_RETRIES {
             self.fail(Failure::other("the stream URL keeps expiring"), out);
@@ -1378,6 +1380,7 @@ impl Player {
         self.play_intent = false;
         self.fade_in = None;
         self.waiting_for_continuation = false;
+        out.push(Effect::Pause);
         out.push(Effect::ShowError(Stop {
             cause: stop_cause(&self.failures),
             detail: detail.clone(),

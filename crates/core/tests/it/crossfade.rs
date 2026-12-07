@@ -625,3 +625,24 @@ fn songs_of_other_albums_end_and_load_as_before() {
     let fx = run(&mut p, Input::AudioJoined);
     assert_eq!(fx, [load("a"), Effect::Play]);
 }
+
+#[test]
+fn mismatched_audio_joined_pauses_when_fallback_does_not_load() {
+    // Queue reordered right as the engine joined on "b": MoveUpcoming started resolving
+    // "c", so the mismatched AudioJoined waits in Loading for "c" and pauses the unwanted
+    // joined track.
+    let (mut p, _) = album_queue([Some("x"), Some("x"), Some("x")]);
+    let move_fx = run(&mut p, Input::MoveUpcoming { from: 1, to: 0 });
+    assert!(move_fx.contains(&Effect::Resolve(id("c"))), "{move_fx:?}");
+    let fx = run(&mut p, Input::AudioJoined);
+    assert_eq!(fx, [Effect::Pause]);
+    assert_eq!(current(&p).as_deref(), Some("c"));
+    assert_eq!(p.status(), &Status::Loading);
+
+    // Upcoming cleared right as the engine joined on "b": fallback goes Idle and pauses.
+    let (mut p, _) = album_queue([Some("x"), Some("x"), Some("x")]);
+    run(&mut p, Input::ClearUpcoming);
+    let fx = run(&mut p, Input::AudioJoined);
+    assert_eq!(fx, [Effect::Pause]);
+    assert_eq!(p.status(), &Status::Idle);
+}
