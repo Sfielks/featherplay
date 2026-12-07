@@ -197,8 +197,9 @@ All off until you turn them on, except Match song volumes.
   drawn across the full player bar behind the controls, clipped to the bar's rounded shape and
   fading out at both ends. Bars show the spectrum from bass on the left to treble on the right,
   density-fitted to the bar's width, with vertical-gradient bodies, hanging peak caps and a
-  subtle bass-reactive floor glow; Line draws the full-bar waveform with midline shading, a
-  mirrored echo, a soft bloom halo and a crisp core. Both carry a gentle analogous hue sweep
+  subtle bass-reactive floor glow; Line draws the phase-locked full-bar waveform as a
+  dual-bloom luminous ribbon (soft outer veil, inner halo, crisp core) over a mirrored echo,
+  gently fading out on pause or silence. Both carry a gentle analogous hue sweep
   from the cover's or chosen accent (staying monochrome silver/slate for black-and-white art),
   and follow the sound after the equalizer but not the volume. With Windows' animation effects
   off it draws nothing (the choice is kept), and it stops while immersive mode hides the bar.

@@ -1,8 +1,8 @@
 //! The player bar's visualizer (`ui/bar_scope.slint`; Settings › Window › Player bar
 //! visualizer, `bar_visualizer`): off, the spectrum as full-bar bars with hanging peak caps and
-//! a subtle bass-reactive floor glow, or the waveform as a full-bar oscilloscope line with
-//! midline shading, a soft halo and a mirrored echo. Bars run left to right from bass to treble,
-//! density-fitted to the player bar's width. The motion is Spotifast's player bar (MIT);
+//! a subtle bass-reactive floor glow, or the waveform as a full-bar oscilloscope line rendered
+//! as a dual-bloom halo and lagged mirrored echo ribbon. Bars run left to right from bass to
+//! treble, density-fitted to the player bar's width. The motion is Spotifast's player bar (MIT);
 //! `featherplay_audio::Scope` has it.
 //!
 //! It costs nothing unless it's drawn: the output's tap (`featherplay_audio::set_scope`) and
@@ -12,8 +12,9 @@
 //! writes the bars, peak caps, bass level or line points into models, a row only when it
 //! changed: plain rectangles (`bar_scope.slint`), as a path set anew each frame made the GPU
 //! renderer open another 64 MB heap at 4K. How many bars and points there are follows the player
-//! bar's width (`BarScope.span`). On a pause the bars and peak caps fall to rest, and then the
-//! clock stops until sound plays again.
+//! bar's width (`BarScope.span`). On a pause (or digital silence in Line mode) the bars, peak
+//! caps and bass glow settle to rest while the line damps and fades out, and then the clock
+//! stops until sound plays again.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -65,6 +66,25 @@ fn quantize_bar(v: f32) -> f32 {
     }
 }
 
+/// Quantises a 0..1 bass floor-glow level onto 128ths; values under a 64th drop to 0.
+fn quantize_bass(v: f32) -> f32 {
+    if v >= 1.0 / 64.0 {
+        (v.min(1.0) * 128.0).round() / 128.0
+    } else {
+        0.0
+    }
+}
+
+/// Fast attack on bass hits, gentler release so the floor glow breathes smoothly.
+fn smooth_bass(prev: f32, target: f32) -> f32 {
+    let next = if target >= prev {
+        prev + (target - prev) * 0.65
+    } else {
+        prev + (target - prev) * 0.25
+    };
+    quantize_bass(next)
+}
+
 /// What one frame shows: the bars' heights and hanging peak caps (`0..1`, left = bass to
 /// right = treble), the bass floor glow energy (`0..1`), or the line's points from -1 to 1
 /// (`BarScope.points`), shown while `line` is on.
@@ -86,12 +106,10 @@ impl Shapes {
     }
 
     /// Fits the bars, peak caps and line points to a player bar `span` pixels wide.
+    #[cfg(test)]
     fn fit(&mut self, span: f32) {
-        let n = fit(span, BAR_SLOT, MIN_BARS, MAX_BARS);
-        self.bars.resize(n, 0.0);
-        self.peaks.resize(n, 0.0);
-        self.points
-            .resize(fit(span, POINT_SLOT, MIN_POINTS, MAX_POINTS), 0.0);
+        self.fit_for(span, BarVisualizer::Blocks);
+        self.fit_for(span, BarVisualizer::Line);
     }
 
     fn fit_for(&mut self, span: f32, mode: BarVisualizer) {
@@ -119,11 +137,7 @@ impl Shapes {
         for (i, o) in self.peaks.iter_mut().enumerate() {
             *o = quantize_bar(peaks.get(i).copied().unwrap_or(0.0));
         }
-        self.bass = if bass >= 1.0 / 64.0 {
-            (bass.min(1.0) * 128.0).round() / 128.0
-        } else {
-            0.0
-        };
+        self.bass = quantize_bass(bass);
     }
 
     /// The waveform: `points` as the line, on 128ths.
@@ -367,7 +381,7 @@ pub fn show_still(ui: &AppWindow, mode: BarVisualizer) {
 
 fn still(ui: &AppWindow, mode: BarVisualizer) {
     let mut shapes = Shapes::default();
-    shapes.fit(ui.global::<BarScope>().get_span());
+    shapes.fit_for(ui.global::<BarScope>().get_span(), mode);
     if mode == BarVisualizer::Blocks {
         let n = shapes.bars.len();
         let denom = n.saturating_sub(1).max(1) as f32;
@@ -508,16 +522,12 @@ fn tick(ctx: &Rc<Ctx>) {
             shapes.line_alpha = 0.0;
             let showing = scope.spectrum(shapes.bars.len(), dt);
             if showing {
-                let raw_bass = scope.bass();
-                // Fast attack on bass hits, gentler release so the floor glow breathes smoothly.
-                let smooth_bass = if raw_bass >= prev_bass {
-                    prev_bass + (raw_bass - prev_bass) * 0.65
-                } else {
-                    prev_bass + (raw_bass - prev_bass) * 0.25
-                };
-                shapes.bars(scope.levels(), scope.peaks(), smooth_bass);
+                let bass = smooth_bass(prev_bass, scope.bass());
+                shapes.bars(scope.levels(), scope.peaks(), bass);
+            } else if prev_bass > 0.0 {
+                shapes.bass = smooth_bass(prev_bass, 0.0);
             }
-            showing
+            showing || shapes.bass > 0.0
         }
         BarVisualizer::Line => {
             let active = if state.audible.get() {
@@ -638,5 +648,35 @@ mod tests {
         assert_eq!(shapes.line_alpha, 0.0);
         assert!(!shapes.line);
         assert!(shapes.points.iter().all(|&p| p == 0.0));
+    }
+
+    #[test]
+    fn bass_glow_decays_smoothly_to_rest_and_fit_for_only_resizes_active_mode() {
+        let mut shapes = Shapes::default();
+        shapes.fit_for(1080.0, BarVisualizer::Blocks);
+        assert!(!shapes.bars.is_empty() && !shapes.peaks.is_empty());
+        assert!(shapes.points.is_empty());
+
+        // Fast attack on a bass hit.
+        let mut bass = smooth_bass(0.0, 1.0);
+        assert!(bass > 0.6, "expected fast attack: {bass}");
+        bass = smooth_bass(bass, 1.0);
+        assert!(bass > 0.85, "{bass}");
+
+        // Release toward 0.0 steps down monotonically without snapping on the first frame,
+        // reaching full rest well inside paused_idle's 800 ms window (< 20 frames at 30 fps).
+        let mut prev = 1.0;
+        let mut frames = 0;
+        while prev > 0.0 && frames < 24 {
+            let next = smooth_bass(prev, 0.0);
+            assert!(next < prev, "bass stalled at {prev} -> {next}");
+            if frames == 0 {
+                assert!(next > 0.5, "bass snapped to rest on first frame: {next}");
+            }
+            prev = next;
+            frames += 1;
+        }
+        assert_eq!(prev, 0.0);
+        assert!(frames <= 16, "bass took {frames} frames to settle");
     }
 }

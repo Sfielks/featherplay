@@ -150,10 +150,12 @@ In order, from the decoded samples to the device:
    After it, while the player bar's visualizer draws, the bus writes the mix as mono into the
    visualizer's tap (`crates/audio/src/scope.rs`: a ring of atomics, the volume taken back
    out); off, the tap is one relaxed load per block. The window reads the ring through a
-   `Scope` (an FFT into pitch-spaced bands that rise at once and fall slowly, with hanging peak
-   caps and bass energy, or the waveform through a soft gain) on a 30 fps clock in
+   `Scope` (a lazily initialized FFT into pitch-spaced bands with high-frequency tilt that rise
+   at once and fall slowly, with hanging peak caps and bass energy, or a phase-locked,
+   triangle-downsampled waveform with auto-gain) on a 30 fps clock in
    `apps/featherplay/src/visualizer.rs`, which runs only while the visualizer is on, there's
-   motion, a song plays and the window shows, and writes the bars' heights, peak caps and bass
+   motion, a song plays and the window shows (and while bars, peak caps, bass glow or the line
+   fade settle to rest on pause), and writes the bars' heights, peak caps and bass
    energy (left to right from bass to treble) or the line's points into models for
    `ui/bar_scope.slint`, which draws them as plain rectangles across the player bar, behind the
    controls and clipped to the bar's rounded shape (a path set anew each frame opened a 64 MB

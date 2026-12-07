@@ -12,7 +12,6 @@
 //! the latest stretch of the waveform (`wave`). When the output stops (a pause), the ring stops
 //! moving: the bars and their caps fall to rest, and the line lies flat.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -77,8 +76,37 @@ pub(crate) fn feed(buf: &[f32], channels: usize, gain: f32, rate: u32) {
     WRITTEN.store(at, Ordering::Release);
 }
 
-/// Reads the ring for the window, on the window's thread. Holds its FFT and buffers, made once,
-/// and the bars, peak caps and waveform state it showed last, which move from there.
+/// Lazily allocated FFT planner state and scratch buffers, created on the first `spectrum()`
+/// call so Line mode never allocates them.
+struct FftState {
+    fft: Radix4<f32>,
+    window: Vec<f32>,
+    buf: Vec<Complex32>,
+    scratch: Vec<Complex32>,
+}
+
+impl FftState {
+    fn new() -> Self {
+        // Radix-4 alone, scalar: the planner would bring every SIMD algorithm into the exe
+        // (about 0.8 MB) for one 2,048-point FFT 30 times a second, a few microseconds each.
+        let fft = Radix4::new(FFT, FftDirection::Forward);
+        let scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
+        // Hann: keeps a loud band from smearing over its quiet neighbours.
+        let window = (0..FFT)
+            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT as f32).cos())
+            .collect();
+        FftState {
+            fft,
+            window,
+            buf: vec![Complex32::default(); FFT],
+            scratch,
+        }
+    }
+}
+
+/// Reads the ring for the window, on the window's thread. Holds its FFT and buffers (made lazily
+/// on the first `spectrum` call), and the bars, peak caps and waveform state it showed last,
+/// which move from there.
 ///
 /// The motion is Spotifast's player bar (MIT), itself Winamp's classic analyser and scope: a
 /// bar jumps up to its band at once and falls at `FALL`, while its peak cap hangs for
@@ -88,10 +116,7 @@ pub(crate) fn feed(buf: &[f32], channels: usize, gain: f32, rate: u32) {
 /// auto-gain envelope into soft `tanh`, and smooths lightly across frames so real music flows
 /// without 30 fps phase jitter or aliasing spikes.
 pub struct Scope {
-    fft: Arc<dyn Fft<f32>>,
-    window: Vec<f32>,
-    buf: Vec<Complex32>,
-    scratch: Vec<Complex32>,
+    fft: Option<FftState>,
     samples: Vec<f32>,
     /// The ring's count at the last read, and when it last moved: unchanged for `STOPPED`
     /// means the output stopped.
@@ -141,19 +166,8 @@ impl Default for Scope {
 
 impl Scope {
     pub fn new() -> Scope {
-        // Radix-4 alone, scalar: the planner would bring every SIMD algorithm into the exe
-        // (about 0.8 MB) for one 2,048-point FFT 30 times a second, a few microseconds each.
-        let fft: Arc<dyn Fft<f32>> = Arc::new(Radix4::new(FFT, FftDirection::Forward));
-        let scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
-        // Hann: keeps a loud band from smearing over its quiet neighbours.
-        let window = (0..FFT)
-            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / FFT as f32).cos())
-            .collect();
         Scope {
-            fft,
-            window,
-            buf: vec![Complex32::default(); FFT],
-            scratch,
+            fft: None,
             samples: vec![0.0; FFT],
             seen: WRITTEN.load(Ordering::Relaxed),
             moved: None,
@@ -212,13 +226,15 @@ impl Scope {
         let mut target = [0.0f32; 128];
         let target = &mut target[..bands];
         if self.read(FFT) {
-            for ((c, &s), &w) in self.buf.iter_mut().zip(&self.samples).zip(&self.window) {
+            let state = self.fft.get_or_insert_with(FftState::new);
+            for ((c, &s), &w) in state.buf.iter_mut().zip(&self.samples).zip(&state.window) {
                 *c = Complex32::new(s * w, 0.0);
             }
-            self.fft
-                .process_with_scratch(&mut self.buf, &mut self.scratch);
+            state
+                .fft
+                .process_with_scratch(&mut state.buf, &mut state.scratch);
             let rate = RATE.load(Ordering::Relaxed).max(8_000) as f32;
-            bands_from(&self.buf[..FFT / 2], rate, target);
+            bands_from(&state.buf[..FFT / 2], rate, target);
         }
         step(
             target,
@@ -261,13 +277,15 @@ impl Scope {
             self.wave_primed = false;
         }
         let span = points * SCOPE_STEP;
-        let fresh = self.read(FFT);
+        let need = (span + 600).min(FFT);
+        let fresh = self.read(need);
         if !fresh || points == 0 {
             self.points.fill(0.0);
             self.wave_primed = false;
             return (&self.points, false);
         }
-        let start = trigger_start(&self.samples, span);
+        let samples = &self.samples[..need];
+        let start = trigger_start(samples, span);
         // Triangle-weighted downsample over each `SCOPE_STEP` (6-sample) window to suppress
         // high-frequency aliasing spikes.
         const WEIGHTS: [f32; SCOPE_STEP] = [1.0, 2.0, 3.0, 3.0, 2.0, 1.0];
@@ -275,23 +293,15 @@ impl Scope {
         let mut raw = [0.0f32; FFT / SCOPE_STEP];
         let raw = &mut raw[..points];
         let mut peak = 0.0f32;
-        for (i, slot) in raw.iter_mut().enumerate() {
-            let base = start + i * SCOPE_STEP;
+        let (chunks, _) = samples[start..start + span].as_chunks::<SCOPE_STEP>();
+        for (slot, chunk) in raw.iter_mut().zip(chunks) {
             let mut acc = 0.0f32;
-            for (k, &w) in WEIGHTS.iter().enumerate() {
-                acc += self.samples[base + k] * w;
+            for (&s, &w) in chunk.iter().zip(&WEIGHTS) {
+                acc += s * w;
             }
             let v = acc / WEIGHT_SUM;
             peak = peak.max(v.abs());
             *slot = v;
-        }
-        // Light 3-tap spatial smooth [0.2, 0.6, 0.2] for organic curves without blurring transients.
-        let mut smooth = [0.0f32; FFT / SCOPE_STEP];
-        let smooth = &mut smooth[..points];
-        for i in 0..points {
-            let prev = raw[i.saturating_sub(1)];
-            let next = raw[(i + 1).min(points - 1)];
-            smooth[i] = 0.2 * prev + 0.6 * raw[i] + 0.2 * next;
         }
         // Auto-gain envelope: fast attack on loud hits, slow release during quieter passages.
         if peak > self.wave_env {
@@ -301,7 +311,12 @@ impl Scope {
         }
         let gain =
             (WAVE_TARGET / self.wave_env.max(WAVE_ENV_FLOOR)).clamp(WAVE_GAIN_MIN, WAVE_GAIN_MAX);
-        for (dst, &s) in self.points.iter_mut().zip(smooth.iter()) {
+        // Light 3-tap spatial smooth [0.2, 0.6, 0.2] for organic curves without blurring
+        // transients, fused directly into the shaped output to avoid a second buffer.
+        for (i, dst) in self.points.iter_mut().enumerate() {
+            let prev = raw[i.saturating_sub(1)];
+            let next = raw[(i + 1).min(points - 1)];
+            let s = 0.2 * prev + 0.6 * raw[i] + 0.2 * next;
             let shaped = (s * gain).tanh();
             *dst = if self.wave_primed {
                 *dst + (shaped - *dst) * WAVE_BLEND
@@ -326,15 +341,15 @@ fn trigger_start(samples: &[f32], span: usize) -> usize {
     let search_hi = max_start.saturating_sub(1);
     let mut best_idx = max_start;
     let mut best_slope = 0.0f32;
-    for i in search_lo..search_hi {
+    for (offset, w) in samples[search_lo - 2..search_hi + 1].windows(4).enumerate() {
         // Pair-averaged neighbours keep high-frequency hiss from false-triggering.
-        let prev = 0.5 * (samples[i - 2] + samples[i - 1]);
-        let curr = 0.5 * (samples[i] + samples[i + 1]);
+        let prev = 0.5 * (w[0] + w[1]);
+        let curr = 0.5 * (w[2] + w[3]);
         if prev <= 0.0 && curr > 0.0 {
             let slope = curr - prev;
             if slope > best_slope {
                 best_slope = slope;
-                best_idx = i;
+                best_idx = search_lo + offset;
             }
         }
     }
@@ -352,9 +367,17 @@ fn step(
     held: &mut [f32],
     speed: &mut [f32],
 ) -> bool {
+    let n = target
+        .len()
+        .min(levels.len())
+        .min(peaks.len())
+        .min(held.len())
+        .min(speed.len());
+    let fall = FALL * elapsed;
+    let gravity = PEAK_GRAVITY * elapsed;
     let mut showing = false;
-    for (i, &t) in target.iter().enumerate() {
-        let level = (levels[i] - FALL * elapsed).max(t);
+    for i in 0..n {
+        let level = (levels[i] - fall).max(target[i]);
         let level = if level < REST { 0.0 } else { level };
         levels[i] = level;
         if level >= peaks[i] {
@@ -364,7 +387,7 @@ fn step(
         } else if held[i] < PEAK_HOLD {
             held[i] += elapsed;
         } else {
-            speed[i] += PEAK_GRAVITY * elapsed;
+            speed[i] += gravity;
             peaks[i] = (peaks[i] - speed[i] * elapsed).max(level);
         }
         if peaks[i] < REST {
@@ -379,7 +402,8 @@ fn step(
 /// from `LOW_HZ` to `HIGH_HZ` equal in pitch, as levels from 0 to 1.
 fn bands_from(bins: &[Complex32], rate: f32, out: &mut [f32]) {
     let n = out.len();
-    if n == 0 {
+    if n == 0 || bins.len() < 2 || !rate.is_finite() || rate <= 0.0 {
+        out.fill(0.0);
         return;
     }
     let hz_per_bin = rate / FFT as f32;
@@ -393,9 +417,9 @@ fn bands_from(bins: &[Complex32], rate: f32, out: &mut [f32]) {
         let peak = if hi_hz - lo_hz < hz_per_bin {
             // Narrower than a bin (the bass): read between the two nearest at its middle, so
             // neighbouring bars don't show one bin twice.
-            let at = ((lo_hz * hi_hz).sqrt() / hz_per_bin).min((bins.len() - 2) as f32);
+            let at = ((lo_hz * hi_hz).sqrt() / hz_per_bin).clamp(0.0, (bins.len() - 2) as f32);
             let (i, f) = (at as usize, at.fract());
-            bins[i].norm() * (1.0 - f) + bins[i + 1].norm() * f
+            bins[i].norm_sqr().sqrt() * (1.0 - f) + bins[i + 1].norm_sqr().sqrt() * f
         } else {
             let lo = ((lo_hz / hz_per_bin) as usize).min(bins.len() - 1);
             let hi = ((hi_hz / hz_per_bin).ceil() as usize).clamp(lo + 1, bins.len());
@@ -688,5 +712,61 @@ mod tests {
         let mut bands = [1.0; 16];
         bands_from(&vec![Complex32::default(); FFT / 2], 44_100.0, &mut bands);
         assert!(bands.iter().all(|&b| b == 0.0));
+    }
+
+    #[test]
+    fn wave_stays_lazy_on_fft_and_phase_locks_on_partial_read() {
+        set_scope(true);
+        let mut scope = Scope::new();
+        assert!(scope.fft.is_none());
+
+        let rate = 48_000.0;
+        let freq = 120.0;
+        let frames: Vec<f32> = (0..FFT)
+            .flat_map(|i| {
+                let s = 0.5 * (std::f32::consts::TAU * freq * i as f32 / rate + 1.7).sin();
+                [s, s]
+            })
+            .collect();
+        feed(&frames, 2, 1.0, 48_000);
+
+        let points_n = 128;
+        let (points, sounding) = scope.wave(points_n);
+        assert!(sounding);
+        assert_eq!(points.len(), points_n);
+        // Phase-locked to a rising zero-crossing: starts rising cleanly into positive territory.
+        assert!(
+            points[0] < points[2] && points[2] > 0.0,
+            "expected rising phase lock: {:?}",
+            &points[..6]
+        );
+        // Line mode must never allocate the FFT state.
+        assert!(scope.fft.is_none());
+
+        // First spectrum() call initializes the FFT state lazily.
+        assert!(scope.spectrum(24, 1.0 / 30.0));
+        assert!(scope.fft.is_some());
+    }
+
+    #[test]
+    fn trigger_start_handles_tight_headroom_and_short_buffers() {
+        // need <= span returns 0 without panicking.
+        assert_eq!(trigger_start(&[0.5; 100], 100), 0);
+        assert_eq!(trigger_start(&[0.5; 64], 100), 0);
+
+        // Full 600-sample headroom slice (as Scope::wave passes) still phase-locks cleanly.
+        let span = 128 * SCOPE_STEP;
+        let need = (span + 600).min(FFT);
+        let samples: Vec<f32> = (0..need)
+            .map(|i| 0.5 * (std::f32::consts::TAU * 120.0 * i as f32 / 48_000.0 + 2.3).sin())
+            .collect();
+        let start = trigger_start(&samples, span);
+        assert!(start + span <= need);
+        let before = 0.5 * (samples[start - 2] + samples[start - 1]);
+        let after = 0.5 * (samples[start] + samples[start + 1]);
+        assert!(
+            before <= 0.0 && after > 0.0,
+            "start={start} {before}->{after}"
+        );
     }
 }
