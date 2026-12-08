@@ -1,5 +1,5 @@
-// The download: version 0.9.1, the files on the v0.9.1 release (built by release.yml on
-// 5 December 2026). Each file links straight to its download; the release page has the
+// The download: version 0.9.2, the files on the v0.9.2 release (built by release.yml on
+// 7 December 2026). Each file links straight to its download; the release page has the
 // checksums and notes. featherplay's memory, CPU and timing figures (numbers.ts) are 0.8.0's,
 // measured on 27 November on a release build of its code made on the measuring PC.
 //
@@ -49,7 +49,7 @@ export type LinuxBuild = {
 };
 
 const releases = links.releases;
-const version = "0.9.1";
+const version = "0.9.2";
 /** Bytes as MB the way Windows counts them (1,048,576 bytes), to two decimals. */
 export const toMB = (bytes: number): number => Math.round((bytes / 1_048_576) * 100) / 100;
 const file = (name: string, bytes: number | null): ReleaseFile => ({
@@ -58,13 +58,13 @@ const file = (name: string, bytes: number | null): ReleaseFile => ({
   sizeMB: bytes == null ? null : toMB(bytes),
   url: `${releases}/download/v${version}/${name}`,
 });
-const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 13_945_075);
-const portable: ReleaseFile | null = file("featherplay.exe", 39_520_256);
+const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 13_957_024);
+const portable: ReleaseFile | null = file("featherplay.exe", 39_572_992);
 const linuxFiles = [
-  file("featherplay-x86_64.AppImage", 16_374_264),
-  file("featherplay-x86_64.tar.gz", 16_586_788),
-  file("featherplay-aarch64.AppImage", 16_312_840),
-  file("featherplay-aarch64.tar.gz", 16_282_797),
+  file("featherplay-x86_64.AppImage", 16_411_128),
+  file("featherplay-x86_64.tar.gz", 16_603_956),
+  file("featherplay-aarch64.AppImage", 16_321_032),
+  file("featherplay-aarch64.tar.gz", 16_299_195),
 ];
 const linux: LinuxBuild | null = { appImage: linuxFiles[0], appImageArm: linuxFiles[2], files: linuxFiles, page: `${releases}/tag/v${version}` };
 
