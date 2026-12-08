@@ -250,11 +250,24 @@ impl Queue {
         }
     }
 
-    /// Appends `tracks` to the end. On an empty queue the first one becomes current.
+    /// Adds `tracks` to the end of the normal queue, before any autoplay continuation.
+    /// On an empty queue the first one becomes current.
     pub fn enqueue(&mut self, tracks: Vec<Track>) {
-        for track in tracks {
-            let key = self.push(track);
+        let base = (self.index + 1).min(self.tracks.len());
+        let at = self
+            .autoplay_start()
+            .map_or(self.tracks.len(), |start| base + start);
+        let queued_at = self
+            .original
+            .iter()
+            .position(|key| self.continued.contains(key))
+            .unwrap_or(self.original.len());
+        for (offset, track) in tracks.into_iter().enumerate() {
+            let key = self.insert(at + offset, track);
             self.added.insert(key);
+            if self.shuffle {
+                self.original.insert(queued_at + offset, key);
+            }
         }
     }
 
@@ -480,6 +493,21 @@ impl Queue {
         self.keys
             .get(self.index)
             .is_some_and(|k| self.continued.contains(k))
+    }
+
+    /// The queue positions added by autoplay, for saving with a session.
+    pub fn continuation_indices(&self) -> Vec<usize> {
+        self.keys
+            .iter()
+            .enumerate()
+            .filter_map(|(i, key)| self.continued.contains(key).then_some(i))
+            .collect()
+    }
+
+    /// Restores the autoplay marks for queue positions saved with a session.
+    pub fn restore_continuation_indices(&mut self, indices: &[usize]) {
+        self.continued
+            .extend(indices.iter().filter_map(|&i| self.keys.get(i).copied()));
     }
 
     /// Whether this queue continues with radio tracks: a radio always does, a list only

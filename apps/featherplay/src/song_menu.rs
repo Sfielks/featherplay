@@ -25,8 +25,8 @@ use crate::pages::{self, content};
 use crate::router::Page;
 use crate::toast;
 use crate::ui::{
-    AlbumData, ArtistData, HistoryData, HomeData, LibraryData, Player, PlaylistData, RowHover,
-    SearchData, SongMenu, Theme,
+    AlbumData, ArtistData, HistoryData, HomeData, LibraryData, Player, PlaylistData, QueueData,
+    RowHover, SearchData, SongMenu, Theme,
 };
 
 /// Tracks remembered for the menu; the map starts over past this.
@@ -216,12 +216,20 @@ pub fn init(ctx: &Rc<Ctx>) {
     });
 
     let c = ctx.clone();
-    menu.on_play_next(move |id| match find(&id) {
-        Some(t) => {
-            c.toast(&tr!("Playing next: {}", t.display_title()));
-            c.send(Action::PlayNext(t));
+    menu.on_play_next(move |id| {
+        let Some(ui) = c.window() else { return };
+        let queue_index = ui.global::<SongMenu>().get_queue_index();
+        if queue_index >= 0 {
+            ui.global::<QueueData>().invoke_move(queue_index, 0);
+            return;
         }
-        None => log!("play next: unknown track {id}"),
+        match find(&id) {
+            Some(t) => {
+                c.toast(&tr!("Playing next: {}", t.display_title()));
+                c.send(Action::PlayNext(t));
+            }
+            None => log!("play next: unknown track {id}"),
+        }
     });
     let c = ctx.clone();
     menu.on_add_to_queue(move |id| match find(&id) {

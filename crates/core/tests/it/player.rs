@@ -219,6 +219,28 @@ fn radio_fetches_continuation() {
     );
 }
 
+#[test]
+fn enqueue_goes_before_radio_autoplay_tracks() {
+    let mut p = Player::new(prefs(true, true));
+    run(
+        &mut p,
+        Input::PlayTracks {
+            tracks: tracks(&["a", "b", "c"]),
+            start: 0,
+            radio: true,
+        },
+    );
+    run(
+        &mut p,
+        Input::ContinuationLoaded(id("c"), tracks(&["d", "e"])),
+    );
+
+    run(&mut p, Input::Enqueue(tracks(&["x", "y"])));
+
+    assert_eq!(upcoming(&p), ["b", "c", "x", "y", "d", "e"]);
+    assert_eq!(p.queue().autoplay_start(), Some(4));
+}
+
 /// Music video "v" whose song version is "s".
 fn video_with_song() -> Track {
     let mut video = typed("v", VideoType::MusicVideo);
@@ -597,6 +619,7 @@ fn restore_is_paused_at_position() {
         &mut p,
         Input::Restore(Session {
             queue: tracks(&["a", "b", "c"]),
+            continued: Vec::new(),
             index: 1,
             position_ms: 61_500,
             radio: false,
@@ -1063,6 +1086,7 @@ fn a_restored_session_is_not_saved_again() {
         &mut p,
         Input::Restore(Session {
             queue: tracks(&["a", "b"]),
+            continued: Vec::new(),
             index: 0,
             position_ms: 5_000,
             radio: false,
@@ -1208,6 +1232,7 @@ fn previous_shows_the_restart_of_a_track_not_loaded() {
         &mut p,
         Input::Restore(Session {
             queue: tracks(&["a", "b"]),
+            continued: Vec::new(),
             index: 1,
             position_ms: 61_500,
             radio: false,

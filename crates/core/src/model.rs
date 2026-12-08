@@ -169,6 +169,9 @@ pub enum ListEnd {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub queue: Vec<Track>,
+    /// Queue positions added by autoplay, so the divider survives a restart.
+    #[serde(default)]
+    pub continued: Vec<usize>,
     pub index: usize,
     pub position_ms: u64,
     pub radio: bool,

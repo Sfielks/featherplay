@@ -727,6 +727,7 @@ fn session_roundtrip() {
                 ..track("bbb", &"long ".repeat(60))
             },
         ],
+        continued: Vec::new(),
         index: 1,
         position_ms: 61_234,
         radio: true,
@@ -799,6 +800,7 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
     let p = home.paths();
     let mut s = Session {
         queue: Vec::new(),
+        continued: Vec::new(),
         index: 0,
         position_ms: 1_000,
         radio: false,
@@ -838,6 +840,7 @@ fn queued(ids: &[&str]) -> Session {
     };
     Session {
         queue: ids.iter().map(|id| track(id)).collect(),
+        continued: Vec::new(),
         index: 0,
         position_ms: 1_000,
         radio: false,

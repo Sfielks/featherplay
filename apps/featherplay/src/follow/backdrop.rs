@@ -119,8 +119,7 @@ fn field(blurred: &[Rgb], dark: bool) -> Field {
         let t = k as f32 / 16.0;
         [mix(stops[0], stops[1], t), mix(stops[1], stops[2], t)]
     });
-    let grid: Arc<[Rgb]> = Arc::from(grid(&small));
-    cache_grid(&small, &grid);
+    let grid: Arc<[Rgb]> = cache_grid(&small, Arc::from(grid(&small)));
     // Lighter text on dark: the lightest pixel is the worst; darker on light, the darkest.
     let sign = if dark { 1.0 } else { -1.0 };
     let (worst, _) =
@@ -307,7 +306,7 @@ fn same_small(a: &[Rgb], b: &[Rgb]) -> bool {
             .all(|(x, y)| x.map(f32::to_bits) == y.map(f32::to_bits))
 }
 
-fn cache_grid(small: &[Rgb], g: &Arc<[Rgb]>) {
+fn cache_grid(small: &[Rgb], g: Arc<[Rgb]>) -> Arc<[Rgb]> {
     let hash = small_hash(small);
     let mut cache = GRID_CACHE.lock().unwrap_or_else(|p| p.into_inner());
     cache.retain(|e| e.grid.strong_count() > 0);
@@ -315,14 +314,18 @@ fn cache_grid(small: &[Rgb], g: &Arc<[Rgb]>) {
         .iter_mut()
         .find(|e| e.hash == hash && same_small(&e.small, small))
     {
-        entry.grid = Arc::downgrade(g);
-        return;
+        if let Some(existing) = entry.grid.upgrade() {
+            return existing;
+        }
+        entry.grid = Arc::downgrade(&g);
+        return g;
     }
     cache.push(GridCacheEntry {
         hash,
         small: small.to_vec(),
-        grid: Arc::downgrade(g),
+        grid: Arc::downgrade(&g),
     });
+    g
 }
 
 /// Returns the cached `GRID` × `GRID` grid for `small` if a live `Field` or holder already
@@ -344,8 +347,7 @@ pub fn grid_for(small: &[Rgb]) -> Option<Arc<[Rgb]>> {
         }
     }
     let g: Arc<[Rgb]> = Arc::from(grid(small));
-    cache_grid(small, &g);
-    Some(g)
+    Some(cache_grid(small, g))
 }
 
 /// The grid's pixels any page shows (its middle `KEEP` square, and the next one out, which the

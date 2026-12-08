@@ -453,6 +453,7 @@ impl Player {
         let p = self.session_position();
         Session {
             queue: self.queue.all().0.to_vec(),
+            continued: self.queue.continuation_indices(),
             index: p.index,
             position_ms: p.position_ms,
             radio: p.radio,
@@ -1290,6 +1291,7 @@ impl Player {
         queue.set_repeat(session.repeat);
         queue.set_list_end(self.prefs.list_end);
         queue.replace(session.queue, session.index, session.radio);
+        queue.restore_continuation_indices(&session.continued);
         // The saved order is already the play order, so it isn't shuffled again; the flag
         // is kept for the UI and the next save.
         self.queue = queue;

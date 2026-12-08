@@ -259,6 +259,7 @@ mod tests {
     fn session(position_ms: u64) -> SessionCopy {
         let session = Session {
             queue: Vec::new(),
+            continued: Vec::new(),
             index: 0,
             position_ms,
             radio: false,
@@ -347,6 +348,7 @@ mod tests {
         let (root, paths) = home("position");
         let restored = Session {
             queue: vec![track("a"), track("b")],
+            continued: Vec::new(),
             index: 1,
             position_ms: 5_000,
             radio: false,

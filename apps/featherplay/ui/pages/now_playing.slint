@@ -137,6 +137,8 @@ component LinkText inherits Rectangle {
         font-weight: root.weight;
         color: root.tint;
         vertical-alignment: center;
+        wrap: no-wrap;
+        overflow: elide;
     }
     Rectangle {
         opacity: ta.has-hover && root.enabled ? 1 : 0;
@@ -1316,27 +1318,32 @@ export component NowPlayingPage inherits Rectangle {
         }
         // Row 3: "album · year" in `text2`, the album a link, eliding before the year; a single's
         // album, named as the song, would only repeat the title, so the row says "Single" (a
-        // link to it) once the album's page says so, and until then only the year. It
-        // fades out over the first half of the lyrics toggle, keeping its place; stacked it
-        // stays, in the panel's second ink, under the artists in the header.
+        // link to it) once the album's page says so, and until then only the year. Keep the album
+        // visible when the lyrics are centered, so the header still identifies the record.
         property <length> album-y: stage.artists-y + root.artists-h;
-        property <color> album-ink: root.stack ? root.ink2 : root.ink2.transparentize(root.tint);
+        property <color> album-ink: root.ink2;
         property <bool> album-repeats: Player.album == Player.title && !NowPlayingData.single;
+        // The lyrics column's real left edge can move with the side panel. Keep the album row
+        // inside the space before it, with a gutter, instead of trusting the cover width alone.
+        property <length> album-room: !root.stack && root.lyr > 0.5
+            ? min(root.visual-cover-size, max(0px, root.lines-x + Theme.s3 - root.text-x - Theme.s4))
+            : (root.stack ? stage.text-w : root.visual-cover-size);
         Rectangle {
             visible: Player.album != "";
             x: root.text-x;
             y: stage.album-y;
-            width: root.stack ? stage.text-w : root.visual-cover-size;
+            width: stage.album-room;
             height: root.album-h;
+            clip: true;
             album := LinkText {
                 x: 0;
                 height: parent.height;
-                room: parent.width - (NowPlayingData.year != "" ? year.preferred-width : 0px);
+                room: max(0px, parent.width - (NowPlayingData.year != "" ? year.preferred-width : 0px));
                 visible: !stage.album-repeats;
                 text: Player.album == Player.title && NowPlayingData.single ? @tr("Single") : Player.album;
                 size: Theme.t-body;
                 tint: stage.album-ink;
-                enabled: Player.album-id != "" && (root.stack || root.lyr < 0.5);
+                enabled: Player.album-id != "";
                 clicked => { Nav.open-album(Player.album-id); }
             }
             year := Body {

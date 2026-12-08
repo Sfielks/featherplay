@@ -15,6 +15,8 @@ export global SongMenu {
     out property <length> anchor-y;
     // Where a menu that opens upward ends: the top of the row or button it was opened from.
     out property <length> anchor-top;
+    // Queue row index when opened from Up next; Play next moves that row instead of adding a copy.
+    out property <int> queue-index: -1;
     // The playlist list replaces the actions ("Add to playlist").
     in-out property <bool> choosing;
     // The user's playlists, set by Rust when the menu opens.
@@ -49,12 +51,17 @@ export global SongMenu {
     // doesn't cover its own row. For a right-click, `top` is `y`.
     public function show(t: TrackRow, x: length, y: length, top: length) {
         self.track = t;
+        self.queue-index = -1;
         self.anchor-x = x;
         self.anchor-y = y;
         self.anchor-top = top;
         self.choosing = false;
         self.open = true;
         self.opened(t.id);
+    }
+    public function show-queue-item(t: TrackRow, index: int, x: length, y: length, top: length) {
+        self.show(t, x, y, top);
+        self.queue-index = index;
     }
     public function close() {
         self.open = false;
