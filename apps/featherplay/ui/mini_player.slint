@@ -127,7 +127,7 @@ export component MiniPlayer inherits Window {
     property <bool> stage-empty: !Player.has-track || LyricsData.state == LyricsState.none || LyricsData.state == LyricsState.error;
 
     // Delay translation placeholder bars by `t-skeleton-delay` so fast answers never flash.
-    property <bool> translating: MiniData.lyrics-open && LyricsData.awaiting-english;
+    property <bool> translating: MiniData.lyrics-open && LyricsData.awaiting-translation;
     property <bool> waited: false;
     property <bool> waiting: root.translating && (root.waited || Theme.still);
     changed translating => {

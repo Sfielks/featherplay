@@ -47,12 +47,23 @@ export component LyricsSection inherits Group {
             topic: 8;
             ToggleRow {
                 divider: false;
-                label: @tr("Translate to English");
+                label: @tr("Translate");
                 search: SettingId.lyrics-translation;
-                detail: @tr("An English line under each line. While it's on, the lines on screen go to Google Translate.");
+                detail: @tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.");
                 key: SettingKey.lyrics-translation;
                 checked: LyricsData.translation-on;
                 enabled: SettingsData.lyrics;
+            }
+            SettingRow {
+                label: @tr("Translation language");
+                search: SettingId.lyrics-translation-target;
+                detail: @tr("The language used when Translate is on.");
+                Segmented {
+                    labels: [@tr("English"), @tr("Brazilian Portuguese")];
+                    active: LyricsData.translation-target;
+                    enabled: SettingsData.lyrics;
+                    selected(i) => { LyricsData.pick-translation-target(i); }
+                }
             }
             ToggleRow {
                 label: @tr("Romanize");

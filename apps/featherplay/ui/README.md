@@ -311,15 +311,16 @@ tab of `SideTabs` and in Now playing's full lyrics view.
 - Translate and Romanize are two round tonal buttons left of the full view's ⋯, built as it
   is; on, they wear a ring in the lines' ink (the Lyrics pill stays the one solid), and while
   an answer is on its way a quarter of the ring turns. Romanize shows only for lyrics in
-  another script (`has-non-latin`). Settings > Lyrics has the same two switches. They are off
-  by default and kept in settings; while on, `src/lyrics/enrich.rs` batches the displayed
-  lines through `featherplay-lyrics`, caches the answer for the session and fills each
-  `LyricDecoration` a few rows per frame. Under a line, plain text in its ink (so the line
-  being sung lights its own): the romanization in 400, the English in 600, at `t-body-l`
+  another script (`has-non-latin`). Settings > Lyrics has the same two switches and a
+  translation language selector. The switches are off by default and kept in settings.
+  While on, `src/lyrics/enrich.rs` batches the displayed lines through `featherplay-lyrics`.
+  The session cache keeps translations per target and shares romanization across targets.
+  Each `LyricDecoration` arrives a few rows per frame. Under a line, plain text in its ink
+  lights up with it. Romanization uses weight 400 and translation 600, at `t-body-l`
   (`t-display-xs` for Large text, `LyricsData.extra-size`), and the lines stand `s4` apart.
-  While the English is on its way for lyrics in another script, a bar holds each line's
-  place; Latin-script lyrics (maybe English, with nothing to add) stay as they are until it
-  lands. A failure shows nothing (it's logged).
+  While the translation is on its way for lyrics in another script, a bar holds each line's
+  place. Latin-script lyrics stay as they are until the translation lands. A failure shows
+  nothing (it's logged).
 - The lyrics menu's timing moves the lines half a second at a time for the song
   (`LyricsData.timing` says how, "On time" or "0.5 s later", and the credit line notes it),
   and "Choose other lyrics…" replaces the automatic match. Both are kept per song on this PC

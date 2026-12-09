@@ -6,9 +6,9 @@ use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
-    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey,
-    Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret,
-    set_secret,
+    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize,
+    LyricsTranslationTarget, Renderer, SecretKey, Settings, SkipSilence, StreamingQuality,
+    ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
 };
 
 use super::start_presence;
@@ -59,8 +59,9 @@ pub enum Change {
     LyricsLrclib(bool),
     /// The lyrics view looks up lyrics timed by the word on Unison and Lyrictified.
     LyricsWordTimed(bool),
-    /// An English translation under the lyric lines.
+    /// A translation under the lyric lines.
     LyricsTranslation(bool),
+    LyricsTranslationTarget(LyricsTranslationTarget),
     /// A Latin-script rendering under lyric lines written in another script.
     LyricsRomanization(bool),
     /// Desktop lyrics on or off, and how the strip was left (locked, its size, its place).
@@ -193,6 +194,7 @@ impl Change {
             Change::LyricsLrclib(v) => s.lyrics_lrclib = v,
             Change::LyricsWordTimed(v) => s.lyrics_word_timed = v,
             Change::LyricsTranslation(v) => s.lyrics_translation = v,
+            Change::LyricsTranslationTarget(v) => s.lyrics_translation_target = v,
             Change::LyricsRomanization(v) => s.lyrics_romanization = v,
             Change::DesktopLyrics(v) => s.desktop_lyrics = v,
             Change::MiniLyrics(v) => s.mini_lyrics = v,
@@ -633,6 +635,7 @@ mod tests {
         let changes = [
             Change::TrayNoticeShown,
             Change::LyricsTranslation(true),
+            Change::LyricsTranslationTarget(LyricsTranslationTarget::BrazilianPortuguese),
             Change::LyricsRomanization(true),
             Change::Equalizer(Equalizer::Custom, [4, 0, -3, 0, 2]),
             Change::SignInBrowser("brave".into()),
@@ -645,6 +648,10 @@ mod tests {
         }
         assert!(s.tray_notice_shown);
         assert!(s.lyrics_translation && s.lyrics_romanization);
+        assert_eq!(
+            s.lyrics_translation_target,
+            LyricsTranslationTarget::BrazilianPortuguese
+        );
         assert_eq!(
             (s.equalizer, s.equalizer_bands),
             (Equalizer::Custom, [4, 0, -3, 0, 2])

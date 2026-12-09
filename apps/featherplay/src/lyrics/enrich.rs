@@ -9,17 +9,14 @@ use std::time::Duration;
 
 use featherplay_core::model::TrackId;
 use featherplay_lyrics::enrich::{self as service, Batch, Client};
+use featherplay_store::LyricsTranslationTarget;
 use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::app::Ctx;
 use crate::pages::settings;
 use crate::ui::{LyricDecoration, LyricsData};
 
-/// Translation follows the reference UI: English under the source line. A later language
-/// picker can pass another BCP-47 code without changing the service client.
-const TRANSLATION_TARGET: &str = "en";
-/// Non-blank lines in a song's first translation request; enough to tell its language, so
-/// an English song sends no more than these.
+/// Non-blank lines to translate before deciding whether the song already matches the target.
 const FIRST_CHUNK: usize = 8;
 const MAX_CACHED: usize = 64;
 const FEED_ROWS: usize = 4;
@@ -29,65 +26,57 @@ const FEED_EVERY: Duration = Duration::from_millis(4);
 #[derive(Clone, Debug, Default)]
 struct Cached {
     source: Vec<String>,
-    translation: Vec<Option<String>>,
-    romanization: Vec<Option<String>>,
+    generation: u64,
+    answers: HashMap<Kind, Vec<Option<String>>>,
 }
 
 impl Cached {
-    /// `source`'s lines, each with what `old` (the song's lines before others took their
-    /// place) found for a line of the same text (`same_text`), so only new or changed lines
-    /// are asked for. A blank line needs nothing, nor one in Latin script a romanization.
-    fn new(source: Vec<String>, old: Option<&Cached>) -> Cached {
-        let mut known: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    /// Reuse answers for unchanged words when another lyrics source replaces this one.
+    fn new(source: Vec<String>, generation: u64, old: Option<&Cached>) -> Self {
+        let mut cached = Self {
+            source,
+            generation,
+            answers: HashMap::new(),
+        };
         if let Some(old) = old {
-            for ((line, translation), romanization) in old
-                .source
-                .iter()
-                .zip(&old.translation)
-                .zip(&old.romanization)
-            {
-                let found = known.entry(same_text(line)).or_default();
-                if found.0.is_none() {
-                    found.0.clone_from(translation);
+            for (&kind, answers) in &old.answers {
+                let mut known = HashMap::new();
+                for (line, answer) in old.source.iter().zip(answers) {
+                    if let Some(text) = answer {
+                        known.entry(same_text(line)).or_insert(text.as_str());
+                    }
                 }
-                if found.1.is_none() {
-                    found.1.clone_from(romanization);
-                }
+                let entries = cached
+                    .source
+                    .iter()
+                    .map(|line| {
+                        known
+                            .get(&same_text(line))
+                            .map(|&text| text.to_owned())
+                            .or_else(|| kind.initial(line))
+                    })
+                    .collect();
+                cached.answers.insert(kind, entries);
             }
         }
-        let (translation, romanization) = source
-            .iter()
-            .map(|line| {
-                let (translation, romanization) =
-                    known.get(&same_text(line)).cloned().unwrap_or_default();
-                let none = || Some(String::new());
-                (
-                    translation.or_else(|| line.trim().is_empty().then(none).flatten()),
-                    romanization.or_else(|| (!service::has_non_latin(line)).then(none).flatten()),
-                )
-            })
-            .unzip();
-        Cached {
-            source,
-            translation,
-            romanization,
-        }
+        cached
     }
-}
 
-impl Cached {
-    /// Whether the service answered for any of its lines: an entry with nothing but what
-    /// `new` fills in by itself (blank lines, lines in Latin script) is made again the same
-    /// when its song shows again, so it isn't worth keeping.
+    fn pending(&mut self, kind: Kind) -> Option<Vec<String>> {
+        let answers = self
+            .answers
+            .entry(kind)
+            .or_insert_with(|| self.source.iter().map(|line| kind.initial(line)).collect());
+        to_ask(&self.source, answers)
+    }
+
     fn answered(&self) -> bool {
-        self.source
-            .iter()
-            .zip(&self.translation)
-            .zip(&self.romanization)
-            .any(|((line, translation), romanization)| {
-                (translation.is_some() && !line.trim().is_empty())
-                    || (romanization.is_some() && service::has_non_latin(line))
-            })
+        self.answers.iter().any(|(&kind, answers)| {
+            self.source
+                .iter()
+                .zip(answers)
+                .any(|(line, answer)| answer.is_some() && kind.needs_answer(line))
+        })
     }
 }
 
@@ -125,8 +114,21 @@ fn merge(found: &mut [Option<String>], batch: Batch) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kind {
-    Translation,
+    Translation(LyricsTranslationTarget),
     Romanization,
+}
+
+impl Kind {
+    fn needs_answer(self, line: &str) -> bool {
+        match self {
+            Self::Translation(_) => !line.trim().is_empty(),
+            Self::Romanization => service::has_non_latin(line),
+        }
+    }
+
+    fn initial(self, line: &str) -> Option<String> {
+        (!self.needs_answer(line)).then(String::new)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -152,6 +154,44 @@ struct State {
     generation: u64,
 }
 
+impl Current {
+    fn job(&self, kind: Kind) -> Job {
+        Job {
+            id: self.id.clone(),
+            generation: self.generation,
+            kind,
+        }
+    }
+}
+
+impl State {
+    fn begin(&mut self, current: &Current, kind: Kind, enabled: bool) -> Option<Vec<String>> {
+        let job = current.job(kind);
+        if !self.live || !enabled || self.jobs.contains(&job) {
+            return None;
+        }
+        let lines = self.cache.get_mut(&current.id)?.pending(kind)?;
+        self.jobs.insert(job);
+        Some(lines)
+    }
+
+    fn finish(&mut self, job: Job, result: Result<Batch, String>) -> Option<String> {
+        self.jobs.remove(&job);
+        let cached = self.cache.get_mut(&job.id)?;
+        if cached.generation != job.generation {
+            return None;
+        }
+        let answers = cached.answers.get_mut(&job.kind)?;
+        match result {
+            Ok(batch) => {
+                merge(answers, batch);
+                None
+            }
+            Err(error) => Some(error),
+        }
+    }
+}
+
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     /// Hands a returned song's decorations to every lyrics view a few lines per frame, as
@@ -160,9 +200,8 @@ thread_local! {
 }
 
 struct Answer {
-    id: TrackId,
-    source: Vec<String>,
-    generation: u64,
+    current: Current,
+    target: LyricsTranslationTarget,
     translation: Option<Result<Batch, String>>,
     romanization: Option<Result<Batch, String>>,
 }
@@ -170,6 +209,29 @@ struct Answer {
 pub(super) fn init(ctx: &Rc<Ctx>, data: &LyricsData) {
     let c = ctx.clone();
     data.on_set_translation(move |on| set_translation(&c, on));
+    let c = ctx.clone();
+    data.on_pick_translation_target(move |index| {
+        let Some(&target) = usize::try_from(index)
+            .ok()
+            .and_then(|i| LyricsTranslationTarget::ALL.get(i))
+        else {
+            return;
+        };
+        if target == settings::lyrics_translation_target() {
+            return;
+        }
+        let Some(ui) = c.window() else { return };
+        let data = ui.global::<LyricsData>();
+        settings::set_lyrics_translation_target(&c, target);
+        data.set_translation_target(index);
+        // Replace every row now, including rows queued for a later frame in the old language.
+        show_cached(&data, true);
+        refresh_loading(&data);
+        if data.get_translation_on() {
+            request_decorations(&c, false);
+        }
+        crate::mini::lyrics_changed(&c);
+    });
     let c = ctx.clone();
     data.on_set_romanization(move |on| set_romanization(&c, on));
 }
@@ -237,8 +299,11 @@ pub(super) fn lines_changed(ctx: &Rc<Ctx>, data: &LyricsData, id: &TrackId, sour
         }
         // Lines whose text stays keep what was found for them.
         let cached = match state.cache.remove(id) {
-            Some(cached) if cached.source == source => cached,
-            old => Cached::new(source, old.as_ref()),
+            Some(mut cached) if cached.source == source => {
+                cached.generation = state.generation;
+                cached
+            }
+            old => Cached::new(source, state.generation, old.as_ref()),
         };
         // Songs shown with Translate and Romanize off, as by default, kept a copy of their
         // lines each, up to `MAX_CACHED` (2026-12-04).
@@ -272,6 +337,10 @@ pub(super) fn clear(data: &LyricsData) {
 }
 
 fn request(ctx: &Rc<Ctx>) {
+    request_decorations(ctx, true);
+}
+
+fn request_decorations(ctx: &Rc<Ctx>, include_romanization: bool) {
     // Fixture and snapshot runs are self-contained: never turn a saved switch into an
     // external request from a test or a design render.
     if ctx.catalog.fixtures().is_some() {
@@ -280,40 +349,17 @@ fn request(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<LyricsData>();
     let translation_on = data.get_translation_on();
-    let romanization_on = data.get_romanization_on() && data.get_has_non_latin();
+    let romanization_on =
+        include_romanization && data.get_romanization_on() && data.get_has_non_latin();
+    let target = settings::lyrics_translation_target();
     let Some((current, translation, romanization)) = STATE.with(|state| {
         let mut state = state.borrow_mut();
         if !state.live {
             return None;
         }
         let current = state.current.clone()?;
-        if current.source.is_empty() {
-            return None;
-        }
-        let cached = state.cache.get(&current.id)?;
-        let translation_job = Job {
-            id: current.id.clone(),
-            generation: current.generation,
-            kind: Kind::Translation,
-        };
-        let romanization_job = Job {
-            id: current.id.clone(),
-            generation: current.generation,
-            kind: Kind::Romanization,
-        };
-        // Only the lines with nothing found yet are sent.
-        let translation = (translation_on && !state.jobs.contains(&translation_job))
-            .then(|| to_ask(&cached.source, &cached.translation))
-            .flatten();
-        let romanization = (romanization_on && !state.jobs.contains(&romanization_job))
-            .then(|| to_ask(&cached.source, &cached.romanization))
-            .flatten();
-        if translation.is_some() {
-            state.jobs.insert(translation_job);
-        }
-        if romanization.is_some() {
-            state.jobs.insert(romanization_job);
-        }
+        let translation = state.begin(&current, Kind::Translation(target), translation_on);
+        let romanization = state.begin(&current, Kind::Romanization, romanization_on);
         Some((current, translation, romanization))
     }) else {
         return;
@@ -324,14 +370,13 @@ fn request(ctx: &Rc<Ctx>) {
         return;
     }
 
-    let generation = current.generation;
     ctx.load(
         move |_| async move {
             let client = client();
             let translation_result = match (&translation, &client) {
                 (None, _) => None,
                 (Some(lines), Ok(client)) => Some(
-                    translate_song(client, lines)
+                    translate_song(client, lines, target)
                         .await
                         .map_err(|e| e.to_string()),
                 ),
@@ -345,9 +390,8 @@ fn request(ctx: &Rc<Ctx>) {
                 (Some(_), Err(e)) => Some(Err(e.clone())),
             };
             Answer {
-                id: current.id,
-                source: current.source,
-                generation,
+                current,
+                target,
                 translation: translation_result,
                 romanization: romanization_result,
             }
@@ -356,54 +400,47 @@ fn request(ctx: &Rc<Ctx>) {
     );
 }
 
+impl Answer {
+    /// Finish both jobs, returning errors to log only for decorations relevant to the view.
+    fn finish(
+        self,
+        state: &mut State,
+        target: LyricsTranslationTarget,
+    ) -> Option<(Option<String>, Option<String>)> {
+        let show_translation = self.target == target && self.translation.is_some();
+        let show_romanization = self.romanization.is_some();
+        let translation_error = self.translation.and_then(|result| {
+            state.finish(self.current.job(Kind::Translation(self.target)), result)
+        });
+        let romanization_error = self
+            .romanization
+            .and_then(|result| state.finish(self.current.job(Kind::Romanization), result));
+        let relevant = (show_translation || show_romanization)
+            && state.live
+            && state
+                .current
+                .as_ref()
+                .is_some_and(|current| current.generation == self.current.generation);
+        relevant.then_some((
+            translation_error.filter(|_| show_translation),
+            romanization_error,
+        ))
+    }
+}
+
 fn apply(ctx: &Rc<Ctx>, ui: &crate::ui::AppWindow, answer: Answer) {
-    let mut translation_error = None;
-    let mut romanization_error = None;
-    let answered_translation = answer.translation.is_some();
-    let answered_romanization = answer.romanization.is_some();
-    let current = STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        for (kind, answered) in [
-            (Kind::Translation, answered_translation),
-            (Kind::Romanization, answered_romanization),
-        ] {
-            if answered {
-                state.jobs.remove(&Job {
-                    id: answer.id.clone(),
-                    generation: answer.generation,
-                    kind,
-                });
-            }
-        }
-        if let Some(cached) = state.cache.get_mut(&answer.id)
-            && cached.source == answer.source
-        {
-            if let Some(result) = answer.translation {
-                match result {
-                    Ok(batch) => merge(&mut cached.translation, batch),
-                    Err(e) => translation_error = Some(e),
-                }
-            }
-            if let Some(result) = answer.romanization {
-                match result {
-                    Ok(batch) => merge(&mut cached.romanization, batch),
-                    Err(e) => romanization_error = Some(e),
-                }
-            }
-        }
-        state.live
-            && state.current.as_ref().is_some_and(|current| {
-                current.id == answer.id
-                    && current.source == answer.source
-                    && current.generation == answer.generation
-            })
+    let errors = STATE.with(|state| {
+        answer.finish(
+            &mut state.borrow_mut(),
+            settings::lyrics_translation_target(),
+        )
     });
     let data = ui.global::<LyricsData>();
     refresh_loading(&data);
-    if !current {
+    let Some((translation_error, romanization_error)) = errors else {
         crate::mini::lyrics_changed(ctx);
         return;
-    }
+    };
     show_cached(&data, false);
     crate::mini::lyrics_changed(ctx);
     // A failure shows nothing: the lines stay as they are, and the next time these lyrics
@@ -416,14 +453,15 @@ fn apply(ctx: &Rc<Ctx>, ui: &crate::ui::AppWindow, answer: Answer) {
     }
 }
 
-/// Translates a song, its first few lines first: when those come back as English, the
-/// rest isn't sent and the song keeps no translation.
-async fn translate_song(client: &Client, lines: &[String]) -> Result<Batch, service::Error> {
+/// Probe the first lines before sending the rest of a song in the target language.
+async fn translate_song(
+    client: &Client,
+    lines: &[String],
+    target: LyricsTranslationTarget,
+) -> Result<Batch, service::Error> {
     let split = first_chunk_len(lines);
-    let mut batch = client
-        .translate(&lines[..split], TRANSLATION_TARGET)
-        .await?;
-    if is_english(&batch) {
+    let mut batch = client.translate(&lines[..split], target.code()).await?;
+    if already_in_target(batch.detected_language.as_deref(), target) {
         batch.lines = vec![None; lines.len()];
         return Ok(batch);
     }
@@ -445,7 +483,7 @@ async fn translate_song(client: &Client, lines: &[String]) -> Result<Batch, serv
                 }
             })
             .collect();
-        let answered = client.translate(&rest, TRANSLATION_TARGET).await?;
+        let answered = client.translate(&rest, target.code()).await?;
         batch.lines.extend(
             lines[split..]
                 .iter()
@@ -466,11 +504,20 @@ fn first_chunk_len(lines: &[String]) -> usize {
         .map_or(lines.len(), |(index, _)| index + 1)
 }
 
-fn is_english(batch: &Batch) -> bool {
-    batch
-        .detected_language
-        .as_deref()
-        .is_some_and(|language| language.starts_with("en"))
+fn already_in_target(language: Option<&str>, target: LyricsTranslationTarget) -> bool {
+    let Some(language) = language else {
+        return false;
+    };
+    match target {
+        LyricsTranslationTarget::English => language
+            .split('-')
+            .next()
+            .is_some_and(|base| base.eq_ignore_ascii_case("en")),
+        // A bare "pt" does not identify a region. Let the provider translate the rest.
+        LyricsTranslationTarget::BrazilianPortuguese => {
+            language.eq_ignore_ascii_case(target.code())
+        }
+    }
 }
 
 fn client() -> Result<Client, String> {
@@ -486,14 +533,11 @@ fn refresh_loading(data: &LyricsData) {
         let Some(current) = &state.current else {
             return (false, false);
         };
-        let has = |kind| {
-            state.jobs.contains(&Job {
-                id: current.id.clone(),
-                generation: current.generation,
-                kind,
-            })
-        };
-        (has(Kind::Translation), has(Kind::Romanization))
+        let has = |kind| state.jobs.contains(&current.job(kind));
+        (
+            has(Kind::Translation(settings::lyrics_translation_target())),
+            has(Kind::Romanization),
+        )
     });
     data.set_translation_loading(translation && data.get_translation_on());
     data.set_romanization_loading(romanization && data.get_romanization_on());
@@ -505,23 +549,26 @@ fn show_cached(data: &LyricsData, at_once: bool) {
         let state = state.borrow();
         let current = state.current.as_ref()?;
         let cached = state.cache.get(&current.id)?;
-        // Answered, with no line to add: an English song (or one Google left as it is). A
-        // failure keeps no answer, so it never says so.
-        let needless = !cached.translation.is_empty()
-            && cached.translation.iter().all(|t| t.as_deref() == Some(""));
-        let text = |found: &Option<String>| found.as_deref().unwrap_or("").into();
-        Some((
-            needless,
-            cached
-                .translation
-                .iter()
-                .zip(&cached.romanization)
-                .map(|(translation, romanization)| LyricDecoration {
-                    translation: text(translation),
-                    romanization: text(romanization),
-                })
-                .collect::<Vec<_>>(),
-        ))
+        let translations = cached
+            .answers
+            .get(&Kind::Translation(settings::lyrics_translation_target()));
+        let romanizations = cached.answers.get(&Kind::Romanization);
+        let needless = translations.is_some_and(|lines| {
+            !lines.is_empty() && lines.iter().all(|line| line.as_deref() == Some(""))
+        });
+        let rows = (0..cached.source.len())
+            .map(|i| LyricDecoration {
+                translation: translations
+                    .and_then(|lines| lines[i].as_deref())
+                    .unwrap_or("")
+                    .into(),
+                romanization: romanizations
+                    .and_then(|lines| lines[i].as_deref())
+                    .unwrap_or("")
+                    .into(),
+            })
+            .collect::<Vec<_>>();
+        Some((needless, rows))
     });
     if let Some((needless, rows)) = rows {
         data.set_translation_needless(needless);
@@ -648,18 +695,22 @@ pub(super) fn show_for_snapshot(data: &LyricsData, translating: bool) {
             return false;
         };
         if translating {
-            state.jobs.insert(Job {
-                id: current.id.clone(),
-                generation: current.generation,
-                kind: Kind::Translation,
-            });
+            state
+                .jobs
+                .insert(current.job(Kind::Translation(LyricsTranslationTarget::English)));
         }
         let Some(cached) = state.cache.get_mut(&current.id) else {
             return false;
         };
         if !translating {
-            cached.romanization = SNAPSHOT_LINES.iter().map(|l| Some(l.1.into())).collect();
-            cached.translation = SNAPSHOT_LINES.iter().map(|l| Some(l.2.into())).collect();
+            cached.answers.insert(
+                Kind::Romanization,
+                SNAPSHOT_LINES.iter().map(|l| Some(l.1.into())).collect(),
+            );
+            cached.answers.insert(
+                Kind::Translation(LyricsTranslationTarget::English),
+                SNAPSHOT_LINES.iter().map(|l| Some(l.2.into())).collect(),
+            );
         }
         true
     });
@@ -677,16 +728,21 @@ mod tests {
         texts.iter().map(|t| (*t).to_string()).collect()
     }
 
+    const EN: Kind = Kind::Translation(LyricsTranslationTarget::English);
+    const PT_BR: Kind = Kind::Translation(LyricsTranslationTarget::BrazilianPortuguese);
+
     /// Only entries the service answered for are worth keeping (`lines_changed`).
     #[test]
     fn an_entry_is_kept_only_for_what_the_service_answered() {
-        let fresh = Cached::new(lines(&["朝起きて", "", "Good morning"]), None);
+        let mut fresh = Cached::new(lines(&["朝起きて", "", "Good morning"]), 1, None);
+        assert!(fresh.pending(EN).is_some());
+        assert!(fresh.pending(Kind::Romanization).is_some());
         assert!(!fresh.answered(), "nothing asked yet");
         let mut romanized = fresh.clone();
-        romanized.romanization[0] = Some("asa okite".into());
+        romanized.answers.get_mut(&Kind::Romanization).unwrap()[0] = Some("asa okite".into());
         assert!(romanized.answered());
         let mut translated = fresh;
-        translated.translation[2] = Some(String::new());
+        translated.answers.get_mut(&EN).unwrap()[2] = Some(String::new());
         assert!(translated.answered(), "an empty answer is an answer");
     }
 
@@ -694,33 +750,44 @@ mod tests {
     fn lines_swapped_in_keep_what_was_found_for_the_same_text_and_ask_only_for_the_rest() {
         let old = Cached {
             source: lines(&["朝起きて 今日は", "", "好奇心"]),
-            translation: vec![Some("This morning".into()), Some(String::new()), None],
-            romanization: vec![Some("asa okite".into()), Some(String::new()), None],
+            generation: 1,
+            answers: HashMap::from([
+                (
+                    EN,
+                    vec![Some("This morning".into()), Some(String::new()), None],
+                ),
+                (PT_BR, vec![Some("Manhã".into()), Some(String::new()), None]),
+                (
+                    Kind::Romanization,
+                    vec![Some("asa okite".into()), Some(String::new()), None],
+                ),
+            ]),
         };
         // The same lines, spaced otherwise: nothing found is asked for again.
-        let same = Cached::new(lines(&["朝起きて今日は", ""]), Some(&old));
+        let mut same = Cached::new(lines(&["朝起きて今日は", ""]), 2, Some(&old));
         assert_eq!(
-            same.translation,
+            same.answers[&EN],
             [Some("This morning".into()), Some(String::new())]
         );
         assert_eq!(
-            same.romanization,
+            same.answers[&Kind::Romanization],
             [Some("asa okite".into()), Some(String::new())]
         );
-        assert_eq!(to_ask(&same.source, &same.translation), None, "asked again");
-        assert_eq!(
-            to_ask(&same.source, &same.romanization),
-            None,
-            "asked again"
-        );
+        assert_eq!(same.answers[&PT_BR][0].as_deref(), Some("Manhã"));
+        assert_eq!(same.pending(EN), None, "asked again");
+        assert_eq!(same.pending(Kind::Romanization), None, "asked again");
         // A new line (and one never answered): only those are sent, the rest blank.
-        let mut swapped = Cached::new(lines(&["♪", "朝起きて今日は", "好奇心", "Hey"]), Some(&old));
+        let mut swapped = Cached::new(
+            lines(&["♪", "朝起きて今日は", "好奇心", "Hey"]),
+            2,
+            Some(&old),
+        );
         assert_eq!(
-            to_ask(&swapped.source, &swapped.translation),
+            swapped.pending(EN),
             Some(lines(&["♪", "", "好奇心", "Hey"]))
         );
         assert_eq!(
-            to_ask(&swapped.source, &swapped.romanization),
+            swapped.pending(Kind::Romanization),
             Some(lines(&["", "", "好奇心", ""])),
             "a line in Latin script needs no romanization"
         );
@@ -734,9 +801,9 @@ mod tests {
             ],
             detected_language: Some("ja".into()),
         };
-        merge(&mut swapped.translation, batch);
+        merge(swapped.answers.get_mut(&EN).unwrap(), batch);
         assert_eq!(
-            swapped.translation,
+            swapped.answers[&EN],
             [
                 Some(String::new()),
                 Some("This morning".into()),
@@ -744,7 +811,7 @@ mod tests {
                 Some(String::new())
             ]
         );
-        assert_eq!(to_ask(&swapped.source, &swapped.translation), None);
+        assert_eq!(swapped.pending(EN), None);
     }
 
     #[test]
@@ -756,57 +823,237 @@ mod tests {
         assert_eq!(first_chunk_len(&lines[..4]), 4);
     }
 
-    /// A local stand-in for `translate_a/t` that answers every request with eight English
-    /// lines, and counts the requests.
-    fn english_stand_in() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        use std::io::{BufRead, BufReader, Read, Write};
-        use std::sync::atomic::Ordering;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
-        let base = format!(
-            "http://{}/translate_a",
-            listener.local_addr().expect("address")
+    #[test]
+    fn switching_targets_reuses_pending_and_completed_work_in_any_order() {
+        let current = Current {
+            id: TrackId("test".into()),
+            source: lines(&["朝"]),
+            generation: 1,
+        };
+        let mut state = State::default();
+        state.cache.insert(
+            current.id.clone(),
+            Cached::new(current.source.clone(), 1, None),
         );
-        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let seen = count.clone();
+        assert!(state.begin(&current, EN, true).is_none(), "hidden lyrics");
+        state.live = true;
+        assert!(
+            state.begin(&current, PT_BR, false).is_none(),
+            "translation off"
+        );
+        assert!(state.jobs.is_empty());
+
+        for kind in [EN, Kind::Romanization, PT_BR] {
+            assert_eq!(
+                state.begin(&current, kind, true),
+                Some(current.source.clone())
+            );
+        }
+        assert!(
+            state.begin(&current, EN, true).is_none(),
+            "English already in flight"
+        );
+        let reply = |text: &str| {
+            Ok(Batch {
+                lines: vec![Some(text.to_owned())],
+                detected_language: None,
+            })
+        };
+        for (kind, text) in [
+            (PT_BR, "Manhã"),
+            (Kind::Romanization, "asa"),
+            (EN, "Morning"),
+        ] {
+            assert!(state.finish(current.job(kind), reply(text)).is_none());
+            assert!(
+                state.begin(&current, kind, true).is_none(),
+                "cached answer was requested again"
+            );
+        }
+        let answers = &state.cache[&current.id].answers;
+        assert_eq!(answers[&PT_BR][0].as_deref(), Some("Manhã"));
+        assert_eq!(answers[&EN][0].as_deref(), Some("Morning"));
+        assert_eq!(answers[&Kind::Romanization][0].as_deref(), Some("asa"));
+        assert!(state.jobs.is_empty());
+
+        // An older source's reply cannot fill a new generation's empty translation.
+        let next = Current {
+            generation: 2,
+            ..current.clone()
+        };
+        state
+            .cache
+            .insert(next.id.clone(), Cached::new(next.source.clone(), 2, None));
+        assert!(state.begin(&next, EN, true).is_some());
+        assert!(state.finish(current.job(EN), reply("Stale")).is_none());
+        assert_eq!(state.cache[&next.id].answers[&EN][0], None);
+        assert!(state.jobs.contains(&next.job(EN)));
+    }
+
+    #[test]
+    fn a_mixed_answer_keeps_the_romanization_and_drops_the_old_targets_error() {
+        use LyricsTranslationTarget::{BrazilianPortuguese, English};
+
+        let current = Current {
+            id: TrackId("test".into()),
+            source: lines(&["朝"]),
+            generation: 1,
+        };
+        let mut state = State {
+            live: true,
+            current: Some(current.clone()),
+            ..State::default()
+        };
+        state.cache.insert(
+            current.id.clone(),
+            Cached::new(current.source.clone(), current.generation, None),
+        );
+        for kind in [EN, Kind::Romanization] {
+            assert!(state.begin(&current, kind, true).is_some());
+        }
+        let answer = Answer {
+            current: current.clone(),
+            target: English,
+            translation: Some(Err("old target failed".into())),
+            romanization: Some(Ok(Batch {
+                lines: vec![Some("asa".into())],
+                detected_language: None,
+            })),
+        };
+        assert_eq!(
+            answer.finish(&mut state, BrazilianPortuguese),
+            Some((None, None))
+        );
+        assert!(state.jobs.is_empty());
+        assert_eq!(
+            state.cache[&current.id].answers[&Kind::Romanization][0].as_deref(),
+            Some("asa")
+        );
+        assert!(
+            state.begin(&current, EN, true).is_some(),
+            "the failed translation can be retried"
+        );
+    }
+
+    #[test]
+    fn a_late_translation_is_cached_without_replacing_the_visible_language() {
+        use crate::lyrics::{self, SnapshotLyrics};
+        use crate::snapshot::Scene;
+        use LyricsTranslationTarget::{BrazilianPortuguese, English};
+
+        let scene = Scene::new(1568, 900, true, false).expect("scene");
+        scene.play(false).expect("player");
+        scene.open("now-playing").expect("now playing");
+        let data = scene.ui.global::<LyricsData>();
+        data.set_full(true);
+        lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::Synced);
+        data.invoke_decorations_live_changed(true);
+        data.invoke_set_translation(true);
+        // The fixture suppresses network work. Queue the two jobs and deliver their
+        // answers through the normal UI completion path, newest first.
+        let current = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let current = state.current.clone().unwrap();
+            assert!(state.begin(&current, EN, true).is_some());
+            current
+        });
+        data.invoke_pick_translation_target(1);
+        STATE.with(|state| assert!(state.borrow_mut().begin(&current, PT_BR, true).is_some()));
+        let deliver = |target, text: &str| {
+            apply(
+                &scene.ctx,
+                &scene.ui,
+                Answer {
+                    current: current.clone(),
+                    target,
+                    translation: Some(Ok(Batch {
+                        lines: vec![Some(text.into()); current.source.len()],
+                        detected_language: None,
+                    })),
+                    romanization: None,
+                },
+            );
+        };
+        let first = current
+            .source
+            .iter()
+            .position(|line| !line.trim().is_empty())
+            .unwrap();
+        let shown = || data.get_decorations().row_data(first).unwrap().translation;
+        data.invoke_pick_translation_target(0);
+        data.invoke_pick_translation_target(1);
+        deliver(BrazilianPortuguese, "Relógio azul");
+        assert_eq!(shown().as_str(), "Relógio azul");
+        deliver(English, "Blue clock");
+        assert_eq!(shown().as_str(), "Relógio azul");
+        assert!(!data.get_translation_loading());
+        data.invoke_pick_translation_target(0);
+        assert_eq!(shown().as_str(), "Blue clock");
+    }
+
+    /// Serve one local response per expected batch. Record the HTTP request line before
+    /// replying so the test can check the target that actually reached the wire.
+    fn stand_in(
+        language: &'static str,
+        sizes: &[usize],
+    ) -> (Client, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a local port");
+        let base = format!("http://{}/translate_a", listener.local_addr().unwrap());
+        let (sent, requests) = std::sync::mpsc::channel();
+        let sizes = sizes.to_vec();
         std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                seen.fetch_add(1, Ordering::SeqCst);
-                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            for size in sizes {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                sent.send(request.trim_end().to_owned()).unwrap();
                 let mut length = 0;
-                let mut header = String::new();
-                while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+                for header in reader.by_ref().lines() {
+                    let header = header.unwrap();
+                    if header.is_empty() {
+                        break;
+                    }
                     if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:")
                     {
-                        length = value.trim().parse().unwrap_or(0);
+                        length = value.trim().parse().unwrap();
                     }
-                    header.clear();
                 }
-                let _ = reader.read_exact(&mut vec![0; length]);
-                let body = format!("[{}]", [r#"["Hello","en"]"#; FIRST_CHUNK].join(","));
-                let reply = format!(
-                    "HTTP/1.1 200 OK
-content-type: application/json
-content-length: {}
-connection: close
-
-{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(reply.as_bytes());
+                reader.read_exact(&mut vec![0; length]).unwrap();
+                let body = serde_json::to_string(&vec![["Translated", language]; size]).unwrap();
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        (base, count)
+        (Client::with_base(&base).expect("client"), requests)
     }
 
     #[tokio::test]
-    async fn english_first_lines_stop_the_rest_of_the_song() {
-        let (base, requests) = english_stand_in();
-        let client = Client::with_base(&base).expect("client");
-        let lines: Vec<String> = (0..20).map(|n| format!("sung line {n}")).collect();
-        let batch = translate_song(&client, &lines).await.expect("an answer");
-        assert_eq!(batch.lines, vec![None; lines.len()]);
-        assert_eq!(batch.detected_language.as_deref(), Some("en"));
-        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+    async fn only_a_matching_source_stops_after_the_first_batch() {
+        use LyricsTranslationTarget::{BrazilianPortuguese, English};
+        let lines: Vec<String> = (0..10).map(|n| format!("sample line {n}")).collect();
+        for (target, tag, detected, early) in [
+            (English, "en", "en", true),
+            (English, "en", "pt", false),
+            (BrazilianPortuguese, "pt-BR", "en", false),
+            (BrazilianPortuguese, "pt-BR", "pt", false),
+            (BrazilianPortuguese, "pt-BR", "pt-PT", false),
+            (BrazilianPortuguese, "pt-BR", "pt-BR", true),
+        ] {
+            let sizes: &[usize] = if early { &[8] } else { &[8, 2] };
+            let (client, requests) = stand_in(detected, sizes);
+            let batch = translate_song(&client, &lines, target)
+                .await
+                .expect("an answer");
+            assert_eq!(batch.lines.len(), lines.len());
+            assert!(batch.lines.iter().all(|line| line.is_none() == early));
+            assert_eq!(batch.detected_language.as_deref(), Some(detected));
+            let request = format!("POST /translate_a/t?client=gtx&sl=auto&tl={tag} HTTP/1.1");
+            assert_eq!(
+                requests.try_iter().collect::<Vec<_>>(),
+                vec![request; sizes.len()]
+            );
+        }
     }
 }

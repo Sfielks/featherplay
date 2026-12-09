@@ -79,9 +79,11 @@ Every feature, with its keys and where its setting is. The
   itself off in a contrast theme. In an instrumental break of 10 seconds or more after the
   singing has started, synced lyrics fade out until it comes back or you move the pointer; a
   song's intro keeps its lines on screen.
-- In Now playing's full lyrics view, Translate adds an English line under each lyric and
+- In Now playing's full lyrics view, Translate adds a translation under each lyric and
   Romanize the line in Latin letters, for lyrics written in another script. Both are off until
   you turn them on, with the round buttons beside the ⋯ or in Settings > Lyrics.
+  Translation language in that section remembers English (the default) or Brazilian Portuguese.
+  You can change it during playback or while Translate is off.
 - The ⋯ beside the Lyrics pill sets the lyrics' text size (also `Ctrl+=` and `Ctrl+-`), moves
   the lines half a second sooner or later for a song whose timing is off, and finds other
   lyrics on LRCLIB when the match is wrong. What you choose for a song is kept for it.

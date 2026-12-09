@@ -30,8 +30,9 @@ featherplay sends no telemetry and has no server, only a static website. It conn
   song's title, artist, album and length, and in **Choose other lyrics** the words you search
   for;
 - **Google Translate**, only while lyrics are on screen and Translation or Romanization is
-  on. It gets the displayed lyric lines in batches and returns their English translation or
-  Latin-script rendering. Results are kept in memory for the session, not on disk;
+  on. It gets the displayed lyric lines in batches and returns their translation in the
+  selected language or their Latin-script rendering. Results stay in memory for the session
+  and are never written to disk;
 - **SponsorBlock**, on by default, only for music videos and uploads (songs have nothing to
   skip). It asks by the first four characters of a hash of the video's ID, so the server
   doesn't learn which video you play;

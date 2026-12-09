@@ -86,31 +86,32 @@ export global LyricsData {
     // Plain: the whole text, and the same as lines ("" between verses).
     in property <string> plain;
     in property <[string]> plain-lines;
-    // Translate and Romanize, the two round buttons beside ⋯ in Now playing's full view and
-    // the two rows in Settings > Lyrics. Their state is kept between starts. Results stay in
-    // memory for the session, never on disk.
+    // The Translate and Romanize buttons beside ⋯ share their switches with Settings > Lyrics,
+    // where the translation language is chosen. These preferences are kept between starts.
+    // Results stay in memory for the session.
     in property <bool> translation-on;
+    in property <int> translation-target;
     in property <bool> romanization-on;
     in property <bool> has-non-latin;
     in property <bool> translation-loading;
     in property <bool> romanization-loading;
-    // The song's answers hold at least one line (an English song has no translation).
+    // The song's answers hold at least one line (unchanged lines have no translation).
     in property <bool> has-translation;
     in property <bool> has-romanization;
-    // The song's translation came back with no line to add (an English song): Translate's
+    // The song's translation came back with no line to add: Translate's
     // tooltip says so instead of promising lines.
     in property <bool> translation-needless;
-    // The English is on its way for lyrics in another script, which can't be English: bars
-    // hold its places. Latin-script lyrics may well be English (then no answer comes), so
-    // they stay as they are until the English lands.
-    out property <bool> awaiting-english: self.translation-on && self.translation-loading && self.has-non-latin;
+    // Show placeholders only for lyrics in another script. Latin-script lines may
+    // already be in the requested language.
+    out property <bool> awaiting-translation: self.translation-on && self.translation-loading && self.has-non-latin;
     // Some line shows text under it, or soon will: the lines stand further apart.
-    out property <bool> extras: (self.translation-on && self.has-translation) || self.awaiting-english
+    out property <bool> extras: (self.translation-on && self.has-translation) || self.awaiting-translation
         || (self.romanization-on && self.has-non-latin && (self.has-romanization || self.romanization-loading));
     // The added lines' shared size (same for romanization and translation across synced, plain,
     // and side views): 15 px at Small/Default, 18 px at Large.
     out property <length> extra-size: self.size == 2 ? 18px : 15px;
     callback set-translation(bool);
+    callback pick-translation-target(int);
     callback set-romanization(bool);
     // A main-window lyrics view (not the desktop strip) is on screen. Enrichment requests
     // and the 60 Hz word-timing clock run only then, because the strip does not show them.
@@ -477,7 +478,7 @@ export component LyricLine inherits Rectangle {
     }
     in property <string> romanization;
     in property <string> translation;
-    // The English is on its way: a bar stands in for it.
+    // The translation is on its way: a bar stands in for it.
     in property <bool> waiting;
     // Compact mini-player styling: uses `Theme.text1` inks, tighter padding/DoF/glow, and
     // animates extras height when `show-extras` toggles on line changes.
@@ -766,8 +767,8 @@ export component LyricLine inherits Rectangle {
                 background: rgba(0, 0, 0, 0 * root.dof-blur / 1px);
             }
             // Under the line, plain text in its ink, so it lights up with it: the romanization in
-            // 400, then the English in 600, both at `LyricsData.extra-size`, `s1` apart. While the
-            // English is on its way (`waiting`), a bar holds its place, so nothing jumps when it lands.
+            // 400, then the translation in 600, both at `LyricsData.extra-size`, `s1` apart. While the
+            // translation is on its way (`waiting`), a bar holds its place, so nothing jumps when it lands.
             lay := VerticalLayout {
                 x: root.halo;
                 y: root.halo;
@@ -1186,7 +1187,7 @@ export component SyncedLines inherits Rectangle {
     in property <length> size;
     in property <length> pad-x;
     in property <float> reveal: 1;
-    // The English is on its way (`LyricsView.waiting`).
+    // The translation is on its way (`LyricsView.waiting`).
     in property <bool> waiting;
     // On screen. Hidden (a view kept alive out of sight), it follows the song without gliding.
     in property <bool> live: true;
@@ -1698,9 +1699,9 @@ export component LyricsView inherits Rectangle {
     property <color> panel: Frame.full-page && root.card ? Theme.on-field(LyricsData.ink.ground) : LyricsData.ink.ground;
     animate panel { duration: root.card && root.active ? Theme.t-turn : 0ms; easing: Curves.ease-hover; }
     property <length> list-h: root.height - root.bottom;
-    // The English is on its way: after `t-skeleton-delay`, so a quick answer never flashes
+    // The translation is on its way: after `t-skeleton-delay`, so a quick answer never flashes
     // them, bars hold its lines' places.
-    property <bool> translating: root.active && LyricsData.awaiting-english;
+    property <bool> translating: root.active && LyricsData.awaiting-translation;
     property <bool> waited: false;
     property <bool> waiting: root.translating && (root.waited || Theme.still);
     changed translating => {

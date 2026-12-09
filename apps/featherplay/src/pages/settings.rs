@@ -24,8 +24,8 @@ use featherplay_core::tr;
 use featherplay_integrations::local_api::Token;
 use featherplay_platform::{Feature, supports};
 use featherplay_store::{
-    Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics, Equalizer, Paths, Renderer,
-    Settings, WindowPlace,
+    Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics, Equalizer,
+    LyricsTranslationTarget, Paths, Renderer, Settings, WindowPlace,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -254,7 +254,22 @@ pub fn lyrics_word_timed() -> bool {
     SETTINGS.with(|s| s.borrow().lyrics_word_timed)
 }
 
-/// Whether the lyrics view shows an English translation under each line.
+pub(crate) fn lyrics_translation_target() -> LyricsTranslationTarget {
+    SETTINGS.with(|s| s.borrow().lyrics_translation_target)
+}
+
+fn translation_target_index(target: LyricsTranslationTarget) -> i32 {
+    LyricsTranslationTarget::ALL
+        .iter()
+        .position(|&t| t == target)
+        .unwrap_or(0) as i32
+}
+
+pub(crate) fn set_lyrics_translation_target(ctx: &Ctx, target: LyricsTranslationTarget) {
+    commit(ctx, Change::LyricsTranslationTarget(target));
+}
+
+/// Whether the lyrics view shows a translation under each line.
 pub fn lyrics_translation() -> bool {
     SETTINGS.with(|s| s.borrow().lyrics_translation)
 }
@@ -404,9 +419,13 @@ pub fn lyrics_effects() -> bool {
 /// Once at startup: load the settings, apply the theme and the accent, connect
 /// `SettingsData`.
 pub fn init(ctx: &Rc<Ctx>) {
-    let settings = AT_START
+    let mut settings = AT_START
         .with(|s| s.borrow_mut().take())
         .unwrap_or_else(|| Settings::load(&Paths::resolve()));
+    if ctx.catalog.fixtures().is_some() {
+        // The fixture song's translation is in English, regardless of the saved target.
+        settings.lyrics_translation_target = LyricsTranslationTarget::English;
+    }
     let theme = settings.theme;
     let show_lyrics = settings.lyrics;
     let language_setting = settings.language.clone();
@@ -727,6 +746,7 @@ fn show_shell(ctx: &Ctx) {
         .set_volume_step(i32::from(s.volume_step));
     let lyrics_data = ui.global::<LyricsData>();
     lyrics_data.set_translation_on(s.lyrics_translation);
+    lyrics_data.set_translation_target(translation_target_index(s.lyrics_translation_target));
     lyrics_data.set_romanization_on(s.lyrics_romanization);
     show_lyrics_size(ctx, s.lyrics_size);
     show_card_size(ctx, s.card_size);
@@ -832,6 +852,7 @@ fn show(ctx: &Ctx) {
     data.set_lyrics_word_timed(s.lyrics_word_timed);
     let lyrics_data = ui.global::<LyricsData>();
     lyrics_data.set_translation_on(s.lyrics_translation);
+    lyrics_data.set_translation_target(translation_target_index(s.lyrics_translation_target));
     lyrics_data.set_romanization_on(s.lyrics_romanization);
     data.set_desktop_lyrics(s.desktop_lyrics.on);
     data.set_desktop_lyrics_here(desktop_lyrics::available());

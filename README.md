@@ -128,8 +128,9 @@ The Linux build's figures, measured in WSL, are in
   line to jump there. Set their size, move a song's timing, or find other lyrics when the
   match is wrong.
 - Lyrics can also light up word by word (where Lyrictified or Unison has the song timed that
-  way), carry an English translation or a line in Latin letters, fill the screen in Immersive
-  mode, or sit in a small strip above other apps. Each is off until you turn it on.
+  way), carry an English or Brazilian Portuguese translation or a line in Latin letters,
+  fill the screen in Immersive mode, or sit in a small strip above other apps. Each is off
+  until you turn it on.
 - On Windows, drawing with the graphics card, the line being sung glows softly and the lines
   around it blur until you hover or scroll (**Lyrics glow and depth**, on by default).
 - Songs play YouTube Music's Opus stream, and only the audio: a music video with a song
@@ -302,7 +303,7 @@ Most of Pear's plugins are settings in featherplay. Plugin by plugin, as of toda
 | Shortcuts | **Built in.** Media keys and the system's media controls always; your own global hotkeys in Settings > Window (off by default; not on Wayland), and a shortcut for quick search from any app. |
 | SponsorBlock | **Built in**, on by default: skips non-music segments in music videos. |
 | Discord Rich Presence | **Built in**, off by default, with Pear's options: status text, time display, links, the Play song button, clear after a pause, reconnect automatically, and an optional custom app ID. |
-| Synced Lyrics | **Built in.** LRCLIB and YouTube Music's own timed lyrics, plus optional word-timed lyrics (Lyrictified and Unison), with plain lyrics as the fallback; click a line to jump to it. Three text sizes, glow and depth on Windows with the graphics card, the timing moved per song, other lyrics chosen from LRCLIB, and desktop lyrics in a strip above other apps; English translation and romanization of lyrics in another script, both off by default. A setting turns lyrics off completely. |
+| Synced Lyrics | **Built in.** LRCLIB and YouTube Music's own timed lyrics, plus optional word-timed lyrics (Lyrictified and Unison), with plain lyrics as the fallback; click a line to jump to it. Three text sizes, glow and depth on Windows with the graphics card, the timing moved per song, other lyrics chosen from LRCLIB, and desktop lyrics in a strip above other apps; English or Brazilian Portuguese translation and romanization of lyrics in another script, both off by default. A setting turns lyrics off completely. |
 | Notifications | **Built in.** Track-change notifications, off by default (Settings > Window). |
 | Custom Output Device | **Built in.** Pick the device in Settings > Sound; if it disappears, playback pauses and moves to the default one. |
 | Exponential Volume | **Built in.** The volume slider follows a perceptual curve. |

@@ -62,7 +62,7 @@ fn topic(id: SettingId) -> usize {
         S::Equalizer | S::Loudness | S::MatchVolumes => 5,
         S::StreamingQuality | S::OutputDevice => 6,
         S::Lyrics | S::LyricsLrclib | S::LyricsWordTimed => 7,
-        S::LyricsTranslation | S::LyricsRomanization => 8,
+        S::LyricsTranslation | S::LyricsTranslationTarget | S::LyricsRomanization => 8,
         S::LyricsSize | S::LyricsEffects | S::DesktopLyrics => 9,
         S::Scrobbling | S::ScrobbleOtherMedia | S::AlternativeTitles | S::AlternativeArtists => 10,
         S::Lastfm | S::ScrobbleLastfm | S::Listenbrainz | S::ScrobbleListenbrainz => 11,
@@ -327,9 +327,16 @@ fn table() -> Vec<Row> {
         row(
             SettingId::LyricsTranslation,
             2,
-            tr!("Translate to English"),
+            tr!("Translate"),
             &[],
             tr!("search keywords" => "translation, meaning, language, lyrics"),
+        ),
+        row(
+            SettingId::LyricsTranslationTarget,
+            2,
+            tr!("Translation language"),
+            &[tr!("English"), tr!("Brazilian Portuguese")],
+            tr!("search keywords" => "lyrics, translation, language"),
         ),
         row(
             SettingId::LyricsRomanization,
@@ -997,8 +1004,9 @@ impl View {
                 "Each word lights up as it's sung. While lyrics are on screen, Lyrictified gets the song's title, and Unison (Better Lyrics) its video ID, or for a music video it doesn't know, its title, artist, album and length. Off: neither is asked."
             ),
             S::LyricsTranslation => tr!(
-                "An English line under each line. While it's on, the lines on screen go to Google Translate."
+                "Show a translation under each line. While it's on, the lines on screen go to Google Translate."
             ),
+            S::LyricsTranslationTarget => tr!("The language used when Translate is on."),
             S::LyricsRomanization => tr!(
                 "Lyrics in another script, such as Japanese or Korean, also in Latin letters. Sent to Google Translate too."
             ),

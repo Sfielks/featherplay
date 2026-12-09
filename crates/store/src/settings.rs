@@ -114,9 +114,12 @@ pub struct Settings {
     /// The lyrics view looks up lyrics timed by the word on Unison (by the song's video ID)
     /// and Lyrictified (by its title). Off by default; off, neither server is asked.
     pub lyrics_word_timed: bool,
-    /// Show an English translation under each lyric line. Off by default; while on, lyrics
+    /// Show a translation under each lyric line. Off by default; while on, lyrics
     /// shown for a new song are sent to Google Translate.
     pub lyrics_translation: bool,
+    /// The requested language, kept even while translation is off.
+    #[serde(deserialize_with = "lenient")]
+    pub lyrics_translation_target: LyricsTranslationTarget,
     /// Show a Latin-script rendering under lyric lines written in another script. Off by
     /// default; while on, those lines are sent to Google Translate for romanization.
     pub lyrics_romanization: bool,
@@ -284,6 +287,28 @@ pub struct Settings {
     /// this build can't read) opens it at its own size where the desktop puts it.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub main_window: Option<WindowPlace>,
+}
+
+/// The language requested for lyric translations, saved as a BCP-47 tag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LyricsTranslationTarget {
+    #[default]
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "pt-BR")]
+    BrazilianPortuguese,
+}
+
+impl LyricsTranslationTarget {
+    /// The targets in the order shown in Settings.
+    pub const ALL: [Self; 2] = [Self::English, Self::BrazilianPortuguese];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::BrazilianPortuguese => "pt-BR",
+        }
+    }
 }
 
 /// The lyrics' text size, on Now playing and in the Lyrics tab.
@@ -624,6 +649,7 @@ impl Default for Settings {
             lyrics_lrclib: true,
             lyrics_word_timed: false,
             lyrics_translation: false,
+            lyrics_translation_target: LyricsTranslationTarget::default(),
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,
