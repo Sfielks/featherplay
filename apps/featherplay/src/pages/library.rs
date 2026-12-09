@@ -16,7 +16,7 @@ use std::io;
 use std::rc::Rc;
 use std::time::Instant;
 
-use featherplay_core::model::Track;
+use featherplay_core::model::{LikeStatus, Track};
 use featherplay_store::{LibraryCache, LibraryList, Paths, Settings};
 use featherplay_ytm::{AlbumSummary, ApiError, ArtistSummary, PlaylistSummary};
 
@@ -30,12 +30,15 @@ use crate::covers::NearCards;
 use crate::pages::content::{self, CARD_COVER, TrackList};
 use crate::router::LibraryTab;
 use crate::sidebar;
-use crate::ui::{AppWindow, CardItem, LibraryData, PageKind};
+use crate::ui::{AppWindow, CardItem, ChoiceMenu, LibraryData, PageKind};
 use crate::ui_bridge::{album_card, artist_card, model, playlist_card};
 
 thread_local! {
     static LIKED: RefCell<Option<TrackList>> = const { RefCell::new(None) };
     static SONGS: RefCell<Option<TrackList>> = const { RefCell::new(None) };
+    /// Full service lists; filtering and sorting only change the view and never the cache.
+    static LIKED_SOURCE: RefCell<Vec<Track>> = const { RefCell::new(Vec::new()) };
+    static SONGS_SOURCE: RefCell<Vec<Track>> = const { RefCell::new(Vec::new()) };
     /// The card tab `LibraryData.cards` holds, and its cards.
     static CARDS: RefCell<Option<Cards>> = const { RefCell::new(None) };
     /// How many cards the grid last said were near with its top in view (`cards_near`).
@@ -50,6 +53,17 @@ thread_local! {
 pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<LibraryData>();
+    let c = ctx.clone();
+    data.on_filter_changed(move || refresh_filter(&c));
+    let c = ctx.clone();
+    data.on_order_changed(move || refresh_filter(&c));
+    let c = ctx.clone();
+    ui.global::<ChoiceMenu>().on_library_sort_picked(move |order| {
+        if let Some(ui) = c.window() {
+            ui.global::<LibraryData>().set_order(order);
+            refresh_filter(&c);
+        }
+    });
     let c = ctx.clone();
     data.on_play(move |i| with_shown(&c, |l| l.play(&c, i.max(0) as usize, false)));
     let c = ctx.clone();
@@ -87,6 +101,72 @@ struct Cards {
     tab: LibraryTab,
     near: NearCards,
     shown: Option<(usize, usize)>,
+    /// Unfiltered service order, so changing the query or sort can be applied without a
+    /// network request or changing the account's stored library order.
+    source: Vec<(CardItem, Option<String>)>,
+}
+
+/// Rebuilds the visible card model after its query or order changes.
+fn refresh_filter(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let data = ui.global::<LibraryData>();
+    match LibraryTab::from_index(data.get_tab()) {
+        LibraryTab::Liked => {
+            let tracks = LIKED_SOURCE.with_borrow(|tracks| tracks.clone());
+            show_songs(ctx, &ui, LibraryTab::Liked, tracks);
+            return;
+        }
+        LibraryTab::Songs => {
+            let tracks = SONGS_SOURCE.with_borrow(|tracks| tracks.clone());
+            show_songs(ctx, &ui, LibraryTab::Songs, tracks);
+            return;
+        }
+        _ => {}
+    }
+    let source = CARDS.with_borrow(|cards| {
+        cards
+            .as_ref()
+            .map(|cards| (cards.tab, cards.source.clone()))
+    });
+    if let Some((tab, items)) = source {
+        show_cards(ctx, &ui, tab, items);
+    }
+}
+
+/// The query matches a track title only. The sort changes only the displayed
+/// order, so playing from the filtered list follows what the user sees.
+fn visible_tracks(mut tracks: Vec<Track>, query: &str, order: i32) -> Vec<Track> {
+    let query = query.trim().to_lowercase();
+    if !query.is_empty() {
+        tracks.retain(|track| track.display_title().to_lowercase().contains(&query));
+    }
+    if order == 1 || order == 2 {
+        tracks.sort_by_cached_key(|track| track.display_title().to_lowercase());
+        if order == 2 {
+            tracks.reverse();
+        }
+    }
+    tracks
+}
+
+/// The query matches only a card's title. `order` is 0 service order,
+/// 1 title A-Z, or 2 title Z-A.
+fn visible_cards(
+    mut items: Vec<(CardItem, Option<String>)>,
+    query: &str,
+    order: i32,
+) -> Vec<(CardItem, Option<String>)> {
+    let query = query.trim().to_lowercase();
+    if !query.is_empty() {
+        items.retain(|(item, _)| item.title.to_lowercase().contains(&query));
+    }
+    if order == 1 || order == 2 {
+        items.sort_by_cached_key(|(item, _)| item.title.to_lowercase());
+        if order == 2 {
+            items.reverse();
+        }
+    }
+    items
 }
 
 /// The grid's cards `first` to `last` are within a screen of the view: their covers come,
@@ -200,6 +280,18 @@ pub fn set_liked(rows: &slint::ModelRc<crate::ui::TrackRow>, id: &str, liked: bo
     if !done {
         content::set_liked(rows, id, liked);
     }
+    let status = if liked {
+        LikeStatus::Like
+    } else {
+        LikeStatus::Indifferent
+    };
+    for source in [&LIKED_SOURCE, &SONGS_SOURCE] {
+        source.with_borrow_mut(|tracks| {
+            if let Some(track) = tracks.iter_mut().find(|track| track.id.0 == id) {
+                track.like = status;
+            }
+        });
+    }
 }
 
 fn generation() -> u64 {
@@ -250,6 +342,8 @@ pub fn forget(ctx: &Ctx) {
     GENERATION.with(|g| g.set(g.get() + 1));
     LIKED.with(|l| *l.borrow_mut() = None);
     SONGS.with(|l| *l.borrow_mut() = None);
+    LIKED_SOURCE.with(|l| l.borrow_mut().clear());
+    SONGS_SOURCE.with(|l| l.borrow_mut().clear());
     CARDS.with(|c| *c.borrow_mut() = None);
     if let Some(ui) = ctx.window() {
         let data = ui.global::<LibraryData>();
@@ -485,8 +579,8 @@ fn show(ctx: &Rc<Ctx>, ui: &AppWindow, tab: LibraryTab, lists: Lists) {
         _ => {}
     }
     match lists {
-        Lists::Liked(tracks) => show_songs(ctx, ui, &LIKED, tracks),
-        Lists::Songs(tracks) => show_songs(ctx, ui, &SONGS, tracks),
+        Lists::Liked(tracks) => show_songs(ctx, ui, LibraryTab::Liked, tracks),
+        Lists::Songs(tracks) => show_songs(ctx, ui, LibraryTab::Songs, tracks),
         Lists::Playlists(mut list) => cards({
             sidebar::with_made(&mut list);
             list.into_iter()
@@ -509,7 +603,19 @@ fn show(ctx: &Rc<Ctx>, ui: &AppWindow, tab: LibraryTab, lists: Lists) {
 }
 
 /// The first list builds the rows; later ones update them in place.
-fn show_songs(ctx: &Rc<Ctx>, ui: &AppWindow, cell: &'static ListCell, tracks: Vec<Track>) {
+fn show_songs(ctx: &Rc<Ctx>, ui: &AppWindow, tab: LibraryTab, tracks: Vec<Track>) {
+    let cell = match tab {
+        LibraryTab::Liked => &LIKED,
+        LibraryTab::Songs => &SONGS,
+        _ => return,
+    };
+    match tab {
+        LibraryTab::Liked => LIKED_SOURCE.with_borrow_mut(|stored| *stored = tracks.clone()),
+        LibraryTab::Songs => SONGS_SOURCE.with_borrow_mut(|stored| *stored = tracks.clone()),
+        _ => unreachable!(),
+    }
+    let data = ui.global::<LibraryData>();
+    let tracks = visible_tracks(tracks, &data.get_filter(), data.get_order());
     let Some(tracks) = cell.with(|l| content::refill(&mut l.borrow_mut(), tracks, ctx)) else {
         return;
     };
@@ -529,6 +635,9 @@ fn show_cards(
     tab: LibraryTab,
     items: Vec<(CardItem, Option<String>)>,
 ) {
+    let source = items;
+    let data = ui.global::<LibraryData>();
+    let items = visible_cards(source.clone(), &data.get_filter(), data.get_order());
     let existing = CARDS.with(|c| {
         c.borrow()
             .as_ref()
@@ -549,6 +658,7 @@ fn show_cards(
                 tab,
                 near,
                 shown: None,
+                source,
             })
         });
         ui.global::<LibraryData>().set_cards(model);
@@ -579,6 +689,7 @@ fn show_cards(
     }
     CARDS.with_borrow_mut(|c| {
         let Some(c) = c.as_mut() else { return };
+        c.source = source;
         c.near.renew(urls);
         // The grid says again only if its range moved: the cards near it now come at once.
         ask_near(ctx, c);

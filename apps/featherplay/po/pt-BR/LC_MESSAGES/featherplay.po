@@ -5718,3 +5718,42 @@ msgstr "Sincronizada indisponível"
 #: ui/pages/lyrics.slint:182
 msgid "These lyrics aren't synced to the song."
 msgstr "Esta letra não está sincronizada com a música."
+
+msgid "Filter by title or artist"
+msgstr "Filtrar por título ou artista"
+
+msgid "Filter library by title or artist"
+msgstr "Filtrar biblioteca por título ou artista"
+
+msgid "Order: default"
+msgstr "Padrão"
+
+msgid "Title: A–Z"
+msgstr "Título: A–Z"
+
+msgid "Title: Z–A"
+msgstr "Título: Z–A"
+
+msgid "No matches"
+msgstr "Nenhum resultado"
+
+msgid "Try a different title or artist."
+msgstr "Tente outro título ou artista."
+
+msgid "Filter by title, artist or album"
+msgstr "Filtrar por título, artista ou álbum"
+
+msgid "Filter library by title, artist or album"
+msgstr "Filtrar biblioteca por título, artista ou álbum"
+
+msgid "Try a different title, artist or album."
+msgstr "Tente outro título, artista ou álbum."
+
+msgid "Clear filter"
+msgstr "Limpar filtro"
+
+msgid "Grid view"
+msgstr "Visualização em grade"
+
+msgid "List view"
+msgstr "Visualização em lista"

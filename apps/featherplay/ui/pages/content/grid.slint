@@ -1,9 +1,10 @@
 // The card grid: its lines from `src/pages/grid.rs`, the cards a row holds, and the
 // virtualised grid itself.
 import { ListView } from "../../list_view.slint";
-import { Theme } from "../../theme.slint";
-import { CardItem, Card } from "../../parts.slint";
+import { Theme, Icons } from "../../theme.slint";
+import { CardItem, Card, Cover, Icon, Body, PageIntent } from "../../parts.slint";
 import { KeyRing } from "key_ring.slint";
+import { ItemMenu } from "../../item_menu.slint";
 
 // One line of a card grid: its cards, and the index of its first in the page's model.
 export struct CardLine {
@@ -107,6 +108,110 @@ export component CardGrid inherits Rectangle {
                     playable: root.playable;
                     clicked => { root.open(it); }
                     play => { root.play(it); }
+                }
+            }
+        }
+    }
+}
+
+// A compact list of the same cards, used by Library's playlists, albums and artists tabs.
+// Its rows report the nearby covers just like CardGrid, keeping long lists virtualised.
+export component CardList inherits Rectangle {
+    in property <[CardItem]> items;
+    in property <length> pad: Theme.pad-for(root.width);
+    in property <bool> playable: false;
+    callback open(CardItem);
+    callback play(CardItem);
+    callback near(int, int);
+    property <length> row-h: 64px;
+    property <int> near-first: max(0, floor(-list.content-y / root.row-h) - 8);
+    property <int> near-last: min(root.items.length, ceil((list.visible-height - list.content-y) / root.row-h) + 8) - 1;
+    function tell-near() {
+        if root.items.length > 0 && root.near-last >= root.near-first {
+            root.near(root.near-first, root.near-last);
+        }
+    }
+    init => { root.tell-near(); }
+    changed near-first => { root.tell-near(); }
+    changed near-last => { root.tell-near(); }
+
+    list := ListView {
+        for it[i] in root.items: Rectangle {
+            x: root.pad - 8px;
+            width: parent.width - 2 * root.pad + 16px;
+            height: root.row-h + (i == root.items.length - 1 ? Theme.page-end : 0px);
+            border-radius: Theme.r-m;
+            background: row.pressed ? Theme.pressed : row.has-hover ? Theme.over(0.06, 0.04) : transparent;
+            animate background { duration: Theme.t-hover; }
+            accessible-role: button;
+            accessible-label: it.title + ", " + it.subtitle;
+            accessible-action-default => { root.open(it); }
+            PageIntent {
+                hovered: row.has-hover;
+                pressed: row.pressed;
+                pointer-x: row.mouse-x;
+                pointer-y: row.mouse-y;
+                kind: it.kind;
+                id: it.id;
+            }
+            row := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open(it); }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        ItemMenu.show(it, false, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            Cover {
+                x: 8px;
+                y: 8px;
+                width: 48px;
+                height: 48px;
+                source: it.cover;
+                round: it.round;
+            }
+            Body {
+                x: 68px;
+                y: 10px;
+                width: parent.width - 132px - (root.playable ? 42px : 0px);
+                height: 22px;
+                text: it.title;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            Body {
+                x: 68px;
+                y: 32px;
+                width: parent.width - 132px - (root.playable ? 42px : 0px);
+                height: 20px;
+                text: it.subtitle;
+                font-size: Theme.t-meta;
+                color: Theme.text2;
+                vertical-alignment: center;
+            }
+            if root.playable: Rectangle {
+                x: parent.width - 48px;
+                y: 12px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: play-area.pressed ? Theme.pressed : play-area.has-hover ? Theme.over(0.12, 0.08) : transparent;
+                accessible-role: button;
+                accessible-label: @tr("Play {}", it.title);
+                accessible-action-default => { root.play(it); }
+                play-area := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.play(it); }
+                }
+                Icon {
+                    x: 12px;
+                    y: 12px;
+                    width: 16px;
+                    height: 16px;
+                    commands: Icons.play;
+                    fill: Theme.text2;
+                    stroke: transparent;
                 }
             }
         }

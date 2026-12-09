@@ -20,6 +20,9 @@ export global ChoiceMenu {
     out property <SettingId> setting;
     // The discography's sort orders rather than a setting's choices (`show-sort`).
     out property <bool> sort;
+    // The library's sort orders, picked by the library page's Rust callback.
+    out property <bool> library-sort;
+    callback library-sort-picked(int);
     out property <string> label;
     // Each choice's name, and a quieter second line under it ("" for none).
     out property <[string]> choices;
@@ -38,6 +41,7 @@ export global ChoiceMenu {
 
     public function show(setting: SettingId, label: string, choices: [string], details: [string], selected: int, x: length, y: length, w: length, h: length, by-key: bool) {
         self.sort = false;
+        self.library-sort = false;
         self.setting = setting;
         self.label = label;
         self.choices = choices;
@@ -56,6 +60,11 @@ export global ChoiceMenu {
         self.show(SettingId.none, label, choices, [], selected, x, y, w, h, by-key);
         self.sort = true;
     }
+    // The library's order choices, under its filter controls.
+    public function show-library-sort(label: string, choices: [string], selected: int, x: length, y: length, w: length, h: length, by-key: bool) {
+        self.show(SettingId.none, label, choices, [], selected, x, y, w, h, by-key);
+        self.library-sort = true;
+    }
     public function close(by-key: bool) {
         self.by-key = by-key;
         self.open = false;
@@ -66,7 +75,9 @@ export global ChoiceMenu {
         if i == self.selected {
             return;
         }
-        if self.sort {
+        if self.library-sort {
+            self.library-sort-picked(i);
+        } else if self.sort {
             DiscographyData.pick-sort(i);
         } else if self.setting == SettingId.output-device {
             SettingsData.pick-device(i);
