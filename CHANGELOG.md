@@ -34,6 +34,10 @@ Notable changes to featherplay, newest first. The format follows
 - **Lyrics lookups for titles with "ft"** (no dot) find the song without the guest credit, and
   Apple-style word-timed lyrics keep their punctuation and untimed words, without translation
   or romanization lines mixed in.
+- **Deleting a playlist keeps your place** (reported by [sireoh](https://github.com/sireoh) in
+  [#35](https://github.com/candygoogy/featherplay/issues/35)): deleting one from its page goes
+  back to the page you opened it from, such as Library › Playlists, instead of Home, so you can
+  go on clearing out playlists, and Back no longer leads to the deleted playlist.
 
 ## [0.9.2] - 2026-12-07
 

@@ -161,6 +161,7 @@ mod pin_anywhere;
 mod playing_frames;
 mod playing_mark;
 mod playing_mark_rows;
+mod playlist_delete_page;
 mod playlist_menu;
 mod playlist_page_menu;
 mod playlist_pages;

@@ -464,8 +464,10 @@ enum Change {
 }
 
 /// After a write: the sidebar's list again, Library › Playlists if it shows, and the page if
-/// it shows a playlist (a renamed one shows its new name; a deleted or removed one is gone, so
-/// Home instead).
+/// it shows a playlist (a renamed one shows its new name). A deleted or removed one is gone:
+/// its page leaves Back and Forward, and if it shows, the window goes back to the page
+/// before it (Library › Playlists when it was opened from there, so the next one can go
+/// too), or Home with none. Any other page stays.
 fn changed(ctx: &Rc<Ctx>, change: Change) {
     if let Change::Gone(gone) = &change {
         sidebar::forget_made(&gone.0);
@@ -473,10 +475,20 @@ fn changed(ctx: &Rc<Ctx>, change: Change) {
     }
     sidebar::load_playlists(ctx);
     crate::pages::library::changed(ctx, crate::router::LibraryTab::Playlists);
-    match (ctx.current_page(), change) {
-        (Page::Playlist { id }, Change::Gone(gone)) if id == gone => ctx.navigate(Page::Home),
-        (Page::Playlist { .. }, Change::Renamed) => ctx.show_current(),
-        _ => {}
+    match change {
+        Change::Gone(gone) => {
+            // Pages name a playlist with or without the `VL` of its browse id.
+            let bare = featherplay_ytm::convert::bare_playlist_id(&gone.0);
+            let browse = featherplay_ytm::convert::browse_playlist_id(bare);
+            for id in [bare.to_string(), browse] {
+                ctx.drop_page(&Page::Playlist { id: PlaylistId(id) });
+            }
+        }
+        Change::Renamed => {
+            if matches!(ctx.current_page(), Page::Playlist { .. }) {
+                ctx.show_current();
+            }
+        }
     }
 }
 
