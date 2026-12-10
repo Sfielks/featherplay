@@ -6,9 +6,9 @@ use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
-    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize,
-    LyricsTranslationTarget, Renderer, SecretKey, Settings, SkipSilence, StreamingQuality,
-    ThemeMode, WindowPlace, delete_secret, get_secret, set_secret,
+    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey,
+    Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret,
+    set_secret,
 };
 
 use super::start_presence;
@@ -61,7 +61,8 @@ pub enum Change {
     LyricsWordTimed(bool),
     /// A translation under the lyric lines.
     LyricsTranslation(bool),
-    LyricsTranslationTarget(LyricsTranslationTarget),
+    /// The language lyrics are translated into: "follow" (the app's) or a language's code.
+    LyricsTranslationTarget(String),
     /// A Latin-script rendering under lyric lines written in another script.
     LyricsRomanization(bool),
     /// Desktop lyrics on or off, and how the strip was left (locked, its size, its place).
@@ -635,7 +636,7 @@ mod tests {
         let changes = [
             Change::TrayNoticeShown,
             Change::LyricsTranslation(true),
-            Change::LyricsTranslationTarget(LyricsTranslationTarget::BrazilianPortuguese),
+            Change::LyricsTranslationTarget("pt-BR".into()),
             Change::LyricsRomanization(true),
             Change::Equalizer(Equalizer::Custom, [4, 0, -3, 0, 2]),
             Change::SignInBrowser("brave".into()),
@@ -648,10 +649,7 @@ mod tests {
         }
         assert!(s.tray_notice_shown);
         assert!(s.lyrics_translation && s.lyrics_romanization);
-        assert_eq!(
-            s.lyrics_translation_target,
-            LyricsTranslationTarget::BrazilianPortuguese
-        );
+        assert_eq!(s.lyrics_translation_target, "pt-BR");
         assert_eq!(
             (s.equalizer, s.equalizer_bands),
             (Equalizer::Custom, [4, 0, -3, 0, 2])

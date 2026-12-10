@@ -1192,8 +1192,21 @@ msgstr "karaokê, karaoke, palavra por palavra, sílaba, Unison, Better Lyrics, 
 
 #: src/pages/settings/search.rs:330 ui/pages/now_playing.slint:1388
 #: src/pages/settings/search.rs:330 ui/pages/now_playing.slint:1388
-msgid "Translate to English"
-msgstr "Traduzir para o inglês"
+msgid "Translate"
+msgstr "Traduzir"
+
+#: src/pages/settings/search.rs:337 ui/pages/settings/lyrics.slint:59
+msgid "Translation language"
+msgstr "Idioma da tradução"
+
+#: src/pages/settings/search.rs:339
+msgctxt "search keywords"
+msgid "lyrics, translation, language, target"
+msgstr "letras, tradução, idioma, destino"
+
+#: src/pages/settings.rs:288
+msgid "Same as the app ({})"
+msgstr "Igual ao app ({})"
 
 #: src/pages/settings/search.rs:332
 msgctxt "search keywords"
@@ -1833,8 +1846,12 @@ msgid "Each word lights up as it's sung. While lyrics are on screen, Lyrictified
 msgstr "Cada palavra acende conforme é cantada. Enquanto a letra estiver na tela, o Lyrictified recebe o título da música e o Unison (Better Lyrics) recebe o ID do vídeo — ou, no caso de um videoclipe desconhecido, título, artista, álbum e duração. Desativado: nenhum deles é consultado."
 
 #: src/pages/settings/search.rs:999 ui/pages/settings/lyrics.slint:52
-msgid "An English line under each line. While it's on, the lines on screen go to Google Translate."
-msgstr "Exibe uma linha em inglês abaixo de cada verso. Quando ativado, os versos na tela são enviados ao Google Tradutor."
+msgid "Show a translation under each line. While it's on, the lines on screen go to Google Translate."
+msgstr "Exibe uma tradução abaixo de cada verso. Quando ativado, os versos na tela são enviados ao Google Tradutor."
+
+#: src/pages/settings/search.rs:1009 ui/pages/settings/lyrics.slint:61
+msgid "The language of the line under each lyric. Same as the app changes with the Language setting."
+msgstr "O idioma da linha abaixo de cada verso. Igual ao app muda junto com a configuração Idioma."
 
 #: src/pages/settings/search.rs:1002 ui/pages/settings/lyrics.slint:60
 msgid "Lyrics in another script, such as Japanese or Korean, also in Latin letters. Sent to Google Translate too."
@@ -3434,12 +3451,16 @@ msgid "Back"
 msgstr "Voltar"
 
 #: ui/pages/now_playing.slint:1389
-msgid "· This song is already in English"
-msgstr "· Esta música já está em inglês"
+msgid "Translate to {}"
+msgstr "Traduzir para {}"
+
+#: ui/pages/now_playing.slint:1417
+msgid "· This song is already in {}"
+msgstr "· Esta música já está em {}"
 
 #: ui/pages/now_playing.slint:1389
-msgid "· An English line under each line"
-msgstr "· Uma linha em inglês abaixo de cada verso"
+msgid "· A line in {} under each line"
+msgstr "· Uma linha em {} abaixo de cada verso"
 
 #: ui/pages/now_playing.slint:1399
 msgid "· The lines in Latin letters"

@@ -335,8 +335,8 @@ fn table() -> Vec<Row> {
             SettingId::LyricsTranslationTarget,
             2,
             tr!("Translation language"),
-            &[tr!("English"), tr!("Brazilian Portuguese")],
-            tr!("search keywords" => "lyrics, translation, language"),
+            &[],
+            tr!("search keywords" => "lyrics, translation, language, target"),
         ),
         row(
             SettingId::LyricsRomanization,
@@ -1006,7 +1006,9 @@ impl View {
             S::LyricsTranslation => tr!(
                 "Show a translation under each line. While it's on, the lines on screen go to Google Translate."
             ),
-            S::LyricsTranslationTarget => tr!("The language used when Translate is on."),
+            S::LyricsTranslationTarget => tr!(
+                "The language of the line under each lyric. Same as the app changes with the Language setting."
+            ),
             S::LyricsRomanization => tr!(
                 "Lyrics in another script, such as Japanese or Korean, also in Latin letters. Sent to Google Translate too."
             ),

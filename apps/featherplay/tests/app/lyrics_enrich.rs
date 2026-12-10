@@ -6,8 +6,7 @@ use featherplay::lyrics::{self, SnapshotLyrics};
 use featherplay::offscreen;
 use featherplay::pages::settings;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{LyricsData, Player};
-use featherplay_store::{LyricsTranslationTarget, Settings};
+use featherplay::ui::{LyricsData, Player, SettingsData};
 use i_slint_core::accessibility::AccessibilityAction;
 use i_slint_core::items::AccessibleRole;
 use slint::{ComponentHandle, Model};
@@ -73,9 +72,11 @@ fn the_settings_rows_turn_the_same_switches() {
     }
     scene.settle();
 
-    // The target can be picked before any translation is enabled.
-    press_as(&scene, AccessibleRole::Tab, "Brazilian Portuguese");
-    assert_eq!(data.get_translation_target(), 1);
+    // The target can be picked before any translation is enabled, from the app's languages.
+    press_as(&scene, AccessibleRole::Combobox, "Translation language");
+    press_as(&scene, AccessibleRole::RadioButton, "Português (Brasil)");
+    assert_eq!(data.get_translation_target(), 2);
+    assert_eq!(settings::lyrics_translation_target(), "pt-BR");
     assert!(!data.get_translation_on() && !data.get_translation_loading());
 
     press_as(&scene, AccessibleRole::Switch, "Translate");
@@ -86,7 +87,7 @@ fn the_settings_rows_turn_the_same_switches() {
     assert!(!data.get_translation_on() && !settings::lyrics_translation());
     assert_eq!(
         data.get_translation_target(),
-        1,
+        2,
         "Translate kept the chosen language"
     );
     assert!(data.get_romanization_on(), "Romanize kept its own switch");
@@ -94,10 +95,6 @@ fn the_settings_rows_turn_the_same_switches() {
 
 #[test]
 fn switching_language_during_playback_replaces_only_the_translation_rows() {
-    settings::read_at_start(Settings {
-        lyrics_translation_target: LyricsTranslationTarget::BrazilianPortuguese,
-        ..Settings::default()
-    });
     let scene = Scene::new(1568, 900, true, false).expect("scene");
     scene.sound(true).expect("player");
     scene.open("now-playing").expect("now playing");
@@ -109,7 +106,7 @@ fn switching_language_during_playback_replaces_only_the_translation_rows() {
     assert_eq!(
         data.get_translation_target(),
         0,
-        "the fixture starts in English"
+        "the fixture starts following the app, in English"
     );
     let english = data.get_decorations();
     let count = english.row_count();
@@ -127,7 +124,7 @@ fn switching_language_during_playback_replaces_only_the_translation_rows() {
     let current = data.get_current();
     let progress = data.get_progress();
     let first = english.row_data(0).unwrap();
-    data.invoke_pick_translation_target(1);
+    data.invoke_pick_translation_target(2);
     assert_eq!(
         (data.get_current(), data.get_progress()),
         (current, progress)
@@ -186,4 +183,58 @@ fn an_english_song_keeps_its_lines_while_the_translation_is_asked_for() {
     lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::Translating);
     scene.settle();
     assert!(data.get_awaiting_translation() && data.get_extras());
+}
+
+/// By default the translation follows the app's language: "Same as the app" is the pick,
+/// and changing the Language setting changes what Translate asks for and shows. A language
+/// picked for lyrics stays when the app's changes.
+#[test]
+fn the_translation_follows_the_app_language_until_one_is_picked() {
+    let scene = Scene::new(1568, 900, true, false).expect("scene");
+    let data = scene.ui.global::<LyricsData>();
+    scene.play(false).expect("player");
+    scene.open("now-playing").expect("now playing");
+    data.set_full(true);
+    lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::Enriched);
+    scene.settle();
+    assert_eq!(data.get_translation_target(), 0);
+    assert_eq!(settings::lyrics_translation_target(), "en");
+    assert_eq!(
+        data.get_translation_targets().row_data(0).unwrap(),
+        "Same as the app (English)"
+    );
+    assert!(label::find(&scene, "Translate to English").is_some());
+    assert!(data.get_has_translation(), "the English lines show");
+
+    let pick_app_language = |name: &str| {
+        let at = featherplay::language::choices(cfg!(debug_assertions))
+            .iter()
+            .position(|c| c.name == name)
+            .unwrap_or_else(|| panic!("no {name:?} in the Language list"));
+        scene
+            .ui
+            .global::<SettingsData>()
+            .invoke_pick_language(i32::try_from(at).unwrap());
+        scene.settle();
+    };
+    pick_app_language("Português (Brasil)");
+    assert_eq!(settings::lyrics_translation_target(), "pt-BR");
+    assert_eq!(data.get_translation_target(), 0, "still following");
+    assert_eq!(data.get_translation_language(), "Português (Brasil)");
+    assert!(
+        !data.get_has_translation(),
+        "the English lines left with the target; nothing is asked for in a fixture run"
+    );
+
+    // A language picked for lyrics (English, second) no longer moves with the app's.
+    data.invoke_pick_translation_target(1);
+    scene.settle();
+    assert!(
+        data.get_has_translation(),
+        "the session's English lines came back"
+    );
+    pick_app_language("English");
+    pick_app_language("Português (Brasil)");
+    assert_eq!(settings::lyrics_translation_target(), "en");
+    assert_eq!(data.get_translation_target(), 1);
 }

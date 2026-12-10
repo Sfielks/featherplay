@@ -117,9 +117,12 @@ pub struct Settings {
     /// Show a translation under each lyric line. Off by default; while on, lyrics
     /// shown for a new song are sent to Google Translate.
     pub lyrics_translation: bool,
-    /// The requested language, kept even while translation is off.
+    /// The language lyrics are translated into, kept even while translation is off:
+    /// [`TRANSLATION_FOLLOWS_APP`] (the default) for the language the app shows, `"en"`, or a
+    /// bundled app language's code (`"pt-BR"`). Anything else, such as a code no longer
+    /// bundled, loads as it is and follows the app.
     #[serde(deserialize_with = "lenient")]
-    pub lyrics_translation_target: LyricsTranslationTarget,
+    pub lyrics_translation_target: String,
     /// Show a Latin-script rendering under lyric lines written in another script. Off by
     /// default; while on, those lines are sent to Google Translate for romanization.
     pub lyrics_romanization: bool,
@@ -289,27 +292,9 @@ pub struct Settings {
     pub main_window: Option<WindowPlace>,
 }
 
-/// The language requested for lyric translations, saved as a BCP-47 tag.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum LyricsTranslationTarget {
-    #[default]
-    #[serde(rename = "en")]
-    English,
-    #[serde(rename = "pt-BR")]
-    BrazilianPortuguese,
-}
-
-impl LyricsTranslationTarget {
-    /// The targets in the order shown in Settings.
-    pub const ALL: [Self; 2] = [Self::English, Self::BrazilianPortuguese];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::English => "en",
-            Self::BrazilianPortuguese => "pt-BR",
-        }
-    }
-}
+/// [`Settings::lyrics_translation_target`]'s value for "Same as the app": lyrics are
+/// translated into the language the app shows, and follow it when it changes.
+pub const TRANSLATION_FOLLOWS_APP: &str = "follow";
 
 /// The lyrics' text size, on Now playing and in the Lyrics tab.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -649,7 +634,7 @@ impl Default for Settings {
             lyrics_lrclib: true,
             lyrics_word_timed: false,
             lyrics_translation: false,
-            lyrics_translation_target: LyricsTranslationTarget::default(),
+            lyrics_translation_target: TRANSLATION_FOLLOWS_APP.into(),
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,

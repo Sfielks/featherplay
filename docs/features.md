@@ -82,8 +82,9 @@ Every feature, with its keys and where its setting is. The
 - In Now playing's full lyrics view, Translate adds a translation under each lyric and
   Romanize the line in Latin letters, for lyrics written in another script. Both are off until
   you turn them on, with the round buttons beside the ⋯ or in Settings > Lyrics.
-  Translation language in that section remembers English (the default) or Brazilian Portuguese.
-  You can change it during playback or while Translate is off.
+  The translation is in the app's language and follows Settings > Language; Translation
+  language in that section picks another of the app's languages instead. You can change it
+  during playback or while Translate is off.
 - The ⋯ beside the Lyrics pill sets the lyrics' text size (also `Ctrl+=` and `Ctrl+-`), moves
   the lines half a second sooner or later for a song whose timing is off, and finds other
   lyrics on LRCLIB when the match is wrong. What you choose for a song is kept for it.

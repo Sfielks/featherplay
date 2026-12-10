@@ -31,7 +31,7 @@ featherplay sends no telemetry and has no server, only a static website. It conn
   for;
 - **Google Translate**, only while lyrics are on screen and Translation or Romanization is
   on. It gets the displayed lyric lines in batches and returns their translation in the
-  selected language or their Latin-script rendering. Results stay in memory for the session
+  app's language (or the one picked in Settings > Lyrics) or their Latin-script rendering. Results stay in memory for the session
   and are never written to disk;
 - **SponsorBlock**, on by default, only for music videos and uploads (songs have nothing to
   skip). It asks by the first four characters of a hash of the video's ID, so the server

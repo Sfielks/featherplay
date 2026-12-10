@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use featherplay_core::model::TrackId;
 use featherplay_lyrics::enrich::{self as service, Batch, Client};
-use featherplay_store::LyricsTranslationTarget;
 use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::app::Ctx;
@@ -114,7 +113,9 @@ fn merge(found: &mut [Option<String>], batch: Batch) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Kind {
-    Translation(LyricsTranslationTarget),
+    /// Into a language: "en" or a bundled app language's code
+    /// (`settings::lyrics_translation_target`).
+    Translation(&'static str),
     Romanization,
 }
 
@@ -201,7 +202,7 @@ thread_local! {
 
 struct Answer {
     current: Current,
-    target: LyricsTranslationTarget,
+    target: &'static str,
     translation: Option<Result<Batch, String>>,
     romanization: Option<Result<Batch, String>>,
 }
@@ -211,26 +212,18 @@ pub(super) fn init(ctx: &Rc<Ctx>, data: &LyricsData) {
     data.on_set_translation(move |on| set_translation(&c, on));
     let c = ctx.clone();
     data.on_pick_translation_target(move |index| {
-        let Some(&target) = usize::try_from(index)
-            .ok()
-            .and_then(|i| LyricsTranslationTarget::ALL.get(i))
-        else {
-            return;
-        };
-        if target == settings::lyrics_translation_target() {
-            return;
+        if settings::pick_lyrics_translation_target(&c, index) {
+            target_changed(&c);
         }
-        let Some(ui) = c.window() else { return };
-        let data = ui.global::<LyricsData>();
-        settings::set_lyrics_translation_target(&c, target);
-        data.set_translation_target(index);
-        // Replace every row now, including rows queued for a later frame in the old language.
-        show_cached(&data, true);
-        refresh_loading(&data);
-        if data.get_translation_on() {
-            request_decorations(&c, false);
+    });
+    // Following the app, the target moves with its language; the list's names are
+    // translated too.
+    let weak = Rc::downgrade(ctx);
+    crate::language::on_change(move || {
+        if let Some(c) = weak.upgrade() {
+            settings::show_translation_targets(&c);
+            target_changed(&c);
         }
-        crate::mini::lyrics_changed(&c);
     });
     let c = ctx.clone();
     data.on_set_romanization(move |on| set_romanization(&c, on));
@@ -245,6 +238,20 @@ pub(super) fn live_changed(ctx: &Rc<Ctx>, live: bool) {
         request(ctx);
         crate::mini::lyrics_changed(ctx);
     }
+}
+
+/// The language Translate uses may have changed (picked in Settings, or the app's while
+/// following it): every row shows that language's lines at once, rows queued for a later
+/// frame in the old one too, and what is missing is asked for.
+fn target_changed(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let data = ui.global::<LyricsData>();
+    show_cached(&data, true);
+    refresh_loading(&data);
+    if data.get_translation_on() {
+        request_decorations(ctx, false);
+    }
+    crate::mini::lyrics_changed(ctx);
 }
 
 fn set_translation(ctx: &Rc<Ctx>, on: bool) {
@@ -402,11 +409,7 @@ fn request_decorations(ctx: &Rc<Ctx>, include_romanization: bool) {
 
 impl Answer {
     /// Finish both jobs, returning errors to log only for decorations relevant to the view.
-    fn finish(
-        self,
-        state: &mut State,
-        target: LyricsTranslationTarget,
-    ) -> Option<(Option<String>, Option<String>)> {
+    fn finish(self, state: &mut State, target: &str) -> Option<(Option<String>, Option<String>)> {
         let show_translation = self.target == target && self.translation.is_some();
         let show_romanization = self.romanization.is_some();
         let translation_error = self.translation.and_then(|result| {
@@ -457,10 +460,10 @@ fn apply(ctx: &Rc<Ctx>, ui: &crate::ui::AppWindow, answer: Answer) {
 async fn translate_song(
     client: &Client,
     lines: &[String],
-    target: LyricsTranslationTarget,
+    target: &str,
 ) -> Result<Batch, service::Error> {
     let split = first_chunk_len(lines);
-    let mut batch = client.translate(&lines[..split], target.code()).await?;
+    let mut batch = client.translate(&lines[..split], target).await?;
     if already_in_target(batch.detected_language.as_deref(), target) {
         batch.lines = vec![None; lines.len()];
         return Ok(batch);
@@ -483,7 +486,7 @@ async fn translate_song(
                 }
             })
             .collect();
-        let answered = client.translate(&rest, target.code()).await?;
+        let answered = client.translate(&rest, target).await?;
         batch.lines.extend(
             lines[split..]
                 .iter()
@@ -504,20 +507,18 @@ fn first_chunk_len(lines: &[String]) -> usize {
         .map_or(lines.len(), |(index, _)| index + 1)
 }
 
-fn already_in_target(language: Option<&str>, target: LyricsTranslationTarget) -> bool {
-    let Some(language) = language else {
+/// Whether the language Google detected is already `target`: the same language, unless
+/// both name a region or script and those differ (`pt-PT` isn't `pt-BR`, `zh-TW` isn't
+/// `zh-CN`). A bare `pt` counts for `pt-BR`: a Portuguese song needs no Portuguese line under
+/// each line, so it sends no more than the first chunk, as an English song does for `en`.
+fn already_in_target(detected: Option<&str>, target: &str) -> bool {
+    let Some(detected) = detected else {
         return false;
     };
-    match target {
-        LyricsTranslationTarget::English => language
-            .split('-')
-            .next()
-            .is_some_and(|base| base.eq_ignore_ascii_case("en")),
-        // A bare "pt" does not identify a region. Let the provider translate the rest.
-        LyricsTranslationTarget::BrazilianPortuguese => {
-            language.eq_ignore_ascii_case(target.code())
-        }
-    }
+    let (language, detail) = detected.split_once(['-', '_']).unwrap_or((detected, ""));
+    let (want, want_detail) = target.split_once(['-', '_']).unwrap_or((target, ""));
+    language.eq_ignore_ascii_case(want)
+        && (detail.is_empty() || want_detail.is_empty() || detail.eq_ignore_ascii_case(want_detail))
 }
 
 fn client() -> Result<Client, String> {
@@ -697,7 +698,7 @@ pub(super) fn show_for_snapshot(data: &LyricsData, translating: bool) {
         if translating {
             state
                 .jobs
-                .insert(current.job(Kind::Translation(LyricsTranslationTarget::English)));
+                .insert(current.job(Kind::Translation(settings::lyrics_translation_target())));
         }
         let Some(cached) = state.cache.get_mut(&current.id) else {
             return false;
@@ -708,7 +709,7 @@ pub(super) fn show_for_snapshot(data: &LyricsData, translating: bool) {
                 SNAPSHOT_LINES.iter().map(|l| Some(l.1.into())).collect(),
             );
             cached.answers.insert(
-                Kind::Translation(LyricsTranslationTarget::English),
+                Kind::Translation(settings::lyrics_translation_target()),
                 SNAPSHOT_LINES.iter().map(|l| Some(l.2.into())).collect(),
             );
         }
@@ -728,8 +729,8 @@ mod tests {
         texts.iter().map(|t| (*t).to_string()).collect()
     }
 
-    const EN: Kind = Kind::Translation(LyricsTranslationTarget::English);
-    const PT_BR: Kind = Kind::Translation(LyricsTranslationTarget::BrazilianPortuguese);
+    const EN: Kind = Kind::Translation("en");
+    const PT_BR: Kind = Kind::Translation("pt-BR");
 
     /// Only entries the service answered for are worth keeping (`lines_changed`).
     #[test]
@@ -892,8 +893,6 @@ mod tests {
 
     #[test]
     fn a_mixed_answer_keeps_the_romanization_and_drops_the_old_targets_error() {
-        use LyricsTranslationTarget::{BrazilianPortuguese, English};
-
         let current = Current {
             id: TrackId("test".into()),
             source: lines(&["朝"]),
@@ -913,17 +912,14 @@ mod tests {
         }
         let answer = Answer {
             current: current.clone(),
-            target: English,
+            target: "en",
             translation: Some(Err("old target failed".into())),
             romanization: Some(Ok(Batch {
                 lines: vec![Some("asa".into())],
                 detected_language: None,
             })),
         };
-        assert_eq!(
-            answer.finish(&mut state, BrazilianPortuguese),
-            Some((None, None))
-        );
+        assert_eq!(answer.finish(&mut state, "pt-BR"), Some((None, None)));
         assert!(state.jobs.is_empty());
         assert_eq!(
             state.cache[&current.id].answers[&Kind::Romanization][0].as_deref(),
@@ -939,7 +935,6 @@ mod tests {
     fn a_late_translation_is_cached_without_replacing_the_visible_language() {
         use crate::lyrics::{self, SnapshotLyrics};
         use crate::snapshot::Scene;
-        use LyricsTranslationTarget::{BrazilianPortuguese, English};
 
         let scene = Scene::new(1568, 900, true, false).expect("scene");
         scene.play(false).expect("player");
@@ -957,9 +952,10 @@ mod tests {
             assert!(state.begin(&current, EN, true).is_some());
             current
         });
-        data.invoke_pick_translation_target(1);
+        // The list: Same as the app (English here), English, Português (Brasil).
+        data.invoke_pick_translation_target(2);
         STATE.with(|state| assert!(state.borrow_mut().begin(&current, PT_BR, true).is_some()));
-        let deliver = |target, text: &str| {
+        let deliver = |target: &'static str, text: &str| {
             apply(
                 &scene.ctx,
                 &scene.ui,
@@ -981,13 +977,13 @@ mod tests {
             .unwrap();
         let shown = || data.get_decorations().row_data(first).unwrap().translation;
         data.invoke_pick_translation_target(0);
-        data.invoke_pick_translation_target(1);
-        deliver(BrazilianPortuguese, "Relógio azul");
+        data.invoke_pick_translation_target(2);
+        deliver("pt-BR", "Relógio azul");
         assert_eq!(shown().as_str(), "Relógio azul");
-        deliver(English, "Blue clock");
+        deliver("en", "Blue clock");
         assert_eq!(shown().as_str(), "Relógio azul");
         assert!(!data.get_translation_loading());
-        data.invoke_pick_translation_target(0);
+        data.invoke_pick_translation_target(1);
         assert_eq!(shown().as_str(), "Blue clock");
     }
 
@@ -1031,15 +1027,16 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_matching_source_stops_after_the_first_batch() {
-        use LyricsTranslationTarget::{BrazilianPortuguese, English};
         let lines: Vec<String> = (0..10).map(|n| format!("sample line {n}")).collect();
-        for (target, tag, detected, early) in [
-            (English, "en", "en", true),
-            (English, "en", "pt", false),
-            (BrazilianPortuguese, "pt-BR", "en", false),
-            (BrazilianPortuguese, "pt-BR", "pt", false),
-            (BrazilianPortuguese, "pt-BR", "pt-PT", false),
-            (BrazilianPortuguese, "pt-BR", "pt-BR", true),
+        for (target, detected, early) in [
+            ("en", "en", true),
+            ("en", "en-GB", true),
+            ("en", "pt", false),
+            ("pt-BR", "en", false),
+            ("pt-BR", "pt", true),
+            ("pt-BR", "pt-PT", false),
+            ("pt-BR", "pt-BR", true),
+            ("zh-CN", "zh-TW", false),
         ] {
             let sizes: &[usize] = if early { &[8] } else { &[8, 2] };
             let (client, requests) = stand_in(detected, sizes);
@@ -1049,7 +1046,7 @@ mod tests {
             assert_eq!(batch.lines.len(), lines.len());
             assert!(batch.lines.iter().all(|line| line.is_none() == early));
             assert_eq!(batch.detected_language.as_deref(), Some(detected));
-            let request = format!("POST /translate_a/t?client=gtx&sl=auto&tl={tag} HTTP/1.1");
+            let request = format!("POST /translate_a/t?client=gtx&sl=auto&tl={target} HTTP/1.1");
             assert_eq!(
                 requests.try_iter().collect::<Vec<_>>(),
                 vec![request; sizes.len()]

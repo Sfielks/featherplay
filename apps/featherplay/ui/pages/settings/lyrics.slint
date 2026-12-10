@@ -3,7 +3,7 @@ import { Theme } from "../../theme.slint";
 import { Frame } from "../../nav.slint";
 import { Body, TextLink } from "../../parts.slint";
 import { SettingId, SettingKey, SettingsData, SettingsSearch } from "data.slint";
-import { Group, Segmented, SettingRow, Topic, ToggleRow } from "rows.slint";
+import { DropdownRow, Group, Segmented, SettingRow, Topic, ToggleRow } from "rows.slint";
 import { LyricsData } from "../lyrics.slint";
 
 export component LyricsSection inherits Group {
@@ -54,16 +54,14 @@ export component LyricsSection inherits Group {
                 checked: LyricsData.translation-on;
                 enabled: SettingsData.lyrics;
             }
-            SettingRow {
+            // The app's languages: the list grows with them (`settings::show_translation_targets`).
+            DropdownRow {
                 label: @tr("Translation language");
                 search: SettingId.lyrics-translation-target;
-                detail: @tr("The language used when Translate is on.");
-                Segmented {
-                    labels: [@tr("English"), @tr("Brazilian Portuguese")];
-                    active: LyricsData.translation-target;
-                    enabled: SettingsData.lyrics;
-                    selected(i) => { LyricsData.pick-translation-target(i); }
-                }
+                detail: @tr("The language of the line under each lyric. Same as the app changes with the Language setting.");
+                choices: LyricsData.translation-targets;
+                selected: LyricsData.translation-target;
+                enabled: SettingsData.lyrics;
             }
             ToggleRow {
                 label: @tr("Romanize");

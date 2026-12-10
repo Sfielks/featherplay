@@ -90,7 +90,12 @@ export global LyricsData {
     // where the translation language is chosen. These preferences are kept between starts.
     // Results stay in memory for the session.
     in property <bool> translation-on;
+    // Settings' Translation language list ("Same as the app (English)", then the app's
+    // languages by their own names), the pick in it, and the language Translate uses now
+    // (the app's while following it), named in Translate's tooltip.
+    in property <[string]> translation-targets;
     in property <int> translation-target;
+    in property <string> translation-language;
     in property <bool> romanization-on;
     in property <bool> has-non-latin;
     in property <bool> translation-loading;

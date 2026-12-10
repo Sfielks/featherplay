@@ -24,8 +24,8 @@ use featherplay_core::tr;
 use featherplay_integrations::local_api::Token;
 use featherplay_platform::{Feature, supports};
 use featherplay_store::{
-    Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics, Equalizer,
-    LyricsTranslationTarget, Paths, Renderer, Settings, WindowPlace,
+    Backdrop, BarVisualizer, CardSize, CloseAction, DesktopLyrics, Equalizer, Paths, Renderer,
+    Settings, TRANSLATION_FOLLOWS_APP, WindowPlace,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -254,19 +254,67 @@ pub fn lyrics_word_timed() -> bool {
     SETTINGS.with(|s| s.borrow().lyrics_word_timed)
 }
 
-pub(crate) fn lyrics_translation_target() -> LyricsTranslationTarget {
-    SETTINGS.with(|s| s.borrow().lyrics_translation_target)
+/// The language lyrics are translated into now: the one picked in Settings > Lyrics, or
+/// the app's while following it (`language::translation_target`).
+pub fn lyrics_translation_target() -> &'static str {
+    SETTINGS.with(|s| {
+        language::translation_target(
+            &s.borrow().lyrics_translation_target,
+            featherplay_core::i18n::selected(),
+            &language::bundled(),
+        )
+    })
 }
 
-fn translation_target_index(target: LyricsTranslationTarget) -> i32 {
-    LyricsTranslationTarget::ALL
+/// Translation language's list (Settings > Lyrics) in the language shown: "Same as the app
+/// (English)" first, naming the language it gives now, then the Language setting's own
+/// (English and the bundled languages, by their own names, never the test one), with the
+/// saved pick, and the language Translate uses now for Now playing's button.
+pub(crate) fn show_translation_targets(ctx: &Ctx) {
+    let Some(ui) = ctx.window() else { return };
+    let setting = SETTINGS.with(|s| s.borrow().lyrics_translation_target.clone());
+    let languages: Vec<_> = language::choices(false).into_iter().skip(1).collect();
+    let name = |code: &str| {
+        languages
+            .iter()
+            .find(|c| c.code == code)
+            .map_or("English", |c| c.name.as_str())
+    };
+    let app = language::translation_target(
+        TRANSLATION_FOLLOWS_APP,
+        featherplay_core::i18n::selected(),
+        &language::bundled(),
+    );
+    let names: Vec<SharedString> = std::iter::once(tr!("Same as the app ({})", name(app)).into())
+        .chain(languages.iter().map(|c| c.name.as_str().into()))
+        .collect();
+    // Following the app (first) for anything else: a code no longer bundled.
+    let at = languages
         .iter()
-        .position(|&t| t == target)
-        .unwrap_or(0) as i32
+        .position(|c| c.code == setting)
+        .map_or(0, |i| i + 1);
+    let data = ui.global::<LyricsData>();
+    data.set_translation_targets(ModelRc::new(VecModel::from(names)));
+    data.set_translation_target(i32::try_from(at).unwrap_or(0));
+    data.set_translation_language(name(lyrics_translation_target()).into());
 }
 
-pub(crate) fn set_lyrics_translation_target(ctx: &Ctx, target: LyricsTranslationTarget) {
-    commit(ctx, Change::LyricsTranslationTarget(target));
+/// Saves the Translation language at `i` in its list (`show_translation_targets`): whether
+/// it changed.
+pub(crate) fn pick_lyrics_translation_target(ctx: &Ctx, i: i32) -> bool {
+    let languages = language::choices(false);
+    let Some(code) = usize::try_from(i).ok().and_then(|i| match i {
+        0 => Some(TRANSLATION_FOLLOWS_APP),
+        i => languages.get(i).map(|c| c.code),
+    }) else {
+        return false;
+    };
+    if SETTINGS.with(|s| s.borrow().lyrics_translation_target == code) {
+        return false;
+    }
+    commit(ctx, Change::LyricsTranslationTarget(code.into()));
+    show_translation_targets(ctx);
+    true
 }
 
 /// Whether the lyrics view shows a translation under each line.
@@ -419,13 +467,9 @@ pub fn lyrics_effects() -> bool {
 /// Once at startup: load the settings, apply the theme and the accent, connect
 /// `SettingsData`.
 pub fn init(ctx: &Rc<Ctx>) {
-    let mut settings = AT_START
+    let settings = AT_START
         .with(|s| s.borrow_mut().take())
         .unwrap_or_else(|| Settings::load(&Paths::resolve()));
-    if ctx.catalog.fixtures().is_some() {
-        // The fixture song's translation is in English, regardless of the saved target.
-        settings.lyrics_translation_target = LyricsTranslationTarget::English;
-    }
     let theme = settings.theme;
     let show_lyrics = settings.lyrics;
     let language_setting = settings.language.clone();
@@ -746,8 +790,8 @@ fn show_shell(ctx: &Ctx) {
         .set_volume_step(i32::from(s.volume_step));
     let lyrics_data = ui.global::<LyricsData>();
     lyrics_data.set_translation_on(s.lyrics_translation);
-    lyrics_data.set_translation_target(translation_target_index(s.lyrics_translation_target));
     lyrics_data.set_romanization_on(s.lyrics_romanization);
+    show_translation_targets(ctx);
     show_lyrics_size(ctx, s.lyrics_size);
     show_card_size(ctx, s.card_size);
     data.set_bar_visualizer(bar_visualizer_index(s.bar_visualizer));
@@ -852,7 +896,6 @@ fn show(ctx: &Ctx) {
     data.set_lyrics_word_timed(s.lyrics_word_timed);
     let lyrics_data = ui.global::<LyricsData>();
     lyrics_data.set_translation_on(s.lyrics_translation);
-    lyrics_data.set_translation_target(translation_target_index(s.lyrics_translation_target));
     lyrics_data.set_romanization_on(s.lyrics_romanization);
     data.set_desktop_lyrics(s.desktop_lyrics.on);
     data.set_desktop_lyrics_here(desktop_lyrics::available());

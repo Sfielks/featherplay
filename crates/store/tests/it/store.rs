@@ -10,8 +10,8 @@ use featherplay_store::settings::SCHEMA;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DesktopLyrics, DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness,
-    LyricsSize, LyricsTranslationTarget, Paths, Renderer, Settings, SkipSilence, StreamingQuality,
-    StripPlace, StripSize, ThemeMode, WindowPlace, load_client_version, load_session,
+    LyricsSize, Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize,
+    TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version, load_session,
     save_client_version, save_session, save_session_position, write_atomic,
 };
 
@@ -70,7 +70,7 @@ fn settings_defaults_when_missing() {
             lyrics_lrclib: true,
             lyrics_word_timed: false,
             lyrics_translation: false,
-            lyrics_translation_target: LyricsTranslationTarget::English,
+            lyrics_translation_target: TRANSLATION_FOLLOWS_APP.into(),
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
             mini_lyrics: false,
@@ -169,7 +169,7 @@ fn every_setting_changed() -> Settings {
         lyrics_lrclib: false,
         lyrics_word_timed: true,
         lyrics_translation: true,
-        lyrics_translation_target: LyricsTranslationTarget::BrazilianPortuguese,
+        lyrics_translation_target: "pt-BR".into(),
         lyrics_romanization: true,
         desktop_lyrics: DesktopLyrics {
             on: true,
@@ -980,25 +980,27 @@ fn lyrics_translation_target_survives_restart_independently_of_the_switch() {
     let home = TestHome::new("settings-lyrics-target");
     let paths = home.paths();
     fs::create_dir_all(&paths.config).unwrap();
-    for field in [
-        "",
-        "lyrics_translation_target = 'unknown'",
-        "lyrics_translation_target = 7",
+    // Missing, it follows the app; a value that isn't text loads as "" (the app reads it as
+    // following too); a code loads as it is, even one this build doesn't bundle.
+    for (field, want) in [
+        ("", TRANSLATION_FOLLOWS_APP),
+        ("lyrics_translation_target = 7", ""),
+        ("lyrics_translation_target = 'xx'", "xx"),
     ] {
         fs::write(
             paths.config.join("settings.toml"),
-            format!("lyrics_translation = true\n{field}"),
+            format!(
+                "lyrics_translation = true
+{field}"
+            ),
         )
         .unwrap();
         let legacy = Settings::load(&paths);
         assert!(legacy.lyrics_translation);
-        assert_eq!(
-            legacy.lyrics_translation_target,
-            LyricsTranslationTarget::English
-        );
+        assert_eq!(legacy.lyrics_translation_target, want, "{field}");
     }
     let prefs = Settings {
-        lyrics_translation_target: LyricsTranslationTarget::BrazilianPortuguese,
+        lyrics_translation_target: "pt-BR".into(),
         ..Settings::default()
     };
     prefs.save(&paths).unwrap();

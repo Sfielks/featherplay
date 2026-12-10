@@ -122,6 +122,25 @@ pub fn choose(
     }
 }
 
+/// The language lyrics are translated into for the Lyrics setting `setting`, given the
+/// language the app `shown` ("" is English) and the `bundled` codes: "en" or a bundled code
+/// is itself; anything else (`TRANSLATION_FOLLOWS_APP`, a code no longer bundled) follows
+/// the app. Never the test language, which Google can't translate into: English instead.
+pub fn translation_target(
+    setting: &str,
+    shown: &'static str,
+    bundled: &[&'static str],
+) -> &'static str {
+    let offered = |code: &str| code != PSEUDO && bundled.contains(&code);
+    if setting == "en" {
+        return "en";
+    }
+    if let Some(&code) = bundled.iter().find(|&&c| c == setting && offered(c)) {
+        return code;
+    }
+    if offered(shown) { shown } else { "en" }
+}
+
 /// The system's languages, most preferred first.
 pub fn system_languages() -> Vec<String> {
     featherplay_platform::system::languages()
@@ -213,6 +232,27 @@ mod tests {
             "de",
             "not bundled: ignored"
         );
+    }
+
+    #[test]
+    fn lyrics_translate_into_the_pick_or_else_the_language_shown() {
+        let bundled = ["pt-BR", PSEUDO];
+        // (setting, language shown, want)
+        for (setting, shown, want) in [
+            ("follow", "", "en"),
+            ("follow", "pt-BR", "pt-BR"),
+            ("en", "pt-BR", "en"),
+            ("pt-BR", "", "pt-BR"),
+            ("xx", "pt-BR", "pt-BR"),
+            ("", "", "en"),
+            (PSEUDO, PSEUDO, "en"),
+        ] {
+            assert_eq!(
+                translation_target(setting, shown, &bundled),
+                want,
+                "{setting} shown as {shown:?}"
+            );
+        }
     }
 
     #[test]

@@ -1413,8 +1413,8 @@ export component NowPlayingPage inherits Rectangle {
                 width: root.head-control;
                 height: root.head-control;
                 icon: LyricsDecorationIcons.translation;
-                label: LyricsData.translation-target == 0 ? @tr("Translate to English") : @tr("Translate to Brazilian Portuguese");
-                hint: LyricsData.translation-on && LyricsData.translation-needless ? @tr("· No translation to display") : @tr("· A translation under each line");
+                label: @tr("Translate to {}", LyricsData.translation-language);
+                hint: LyricsData.translation-on && LyricsData.translation-needless ? @tr("· This song is already in {}", LyricsData.translation-language) : @tr("· A line in {} under each line", LyricsData.translation-language);
                 on: LyricsData.translation-on;
                 loading: LyricsData.translation-loading;
                 clicked => { LyricsData.set-translation(!LyricsData.translation-on); }

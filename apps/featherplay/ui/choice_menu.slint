@@ -12,6 +12,7 @@ import { ListKeys } from "account_menu.slint";
 import { Nav, PageKind } from "nav.slint";
 import { SettingId, SettingsData } from "pages/settings/data.slint";
 import { DiscographyData } from "pages/discography/data.slint";
+import { LyricsData } from "pages/lyrics.slint";
 
 export global ChoiceMenu {
     out property <bool> open;
@@ -77,6 +78,8 @@ export global ChoiceMenu {
             SettingsData.discord-pick-status-text(i);
         } else if self.setting == SettingId.language {
             SettingsData.pick-language(i);
+        } else if self.setting == SettingId.lyrics-translation-target {
+            LyricsData.pick-translation-target(i);
         }
     }
 }

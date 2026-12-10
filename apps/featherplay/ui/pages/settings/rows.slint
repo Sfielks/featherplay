@@ -1219,6 +1219,8 @@ component Dropdown inherits Rectangle {
     in property <[string]> choices;
     in property <[string]> details;
     in property <int> selected;
+    // Off, dimmed as `Segmented` is, and neither clicks nor keys open it.
+    in property <bool> enabled: true;
     property <bool> open: ChoiceMenu.open && ChoiceMenu.setting == root.setting;
     // Tab or a key put the keys on it: ringed.
     property <bool> ring;
@@ -1246,6 +1248,7 @@ component Dropdown inherits Rectangle {
     max-width: 280px;
     height: 34px;
     horizontal-stretch: 0;
+    opacity: root.enabled ? 1.0 : 0.4;
     accessible-role: combobox;
     accessible-label: root.label;
     accessible-value: root.choices[root.selected];
@@ -1273,6 +1276,7 @@ component Dropdown inherits Rectangle {
         // Under the touch area, which takes the clicks (a focus scope takes them too).
         key-reveal := KeyReveal { }
         focus := FocusScope {
+            enabled: root.enabled;
             focus-lost => { root.ring = false; }
             focus-gained(reason) => {
                 root.ring = reason == FocusReason.tab-navigation;
@@ -1292,6 +1296,7 @@ component Dropdown inherits Rectangle {
             }
         }
         ta := TouchArea {
+            enabled: root.enabled;
             mouse-cursor: pointer;
             clicked => {
                 focus.focus();
@@ -1345,11 +1350,13 @@ export component DropdownRow inherits SettingRow {
     // A second line under each choice in the menu ("" for none): the output devices' adapters.
     in property <[string]> details;
     in property <int> selected;
+    in property <bool> enabled: true;
     Dropdown {
         label: root.label;
         setting: root.search;
         choices: root.choices;
         details: root.details;
         selected: root.selected;
+        enabled: root.enabled;
     }
 }

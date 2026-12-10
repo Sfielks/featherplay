@@ -13,6 +13,12 @@ Notable changes to featherplay, newest first. The format follows
   two lines before and after, a click on a line plays from it), growing upward from where it
   sits by the tray. It opens the way it was left. Unsynced lyrics scroll there, with Open in
   featherplay for the full view; the button hides while Settings > Show lyrics is off.
+- **Lyrics translated into your language** (by [Sfielks](https://github.com/Sfielks),
+  [#36](https://github.com/candygoogy/featherplay/pull/36)): Translate now puts a line in the
+  app's language under each lyric, and follows it when you change Settings > Language.
+  Settings > Lyrics > Translation language picks another of the app's languages instead.
+  Switching keeps the song playing, and the lines already translated into either language stay
+  for the session.
 
 ### Changed
 

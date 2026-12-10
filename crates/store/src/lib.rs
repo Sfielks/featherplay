@@ -26,7 +26,7 @@ pub use session::{
 pub use settings::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness, LyricsSize,
-    LyricsTranslationTarget, Renderer, Settings, SkipSilence, StreamingQuality, ThemeMode,
+    Renderer, Settings, SkipSilence, StreamingQuality, TRANSLATION_FOLLOWS_APP, ThemeMode,
 };
 pub use silence_cache::{SilenceCache, SongSilences};
 pub use window_place::WindowPlace;
