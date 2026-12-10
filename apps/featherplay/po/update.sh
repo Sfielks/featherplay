@@ -76,6 +76,9 @@ perl -e '
 slint=()
 while IFS= read -r f; do slint+=("$f"); done < <(find ui -name '*.slint' | sort)
 "$extractor" --no-default-translation-context -j -o "$pot" "${slint[@]}"
+# On Windows the extractor writes its references with backslashes (ui\pages\x.slint): the
+# same template must come out on every system, so they're turned into forward slashes.
+perl -i -pe 'tr{\\}{/} if /^#:/' "$pot"
 
 # 3. The languages.
 for po in po/*/LC_MESSAGES/featherplay.po; do
