@@ -51,8 +51,9 @@ Every feature, with its keys and where its setting is. The
 
 - A click usually plays at once: the song under the pointer, the next one in the queue and the
   one you left off on are fetched ahead.
-- Radio from any song, and similar songs (or the list again) when a list ends. Up next
-  reorders, removes and clears; Related shows songs like the one playing.
+- Radio from any song, and similar songs (or the list again) when a list ends; what you add to
+  the queue plays before them. Up next reorders, removes and clears, and a right-click on a
+  song there opens its menu; Related shows songs like the one playing.
 - Synced lyrics, from LRCLIB or YouTube Music, follow the song in its cover's colour; click a
   line to jump there. The line sung is a little larger than the rest, and the lines move up one
   just after another as it changes. They're looked up only while on screen, and never with

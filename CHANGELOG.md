@@ -19,6 +19,10 @@ Notable changes to featherplay, newest first. The format follows
   Settings > Lyrics > Translation language picks another of the app's languages instead.
   Switching keeps the song playing, and the lines already translated into either language stay
   for the session.
+- **A song menu on Up next's songs** (by [Sfielks](https://github.com/Sfielks),
+  [#32](https://github.com/candygoogy/featherplay/pull/32)): right-click an upcoming song for
+  the same menu as elsewhere. Its Play next moves the song to the front, with the usual
+  "Playing next" toast, instead of adding it a second time.
 
 ### Changed
 
@@ -32,6 +36,14 @@ Notable changes to featherplay, newest first. The format follows
 - **Lyrics that are timed by the word win more often**: an answer timed by the line no longer
   stops a slower source that may still bring word timing, and lyrics marked as synced without
   real timings no longer count as synced.
+- **Add to queue plays before Autoplay** (by [Sfielks](https://github.com/Sfielks),
+  [#32](https://github.com/candygoogy/featherplay/pull/32)): songs added to the queue now go
+  before the similar songs Autoplay added, with shuffle on too, and Up next's Autoplay divider
+  comes back after a restart. A song moved up with Play next from Up next is yours from then
+  on, so what you add later goes after it.
+- **The album stays in the lyrics view** (by [Sfielks](https://github.com/Sfielks),
+  [#32](https://github.com/candygoogy/featherplay/pull/32)): Now playing keeps the album and
+  year under the artists while the lyrics show, and the album link works there.
 
 ### Fixed
 
