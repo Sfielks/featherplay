@@ -16,8 +16,10 @@ use slint::{ComponentHandle, Image, Timer};
 use crate::app::Ctx;
 use crate::ui::NowPlayingData;
 
-/// The longest the first of the two waits for the second.
-const WAIT: Duration = Duration::from_millis(500);
+/// The longest the first of the two waits for the second before landing with a cached
+/// smaller cover (or empty placeholder) so a cold high-res CDN fetch never leaves the last
+/// track's art stuck on screen.
+const WAIT: Duration = Duration::from_millis(120);
 
 /// Sets a song's colours (`follow`).
 pub type Colours = Box<dyn FnOnce(&Rc<Ctx>)>;
@@ -113,20 +115,30 @@ fn set_colours(ctx: &Rc<Ctx>, url: &str, colours: Colours) {
     STATE.with(|s| s.borrow_mut().colours = url.to_owned());
 }
 
-/// The second may not come: whatever is held lands alone after `WAIT`.
+/// The second may not come in time: whatever is held lands after `WAIT`. When colours land
+/// without the full-size art yet, never leave the previous song's cover on screen: show any
+/// already-cached smaller cover for `url` (such as its Up next / bar thumbnail) or the empty
+/// placeholder until the full-size image arrives and hot-swaps in via `art_in`.
 fn wait(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     WAITING.with(|t| {
         t.start(slint::TimerMode::SingleShot, WAIT, move || {
-            let (url, art, colours) = STATE.with(|s| {
+            let (url, art, colours, stale_art) = STATE.with(|s| {
                 let mut s = s.borrow_mut();
-                (s.url.clone(), s.held_art.take(), s.held_colours.take())
+                let url = s.url.clone();
+                let art = s.held_art.take();
+                let colours = s.held_colours.take();
+                let stale_art = !url.is_empty() && s.art != url;
+                (url, art, colours, stale_art)
             });
             if let Some(colours) = colours {
                 set_colours(&c, &url, colours);
             }
             if let Some(art) = art {
                 set_art(&c, &url, art);
+            } else if stale_art {
+                let preview = c.covers.cached_largest(&url).unwrap_or_default();
+                set_art(&c, &url, preview);
             }
         })
     });

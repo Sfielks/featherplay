@@ -175,8 +175,10 @@ export global Theme {
     // so DWM's flat grey fallback never shows (distinct per material so switching Mica / Mica Alt
     // / Solid stays visually coherent even while unfocused).
     out property <color> popup-veil: backdrop == 3
-        ? (themed ? palette.menu.with-alpha(between(0.502, 0.58)) : pick(#16161A80, #F9F9FB94))
-        : (backdrop == 2 ? pick(#14141833, #FFFFFF4A) : (see-through ? pick(#16161A29, #FFFFFF40) : transparent));
+        ? (themed ? palette.menu.with-alpha(between(0.84, 0.86)) : pick(#141418D6, #F8F8FADE))
+        : (backdrop == 2
+            ? (themed ? palette.menu.with-alpha(between(0.80, 0.82)) : pick(#141418CC, #F8F8FAD1))
+            : (see-through ? (themed ? palette.menu.with-alpha(between(0.77, 0.82)) : pick(#141418C4, #F8F8FAD1)) : transparent));
     out property <color> popup-inactive: themed ? palette.menu : backdrop == 2
         ? pick(#141519, #EAECEF)
         : (backdrop == 1 ? pick(#1C1D21, #F3F3F6) : pick(#1A1A1D, #FAFAFC));

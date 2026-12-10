@@ -87,7 +87,7 @@ thread_local! {
 /// frozen clock they step. On the system's clock instead, the time text changed at frames set
 /// by how fast the machine ran, under a frozen clock (2026-11-20). Before Slint has a
 /// platform, the time since the first call.
-fn slint_now() -> Duration {
+pub(crate) fn slint_now() -> Duration {
     i_slint_core::context::with_global_context(
         || Err(i_slint_core::platform::PlatformError::NoPlatform),
         |ctx| ctx.platform().duration_since_start(),
@@ -131,6 +131,7 @@ pub fn init(ctx: &Rc<Ctx>) {
             }
         });
         show_position(&c, to);
+        crate::lyrics::seeked(&c);
         c.send(Action::SeekTo(to));
     });
     let c = ctx.clone();

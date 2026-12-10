@@ -26,7 +26,7 @@ import { Nav, PageKind, Frame } from "../nav.slint";
 import { Player } from "../player.slint";
 import { QueueData, UpNext, QueuePanel } from "../queue_panel.slint";
 import { SkeletonList, FadeIn } from "content.slint";
-import { LyricsData, LyricsState, LyricsView } from "lyrics.slint";
+import { LyricsData, LyricsState, LyricsStatusIcons, LyricsView } from "lyrics.slint";
 import { SettingsData } from "settings/data.slint";
 import { NotForMeButton, LikeButton } from "../not_for_me.slint";
 import { Immersive, LyricsIcons, LyricsMenu, LyricsMoreButton } from "../lyrics_menu.slint";
@@ -276,7 +276,7 @@ export component SideTabs inherits Rectangle {
         height: parent.height - 64px;
         opacity: root.lyrics-swapped ? 0 : root.lyrics-k;
         visible: self.opacity > 0;
-        shown: root.shown && root.tab == 2;
+        shown: root.shown && root.tab == 2 && !NowPlayingData.window-away;
         // Kept while Lyrics is the user's tab, the full view showing in its place too, as the
         // toggle's first frame made or dropped every line here when it wasn't (2026-12-02).
         active: root.panel-visible && (NowPlayingData.tab == 2 || self.opacity > 0);
@@ -286,7 +286,7 @@ export component SideTabs inherits Rectangle {
 // Whether lyrics are on screen: Now playing's full lyrics view, or the Lyrics tab picked in
 // Now playing's side panel or the frame's Up next panel, whichever the page shows and if it's
 // open, with the window neither minimized nor hidden in the tray; or the desktop lyrics'
-// strip, whatever the window shows. One instance, in
+// strip or the mini player's lyrics view, whatever the window shows. One instance, in
 // `AppWindow`, which passes its `minimized`; Rust asks for lyrics and times lines only while
 // it holds. It also keeps the full view through a lookup that began while it showed
 // (`LyricsData.held`), and the Lyrics pill's note for a few seconds (`LyricsData.hint`).
@@ -295,33 +295,43 @@ export component LyricsWatch {
     // The window's size: Now playing's picture is made for it before the page shows.
     in property <length> window-w;
     in property <length> window-h;
-    property <bool> main-live: LyricsData.on && ((NowPlayingData.tab == 2 && Frame.tabs-open) || LyricsData.wanted) && !Frame.hidden && !root.minimized;
-    property <bool> live: root.main-live || (LyricsData.on && LyricsData.desktop);
-    changed live => {
-        LyricsData.on-screen = self.live;
-        LyricsData.live-changed(self.live);
-    }
-    changed main-live => {
-        LyricsData.decorations-on-screen = self.main-live;
-        LyricsData.decorations-live-changed(self.main-live);
-        if (self.main-live && root.back) {
-            LyricsData.catching-up = true;
-        }
-    }
     // The window shows something: neither minimized nor hidden in the tray.
     property <bool> shown: !Frame.hidden && !root.minimized;
     // The window came back on screen less than a second ago (`back-timer`).
     property <bool> back;
+    property <bool> main-live: LyricsData.on && ((NowPlayingData.tab == 2 && Frame.tabs-open) || LyricsData.wanted) && self.shown;
+    property <bool> decorations-live: root.main-live || (LyricsData.on && LyricsData.mini);
+    property <bool> live: root.decorations-live || (LyricsData.on && LyricsData.desktop);
     // The window back on screen with a lyrics view in it: the lines catch up at once
     // (`LyricsData.catching-up`). Not when a view opens in a window already shown: its lines
     // were following the song meanwhile, and a line change in its first second eases. After
     // the hidden window's memory went, the view comes back a moment after the window does
     // (Rust fills Now playing and the lyrics again), so `back` lets that late view catch up too.
+    // Declared before `changed main-live` and `changed live` so `window-away`, `back` and
+    // `catching-up` are set before Rust updates `current`/`instrumental` on restore.
     changed shown => {
+        NowPlayingData.window-away = !self.shown;
         root.back = self.shown;
         if (self.shown && self.main-live) {
             LyricsData.catching-up = true;
         }
+        if (!self.shown) {
+            LyricsData.catching-up = false;
+        }
+    }
+    changed main-live => {
+        if (self.main-live && root.back) {
+            LyricsData.catching-up = true;
+        }
+        LyricsData.main-live-changed(self.main-live);
+    }
+    changed decorations-live => {
+        LyricsData.decorations-on-screen = self.decorations-live;
+        LyricsData.decorations-live-changed(self.decorations-live);
+    }
+    changed live => {
+        LyricsData.on-screen = self.live;
+        LyricsData.live-changed(self.live);
     }
     back-timer := Timer {
         interval: 1s;
@@ -338,7 +348,10 @@ export component LyricsWatch {
         LyricsData.held = self.showing;
         LyricsData.shown = self.showing;
     }
-    init => { LyricsData.shown = self.showing; }
+    init => {
+        LyricsData.shown = self.showing;
+        NowPlayingData.window-away = !self.shown;
+    }
     // A lookup a press waited on found nothing to show: the pill's note says why. A new
     // lookup, or lines, take it away. A lookup nobody pressed for shows no note.
     property <LyricsState> state: LyricsData.state;
@@ -366,8 +379,6 @@ export component LyricsWatch {
     changed track => { LyricsData.asked = false; }
     // Now playing's picture: whether it's wanted, the page it's for, the theme and the window's
     // size. None of them changes while a song plays.
-    property <bool> away: Frame.hidden || root.minimized;
-    changed away => { NowPlayingData.window-away = self.away; }
     property <bool> bd-keep: NowPlayingData.backdrop-keep;
     property <bool> bd-page: NowPlayingData.page-shown;
     property <bool> bd-theme: Theme.dark;
@@ -585,20 +596,18 @@ component LyricsExtraButton inherits Rectangle {
     }
 }
 
-// "Timed by line", first in the full view's tools while lyrics timed by the word were asked
-// for and the song's lines have none (`LyricsData.timed-by-line`): quiet, in the header's
-// second ink, no button shape; resting on it lights a tonal round and the tooltip says why,
-// with the lines' source.
-component TimedByLine inherits Rectangle {
+// Unified status indicator ("Timed by line", "Not synced", "Synced unavailable"), first in
+// the full view's header row left of the tools: quiet, in the header's second ink, no button
+// shape; resting on it lights a tonal round and the tooltip says why, with the lines' source.
+component LyricsStatus inherits Rectangle {
     in property <color> ink;
-    property <string> why: @tr("No timing by the word for this song from Lyrictified or Unison, so its lines light up whole.");
     width: lay.preferred-width;
     border-radius: self.height / 2;
     background: Theme.panel-state(false, ta.has-hover);
     animate background { duration: Theme.t-hover; }
     accessible-role: text;
-    accessible-label: @tr("Timed by line");
-    accessible-description: root.why;
+    accessible-label: LyricsData.status-label;
+    accessible-description: LyricsData.status-why;
     ta := TouchArea { }
     lay := HorizontalLayout {
         padding-left: Theme.s1;
@@ -609,12 +618,12 @@ component TimedByLine inherits Rectangle {
             y: (parent.height - self.height) / 2;
             width: 16px;
             height: 16px;
-            commands: LyricsDecorationIcons.lines;
+            commands: LyricsData.state == LyricsState.plain ? LyricsStatusIcons.not-synced : LyricsStatusIcons.lines;
             stroke-width: 1.8px;
             stroke: root.ink;
         }
         Body {
-            text: @tr("Timed by line");
+            text: LyricsData.status-label;
             font-size: 13px;
             font-weight: 600;
             color: root.ink;
@@ -624,15 +633,13 @@ component TimedByLine inherits Rectangle {
     }
     BarTip {
         over: ta.has-hover;
-        hint: LyricsData.credit == "" ? root.why : root.why + " " + LyricsData.credit + ".";
+        hint: LyricsData.credit == "" ? LyricsData.status-why : LyricsData.status-why + " " + LyricsData.credit + ".";
         wrap-at: 340px;
         under: true;
     }
 }
 
 global LyricsDecorationIcons {
-    // Three lines, the last shorter: lyrics lit a whole line at a time.
-    out property <string> lines: "M4 7.5 H20 M4 12 H20 M4 16.5 H14";
     // Two original 24 px-grid marks: scripts becoming an A (translation), and a line of
     // non-Latin text crossing an arrow into Latin letters (romanization).
     out property <string> translation: "M3.5 5.5 H13.5 M8.5 3 V5.5 M5 8.5 C6.4 11.7 9.1 14 12.5 15.4 M12.5 8.5 C11.3 12.2 8.3 15.3 4 17 M14 20 L17.5 10.5 L21 20 M15.2 16.8 H19.8";
@@ -1097,18 +1104,18 @@ export component NowPlayingPage inherits Rectangle {
         // with room for its label (a very narrow stage drops it: the bar's Up next has it).
         property <length> tools-room: 2 * (root.head-end - lyrics-pill.width - Theme.s3 - (root.full || root.immersive ? lyrics-actions.preferred-width + Theme.s3 : 0px) - root.stage-w / 2);
         property <bool> source-wanted: Player.has-track && QueueData.playing-from != "";
-        // "Timed by line" left of the tools when it applies (`by-line`), giving way to
-        // "Playing from" when both don't fit. Its room is kept from the moment it may come
-        // (`by-line-room`), while Lyrictified and Unison may still answer, so its late arrival
-        // never narrows "Playing from".
-        property <length> by-line-w: by-line-measure.preferred-width + 32px + Theme.s2;
-        property <bool> by-line-room: (root.full || root.immersive) && LyricsData.may-be-timed-by-line && (stage.tools-room - 2 * stage.by-line-w >= 96px || (stage.tools-room - 2 * stage.by-line-w >= 0 && !(stage.source-wanted && stage.tools-room >= 96px)));
-        property <bool> by-line-shown: stage.by-line-room && LyricsData.timed-by-line;
-        property <length> source-room: stage.tools-room - (stage.by-line-room ? 2 * stage.by-line-w : 0px);
+        // Unified lyrics status ("Timed by line", "Not synced", "Synced unavailable") left of
+        // the tools in the same header row, giving way to "Playing from" when both don't fit.
+        // Its room is reserved while word-timed sources may still answer (`may-have-status`),
+        // so late arrival never shifts "Playing from".
+        property <length> status-w: status-measure.preferred-width + 32px + Theme.s2;
+        property <bool> status-room: (root.full || root.immersive) && LyricsData.may-have-status && (stage.tools-room - 2 * stage.status-w >= 96px || (stage.tools-room - 2 * stage.status-w >= 0 && !(stage.source-wanted && stage.tools-room >= 96px)));
+        property <bool> status-shown: stage.status-room && LyricsData.has-status;
+        property <length> source-room: stage.tools-room - (stage.status-room ? 2 * stage.status-w : 0px);
         property <bool> source-shown: stage.source-wanted && stage.source-room >= 96px;
-        by-line-measure := Body {
+        status-measure := Body {
             visible: false;
-            text: @tr("Timed by line");
+            text: LyricsData.status-label;
             font-size: 13px;
             font-weight: 600;
             accessible-role: none;
@@ -1353,7 +1360,7 @@ export component NowPlayingPage inherits Rectangle {
         // Stacked, under the header, the cover's left edge and the stage's width.
         if root.warm || root.lyr > 0: LyricsView {
             visible: root.reveal > 0;
-            shown: root.lyr > 0;
+            shown: root.lyr > 0 && !NowPlayingData.window-away;
             x: root.lines-x;
             y: root.lines-y;
             width: root.lines-w;
@@ -1385,15 +1392,15 @@ export component NowPlayingPage inherits Rectangle {
         // Translate, Romanize, Immersive mode and the lyrics menu's ⋯, left of the pill while the
         // lyrics show. Romanize only when a line is in another script. In immersive mode on a
         // song without lyrics, Immersive mode alone: the way out stays under the pointer.
-        TimedByLine {
-            x: lyrics-actions.x - stage.by-line-w;
+        LyricsStatus {
+            x: lyrics-actions.x - stage.status-w;
             y: root.head-y;
             height: root.head-control;
             ink: root.ink2;
             visible: self.opacity > 0;
             opacity: root.chrome * self.appear;
-            // Fades in, said once Lyrictified and Unison have answered after the lines showed.
-            property <float> appear: stage.by-line-shown ? 1 : 0;
+            // Fades in cleanly, including once Lyrictified and Unison finish answering.
+            property <float> appear: stage.status-shown ? 1 : 0;
             animate appear { duration: Theme.t-fast; easing: Curves.ease-out; }
         }
         lyrics-actions := HorizontalLayout {
@@ -1442,9 +1449,9 @@ export component NowPlayingPage inherits Rectangle {
         }
     }
     // Where the header's controls are, for the window's hit test while they're in its top row:
-    // the pill with the buttons left of it ("Timed by line" too), and "Playing from".
+    // the pill with the buttons left of it (status indicator too), and "Playing from".
     property <length> source-w;
-    property <length> controls-x: root.full ? lyrics-actions.x - (stage.by-line-shown ? stage.by-line-w : 0px) : lyrics-pill.x;
+    property <length> controls-x: root.full ? lyrics-actions.x - (stage.status-shown ? stage.status-w : 0px) : lyrics-pill.x;
     property <length> controls-w: lyrics-pill.visible ? lyrics-pill.x + lyrics-pill.width - root.controls-x : 0px;
     property <length> source-hit-w: stage.source-shown ? root.source-w : 0px;
     function tell-row() {

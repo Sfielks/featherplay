@@ -123,6 +123,9 @@ pub struct Settings {
     /// Desktop lyrics: the strip above other apps, and how it was left.
     #[serde(deserialize_with = "lenient")]
     pub desktop_lyrics: DesktopLyrics,
+    /// The mini player opens expanded to its synced-lyrics view (off by default).
+    #[serde(deserialize_with = "lenient")]
+    pub mini_lyrics: bool,
     /// When a list (not a radio) runs out with Repeat off, play on with a radio of its last
     /// track (on by default); off, the list restarts from the top.
     pub autoplay: bool,
@@ -623,6 +626,7 @@ impl Default for Settings {
             lyrics_translation: false,
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
+            mini_lyrics: false,
             autoplay: true,
             pins: BTreeMap::new(),
             check_for_updates: true,
@@ -1108,6 +1112,28 @@ mod tests {
             let s: Settings =
                 toml::from_str(&format!("volume = 0.5\ncard_size = {bad}\n")).unwrap();
             assert_eq!(s.card_size, CardSize::Standard, "{bad}");
+            assert_eq!(s.volume, 0.5);
+        }
+    }
+
+    #[test]
+    fn mini_lyrics_defaults_roundtrips_and_falls_back_leniently() {
+        assert!(!Settings::default().mini_lyrics);
+
+        for want in [false, true] {
+            let s: Settings = toml::from_str(&format!("mini_lyrics = {want}\n")).unwrap();
+            assert_eq!(s.mini_lyrics, want);
+            let encoded = toml::to_string(&s).unwrap();
+            assert!(
+                encoded.contains(&format!("mini_lyrics = {want}")),
+                "{encoded}"
+            );
+        }
+
+        for bad in ["\"yes\"", "1", "[]"] {
+            let s: Settings =
+                toml::from_str(&format!("volume = 0.5\nmini_lyrics = {bad}\n")).unwrap();
+            assert!(!s.mini_lyrics, "{bad}");
             assert_eq!(s.volume, 0.5);
         }
     }

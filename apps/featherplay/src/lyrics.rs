@@ -72,8 +72,11 @@ const INSTRUMENTAL_GAP: Duration = Duration::from_secs(10);
 const INSTRUMENTAL_SETTLE: Duration = Duration::from_millis(800);
 /// Fade synced lyrics back in this long before the next sung line starts.
 const INSTRUMENTAL_LEAD_IN: Duration = Duration::from_millis(1200);
+/// Hold back an instrumental fade-out this long after resuming playback or seeking, so
+/// pressing Play or scrubbing into a break never blanks visible lyrics at once.
+const INSTRUMENTAL_GRACE: Duration = Duration::from_secs(3);
 /// Estimated singing duration for a line-timed line with no explicit end or gap line after it.
-const LINE_SING_ESTIMATE: Duration = Duration::from_secs(4);
+const LINE_SING_ESTIMATE: Duration = Duration::from_secs(6);
 
 /// Lookups started this session (LRCLIB and the song's own lyrics, or LRCLIB asked again):
 /// what the tests count.
@@ -106,6 +109,11 @@ struct State {
     generation: u64,
     retry: Retry,
     words_pending: WordsPending,
+    /// Whether sound was playing on the last state update (to detect resume from pause/stop).
+    was_audible: bool,
+    /// Slint-clock deadline until which an instrumental break stays visible (`LeadIn`) after a
+    /// resume or seek.
+    grace_until: Option<Duration>,
 }
 
 /// The lookup whose sources of timing by the word (Lyrictified, Unison) may still answer,
@@ -205,6 +213,16 @@ pub fn init(ctx: &Rc<Ctx>) {
     let data = ui.global::<LyricsData>();
     let c = ctx.clone();
     data.on_live_changed(move |live| live_changed(&c, live));
+    enrich::init(ctx, &data);
+    let c = ctx.clone();
+    data.on_decorations_live_changed(move |live| {
+        enrich::live_changed(&c, live);
+        if !live {
+            TICK.with(Timer::stop);
+        } else if STATE.with(|s| s.borrow().live) {
+            sync(&c);
+        }
+    });
     let c = ctx.clone();
     data.on_seek_line(move |i| seek_line(&c, i));
     let c = ctx.clone();
@@ -219,7 +237,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     data.on_reset(move || settings::reset_lyrics(&c));
     let c = ctx.clone();
     data.on_open_page(move |url| lookup::open_page(&c, &url));
-    enrich::init(ctx, &data);
+    // Enrich callbacks are wired above (`enrich::init` + `on_decorations_live_changed`).
     choose::init(ctx, &ui);
     let c = ctx.clone();
     data.on_retry(move || {
@@ -277,7 +295,7 @@ pub fn turn_grounds(ui: &crate::ui::AppWindow, seed: Option<Lch>) {
 
 /// Plain lyrics as lines, in the synced lines' type: blank lines between verses kept as one
 /// gap ("").
-fn plain_lines(text: &str) -> Vec<SharedString> {
+pub(crate) fn plain_lines(text: &str) -> Vec<SharedString> {
     let mut out: Vec<SharedString> = Vec::new();
     for line in text.lines().map(str::trim) {
         if line.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
@@ -299,10 +317,12 @@ pub fn on_changed(ctx: &Rc<Ctx>, on: bool) {
     let data = ui.global::<LyricsData>();
     if !on {
         data.set_full(false);
+        data.set_mini(false);
     }
     data.set_on(on);
     data.set_lrclib(settings::lyrics_lrclib());
     data.set_word_timed(settings::lyrics_word_timed());
+    crate::mini::lyrics_setting_changed(ctx, on);
 }
 
 /// The tab came on screen, or left it. Never on screen with lyrics off in Settings.
@@ -314,6 +334,7 @@ pub fn live_changed(ctx: &Rc<Ctx>, live: bool) {
         s.live = live;
         if !live {
             s.retry.closed();
+            s.grace_until = None;
             RESYNC.with(Timer::stop);
             // A lookup still waiting is dropped; reopening looks the track up.
             if stop_wait() {
@@ -354,11 +375,20 @@ fn ask_again(ctx: &Rc<Ctx>) {
 /// goes back to idle for a new track, so the Lyrics toggles never say "No lyrics" for a song
 /// that wasn't looked up.
 pub fn player_changed(ctx: &Rc<Ctx>) {
-    let current = ctx.with_player(|s| s.and_then(|s| s.current.as_ref()).map(|t| t.id.clone()));
+    let (current, audible) = ctx.with_player(|s| {
+        s.map_or((None, false), |s| {
+            (s.current.as_ref().map(|t| t.id.clone()), s.audible)
+        })
+    });
     playing(current.as_ref());
     let (live, shown) = STATE.with(|s| {
-        let s = s.borrow();
-        (s.live, s.shown.clone())
+        let mut s = s.borrow_mut();
+        let live = s.live;
+        if !live {
+            s.was_audible = audible;
+            s.grace_until = None;
+        }
+        (live, s.shown.clone())
     });
     if live {
         show(ctx, true);
@@ -427,6 +457,7 @@ fn show(ctx: &Rc<Ctx>, wait: bool) {
             s.words = Rc::from([]);
             s.line_ends = Rc::from([]);
             s.nudge_ms = nudge_ms;
+            s.grace_until = None;
         });
         set_instrumental(&data, Instrumental::Active, -2);
         show_timing(&data, nudge_ms);
@@ -441,7 +472,8 @@ fn show(ctx: &Rc<Ctx>, wait: bool) {
                 });
                 match known {
                     Some(Some(found)) => {
-                        fill(ctx, &data, &track.id, &found, false);
+                        let at_once = bar::position().is_some_and(|p| !p.is_zero());
+                        fill_with(ctx, &data, &track.id, &found, false, at_once);
                         if found.synced_unavailable() {
                             resync_later(ctx, &track.id, Again::Synced);
                         }
@@ -464,13 +496,27 @@ fn show(ctx: &Rc<Ctx>, wait: bool) {
 }
 
 /// Puts `found` on the tab; `in_place` for the shown track's lyrics swapped for better ones:
-/// its lines come all at once, so the view stays on the line playing.
+/// its lines come all at once, so the view stays on the line playing and keeps any manual scroll.
 fn fill(ctx: &Rc<Ctx>, data: &LyricsData, id: &TrackId, found: &Found, in_place: bool) {
+    fill_with(ctx, data, id, found, in_place, in_place);
+}
+
+fn fill_with(
+    ctx: &Rc<Ctx>,
+    data: &LyricsData,
+    id: &TrackId,
+    found: &Found,
+    in_place: bool,
+    at_once: bool,
+) {
     let nudge_ms = STATE.with(|s| s.borrow().nudge_ms);
     show_credit(data, found, nudge_ms);
     data.set_picked(found.picked);
     data.set_synced_unavailable(found.synced_unavailable());
     data.set_words_pending(STATE.with(|s| s.borrow().words_pending.for_track(id)));
+    if !in_place {
+        data.set_track_gen(data.get_track_gen().wrapping_add(1));
+    }
     // Lines timed by the word are drawn word by word; any other lyrics start clean. The words
     // go with the lines they were made with (`Found::timed`): one entry each, or none at all.
     // A line that can't be drawn piece by piece (`drawn_by_the_word`) has none, and shows whole.
@@ -502,9 +548,14 @@ fn fill(ctx: &Rc<Ctx>, data: &LyricsData, id: &TrackId, found: &Found, in_place:
         Some(Lyrics::Synced(lines)) => {
             let source: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
             let texts: Vec<SharedString> = source.iter().map(|text| text.as_str().into()).collect();
-            data.set_current(-1);
-            data.set_lines(ModelRc::from(feed(texts, in_place)));
+            let current = bar::position()
+                .and_then(|at| nudged_line_at(lines, at, nudge_ms).0)
+                .map_or(-1, |i| i32::try_from(i).unwrap_or(-1));
             STATE.with(|s| s.borrow_mut().lines = Rc::from(lines.as_slice()));
+            if data.get_current() != current {
+                data.set_current(current);
+            }
+            data.set_lines(ModelRc::from(feed(texts, at_once)));
             data.set_state(LyricsState::Synced);
             enrich::lines_changed(ctx, data, id, source);
         }
@@ -516,7 +567,7 @@ fn fill(ctx: &Rc<Ctx>, data: &LyricsData, id: &TrackId, found: &Found, in_place:
             data.set_plain(text.as_str().into());
             data.set_plain_lines(ModelRc::from(feed(
                 source.iter().map(|line| line.as_str().into()).collect(),
-                in_place,
+                at_once,
             )));
             set_instrumental(data, Instrumental::Active, -2);
             data.set_state(LyricsState::Plain);
@@ -663,11 +714,16 @@ fn time_words(
     if data.get_progress() != progress {
         data.set_progress(progress);
     }
+    crate::mini::progress_changed(progress);
     let sung_until = current
         .and_then(|i| words.get(i))
-        .and_then(|parts| parts.last())
-        .map(|p| ms(p.end));
-    if live && audible && !SNAPSHOT.with(Cell::get) && sung_until.is_some_and(|end| progress < end)
+        .and_then(|parts| parts.iter().map(|p| p.end).max())
+        .map(ms);
+    if live
+        && (data.get_decorations_on_screen() || data.get_mini())
+        && audible
+        && !SNAPSHOT.with(Cell::get)
+        && sung_until.is_some_and(|end| progress < end)
     {
         let weak = Rc::downgrade(ctx);
         TICK.with(|t| {
@@ -682,7 +738,8 @@ fn time_words(
     }
 }
 
-/// One step of the words' clock; it stops itself once the line playing has been sung.
+/// One step of the words' clock; it stops itself once the line playing has been sung or every
+/// view that shows word-timed lyrics leaves the screen.
 fn tick(ctx: &Rc<Ctx>) {
     let (words, nudge_ms) = STATE.with(|s| {
         let s = s.borrow();
@@ -693,13 +750,18 @@ fn tick(ctx: &Rc<Ctx>) {
         return;
     };
     let data = ui.global::<LyricsData>();
+    if !data.get_decorations_on_screen() && !data.get_mini() {
+        TICK.with(Timer::stop);
+        return;
+    }
     let progress = progress_ms(at, nudge_ms);
     data.set_progress(progress);
+    crate::mini::progress_changed(progress);
     let sung = usize::try_from(data.get_current())
         .ok()
         .and_then(|i| words.get(i))
-        .and_then(|parts| parts.last())
-        .is_none_or(|p| progress >= ms(p.end));
+        .and_then(|parts| parts.iter().map(|p| p.end).max())
+        .is_none_or(|end| progress >= ms(end));
     if sung {
         TICK.with(Timer::stop);
     }
@@ -761,11 +823,24 @@ fn stop_feed() {
     FEEDING.with(|f| f.borrow_mut().take());
 }
 
-/// Times the lines (`time_lines`) and shows the change on the desktop lyrics' strip, if it
-/// shows.
-fn sync(ctx: &Rc<Ctx>) {
+/// Times the lines (`time_lines`) and shows the change on the desktop lyrics' strip and the
+/// mini player's lyrics view, if either shows.
+pub(crate) fn sync(ctx: &Rc<Ctx>) {
     time_lines(ctx);
     crate::desktop_lyrics::refresh(ctx);
+    crate::mini::lyrics_changed(ctx);
+}
+
+/// The user sought the song (the bar's seek line or a click on a lyric line): holds any
+/// instrumental fade-out for `INSTRUMENTAL_GRACE` and updates the views immediately.
+pub(crate) fn seeked(ctx: &Rc<Ctx>) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.live {
+            s.grace_until = Some(bar::slint_now() + INSTRUMENTAL_GRACE);
+        }
+    });
+    sync(ctx);
 }
 
 /// The synced lines shown now (empty for plain lyrics, none, or while looking).
@@ -797,17 +872,17 @@ fn known_line_ends(lines: &[Line], words: &[Vec<Part>]) -> Vec<Option<Duration>>
         .iter()
         .enumerate()
         .map(|(i, _)| {
-            let last = words[i].last()?;
+            let latest = words[i].iter().max_by_key(|p| (p.end, p.start))?;
             let next_start = lines.get(i + 1).map(|l| l.start);
-            if next_start == Some(last.end)
-                && last.end.saturating_sub(last.start) >= INSTRUMENTAL_GAP
+            if next_start == Some(latest.end)
+                && latest.end.saturating_sub(latest.start) >= INSTRUMENTAL_GAP
             {
-                let est = (last.start + Duration::from_secs(1))
+                let est = (latest.start + Duration::from_secs(1))
                     .max(lines[i].start + LINE_SING_ESTIMATE)
-                    .min(last.end);
+                    .min(latest.end);
                 return Some(est);
             }
-            Some(last.end)
+            Some(latest.end)
         })
         .collect()
 }
@@ -917,14 +992,68 @@ fn set_instrumental(data: &LyricsData, mode: Instrumental, line: i32) {
     if data.get_instrumental() != faded {
         data.set_instrumental(faded);
     }
+    if !gap {
+        if !data.get_next_peek().is_empty() {
+            data.set_next_peek(SharedString::new());
+        }
+        if data.get_next_peek_index() != -1 {
+            data.set_next_peek_index(-1);
+        }
+    }
+}
+
+/// First non-empty synced line after `current`, for the instrumental break overlay's "Next" cue.
+fn next_non_empty(lines: &[Line], current: i32) -> (String, i32) {
+    let start = usize::try_from(current + 1).unwrap_or(0);
+    for (i, line) in lines.iter().enumerate().skip(start) {
+        let trimmed = line.text.trim();
+        if !trimmed.is_empty() {
+            return (trimmed.to_owned(), i32::try_from(i).unwrap_or(-1));
+        }
+    }
+    (String::new(), -1)
 }
 
 /// Marks the line playing now and arms the timer for the next one, while sound plays and
 /// the tab is on screen.
 fn time_lines(ctx: &Rc<Ctx>) {
-    let (lines, line_ends, live, nudge_ms) = STATE.with(|s| {
-        let s = s.borrow();
-        (s.lines.clone(), s.line_ends.clone(), s.live, s.nudge_ms)
+    let (audible, speed, duration) = ctx.with_player(|s| {
+        s.map_or((false, 1.0, None), |s| {
+            (
+                s.audible,
+                s.speed,
+                s.current.as_ref().and_then(|t| t.duration),
+            )
+        })
+    });
+    let (lines, line_ends, live, nudge_ms, grace_rem) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let resumed = !s.was_audible && audible;
+        s.was_audible = audible;
+        let grace_rem = if !s.live || !audible || SNAPSHOT.with(Cell::get) {
+            s.grace_until = None;
+            None
+        } else {
+            let now = bar::slint_now();
+            if resumed {
+                s.grace_until = Some(now + INSTRUMENTAL_GRACE);
+            }
+            let rem = s
+                .grace_until
+                .and_then(|u| u.checked_sub(now))
+                .filter(|d| !d.is_zero());
+            if rem.is_none() {
+                s.grace_until = None;
+            }
+            rem
+        };
+        (
+            s.lines.clone(),
+            s.line_ends.clone(),
+            s.live,
+            s.nudge_ms,
+            grace_rem,
+        )
     });
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<LyricsData>();
@@ -939,21 +1068,33 @@ fn time_lines(ctx: &Rc<Ctx>) {
     if data.get_current() != current {
         data.set_current(current);
     }
-    let (audible, speed, duration) = ctx.with_player(|s| {
-        s.map_or((false, 1.0, None), |s| {
-            (
-                s.audible,
-                s.speed,
-                s.current.as_ref().and_then(|t| t.duration),
-            )
-        })
-    });
-    let (mode, next_gap) = if live && audible {
+    let (mut mode, mut next_gap) = if live && audible {
         instrumental_at(&lines, &line_ends, nudge_ms, duration, at)
     } else {
         (Instrumental::Active, None)
     };
+    if mode == Instrumental::Break
+        && let Some(rem) = grace_rem
+    {
+        mode = Instrumental::LeadIn;
+        let grace_at = at + rem.mul_f32(speed.max(0.5));
+        next_gap = Some(match next_gap {
+            Some(exit) => grace_at.min(exit),
+            None => grace_at,
+        });
+    } else if mode != Instrumental::Break && grace_rem.is_some() {
+        STATE.with(|s| s.borrow_mut().grace_until = None);
+    }
     set_instrumental(&data, mode, current);
+    if mode != Instrumental::Active {
+        let (peek_text, peek_idx) = next_non_empty(&lines, current);
+        if data.get_next_peek().as_str() != peek_text {
+            data.set_next_peek(peek_text.into());
+        }
+        if data.get_next_peek_index() != peek_idx {
+            data.set_next_peek_index(peek_idx);
+        }
+    }
     time_words(
         ctx,
         &data,
@@ -1003,7 +1144,7 @@ fn seek_line(ctx: &Rc<Ctx>, i: i32) {
     // The bar's seek: it moves the clock at once and tells the controller.
     let fraction = to.as_secs_f64() / duration.as_secs_f64();
     ui.global::<Player>().invoke_seek(fraction as f32);
-    sync(ctx);
+    seeked(ctx);
 }
 
 /// The lookup for `id`, on screen, found nothing: the view says why, and if LRCLIB was down
@@ -1236,6 +1377,8 @@ pub enum SnapshotLyrics {
     WordsJapanese,
     /// Synced Japanese sample lines with romanization and English translation under them.
     Enriched,
+    /// The same enriched Japanese sample lines with character/word timing (for mini-player snapshot).
+    EnrichedWords,
     /// The same lines just after Translate was turned on: the English on its way.
     Translating,
     Plain,
@@ -1293,23 +1436,30 @@ pub fn show_for_snapshot(ctx: &Rc<Ctx>, kind: SnapshotLyrics) {
             }
             .linked(unison_credit_for_snapshot())
         }),
-        SnapshotLyrics::Enriched | SnapshotLyrics::Translating => Ok(Found {
-            lyrics: Some(Lyrics::Synced(
-                enrich::SNAPSHOT_LINES
-                    .iter()
-                    .zip(0u32..)
-                    // Four seconds apart, the sixth one playing at the bar's time.
-                    .map(|((text, _, _), n)| Line {
-                        start: (bar::position().unwrap_or_default() + Duration::from_secs(4) * n)
-                            .saturating_sub(Duration::from_secs(20)),
-                        text: (*text).into(),
-                    })
-                    .collect(),
-            )),
-            credit: tr!("Lyrics from LRCLIB").into(),
-            keep: true,
-            ..Found::default()
-        }),
+        SnapshotLyrics::Enriched | SnapshotLyrics::EnrichedWords | SnapshotLyrics::Translating => {
+            let lines: Vec<Line> = enrich::SNAPSHOT_LINES
+                .iter()
+                .zip(0u32..)
+                // Four seconds apart, the sixth one playing at the bar's time.
+                .map(|((text, _, _), n)| Line {
+                    start: (bar::position().unwrap_or_default() + Duration::from_secs(4) * n)
+                        .saturating_sub(Duration::from_secs(20)),
+                    text: (*text).into(),
+                })
+                .collect();
+            let words = if kind == SnapshotLyrics::EnrichedWords {
+                snapshot_words(&lines)
+            } else {
+                Vec::new()
+            };
+            Ok(Found {
+                words,
+                lyrics: Some(Lyrics::Synced(lines)),
+                credit: tr!("Lyrics from LRCLIB").into(),
+                keep: true,
+                ..Found::default()
+            })
+        }
         SnapshotLyrics::Plain => lookup(false),
         SnapshotLyrics::Outage => lookup(false).map(|f| Found { keep: false, ..f }),
         SnapshotLyrics::None => Ok(Found {
@@ -1359,11 +1509,17 @@ pub fn show_for_snapshot(ctx: &Rc<Ctx>, kind: SnapshotLyrics) {
                 s.generation += 1;
             });
             live_changed(ctx, true);
-            if matches!(kind, SnapshotLyrics::Enriched | SnapshotLyrics::Translating) {
+            if matches!(
+                kind,
+                SnapshotLyrics::Enriched
+                    | SnapshotLyrics::EnrichedWords
+                    | SnapshotLyrics::Translating
+            ) {
                 enrich::show_for_snapshot(
                     &ui.global::<LyricsData>(),
                     kind == SnapshotLyrics::Translating,
                 );
+                crate::mini::lyrics_changed(ctx);
             }
         }
         Err(e) => log!("{e}"),
@@ -1560,20 +1716,20 @@ mod tests {
             (Instrumental::Active, None)
         );
 
-        // Line-timed without empty spacer: 14 s span (4 s singing + 10 s gap) fades at 14.8 s.
-        let implicit_long = [line(10_000, "Line 1"), line(24_000, "Line 2")];
+        // Line-timed without empty spacer: 16 s span (6 s singing + 10 s gap) fades at 16.8 s.
+        let implicit_long = [line(10_000, "Line 1"), line(26_000, "Line 2")];
         assert_eq!(
-            instrumental_at(&implicit_long, &[], 0, Some(ms(30_000)), ms(12_000)),
-            (Instrumental::Active, Some(ms(14_800)))
+            instrumental_at(&implicit_long, &[], 0, Some(ms(35_000)), ms(12_000)),
+            (Instrumental::Active, Some(ms(16_800)))
         );
         assert_eq!(
-            instrumental_at(&implicit_long, &[], 0, Some(ms(30_000)), ms(15_000)),
-            (Instrumental::Break, Some(ms(22_800)))
+            instrumental_at(&implicit_long, &[], 0, Some(ms(35_000)), ms(17_000)),
+            (Instrumental::Break, Some(ms(24_800)))
         );
-        // 13 s span (4 s singing + 9 s gap): stays visible.
-        let implicit_short = [line(10_000, "Line 1"), line(23_000, "Line 2")];
+        // 15 s span (slow line, 6 s singing + 9 s gap): stays visible.
+        let implicit_short = [line(10_000, "Line 1"), line(25_000, "Line 2")];
         assert_eq!(
-            instrumental_at(&implicit_short, &[], 0, Some(ms(30_000)), ms(18_000)),
+            instrumental_at(&implicit_short, &[], 0, Some(ms(35_000)), ms(18_000)),
             (Instrumental::Active, None)
         );
     }
@@ -1607,19 +1763,19 @@ mod tests {
             instrumental_at(&trailing, &[], 0, Some(ms(36_000)), ms(24_000)),
             (Instrumental::Break, None)
         );
-        // Line-timed without trailing empty line: estimates 4 s singing + 0.8 s settle, requiring
-        // >= 10 s remaining after `est_end` (20 s + 4 s = 24 s; 60 - 24 = 36 s >= 10 s -> 24.8 s).
+        // Line-timed without trailing empty line: estimates 6 s singing + 0.8 s settle, requiring
+        // >= 10 s remaining after `est_end` (20 s + 6 s = 26 s; 60 - 26 = 34 s >= 10 s -> 26.8 s).
         assert_eq!(
             instrumental_at(&lines, &[], 0, Some(ms(60_000)), ms(21_000)),
-            (Instrumental::Active, Some(ms(24_800)))
+            (Instrumental::Active, Some(ms(26_800)))
         );
         assert_eq!(
-            instrumental_at(&lines, &[], 0, Some(ms(60_000)), ms(24_800)),
+            instrumental_at(&lines, &[], 0, Some(ms(60_000)), ms(26_800)),
             (Instrumental::Break, None)
         );
-        // Line-timed outro with only 9 s left after `est_end` (20 + 4 = 24 s, dur = 33 s): stays visible.
+        // Line-timed outro with only 9 s left after `est_end` (20 + 6 = 26 s, dur = 35 s): stays visible.
         assert_eq!(
-            instrumental_at(&lines, &[], 0, Some(ms(33_000)), ms(28_000)),
+            instrumental_at(&lines, &[], 0, Some(ms(35_000)), ms(28_000)),
             (Instrumental::Active, None)
         );
     }
@@ -1644,14 +1800,14 @@ mod tests {
             }],
         ];
         let ends = known_line_ends(&lines, &words);
-        assert_eq!(ends, vec![Some(ms(14_000)), Some(ms(36_000))]);
+        assert_eq!(ends, vec![Some(ms(16_000)), Some(ms(36_000))]);
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(16_000)),
+            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(17_000)),
             (Instrumental::Break, Some(ms(33_800)))
         );
 
-        // Long line whose final word starts at 15 s (past `start + 4 s`) with missing closing
-        // stamp to 27 s: estimated end stays past `last.start + 1 s` (16 s), never before it.
+        // Long line whose final word starts at 15 s (past `start + 6 s` -> 16 s) with missing
+        // closing stamp to 27 s: estimated end stays past `last.start + 1 s` (16 s), never before it.
         let long_lines = [line(10_000, "A long held line"), line(27_000, "Next")];
         let long_words = vec![
             vec![
@@ -1685,5 +1841,58 @@ mod tests {
             instrumental_at(&long_lines, &long_ends, 0, Some(ms(35_000)), ms(16_800)),
             (Instrumental::Break, Some(ms(25_800)))
         );
+    }
+
+    #[test]
+    fn known_line_ends_uses_max_end_across_overlapping_parts() {
+        let ms = Duration::from_millis;
+        let lines = [line(10_000, "Main vocal (bg)"), line(27_000, "Next")];
+        // Background span ends earlier (13 s) than the main vocal span (16 s) that precedes it.
+        let words = vec![
+            vec![
+                Part {
+                    start: ms(10_000),
+                    end: ms(16_000),
+                    text: "Main vocal".into(),
+                    spaced: false,
+                },
+                Part {
+                    start: ms(11_000),
+                    end: ms(13_000),
+                    text: "(bg)".into(),
+                    spaced: true,
+                },
+            ],
+            vec![Part {
+                start: ms(27_000),
+                end: ms(29_000),
+                text: "Next".into(),
+                spaced: false,
+            }],
+        ];
+        let ends = known_line_ends(&lines, &words);
+        assert_eq!(ends, vec![Some(ms(16_000)), Some(ms(29_000))]);
+        // At 14.5 s (past the trailing bg span, still inside the main vocal): stays Active,
+        // entering Break only at 16.8 s (max end 16 s + 0.8 s settle).
+        assert_eq!(
+            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(14_500)),
+            (Instrumental::Active, Some(ms(16_800)))
+        );
+    }
+
+    #[test]
+    fn next_non_empty_skips_spacers_and_handles_end_of_song() {
+        let lines = [
+            line(1_000, "First line"),
+            line(3_000, ""),
+            line(5_000, "Second line"),
+            line(8_000, "   "),
+            line(11_000, "Third line"),
+        ];
+
+        assert_eq!(next_non_empty(&lines, -1), ("First line".into(), 0));
+        assert_eq!(next_non_empty(&lines, 0), ("Second line".into(), 2));
+        assert_eq!(next_non_empty(&lines, 2), ("Third line".into(), 4));
+        assert_eq!(next_non_empty(&lines, 4), (String::new(), -1));
     }
 }

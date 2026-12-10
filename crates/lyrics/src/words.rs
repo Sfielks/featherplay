@@ -56,6 +56,33 @@ struct Raw {
     spaced: bool,
 }
 
+/// A piece of a line collected while walking TTML, before untimed pieces get times.
+enum Item {
+    Timed(Raw),
+    Untimed {
+        text: String,
+        spaced: bool,
+        inherited_begin: Option<Duration>,
+        inherited_end: Option<Duration>,
+    },
+}
+
+impl Item {
+    fn spaced(&self) -> bool {
+        match self {
+            Item::Timed(r) => r.spaced,
+            Item::Untimed { spaced, .. } => *spaced,
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Item::Timed(r) => &r.text,
+            Item::Untimed { text, .. } => text,
+        }
+    }
+}
+
 /// The pieces of one line as they are read, and the spaces between them.
 #[derive(Default)]
 struct Pieces {
@@ -94,6 +121,157 @@ impl Pieces {
     }
 }
 
+/// Timed and untimed pieces of one TTML `<p>` line in document order.
+#[derive(Default)]
+struct TtmlPieces {
+    items: Vec<Item>,
+    has_timed: bool,
+    pending_space: bool,
+}
+
+impl TtmlPieces {
+    fn space(&mut self) {
+        if !self.items.is_empty() {
+            self.pending_space = true;
+        }
+    }
+
+    fn push_text(&mut self, raw: &str) -> Option<(String, bool)> {
+        let lead = raw.starts_with(char::is_whitespace);
+        let trail = raw.ends_with(char::is_whitespace);
+        let text = collapse(std::iter::once(raw));
+        if text.is_empty() {
+            if lead || trail {
+                self.space();
+            }
+            return None;
+        }
+        let spaced = !self.items.is_empty() && (self.pending_space || lead);
+        self.pending_space = trail;
+        Some((text, spaced))
+    }
+
+    fn timed(&mut self, raw: &str, start: Duration, end: Option<Duration>) {
+        if let Some((text, spaced)) = self.push_text(raw) {
+            self.items.push(Item::Timed(Raw {
+                start,
+                end,
+                text,
+                spaced,
+            }));
+            self.has_timed = true;
+        }
+    }
+
+    fn untimed(
+        &mut self,
+        raw: &str,
+        inherited_begin: Option<Duration>,
+        inherited_end: Option<Duration>,
+    ) {
+        if let Some((text, spaced)) = self.push_text(raw) {
+            self.items.push(Item::Untimed {
+                text,
+                spaced,
+                inherited_begin,
+                inherited_end,
+            });
+        }
+    }
+
+    /// Joins all collected items as plain text (for a `<p>` with no timed spans).
+    fn joined_plain(&self) -> String {
+        let mut text = String::new();
+        for item in &self.items {
+            if item.spaced() {
+                text.push(' ');
+            }
+            text.push_str(item.text());
+        }
+        text
+    }
+
+    /// Gives every untimed item a timing derived from its neighbouring timed pieces (or the
+    /// enclosing element's timing), so prefixes, suffixes, punctuation, and untimed words are
+    /// preserved in document order. Requires `self.has_timed`.
+    fn resolve(self, line_end: Option<Duration>) -> Vec<Raw> {
+        let timed_at = |idx: usize| -> Option<&Raw> {
+            match &self.items[idx] {
+                Item::Timed(r) => Some(r),
+                Item::Untimed { .. } => None,
+            }
+        };
+        let mut out = Vec::with_capacity(self.items.len());
+        for (i, item) in self.items.iter().enumerate() {
+            match item {
+                Item::Timed(r) => out.push(r.clone()),
+                Item::Untimed {
+                    text,
+                    spaced,
+                    inherited_begin,
+                    inherited_end,
+                } => {
+                    let prev = (0..i).rev().find_map(|j| timed_at(j).map(|r| (j, r)));
+                    let next = (i + 1..self.items.len()).find_map(|k| timed_at(k).map(|r| (k, r)));
+                    let glued_to_prev = prev
+                        .is_some_and(|(j, _)| self.items[j + 1..=i].iter().all(|it| !it.spaced()));
+                    let glued_to_next = next
+                        .is_some_and(|(k, _)| self.items[i + 1..=k].iter().all(|it| !it.spaced()));
+                    let (start, end) = match (prev, next) {
+                        (None, Some((_, n))) => {
+                            let start = inherited_begin.map_or(n.start, |b| b.min(n.start));
+                            (start, Some(n.start))
+                        }
+                        (Some((_, p)), next) if glued_to_prev => {
+                            let anchor = p
+                                .end
+                                .filter(|e| *e >= p.start)
+                                .or_else(|| next.map(|(_, n)| n.start).filter(|s| *s >= p.start))
+                                .or_else(|| line_end.filter(|e| *e >= p.start))
+                                .unwrap_or_else(|| p.start.saturating_add(FALLBACK_LEN));
+                            let end = if glued_to_next {
+                                next.map(|(_, n)| n.start)
+                                    .filter(|s| *s >= anchor)
+                                    .unwrap_or(anchor)
+                            } else {
+                                anchor
+                            };
+                            (anchor, Some(end))
+                        }
+                        (Some(_), Some((_, n))) if glued_to_next => (n.start, Some(n.start)),
+                        (Some((_, p)), next) => {
+                            let start = p
+                                .end
+                                .filter(|e| *e >= p.start)
+                                .or_else(|| next.map(|(_, n)| n.start).filter(|s| *s >= p.start))
+                                .or_else(|| line_end.filter(|e| *e >= p.start))
+                                .unwrap_or_else(|| p.start.saturating_add(FALLBACK_LEN));
+                            let end = next
+                                .map(|(_, n)| n.start)
+                                .filter(|s| *s >= start)
+                                .or_else(|| inherited_end.filter(|e| *e >= start))
+                                .or_else(|| line_end.filter(|e| *e >= start));
+                            (start, end)
+                        }
+                        // Unreachable when `self.has_timed` is true; keep a safe fallback.
+                        (None, None) => {
+                            let start = inherited_begin.unwrap_or(Duration::ZERO);
+                            (start, inherited_end.or(line_end).filter(|e| *e >= start))
+                        }
+                    };
+                    out.push(Raw {
+                        start,
+                        end,
+                        text: text.clone(),
+                        spaced: *spaced,
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
 /// Words separated by single spaces.
 pub(crate) fn collapse<'a>(texts: impl Iterator<Item = &'a str>) -> String {
     let mut out = String::new();
@@ -116,10 +294,9 @@ fn finish(raw: Vec<Raw>, line_end: Option<Duration>) -> Vec<Part> {
             let end = p
                 .end
                 .filter(|e| *e >= p.start)
-                .or_else(|| starts.get(i + 1).copied())
-                .or(line_end)
-                .filter(|e| *e >= p.start)
-                .unwrap_or(p.start + FALLBACK_LEN);
+                .or_else(|| starts.get(i + 1).copied().filter(|e| *e >= p.start))
+                .or_else(|| line_end.filter(|e| *e >= p.start))
+                .unwrap_or_else(|| p.start.saturating_add(FALLBACK_LEN));
             Part {
                 start: p.start,
                 end,
@@ -199,40 +376,84 @@ fn clock(value: &str) -> Option<Duration> {
     (ns <= MAX_SECONDS * NS).then(|| Duration::from_nanos(ns))
 }
 
-fn has_timed_child(node: Node) -> bool {
-    node.descendants()
-        .skip(1)
-        .any(|d| d.is_element() && d.attribute("begin").and_then(clock).is_some())
+/// Whether `node` carries a TTML metadata role that is not sung lyric text
+/// (`ttm:role="x-translation"` or `ttm:role="x-roman"`).
+fn is_non_sung(node: Node) -> bool {
+    node.is_element()
+        && node
+            .attributes()
+            .any(|a| a.name() == "role" && matches!(a.value().trim(), "x-translation" | "x-roman"))
 }
 
-/// Reads the timed pieces under `node` (a line): each element with a `begin` that holds none
-/// of its own; whitespace between them is the gap between words.
-fn walk(node: Node, out: &mut Pieces, depth: usize) {
+fn has_timed_child(node: Node, depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    for child in node.children() {
+        if !child.is_element() || is_non_sung(child) {
+            continue;
+        }
+        if child.attribute("begin").and_then(clock).is_some() || has_timed_child(child, depth + 1) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Collects sung text under a leaf timed element, skipping non-sung metadata roles.
+fn collect_sung_text(node: Node, out: &mut String, depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
     for child in node.children() {
         if child.is_text() {
-            if child
-                .text()
-                .is_some_and(|t| t.chars().any(char::is_whitespace))
-            {
-                out.space();
+            if let Some(t) = child.text() {
+                out.push_str(t);
+            }
+        } else if child.is_element() && !is_non_sung(child) {
+            if child.has_tag_name("br") {
+                out.push(' ');
+            } else {
+                collect_sung_text(child, out, depth + 1);
+            }
+        }
+    }
+}
+
+/// Reads the timed and untimed pieces under `node` (a line): each sung element with a `begin`
+/// that holds no timed sung children of its own is a timed piece; text outside timed elements
+/// is kept in document order, and `x-translation` / `x-roman` subtrees are ignored.
+fn walk(
+    node: Node,
+    out: &mut TtmlPieces,
+    depth: usize,
+    inherited_begin: Option<Duration>,
+    inherited_end: Option<Duration>,
+) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    for child in node.children() {
+        if child.is_text() {
+            if let Some(t) = child.text() {
+                out.untimed(t, inherited_begin, inherited_end);
             }
         } else if child.is_element() {
+            if is_non_sung(child) {
+                continue;
+            }
             if child.has_tag_name("br") {
                 out.space();
             } else if let Some(start) = child.attribute("begin").and_then(clock)
-                && !has_timed_child(child)
+                && !has_timed_child(child, depth + 1)
             {
-                let text: String = child
-                    .descendants()
-                    .filter(Node::is_text)
-                    .filter_map(|n| n.text())
-                    .collect();
-                out.part(&text, start, child.attribute("end").and_then(clock));
+                let mut text = String::new();
+                collect_sung_text(child, &mut text, depth + 1);
+                out.timed(&text, start, child.attribute("end").and_then(clock));
             } else {
-                walk(child, out, depth + 1);
+                let child_begin = child.attribute("begin").and_then(clock).or(inherited_begin);
+                let child_end = child.attribute("end").and_then(clock).or(inherited_end);
+                walk(child, out, depth + 1, child_begin, child_end);
             }
         }
     }
@@ -260,17 +481,14 @@ pub fn parse_ttml_lines(xml: &str) -> Option<Vec<WordLine>> {
     let mut lines: Vec<WordLine> = Vec::new();
     for p in doc
         .descendants()
-        .filter(|n| n.is_element() && n.has_tag_name("p"))
+        .filter(|n| n.is_element() && n.has_tag_name("p") && !n.ancestors().any(is_non_sung))
     {
         let begin = p.attribute("begin").and_then(clock);
-        let mut pieces = Pieces::default();
-        walk(p, &mut pieces, 0);
-        if pieces.parts.is_empty() {
-            let text = collapse(
-                p.descendants()
-                    .filter(Node::is_text)
-                    .filter_map(|n| n.text()),
-            );
+        let line_end = p.attribute("end").and_then(clock);
+        let mut pieces = TtmlPieces::default();
+        walk(p, &mut pieces, 0, begin, line_end);
+        if !pieces.has_timed {
+            let text = pieces.joined_plain();
             if let (Some(start), false) = (begin, text.is_empty()) {
                 lines.push(WordLine {
                     start,
@@ -280,9 +498,10 @@ pub fn parse_ttml_lines(xml: &str) -> Option<Vec<WordLine>> {
             }
             continue;
         }
-        let first = pieces.parts[0].start;
+        let raw = pieces.resolve(line_end);
+        let first = raw.iter().map(|p| p.start).min().unwrap_or(Duration::ZERO);
         let start = begin.map_or(first, |b| b.min(first));
-        let parts = finish(pieces.parts, p.attribute("end").and_then(clock));
+        let parts = finish(raw, line_end);
         lines.push(WordLine {
             start,
             text: joined(&parts),
@@ -365,7 +584,11 @@ pub fn parse_enhanced_lrc_lines(text: &str) -> Option<Vec<WordLine>> {
             })
             .collect::<Vec<_>>();
         let parts = finish(shifted, starts.get(i + 1).copied());
-        let first = parts.first().map_or(start, |p| p.start.min(start));
+        let first = parts
+            .iter()
+            .map(|p| p.start)
+            .min()
+            .map_or(start, |p| p.min(start));
         lines.push(WordLine {
             start: first,
             text: joined(&parts),
@@ -493,6 +716,115 @@ mod tests {
     }
 
     #[test]
+    fn untimed_text_inside_timed_p_should_be_preserved_with_punctuation_and_prefixes() {
+        let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+            <p begin="0:01.000" end="0:03.500">Hel<span begin="0:01.300" end="0:01.800">lo</span>, <span begin="0:02.000" end="0:03.000">world</span>!</p>
+            <p begin="0:04.000" end="0:07.000"><span begin="0:04.000" end="0:04.500">Hey</span> <span ttm:role="x-bg">(<span begin="0:05.000" end="0:06.000">you</span>)</span></p>
+            <p begin="0:08.000" end="0:12.000"><span begin="0:08.000" end="0:09.000">Hello</span> big <span begin="0:10.000" end="0:11.000">world</span></p>
+        </div></body></tt>"#;
+        let lines = parse_ttml(xml).expect("word-timed");
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0].text, "Hello, world!");
+        assert_eq!(
+            lines[0].parts,
+            vec![
+                part(1_000, 1_300, "Hel", false),
+                part(1_300, 1_800, "lo", false),
+                part(1_800, 1_800, ",", false),
+                part(2_000, 3_000, "world", true),
+                part(3_000, 3_000, "!", false),
+            ]
+        );
+        assert_eq!(lines[1].text, "Hey (you)");
+        assert_eq!(
+            lines[1].parts,
+            vec![
+                part(4_000, 4_500, "Hey", false),
+                part(5_000, 5_000, "(", true),
+                part(5_000, 6_000, "you", false),
+                part(6_000, 6_000, ")", false),
+            ]
+        );
+        assert_eq!(lines[2].text, "Hello big world");
+        assert_eq!(
+            lines[2].parts,
+            vec![
+                part(8_000, 9_000, "Hello", false),
+                part(9_000, 10_000, "big", true),
+                part(10_000, 11_000, "world", true),
+            ]
+        );
+    }
+
+    #[test]
+    fn ttml_should_drop_translation_and_romanization_roles_in_timed_and_plain_lines() {
+        let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+            <p begin="0:01.000" end="0:03.000">
+                <span begin="0:01.000" end="0:02.000">Bonjour<span ttm:role="x-translation" begin="0:01.000" end="0:02.000">Hello</span></span>
+                <span begin="0:02.000" end="0:03.000">monde</span>
+                <span ttm:role="x-translation" begin="0:01.000" end="0:03.000">Hello world</span>
+                <span ttm:role="x-roman">bon-zhoor mond</span>
+            </p>
+            <p begin="0:05.000">Merci<span ttm:role="x-translation">Thank you</span><span ttm:role="x-roman">mer-see</span></p>
+            <p begin="0:08.000" ttm:role="x-translation">Translated paragraph</p>
+            <p begin="0:09.000"><span ttm:role="x-translation">Only translation</span></p>
+        </div></body></tt>"#;
+        let lines = parse_ttml(xml).expect("word-timed");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Bonjour monde");
+        assert_eq!(
+            lines[0].parts,
+            vec![
+                part(1_000, 2_000, "Bonjour", false),
+                part(2_000, 3_000, "monde", true),
+            ]
+        );
+        assert_eq!(
+            lines[1],
+            WordLine {
+                start: ms(5_000),
+                text: "Merci".into(),
+                parts: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn overlapping_bg_and_out_of_order_spans_should_keep_valid_timings() {
+        let xml = r#"<tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body>
+            <p begin="0:10.000" end="0:15.000">
+                <span begin="0:10.000" end="0:12.000">Main</span>
+                <span begin="0:12.000">line</span>
+                <span ttm:role="x-bg"><span begin="0:11.000" end="0:13.000">(ooh)</span></span>
+            </p>
+            <p>
+                <span begin="0:22.000" end="0:24.000">Lead</span>
+                <span ttm:role="x-bg"><span begin="0:21.000" end="0:22.000">(early)</span></span>
+            </p>
+        </body></tt>"#;
+        let lines = parse_ttml(xml).expect("word-timed");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start, ms(10_000));
+        assert_eq!(lines[0].text, "Main line (ooh)");
+        assert_eq!(
+            lines[0].parts,
+            vec![
+                part(10_000, 12_000, "Main", false),
+                part(12_000, 15_000, "line", true),
+                part(11_000, 13_000, "(ooh)", true),
+            ]
+        );
+        assert_eq!(lines[1].start, ms(21_000));
+        assert_eq!(lines[1].text, "Lead (early)");
+        assert!(
+            lines[1]
+                .parts
+                .iter()
+                .all(|p| p.start >= lines[1].start && p.end >= p.start)
+        );
+    }
+
+    #[test]
     fn clock_should_read_the_time_expressions_of_ttml() {
         assert_eq!(clock("0:31.725"), Some(ms(31_725)));
         assert_eq!(clock("1:02.807"), Some(ms(62_807)));
@@ -563,6 +895,9 @@ mod tests {
         let piece = prop_oneof![
             Just("<p begin=\"0:01.5\">".to_string()),
             Just("<span begin=\"0:01.5\" end=\"0:02\">".to_string()),
+            Just("<span ttm:role=\"x-translation\">".to_string()),
+            Just("<span ttm:role=\"x-roman\">".to_string()),
+            Just("<span ttm:role=\"x-bg\">".to_string()),
             Just("</span>".to_string()),
             Just("</p>".to_string()),
             Just("<tt>".to_string()),
@@ -588,9 +923,121 @@ mod tests {
                 prop_assert!(lines.windows(2).all(|w| w[0].start <= w[1].start));
                 for line in &lines {
                     prop_assert!(line.parts.first().is_none_or(|p| !p.spaced));
+                    if !line.parts.is_empty() {
+                        prop_assert_eq!(&line.text, &joined(&line.parts));
+                    }
                     for p in &line.parts {
                         prop_assert!(p.end >= p.start);
+                        prop_assert!(p.start >= line.start);
                         prop_assert!(!p.text.is_empty() && p.text.trim() == p.text);
+                    }
+                }
+            }
+        }
+
+        /// Structured TTML with timed spans (including overlapping `x-bg` and omitted ends),
+        /// untimed text/punctuation, and `x-translation` / `x-roman` elements: non-sung roles
+        /// never leak, sung tokens are never silently dropped, and all timing invariants hold.
+        #[test]
+        fn ttml_preserves_sung_text_drops_non_sung_roles_and_keeps_invariants(
+            p_begin in proptest::option::of(0u64..120_000),
+            p_end in proptest::option::of(0u64..120_000),
+            items in proptest::collection::vec(
+                (
+                    0u8..5,
+                    0u64..120_000,
+                    proptest::option::of(0u64..120_000),
+                    "[a-z]{1,5}",
+                    any::<bool>(),
+                ),
+                1..8,
+            ),
+        ) {
+            let fmt = |t: u64| format!("{}.{:03}s", t / 1000, t % 1000);
+            let mut body = String::new();
+            let mut sung_tokens: Vec<String> = Vec::new();
+            let mut has_timed = false;
+            for (kind, start, end, tok, space_before) in &items {
+                if *space_before {
+                    body.push(' ');
+                }
+                match kind {
+                    // Timed span (plain).
+                    0 => {
+                        has_timed = true;
+                        sung_tokens.push(tok.clone());
+                        match end {
+                            Some(e) => body.push_str(&format!(
+                                "<span begin=\"{}\" end=\"{}\">{tok}</span>",
+                                fmt(*start),
+                                fmt(*e)
+                            )),
+                            None => body.push_str(&format!(
+                                "<span begin=\"{}\">{tok}</span>",
+                                fmt(*start)
+                            )),
+                        }
+                    }
+                    // Overlapping background vocal span.
+                    1 => {
+                        has_timed = true;
+                        sung_tokens.push(tok.clone());
+                        body.push_str(&format!(
+                            "<span ttm:role=\"x-bg\">(<span begin=\"{}\">{tok}</span>)</span>",
+                            fmt(*start)
+                        ));
+                    }
+                    // Untimed sung text/punctuation.
+                    2 => {
+                        sung_tokens.push(tok.clone());
+                        body.push_str(tok);
+                    }
+                    // Translation (must be dropped).
+                    3 => {
+                        body.push_str(&format!(
+                            "<span ttm:role=\"x-translation\" begin=\"{}\">ZZTRANS</span>",
+                            fmt(*start)
+                        ));
+                    }
+                    // Romanization (must be dropped).
+                    _ => {
+                        body.push_str("<span ttm:role=\"x-roman\">ZZROMAN</span>");
+                    }
+                }
+            }
+            let begin_attr = p_begin
+                .map(|b| format!(" begin=\"{}\"", fmt(b)))
+                .unwrap_or_default();
+            let end_attr = p_end
+                .map(|e| format!(" end=\"{}\"", fmt(e)))
+                .unwrap_or_default();
+            let xml = format!(
+                "<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\"><body><p{begin_attr}{end_attr}>{body}</p></body></tt>"
+            );
+            let parsed = parse_ttml_lines(&xml);
+            if has_timed {
+                let lines = parsed.expect("timed span produces a line");
+                prop_assert_eq!(lines.len(), 1);
+                let line = &lines[0];
+                prop_assert!(!line.text.contains("ZZTRANS"), "{xml}");
+                prop_assert!(!line.text.contains("ZZROMAN"), "{xml}");
+                prop_assert_eq!(&line.text, &joined(&line.parts));
+                prop_assert!(line.parts.first().is_none_or(|p| !p.spaced));
+                for tok in &sung_tokens {
+                    prop_assert!(line.text.contains(tok), "{tok:?} missing from {:?} ({xml})", line.text);
+                }
+                for p in &line.parts {
+                    prop_assert!(p.end >= p.start);
+                    prop_assert!(p.start >= line.start);
+                    prop_assert!(!p.text.is_empty() && p.text.trim() == p.text);
+                }
+            } else if let Some(lines) = parsed {
+                for line in &lines {
+                    prop_assert!(!line.text.contains("ZZTRANS"), "{xml}");
+                    prop_assert!(!line.text.contains("ZZROMAN"), "{xml}");
+                    prop_assert!(line.parts.is_empty());
+                    for tok in &sung_tokens {
+                        prop_assert!(line.text.contains(tok), "{tok:?} missing from {:?} ({xml})", line.text);
                     }
                 }
             }

@@ -168,6 +168,11 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     ui.global::<RowHover>().on_rested(move |id| {
         let track = find(&id);
+        if matches!(c.current_page(), Page::NowPlaying)
+            && let Some(url) = track.as_ref().and_then(|t| t.thumbnail.as_deref())
+        {
+            crate::pages::now_playing::prefetch_cover(&c, url);
+        }
         c.send(Action::WakeOutput);
         c.send(Action::Prefetch {
             id: TrackId(id.into()),

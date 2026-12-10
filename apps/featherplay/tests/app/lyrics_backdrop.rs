@@ -148,11 +148,31 @@ fn a_playing_song_draws_no_more_frames_on_the_field() {
     let np = scene.ui.global::<NowPlayingData>();
     scene.ui.global::<LyricsData>().invoke_toggle_view();
     idle(&scene, 150);
-    np.set_window_away(true);
+    let (pic, top, bottom) = (
+        np.get_backdrop(),
+        np.get_backdrop_top(),
+        np.get_backdrop_bottom(),
+    );
+    np.set_backdrop(Default::default());
+    np.set_backdrop_top(Default::default());
+    np.set_backdrop_bottom(Default::default());
     idle(&scene, 30);
     assert_eq!(np.get_backdrop().size().width, 0, "the picture stayed");
     let bands = playing(&scene, 480, 2);
 
+    // Pause before checking rest so the 3 s resume grace timer in the outro doesn't fire
+    // mid-idle, then verify `window-away` drops and restores the picture cleanly.
+    scene.sound(false).expect("paused");
+    np.set_backdrop(pic);
+    np.set_backdrop_top(top);
+    np.set_backdrop_bottom(bottom);
+    np.set_window_away(true);
+    idle(&scene, 30);
+    assert_eq!(
+        np.get_backdrop().size().width,
+        0,
+        "window-away kept the picture"
+    );
     np.set_window_away(false);
     support::settle_in_frames(&scene);
     idle(&scene, 200);

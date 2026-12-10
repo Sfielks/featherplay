@@ -5653,3 +5653,47 @@ msgstr "Expandir barra lateral"
 msgid "Search for this song"
 msgstr "Pesquisar esta música"
 
+
+#: ui/mini_player.slint:392
+msgid "Collapse to compact"
+msgstr "Recolher para compacto"
+
+#: ui/mini_player.slint:148 ui/pages/lyrics.slint:662
+msgid "Instrumental"
+msgstr "Instrumental"
+
+#: ui/pages/lyrics.slint:1578 ui/pages/lyrics.slint:1598
+msgid "Next: {}"
+msgstr "A seguir: {}"
+
+#: ui/mini_player.slint:147 ui/pages/lyrics.slint:177
+msgid "Not synced"
+msgstr "Não sincronizada"
+
+#: ui/mini_player.slint:325
+msgid "Open in featherplay"
+msgstr "Abrir no featherplay"
+
+#: ui/mini_player.slint:317
+msgid "Scroll to read"
+msgstr "Role para ler"
+
+#: ui/mini_player.slint:535
+msgid "Shows synced lyrics inside the mini player"
+msgstr "Mostra a letra sincronizada dentro do mini player"
+
+#: ui/mini_player.slint:150
+msgid "Synced lyrics"
+msgstr "Letra sincronizada"
+
+#: ui/pages/lyrics.slint:181
+msgid "Synced lyrics are unavailable right now. Showing plain lyrics instead."
+msgstr "A letra sincronizada não está disponível agora. Mostrando a letra simples."
+
+#: ui/mini_player.slint:146 ui/pages/lyrics.slint:177
+msgid "Synced unavailable"
+msgstr "Sincronizada indisponível"
+
+#: ui/pages/lyrics.slint:182
+msgid "These lyrics aren't synced to the song."
+msgstr "Esta letra não está sincronizada com a música."

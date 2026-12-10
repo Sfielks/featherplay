@@ -542,6 +542,7 @@ pub fn refresh(ctx: &Ctx) {
         state: lyrics.get_state(),
         lines: &lines,
         current: lyrics.get_current(),
+        in_break: lyrics.get_in_instrumental() || lyrics.get_in_gap(),
         failed: &message,
     });
     let at = if shown.quiet {
@@ -595,6 +596,9 @@ pub struct Now<'a> {
     pub lines: &'a [Line],
     /// The line playing, -1 before the first.
     pub current: i32,
+    /// Inside an instrumental break or its lead-in (`LyricsData.in-instrumental || in-gap`):
+    /// shows ♪ with the next non-empty line under it instead of freezing on the last sung line.
+    pub in_break: bool,
     /// What the lyrics views say for a failed lookup.
     pub failed: &'a str,
 }
@@ -638,6 +642,9 @@ pub fn shown(now: &Now) -> Shown {
                 .find(|t| !t.is_empty())
                 .unwrap_or_default()
                 .to_string();
+            if now.in_break {
+                return note("♪", next);
+            }
             match at.and_then(|i| now.lines.get(i)).map(|l| l.text.trim()) {
                 Some(line) if !line.is_empty() => Shown {
                     line: line.into(),
@@ -685,6 +692,7 @@ mod tests {
             state,
             lines,
             current,
+            in_break: false,
             failed: "Lyrics are unavailable right now",
         }
     }
@@ -714,6 +722,35 @@ mod tests {
         }
         assert_eq!(shown(&now(LyricsState::Synced, &l, 1)).under, "Two");
         assert_eq!(shown(&now(LyricsState::Synced, &l, -1)).under, "One");
+    }
+
+    #[test]
+    fn instrumental_break_shows_note_with_next_line_instead_of_last_sung() {
+        let l = lines(&["One", "Two"]);
+        let mid = shown(&Now {
+            in_break: true,
+            ..now(LyricsState::Synced, &l, 0)
+        });
+        assert_eq!(
+            mid,
+            Shown {
+                line: "♪".into(),
+                under: "Two".into(),
+                quiet: true
+            }
+        );
+        let outro = shown(&Now {
+            in_break: true,
+            ..now(LyricsState::Synced, &l, 1)
+        });
+        assert_eq!(
+            outro,
+            Shown {
+                line: "♪".into(),
+                under: String::new(),
+                quiet: true
+            }
+        );
     }
 
     #[test]

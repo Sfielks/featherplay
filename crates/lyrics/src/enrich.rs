@@ -115,12 +115,13 @@ impl Client {
     /// requests. The returned vector always has one entry per input line.
     pub async fn translate(&self, lines: &[String], target: &str) -> Result<Batch, Error> {
         let plan = Plan::new(lines, |text| text.chars().count() <= MAX_TEXT);
+        let source_lang = infer_script_language(lines);
         let mut answers = vec![None; plan.unique.len()];
         let mut languages = Vec::new();
         for range in chunks(plan.unique.iter().map(|text| text.chars().count())) {
             let texts = &plan.unique[range.clone()];
             let form: Vec<(&str, &str)> = texts.iter().map(|text| ("q", text.as_str())).collect();
-            let params = [("client", "gtx"), ("sl", "auto"), ("tl", target)];
+            let params = [("client", "gtx"), ("sl", source_lang), ("tl", target)];
             let body = self.post("t", &params, &form).await?;
             let read = read_translations(&body, texts.len())?;
             for ((slot, text), (translation, language)) in
@@ -132,18 +133,22 @@ impl Client {
         }
         Ok(Batch {
             lines: plan.spread(&answers),
-            detected_language: most_common(languages),
+            detected_language: most_common(languages)
+                .or_else(|| (source_lang != "auto").then(|| source_lang.to_owned())),
         })
     }
 
-    /// Romanizes lines that contain a non-Latin writing system. Source-language detection is
-    /// automatic. The returned vector always has one entry per input line.
+    /// Romanizes lines that contain a non-Latin writing system. Pins unambiguous scripts
+    /// (Japanese kana, Korean Hangul) across the song so kanji-heavy Japanese lines don't
+    /// fall back to Chinese pinyin; other scripts stay on automatic detection. The returned
+    /// vector always has one entry per input line.
     pub async fn romanize(&self, lines: &[String]) -> Result<Batch, Error> {
         let plan = Plan::new(lines, |text| {
             has_non_latin(text)
                 && !text.contains(LINE_MARK)
                 && text.chars().count() + LINE_JOIN.chars().count() <= MAX_TEXT
         });
+        let source_lang = infer_script_language(lines);
         let mut answers = vec![None; plan.unique.len()];
         let mut detected_language = None;
         let costs = plan
@@ -155,7 +160,7 @@ impl Client {
             let joined = texts.join(LINE_JOIN);
             let params = [
                 ("client", "gtx"),
-                ("sl", "auto"),
+                ("sl", source_lang),
                 ("tl", "en"),
                 ("dt", "rm"),
                 ("dj", "1"),
@@ -165,7 +170,8 @@ impl Client {
                 .await?;
             let (romanized, language) = read_romanization(&body)?;
             if detected_language.is_none() {
-                detected_language = language;
+                detected_language =
+                    language.or_else(|| (source_lang != "auto").then(|| source_lang.to_owned()));
             }
             // No romanization at all: Google has nothing to offer for these lines.
             let Some(romanized) = romanized else { continue };
@@ -366,6 +372,30 @@ fn most_common(languages: Vec<String>) -> Option<String> {
     counts.into_iter().find(|(_, n)| *n == best).map(|(l, _)| l)
 }
 
+/// Infers an unambiguous source language from song-wide script markers so Google Translate
+/// doesn't mis-detect kanji-heavy Japanese lines as Chinese (`zh`) and emit pinyin.
+fn infer_script_language(lines: &[String]) -> &'static str {
+    let (mut kana, mut hangul) = (0usize, 0usize);
+    for line in lines {
+        for c in line.chars() {
+            match u32::from(c) {
+                // Hiragana, Katakana, and halfwidth Katakana.
+                0x3040..=0x30FF | 0xFF66..=0xFF9F => kana += 1,
+                // Hangul Syllables, Jamo, and Compatibility Jamo.
+                0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => hangul += 1,
+                _ => {}
+            }
+        }
+    }
+    if kana > 0 && kana >= hangul {
+        "ja"
+    } else if hangul > 0 {
+        "ko"
+    } else {
+        "auto"
+    }
+}
+
 /// Whether `text` contains a letter outside the Latin writing-system blocks. Combining
 /// marks and punctuation do not count; accented Latin lyrics therefore do not offer a
 /// romanization that would merely repeat them.
@@ -496,6 +526,28 @@ mod tests {
         assert!(has_non_latin("Καλημέρα"));
         assert!(!has_non_latin("Déjà vu, ça va? Ægir, łza, Đorđe"));
         assert!(!has_non_latin("1, 2, 3 ... ♪ ¶"));
+    }
+
+    #[test]
+    fn script_language_inference_pins_japanese_and_korean_songs() {
+        assert_eq!(
+            infer_script_language(&owned(&[
+                "Antipathy world",
+                "絶望の雨はあたしの傘を突いて",
+                "湿らす前髪とこころの裏面",
+            ])),
+            "ja"
+        );
+        assert_eq!(
+            infer_script_language(&owned(&["Hello", "밤하늘의 별빛"])),
+            "ko"
+        );
+        assert_eq!(
+            infer_script_language(&owned(&["絶望の裏面", "言の葉"])),
+            "ja"
+        );
+        assert_eq!(infer_script_language(&owned(&["世界真美丽"])), "auto");
+        assert_eq!(infer_script_language(&owned(&["Ночь", "Hello"])), "auto");
     }
 
     proptest! {

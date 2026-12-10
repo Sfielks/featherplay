@@ -72,6 +72,7 @@ fn settings_defaults_when_missing() {
             lyrics_translation: false,
             lyrics_romanization: false,
             desktop_lyrics: DesktopLyrics::default(),
+            mini_lyrics: false,
             autoplay: true,
             pins: Default::default(),
             check_for_updates: true,
@@ -179,6 +180,7 @@ fn every_setting_changed() -> Settings {
             }),
             hinted: true,
         },
+        mini_lyrics: true,
         autoplay: false,
         // Per identity, the cookies' own ("") included.
         pins: [

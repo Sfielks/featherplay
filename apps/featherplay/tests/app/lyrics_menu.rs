@@ -558,3 +558,46 @@ fn timed_by_line_coming_late_should_never_move_playing_from() {
     }
     assert!(said > 0, "\"Timed by line\" never came");
 }
+
+#[test]
+fn timed_by_line_not_synced_and_synced_unavailable_share_the_same_header_row() {
+    let scene = scene_at(1700, 900);
+    let data = scene.ui.global::<LyricsData>();
+    scene
+        .ui
+        .global::<featherplay::ui::SettingsData>()
+        .invoke_toggled(featherplay::ui::SettingKey::LyricsWordTimed, true);
+    data.set_words_pending(false);
+    scene.settle();
+
+    let status_rect = |scene: &Scene, text: &str| {
+        let items = label::shown_where(scene, |item, l| {
+            l == text && item.accessible_role() == AccessibleRole::Text
+        });
+        assert_eq!(items.len(), 1, "expected exactly one {text:?} status label");
+        label::rect(&items[0])
+    };
+
+    let by_line = status_rect(&scene, "Timed by line");
+
+    // Plain (unsynced) lyrics: "Not synced" in the exact same header row.
+    data.set_state(LyricsState::Plain);
+    data.set_synced_unavailable(false);
+    scene.settle();
+    let not_synced = status_rect(&scene, "Not synced");
+    assert!(
+        (by_line.origin.y - not_synced.origin.y).abs() < 1.0
+            && (by_line.size.height - not_synced.size.height).abs() < 1.0,
+        "\"Not synced\" y/h ({not_synced:?}) differs from \"Timed by line\" ({by_line:?})"
+    );
+
+    // LRCLIB outage fallback: "Synced unavailable" in the exact same header row.
+    data.set_synced_unavailable(true);
+    scene.settle();
+    let unavailable = status_rect(&scene, "Synced unavailable");
+    assert!(
+        (by_line.origin.y - unavailable.origin.y).abs() < 1.0
+            && (by_line.size.height - unavailable.size.height).abs() < 1.0,
+        "\"Synced unavailable\" y/h ({unavailable:?}) differs from \"Timed by line\" ({by_line:?})"
+    );
+}

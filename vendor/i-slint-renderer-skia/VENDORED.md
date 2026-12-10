@@ -1040,6 +1040,16 @@ Change 69 lets go of the fonts nothing draws with (2026-12-04):
     is unchanged; dropping them anyway (an earlier version kept only the UI's families) cost the
     first frame back 50-90 ms making them again. Test: `fonts_let_go.rs`.
 
+Change 70 removes the snap in group text blur fades (2026-12-08):
+
+70. `itemrenderer.rs` (`group_blur_sentinel`, `visit_opacity_inner`, `render_group_blur_image`),
+    marked `featherplay patch (change 55 & 70)`: lowers the group-blur activation cutoff from
+    `0.5 px` to `0.05 px` (with physical `sigma >= 0.05`) so `LyricLine.dof-blur` eases
+    continuously from crisp instead of jumping at `0.5 px` (1.0 px physical at 200% DPI), and
+    raises the non-glow half-resolution threshold from `sigma >= 2.0` to `sigma >= 4.0` so
+    distance-1/2 lines stay full resolution across their entire `0 <-> 1.4 px` transition.
+    Test: `lyrics_view.rs`.
+
 ## Dropped on the move to 1.19 (2026-11-25)
 
 - **1.** `wgpu-30` out of the default features: featherplay's `slint` feature is now
@@ -1125,6 +1135,7 @@ featherplay uses.
 | 66 a cached group blur's children visited hollow | Neutral | No | Slint's partial renderer and `PropertyTracker`s, the same on every surface; nothing is drawn. |
 | 68 layers cleared on a new scale factor | Neutral | No | Slint's item caches, the same everywhere. |
 | 69 typefaces of unused font files let go of | Neutral | No | Skia's typefaces and fontique's blobs; on Linux FreeType's structures instead of DirectWrite's. |
+| 70 smooth group-blur cutoff (0.05 px) and DoF half-res threshold (4.0 px) | Neutral | No | Pure Skia blur rendering thresholds, identical on GPU and software canvases. |
 
 ## Why
 

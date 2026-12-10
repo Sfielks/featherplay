@@ -269,6 +269,16 @@ fn instrumental_break_fades_out_reveals_on_mouse_move_and_clears_on_pause() {
         data.get_instrumental(),
         "16 s instrumental gap did not set LyricsData.instrumental"
     );
+    assert_eq!(
+        data.get_next_peek().as_str(),
+        "Vocals return right on the beat",
+        "instrumental overlay did not populate the upcoming vocal line"
+    );
+    assert_eq!(
+        data.get_next_peek_index(),
+        2,
+        "instrumental overlay did not point to the next vocal line index"
+    );
     offscreen::freeze_clock();
     // Let the lyrics toggle and 500 ms instrumental fade-out settle.
     advance_ms(&scene, 700);
@@ -471,13 +481,23 @@ fn instrumental_break_fades_out_reveals_on_mouse_move_and_clears_on_pause() {
     );
 
     // Side-panel Lyrics tab consistency: close full view, switch to Lyrics tab, play in solo.
+    // Resuming from pause holds the instrumental fade-out for the 3 s grace window, then fades.
     data.invoke_toggle_view();
     advance_ms(&scene, 400);
     np.set_tab(2);
     np.invoke_tab_selected(2);
+    advance_ms(&scene, 32);
     scene.sound(true).expect("play in solo on side tab");
     advance_ms(&scene, 700);
-    assert!(data.get_instrumental());
+    assert!(
+        !data.get_instrumental(),
+        "resuming from pause inside a solo should hold fade-out during the 3 s grace window"
+    );
+    advance_ms(&scene, 3000);
+    assert!(
+        data.get_instrumental(),
+        "instrumental fade-out should engage once the 3 s resume grace expires"
+    );
     let side_area = (920, 140, 1240, 620);
     let side_faded = frame(&scene);
     // Pointer move inside the side tab reveals its lyrics, then resting hides them again.
@@ -542,4 +562,199 @@ fn the_playing_full_view_repaints_only_what_moves() {
         worst < 1.0,
         "a frame of the playing full view repainted {worst:.2} % of the window"
     );
+}
+
+/// Slow-motion verification of lyric transitions with `effects = true`: advancing `current`
+/// by 1 line must evolve smoothly across early (32-96 ms), middle (128-224 ms), and late
+/// (256-384 ms, past the 220 ms DoF blur) frames on both the leaving and entering lines without
+/// snapping; consecutive line steps restart the glide timer cleanly; returning `current` to `-1`
+/// scrolls back to the top; seeking while paused updates lyrics immediately; and `Idle + has-track`
+/// renders the skeleton instead of a blank panel.
+#[test]
+fn slow_motion_transitions_seek_while_paused_intro_reset_and_idle_skeleton() {
+    let scene = Scene::new(W, H, false, true).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.sound(false).expect("player paused");
+    scene.open("now-playing").expect("now playing");
+    scene.theme(true);
+    scene.ui.show().expect("show");
+    scene.settle();
+
+    let data = scene.ui.global::<LyricsData>();
+    let player = scene.ui.global::<Player>();
+    let w = scene.ui.window();
+    data.set_effects(true);
+    data.invoke_toggle_view();
+    scene.settle();
+    assert_eq!(data.get_state(), LyricsState::Synced);
+    offscreen::freeze_clock();
+
+    // 1. Paused seek via the player bar's seek callback updates `LyricsData.current` immediately.
+    let before_seek = data.get_current();
+    assert!(
+        before_seek > 5,
+        "fixture starts mid-song (line {before_seek})"
+    );
+    player.invoke_seek(0.0);
+    scene.run_queued();
+    assert_eq!(
+        data.get_current(),
+        -1,
+        "seeking to 0:00 while paused did not update LyricsData.current to -1"
+    );
+
+    // 2. Returning `current` to -1 from mid-song scrolls the viewport back to the top.
+    let lines = featherplay::lyrics::synced_lines();
+    let first_text = lines
+        .iter()
+        .find(|l| !l.text.trim().is_empty())
+        .expect("first line")
+        .text
+        .clone();
+    let second_text = lines
+        .iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .nth(1)
+        .expect("second line")
+        .text
+        .clone();
+    advance_ms(&scene, 600);
+    let top_y_at_start = support::label::rects(&scene, &first_text)
+        .into_iter()
+        .next()
+        .expect("first line rect at start")
+        .origin
+        .y;
+    data.set_current(15);
+    advance_ms(&scene, 700);
+    let mid_first = support::label::rects(&scene, &first_text)
+        .into_iter()
+        .next();
+    assert!(
+        mid_first.is_none_or(|r| r.origin.y < top_y_at_start - 100.0),
+        "viewport did not scroll down for line 15 ({mid_first:?} vs {top_y_at_start})"
+    );
+    data.set_current(-1);
+    advance_ms(&scene, 700);
+    let top_y_after_restart = support::label::rects(&scene, &first_text)
+        .into_iter()
+        .next()
+        .expect("first line rect after restart")
+        .origin
+        .y;
+    assert!(
+        (top_y_after_restart - top_y_at_start).abs() < 4.0,
+        "setting current = -1 left viewport stranded at y={top_y_after_restart} (expected ~{top_y_at_start})"
+    );
+
+    // 3. Slow-motion line transition (line 0 -> line 1, no scroll movement at top of list):
+    // both leaving and entering lines must progress smoothly across early, middle, and late
+    // frames (catching 0.5 px blur cutoff snaps and hollow-pass freezes after 220 ms).
+    let first_idx = lines
+        .iter()
+        .position(|l| l.text == first_text)
+        .expect("first idx") as i32;
+    let second_idx = lines
+        .iter()
+        .position(|l| l.text == second_text)
+        .expect("second idx") as i32;
+    data.set_current(first_idx);
+    advance_ms(&scene, 650);
+    assert!(
+        !w.has_active_animations(),
+        "animations still running before transition"
+    );
+    let rect_box = |text: &str| -> (u32, u32, u32, u32) {
+        let r = support::label::rects(&scene, text)
+            .into_iter()
+            .next()
+            .expect("line rect");
+        (
+            (r.origin.x - 16.0).max(0.0) as u32,
+            (r.origin.y - 16.0).max(0.0) as u32,
+            ((r.origin.x + r.size.width + 16.0) as u32).min(W),
+            ((r.origin.y + r.size.height + 16.0) as u32).min(H),
+        )
+    };
+    let leaving_box = rect_box(&first_text);
+    let entering_box = rect_box(&second_text);
+
+    data.set_current(second_idx);
+    scene.run_queued();
+    let mut prev = frame(&scene);
+    let mut leaving_diffs = Vec::new();
+    let mut entering_diffs = Vec::new();
+    for step_idx in 1..=14 {
+        advance_ms(&scene, 32);
+        let cur = frame(&scene);
+        let ld = diff_pixels(&prev, &cur, leaving_box);
+        let ed = diff_pixels(&prev, &cur, entering_box);
+        leaving_diffs.push((step_idx * 32, ld));
+        entering_diffs.push((step_idx * 32, ed));
+        prev = cur;
+    }
+    let window_sum = |diffs: &[(i32, usize)], lo: i32, hi: i32| -> usize {
+        diffs
+            .iter()
+            .filter(|&&(t, _)| t >= lo && t <= hi)
+            .map(|&(_, d)| d)
+            .sum()
+    };
+    for (name, diffs) in [("leaving", &leaving_diffs), ("entering", &entering_diffs)] {
+        assert!(
+            window_sum(diffs, 32, 96) > 50,
+            "{name} line did not animate in early frames (32..96 ms): {diffs:?}"
+        );
+        assert!(
+            window_sum(diffs, 128, 224) > 50,
+            "{name} line did not animate in middle frames (128..224 ms): {diffs:?}"
+        );
+        assert!(
+            window_sum(diffs, 256, 384) > 50,
+            "{name} line froze in late frames (256..384 ms, past 220 ms DoF): {diffs:?}"
+        );
+    }
+
+    // 4. Consecutive line glides restart `glide-end`: stepping at 0 ms and again at 256 ms
+    // keeps animations alive past the original 520 ms deadline (e.g. at 576 ms).
+    data.set_current(14);
+    advance_ms(&scene, 700);
+    data.set_current(15);
+    advance_ms(&scene, 256);
+    data.set_current(16);
+    advance_ms(&scene, 320); // 576 ms after line 15, 320 ms after line 16 (< 520 ms)
+    assert!(
+        w.has_active_animations(),
+        "consecutive glide snapped early at original 520 ms timer instead of restarting"
+    );
+    advance_ms(&scene, 400);
+
+    // 5. `Idle + has-track` renders the skeleton rather than a blank card.
+    data.set_state(LyricsState::Idle);
+    advance_ms(&scene, 32);
+    let idle_frame = frame(&scene);
+    data.set_state(LyricsState::None);
+    advance_ms(&scene, 32);
+    // Switch back to `Loading` to compare with `Idle` while `held` keeps the full view open:
+    // both `Idle + has-track` and `Loading` must draw the skeleton bars.
+    data.set_state(LyricsState::Loading);
+    advance_ms(&scene, 32);
+    let loading_frame = frame(&scene);
+    let full_area = (420, 120, 820, 620);
+    // Compare `idle_frame` against an empty background (with `reveal` or by checking non-uniform
+    // pixels in `full_area`): skeleton bars create contrast against the panel ground.
+    let bg = *idle_frame.get_pixel(425, 125);
+    let idle_bars = (120..500)
+        .flat_map(|y| (420..820).map(move |x| (x, y)))
+        .filter(|&(x, y)| *idle_frame.get_pixel(x, y) != bg)
+        .count();
+    let loading_bars = (120..500)
+        .flat_map(|y| (420..820).map(move |x| (x, y)))
+        .filter(|&(x, y)| *loading_frame.get_pixel(x, y) != bg)
+        .count();
+    assert!(
+        idle_bars > 500 && loading_bars > 500,
+        "Idle + has-track rendered a blank pane ({idle_bars} px vs Loading {loading_bars} px)"
+    );
+    let _ = full_area;
 }

@@ -861,3 +861,160 @@ fn occluded_frames_end_drawn_keep_their_ages_and_ask_for_none_again() {
         println!("DWM showed the window here: the frames ran unoccluded");
     }
 }
+
+/// Rapid Alt+Tab cycles over full Now Playing lyrics (`LyricsData.effects = true`, frosted glass,
+/// word-timed + romanization + translation) flipping window activation, pointer enter/exit (mid-
+/// animation DoF blur reversals across the 0.05 px sentinel boundary), `repaint::all`, word ticks,
+/// and GPU scratch compactions must match whole frames on every single frame and never blank lyrics.
+#[test]
+fn rapid_alt_tab_on_lyrics_never_blanks_or_desyncs_gpu_frames() {
+    use featherplay::ui::{
+        LyricDecoration, LyricPart, LyricWord, LyricWordLine, LyricsData, LyricsState,
+    };
+    use slint::{ModelRc, VecModel};
+
+    i_slint_renderer_skia::wgpu_30_surface::set_flip_sequential(Some(true));
+    if !offscreen::draw_on_gpu() {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    }
+    fixture_covers();
+    i_slint_renderer_skia::keep_covers_once(true);
+    let scene = Scene::new(1280, 800, true, true).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.ui.global::<Theme>().set_frosted(true);
+    scene.play(false).expect("player");
+    scene.sound(true).expect("sound");
+    crate::support::long_lyrics();
+    scene.open("now-playing").expect("now playing");
+    scene.ui.show().expect("show");
+    scene.settle();
+
+    let ld = scene.ui.global::<LyricsData>();
+    ld.set_effects(true);
+    ld.invoke_toggle_view();
+    crate::support::settle_in_frames(&scene);
+    offscreen::freeze_clock();
+    let w = scene.ui.window();
+    frames(w, 40, |_| offscreen::advance(FRAME_60));
+
+    let lines: Vec<slint::SharedString> = (0..12)
+        .map(|i| format!("キミと今見てるこの景色 line {i}").into())
+        .collect();
+    let part = |text: &str, start: i32, end: i32| LyricWord {
+        parts: ModelRc::new(VecModel::from(vec![LyricPart {
+            text: text.into(),
+            start,
+            end,
+        }])),
+        space: false,
+    };
+    let word_lines: Vec<LyricWordLine> = (0..12)
+        .map(|_| LyricWordLine {
+            words: ModelRc::new(VecModel::from(vec![
+                part("キミ", 1000, 1400),
+                part("と", 1400, 1700),
+                part("今", 1700, 2300),
+                part("見てる", 2300, 2900),
+                part("この", 2900, 3300),
+                part("景色", 3300, 4100),
+            ])),
+        })
+        .collect();
+    let decorations: Vec<LyricDecoration> = (0..12)
+        .map(|i| LyricDecoration {
+            romanization: format!("Kimi to ima mi teru kono keshiki {i}").into(),
+            translation: format!("This scenery I am looking at with you {i}").into(),
+        })
+        .collect();
+    ld.set_state(LyricsState::Synced);
+    ld.set_lines(ModelRc::new(VecModel::from(lines)));
+    ld.set_word_lines(ModelRc::new(VecModel::from(word_lines)));
+    ld.set_decorations(ModelRc::new(VecModel::from(decorations)));
+    ld.set_has_non_latin(true);
+    ld.set_has_romanization(true);
+    ld.set_has_translation(true);
+    ld.set_romanization_on(true);
+    ld.set_translation_on(true);
+    ld.set_current(4);
+    ld.set_progress(2000);
+    frames(w, 90, |_| offscreen::advance(FRAME_60));
+    shows_a_whole_frame(w, "alt-tab lyrics baseline");
+
+    let count_bright_lyric_pixels = |buf: &slint::SharedPixelBuffer<Rgba8Pixel>| -> usize {
+        let mut bright = 0usize;
+        for y in 120..620u32 {
+            for x in 360..920u32 {
+                let p = buf.as_slice()[(y * buf.width() + x) as usize];
+                if p.r > 180 && p.g > 180 && p.b > 180 {
+                    bright += 1;
+                }
+            }
+        }
+        bright
+    };
+    let baseline_bright = count_bright_lyric_pixels(&offscreen::shown(w).expect("baseline shown"));
+    assert!(
+        baseline_bright > 500,
+        "expected visible bright lyric pixels in baseline, got {baseline_bright}"
+    );
+
+    // Trigger GPU scratch compactions mid-burst too.
+    i_slint_renderer_skia::wgpu_30_surface::keep_spare_textures_for(Duration::ZERO);
+    let frame_global = scene.ui.global::<Frame>();
+    for cycle in 0..24 {
+        let active = cycle % 2 == 1;
+        frame_global.set_active(active);
+        w.dispatch_event(WindowEvent::WindowActiveChanged(active));
+        if active {
+            w.dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(560.0, 320.0 + (cycle % 4) as f32 * 30.0),
+            });
+        } else {
+            w.dispatch_event(WindowEvent::PointerExited);
+        }
+        if cycle % 3 == 0 {
+            featherplay::repaint::all(w);
+        }
+        for step_i in 0..6 {
+            ld.set_progress(1200 + ((cycle * 130 + step_i * 75) % 2800));
+            if step_i == 3 && cycle % 4 == 0 {
+                ld.set_current(4 + ((cycle / 4) % 3));
+            }
+            frames(w, 1, |_| offscreen::advance(Duration::from_millis(16)));
+            let label = format!("alt-tab cycle {cycle} step {step_i} active={active}");
+            shows_a_whole_frame(w, &label);
+            let bright = count_bright_lyric_pixels(&offscreen::shown(w).expect("shown"));
+            assert!(
+                bright > 200,
+                "{label}: lyrics disappeared (bright pixels dropped to {bright}, baseline {baseline_bright})"
+            );
+        }
+    }
+
+    // Also exercise 150 % scale at 240 Hz (4 ms steps) so `dof-blur` traverses `0 < sigma < 0.05`
+    // across rapid activation and pointer reversals.
+    w.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.5 });
+    w.dispatch_event(WindowEvent::Resized {
+        size: w.size().to_logical(1.5),
+    });
+    frames(w, 6, |_| offscreen::advance(Duration::from_millis(4)));
+    for cycle in 0..8 {
+        let active = cycle % 2 == 1;
+        frame_global.set_active(active);
+        w.dispatch_event(WindowEvent::WindowActiveChanged(active));
+        if active {
+            w.dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(420.0, 260.0),
+            });
+        } else {
+            w.dispatch_event(WindowEvent::PointerExited);
+        }
+        for step_i in 0..10 {
+            ld.set_progress(1500 + ((cycle * 80 + step_i * 25) % 2400));
+            frames(w, 1, |_| offscreen::advance(Duration::from_millis(4)));
+            shows_a_whole_frame(w, &format!("alt-tab 150% cycle {cycle} step {step_i}"));
+        }
+    }
+    i_slint_renderer_skia::wgpu_30_surface::keep_spare_textures_for(Duration::from_secs(15));
+}

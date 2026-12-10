@@ -711,6 +711,12 @@ impl Covers {
         self.0.memory.borrow().bytes
     }
 
+    /// Returns the largest square cover already decoded in memory for `url` (for example a row
+    /// or bar thumbnail), without starting a download or decode.
+    pub fn cached_largest(&self, url: &str) -> Option<Image> {
+        self.0.memory.borrow().largest_square(url)
+    }
+
     /// The window's scale factor: covers are decoded at physical size. A new one (the
     /// window's first, when pages were made before the window was, or another screen's) has
     /// the covers pages hold decoded again at it, off the UI thread as always, each shown at
@@ -1393,6 +1399,17 @@ impl Memory {
         })
     }
 
+    fn largest_square(&self, url: &str) -> Option<Image> {
+        if url.is_empty() {
+            return None;
+        }
+        self.items
+            .iter()
+            .filter(|((u, w, h, shape), _)| u == url && *w == *h && *shape == Shape::Centre)
+            .max_by_key(|((_, w, _, _), _)| *w)
+            .map(|(_, (img, _, _))| img.clone())
+    }
+
     fn remove(&mut self, key: &Key) {
         if let Some((_, _, bytes)) = self.items.remove(key) {
             self.bytes -= bytes;
@@ -2051,5 +2068,22 @@ mod disk_tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn largest_square_picks_biggest_matching_centre_cover() {
+        let mut mem = Memory::default();
+        let make = |w: u32, h: u32| {
+            Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h))
+        };
+        mem.put(("u1".into(), 60, 60, Shape::Centre), make(60, 60));
+        mem.put(("u1".into(), 120, 120, Shape::Centre), make(120, 120));
+        mem.put(("u1".into(), 400, 200, Shape::Banner(0)), make(400, 200));
+        mem.put(("u2".into(), 600, 600, Shape::Centre), make(600, 600));
+
+        let picked = mem.largest_square("u1").expect("matching square cover");
+        assert_eq!(picked.size().width, 120);
+        assert!(mem.largest_square("missing").is_none());
+        assert!(mem.largest_square("").is_none());
     }
 }

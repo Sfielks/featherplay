@@ -31,16 +31,21 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use featherplay_platform::window::{self, Handle};
-use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use slint::{ComponentHandle, Model, ModelRc, SharedString};
 
 use crate::app::{self, Ctx};
-use crate::ui::{AppWindow, MiniData, MiniPlayer, Player, SettingsData, Theme};
+use crate::pages::settings;
+use crate::ui::{
+    AppWindow, LyricsData, LyricsState, MiniData, MiniPlayer, Player, SettingsData, Theme,
+};
 use crate::ui_bridge::shown_duration;
 use crate::{chrome, popup, shell};
 
-/// The window's size in logical pixels.
+/// The compact window's size in logical pixels.
 pub const SIZE: (f32, f32) = (340.0, 170.0);
+/// The expanded synced-lyrics window's size in logical pixels.
+pub const SIZE_LYRICS: (f32, f32) = (368.0, 332.0);
 /// The cover's size in logical pixels.
 const COVER: u32 = 64;
 /// A click on the tray icon takes the activation from an open mini player, which closes;
@@ -163,14 +168,29 @@ pub fn toggle_from_bar(window: &slint::Window, x: f32, y: f32) {
 /// Builds the mini player with the main window's state, without showing it: `open` places
 /// and shows it, the snapshot and the render tests take it as it is.
 pub fn create(ctx: &Rc<Ctx>) -> Result<MiniPlayer, String> {
+    let offered = settings::lyrics_shown();
+    let lyrics_open = offered && settings::mini_lyrics();
+    create_with(ctx, offered, lyrics_open)
+}
+
+/// `--snapshot`: builds the mini player explicitly in compact or expanded lyrics mode.
+pub fn create_for_snapshot(ctx: &Rc<Ctx>, lyrics_open: bool) -> Result<MiniPlayer, String> {
+    let offered = settings::lyrics_shown();
+    create_with(ctx, offered, offered && lyrics_open)
+}
+
+fn create_with(ctx: &Rc<Ctx>, offered: bool, lyrics_open: bool) -> Result<MiniPlayer, String> {
     let main = ctx.window().ok_or("no main window")?;
+    let size = if lyrics_open { SIZE_LYRICS } else { SIZE };
     let ui = popup::creating(|| {
         MiniPlayer::new().inspect(|ui| {
             let data = ui.global::<MiniData>();
             data.set_framed(popup::framed());
             data.set_active(true);
+            data.set_lyrics_offered(offered);
+            data.set_lyrics_open(lyrics_open);
             ui.window()
-                .set_size(slint::LogicalSize::new(SIZE.0, SIZE.1));
+                .set_size(slint::LogicalSize::new(size.0, size.1));
         })
     })
     .map_err(|e| format!("window: {e}"))?;
@@ -187,6 +207,10 @@ pub fn create(ctx: &Rc<Ctx>) -> Result<MiniPlayer, String> {
     // Registered first: a cover already decoded arrives inside `sync`.
     MINI.with_borrow_mut(|m| *m = Some(mini.clone()));
     sync(ctx, &mini, &main);
+    main.global::<LyricsData>().set_mini(lyrics_open);
+    if lyrics_open {
+        sync_lyrics(&mini, &main);
+    }
     // The bar's clock stops while the main window shows nothing: it ticks again for this.
     crate::bar::showing(ctx);
     crate::follow::showing(ctx);
@@ -202,10 +226,15 @@ pub fn create(ctx: &Rc<Ctx>) -> Result<MiniPlayer, String> {
 pub fn open(ctx: &Rc<Ctx>, x: i32, y: i32) -> Result<(), String> {
     let started = Instant::now();
     let ui = create(ctx)?;
+    let size = if ui.global::<MiniData>().get_lyrics_open() {
+        SIZE_LYRICS
+    } else {
+        SIZE
+    };
     let border = popup::border(&ui.global::<Theme>());
     let known = featherplay_platform::window::work_area_at(x, y).is_some();
     let at = if popup::placed() && known {
-        let (left, top) = popup::show_at(&ui, (x, y), SIZE)?;
+        let (left, top) = popup::show_at(&ui, (x, y), size)?;
         format!("at {left},{top}")
     } else {
         popup::show_unplaced(ui.window())?;
@@ -292,6 +321,10 @@ pub fn close() {
     let Some(mini) = MINI.with_borrow_mut(Option::take) else {
         return;
     };
+    clear_lyrics(&mini.ui.global::<LyricsData>());
+    if let Some(main) = Ctx::get().and_then(|ctx| ctx.window()) {
+        main.global::<LyricsData>().set_mini(false);
+    }
     let _ = mini.ui.hide();
     crate::bar::stop_timer_if_hidden();
 }
@@ -311,6 +344,53 @@ pub fn update(ctx: &Rc<Ctx>) {
     };
     if let Some(main) = ctx.window() {
         sync(ctx, &mini, &main);
+        if mini.ui.global::<MiniData>().get_lyrics_open() {
+            sync_lyrics(&mini, &main);
+        }
+    }
+}
+
+/// The lyrics state, active line or decorations changed (`lyrics::sync` / `lyrics::enrich`):
+/// refresh the expanded mini player if open in lyrics mode.
+pub fn lyrics_changed(ctx: &Rc<Ctx>) {
+    let Some(mini) = MINI.with_borrow(Clone::clone) else {
+        return;
+    };
+    if !mini.ui.global::<MiniData>().get_lyrics_open() {
+        return;
+    }
+    if let Some(main) = ctx.window() {
+        sync_lyrics(&mini, &main);
+    }
+}
+
+/// The 60 Hz word-timing clock stepped (`lyrics::time_words` / `lyrics::tick`): push the
+/// lyrics clock to the open expanded mini player.
+pub fn progress_changed(progress: i32) {
+    MINI.with_borrow(|m| {
+        if let Some(mini) = m
+            && mini.ui.global::<MiniData>().get_lyrics_open()
+        {
+            let lyrics = mini.ui.global::<LyricsData>();
+            if lyrics.get_progress() != progress {
+                lyrics.set_progress(progress);
+            }
+        }
+    });
+}
+
+/// Settings > "Show lyrics" changed: hide or show the toggle button, and collapse an open
+/// lyrics-mode mini player back to compact when turned off without overwriting `mini_lyrics`.
+pub fn lyrics_setting_changed(ctx: &Rc<Ctx>, on: bool) {
+    let Some(mini) = MINI.with_borrow(Clone::clone) else {
+        if !on && let Some(main) = ctx.window() {
+            main.global::<LyricsData>().set_mini(false);
+        }
+        return;
+    };
+    mini.ui.global::<MiniData>().set_lyrics_offered(on);
+    if !on && mini.ui.global::<MiniData>().get_lyrics_open() {
+        apply_lyrics_open(ctx, &mini, false);
     }
 }
 
@@ -370,9 +450,41 @@ fn wire(ui: &MiniPlayer, main: &AppWindow) {
             }
         });
     });
+    data.on_open_lyrics(|| {
+        let _ = slint::invoke_from_event_loop(|| {
+            if let Some(ctx) = Ctx::get() {
+                if let Some(ui) = ctx.window() {
+                    let lyrics = ui.global::<LyricsData>();
+                    if lyrics.get_on() {
+                        lyrics.set_full(true);
+                        lyrics.set_held(!lyrics.get_missing());
+                        ctx.navigate(crate::router::Page::NowPlaying);
+                    }
+                }
+                app::show_window(&ctx);
+            }
+        });
+    });
     data.on_dismiss(|| dismiss("Escape or its ×"));
     data.on_activation_lost(activation_lost);
     data.on_toggle_pin(toggle_pin);
+    data.on_toggle_lyrics(toggle_lyrics);
+    let mini_lyrics = ui.global::<LyricsData>();
+    let m = main.as_weak();
+    mini_lyrics.on_seek_line(move |i| {
+        if let Some(main) = m.upgrade() {
+            main.global::<LyricsData>().invoke_seek_line(i);
+        }
+        if let Some(ctx) = Ctx::get() {
+            update(&ctx);
+        }
+    });
+    let m = main.as_weak();
+    mini_lyrics.on_retry(move || {
+        if let Some(main) = m.upgrade() {
+            main.global::<LyricsData>().invoke_retry();
+        }
+    });
     let weak = ui.as_weak();
     data.on_drag(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -410,6 +522,254 @@ fn wire(ui: &MiniPlayer, main: &AppWindow) {
 fn activation_lost() {
     if !is_pinned() {
         dismiss("another window took the activation");
+    }
+}
+
+/// Toggles the mini player between compact (340 x 170) and expanded synced lyrics
+/// (368 x 332), saving the choice for future openings and anchoring the bottom-right corner.
+fn toggle_lyrics() {
+    let Some(mini) = MINI.with_borrow(Clone::clone) else {
+        return;
+    };
+    let Some(ctx) = Ctx::get() else { return };
+    if !settings::lyrics_shown() {
+        apply_lyrics_open(&ctx, &mini, false);
+        return;
+    }
+    let next = !mini.ui.global::<MiniData>().get_lyrics_open();
+    settings::set_mini_lyrics(&ctx, next);
+    apply_lyrics_open(&ctx, &mini, next);
+}
+
+fn apply_lyrics_open(ctx: &Rc<Ctx>, mini: &Mini, open: bool) {
+    let data = mini.ui.global::<MiniData>();
+    let was = data.get_lyrics_open();
+    if was == open {
+        if let Some(main) = ctx.window() {
+            main.global::<LyricsData>().set_mini(open);
+        }
+        return;
+    }
+    let old_size = if was { SIZE_LYRICS } else { SIZE };
+    let new_size = if open { SIZE_LYRICS } else { SIZE };
+    data.set_lyrics_open(open);
+    if !open {
+        clear_lyrics(&mini.ui.global::<LyricsData>());
+    }
+    if let Some(main) = ctx.window() {
+        main.global::<LyricsData>().set_mini(open);
+        if open {
+            sync_lyrics(mini, &main);
+        }
+    }
+    popup::resize_anchored(mini.ui.window(), old_size, new_size);
+}
+
+/// Clears all mirrored lyrics models and transient state so compact or closed mini players
+/// hold zero models and trigger no work.
+fn clear_lyrics(data: &LyricsData) {
+    if data.get_lines().row_count() > 0 {
+        data.set_lines(ModelRc::default());
+    }
+    if data.get_word_lines().row_count() > 0 {
+        data.set_word_lines(ModelRc::default());
+    }
+    if data.get_decorations().row_count() > 0 {
+        data.set_decorations(ModelRc::default());
+    }
+    if data.get_plain_lines().row_count() > 0 {
+        data.set_plain_lines(ModelRc::default());
+    }
+    if data.get_current() != -1 {
+        data.set_current(-1);
+    }
+    if data.get_progress() != 0 {
+        data.set_progress(0);
+    }
+    if data.get_instrumental() {
+        data.set_instrumental(false);
+    }
+    if data.get_instrumental_gap() {
+        data.set_instrumental_gap(false);
+    }
+    if data.get_instrumental_line() != -2 {
+        data.set_instrumental_line(-2);
+    }
+    if !data.get_next_peek().is_empty() {
+        data.set_next_peek(SharedString::new());
+    }
+    if data.get_next_peek_index() != -1 {
+        data.set_next_peek_index(-1);
+    }
+}
+
+/// Pushes the main window's lyrics state, shared models and Settings > Lyrics parity flags
+/// into the open expanded mini player's own `LyricsData` global.
+fn sync_lyrics(mini: &Mini, main: &AppWindow) {
+    let player = main.global::<Player>();
+    let lyrics = main.global::<LyricsData>();
+    let data = mini.ui.global::<LyricsData>();
+
+    let has_track = player.get_has_track();
+    let state = if has_track {
+        lyrics.get_state()
+    } else {
+        LyricsState::Idle
+    };
+
+    if data.get_state() != state {
+        data.set_state(state);
+    }
+    let picked = lyrics.get_picked();
+    if data.get_picked() != picked {
+        data.set_picked(picked);
+    }
+    let unavailable = lyrics.get_unavailable();
+    if data.get_unavailable() != unavailable {
+        data.set_unavailable(unavailable);
+    }
+    let lrclib = lyrics.get_lrclib();
+    if data.get_lrclib() != lrclib {
+        data.set_lrclib(lrclib);
+    }
+    let word_timed = lyrics.get_word_timed();
+    if data.get_word_timed() != word_timed {
+        data.set_word_timed(word_timed);
+    }
+    let words_pending = lyrics.get_words_pending();
+    if data.get_words_pending() != words_pending {
+        data.set_words_pending(words_pending);
+    }
+
+    // Mirror Settings > Lyrics parity flags.
+    let translation_on = lyrics.get_translation_on();
+    if data.get_translation_on() != translation_on {
+        data.set_translation_on(translation_on);
+    }
+    let romanization_on = lyrics.get_romanization_on();
+    if data.get_romanization_on() != romanization_on {
+        data.set_romanization_on(romanization_on);
+    }
+    let has_non_latin = lyrics.get_has_non_latin();
+    if data.get_has_non_latin() != has_non_latin {
+        data.set_has_non_latin(has_non_latin);
+    }
+    let has_translation = lyrics.get_has_translation();
+    if data.get_has_translation() != has_translation {
+        data.set_has_translation(has_translation);
+    }
+    let has_romanization = lyrics.get_has_romanization();
+    if data.get_has_romanization() != has_romanization {
+        data.set_has_romanization(has_romanization);
+    }
+    let translation_loading = lyrics.get_translation_loading();
+    if data.get_translation_loading() != translation_loading {
+        data.set_translation_loading(translation_loading);
+    }
+    let romanization_loading = lyrics.get_romanization_loading();
+    if data.get_romanization_loading() != romanization_loading {
+        data.set_romanization_loading(romanization_loading);
+    }
+    let effects = lyrics.get_effects();
+    if data.get_effects() != effects {
+        data.set_effects(effects);
+    }
+    let synced_unavailable = lyrics.get_synced_unavailable();
+    if data.get_synced_unavailable() != synced_unavailable {
+        data.set_synced_unavailable(synced_unavailable);
+    }
+
+    match state {
+        LyricsState::Synced => {
+            // Update `track-gen` before `lines` so `SyncedLines`'s `changed lines` sees it.
+            let track_gen = lyrics.get_track_gen();
+            if data.get_track_gen() != track_gen {
+                data.set_track_gen(track_gen);
+            }
+            let lines_model = lyrics.get_lines();
+            if data.get_lines() != lines_model {
+                data.set_lines(lines_model);
+            }
+            let words_model = lyrics.get_word_lines();
+            if data.get_word_lines() != words_model {
+                data.set_word_lines(words_model);
+            }
+            let dec_model = lyrics.get_decorations();
+            if data.get_decorations() != dec_model {
+                data.set_decorations(dec_model);
+            }
+            if data.get_plain_lines().row_count() > 0 {
+                data.set_plain_lines(ModelRc::default());
+            }
+            let current = lyrics.get_current();
+            if data.get_current() != current {
+                data.set_current(current);
+            }
+            let progress = lyrics.get_progress();
+            if data.get_progress() != progress {
+                data.set_progress(progress);
+            }
+            let inst_line = lyrics.get_instrumental_line();
+            if data.get_instrumental_line() != inst_line {
+                data.set_instrumental_line(inst_line);
+            }
+            let inst_gap = lyrics.get_instrumental_gap();
+            if data.get_instrumental_gap() != inst_gap {
+                data.set_instrumental_gap(inst_gap);
+            }
+            let inst = lyrics.get_instrumental();
+            if data.get_instrumental() != inst {
+                data.set_instrumental(inst);
+            }
+            let peek_text = lyrics.get_next_peek();
+            if data.get_next_peek() != peek_text {
+                data.set_next_peek(peek_text);
+            }
+            let peek_idx = lyrics.get_next_peek_index();
+            if data.get_next_peek_index() != peek_idx {
+                data.set_next_peek_index(peek_idx);
+            }
+        }
+        LyricsState::Plain => {
+            if data.get_lines().row_count() > 0 {
+                data.set_lines(ModelRc::default());
+            }
+            if data.get_word_lines().row_count() > 0 {
+                data.set_word_lines(ModelRc::default());
+            }
+            if data.get_current() != -1 {
+                data.set_current(-1);
+            }
+            if data.get_progress() != 0 {
+                data.set_progress(0);
+            }
+            if data.get_instrumental() {
+                data.set_instrumental(false);
+            }
+            if data.get_instrumental_gap() {
+                data.set_instrumental_gap(false);
+            }
+            if data.get_instrumental_line() != -2 {
+                data.set_instrumental_line(-2);
+            }
+            if !data.get_next_peek().is_empty() {
+                data.set_next_peek(SharedString::new());
+            }
+            if data.get_next_peek_index() != -1 {
+                data.set_next_peek_index(-1);
+            }
+            let plain_model = lyrics.get_plain_lines();
+            if data.get_plain_lines() != plain_model {
+                data.set_plain_lines(plain_model);
+            }
+            let dec_model = lyrics.get_decorations();
+            if data.get_decorations() != dec_model {
+                data.set_decorations(dec_model);
+            }
+        }
+        _ => {
+            clear_lyrics(&data);
+        }
     }
 }
 
@@ -563,8 +923,8 @@ pub fn theme_changed(ctx: &Rc<Ctx>) {
     }
 }
 
-/// The background or frosted glass setting, or Transparency effects, changed: update the open
-/// mini player's system backdrop and frosted flag live.
+/// The background, frosted glass, lyrics effects or Transparency effects setting changed:
+/// update the open mini player's system backdrop, frosted flag and lyrics effects live.
 pub fn backdrop_changed() {
     let Some(mini) = MINI.with_borrow(Clone::clone) else {
         return;
@@ -572,10 +932,19 @@ pub fn backdrop_changed() {
     let Some(ctx) = Ctx::get() else { return };
     let own = mini.ui.global::<Theme>();
     let was_frosted = own.get_frosted();
+    let mut changed = false;
     if let Some(main) = ctx.window() {
         own.set_frosted(main.global::<Theme>().get_frosted());
+        changed |= own.get_frosted() != was_frosted;
+        if mini.ui.global::<MiniData>().get_lyrics_open() {
+            let effects = main.global::<LyricsData>().get_effects();
+            let lyrics = mini.ui.global::<LyricsData>();
+            if lyrics.get_effects() != effects {
+                lyrics.set_effects(effects);
+                changed = true;
+            }
+        }
     }
-    let mut changed = own.get_frosted() != was_frosted;
     if let Some(handle) = mini.handle.get() {
         let was = own.get_backdrop();
         crate::backdrop::apply_popup(

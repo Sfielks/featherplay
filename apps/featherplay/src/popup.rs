@@ -152,6 +152,76 @@ pub fn show_at<C: ComponentHandle + 'static>(
     Ok((left, top))
 }
 
+/// Resizes an open popup from `old_size` to `new_size` (logical pixels). Where the popup
+/// places itself (`placed`), keeps its bottom-right corner anchored in physical pixels and
+/// clamped inside the current monitor's work area, so expanding grows upward and leftward
+/// above the taskbar.
+pub fn resize_anchored(window: &slint::Window, old_size: (f32, f32), new_size: (f32, f32)) {
+    let scale = window.scale_factor();
+    let pos = window
+        .with_winit_window(|w| w.outer_position().ok().map(|p| (p.x, p.y)))
+        .flatten()
+        .unwrap_or_else(|| {
+            let p = window.position();
+            (p.x, p.y)
+        });
+    let old_phys = window
+        .with_winit_window(|w| {
+            let s = w.inner_size();
+            (s.width > 0 && s.height > 0).then_some((s.width as i32, s.height as i32))
+        })
+        .flatten()
+        .unwrap_or_else(|| {
+            let s = window.size();
+            if s.width > 0 && s.height > 0 {
+                (s.width as i32, s.height as i32)
+            } else {
+                (
+                    (old_size.0 * scale).round() as i32,
+                    (old_size.1 * scale).round() as i32,
+                )
+            }
+        });
+    let new_phys = (
+        (new_size.0 * scale).round() as i32,
+        (new_size.1 * scale).round() as i32,
+    );
+    window.set_size(slint::LogicalSize::new(new_size.0, new_size.1));
+    if !placed() {
+        return;
+    }
+    let anchor = (pos.0 + old_phys.0, pos.1 + old_phys.1);
+    let monitor = window::work_area_at(anchor.0 - 1, anchor.1 - 1)
+        .or_else(|| window::work_area_at(pos.0 + old_phys.0 / 2, pos.1 + old_phys.1 / 2));
+    if let Some((mut work, mon_scale)) = monitor {
+        if let Some(t) = window::taskbar() {
+            work = clear_of(work, t);
+        }
+        let gap = (GAP * mon_scale).round() as i32;
+        let (left, top) = reanchor_bottom_right(pos, old_phys, new_phys, work, gap);
+        window.set_position(PhysicalPosition::new(left, top));
+    }
+}
+
+/// Where a resized popup's top-left corner goes, keeping its bottom-right corner anchored in
+/// physical pixels while clamped inside `work` (`gap` from its edges).
+pub fn reanchor_bottom_right(
+    pos: (i32, i32),
+    old_size: (i32, i32),
+    new_size: (i32, i32),
+    work: ScreenRect,
+    gap: i32,
+) -> (i32, i32) {
+    let (left, top, right, bottom) = work;
+    let x = pos.0 + old_size.0 - new_size.0;
+    let y = pos.1 + old_size.1 - new_size.1;
+    let clamp = |v: i32, lo: i32, hi: i32| v.min(hi).max(lo);
+    (
+        clamp(x, left + gap, right - gap - new_size.0),
+        clamp(y, top + gap, bottom - gap - new_size.1),
+    )
+}
+
 /// Makes the shown popup's window `handle` opaque, with a hairline `border`. Callers apply
 /// any system backdrop next and then activate the window (`window::bring_forward`), so DWM
 /// already has the right dark mode and backdrop type before activation.
@@ -419,5 +489,39 @@ mod tests {
             let at = place_from_tray(point, size, work, gap, taskbar);
             assert_eq!(at, want, "{case}");
         }
+    }
+
+    #[test]
+    fn resizing_a_popup_anchors_its_bottom_right_corner_within_the_work_area() {
+        let compact = (340, 170);
+        let expanded = (368, 332);
+        // Bottom-right tray corner: expands upward & leftward, collapses back identically.
+        let at_compact = (1920 - 12 - 340, 1032 - 12 - 170);
+        let at_expanded = reanchor_bottom_right(at_compact, compact, expanded, WORK, 12);
+        assert_eq!(at_expanded, (1920 - 12 - 368, 1032 - 12 - 332));
+        assert_eq!(
+            reanchor_bottom_right(at_expanded, expanded, compact, WORK, 12),
+            at_compact
+        );
+
+        // Top taskbar: expanding upward would cross the top edge, so it clamps to top + gap.
+        assert_eq!(
+            reanchor_bottom_right((1568, 60), compact, expanded, W_TOP, 12),
+            (1540, 60)
+        );
+
+        // Left taskbar: expanding leftward clamps to left + gap.
+        assert_eq!(
+            reanchor_bottom_right((60, 898), compact, expanded, W_LEFT, 12),
+            (60, 736)
+        );
+
+        // 150% scale on 4K screen: exact bottom-right roundtrip.
+        let c150 = (510, 255);
+        let e150 = (552, 498);
+        let start = (3840 - 18 - c150.0, 2088 - 18 - c150.1);
+        let grown = reanchor_bottom_right(start, c150, e150, W_150, 18);
+        assert_eq!(grown, (3840 - 18 - e150.0, 2088 - 18 - e150.1));
+        assert_eq!(reanchor_bottom_right(grown, e150, c150, W_150, 18), start);
     }
 }

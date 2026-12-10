@@ -65,6 +65,8 @@ pub enum Change {
     LyricsRomanization(bool),
     /// Desktop lyrics on or off, and how the strip was left (locked, its size, its place).
     DesktopLyrics(DesktopLyrics),
+    /// The mini player opens expanded to its synced-lyrics view.
+    MiniLyrics(bool),
     /// A list that runs out plays on with similar songs (on) or restarts (off).
     Autoplay(bool),
     /// What an identity (its key) pinned to the top of the sidebar's list, newest first.
@@ -193,6 +195,7 @@ impl Change {
             Change::LyricsTranslation(v) => s.lyrics_translation = v,
             Change::LyricsRomanization(v) => s.lyrics_romanization = v,
             Change::DesktopLyrics(v) => s.desktop_lyrics = v,
+            Change::MiniLyrics(v) => s.mini_lyrics = v,
             Change::Autoplay(v) => s.autoplay = v,
             Change::PlayHistory(v) => s.play_history = v,
             Change::CheckForUpdates(v) => s.check_for_updates = v,

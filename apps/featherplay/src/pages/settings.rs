@@ -173,6 +173,21 @@ pub fn set_desktop_lyrics(ctx: &Ctx, value: DesktopLyrics) {
     }
 }
 
+/// Whether the mini player remembers being expanded to its lyrics view.
+pub fn mini_lyrics() -> bool {
+    SETTINGS.with(|s| s.borrow().mini_lyrics)
+}
+
+/// Saves whether the mini player is expanded to its lyrics view. Not a row of Settings, so
+/// its search stays as it is.
+pub fn set_mini_lyrics(ctx: &Ctx, on: bool) {
+    if mini_lyrics() != on {
+        let change = Change::MiniLyrics(on);
+        SETTINGS.with(|s| change.apply(&mut s.borrow_mut()));
+        ctx.send(Action::Account(AccountAction::Set(change)));
+    }
+}
+
 /// Saves the sidebar folded to its rail or unfolded (the sidebar toggle, Ctrl+B). Not a row
 /// of the page, so its search stays as it is.
 fn set_sidebar_collapsed(ctx: &Ctx, collapsed: bool) {
@@ -1236,6 +1251,7 @@ fn toggled(ctx: &Rc<Ctx>, key: SettingKey, on: bool) {
             commit(ctx, Change::Lyrics(on));
             lyrics::on_changed(ctx, on);
             desktop_lyrics::apply(ctx);
+            crate::mini::lyrics_setting_changed(ctx, on);
             return;
         }
         SettingKey::DesktopLyrics => {

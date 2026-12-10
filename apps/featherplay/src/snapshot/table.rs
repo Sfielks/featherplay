@@ -307,6 +307,16 @@ pub const PAGES: &[&str] = &[
     "mini-player-disliked",
     "mini-player-idle",
     "mini-player-pinned",
+    // The expanded mini player (368 x 332) showing synced lyrics (mid-song, line 0 start,
+    // enriched with romaji+translation+words+effects, pinned), plain unsynced lyrics,
+    // no lyrics, and the 5-bar loading skeleton.
+    "mini-player-lyrics",
+    "mini-player-lyrics-start",
+    "mini-player-lyrics-enriched",
+    "mini-player-lyrics-pinned",
+    "mini-player-lyrics-plain",
+    "mini-player-lyrics-none",
+    "mini-player-lyrics-loading",
     // The desktop lyrics' strip alone (its own window, Medium): a line being sung with the
     // next under it; pointed at (its controls); its first opening (the hint); Small and
     // Large; a song with no lyrics, plain lyrics only, still looking, LRCLIB down, and
@@ -389,6 +399,13 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "mini-player-disliked"
         | "mini-player-idle"
         | "mini-player-pinned"
+        | "mini-player-lyrics"
+        | "mini-player-lyrics-start"
+        | "mini-player-lyrics-enriched"
+        | "mini-player-lyrics-pinned"
+        | "mini-player-lyrics-plain"
+        | "mini-player-lyrics-none"
+        | "mini-player-lyrics-loading"
         | "desktop-lyrics"
         | "desktop-lyrics-hover"
         | "desktop-lyrics-first"

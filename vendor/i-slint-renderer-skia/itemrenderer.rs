@@ -1289,9 +1289,10 @@ impl<'a> SkiaItemRenderer<'a> {
     /// featherplay patch (change 55 & 58): renders `item_rc`'s children into a tight offscreen
     /// surface at full alpha and produces a single pre-blurred image (for `is_glow`, compositing
     /// the wide ambient aura and optional tight core pass together) ready for cached blitting.
-    /// For `sigma >= 2.0`, allocates the offscreen and blur targets at half resolution per axis
-    /// (4× fewer pixels) and scales the Gaussian kernel to match, cutting memory and software blur
-    /// cost by ~4× while preserving visual parity via linear upscaling on blit.
+    /// For `sigma >= 2.0` (glows) or `sigma >= 4.0` (text DoF blurs), allocates the offscreen and
+    /// blur targets at half resolution per axis (4x fewer pixels) and scales the Gaussian kernel
+    /// to match, cutting memory and software blur cost by ~4x while keeping distance-1/2 DoF
+    /// transitions full-res with no mid-fade resolution snap.
     fn render_group_blur_image(
         &self,
         item_rc: &ItemRc,
@@ -1303,7 +1304,8 @@ impl<'a> SkiaItemRenderer<'a> {
             skia_safe::ColorType::Unknown => skia_safe::ColorType::RGBA8888,
             ct => ct,
         };
-        let (buf_w, buf_h, scale_x, scale_y) = if sigma >= 2.0 {
+        let half_res_at = if is_glow { 2.0 } else { 4.0 };
+        let (buf_w, buf_h, scale_x, scale_y) = if sigma >= half_res_at {
             let w = ((size.width + 1) / 2).max(1);
             let h = ((size.height + 1) / 2).max(1);
             (w, h, w as f32 / size.width.max(1) as f32, h as f32 / size.height.max(1) as f32)
@@ -2496,11 +2498,15 @@ impl SkiaItemRenderer<'_> {
             }
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
-        // featherplay patch (change 55 & 58, VENDORED.md): cached single-pass group blur /
-        // luminous glow triggered by a 0×0 `BasicBorderRectangle` / `BorderRectangle` sentinel
-        // child with `border_width >= 0.5px` and `border_color == #00000001`. Zero `BackdropBlur`
-        // items are used, so `i-slint-core` never expands dirty rects across lyrics lines.
-        if let Some((logical_sigma, is_glow)) = group_blur_sentinel(item_rc) {
+        // featherplay patch (change 55, 58 & 70, VENDORED.md): cached single-pass group blur /
+        // luminous glow triggered by a 0x0 `BasicBorderRectangle` / `BorderRectangle` sentinel
+        // child with `border_width >= 0.05px` (and physical sigma >= 0.05) and
+        // `border_color == #00000001`. Zero `BackdropBlur` items are used, so `i-slint-core`
+        // never expands dirty rects across lyrics lines.
+        let sentinel = group_blur_sentinel(item_rc);
+        if let Some((logical_sigma, is_glow)) = sentinel
+            && logical_sigma * self.scale_factor.get() >= 0.05
+        {
             let effective_alpha = opacity * self.current_state.alpha;
             if (effective_alpha * 255.0) as u32 == 0 {
                 if !self.group_blur_cache.is_empty() {
@@ -2641,6 +2647,18 @@ impl SkiaItemRenderer<'_> {
         if !self.group_blur_cache.is_empty() {
             self.group_blur_cache.release(item_rc);
         }
+        // When a group-blur / glow sentinel's sigma is below the 0.05 px threshold (e.g. on the
+        // tail of a 220 ms DoF fade), never fall through to `Opacity::need_layer` for the near-1.0
+        // sentinel opacity: a glow with zero sigma draws nothing, and DoF text renders directly
+        // through `PartialRenderer` without an unnecessary offscreen `save_layer`.
+        if let Some((_, is_glow)) = sentinel {
+            if is_glow {
+                return RenderingResult::ContinueRenderingWithoutChildren;
+            }
+            if opacity >= 0.999 {
+                return RenderingResult::ContinueRenderingChildren;
+            }
+        }
         if Opacity::need_layer(item_rc, opacity) && !over_kept_layer(item_rc) {
             // featherplay patch (change 19, VENDORED.md): a layer that would be blended at
             // alpha 0 shows nothing, so it isn't made and its children aren't visited.
@@ -2771,9 +2789,9 @@ impl<'a> LayerRenderer<'a> for SkiaItemRenderer<'a> {
     }
 }
 
-/// featherplay patch (change 55, VENDORED.md): checks whether `item_rc`'s first child (unwrapping
-/// a lone compiler-kept `Empty` / `Rectangle` / `Clip` wrapper in debug builds) is a 0×0
-/// `BasicBorderRectangle` or `BorderRectangle` sentinel with `border_width >= 0.5` and
+/// featherplay patch (change 55 & 70, VENDORED.md): checks whether `item_rc`'s first child
+/// (unwrapping a lone compiler-kept `Empty` / `Rectangle` / `Clip` wrapper in debug builds) is a
+/// 0x0 `BasicBorderRectangle` or `BorderRectangle` sentinel with `border_width >= 0.05` and
 /// `border_color == #00000001`. Returns `Some((logical_sigma, is_glow))` where
 /// `is_glow = border_radius > 0.5`.
 fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool)> {
@@ -2784,7 +2802,7 @@ fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool)> {
             if geom.width() <= 0.0 && geom.height() <= 0.0 {
                 let r = rect.as_pin_ref();
                 let bw = r.border_width().get();
-                if bw >= 0.5
+                if bw >= 0.05
                     && matches!(
                         r.border_color(),
                         Brush::SolidColor(c) if c == Color::from_argb_u8(1, 0, 0, 0)
@@ -2800,7 +2818,7 @@ fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool)> {
             if geom.width() <= 0.0 && geom.height() <= 0.0 {
                 let r = rect.as_pin_ref();
                 let bw = r.border_width().get();
-                if bw >= 0.5
+                if bw >= 0.05
                     && matches!(
                         r.border_color(),
                         Brush::SolidColor(c) if c == Color::from_argb_u8(1, 0, 0, 0)

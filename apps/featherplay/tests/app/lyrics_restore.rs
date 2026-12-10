@@ -136,3 +136,77 @@ fn opening_the_view_eases_from_its_first_frame() {
         shown_for(&scene, 16);
     }
 }
+
+#[test]
+fn hidden_window_with_desktop_lyrics_marks_main_away_and_snaps_on_restore() {
+    use featherplay::ui::NowPlayingData;
+
+    let scene = Scene::new(W, H, false, true).expect("scene");
+    scene.ui.global::<Theme>().set_motion(true);
+    scene.sound(true).expect("player");
+    scene.open("now-playing").expect("now playing");
+    scene.theme(true);
+    scene.ui.show().expect("show");
+    let data = scene.ui.global::<LyricsData>();
+    let np = scene.ui.global::<NowPlayingData>();
+    data.invoke_toggle_view();
+    scene.settle();
+    assert_eq!(data.get_state(), LyricsState::Synced);
+    assert!(data.get_decorations_on_screen());
+    assert!(!np.get_window_away());
+
+    // Keep `LyricsData.desktop = true` so `LyricsWatch.live` stays true while hidden.
+    data.set_desktop(true);
+    offscreen::freeze_clock();
+    shown_for(&scene, 200);
+
+    // Hide main window in the tray: `window-away` flips true and `decorations-on-screen` flips
+    // false so hidden main-window `LyricsView` stops animating and 60 Hz word ticks stop.
+    scene.ui.global::<Frame>().set_hidden(true);
+    scene.run_queued();
+    offscreen::present(scene.ui.window()).expect("present");
+    assert!(np.get_window_away(), "window-away not set while hidden");
+    assert!(
+        !data.get_decorations_on_screen(),
+        "decorations-on-screen stayed true while hidden with desktop lyrics open"
+    );
+    assert!(
+        data.get_on_screen(),
+        "desktop lyrics should keep on-screen true"
+    );
+
+    // Advance 25 s while hidden so desktop lyrics advances several lines.
+    let left = data.get_current();
+    away_for(&scene, 25_000);
+    assert!(
+        data.get_current() > left,
+        "desktop lyrics did not advance while hidden"
+    );
+
+    // Restore: `shown` runs before `main-live`/`live`, setting `catching-up = true` and
+    // `window-away = false` so the first frame back snaps cleanly without gliding.
+    scene.ui.global::<Frame>().set_hidden(false);
+    scene.run_queued();
+    let back = frame(&scene);
+    assert!(
+        !np.get_window_away(),
+        "window-away stayed true after restore"
+    );
+    assert!(
+        data.get_decorations_on_screen(),
+        "decorations-on-screen not restored"
+    );
+    assert!(
+        data.get_catching_up(),
+        "catching-up not set on restore with desktop lyrics"
+    );
+    let now = data.get_current();
+    shown_for(&scene, 1500);
+    assert_eq!(data.get_current(), now);
+    let settled = frame(&scene);
+    assert_eq!(
+        column_changed(&back, &settled),
+        0,
+        "lyrics glided after restore while desktop lyrics was open"
+    );
+}

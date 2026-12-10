@@ -135,7 +135,8 @@ All off until you turn them on, except Match song volumes.
 
 - Media keys and the Windows media overlay work, with the cover, title and artist, and the
   taskbar thumbnail has Previous, Play and Next.
-- A left click on the tray icon opens a mini player, a right click Windows' own menu. Closing
+- A left click on the tray icon opens a mini player (its Lyrics button expands it to the song's
+  synced lyrics), a right click Windows' own menu. Closing
   the window asks whether to quit or keep playing there, until you tell it to remember.
 - `Space` plays and pauses (outside text fields), `Ctrl+Left` and `Ctrl+Right` change song,
   `Ctrl+S` shuffles, `Ctrl+R` steps through Repeat, `Up` and `Down` set the volume, `Ctrl+B`

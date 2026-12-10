@@ -172,16 +172,17 @@ pub(super) fn init(ctx: &Rc<Ctx>, data: &LyricsData) {
     data.on_set_translation(move |on| set_translation(&c, on));
     let c = ctx.clone();
     data.on_set_romanization(move |on| set_romanization(&c, on));
-    let c = ctx.clone();
-    data.on_decorations_live_changed(move |live| {
-        STATE.with(|state| state.borrow_mut().live = live);
-        if live {
-            if let Some(ui) = c.window() {
-                show_cached(&ui.global::<LyricsData>(), false);
-            }
-            request(&c);
+}
+
+pub(super) fn live_changed(ctx: &Rc<Ctx>, live: bool) {
+    STATE.with(|state| state.borrow_mut().live = live);
+    if live {
+        if let Some(ui) = ctx.window() {
+            show_cached(&ui.global::<LyricsData>(), false);
         }
-    });
+        request(ctx);
+        crate::mini::lyrics_changed(ctx);
+    }
 }
 
 fn set_translation(ctx: &Rc<Ctx>, on: bool) {
@@ -195,6 +196,7 @@ fn set_translation(ctx: &Rc<Ctx>, on: bool) {
     } else {
         refresh_loading(&data);
     }
+    crate::mini::lyrics_changed(ctx);
 }
 
 fn set_romanization(ctx: &Rc<Ctx>, on: bool) {
@@ -208,6 +210,7 @@ fn set_romanization(ctx: &Rc<Ctx>, on: bool) {
     } else {
         refresh_loading(&data);
     }
+    crate::mini::lyrics_changed(ctx);
 }
 
 /// Another song or another set of words for this song came to the view.
@@ -353,7 +356,7 @@ fn request(ctx: &Rc<Ctx>) {
     );
 }
 
-fn apply(_: &Rc<Ctx>, ui: &crate::ui::AppWindow, answer: Answer) {
+fn apply(ctx: &Rc<Ctx>, ui: &crate::ui::AppWindow, answer: Answer) {
     let mut translation_error = None;
     let mut romanization_error = None;
     let answered_translation = answer.translation.is_some();
@@ -398,9 +401,11 @@ fn apply(_: &Rc<Ctx>, ui: &crate::ui::AppWindow, answer: Answer) {
     let data = ui.global::<LyricsData>();
     refresh_loading(&data);
     if !current {
+        crate::mini::lyrics_changed(ctx);
         return;
     }
     show_cached(&data, false);
+    crate::mini::lyrics_changed(ctx);
     // A failure shows nothing: the lines stay as they are, and the next time these lyrics
     // come on screen they are asked for again.
     if let Some(error) = translation_error {

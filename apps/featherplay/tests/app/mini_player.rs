@@ -13,15 +13,17 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use featherplay::controller::{AccountAction, Action};
+use featherplay::controller::{AccountAction, Action, Change};
+use featherplay::lyrics::{self, SnapshotLyrics};
 use featherplay::mini::{self, Foreground};
 use featherplay::offscreen;
+use featherplay::pages::settings;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{MiniData, MiniPlayer, Player, Theme, Toast};
+use featherplay::ui::{LyricsData, LyricsState, MiniData, MiniPlayer, Player, Theme, Toast};
 use slint::platform::{Key, PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, LogicalPosition, Model, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::support::click;
+use crate::support::{click, label};
 
 fn rgba(c: slint::Color) -> Rgba8Pixel {
     Rgba8Pixel::new(c.red(), c.green(), c.blue(), c.alpha())
@@ -39,13 +41,19 @@ fn open(scene: &Scene) -> MiniPlayer {
     mini.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
     scene.settle();
+    mini.window().take_snapshot().expect("layout");
     mini
 }
 
-/// The pin, just left of the top-right corner (32 px buttons, 8 px from the edge).
-const PIN: (f32, f32) = (284.0, 21.0);
-/// The corner: "Open featherplay" unpinned, the × pinned.
-const CORNER: (f32, f32) = (316.0, 21.0);
+/// Clicks the pin button (whether currently pinned or unpinned) by accessible label.
+fn click_pin(mini: &MiniPlayer) {
+    let name = if mini.global::<MiniData>().get_pinned() {
+        "Unpin"
+    } else {
+        "Keep on top"
+    };
+    label::click(mini.window(), name);
+}
 
 /// How many settings the window saved since the last call.
 fn settings_saved(scene: &Scene) -> usize {
@@ -150,7 +158,7 @@ fn pinned_a_drag_on_the_line_seeks_on_release_and_does_not_move_the_window() {
     let scene = playing_scene();
     let mini = open(&scene);
     let duration = mini.global::<Player>().get_duration_s();
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     scene.take_actions();
     let drags = Rc::new(Cell::new(0));
@@ -186,7 +194,7 @@ fn pinned_mini_player_stays_open_without_the_activation_and_closes_on_its_cross(
     let mini = open(&scene);
     assert!(!mini.global::<MiniData>().get_pinned());
 
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert!(
         mini.global::<MiniData>().get_pinned(),
@@ -202,7 +210,8 @@ fn pinned_mini_player_stays_open_without_the_activation_and_closes_on_its_cross(
     assert!(mini::is_open(), "pinned, the tray menu closed it");
 
     // The × in the corner closes it.
-    click(mini.window(), LogicalPosition::new(CORNER.0, CORNER.1));
+    mini.window().take_snapshot().expect("pinned layout");
+    label::click(mini.window(), "Close");
     scene.settle();
     assert!(!mini::is_open(), "the × didn't close it");
 }
@@ -225,7 +234,7 @@ fn every_mini_player_opens_unpinned_even_when_the_settings_file_says_pinned() {
     );
 
     // Pinned, closed and opened again, it's unpinned.
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert!(mini.global::<MiniData>().get_pinned());
     mini.window().dispatch_event(WindowEvent::KeyPressed {
@@ -245,14 +254,15 @@ fn every_mini_player_opens_unpinned_even_when_the_settings_file_says_pinned() {
 fn unpinned_from_behind_another_window_the_mini_player_closes() {
     let scene = playing_scene();
     let mini = open(&scene);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
+    mini.window().take_snapshot().expect("pinned layout");
     lose_activation(&mini, &scene);
     assert!(mini::is_open());
 
     // The press on the pin is what brings it to the front.
     mini::pressed(true);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert!(!mini::is_open(), "unpinned from behind, it stayed open");
 }
@@ -261,11 +271,12 @@ fn unpinned_from_behind_another_window_the_mini_player_closes() {
 fn unpinned_in_front_the_mini_player_stays_open_until_it_loses_the_activation() {
     let scene = playing_scene();
     let mini = open(&scene);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
+    mini.window().take_snapshot().expect("pinned layout");
 
     mini::pressed(false);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert!(!mini.global::<MiniData>().get_pinned());
     assert!(mini::is_open(), "unpinned in front, it closed");
@@ -305,8 +316,9 @@ fn the_poll_never_closes_a_pinned_mini_player_and_runs_only_while_unpinned() {
     offscreen::freeze_clock();
     assert!(mini::polls());
 
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
+    mini.window().take_snapshot().expect("pinned layout");
     assert!(!mini::polls(), "pinned, the poll still runs");
     in_front(OTHER_APP);
     poll(&scene);
@@ -314,7 +326,7 @@ fn the_poll_never_closes_a_pinned_mini_player_and_runs_only_while_unpinned() {
 
     // Unpinned in front, the poll runs again, from the window in front now.
     mini::pressed(false);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert!(mini::polls(), "unpinned, the poll didn't restart");
     poll(&scene);
@@ -340,7 +352,7 @@ fn pinned_a_press_off_the_controls_drags_the_mini_player() {
     click(mini.window(), LogicalPosition::new(44.0, 44.0));
     assert_eq!(drags.get(), 0, "unpinned, a press on the cover dragged it");
 
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert_eq!(drags.get(), 0, "the pin's own click dragged it");
     // The cover, and the ground beside the progress line's times.
@@ -510,7 +522,7 @@ fn over_opaque(base: slint::Color, top: slint::Color) -> Rgba8Pixel {
 fn pinned_mini_player_uses_an_opaque_backing_when_unfocused_on_mica_and_mica_alt() {
     let scene = playing_scene();
     let mini = open(&scene);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     assert!(mini.global::<MiniData>().get_pinned());
     assert!(mini.global::<MiniData>().get_active());
@@ -588,7 +600,7 @@ fn focus_surface_crossfade_settles_without_leaving_active_animations() {
     scene.settle();
 
     let mini = open(&scene);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
     mini.global::<Theme>().set_backdrop(1);
     offscreen::freeze_clock();
@@ -634,7 +646,7 @@ fn frosted_mini_player_tints_with_manual_accent_on_system_backdrop() {
 
     let scene = playing_scene();
     let mini = open(&scene);
-    click(mini.window(), LogicalPosition::new(PIN.0, PIN.1));
+    click_pin(&mini);
     scene.settle();
 
     let (teal_dark, teal_light) = follow::preset(Accent::Teal);
@@ -699,4 +711,331 @@ fn frosted_mini_player_tints_with_manual_accent_on_system_backdrop() {
             );
         }
     }
+}
+
+#[test]
+fn compact_mini_player_leaves_lyrics_idle_and_toggling_persists_without_main_live() {
+    let scene = playing_scene();
+    let main_lyrics = scene.ui.global::<LyricsData>();
+    let before_lookups = lyrics::lookups();
+
+    let mini = open(&scene);
+    assert!(!mini.global::<MiniData>().get_lyrics_open());
+    assert!(
+        !main_lyrics.get_mini(),
+        "compact mode turned LyricsData.mini on"
+    );
+    assert!(
+        !main_lyrics.get_on_screen(),
+        "compact mode activated LyricsWatch.live"
+    );
+    assert_eq!(
+        lyrics::lookups(),
+        before_lookups,
+        "compact mode started a lyrics lookup"
+    );
+    let shot = mini.window().take_snapshot().expect("compact");
+    assert_eq!((shot.width(), shot.height()), (340, 170));
+
+    // Expanding activates LyricsData.mini, decorations-on-screen (for romaji/translation/words)
+    // and saves the setting.
+    label::click(mini.window(), "Show lyrics");
+    scene.settle();
+    assert!(mini.global::<MiniData>().get_lyrics_open());
+    assert!(main_lyrics.get_mini());
+    assert!(main_lyrics.get_on_screen());
+    assert!(
+        main_lyrics.get_decorations_on_screen(),
+        "mini lyrics should activate decorations-on-screen for romaji, translation and word timing"
+    );
+    assert!(settings::mini_lyrics());
+    assert!(scene.take_actions().iter().any(|a| matches!(
+        a,
+        Action::Account(AccountAction::Set(Change::MiniLyrics(true)))
+    )));
+    let shot = mini.window().take_snapshot().expect("expanded");
+    assert_eq!((shot.width(), shot.height()), (368, 332));
+
+    // Closing clears LyricsData.mini, decorations-on-screen and mirrored models immediately.
+    mini::close();
+    scene.settle();
+    assert_eq!(mini.global::<LyricsData>().get_lines().row_count(), 0);
+    assert_eq!(mini.global::<LyricsData>().get_word_lines().row_count(), 0);
+    assert_eq!(mini.global::<LyricsData>().get_decorations().row_count(), 0);
+    drop(mini);
+    assert!(!main_lyrics.get_mini(), "close left LyricsData.mini on");
+    assert!(
+        !main_lyrics.get_decorations_on_screen(),
+        "close left decorations-on-screen on"
+    );
+    assert!(
+        !main_lyrics.get_on_screen(),
+        "close left LyricsWatch.live on"
+    );
+
+    // Reopening remembers expanded mode.
+    let mini = open(&scene);
+    assert!(mini.global::<MiniData>().get_lyrics_open());
+    assert!(main_lyrics.get_mini());
+    let shot = mini.window().take_snapshot().expect("reopened expanded");
+    assert_eq!((shot.width(), shot.height()), (368, 332));
+
+    // Collapsing back to compact clears LyricsData.mini, decorations-on-screen and models.
+    label::click(mini.window(), "Hide lyrics");
+    scene.settle();
+    assert!(!mini.global::<MiniData>().get_lyrics_open());
+    assert_eq!(mini.global::<LyricsData>().get_lines().row_count(), 0);
+    assert_eq!(mini.global::<LyricsData>().get_word_lines().row_count(), 0);
+    assert_eq!(mini.global::<LyricsData>().get_decorations().row_count(), 0);
+    assert!(!main_lyrics.get_mini());
+    assert!(!main_lyrics.get_decorations_on_screen());
+    assert!(!main_lyrics.get_on_screen());
+    assert!(!settings::mini_lyrics());
+    assert!(scene.take_actions().iter().any(|a| matches!(
+        a,
+        Action::Account(AccountAction::Set(Change::MiniLyrics(false)))
+    )));
+    let shot = mini.window().take_snapshot().expect("collapsed");
+    assert_eq!((shot.width(), shot.height()), (340, 170));
+}
+
+#[test]
+fn expanded_mini_player_shows_synced_lines_and_click_seeks() {
+    let scene = playing_scene();
+    lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::Synced);
+    scene.settle();
+
+    let mini = mini::create_for_snapshot(&scene.ctx, true).expect("mini lyrics");
+    mini.show().expect("show");
+    mini.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    scene.settle();
+    mini.window().take_snapshot().expect("layout");
+
+    let data = mini.global::<LyricsData>();
+    assert_eq!(data.get_state(), LyricsState::Synced);
+    assert!(!data.get_in_instrumental());
+    let cur = usize::try_from(data.get_current()).expect("active line index");
+    let lines = data.get_lines();
+    assert!(
+        lines.row_count() > cur + 1,
+        "expected upcoming synced lines"
+    );
+    let next_text = ((cur + 1)..lines.row_count())
+        .filter_map(|i| lines.row_data(i))
+        .find(|s| !s.is_empty())
+        .expect("expected a non-empty upcoming lyric line")
+        .to_string();
+
+    scene.take_actions();
+    label::click(mini.window(), &next_text);
+    scene.settle();
+    let sought = seeks(&scene);
+    assert_eq!(
+        sought.len(),
+        1,
+        "clicking a lyric line did not seek: {sought:?}"
+    );
+}
+
+#[test]
+fn mini_player_line_zero_starts_at_top_and_line_changes_animate() {
+    let scene = Scene::new(1280, 800, false, false).expect("scene");
+    scene.play(false).expect("player");
+    scene.open("home").expect("home");
+    scene.theme(true);
+    lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::Synced);
+    let main_lyrics = scene.ui.global::<LyricsData>();
+    scene.settle();
+
+    let mini = mini::create_for_snapshot(&scene.ctx, true).expect("mini lyrics");
+    mini.show().expect("show");
+    mini.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    scene.settle();
+    // Move to line 0 after opening so `LyricsWatch.live` has already settled.
+    main_lyrics.set_current(0);
+    mini::lyrics_changed(&scene.ctx);
+    scene.settle();
+    offscreen::freeze_clock();
+    mini.window().take_snapshot().expect("line 0 layout");
+    settle_animations(&mini, 600);
+    assert!(
+        !mini.window().has_active_animations(),
+        "animations lingered at rest on line 0"
+    );
+
+    // Line 0 must start right at the top of the stage (y ~ 48 px, no blank void above it).
+    let line0 = mini
+        .global::<LyricsData>()
+        .get_lines()
+        .row_data(0)
+        .expect("line 0")
+        .to_string();
+    let center = label::centre(mini.window(), &line0);
+    assert!(
+        center.y < 80.0,
+        "line 0 started too low ({} px), leaving blank void at the top",
+        center.y
+    );
+
+    // Advancing the active line runs smooth colour/scale/scroll animations and settles cleanly.
+    main_lyrics.set_current(1);
+    mini::lyrics_changed(&scene.ctx);
+    mini.window().take_snapshot().expect("advance to line 1");
+    assert!(
+        mini.window().has_active_animations(),
+        "advancing from line 0 to line 1 did not animate"
+    );
+    settle_animations(&mini, 700);
+    assert!(
+        !mini.window().has_active_animations(),
+        "animations remained active after settling on line 1"
+    );
+}
+
+#[test]
+fn mini_player_applies_word_timing_romanization_translation_and_effects() {
+    let scene = playing_scene();
+    lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::EnrichedWords);
+    let main_lyrics = scene.ui.global::<LyricsData>();
+    main_lyrics.set_effects(true);
+    scene.settle();
+
+    let mini = mini::create_for_snapshot(&scene.ctx, true).expect("mini enriched");
+    mini.show().expect("show");
+    mini.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    scene.settle();
+    mini.window().take_snapshot().expect("enriched layout");
+
+    let data = mini.global::<LyricsData>();
+    assert_eq!(data.get_state(), LyricsState::Synced);
+    assert!(
+        data.get_word_lines().row_count() > 0,
+        "word-lines not mirrored"
+    );
+    assert!(
+        data.get_decorations().row_count() > 0,
+        "decorations not mirrored"
+    );
+    assert!(data.get_romanization_on(), "romanization-on not mirrored");
+    assert!(data.get_translation_on(), "translation-on not mirrored");
+    assert!(data.get_effects(), "lyrics effects not mirrored");
+
+    // 60 Hz word progress reaches the open expanded mini player.
+    let next_ms = data.get_progress() + 1234;
+    mini::progress_changed(next_ms);
+    assert_eq!(data.get_progress(), next_ms);
+
+    // Toggling LyricsData.effects updates the open mini player live via backdrop_changed.
+    main_lyrics.set_effects(false);
+    mini::backdrop_changed();
+    assert!(!data.get_effects());
+}
+
+#[test]
+fn disabling_show_lyrics_hides_toggle_and_collapses_open_mini_player() {
+    let scene = playing_scene();
+    let mini = open(&scene);
+    label::click(mini.window(), "Show lyrics");
+    scene.settle();
+    assert!(mini.global::<MiniData>().get_lyrics_open());
+    assert!(settings::mini_lyrics());
+
+    // Turning Settings > "Show lyrics" off collapses the open mini player without losing the pref.
+    lyrics::on_changed(&scene.ctx, false);
+    scene.settle();
+    let data = mini.global::<MiniData>();
+    assert!(!data.get_lyrics_offered());
+    assert!(!data.get_lyrics_open());
+    assert!(!scene.ui.global::<LyricsData>().get_mini());
+    assert!(
+        settings::mini_lyrics(),
+        "Show lyrics off should not clobber the saved mini_lyrics preference"
+    );
+    let shot = mini.window().take_snapshot().expect("collapsed after off");
+    assert_eq!((shot.width(), shot.height()), (340, 170));
+}
+
+#[test]
+fn enriched_mini_player_advancing_lines_glides_smoothly_without_snapping() {
+    let scene = Scene::new(1280, 800, false, false).expect("scene");
+    scene.play(false).expect("player");
+    scene.open("home").expect("home");
+    scene.theme(true);
+    lyrics::show_for_snapshot(&scene.ctx, SnapshotLyrics::EnrichedWords);
+    let main_lyrics = scene.ui.global::<LyricsData>();
+    main_lyrics.set_effects(true);
+    scene.settle();
+
+    let mini = mini::create_for_snapshot(&scene.ctx, true).expect("mini enriched");
+    mini.show().expect("show");
+    mini.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    scene.settle();
+    main_lyrics.set_current(4);
+    mini::lyrics_changed(&scene.ctx);
+    scene.settle();
+    offscreen::freeze_clock();
+    mini.window().take_snapshot().expect("line 4 layout");
+    settle_animations(&mini, 800);
+    assert!(
+        !mini.window().has_active_animations(),
+        "animations still running before advancing line"
+    );
+    assert!(mini.global::<LyricsData>().get_romanization_on());
+    assert!(mini.global::<LyricsData>().get_translation_on());
+
+    let before = mini.window().take_snapshot().expect("before line advance");
+
+    // Advance from line 4 to line 5 with active-only 3-line extras enabled.
+    main_lyrics.set_current(5);
+    mini::lyrics_changed(&scene.ctx);
+    mini.window().take_snapshot().expect("t=0 advance");
+    assert!(
+        mini.window().has_active_animations(),
+        "advancing enriched mini-player line did not start animations"
+    );
+
+    // Sample mid-glide (128 ms): must differ from both before and settled frames (not a snap).
+    settle_animations(&mini, 128);
+    assert!(
+        mini.window().has_active_animations(),
+        "glide animations terminated too early at 128 ms"
+    );
+    let mid = mini.window().take_snapshot().expect("mid-glide frame");
+
+    settle_animations(&mini, 800);
+    assert!(
+        !mini.window().has_active_animations(),
+        "animations remained active after settling on line 5"
+    );
+    let after = mini.window().take_snapshot().expect("settled line 5");
+
+    let diff_stage = |a: &slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+                      b: &slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+        let mut changed = 0usize;
+        for y in 44..220u32 {
+            for x in 8..360u32 {
+                let i = (y * a.width() + x) as usize;
+                let pa = a.as_slice()[i];
+                let pb = b.as_slice()[i];
+                if pa.r.abs_diff(pb.r) > 4 || pa.g.abs_diff(pb.g) > 4 || pa.b.abs_diff(pb.b) > 4 {
+                    changed += 1;
+                }
+            }
+        }
+        changed
+    };
+    let mid_vs_before = diff_stage(&mid, &before);
+    let mid_vs_after = diff_stage(&mid, &after);
+    assert!(
+        mid_vs_before > 300,
+        "mid-glide frame barely moved from before ({mid_vs_before} px)"
+    );
+    assert!(
+        mid_vs_after > 300,
+        "enriched mini-player line snapped instead of gliding smoothly ({mid_vs_after} px diff from settled)"
+    );
 }

@@ -953,14 +953,41 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         player.set_disliked(true);
     }
     let mini = if o.page.starts_with("mini-player") {
-        let mini = crate::mini::create(ctx)?;
+        let lyrics_open = o.page.starts_with("mini-player-lyrics");
+        if lyrics_open {
+            use crate::lyrics::SnapshotLyrics;
+            let kind = match o.page.as_str() {
+                "mini-player-lyrics-plain" => SnapshotLyrics::Plain,
+                "mini-player-lyrics-none" => SnapshotLyrics::None,
+                "mini-player-lyrics-loading" => SnapshotLyrics::Loading,
+                "mini-player-lyrics-enriched" => SnapshotLyrics::EnrichedWords,
+                _ => SnapshotLyrics::Synced,
+            };
+            crate::lyrics::show_for_snapshot(ctx, kind);
+            settle();
+        }
+        let mini = crate::mini::create_for_snapshot(ctx, lyrics_open)?;
         mini.global::<crate::ui::MiniData>()
-            .set_pinned(o.page == "mini-player-pinned");
+            .set_pinned(o.page == "mini-player-pinned" || o.page == "mini-player-lyrics-pinned");
         mini.window()
             .dispatch_event(WindowEvent::ScaleFactorChanged {
                 scale_factor: o.scale,
             });
         settle();
+        if o.page == "mini-player-lyrics-start" {
+            ui.global::<crate::ui::LyricsData>().set_current(0);
+            crate::mini::lyrics_changed(ctx);
+            settle();
+        }
+        if o.page == "mini-player-lyrics-enriched" {
+            let main_lyrics = ui.global::<crate::ui::LyricsData>();
+            main_lyrics.set_effects(true);
+            let mid = main_lyrics.get_progress().saturating_add(2000);
+            main_lyrics.set_progress(mid);
+            crate::mini::lyrics_changed(ctx);
+            crate::mini::progress_changed(mid);
+            settle();
+        }
         Some(mini)
     } else {
         None
@@ -1038,7 +1065,13 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     };
     let logical = mini
         .as_ref()
-        .map(|_| crate::mini::SIZE)
+        .map(|m| {
+            if m.global::<crate::ui::MiniData>().get_lyrics_open() {
+                crate::mini::SIZE_LYRICS
+            } else {
+                crate::mini::SIZE
+            }
+        })
         .or(frame.as_ref().map(|_| crate::pages::sign_in::WINDOW_SIZE))
         .or(strip
             .as_ref()

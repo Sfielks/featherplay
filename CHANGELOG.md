@@ -6,6 +6,35 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Synced lyrics in the mini player**: a Lyrics button on the tray's mini player expands it
+  from its compact card to a taller view with the song's synced lyrics (the line being sung,
+  two lines before and after, a click on a line plays from it), growing upward from where it
+  sits by the tray. It opens the way it was left. Unsynced lyrics scroll there, with Open in
+  featherplay for the full view; the button hides while Settings > Show lyrics is off.
+
+### Changed
+
+- **Calmer instrumental breaks**: during a break in the lyrics, Now playing, the Lyrics tab and
+  the mini player show a quiet ♪ with the next line under it instead of freezing on the last
+  sung line, and pressing Play or seeking into a break no longer blanks the lines at once.
+- **Smoother lyrics**: lines glide to their place, and the blur on lines further from the one
+  being sung now eases in from sharp instead of snapping on.
+- **The next song's cover shows at once**: Now playing no longer keeps the previous song's
+  cover while the new one downloads; a smaller copy already in memory shows until it arrives.
+- **Lyrics that are timed by the word win more often**: an answer timed by the line no longer
+  stops a slower source that may still bring word timing, and lyrics marked as synced without
+  real timings no longer count as synced.
+
+### Fixed
+
+- **Romanized Japanese lyrics** no longer come out as Chinese pinyin on lines written mostly in
+  kanji.
+- **Lyrics lookups for titles with "ft"** (no dot) find the song without the guest credit, and
+  Apple-style word-timed lyrics keep their punctuation and untimed words, without translation
+  or romanization lines mixed in.
+
 ## [0.9.2] - 2026-12-07
 
 ### Added

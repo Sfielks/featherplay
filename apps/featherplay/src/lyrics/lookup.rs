@@ -657,12 +657,13 @@ impl Weigh for Answer {
 }
 
 /// Asks every source at once and hands `show` the first answer that comes, whichever source
-/// it's from (`None` is a miss), then each later one from a source before the one shown in
-/// `sources`' order (their order is the preference), unless it would lose the timing by the
-/// word that shows: a late answer timed by the line never replaces one timed by the word. So a
-/// slow source holds nothing up. A source that can no longer be shown is dropped, and its
-/// request with it; all of them are once `show` says nobody takes its answers, or once
-/// something shows and `stopped` comes (another track plays).
+/// it's from (`None` is a miss), then each later one that is better: an answer timed by the
+/// word always beats one timed by the line, and among two of the same kind, an earlier source
+/// in `sources` wins. So a slow source holds nothing up, and a line-timed answer never cancels
+/// a source that may still return word timing. A source that can no longer beat what shows is
+/// dropped once the reference check can no longer overturn it, and its request with it; all of
+/// them are dropped once `show` says nobody takes its answers, or once something shows and
+/// `stopped` comes (another track plays).
 ///
 /// The last source (LRCLIB, or the song's own lyrics) matches the song by its length and is
 /// the reference: once its timed lines are known, an answer from an earlier source shows only
@@ -700,7 +701,16 @@ async fn as_they_come<T: Weigh>(
         })
         .await;
         let Some((rank, answer)) = answer else { return };
-        let Some(answer) = answer else { continue };
+        let Some(answer) = answer else {
+            // The reference answered nothing: a word-timed answer already shown cannot be
+            // overturned, so lower-priority sources after it can never win.
+            if rank == last
+                && let Some((at, true)) = shown
+            {
+                asking[at..last].fill_with(|| None);
+            }
+            continue;
+        };
         let words = answer.by_word();
         let named = |a: &T| a.lines().map(|l| (a.name().to_string(), l.to_vec()));
         let mut misfit = false;
@@ -713,10 +723,9 @@ async fn as_they_come<T: Weigh>(
         {
             continue;
         }
-        if misfit || shown.is_none_or(|(at, had_words)| rank < at && (words || !had_words)) {
-            // Those after it can't take its place any more; the reference is still asked
-            // for, to check timed lines against. Its lines are kept for that only while the
-            // reference's may still come (none to come: a lone source, or its own answer).
+        let better = shown.is_none_or(|(at, had_words)| (!words, rank) < (!had_words, at));
+        if misfit || better {
+            // Keep the reference alive when timed lines still need to be checked against it.
             let checked = rank < last && answer.lines().is_some();
             let lines = if checked && reference.is_none() {
                 named(&answer)
@@ -727,8 +736,22 @@ async fn as_they_come<T: Weigh>(
                 return;
             }
             shown = Some((rank, words));
-            asking[rank..if checked { last } else { last + 1 }].fill_with(|| None);
             shown_lines = lines;
+            // Once a source before `last` shows and needs no reference check, the fallback at
+            // `last` can never replace it.
+            if !checked && rank < last {
+                asking[last] = None;
+            }
+            // A word-timed answer that cannot be overturned by the reference beats every
+            // source after it; line-timed answers keep other word-timed sources alive.
+            if words && asking[last].is_none() {
+                asking[rank..last].fill_with(|| None);
+            }
+        } else if rank == last
+            && let Some((at, true)) = shown
+        {
+            // The reference settled without overturning the shown word-timed answer.
+            asking[at..last].fill_with(|| None);
         }
     }
 }
@@ -916,10 +939,11 @@ pub(super) fn client() -> Option<LrcLib> {
     once(&CLIENT, LrcLib::new)
 }
 
-/// What LRCLIB is asked: the title, the first artist, the album and the length.
+/// What LRCLIB is asked: the title (without video tags), the first artist, the album and the
+/// length.
 pub(super) fn query(track: &Track) -> Query {
     Query {
-        title: track.title.clone(),
+        title: track.display_title().into_owned(),
         artist: track
             .artists
             .first()
@@ -1321,6 +1345,90 @@ mod tests {
         ])
         .await;
         assert_eq!(got, [("lrclib", ms(100)), ("unison", ms(300))]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn word_timed_unison_should_beat_early_line_timed_lyrictified() {
+        // Lyrictified line-timed arrives first -> shows immediately -> LRCLIB confirms ->
+        // Unison word-timed arrives later -> swaps in cleanly.
+        let got = shown(vec![
+            after(50, Some(("lyrictified", false, lines_from(500, false)))),
+            after(300, Some(("unison", true, lines_from(600, false)))),
+            after(100, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(got, [("lyrictified", ms(50)), ("unison", ms(300))]);
+
+        // Unison word-timed arrives before LRCLIB too: swaps in, then LRCLIB confirms it.
+        let got = shown(vec![
+            after(50, Some(("lyrictified", false, lines_from(500, false)))),
+            after(150, Some(("unison", true, lines_from(600, false)))),
+            after(300, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(got, [("lyrictified", ms(50)), ("unison", ms(150))]);
+
+        // Lyrictified line-timed is later rejected by LRCLIB reference check: LRCLIB replaces
+        // it, and Unison word-timed (matching LRCLIB) still swaps in.
+        let got = shown(vec![
+            after(50, Some(("lyrictified", false, lines_from(500, true)))),
+            after(300, Some(("unison", true, lines_from(600, false)))),
+            after(100, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(
+            got,
+            [
+                ("lyrictified", ms(50)),
+                ("lrclib", ms(100)),
+                ("unison", ms(300)),
+            ]
+        );
+
+        // Lyrictified word-timed is later rejected by LRCLIB reference check: Unison was not
+        // dropped before the reference settled, so Unison word-timed can still win.
+        let got = shown(vec![
+            after(50, Some(("lyrictified", true, lines_from(500, true)))),
+            after(300, Some(("unison", true, lines_from(600, false)))),
+            after(100, Some(("lrclib", false, lines_from(500, false)))),
+        ])
+        .await;
+        assert_eq!(
+            got,
+            [
+                ("lyrictified", ms(50)),
+                ("lrclib", ms(100)),
+                ("unison", ms(300)),
+            ]
+        );
+    }
+
+    #[test]
+    fn query_should_strip_video_tags_and_keep_version_tags() {
+        let video = |title: &str| Track {
+            title: title.into(),
+            video_type: VideoType::MusicVideo,
+            ..track()
+        };
+        assert_eq!(
+            query(&video("Get Lucky (Official Music Video)")).title,
+            "Get Lucky"
+        );
+        assert_eq!(
+            query(&video("Get Lucky (Remix) (Official Video)")).title,
+            "Get Lucky (Remix)"
+        );
+        assert_eq!(query(&video("Get Lucky (Live)")).title, "Get Lucky (Live)");
+        assert_eq!(
+            query(&video("Get Lucky (Acoustic)")).title,
+            "Get Lucky (Acoustic)"
+        );
+        let song = Track {
+            title: "Get Lucky (Official Music Video)".into(),
+            video_type: VideoType::Song,
+            ..track()
+        };
+        assert_eq!(query(&song).title, "Get Lucky (Official Music Video)");
     }
 
     #[tokio::test(start_paused = true)]
