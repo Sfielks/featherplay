@@ -117,7 +117,7 @@ arboard = { version = "=3.7.0", default-features = false }
 zbus = "=5.19.0"
 # The window handle `featherplay-platform` takes, and that the app reads out of Slint's window.
 raw-window-handle = "=0.6.2"
-serde = { version = "=1.0.229", features = ["derive", "rc"] }
+serde = { version = "=1.0.230", features = ["derive", "rc"] }
 serde_json = "=1.0.157"
 # Unison's word-timed lyrics are TTML, which is XML (crates/lyrics). In the tree already: the
 # SVG renderer (usvg) reads XML with it.
