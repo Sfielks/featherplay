@@ -97,13 +97,17 @@ pub enum Input {
         to: usize,
     },
     RemoveUpcoming(usize),
+    /// Play next on an upcoming track: it moves to the top and stops being an autoplay
+    /// track (`Queue::play_next_upcoming`).
+    PlayNextUpcoming(usize),
     ClearUpcoming,
     /// Right after the current track. On an empty queue it plays.
     PlayNext(Track),
     /// Right after the current track, in their order (a whole playlist). On an empty queue
     /// the first one plays.
     PlayNextAll(Vec<Track>),
-    /// At the end of the queue. On an empty queue the first one plays.
+    /// At the end of the queue, before any autoplay tracks. On an empty queue the first one
+    /// plays.
     Enqueue(Vec<Track>),
     /// More of the list that's playing, arrived after it started (`Queue::extend_list`):
     /// after its own upcoming tracks, or with `mix` (the list was shuffled) mixed in among
@@ -559,6 +563,12 @@ impl Player {
             Input::RemoveUpcoming(index) => {
                 if index < self.queue.upcoming().len() {
                     self.queue.remove(index);
+                    self.queue_edited(&mut out);
+                }
+            }
+            Input::PlayNextUpcoming(from) => {
+                if from < self.queue.upcoming().len() {
+                    self.queue.play_next_upcoming(from);
                     self.queue_edited(&mut out);
                 }
             }

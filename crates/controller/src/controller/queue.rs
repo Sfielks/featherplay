@@ -21,6 +21,8 @@ pub enum QueueAction {
         to: usize,
     },
     Remove(usize),
+    /// Play next on an Up next row: moved to the top, no longer an autoplay track.
+    PlayNextUpcoming(usize),
     Clear,
     PlayNext(Track),
     /// A whole list after the current track, in order (the sidebar menu's Play next).
@@ -281,6 +283,7 @@ impl Controller {
         match action {
             QueueAction::Move { from, to } => self.input(Input::MoveUpcoming { from, to }),
             QueueAction::Remove(i) => self.input(Input::RemoveUpcoming(i)),
+            QueueAction::PlayNextUpcoming(i) => self.input(Input::PlayNextUpcoming(i)),
             QueueAction::Clear => self.input(Input::ClearUpcoming),
             edit @ (QueueAction::PlayNext(_)
             | QueueAction::PlayNextAll(_)

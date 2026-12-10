@@ -394,20 +394,15 @@ pub fn init(ctx: &Rc<Ctx>) {
         let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) else {
             return;
         };
-        if edit(|rows| {
-            let mut order = rows.edit_order();
-            if from >= order.len() || to >= order.len() {
-                return false;
-            }
-            let j = order.remove(from);
-            order.insert(to, j);
-            drop(order);
-            rows.notify.row_removed(from, 1);
-            rows.notify.row_added(to, 1);
-            true
-        }) {
+        if move_row(from, to) {
             c.send(Action::Queue(QueueAction::Move { from, to }));
             load_shown(&c);
+        }
+    });
+    let c = ctx.clone();
+    data.on_play_next(move |i| {
+        if let Ok(i) = usize::try_from(i) {
+            play_next_at(&c, i);
         }
     });
     let c = ctx.clone();
@@ -455,6 +450,65 @@ pub fn init(ctx: &Rc<Ctx>) {
         log!("now playing side panel {open}");
         c.send(Action::Queue(QueueAction::SidePanelOpen(open)));
     });
+}
+
+/// Moves row `from` to `to` in the shown rows, before the controller's state has it.
+/// Returns whether both are rows.
+fn move_row(from: usize, to: usize) -> bool {
+    edit(|rows| {
+        let len = rows.row_count();
+        if from >= len || to >= len {
+            return false;
+        }
+        if from != to {
+            let mut order = rows.edit_order();
+            let j = order.remove(from);
+            order.insert(to, j);
+            drop(order);
+            rows.notify.row_removed(from, 1);
+            rows.notify.row_added(to, 1);
+        }
+        true
+    })
+}
+
+/// Play next on row `k`: it moves to the top, and the controller makes it the user's pick
+/// (no longer an Autoplay track) even when it was on top already.
+fn play_next_at(ctx: &Rc<Ctx>, k: usize) {
+    if move_row(k, 0) {
+        ctx.send(Action::Queue(QueueAction::PlayNextUpcoming(k)));
+        load_shown(ctx);
+    }
+}
+
+/// The song menu's Play next, opened on Up next's row `k` showing song `id`: that row plays
+/// next, or the row showing `id` now if the list moved while the menu was open (the song
+/// ended). Returns the track, for the toast; `None` when no row shows it any more.
+pub fn play_next_row(ctx: &Rc<Ctx>, k: usize, id: &str) -> Option<Track> {
+    let (k, track) = SHOWN.with(|s| {
+        let s = s.borrow();
+        let rows = s.rows.as_ref()?;
+        let k = if rows.id_is(k, id) {
+            k
+        } else {
+            (0..rows.row_count()).find(|&j| rows.id_is(j, id))?
+        };
+        let track = rows.tracks.borrow().get(rows.at(k)?)?.clone();
+        Some((k, track))
+    })?;
+    play_next_at(ctx, k);
+    Some(track)
+}
+
+/// The song `id` as Up next's rows hold it, for the song menu opened on one of them: an
+/// Autoplay song no page showed is known only here.
+pub fn upcoming_track(id: &str) -> Option<Track> {
+    SHOWN.with(|s| {
+        let s = s.borrow();
+        let rows = s.rows.as_ref()?;
+        let tracks = rows.tracks.borrow();
+        tracks.iter().find(|t| t.id.0 == id).cloned()
+    })
 }
 
 /// "Playing from" was clicked: the source's page; for one without a page (a radio,

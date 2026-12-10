@@ -268,6 +268,72 @@ fn moving_an_autoplay_track_above_the_divider_promotes_it() {
     assert_eq!(q.autoplay_start(), Some(0));
 }
 
+/// Play next on an Up next row moves it to the top, without a copy, and makes it the user's
+/// pick: Add to queue goes after it, even when every song to come was autoplay's.
+#[test]
+fn play_next_on_an_autoplay_row_moves_it_out_of_autoplay() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a"]), 0, true);
+    q.append_continuation(tracks(&["d", "e", "f"]));
+    assert_eq!(q.autoplay_start(), Some(0));
+
+    q.play_next_upcoming(2);
+    assert_eq!(ids(q.upcoming()), ["f", "d", "e"]);
+    assert_eq!(q.autoplay_start(), Some(1));
+    q.enqueue(tracks(&["x"]));
+    assert_eq!(ids(q.upcoming()), ["f", "x", "d", "e"]);
+
+    // Already on top, it still stops being autoplay's, and the session saves that.
+    let revision = q.revision();
+    q.play_next_upcoming(2);
+    q.play_next_upcoming(0);
+    assert_eq!(ids(q.upcoming()), ["d", "f", "x", "e"]);
+    assert_eq!(q.autoplay_start(), Some(3));
+    assert_ne!(q.revision(), revision);
+    q.play_next_upcoming(9);
+    assert_eq!(ids(q.upcoming()), ["d", "f", "x", "e"]);
+}
+
+/// With shuffle on, Add to queue goes before autoplay's songs in queued order too, after the
+/// songs queued before it, even with an autoplay song already played: turned off, the order
+/// is still Play next's, then Add to queue's, then autoplay's.
+#[test]
+fn shuffled_queue_keeps_its_queued_order_around_autoplay() {
+    let mut q = Queue::new();
+    q.set_shuffle(true, 7);
+    q.replace(tracks(&["a"]), 0, true);
+    q.append_continuation(tracks(&["d", "e", "f"]));
+    q.advance();
+    assert_eq!(current_id(&q), Some("d"));
+    q.play_next(track("p"));
+    q.enqueue(tracks(&["x", "y"]));
+    assert_eq!(ids(q.upcoming()), ["p", "x", "y", "e", "f"]);
+    assert_eq!(q.autoplay_start(), Some(3));
+
+    q.set_shuffle(false, 0);
+    assert_eq!(ids(q.upcoming()), ["p", "x", "y", "e", "f"]);
+    assert_eq!(q.autoplay_start(), Some(3));
+}
+
+/// The autoplay marks saved with a session come back on the same entries; marks past the
+/// queue's end (a hand-edited file) are dropped.
+#[test]
+fn autoplay_marks_come_back_by_position() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a", "b"]), 0, true);
+    q.append_continuation(tracks(&["c", "d"]));
+    q.advance();
+    q.advance();
+    let marks = q.continuation_indices();
+    assert_eq!(marks, [2, 3]);
+
+    let mut back = Queue::new();
+    back.replace(q.all().0.to_vec(), 1, true);
+    back.restore_continuation_indices(&[2, 3, 7, usize::MAX]);
+    assert_eq!(back.autoplay_start(), Some(0));
+    assert_eq!(back.continuation_indices(), [2, 3]);
+}
+
 /// The entries to come swap to their other version whole, and back, as
 /// `Track::into_video_version` and `into_song_version` make them; a video that learns its
 /// song version becomes the song.

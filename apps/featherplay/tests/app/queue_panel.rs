@@ -77,6 +77,8 @@ fn drag_reorders_click_plays_hover_removes_and_follows_the_pointer() {
     let l = log.clone();
     data.on_play(move |i| l.borrow_mut().push(format!("play {i}")));
     let l = log.clone();
+    data.on_play_next(move |i| l.borrow_mut().push(format!("play next {i}")));
+    let l = log.clone();
     data.on_remove(move |i| l.borrow_mut().push(format!("remove {i}")));
 
     // Drag the first row down two rows.
@@ -106,7 +108,7 @@ fn drag_reorders_click_plays_hover_removes_and_follows_the_pointer() {
     click(w, at(play_next_x, row_y(3)));
     assert_eq!(
         *log.borrow(),
-        ["move 3 0"],
+        ["play next 3"],
         "Play next moves the selected track to the front"
     );
     point(w, at(300.0, 400.0));

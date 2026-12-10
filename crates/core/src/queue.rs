@@ -257,10 +257,11 @@ impl Queue {
         let at = self
             .autoplay_start()
             .map_or(self.tracks.len(), |start| base + start);
-        let queued_at = self
-            .original
-            .iter()
-            .position(|key| self.continued.contains(key))
+        // In queued order too: before the first autoplay track still to come (one already
+        // played may sit earlier there, before tracks queued after it).
+        let first_autoplay = self.keys.get(at).copied();
+        let queued_at = first_autoplay
+            .and_then(|first| self.original.iter().position(|&k| k == first))
             .unwrap_or(self.original.len());
         for (offset, track) in tracks.into_iter().enumerate() {
             let key = self.insert(at + offset, track);
@@ -333,6 +334,34 @@ impl Queue {
         }
         self.tracks.insert(base + to, track);
         self.keys.insert(base + to, key);
+    }
+
+    /// Play next on an upcoming track: it moves right after the current one (`from` is into
+    /// `upcoming()`; out-of-range is ignored) and is the user's pick from then on, as
+    /// `play_next` would have put it: no longer an autoplay track, so Add to queue goes after
+    /// it, and with shuffle on right after the current one in queued order too.
+    pub fn play_next_upcoming(&mut self, from: usize) {
+        if from >= self.upcoming().len() {
+            return;
+        }
+        if from > 0 {
+            self.move_item(from, 0);
+        } else {
+            // Not moved, but the session must still save the mark it loses.
+            self.tracks.bump();
+        }
+        let key = self.keys[self.index + 1];
+        self.continued.remove(&key);
+        if self.shuffle {
+            self.original.retain(|&k| k != key);
+            let current = self.keys[self.index];
+            let at = self
+                .original
+                .iter()
+                .position(|&k| k == current)
+                .map_or(self.original.len(), |pos| pos + 1);
+            self.original.insert(at, key);
+        }
     }
 
     /// Removes an upcoming track. The index is into `upcoming()`; out-of-range is ignored.
@@ -504,7 +533,9 @@ impl Queue {
             .collect()
     }
 
-    /// Restores the autoplay marks for queue positions saved with a session.
+    /// Restores the autoplay marks for queue positions saved with a session, after `replace`
+    /// with its queue. They are written in the same file as that queue, so they match it;
+    /// positions past its end (a hand-edited file) are ignored.
     pub fn restore_continuation_indices(&mut self, indices: &[usize]) {
         self.continued
             .extend(indices.iter().filter_map(|&i| self.keys.get(i).copied()));

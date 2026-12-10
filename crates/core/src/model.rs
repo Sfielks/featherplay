@@ -169,8 +169,9 @@ pub enum ListEnd {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub queue: Vec<Track>,
-    /// Queue positions added by autoplay, so the divider survives a restart.
-    #[serde(default)]
+    /// Queue positions added by autoplay, so the divider survives a restart. Left out of
+    /// the file when there are none, which reads as none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub continued: Vec<usize>,
     pub index: usize,
     pub position_ms: u64,

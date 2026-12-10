@@ -727,7 +727,7 @@ fn session_roundtrip() {
                 ..track("bbb", &"long ".repeat(60))
             },
         ],
-        continued: Vec::new(),
+        continued: vec![1],
         index: 1,
         position_ms: 61_234,
         radio: true,
@@ -735,7 +735,17 @@ fn session_roundtrip() {
         repeat: RepeatMode::All,
     };
     save_session(&s, 1, &p).unwrap();
-    assert_eq!(load_session(&p).map(|l| l.session), Some(s));
+    assert_eq!(load_session(&p).map(|l| l.session), Some(s.clone()));
+
+    // No autoplay marks: none written, so the file is as before they were saved.
+    let plain = Session {
+        continued: Vec::new(),
+        ..s
+    };
+    save_session(&plain, 1, &p).unwrap();
+    let text = fs::read_to_string(p.config.join("session.json")).unwrap();
+    assert!(!text.contains("continued"), "{text}");
+    assert_eq!(load_session(&p).map(|l| l.session), Some(plain));
 
     // Saved by 0.1.2 and before: a music video's song version as a bare id.
     let old = r#"{"queue":[{"id":"v","title":"T","artists":[],"album":null,"duration":null,

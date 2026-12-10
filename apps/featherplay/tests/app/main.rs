@@ -231,6 +231,7 @@ mod tray_click;
 mod tray_hide;
 mod update_notice;
 mod upnext_cover;
+mod upnext_play_next;
 mod upnext_rows;
 mod upnext_slide;
 mod volume_hover;

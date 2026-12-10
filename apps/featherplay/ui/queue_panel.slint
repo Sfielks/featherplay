@@ -23,6 +23,8 @@ export global QueueData {
 
     // Indices are into `upcoming`.
     callback move(int, int);
+    // Play next on a row (its button, its menu): moved to the top, and no longer Autoplay's.
+    callback play-next(int);
     callback remove(int);
     callback clear();
     callback play(int);
@@ -414,11 +416,7 @@ export component UpNext inherits Rectangle {
                 QueueData.play(i);
             }
             remove => { QueueData.remove(i); }
-            play-next => {
-                if i > 0 {
-                    QueueData.move(i, 0);
-                }
-            }
+            play-next => { QueueData.play-next(i); }
         }
     }
 

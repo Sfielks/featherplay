@@ -25,8 +25,8 @@ use crate::pages::{self, content};
 use crate::router::Page;
 use crate::toast;
 use crate::ui::{
-    AlbumData, ArtistData, HistoryData, HomeData, LibraryData, Player, PlaylistData, QueueData,
-    RowHover, SearchData, SongMenu, Theme,
+    AlbumData, ArtistData, HistoryData, HomeData, LibraryData, Player, PlaylistData, RowHover,
+    SearchData, SongMenu, Theme,
 };
 
 /// Tracks remembered for the menu; the map starts over past this.
@@ -184,6 +184,12 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     menu.on_opened(move |id| {
         let Some(ui) = c.window() else { return };
+        // An Autoplay song in Up next that no page showed: its actions find it from here on.
+        if find(&id).is_none()
+            && let Some(t) = crate::queue_panel::upcoming_track(&id)
+        {
+            remember(std::iter::once(&t));
+        }
         let menu = ui.global::<SongMenu>();
         // Album rows carry no per-row cover; inject the album's header cover when opened from it.
         // (The `opened` this `show` calls again is dropped, as a callback can't run inside itself:
@@ -218,9 +224,11 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     menu.on_play_next(move |id| {
         let Some(ui) = c.window() else { return };
-        let queue_index = ui.global::<SongMenu>().get_queue_index();
-        if queue_index >= 0 {
-            ui.global::<QueueData>().invoke_move(queue_index, 0);
+        // Opened on an Up next row: that row moves rather than the song going in twice.
+        if let Ok(k) = usize::try_from(ui.global::<SongMenu>().get_queue_index())
+            && let Some(t) = crate::queue_panel::play_next_row(&c, k, &id)
+        {
+            c.toast(&tr!("Playing next: {}", t.display_title()));
             return;
         }
         match find(&id) {
