@@ -118,6 +118,8 @@ component LinkText inherits Rectangle {
     in property <length> size: Theme.t-body-l;
     in property <bool> enabled: true;
     in property <length> room: 100000px;
+    // The whole text's width, elided or not.
+    out property <length> full-width: t.preferred-width;
     callback clicked();
     width: min(t.preferred-width, max(0px, root.room));
     accessible-role: button;
@@ -1318,23 +1320,21 @@ export component NowPlayingPage inherits Rectangle {
         }
         // Row 3: "album · year" in `text2`, the album a link, eliding before the year; a single's
         // album, named as the song, would only repeat the title, so the row says "Single" (a
-        // link to it) once the album's page says so, and until then only the year. Keep the album
-        // visible when the lyrics are centered, so the header still identifies the record.
+        // link to it) once the album's page says so, and until then only the year. It stays in
+        // the lyrics view, as wide as the artists above it (the cover's width beside the lines,
+        // the header's stacked), so the header still names the record. An album that would
+        // elide to a stub ("A…") leaves the row out at that width rather than show it.
         property <length> album-y: stage.artists-y + root.artists-h;
         property <color> album-ink: root.ink2;
         property <bool> album-repeats: Player.album == Player.title && !NowPlayingData.single;
-        // The lyrics column's real left edge can move with the side panel. Keep the album row
-        // inside the space before it, with a gutter, instead of trusting the cover width alone.
-        property <length> album-room: !root.stack && root.lyr > 0.5
-            ? min(root.visual-cover-size, max(0px, root.lines-x + Theme.s3 - root.text-x - Theme.s4))
-            : (root.stack ? stage.text-w : root.visual-cover-size);
+        property <bool> album-stub: !stage.album-repeats && album.full-width > album.room
+            && album.room < 4 * Theme.t-body;
         Rectangle {
-            visible: Player.album != "";
+            visible: Player.album != "" && !stage.album-stub;
             x: root.text-x;
             y: stage.album-y;
-            width: stage.album-room;
+            width: stage.text-w;
             height: root.album-h;
-            clip: true;
             album := LinkText {
                 x: 0;
                 height: parent.height;
