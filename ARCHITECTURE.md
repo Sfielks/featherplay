@@ -39,13 +39,17 @@ Before the click there's often a head start. A row the pointer rests on sends
 `Action::Prefetch`, and the rows on screen go as `Action::Prepare`
 (`apps/featherplay/src/prepare.rs`). The controller then resolves those songs ahead
 (`crates/controller/src/controller/streams.rs`), so a click often finds its stream already
-there and its first 256 KB already in memory. A stream is handed out only while the client
-that issued its URL is on (`YtDlpResolver::usable`). When the resolver turns a client off
-(its `health_epoch` goes up), the controller drops every stream that client issued: resolved
-ahead, saved in `streams.json`, and the next track's preload with its gapless join
-(`Input::StreamsDropped`). A resolve started before that which answers with such a URL is
-asked again. The queue's next tracks are then resolved again ahead, the next one first. The
-current track plays on.
+there and its first 256 KB already in memory. A stream is loaded, preloaded, joined on,
+saved or restored only while the client that issued its URL is on (`YtDlpResolver::usable`).
+When the resolver turns a client off (its `health_epoch` goes up, looked at after each
+refusal, as each resolve ends, and before a kept stream is used), the controller drops every
+stream that client issued: resolved ahead, saved in `streams.json` (written again at once),
+and the player's kept-aside ones, the next track's preload with its gapless join, the spare
+and the parked one (`Input::StreamsDropped`). The current track plays on, and its stream
+goes once another is loaded. A resolve started before that which answers with such a URL is
+asked again; one stopped meanwhile is dropped. Each resolve carries a number, so the answer
+of one stopped before can't pass for a later resolve of the same song. The queue's next
+tracks are then resolved again ahead, the next one first.
 
 ### 2. The controller turns it into player inputs
 
@@ -147,13 +151,23 @@ requests into a temp file in `{cache}/tmp`, readable while it downloads
 to about twice real time, and range chunks aren't. A start already fetched into memory
 (`crates/audio/src/head.rs`) is used without a request.
 
-A request the server refuses (HTTP 403) ends the download. The engine reports the URL and
-the byte the refused request started at: `AudioEvent::Refused` for the current track,
-`PreloadRefused` for a preloaded voice (at any byte) or a prefetched start. Byte 0 means an
-expired URL or an ad gate not over yet. A later byte means a URL the server serves only so
-far (visionOS URLs from byte 262144, since 2026-12-14). The controller tells the resolver
-(`YtDlpResolver::refused`), resolves the song again, and the player loads the new URL where
-the sound stopped.
+A request the server refuses (HTTP 403) ends the download, and the download says so at once
+(`download::OnRefused`), before the decoder gets to the gap. The engine reports the URL and
+the byte the refused request started at. Byte 0 means an expired URL or an ad gate not over
+yet. A later byte means a URL the server serves only so far (visionOS URLs from byte 262144,
+since 2026-12-14).
+
+- A preloaded voice, which doesn't play and so may never reach the gap, is dropped, and
+  `PreloadRefused` is told at once, as for a prefetched start refused. The player's preload
+  of it goes and the song is resolved again; refused again soon after, it's resolved only
+  when it's reached (`Input::StreamRefusedAgain`), so a URL refused every time can't loop.
+- The current track plays on to the gap. `RefusedAhead` comes first, and the controller
+  resolves the song again meanwhile. `Refused` comes once the decoder reaches the gap (its
+  ring plays out after). The player then loads the new stream at the playhead, which the
+  engine keeps at a refused seek's position; a voice not sounding yet doesn't move it.
+
+The controller tells the resolver (`YtDlpResolver::refused`) once per URL. A refusal that
+comes after a skip counts for the track it belonged to and leaves the new one alone.
 
 ### 5. The decoder
 

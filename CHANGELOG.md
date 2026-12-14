@@ -22,8 +22,10 @@ Notable changes to featherplay, newest first. The format follows
 - **Songs no longer stop again and again about 15 s in when YouTube stops serving one kind of
   stream partway**: once featherplay stops using that kind, it also drops the ones it got
   ahead of time (for the next songs, and saved from the last session) and gets the next songs
-  again, the next one first. A song stopped partway goes on from where its sound stopped, and
-  a next song cut off while it was being prepared is got again before it plays.
+  again, the next one first. A song cut off partway is fetched again while its sound plays on,
+  and goes on from where the sound stopped (no longer from the start when the new stream was
+  refused too, nor from before a seek). A next song cut off while it was being prepared is
+  noticed at once and fetched again before it plays.
 - **A song whose stream stops partway goes on in about a second, not 13**: featherplay now
   asks as a TV itself when the visionOS client fails (the TV's streams play to the end; a
   short ad wait before the song, which songs got ahead of time have already sat out), and
