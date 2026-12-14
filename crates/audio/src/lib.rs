@@ -21,8 +21,19 @@
 //! - `Ended` when the track played to its end. A seek after that plays again.
 //! - `Joined` instead of `Ended` when the track `join_next` named went on from the end with
 //!   no gap: it's the current track now, from its start, and its `Started` follows.
-//! - `Error(msg)` when the stream can't be opened, decoded or downloaded; no `Ended` follows.
-//!   An expired URL shows up here as `HTTP 403`.
+//! - `RefusedAhead { url, at_byte }` when the server refused (HTTP 403) a request of the
+//!   track's download from `at_byte` while the bytes before it still play: the app can get
+//!   a new URL meanwhile. `Refused` follows once the decoder reaches the gap.
+//! - `Refused { url, at_byte }` when the decoder reached the end of the bytes it got because
+//!   the server refused a request from `at_byte` (0: the stream's first, an expired URL), or
+//!   a seek reached a refused part; the sound stops once the ring (~1.5 s) runs dry, and no
+//!   `Ended` follows. The playhead then (a refused seek's position) is where a new stream
+//!   goes on from.
+//! - `Error(msg)` when the stream can't be opened, decoded or downloaded for any other
+//!   reason; no `Ended` follows.
+//!
+//! At most one `Refused` or `Error` comes per load. A preloaded stream's refusal, at any
+//! byte, comes as `PreloadRefused` as it happens, and the preloaded voice is dropped.
 //! - `DeviceLost` when the output device disappeared: playback is paused and moved to the
 //!   default device (or back to the same one if it reappeared).
 //! - `NoDevice` when `play()` finds no output device at all (the speakers are off): the
@@ -116,16 +127,30 @@ pub enum AudioEvent {
     Buffering(bool),
     DeviceLost,
     NoDevice,
+    /// The current track's stream failed for a reason other than a refusal (`Refused`).
     Error(String),
     /// The current track's stream URL was refused (HTTP 403) on a request from `at_byte`
-    /// (0: its first). The sound stops where the bytes it got end, as for an `Error`.
+    /// while the bytes before it still play: the sound goes on to there, and `Refused`
+    /// follows. Once per load, as the download stops, so the app can resolve the track
+    /// again before the sound does.
+    RefusedAhead {
+        url: String,
+        at_byte: u64,
+    },
+    /// The current track's stream URL was refused (HTTP 403) on a request from `at_byte`
+    /// (0: its first), and its decoder reached the end of the bytes before it (or a seek
+    /// went past them): the sound stops once its ring (~1.5 s) runs dry. `position()` is
+    /// where a new stream goes on from: where the sound is, or the refused seek's position.
+    /// Instead of an `Error`, once per load.
     Refused {
         url: String,
         at_byte: u64,
     },
     /// The URL of a stream `preload` or `prefetch` was given was refused (HTTP 403) on a
-    /// request from `at_byte`: its first (0), or a later one of a preloaded voice. Other
-    /// preload failures stay quiet: a later `load` of the URL tries again and reports.
+    /// request from `at_byte`: its first (0), or any later one of a preloaded voice, told
+    /// as the download stops (a preloaded voice doesn't play, so it may never reach the
+    /// gap). The preloaded voice is dropped. Other preload failures stay quiet: a later
+    /// `load` of the URL tries again and reports.
     PreloadRefused {
         url: String,
         at_byte: u64,

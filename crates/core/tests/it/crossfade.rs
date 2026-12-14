@@ -625,6 +625,18 @@ fn a_dropped_preload_is_resolved_again_and_joins_on_again() {
     assert_eq!(run(&mut p, Input::StreamsDropped(vec![id("c")])), []);
 }
 
+/// The next song's stream refused again soon after it was resolved again: its preload and
+/// the join on it go, but it isn't resolved again until it's reached (no loop of resolves
+/// for a URL refused every time).
+#[test]
+fn a_preload_refused_again_is_resolved_when_reached() {
+    let (mut p, _) = album_queue([Some("x"), Some("x"), Some("x")]);
+    let fx = run(&mut p, Input::StreamRefusedAgain(id("b")));
+    assert_eq!(fx, [Effect::JoinNext(None)]);
+    let fx = run(&mut p, Input::AudioEnded);
+    assert!(fx.contains(&Effect::Resolve(id("b"))), "{fx:?}");
+}
+
 #[test]
 fn the_albums_next_song_joins_on_without_a_load() {
     let (mut p, fx) = album_queue([Some("x"), Some("x"), Some("x")]);

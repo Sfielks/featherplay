@@ -53,6 +53,11 @@ struct Voice {
     attach_after: Option<u64>,
     /// When it was loaded (or crossfaded to), until its first sound is logged.
     loaded: Option<Instant>,
+    /// Its download's refusal was told ahead (`AudioEvent::RefusedAhead`).
+    refusal_told: bool,
+    /// Its failure was told (`AudioEvent::Refused` or `Error`): a later one of the same
+    /// voice (a failed seek's, then the decoder's at the end of its bytes) is not.
+    failure_told: bool,
 }
 
 pub(super) struct Engine {
@@ -411,10 +416,17 @@ impl Engine {
                 if !self.is_current(voice) {
                     return;
                 }
-                self.settle(seq);
                 if let Some(e) = error {
+                    // The voice didn't get there: it isn't attached where it is (a load
+                    // seek's would play the track from its start). After a refusal the
+                    // position stays the seek's, where the app loads the stream again.
+                    if crate::http::refused_at(&e).is_none() {
+                        self.settle(seq);
+                    }
                     self.current_failed(e);
+                    return;
                 }
+                self.settle(seq);
                 // `is_current` held above; a let-else rather than a panic on the engine
                 // thread, which would silence playback for good.
                 let Some(v) = self.current.as_mut() else {
@@ -434,7 +446,11 @@ impl Engine {
                     return;
                 }
                 if self.is_current(voice) {
-                    self.status.lock_or_recover().pending = None;
+                    // After a refusal a seek's position stays (as in `SeekDone`): where the
+                    // app loads the stream again.
+                    if crate::http::refused_at(&msg).is_none() {
+                        self.status.lock_or_recover().pending = None;
+                    }
                     self.current_failed(msg);
                 } else if self
                     .preloaded
@@ -454,6 +470,7 @@ impl Engine {
                     }
                 }
             }
+            Msg::Refused { voice, at_byte } => self.refused(voice, at_byte),
             Msg::Started { voice } => {
                 if self.is_current(voice) {
                     self.log_first_sound();
@@ -728,6 +745,8 @@ impl Engine {
             ready: false,
             attach_after: None,
             loaded: None,
+            refusal_told: false,
+            failure_told: false,
         }
     }
 
@@ -855,16 +874,46 @@ impl Engine {
 
     /// The current voice failed with `msg`: a refusal is told with its URL and byte, so the
     /// app can tell an expired URL from one served only so far; anything else as an error.
+    /// Once per voice.
     fn current_failed(&mut self, msg: String) {
-        let refused = crate::http::refused_at(&msg).zip(self.current.as_ref());
-        let event = match refused {
-            Some((at_byte, v)) => AudioEvent::Refused {
+        let Some(v) = self.current.as_mut() else {
+            return;
+        };
+        if std::mem::replace(&mut v.failure_told, true) {
+            return;
+        }
+        let event = match crate::http::refused_at(&msg) {
+            Some(at_byte) => AudioEvent::Refused {
                 url: v.shared.url.clone(),
                 at_byte,
             },
             None => AudioEvent::Error(msg),
         };
         self.emit(event);
+    }
+
+    /// `voice`'s download was refused from `at_byte` (`Msg::Refused`). A preloaded voice
+    /// would stop there once it plays, and its decoder, its ring full, may not get there
+    /// before: it's dropped and told now, so the app resolves the track again first. The
+    /// current one plays on to where its bytes end, then fails as any (`current_failed`);
+    /// told ahead too, so the app can resolve it again meanwhile.
+    fn refused(&mut self, voice: u64, at_byte: u64) {
+        if let Some(p) = self.preloaded.take_if(|p| p.shared.id == voice) {
+            p.shared.stop();
+            self.emit(AudioEvent::PreloadRefused {
+                url: p.shared.url.clone(),
+                at_byte,
+            });
+            return;
+        }
+        let Some(v) = self.current.as_mut().filter(|v| v.shared.id == voice) else {
+            return;
+        };
+        if std::mem::replace(&mut v.refusal_told, true) {
+            return;
+        }
+        let url = v.shared.url.clone();
+        self.emit(AudioEvent::RefusedAhead { url, at_byte });
     }
 
     fn emit(&mut self, ev: AudioEvent) {

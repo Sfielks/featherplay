@@ -112,6 +112,9 @@ pub(super) enum Hint {
 
 struct Running {
     id: TrackId,
+    /// Which resolve it is (`Streams::resolves` when it started): its answer carries it, so
+    /// the answer of one stopped before can't pass for a later resolve of the same track.
+    resolve: u64,
     since: Instant,
     /// Started ahead of a click; `None` once the player asks for it.
     hint: Option<Hint>,
@@ -178,6 +181,28 @@ pub(super) struct Streams {
     usable: Usable,
     /// The resolver's `health_epoch` at the last `sweep`.
     health_epoch: u64,
+    /// Resolves started so far (`Running::resolve`).
+    resolves: u64,
+    /// The stream URLs whose refusals were told to the resolver lately, newest last
+    /// (`Controller::tell_refused`): the playing track's comes ahead, then again as its
+    /// sound stops, maybe with the next track's preload's between.
+    refusals_told: VecDeque<String>,
+    /// The playing track, resolved again ahead while its refused stream plays on
+    /// (`Controller::refused_ahead`): its answer isn't preloaded, as the restored track's
+    /// is, since the voice playing is that track's (and the preloaded one the next's).
+    again_while_playing: Option<TrackId>,
+}
+
+/// Whose answer a resolve's is (`Streams::answer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Answer {
+    /// The running resolve of its track.
+    Running,
+    /// One stopped before another resolve of the same track started: that one answers.
+    Superseded,
+    /// One no longer tracked (stopped as it answered), or not started as a resolve (the
+    /// performance harness's file).
+    Untracked,
 }
 
 /// How far a track's stream is from playing (`Streams::readiness`), least ready first.
@@ -233,8 +258,10 @@ impl Streams {
             }
             return Want::Running;
         }
+        let resolve = self.next_resolve();
         self.running.push(Running {
             id: id.clone(),
+            resolve,
             since: Instant::now(),
             hint: None,
             urgent: Arc::default(),
@@ -244,6 +271,31 @@ impl Streams {
             epoch: self.health_epoch,
         });
         Want::Start
+    }
+
+    /// The number of a resolve starting now (`Running::resolve`); 0 is none's.
+    fn next_resolve(&mut self) -> u64 {
+        self.resolves += 1;
+        self.resolves
+    }
+
+    /// The number of `id`'s running resolve, which its answer carries.
+    pub fn resolve_of(&self, id: &TrackId) -> Option<u64> {
+        self.running.iter().find(|r| r.id == *id).map(|r| r.resolve)
+    }
+
+    /// Whose answer resolve number `resolve` of `id` gave is.
+    pub fn answer(&self, id: &TrackId, resolve: u64) -> Answer {
+        match self.running.iter().find(|r| r.id == *id) {
+            Some(r) if r.resolve == resolve => Answer::Running,
+            Some(_) => Answer::Superseded,
+            None => Answer::Untracked,
+        }
+    }
+
+    /// The stream kept for `id`, if it may be handed out (its client is still on).
+    pub fn usable_stream(&self, id: &TrackId) -> Option<&ResolvedStream> {
+        self.get(id).filter(|s| self.usable(&s.url))
     }
 
     /// Which stream URLs may be handed out from now on.
@@ -284,9 +336,9 @@ impl Streams {
         Some(gone)
     }
 
-    /// Whether `id`'s resolve started before the last `sweep`: its answer may come from a
-    /// client turned off since. One no longer tracked (stopped as it answered) isn't: its
-    /// answer is taken, as the player may still wait for it.
+    /// Whether `id`'s running resolve started before the last `sweep`: its answer may come
+    /// from a client turned off since (`Controller::stale_answer` deals with the answers of
+    /// resolves no longer running).
     pub fn late(&self, id: &TrackId) -> bool {
         self.running
             .iter()
@@ -451,13 +503,6 @@ impl Streams {
         Some(ResolveError::Unavailable(why.to_string()))
     }
 
-    /// Drops the stream of `id` (its URL was refused); returns it.
-    pub fn forget(&mut self, id: &TrackId) -> Option<ResolvedStream> {
-        let i = self.cache.iter().position(|(c, _)| c == id)?;
-        self.changed = true;
-        self.cache.remove(i).map(|(_, s)| s)
-    }
-
     /// Whether a refused preload of `id` is resolved again ahead: not when it was one of
     /// the last resolved again, so a URL refused every time can't loop while paused. Nor is
     /// it resolved ahead for the queue again for a while then: the player resolves it.
@@ -469,6 +514,44 @@ impl Streams {
         self.refused_preloads.push_back(id.clone());
         if self.refused_preloads.len() > FAILED_KEPT {
             self.refused_preloads.pop_front();
+        }
+        true
+    }
+
+    /// Whose refused stream `url` is: the track it's kept for, else `current` if it's the
+    /// stream loaded now (its entry forgotten already); and whether it's the stream loaded
+    /// now, the one the engine plays (else that of a track left since).
+    pub fn whose_refusal(&self, url: &str, current: Option<TrackId>) -> (Option<TrackId>, bool) {
+        let loaded = self.is_loaded(url);
+        let kept = self.cache.iter().find(|(_, s)| s.url == url);
+        let id = match kept {
+            Some((id, _)) => Some(id.clone()),
+            None if loaded => current,
+            None => None,
+        };
+        (id, loaded)
+    }
+
+    /// Whether `url` is the stream loaded last, the one the engine plays: as far as is
+    /// known (a join on a stream no longer kept leaves it unknown, `joined_unknown`).
+    fn is_loaded(&self, url: &str) -> bool {
+        self.loaded.as_ref().is_none_or(|l| l.url == url)
+    }
+
+    /// Whether `id`'s resolve ahead was the playing track's (`again_while_playing`); it's
+    /// no longer marked.
+    pub fn take_again_while_playing(&mut self, id: &TrackId) -> bool {
+        self.again_while_playing.take_if(|a| a == id).is_some()
+    }
+
+    /// Whether the refusal of `url` is news to the resolver; it isn't from now on.
+    pub fn first_refusal(&mut self, url: &str) -> bool {
+        if self.refusals_told.iter().any(|u| u == url) {
+            return false;
+        }
+        self.refusals_told.push_back(url.to_string());
+        if self.refusals_told.len() > FAILED_KEPT {
+            self.refusals_told.pop_front();
         }
         true
     }
@@ -533,62 +616,197 @@ impl Controller {
     }
 
     /// `src` was just loaded: the stream it replaced gets its head fetched, for Previous.
+    /// One from a client turned off was kept only to play on (`Streams::sweep`): it goes now,
+    /// and the player's spare with it (told on the next message, as this runs among the
+    /// player's effects).
     pub(super) fn loaded(&mut self, src: StreamSource) {
-        if let Some(prev) = self.streams.loaded.replace(src)
-            && self
-                .streams
-                .loaded
-                .as_ref()
-                .is_some_and(|s| s.url != prev.url)
+        self.streams.again_while_playing = None;
+        let Some(prev) = self.streams.loaded.replace(src) else {
+            return;
+        };
+        if self
+            .streams
+            .loaded
+            .as_ref()
+            .is_none_or(|s| s.url == prev.url)
         {
+            return;
+        }
+        if self.streams.usable(&prev.url) {
             // After the load, so the engine no longer has a voice for it.
             self.audio.prefetch(&prev);
+        } else if let Some(id) = self.streams.forget_url(&prev.url) {
+            log!("{}: its stream's client is off, dropped as it's left", id.0);
+            let _ = self.tx.send(Msg::StreamsDropped(vec![id]));
         }
     }
 
     /// A preloaded or prefetched stream's URL was refused (from `at_byte`; at any byte, as
-    /// one served only so far would stop mid-song): it's resolved again ahead, so
-    /// Play needn't wait for the refusal and then the resolve (the restored track,
-    /// 2026-11-05).
+    /// one served only so far would stop mid-song): the player's kept-aside stream for it
+    /// goes (`Input::StreamsDropped`), so the next track is resolved again and joined on
+    /// again, and a hover's or the restored track's is resolved again ahead, so Play
+    /// needn't wait for the refusal and then the resolve (the restored track, 2026-11-05).
+    /// Refused again soon after, it's left for the player to resolve when it's reached
+    /// (`Input::StreamRefusedAgain`), so a URL refused every time can't loop.
     pub(super) fn preload_refused(&mut self, url: &str, at_byte: u64) {
         let Some(id) = self.streams.forget_url(url) else {
             return;
         };
-        if !self.streams.is_from_last_session(&id) {
-            self.resolver.refused(&id, url, at_byte);
-            self.check_health();
-        }
-        if !self.streams.again_after_refusal(&id) {
+        // Before anything resolves ahead again: a repeat is given up on first.
+        let again = self.streams.again_after_refusal(&id);
+        self.tell_refused(&id, url, at_byte);
+        // What a client turned off by it issued goes before anything is resolved again.
+        self.check_health();
+        if again {
             log!(
-                "preload {} refused again (HTTP 403): resolved at Play",
+                "preload {} refused (HTTP 403 at byte {at_byte}), resolving it again ahead",
                 id.0
             );
-            return;
+            self.input(Input::StreamsDropped(vec![id.clone()]));
+            // Covered already when the player resolves it again as its preload.
+            self.streams.hint(&id, SystemTime::now());
+            self.start_hints();
+        } else {
+            log!(
+                "preload {} refused again (HTTP 403 at byte {at_byte}): resolved at Play",
+                id.0
+            );
+            self.input(Input::StreamRefusedAgain(id));
         }
-        log!(
-            "preload {} refused (HTTP 403), resolving it again ahead",
-            id.0
-        );
-        self.streams.hint(&id, SystemTime::now());
-        self.start_hints();
+    }
+
+    /// The stream `url` of `id` was refused from `at_byte`: told to the resolver, once per
+    /// URL (the playing track's comes ahead, then as its sound stops), unless it was saved
+    /// in the last session (such a URL may just have expired).
+    fn tell_refused(&mut self, id: &TrackId, url: &str, at_byte: u64) {
+        if !self.streams.is_from_last_session(id) && self.streams.first_refusal(url) {
+            self.resolver.refused(id, url, at_byte);
+        }
+    }
+
+    /// The playing track's stream `url` was refused from `at_byte` while its sound plays on
+    /// to there (`AudioEvent::RefusedAhead`): told to the resolver, and the track resolved
+    /// again ahead meanwhile, so the new stream is here when the sound stops
+    /// (`current_refused`) and the player loads it at once.
+    pub(super) fn refused_ahead(&mut self, url: &str, at_byte: u64) {
+        let (Some(id), loaded) = self.streams.whose_refusal(url, self.current_id()) else {
+            return;
+        };
+        self.streams.forget_url(url);
+        self.tell_refused(&id, url, at_byte);
+        self.check_health();
+        if !loaded {
+            // A track left since: its stream kept aside goes.
+            self.input(Input::StreamsDropped(vec![id]));
+        } else {
+            log!(
+                "stream URL of {} refused at byte {at_byte} ahead of the sound: resolving it again",
+                id.0
+            );
+            self.streams.again_while_playing = Some(id.clone());
+            self.streams.hint(&id, SystemTime::now());
+            self.start_hints();
+        }
+    }
+
+    /// The current track's sound stopped at the refusal of its stream `url` from `at_byte`
+    /// (`AudioEvent::Refused`). Returns whether `url` is the stream loaded now: one of a
+    /// track left since is told for its own track, and the current one plays on.
+    pub(super) fn current_refused(&mut self, url: &str, at_byte: u64) -> bool {
+        let (id, loaded) = self.streams.whose_refusal(url, self.current_id());
+        if let Some(id) = id {
+            // The re-resolve must not get the same URL back from the cache.
+            self.streams.forget_url(url);
+            self.tell_refused(&id, url, at_byte);
+            if !loaded {
+                // A track left since: its stream kept aside goes.
+                self.input(Input::StreamsDropped(vec![id]));
+            }
+        }
+        self.check_health();
+        loaded
+    }
+
+    /// The engine joined on a track whose stream is no longer kept: what it plays isn't
+    /// known here, so a refusal it tells is taken as the current track's.
+    pub(super) fn joined_unknown(&mut self) {
+        self.streams.loaded = None;
+        self.streams.again_while_playing = None;
+    }
+
+    /// The current track's play id.
+    fn current_id(&self) -> Option<TrackId> {
+        self.player
+            .queue()
+            .current()
+            .map(|t| self.player.play_id(t))
     }
 
     /// The resolver turned a client off since the last look: the streams it issued go (see
     /// the module docs), the player's kept-aside ones with them, and the queue's next
     /// tracks are resolved again ahead.
     pub(super) fn check_health(&mut self) {
-        let Some(gone) = self.streams.sweep(self.resolver.health_epoch()) else {
-            return;
-        };
+        if let Some(gone) = self.sweep_streams() {
+            self.streams_dropped(gone);
+        }
+    }
+
+    /// `check_health` among the player's effects: the streams go now, so none is handed out,
+    /// and the player hears of it on the next message, out of the effects it's running.
+    pub(super) fn check_health_later(&mut self) {
+        if let Some(gone) = self.sweep_streams() {
+            let _ = self.tx.send(Msg::StreamsDropped(gone));
+        }
+    }
+
+    /// The sweep of `check_health`: the tracks whose streams went, if any did. The saved file
+    /// is written again at once, paused too.
+    fn sweep_streams(&mut self) -> Option<Vec<TrackId>> {
+        let gone = self.streams.sweep(self.resolver.health_epoch())?;
         if gone.is_empty() {
-            return;
+            return None;
         }
         log!(
             "a client was turned off: {} streams from it dropped, the next tracks resolved again",
             gone.len()
         );
+        self.save_streams(false);
+        Some(gone)
+    }
+
+    /// The streams of `gone` went: the player's kept-aside ones too, and the queue's next
+    /// tracks are resolved again ahead.
+    pub(super) fn streams_dropped(&mut self, gone: Vec<TrackId>) {
         self.input(Input::StreamsDropped(gone));
         self.hint_queue_again();
+    }
+
+    /// Whether the answer of resolve number `resolve` of `id` is left unread: one of a
+    /// resolve stopped before another of the same track started (that one answers), or an
+    /// untracked one from a client turned off (nobody waits for it, and it mustn't be kept).
+    pub(super) fn stale_answer(
+        &self,
+        id: &TrackId,
+        resolve: u64,
+        result: &Result<ResolvedStream, ResolveError>,
+    ) -> bool {
+        match self.streams.answer(id, resolve) {
+            Answer::Running => false,
+            Answer::Superseded => {
+                log!("resolve {}: an older answer, a later resolve runs", id.0);
+                true
+            }
+            Answer::Untracked => {
+                let unusable = result.as_ref().is_ok_and(|s| !self.streams.usable(&s.url));
+                if unusable {
+                    log!(
+                        "resolve {}: stopped, and its client was turned off since: dropped",
+                        id.0
+                    );
+                }
+                unusable
+            }
+        }
     }
 
     /// `id`'s resolve answered `stream` from a client turned off since it started (a
@@ -689,7 +907,7 @@ impl Controller {
             match fixture_stream() {
                 Some(stream) => {
                     log!("resolve {}: the performance harness's local file", id.0);
-                    let _ = self.tx.send(Msg::Resolved(id, Ok(stream)));
+                    let _ = self.tx.send(Msg::Resolved(id, 0, Ok(stream)));
                 }
                 None => log!(
                     "resolve {}: not with the performance harness's fixtures",
@@ -708,6 +926,8 @@ impl Controller {
                 result: Err(super::notice::failure(&e)),
             });
         }
+        // A client turned off since the last look: none of its streams answers.
+        self.check_health_later();
         let want = self.streams.want(&id, SystemTime::now());
         if !matches!(want, Want::Cached(_))
             && waits_to_play(&self.player, &id)
@@ -735,15 +955,21 @@ impl Controller {
             }
             Want::Start => {
                 log!("resolve {} ({})", id.0, self.time_left());
-                self.spawn_resolve(id, None);
+                let resolve = self.streams.resolve_of(&id).unwrap_or_default();
+                self.spawn_resolve(id, resolve, None);
                 None
             }
         }
     }
 
-    /// A resolve, ahead of a click when `urgent` is given (told when the player asks for
-    /// `id` meanwhile), with how soon that may be.
-    fn spawn_resolve(&self, id: TrackId, urgent: Option<(Arc<Notify>, Ahead)>) -> AbortHandle {
+    /// Resolve number `resolve` (`Streams::resolve_of`), ahead of a click when `urgent` is
+    /// given (told when the player asks for `id` meanwhile), with how soon that may be.
+    fn spawn_resolve(
+        &self,
+        id: TrackId,
+        resolve: u64,
+        urgent: Option<(Arc<Notify>, Ahead)>,
+    ) -> AbortHandle {
         let (resolver, tx) = (self.resolver.clone(), self.tx.clone());
         crate::task::spawn_boxed(async move {
             use featherplay_streams::StreamResolver;
@@ -765,7 +991,7 @@ impl Controller {
                     took.as_secs_f64()
                 );
             }
-            let _ = tx.send(Msg::Resolved(id, result));
+            let _ = tx.send(Msg::Resolved(id, resolve, result));
         })
         .abort_handle()
     }
@@ -827,7 +1053,7 @@ mod tests {
         let now = SystemTime::now();
         s.want(&id("a"), now);
         s.done(&id("a"), Some(&stream(HOURS)), &[]);
-        assert!(s.forget(&id("a")).is_some());
+        assert_eq!(s.forget_url(&stream(HOURS).url), Some(id("a")));
         assert_eq!(s.want(&id("a"), now), Want::Start);
     }
 
@@ -902,10 +1128,89 @@ mod tests {
         assert!(s.take_changed(), "the saved file is written again");
         let saved = s.saved(now);
         assert!(!saved.contains("id=saved") && !saved.contains("id=next"));
-        assert!(saved.contains("id=playing") && saved.contains("id=tv"));
+        // The playing track's plays on, but isn't saved for the next session.
+        assert!(!saved.contains("id=playing") && saved.contains("id=tv"));
         s.ahead(None, &[id("next"), id("tv"), id("later")], now);
         let order: Vec<TrackId> = s.start_hints().into_iter().map(|(x, ..)| x).collect();
         assert_eq!(order, [id("next"), id("later")]);
+    }
+
+    /// Saved streams from a client turned off since aren't kept, and none is left to save
+    /// when the only one kept is the playing track's from such a client.
+    #[test]
+    fn a_turned_off_clients_streams_are_neither_restored_nor_saved() {
+        let now = SystemTime::now();
+        let mut before = Streams::default();
+        before.done(&id("vision"), Some(&from_client("vision", "VISIONOS")), &[]);
+        before.done(&id("tv"), Some(&from_client("tv", "TVHTML5")), &[]);
+        let mut s = Streams::default();
+        without_visionos(&mut s);
+        s.restore(&before.saved(now), now);
+        assert!(s.get(&id("vision")).is_none());
+        assert!(s.get(&id("tv")).is_some());
+
+        let mut playing = Streams::default();
+        playing.done(&id("p"), Some(&from_client("p", "VISIONOS")), &[]);
+        without_visionos(&mut playing);
+        assert!(!playing.keeps_any(), "no file for it alone");
+    }
+
+    /// The answer of a resolve stopped before (a queue hint no longer ahead) can't pass for
+    /// a later resolve of the same track, nor for none.
+    #[test]
+    fn an_older_resolves_answer_never_passes_for_a_later_one() {
+        let now = SystemTime::now();
+        let mut s = Streams::default();
+        s.ahead(None, &[id("a")], now);
+        s.start_hints();
+        let first = s.resolve_of(&id("a")).expect("started");
+        assert_eq!(s.answer(&id("a"), first), Answer::Running);
+        s.ahead(None, &[], now);
+        assert_eq!(s.answer(&id("a"), first), Answer::Untracked);
+        assert_eq!(s.want(&id("a"), now), Want::Start);
+        let second = s.resolve_of(&id("a")).expect("started");
+        assert_ne!(first, second);
+        assert_eq!(s.answer(&id("a"), first), Answer::Superseded);
+        assert_eq!(s.answer(&id("a"), second), Answer::Running);
+    }
+
+    /// A refusal is the track's whose stream it is: one of a track left since isn't the
+    /// current track's, and the current one is known by the stream loaded even once its
+    /// entry is gone. The resolver hears of each URL once.
+    #[test]
+    fn a_refusal_is_its_own_tracks() {
+        let mut s = Streams::default();
+        let (left, playing) = (
+            from_client("left", "VISIONOS"),
+            from_client("b", "VISIONOS"),
+        );
+        s.done(&id("left"), Some(&left), &[]);
+        s.done(&id("b"), Some(&playing), &[]);
+        s.loaded = Some(super::super::source(&playing));
+        let current = || Some(id("b"));
+        assert_eq!(
+            s.whose_refusal(&left.url, current()),
+            (Some(id("left")), false)
+        );
+        assert_eq!(
+            s.whose_refusal(&playing.url, current()),
+            (Some(id("b")), true)
+        );
+        s.forget_url(&playing.url);
+        assert_eq!(
+            s.whose_refusal(&playing.url, current()),
+            (Some(id("b")), true)
+        );
+        assert_eq!(
+            s.whose_refusal("https://elsewhere.invalid/x", current()),
+            (None, false)
+        );
+        assert!(s.first_refusal(&playing.url));
+        assert!(s.first_refusal(&left.url));
+        assert!(
+            !s.first_refusal(&playing.url),
+            "told ahead, then as the sound stops, the next one's between"
+        );
     }
 
     /// A resolve that started before visionOS was turned off and answers with its URL is

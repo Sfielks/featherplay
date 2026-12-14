@@ -609,6 +609,40 @@ fn a_url_refused_midway_resumes_where_the_sound_stopped() {
     );
 }
 
+/// The new stream of a song refused at 14 s is refused too before it sounds (its load
+/// seek, or its first request): the engine's voice is still at 0, but the next stream is
+/// loaded at 14 s again, not from the start (2026-12-14, a reload at 0.0 s).
+#[test]
+fn a_reload_refused_before_it_sounds_keeps_its_start() {
+    let mut p = playing(&["a", "b"]);
+    run(&mut p, tick(secs(14), t0()));
+    run(&mut p, Input::StreamExpired);
+    let fx = run(&mut p, ok_until("a", t0() + 6 * HOUR));
+    assert!(
+        fx.contains(&Effect::Load {
+            id: id("a"),
+            start: secs(14)
+        }),
+        "{fx:?}"
+    );
+    // The engine reads its new voice, which never got there.
+    run(&mut p, tick(Duration::ZERO, t0() + secs(1)));
+    let fx = run(&mut p, Input::StreamExpired);
+    assert!(fx.contains(&Effect::Resolve(id("a"))), "{fx:?}");
+    let fx = run(&mut p, ok_until("a", t0() + 6 * HOUR));
+    assert!(
+        fx.contains(&Effect::Load {
+            id: id("a"),
+            start: secs(14)
+        }),
+        "{fx:?}"
+    );
+    // Once it sounds, the engine's position is the player's again.
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(15), t0() + secs(2)));
+    assert_eq!(p.position(), secs(15));
+}
+
 #[test]
 fn auth_expired_keeps_current_track() {
     let mut p = playing(&["a", "b"]);

@@ -186,6 +186,7 @@ fn decode(
         tmp,
         heads,
         ErrorSlot::default(),
+        None,
     )
     .expect("open");
     let open = t.elapsed().as_secs_f64();

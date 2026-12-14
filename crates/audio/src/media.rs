@@ -9,7 +9,7 @@ use featherplay_core::sync::LockExt;
 use tokio::runtime::Handle;
 
 use crate::StreamSource;
-use crate::download::{Download, DownloadView, First};
+use crate::download::{Download, DownloadView, First, OnRefused};
 use crate::head::{Coming, HeadCache, Start, Taken};
 use crate::http::ErrorSlot;
 
@@ -70,7 +70,8 @@ impl Media {
     /// when `heads` holds the start of the file, or with the request of the head on its way
     /// there once that has its answer (`head_or_own`). The download carries on in the
     /// background on `rt`, into a temp file in
-    /// `tmp_dir`. Failures, now or later, are recorded in `error`.
+    /// `tmp_dir`. Failures, now or later, are recorded in `error`; a later request the
+    /// server refuses is also told to `on_refused` as it happens.
     pub fn open(
         src: &StreamSource,
         rt: &Handle,
@@ -78,6 +79,7 @@ impl Media {
         tmp_dir: &Path,
         heads: &HeadCache,
         error: ErrorSlot,
+        on_refused: Option<OnRefused>,
     ) -> Result<Opened, String> {
         if let Some(path) = file_url_path(&src.url) {
             let f = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -112,6 +114,7 @@ impl Media {
             first,
             tmp_dir,
             error.clone(),
+            on_refused,
         )
         .map_err(|e| format!("temp file in {}: {e}", tmp_dir.display()))?;
         let canceller = dl.canceller();

@@ -136,12 +136,16 @@ impl Streams {
 
     /// Whether any stream kept is one to save (`saved`), or a refusal.
     pub fn keeps_any(&self) -> bool {
-        self.cache.iter().any(|(id, _)| !self.unsaved.contains(id)) || !self.refused.is_empty()
+        self.cache
+            .iter()
+            .any(|(id, s)| !self.unsaved.contains(id) && self.usable(&s.url))
+            || !self.refused.is_empty()
     }
 
     /// The streams that stay valid for `FRESH_FOR` from `now`, for `restore` in the next
     /// session (`SAVED_STREAMS`). Not those for another address than this session's, nor
-    /// those resolved from before a sign-out (`unsaved`).
+    /// those resolved from before a sign-out (`unsaved`), nor those from a client turned
+    /// off (the playing track's, kept to play on).
     pub fn saved(&self, now: SystemTime) -> String {
         let secs = |t: SystemTime| t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
         let ms = |d: Duration| u64::try_from(d.as_millis()).ok();
@@ -151,6 +155,7 @@ impl Streams {
             .filter(|(id, s)| {
                 !self.unsaved.contains(id)
                     && s.expires_at > now + FRESH_FOR
+                    && self.usable(&s.url)
                     && self
                         .address
                         .as_deref()
@@ -185,7 +190,8 @@ impl Streams {
     }
 
     /// Keeps the streams `saved` gave in the last session that stay valid for `FRESH_FOR`
-    /// from `now`, up to `KEEP`, except dubs (`dubbed`). They answer until a resolve shows
+    /// from `now`, up to `KEEP`, except dubs (`dubbed`) and those from a client turned off
+    /// (`usable`). They answer until a resolve shows
     /// that this session's URLs are for another address (their `ip=`): the network may have
     /// changed since.
     pub fn restore(&mut self, text: &str, now: SystemTime) {
@@ -203,6 +209,7 @@ impl Streams {
             if expires_at <= now + FRESH_FOR
                 || address(&url).is_none()
                 || dubbed(&url)
+                || !self.usable(&url)
                 || self.cache.len() >= KEEP
             {
                 continue;
@@ -395,7 +402,7 @@ mod tests {
         assert!(!s.take_changed(), "taken");
         s.done(&id("b"), None, &[]);
         assert!(!s.take_changed(), "a failed resolve keeps nothing");
-        s.forget(&id("a"));
+        s.forget_url(&stream(HOURS).url);
         assert!(s.take_changed());
     }
 

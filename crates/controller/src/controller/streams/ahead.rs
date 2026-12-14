@@ -307,8 +307,10 @@ impl Streams {
 
     fn run_hint(&mut self, id: TrackId, hint: Hint, ahead: Ahead) -> (TrackId, Arc<Notify>, Ahead) {
         let urgent = Arc::new(Notify::new());
+        let resolve = self.next_resolve();
         self.running.push(Running {
             id: id.clone(),
+            resolve,
             since: Instant::now(),
             hint: Some(hint),
             urgent: urgent.clone(),
@@ -476,7 +478,8 @@ impl Controller {
             } else {
                 log!("resolve {} ahead", id.0);
             }
-            let task = self.spawn_resolve(id.clone(), Some((urgent, ahead)));
+            let resolve = self.streams.resolve_of(&id).unwrap_or_default();
+            let task = self.spawn_resolve(id.clone(), resolve, Some((urgent, ahead)));
             self.streams.started(&id, task);
         }
     }

@@ -77,10 +77,14 @@ pub enum Input {
     /// position. Not counted as a failure, up to `MAX_EXPIRED_RETRIES` in a row.
     StreamExpired,
     /// The streams of these tracks are gone (the client that issued their URLs was turned
-    /// off): the ones kept aside for later go too (the next track's preload, and with it
-    /// the join on with no gap, the spare, the parked one), and the next track is resolved
-    /// again. The current track plays on.
+    /// off, or a preload's URL was refused): the ones kept aside for later go too (the next
+    /// track's preload, and with it the join on with no gap, the spare, the parked one),
+    /// and the next track is resolved again. The current track plays on.
     StreamsDropped(Vec<TrackId>),
+    /// The stream of this track kept aside was refused again soon after it was resolved
+    /// again: it goes as with `StreamsDropped`, but the next track isn't resolved again
+    /// now, only when it's reached, so a URL refused every time can't loop.
+    StreamRefusedAgain(TrackId),
     /// The current stream can't be opened, decoded or downloaded. Counts as a failure.
     AudioFailed(String),
     DeviceLost,
@@ -511,7 +515,8 @@ impl Player {
             Input::AudioEnded => self.audio_ended(&mut out),
             Input::AudioJoined => self.audio_joined(&mut out),
             Input::StreamExpired => self.stream_expired(&mut out),
-            Input::StreamsDropped(ids) => self.streams_dropped(&ids, &mut out),
+            Input::StreamsDropped(ids) => self.streams_dropped(&ids, true, &mut out),
+            Input::StreamRefusedAgain(id) => self.streams_dropped(&[id], false, &mut out),
             Input::AudioFailed(msg) => {
                 if matches!(self.phase, Phase::Loaded { .. }) {
                     self.fail(Failure::other(msg), &mut out);
@@ -930,7 +935,19 @@ impl Player {
             .and_then(|last| now.duration_since(last).ok())
             .unwrap_or_default()
             .min(MAX_TICK_DELTA);
-        if matches!(self.phase, Phase::Loaded { .. }) && self.position != position {
+        // Once its sound started, or through a crossfade (from 0, heard at once): before
+        // that, the engine's voice may be at 0 still (a load seek not done yet, or one that
+        // failed), and `position` is where it goes, where a stream refused meanwhile is
+        // loaded again.
+        let follows = matches!(
+            self.phase,
+            Phase::Loaded { started: true, .. }
+                | Phase::Loaded {
+                    crossfaded: true,
+                    ..
+                }
+        );
+        if follows && self.position != position {
             self.position = position;
             self.unsaved = true;
         }
@@ -1269,7 +1286,9 @@ impl Player {
         self.load_current(self.position, out);
     }
 
-    fn streams_dropped(&mut self, ids: &[TrackId], out: &mut Vec<Effect>) {
+    /// `ids`' streams are gone; `again`: the next track among them is resolved again now,
+    /// else when it's reached.
+    fn streams_dropped(&mut self, ids: &[TrackId], again: bool, out: &mut Vec<Effect>) {
         let gone = |kept: &Option<(TrackId, StreamInfo)>| {
             kept.as_ref().is_some_and(|(id, _)| ids.contains(id))
         };
@@ -1279,7 +1298,13 @@ impl Player {
         if gone(&self.parked) {
             self.parked = None;
         }
-        if matches!(&self.preload, Preload::Ready(id, _) if ids.contains(id)) {
+        if let Preload::Ready(id, _) = &self.preload
+            && ids.contains(id)
+        {
+            if !again {
+                self.preload = Preload::Done(id.clone());
+                return;
+            }
             self.preload = Preload::Idle;
             // As after a queue edit: playing, the next track is resolved again at once;
             // otherwise once the current one starts.

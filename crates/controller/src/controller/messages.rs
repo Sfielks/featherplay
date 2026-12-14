@@ -17,7 +17,11 @@ use crate::updates;
 
 /// Results of background work.
 pub(super) enum Msg {
-    Resolved(TrackId, Result<ResolvedStream, ResolveError>),
+    /// A resolve's answer, with its number (`Streams::resolve_of`; 0: not one started).
+    Resolved(TrackId, u64, Result<ResolvedStream, ResolveError>),
+    /// These tracks' streams were dropped among the player's effects (`check_health_later`,
+    /// `loaded`): the player hears of it here.
+    StreamsDropped(Vec<TrackId>),
     /// This song's resolve started to wait for the helpers' download: its native request
     /// gave no stream, and yt-dlp isn't there yet (a first run).
     HelpersWait(TrackId),
@@ -52,11 +56,18 @@ pub(super) enum Msg {
 
 impl Controller {
     pub(super) fn message(&mut self, msg: Msg) {
-        if matches!(msg, Msg::Resolved(..)) {
+        if let Msg::Resolved(id, resolve, result) = &msg {
             // The resolve may have turned a client off: what it issued goes first.
             self.check_health();
+            if self.stale_answer(id, *resolve, result) {
+                return;
+            }
         }
         let input = match msg {
+            Msg::StreamsDropped(gone) => {
+                self.streams_dropped(gone);
+                return;
+            }
             Msg::PastListens(p) => {
                 self.past_listens_news(p);
                 return;
@@ -71,11 +82,11 @@ impl Controller {
                 self.start_hints();
                 return;
             }
-            Msg::Resolved(id, Err(ResolveError::Deferred)) => {
+            Msg::Resolved(id, _, Err(ResolveError::Deferred)) => {
                 self.deferred(id);
                 return;
             }
-            Msg::Resolved(id, result) => {
+            Msg::Resolved(id, _, result) => {
                 if let Ok(stream) = &result
                     && self.answered_late(&id, stream)
                 {
@@ -121,6 +132,9 @@ impl Controller {
                             // A row on screen: its start is fetched once the pointer rests
                             // on it (`streams.rs`).
                             Some(streams::Hint::Page) => {}
+                            // The playing track's, resolved again as its stream was refused:
+                            // the player loads it when the sound stops.
+                            Some(_) if self.streams.take_again_while_playing(&id) => {}
                             Some(_) if keep.first() == Some(&id) => {
                                 // The restored track, not loaded yet: buffer all of it, so
                                 // Play starts at once at the saved position too.
@@ -321,25 +335,19 @@ impl Controller {
                     (self.ui.events)(UiEvent::ToastError(no_sound_output()));
                     Input::DeviceLost
                 }
+                AudioEvent::RefusedAhead { url, at_byte } => {
+                    self.refused_ahead(&url, at_byte);
+                    return;
+                }
                 AudioEvent::Refused { url, at_byte } => {
-                    log!("stream URL refused (HTTP 403 at byte {at_byte}), resolving again");
-                    let current = self
-                        .player
-                        .queue()
-                        .current()
-                        .map(|t| self.player.play_id(t));
-                    if let Some(id) = current {
-                        // The re-resolve must not get the same URL back from the cache.
-                        if self.streams.get(&id).is_some_and(|s| s.url == url) {
-                            self.streams.forget(&id);
-                        }
-                        if !self.streams.is_from_last_session(&id) {
-                            self.resolver.refused(&id, &url, at_byte);
-                            self.check_health();
-                        }
+                    if !self.current_refused(&url, at_byte) {
+                        log!("stream URL refused (HTTP 403 at byte {at_byte}) of a track left");
+                        return;
                     }
+                    log!("stream URL refused (HTTP 403 at byte {at_byte}), resolving again");
                     // Where the sound stops: the engine's position now, not the last
-                    // tick's, so the new stream plays on from there.
+                    // tick's, so the new stream plays on from there (a refused seek's
+                    // position, or the start of a load not sounding yet, stays the player's).
                     self.tick();
                     Input::StreamExpired
                 }

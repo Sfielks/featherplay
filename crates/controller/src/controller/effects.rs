@@ -16,8 +16,9 @@ impl Controller {
             Effect::Resolve(id) => return self.resolve(id),
             Effect::Load { id, start } => {
                 let Some(src) = self.source(&id) else {
-                    // Dropped from the cache (a long session of hints, or a refused
-                    // preload): resolve it again, and pause whatever is still in the engine.
+                    // Dropped from the cache (a long session of hints, a refused preload,
+                    // or its client turned off): resolve it again, and pause whatever is
+                    // still in the engine.
                     log!("load {}: no stream kept, resolving again", id.0);
                     self.crossfade = None;
                     self.audio.pause();
@@ -58,10 +59,14 @@ impl Controller {
                 // The engine plays it already; what a load of it does here. A join is no
                 // crossfade: the window shows it at once, as after a cut.
                 self.crossfade = None;
-                if let Some(src) = self.source(&id) {
+                // Whatever its client: it plays already.
+                if let Some(src) = self.streams.get(&id).map(super::source) {
                     log!("joined {} with no gap", id.0);
                     self.track_loaded(&id, &src.url);
                     self.loaded(src);
+                } else {
+                    log!("joined {} with no gap, its stream no longer kept", id.0);
+                    self.joined_unknown();
                 }
             }
             Effect::Play => self.audio.play(),

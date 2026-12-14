@@ -95,6 +95,13 @@ pub(crate) enum Msg {
         voice: u64,
         msg: String,
     },
+    /// From a voice's download (`download::OnRefused`): the server refused its request
+    /// from `at_byte`, so the voice's bytes end there. Told as it happens, before the
+    /// decoder gets there (a preloaded voice's, its ring full, may never).
+    Refused {
+        voice: u64,
+        at_byte: u64,
+    },
     /// From a head prefetch (`head::prefetch`): its URL was refused.
     HeadRefused(String),
     /// The app has this stream's silences: its voice doesn't scan for them, and if its

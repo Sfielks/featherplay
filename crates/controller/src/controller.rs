@@ -586,8 +586,12 @@ impl Controller {
             .unwrap_or_default()
     }
 
-    fn source(&self, id: &TrackId) -> Option<StreamSource> {
-        self.streams.get(id).map(source)
+    /// The stream to load, preload or join on for `id`: not one from a client turned off
+    /// (`Streams::usable_stream`), so the player resolves the track again instead.
+    fn source(&mut self, id: &TrackId) -> Option<StreamSource> {
+        // A client turned off since the last look: its streams go first.
+        self.check_health_later();
+        self.streams.usable_stream(id).map(source)
     }
 
     /// The last session's streams that are still good (`Streams::restore`), so a click on

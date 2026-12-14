@@ -22,7 +22,12 @@ use tempfile::NamedTempFile;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 
-use crate::http::{CHUNK, ErrorSlot, RETRY_DELAYS, get_range};
+use crate::http::{CHUNK, ErrorSlot, RETRY_DELAYS, get_range, refused_at};
+
+/// Told the byte a request the server refused (HTTP 403) started at, as the download stops
+/// there: before a reader reaches the gap, which a voice not playing (preloaded, its ring
+/// full) may never do.
+pub(crate) type OnRefused = Box<dyn Fn(u64) + Send + Sync>;
 
 /// A wanted byte further than this in front of the download is fetched by a new request
 /// rather than waited for. A new request costs a connection (~0.3 s); the download covers
@@ -143,7 +148,12 @@ impl Canceller {
 
 impl Download {
     /// Starts downloading `url` (`len` bytes) into a temp file in `tmp_dir`, beginning with
-    /// `first`. Failures go to `error` and fail the reads.
+    /// `first`. Failures go to `error` and fail the reads; a refusal is also told to
+    /// `on_refused` at once.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is one of the download's own inputs; a struct would only rename them"
+    )]
     pub fn start(
         rt: &Handle,
         client: reqwest::Client,
@@ -152,6 +162,7 @@ impl Download {
         first: First,
         tmp_dir: &Path,
         error: ErrorSlot,
+        on_refused: Option<OnRefused>,
     ) -> io::Result<Download> {
         let file = Arc::new(
             tempfile::Builder::new()
@@ -167,7 +178,15 @@ impl Download {
         });
         let task = crate::task::spawn_boxed(
             rt,
-            run(shared.clone(), file.clone(), client, url, first, error),
+            run(
+                shared.clone(),
+                file.clone(),
+                client,
+                url,
+                first,
+                error,
+                on_refused,
+            ),
         );
         Ok(Download { shared, file, task })
     }
@@ -338,11 +357,16 @@ async fn run(
     url: String,
     first: First,
     error: ErrorSlot,
+    on_refused: Option<OnRefused>,
 ) {
     let fail = |e: String| {
+        let refused = refused_at(&e);
         error.lock_or_recover().get_or_insert(e);
         shared.state.lock_or_recover().failed = true;
         shared.arrived.notify_all();
+        if let (Some(at_byte), Some(tell)) = (refused, &on_refused) {
+            tell(at_byte);
+        }
     };
     let len = shared.len;
     let mut cursor = 0u64;
@@ -636,6 +660,7 @@ mod tests {
             First::Head(head),
             tmp.path(),
             ErrorSlot::default(),
+            None,
         )
         .unwrap();
         let view = dl.view();
@@ -677,6 +702,7 @@ mod tests {
             First::Response(resp),
             tmp.path(),
             ErrorSlot::default(),
+            None,
         )
         .unwrap();
         // Let the 8 KiB burst arrive into the download's coalesce buffer before reading.

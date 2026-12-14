@@ -320,13 +320,14 @@ fn engine_reports_a_refused_preload() {
 }
 
 /// A preloaded stream whose server stops serving it partway (2026-12-14: visionOS URLs
-/// refused from byte 262144) says so with the byte, so the app resolves it again before the
-/// song reaches the gap; the voice is dropped either way.
+/// refused from byte 262144) says so with the byte as the download stops, so the app
+/// resolves it again before the song reaches the gap. The gap is well past the voice's
+/// 1.5 s ring: its decoder, waiting on a full ring, never gets there by itself.
 #[test]
-fn engine_reports_a_preload_refused_partway() {
+fn engine_reports_a_preload_refused_past_its_ring() {
     let data = fixture("tone-10s-frag.m4a");
-    // Within the voice's 1.5 s ring, so its decoder reaches the gap without playing.
-    let at = data.len() as u64 / 10;
+    // ~5 s into the song.
+    let at = data.len() as u64 / 2;
     let server = serve(data, 1 << 20, Duration::ZERO);
     server.log.stall.store(1, Ordering::SeqCst);
     server.log.stall_at.store(at, Ordering::SeqCst);
@@ -339,6 +340,86 @@ fn engine_reports_a_preload_refused_partway() {
     assert_eq!(
         event,
         Ok(crate::AudioEvent::PreloadRefused { url, at_byte: at })
+    );
+}
+
+/// The playing track's stream refused partway is told twice: ahead as its download stops
+/// (the app gets a new URL meanwhile), then once the decoder reaches the gap, with the
+/// position the sound is at then (it played on meanwhile).
+#[test]
+fn engine_tells_a_refusal_ahead_then_where_the_sound_stopped() {
+    let data = fixture("tone-10s-frag.m4a");
+    // ~3 s into the song.
+    let at = data.len() as u64 * 3 / 10;
+    let server = serve(data, 1 << 20, Duration::ZERO);
+    server.log.stall.store(1, Ordering::SeqCst);
+    server.log.stall_at.store(at, Ordering::SeqCst);
+    server.log.refuse_from.store(at, Ordering::SeqCst);
+    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    let events = engine.events();
+    let url = format!("{}?c=VISIONOS", server.url);
+    engine.load(src(&url), Duration::ZERO);
+    engine.play();
+    let ahead = crate::AudioEvent::RefusedAhead {
+        url: url.clone(),
+        at_byte: at,
+    };
+    let to_gap = wait_event(&events, Duration::from_secs(5), ahead);
+    let t = Instant::now();
+    let stopped = loop {
+        match events.recv_timeout(Duration::from_secs(10)) {
+            Ok(crate::AudioEvent::Refused { url: u, at_byte }) => {
+                assert_eq!((u.as_str(), at_byte), (url.as_str(), at));
+                break t.elapsed();
+            }
+            Ok(crate::AudioEvent::Error(e)) => panic!("engine error: {e}"),
+            Ok(_) => {}
+            Err(e) => panic!("no Refused: {e:?}"),
+        }
+    };
+    let position = engine.position();
+    assert!(
+        position >= Duration::from_millis(500),
+        "told ahead after {to_gap:?}, stopped {stopped:?} later at {position:?}"
+    );
+}
+
+/// A seek into a part of the stream the server refuses keeps the seek's position: the
+/// app's new stream goes on from there, not from where the sound was.
+#[test]
+fn engine_keeps_a_refused_seeks_position() {
+    let data = fixture("tone-10s-frag.m4a");
+    let at = data.len() as u64 * 3 / 10;
+    let server = serve(data, 1 << 20, Duration::ZERO);
+    server.log.stall.store(1, Ordering::SeqCst);
+    server.log.stall_at.store(at, Ordering::SeqCst);
+    server.log.refuse_from.store(at, Ordering::SeqCst);
+    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    let events = engine.events();
+    let url = format!("{}?c=VISIONOS", server.url);
+    engine.load(src(&url), Duration::ZERO);
+    engine.play();
+    let ahead = crate::AudioEvent::RefusedAhead {
+        url: url.clone(),
+        at_byte: at,
+    };
+    wait_event(&events, Duration::from_secs(5), ahead);
+    let to = Duration::from_secs(8);
+    engine.seek(to);
+    loop {
+        match events.recv_timeout(Duration::from_secs(5)) {
+            Ok(crate::AudioEvent::Refused { .. }) => break,
+            Ok(crate::AudioEvent::Error(e)) => panic!("engine error: {e}"),
+            Ok(_) => {}
+            Err(e) => panic!("no Refused: {e:?}"),
+        }
+    }
+    assert_eq!(engine.position(), to);
+    // Told once: the decoder's end of its bytes after the seek isn't told again.
+    let again = events.recv_timeout(Duration::from_secs(3));
+    assert!(
+        !matches!(again, Ok(crate::AudioEvent::Refused { .. })),
+        "{again:?}"
     );
 }
 

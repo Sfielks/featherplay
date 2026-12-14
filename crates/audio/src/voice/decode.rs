@@ -13,6 +13,7 @@ use rodio::Sample;
 use super::{BATCH, Controls, UNKNOWN, VoiceShared};
 use crate::StreamSource;
 use crate::decoder::Decoder;
+use crate::download::OnRefused;
 use crate::engine::{AudioRuntime, Msg};
 use crate::head::HeadCache;
 use crate::http::ErrorSlot;
@@ -86,12 +87,26 @@ fn decode(
         tmp_dir,
         heads,
     } = fetch;
+    let refused_tx = tx.clone();
+    let voice = v.id;
+    let on_refused: OnRefused = Box::new(move |at_byte| {
+        // Fails only if the engine thread is gone.
+        let _ = refused_tx.send(Msg::Refused { voice, at_byte });
+    });
     let Opened {
         media,
         len,
         cancel,
         at_hand,
-    } = Media::open(src, rt.handle(), client, tmp_dir, heads, error.clone())?;
+    } = Media::open(
+        src,
+        rt.handle(),
+        client,
+        tmp_dir,
+        heads,
+        error.clone(),
+        Some(on_refused),
+    )?;
     let _ = v.stages.opened.set((Instant::now(), at_hand));
     // For the tail scan, while crossfade is on; done once the stream is known not to have
     // one (no length) or after one try with the whole file there.

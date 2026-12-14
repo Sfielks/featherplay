@@ -60,6 +60,7 @@ fn scan_beside(stop: Arc<AtomicBool>) -> Option<JoinHandle<u32>> {
                 &tmp(),
                 &HeadCache::default(),
                 ErrorSlot::default(),
+                None,
             )
             .expect("open");
             if crate::scan::silences(opened.media, opened.len, &src.mime, &stop).is_some() {
