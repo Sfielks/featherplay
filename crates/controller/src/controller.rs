@@ -26,6 +26,7 @@ mod notice;
 mod plays;
 mod queue;
 mod reconnect;
+mod resolver;
 mod session_file;
 mod silences;
 mod sleep;
@@ -47,7 +48,7 @@ use featherplay_core::tr;
 use featherplay_integrations::sponsorblock::{self, Segment};
 use featherplay_integrations::{NowPlaying, UiCommand};
 use featherplay_store::{Loudness, Paths, Settings, SkipSilence, StreamingQuality};
-use featherplay_streams::{Quality, ResolvedStream, YtDlpResolver};
+use featherplay_streams::{Quality, ResolvedStream};
 use featherplay_ytm::YtMusic;
 use tokio::sync::mpsc;
 
@@ -60,6 +61,9 @@ pub use queue::{
     PlayingFrom, QueueAction, QueueInfo, add_input, back_to_inputs, play_after_inputs,
     playing_from, queue_edit, queue_info, with_likes,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use resolver::{ResolveFuture, TestResolver};
 pub use silences::Mark;
 pub use sleep::{SleepAction, SleepKind, SleepState};
 
@@ -85,7 +89,7 @@ pub use crate::diagnostics::uptime;
 pub struct Controller {
     player: Player,
     api: Option<YtMusic>,
-    resolver: Arc<YtDlpResolver>,
+    resolver: resolver::Resolver,
     audio: AudioEngine,
     /// Last.fm and ListenBrainz, each `None` inside when off.
     scrobblers: Scrobblers,
@@ -181,6 +185,19 @@ impl Controller {
         settings: Option<Settings>,
     ) -> Boxed<Result<Controller, String>> {
         Box::pin(Self::start_here(opts, ui, settings))
+    }
+
+    /// Starts a controller wired to a null audio sink and `resolver`, without touching the
+    /// network, credential store, or sidecar downloads. For offline integration tests.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn start_with_test_resolver(
+        paths: Paths,
+        ui: UiLink,
+        settings: Settings,
+        resolver: Arc<dyn TestResolver>,
+    ) -> Boxed<Result<Controller, String>> {
+        Box::pin(Self::start_for_test(paths, ui, settings, resolver))
     }
 
     /// Runs until Ctrl+C or `UiCommand::Quit`, then saves the session. Boxed as `start` is.

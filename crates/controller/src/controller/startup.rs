@@ -43,7 +43,7 @@ fn preprocessor() -> featherplay_streams::Preprocessor {
 
 /// Downloads the helpers if they're missing; true when they're there. A failure is logged
 /// by the download and kept for Copy diagnostics: no toast, as no song waits for it.
-async fn install_helpers(resolver: &YtDlpResolver) -> bool {
+async fn install_helpers(resolver: &super::resolver::Resolver) -> bool {
     match resolver.install_helpers().await {
         Ok(()) => true,
         Err(e) => {
@@ -157,7 +157,7 @@ impl Controller {
             // native request is ready for the first click, signed in or not.
             let native = resolver.clone();
             crate::task::spawn_detached(async move { native.prepare().await });
-            let helpers = resolver.clone();
+            let helpers = super::resolver::Resolver::Live(resolver.clone());
             crate::task::spawn_detached(async move {
                 // A first run also downloads yt-dlp and deno now, in the background: only a
                 // song the native request can't give waits for them (`HelpersWait`). It logs
@@ -283,6 +283,7 @@ impl Controller {
         let presence = account::start_presence(&settings, &tx);
         let playing_from = queue::initial_playing_from(&initial);
         let mut streams = super::streams::Streams::default();
+        let resolver = super::resolver::Resolver::Live(resolver);
         let health = resolver.clone();
         streams.set_usable(move |url| health.usable(url));
 
@@ -320,6 +321,82 @@ impl Controller {
             account: Default::default(),
             unreachable,
             resumed,
+            lookup: Default::default(),
+            local_api: Default::default(),
+            daily_update: Instant::now(),
+            helpers_tried: Instant::now(),
+            silences: None,
+            silence_cache: None,
+            shown_marks: None,
+            network_told: false,
+            sleep: Default::default(),
+        })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) async fn start_for_test(
+        paths: Paths,
+        ui: UiLink,
+        settings: Settings,
+        resolver: Arc<dyn super::resolver::TestResolver>,
+    ) -> Result<Controller, String> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let audio_tx = tx.clone();
+        let audio = AudioEngine::new_null_with_runtime_and_sink(
+            paths.cache.join("tmp"),
+            tokio::runtime::Handle::current(),
+            move |ev| {
+                let _ = audio_tx.send(Msg::Audio(ev));
+            },
+        );
+        let player = Player::new(prefs(&settings));
+        let scrobble_tx = tx.clone();
+        let scrobblers = Scrobblers::new(
+            &settings,
+            &paths,
+            Arc::new(move |sent| {
+                let _ = scrobble_tx.send(Msg::Scrobbled(sent));
+            }),
+        );
+        let resolver = super::resolver::Resolver::Fake(resolver);
+        let mut streams = super::streams::Streams::default();
+        let health = resolver.clone();
+        streams.set_usable(move |url| health.usable(url));
+
+        Ok(Controller {
+            player,
+            api: None,
+            resolver,
+            audio,
+            scrobblers,
+            presence: None,
+            segments: None,
+            settings,
+            session_file: super::session_file::SessionSaves::new(paths.clone(), None),
+            settings_file: super::session_file::SettingsFile::settings(paths.clone()),
+            play_log: super::plays::PlayLog::new(&paths),
+            paths,
+            volume: Some(0.0),
+            fixture_stream: None,
+            initial: Vec::new(),
+            streams,
+            song_versions: Default::default(),
+            tx,
+            rx,
+            last_state: None,
+            ui,
+            shown: None,
+            shown_state: None,
+            shown_upcoming: Default::default(),
+            shown_upcoming_key: None,
+            buffering: false,
+            crossfade: None,
+            likes: HashMap::new(),
+            likes_rev: 0,
+            playing_from: Default::default(),
+            account: Default::default(),
+            unreachable: None,
+            resumed: false,
             lookup: Default::default(),
             local_api: Default::default(),
             daily_update: Instant::now(),

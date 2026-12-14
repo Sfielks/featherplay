@@ -275,6 +275,27 @@ impl AudioEngine {
         Self::new_null_with_read_timeout(temp_dir, crate::http::READ_TIMEOUT)
     }
 
+    /// Like [`AudioEngine::with_runtime_and_sink`], on a null output sink (no audio device
+    /// opens, the mix is consumed in real time). For tests.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn new_null_with_runtime_and_sink(
+        temp_dir: impl Into<PathBuf>,
+        rt: tokio::runtime::Handle,
+        on_event: impl Fn(AudioEvent) + Send + 'static,
+    ) -> AudioEngine {
+        let plugged = Arc::new(AtomicBool::new(true));
+        Self::start(
+            None,
+            temp_dir.into(),
+            Some(plugged),
+            crate::http::READ_TIMEOUT,
+            Some(rt),
+            Some(Box::new(on_event)),
+        )
+        .expect("null engine")
+    }
+
     /// `new_null` with another stream read timeout (tests use a short one).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn new_null_with_read_timeout(

@@ -19,6 +19,8 @@ dev-cookies-file = []
 # AppImage update test (`scripts/rig/appimage/`). The app's feature of the same name. Never
 # on in a published build.
 update-test-server = []
+# Null audio output and a fake resolver hook for offline integration tests (`tests/it/`).
+test-support = ["featherplay-audio/test-support"]
 
 [dependencies]
 # The controller's sound (`controller`).
@@ -66,6 +68,8 @@ tokio = { workspace = true, features = ["rt", "time", "fs", "io-util", "sync", "
 [dev-dependencies]
 # Null output and first-sound inspection for the cross-crate live timing tests (`tests/it/timing.rs`).
 featherplay-audio = { path = "../audio", features = ["test-support"] }
+# Enables `Controller::start_with_test_resolver` for offline playback tests (`tests/it/`).
+featherplay-controller = { path = ".", features = ["test-support"] }
 # Multi-threaded runtime for the live probe / timing tests (`tests/it/{live,play_probe,resolve_steps,timing}.rs`).
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 proptest = { workspace = true }

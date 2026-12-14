@@ -1541,6 +1541,7 @@ name = "featherplay-controller"
 version = "0.10.2"
 dependencies = [
  "featherplay-audio",
+ "featherplay-controller",
  "featherplay-core",
  "featherplay-integrations",
  "featherplay-lastfm",

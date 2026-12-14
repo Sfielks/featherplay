@@ -972,7 +972,6 @@ impl Controller {
     ) -> AbortHandle {
         let (resolver, tx) = (self.resolver.clone(), self.tx.clone());
         crate::task::spawn_boxed(async move {
-            use featherplay_streams::StreamResolver;
             let started = Instant::now();
             let result = match &urgent {
                 Some((urgent, ahead)) => resolver.resolve_ahead(&id, urgent, *ahead).await,
