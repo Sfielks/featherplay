@@ -530,12 +530,12 @@ async fn resolver_bot_check_falls_back_to_signed_and_resets_on_route_changed() {
     let players_dir = resolver_dir.join("players");
     std::fs::create_dir_all(&players_dir).unwrap();
     let player_js = format!(
-        "// featherplay player 096efeec sts 20752 ejs {}\n\
+        "// featherplay player 096efeec-main sts 20752 ejs {}\n\
          _result.n = (n) => n.split(\"\").reverse().join(\"\");\n\
          _result.sig = (s) => s.slice(2).split(\"\").reverse().join(\"\");",
         crate::js::EJS_VERSION
     );
-    std::fs::write(players_dir.join("096efeec.js"), player_js).unwrap();
+    std::fs::write(players_dir.join("096efeec-main.js"), player_js).unwrap();
 
     // Signed out: clear BotCheck error without touching yt-dlp.
     let native = NativeResolver::with_dirs(resolver_dir.clone(), &base);

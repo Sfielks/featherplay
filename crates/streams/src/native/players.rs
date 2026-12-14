@@ -7,10 +7,111 @@ use std::time::{Duration, SystemTime};
 
 use tokio::io::AsyncWriteExt;
 
-use super::embed::valid_player_id;
 use super::{Inner, KEEP_PLAYERS, NativeError, PREPROCESS_TIMEOUT, Player, STRAY_AFTER, failed};
 use crate::Preprocessor;
 use crate::js::{self, EJS_VERSION};
+
+/// The player JS variants featherplay requests, with yt-dlp's names and paths
+/// (`_PLAYER_JS_VARIANT_MAP_BY_STS_SUFFIX`, 2026.12.12). One version's variants have
+/// different challenge functions and timestamps: `main` has the 5-digit
+/// `signatureTimestamp`, the `tcl` ones the 8-digit form that ends in `001`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Variant {
+    Main,
+    Tcl,
+    TvTcl,
+}
+
+impl Variant {
+    const ALL: [Self; 3] = [Self::Main, Self::Tcl, Self::TvTcl];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Tcl => "tcl",
+            Self::TvTcl => "tv_tcl",
+        }
+    }
+
+    fn path(self) -> &'static str {
+        match self {
+            Self::Main => "player_ias.vflset/en_US/base.js",
+            Self::Tcl => "player_ias_tcl.vflset/en_US/base.js",
+            Self::TvTcl => "tv-player-ias-tcl.vflset/tv-player-ias-tcl.js",
+        }
+    }
+
+    /// Whether `sts` is this variant's kind of timestamp. A `tcl` player's is the 8-digit
+    /// form with the `001` suffix; a request never adds the suffix to another player's.
+    pub(super) fn accepts(self, sts: u64) -> bool {
+        match self {
+            Self::Tcl | Self::TvTcl => (10_000_000..100_000_000).contains(&sts) && sts % 1000 == 1,
+            Self::Main => true,
+        }
+    }
+}
+
+/// A player version and the variant of it to use: the name of its download, its saved
+/// JS and bytecode (`{id}-{variant}`, as yt-dlp keys its cache), and its install.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct PlayerKey {
+    id: String,
+    pub(super) variant: Variant,
+}
+
+impl PlayerKey {
+    pub(super) fn new(id: &str, variant: Variant) -> Option<Self> {
+        if !(4..=16).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return None;
+        }
+        Some(Self {
+            id: id.into(),
+            variant,
+        })
+    }
+
+    /// The player a page's script `path` (under `/s/player/{id}/`) stands for, as yt-dlp
+    /// picks it by default: the `main` variant for a 5-digit-timestamp script, the `tcl`
+    /// one (`with_sts_001`) for any `tcl` script (embed, es6, phone, ...). yt-dlp's
+    /// `tcl` paths all carry a `tcl` word in their folder name; the others don't.
+    pub(super) fn for_page(id: &str, path: &str) -> Option<Self> {
+        let main = Self::new(id, Variant::Main)?;
+        let folder = path.split('/').next().unwrap_or_default();
+        let tcl = folder.split(['_', '-', '.']).any(|word| word == "tcl");
+        Some(if tcl { main.with_sts_001() } else { main })
+    }
+
+    /// The same version's player for a request that sends the 8-digit timestamp (yt-dlp's
+    /// per-client `FORCE_STS_SUFFIX: '001'`): the `tcl` variant, or `tv_tcl` for the one
+    /// version yt-dlp overrides (`_DEFAULT_PLAYER_JS_VARIANT_OVERRIDES`).
+    pub(super) fn with_sts_001(&self) -> Self {
+        let variant = match self.id.as_str() {
+            "75013312" => Variant::TvTcl,
+            _ => Variant::Tcl,
+        };
+        Self {
+            id: self.id.clone(),
+            variant,
+        }
+    }
+
+    /// A key as `Display` writes it (a saved file's name, `state.json`).
+    pub(super) fn parse(key: &str) -> Option<Self> {
+        let (id, name) = key.split_once('-')?;
+        let variant = Variant::ALL.into_iter().find(|v| v.name() == name)?;
+        Self::new(id, variant)
+    }
+
+    pub(super) fn url(&self, base: &str) -> String {
+        format!("{base}/s/player/{}/{}", self.id, self.variant.path())
+    }
+}
+
+impl std::fmt::Display for PlayerKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}", self.id, self.variant.name())
+    }
+}
 
 /// The player's `signatureTimestamp`, as yt-dlp finds it.
 pub(crate) fn player_sts(js: &str) -> Option<u64> {
@@ -20,30 +121,30 @@ pub(crate) fn player_sts(js: &str) -> Option<u64> {
                 .trim_start()
                 .strip_prefix(':')?
                 .trim_start();
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            (digits.len() == 5).then(|| digits.parse().ok()).flatten()
+            let len = rest.bytes().take(9).take_while(u8::is_ascii_digit).count();
+            (5..=8)
+                .contains(&len)
+                .then(|| rest[..len].parse().ok())
+                .flatten()
         })
     })
 }
 
-/// The installed player `id`, if it was preprocessed by these EJS scripts.
-pub(crate) fn installed(players: &Path, id: &str) -> Option<Player> {
-    if !valid_player_id(id) {
-        return None;
-    }
-    let path = players.join(format!("{id}.js"));
+/// The installed player, if it was preprocessed by these EJS scripts.
+pub(super) fn installed(players: &Path, key: &PlayerKey) -> Option<Player> {
+    let path = players.join(format!("{key}.js"));
     let mut head = [0u8; 128];
     let n = std::io::Read::read(&mut std::fs::File::open(&path).ok()?, &mut head).ok()?;
     let line = std::str::from_utf8(&head[..n]).ok()?.lines().next()?;
-    // `// featherplay player {id} sts {sts} ejs {version}`
+    // `// featherplay player {id}-{variant} sts {sts} ejs {version}`
     let mut w = line.strip_prefix("// featherplay player ")?.split(' ');
     let (pid, _, sts, _, ejs) = (w.next()?, w.next()?, w.next()?, w.next()?, w.next()?);
     let sts = sts
         .parse()
         .ok()
-        .filter(|_| pid == id && ejs == EJS_VERSION)?;
+        .filter(|&sts| pid == key.to_string() && ejs == EJS_VERSION && key.variant.accepts(sts))?;
     Some(Player {
-        id: id.to_string(),
+        key: key.clone(),
         sts,
         path,
     })
@@ -66,32 +167,50 @@ fn files(players: &Path, extension: &str) -> Vec<(SystemTime, PathBuf)> {
 
 /// The newest installed player that `good` takes: what answers while a page's own player
 /// is being installed.
-pub(super) fn newest(players: &Path, good: impl Fn(&str) -> bool) -> Option<Player> {
+pub(super) fn newest(players: &Path, good: impl Fn(&PlayerKey) -> bool) -> Option<Player> {
     files(players, "js")
         .into_iter()
         .rev()
-        .filter_map(|(_, p)| installed(players, p.file_stem()?.to_str()?))
-        .find(|p| good(&p.id))
+        .filter_map(|(_, p)| PlayerKey::parse(p.file_stem()?.to_str()?))
+        .filter(good)
+        .find_map(|key| installed(players, &key))
 }
 
 /// Saves a preprocessed player and drops all but the newest `KEEP_PLAYERS`, each with its
 /// bytecode (`js`).
-pub(crate) fn install(players: &Path, id: &str, sts: u64, pre: &str) -> std::io::Result<Player> {
-    if !valid_player_id(id) {
-        return Err(std::io::Error::other("bad player id"));
+pub(super) fn install(
+    players: &Path,
+    key: &PlayerKey,
+    sts: u64,
+    pre: &str,
+) -> std::io::Result<Player> {
+    if !key.variant.accepts(sts) {
+        return Err(std::io::Error::other("wrong timestamp for player variant"));
     }
     std::fs::create_dir_all(players)?;
-    let path = players.join(format!("{id}.js"));
-    let body = format!("// featherplay player {id} sts {sts} ejs {EJS_VERSION}\n{pre}");
+    let path = players.join(format!("{key}.js"));
+    let body = format!("// featherplay player {key} sts {sts} ejs {EJS_VERSION}\n{pre}");
     write_atomic(&path, body.as_bytes())?;
     // An earlier file's bytecode isn't this one's.
     let _ = std::fs::remove_file(js::bytecode_path(&path));
-    let others = files(players, "js").into_iter().filter(|(_, p)| *p != path);
-    let others: Vec<_> = others.collect();
-    let drop_n = (others.len() + 1).saturating_sub(KEEP_PLAYERS);
-    for (_, p) in others.into_iter().take(drop_n) {
-        let _ = std::fs::remove_file(js::bytecode_path(&p));
-        let _ = std::fs::remove_file(p);
+    // A legacy {id}.js never answers again. Drop it and its bytecode even if
+    // there is room left, and don't let it displace a usable variant.
+    let mut kept = 1;
+    for (_, p) in files(players, "js")
+        .into_iter()
+        .rev()
+        .filter(|(_, p)| *p != path)
+    {
+        let key = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(PlayerKey::parse);
+        if kept < KEEP_PLAYERS && key.is_some() {
+            kept += 1;
+        } else {
+            let _ = std::fs::remove_file(js::bytecode_path(&p));
+            let _ = std::fs::remove_file(p);
+        }
     }
     // A save cut short (a crash, the power) left its temporary file.
     for (written, part) in files(players, "part") {
@@ -100,7 +219,7 @@ pub(crate) fn install(players: &Path, id: &str, sts: u64, pre: &str) -> std::io:
         }
     }
     Ok(Player {
-        id: id.to_string(),
+        key: key.clone(),
         sts,
         path,
     })
@@ -129,7 +248,7 @@ pub(super) async fn warm(player: &Player) {
     let path = player.path.clone();
     let warmed = crate::task::blocking(move || js::warm(&path)).await;
     if let Err(e) = warmed.map_err(|e| e.to_string()).and_then(|w| w) {
-        log::warn!("player {} didn't answer once loaded: {e}", player.id);
+        log::warn!("player {} didn't answer once loaded: {e}", player.key);
     }
 }
 
@@ -260,6 +379,7 @@ impl Inner {
 mod tests {
     use super::*;
     use crate::native::tests::{FAKE_PLAYER, home};
+    use proptest::prelude::*;
 
     #[test]
     fn the_sts_comes_from_the_player() {
@@ -268,16 +388,107 @@ mod tests {
             Some(20752)
         );
         assert_eq!(player_sts("x.sts : 20391;"), Some(20391));
+        assert_eq!(player_sts("signatureTimestamp:20800001,"), Some(20800001));
         assert_eq!(player_sts("sts:1; signatureTimestamp:123"), None);
+        assert_eq!(player_sts("sts:123456789"), None);
+    }
+
+    proptest! {
+        #[test]
+        fn the_timestamp_round_trips_without_losing_its_suffix(
+            name in prop::sample::select(vec!["sts", "signatureTimestamp"]),
+            digits in "[1-9][0-9]{4,7}",
+            space in "[ \\t\\n]{0,3}",
+        ) {
+            let js = format!("var x={{{name}{space}:{space}{digits}}};");
+            let sts = player_sts(&js).unwrap();
+            prop_assert_eq!(sts.to_string(), digits.as_str());
+            prop_assert_eq!(Variant::Tcl.accepts(sts), digits.len() == 8 && digits.ends_with("001"));
+        }
+    }
+
+    #[test]
+    fn a_request_for_suffix_001_selects_the_matching_script() {
+        let main = PlayerKey::new("1bc42161", Variant::Main).unwrap();
+        let tcl = main.with_sts_001();
+        assert_eq!(
+            main.url("https://example.org"),
+            "https://example.org/s/player/1bc42161/player_ias.vflset/en_US/base.js"
+        );
+        assert_eq!(
+            tcl.url("https://example.org"),
+            "https://example.org/s/player/1bc42161/player_ias_tcl.vflset/en_US/base.js"
+        );
+        assert!(main.variant.accepts(20800));
+        assert!(!tcl.variant.accepts(20800));
+        assert!(!tcl.variant.accepts(20800002));
+        assert!(tcl.variant.accepts(20800001));
+        assert_eq!(
+            PlayerKey::new("75013312", Variant::Main)
+                .unwrap()
+                .with_sts_001()
+                .url(""),
+            "/s/player/75013312/tv-player-ias-tcl.vflset/tv-player-ias-tcl.js",
+            "yt-dlp's override for this version"
+        );
+        assert_eq!(PlayerKey::parse(&tcl.to_string()), Some(tcl));
+        assert_eq!(PlayerKey::parse("../aaaa0002-main"), None);
+        assert_eq!(PlayerKey::parse("aaaa0002-../bad"), None);
+    }
+
+    #[test]
+    fn a_page_script_names_its_variant() {
+        let variant = |path| PlayerKey::for_page("6a2b8527", path).unwrap().variant;
+        // What embed pages named on 2026-12-14, and before.
+        assert_eq!(
+            variant("player_embed_es6_tcl.vflset/it_IT/base.js"),
+            Variant::Tcl
+        );
+        assert_eq!(
+            variant("player_embed_es6.vflset/it_IT/base.js"),
+            Variant::Main
+        );
+        assert_eq!(
+            variant("player-plasma-ias-phone-tcl-en_US.vflset/base.js"),
+            Variant::Tcl
+        );
+        assert_eq!(
+            variant("tv-player-ias.vflset/tv-player-ias.js"),
+            Variant::Main
+        );
+        assert_eq!(variant("player_tclx.vflset/en_US/base.js"), Variant::Main);
+        assert_eq!(PlayerKey::for_page("../x", "base.js"), None);
+    }
+
+    #[test]
+    fn variants_of_one_player_have_separate_caches() {
+        let dir = home("variants");
+        let main = PlayerKey::new("aaaa0001", Variant::Main).unwrap();
+        let tcl = main.with_sts_001();
+        let legacy = dir.join("aaaa0001.js");
+        std::fs::write(&legacy, FAKE_PLAYER).unwrap();
+        std::fs::write(js::bytecode_path(&legacy), b"old bytecode").unwrap();
+        let first = install(&dir, &main, 20800, FAKE_PLAYER).unwrap();
+        assert!(!legacy.exists() && !js::bytecode_path(&legacy).exists());
+        std::fs::write(js::bytecode_path(&first.path), b"main bytecode").unwrap();
+        assert_eq!(installed(&dir, &tcl), None);
+        assert!(install(&dir, &tcl, 20800, FAKE_PLAYER).is_err());
+        let second = install(&dir, &tcl, 20800001, FAKE_PLAYER).unwrap();
+        assert_eq!(second.path, dir.join("aaaa0001-tcl.js"));
+        assert!(js::bytecode_path(&first.path).is_file());
+        assert_eq!(installed(&dir, &main), Some(first));
+        assert_eq!(installed(&dir, &tcl), Some(second));
     }
 
     #[test]
     fn the_transform_cache_keeps_the_newest_players() {
         let root = home("cache");
         let dir = root.join("players");
-        assert_eq!(installed(&dir, "aaaa0001"), None);
-        let p = install(&dir, "aaaa0001", 20000, FAKE_PLAYER).unwrap();
-        assert_eq!(installed(&dir, "aaaa0001"), Some(p.clone()));
+        let main = |id| PlayerKey::new(id, Variant::Main).unwrap();
+        let first = main("aaaa0001");
+        assert_eq!(installed(&dir, &first), None);
+        let p = install(&dir, &first, 20000, FAKE_PLAYER).unwrap();
+        assert_eq!(installed(&dir, &first), Some(p.clone()));
         assert_eq!(p.sts, 20000);
         let text = std::fs::read_to_string(&p.path).unwrap();
         assert!(text.ends_with(FAKE_PLAYER), "the player follows the header");
@@ -285,20 +496,19 @@ mod tests {
         std::fs::write(&bytecode, b"its bytecode").unwrap();
         for (i, id) in ["aaaa0002", "aaaa0003", "aaaa0004"].iter().enumerate() {
             std::thread::sleep(Duration::from_millis(20));
-            install(&dir, id, 20001 + i as u64, FAKE_PLAYER).unwrap();
+            install(&dir, &main(id), 20001 + i as u64, FAKE_PLAYER).unwrap();
         }
-        assert_eq!(installed(&dir, "aaaa0001"), None, "the oldest went");
+        assert_eq!(installed(&dir, &first), None, "the oldest went");
         assert!(!bytecode.exists(), "and its bytecode with it");
-        assert_eq!(newest(&dir, |_| true).unwrap().id, "aaaa0004");
+        assert_eq!(newest(&dir, |_| true).unwrap().key, main("aaaa0004"));
         for id in ["aaaa0002", "aaaa0003", "aaaa0004"] {
-            assert!(installed(&dir, id).is_some(), "{id}");
+            assert!(installed(&dir, &main(id)).is_some(), "{id}");
         }
         // Made by other EJS scripts: made again.
-        let other = format!("// featherplay player bbbb0001 sts 1 ejs 0.0.1\n{FAKE_PLAYER}");
-        std::fs::write(dir.join("bbbb0001.js"), other).unwrap();
-        assert_eq!(installed(&dir, "bbbb0001"), None);
-        assert!(install(&dir, "../evil", 1, "").is_err());
-        assert_eq!(installed(&dir, "../aaaa0002"), None);
+        let other =
+            format!("// featherplay player bbbb0001-main sts 20752 ejs 0.8.0+ejs81\n{FAKE_PLAYER}");
+        std::fs::write(dir.join("bbbb0001-main.js"), other).unwrap();
+        assert_eq!(installed(&dir, &main("bbbb0001")), None);
     }
 
     /// A preprocessing child that ended without a reason (killed, crashed) says nothing of

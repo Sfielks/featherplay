@@ -45,7 +45,7 @@ fn embedded_only(r: &NativeResolver) {
 /// A resolver over `base` whose state and player are already on disk.
 fn seeded_with_visionos(name: &str, base: &str) -> (NativeResolver, crate::TestDir) {
     let dir = home(name);
-    let player = install(&dir.join("players"), "096efeec", 20752, FAKE_PLAYER).unwrap();
+    let player = install(&dir.join("players"), &config().player, 20752, FAKE_PLAYER).unwrap();
     // Its bytecode now, so no save runs beside the resolves and the folder can go.
     js::warm(&player.path).unwrap();
     let r = NativeResolver::with_dirs(dir.to_path_buf(), base).unwrap();
@@ -568,7 +568,10 @@ async fn a_new_player_is_installed_behind_the_older_ones_answer() {
     go.send(()).unwrap();
     for _ in 0..500 {
         let st = r.inner.state.lock().await;
-        if st.as_ref().is_some_and(|st| st.player.id == "abcd1234") {
+        if st
+            .as_ref()
+            .is_some_and(|st| st.player.key == st.config.player)
+        {
             break;
         }
         drop(st);
@@ -579,7 +582,11 @@ async fn a_new_player_is_installed_behind_the_older_ones_answer() {
         query_param(&s.url, "n").as_deref(),
         Some("TBGZJM7JUNULHGJSAED")
     );
-    let new = installed(&dir.join("players"), "abcd1234").unwrap();
+    let new = installed(
+        &dir.join("players"),
+        &PlayerKey::parse("abcd1234-main").unwrap(),
+    )
+    .unwrap();
     assert!(
         js::bytecode_path(&new.path).is_file(),
         "the install saved its bytecode"
@@ -597,7 +604,7 @@ async fn a_player_that_couldnt_be_solved_gives_way_to_the_next_one() {
     let (base, log) = new_player_server();
     let (mut r, _dir) = seeded("bad-player", &base);
     r.set_preprocessor(stub(FAKE_PLAYER));
-    r.inner.health.lock().unwrap().bad.insert("096efeec".into());
+    r.inner.health.lock().unwrap().bad.insert(config().player);
     r.resolve(VIDEO, Quality::High).await.unwrap();
     assert!(
         log.lock()
@@ -616,10 +623,11 @@ async fn a_player_that_couldnt_be_solved_gives_way_to_the_next_one() {
 fn a_player_is_set_aside_for_its_own_failures_and_repeated_timeouts() {
     let bad = |errors: &[&str]| {
         let mut h = Health::default();
+        let player = config().player;
         for e in errors {
-            h.solve_failed("p", e);
+            h.solve_failed(&player, e);
         }
-        h.bad.contains("p")
+        h.bad.contains(&player)
     };
     assert!(bad(&["n: TypeError: not a function"]));
     assert!(bad(&[js::OVER_LIMIT]), "a run past the limit");
@@ -655,6 +663,41 @@ async fn a_first_run_has_its_player_before_the_first_song() {
     let next_start = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
     next_start.prepare().await;
     assert_eq!(log.lock().unwrap().len(), 3);
+}
+
+/// A kept main player must not answer for a page that now needs the TCL variant
+/// of the same version, even while the new player is being installed.
+#[tokio::test]
+async fn a_tcl_page_uses_its_own_player_and_timestamp_across_restarts() {
+    let (base, log) = test_server::serve(|method, path, body| {
+        if path.starts_with("/embed/") {
+            (
+                200,
+                format!(
+                    r#"<link href="/s/player/096efeec/www-player.css">{}"#,
+                    EMBED.replace("player_embed_es6.", "player_embed_es6_tcl.")
+                ),
+            )
+        } else if path == "/s/player/096efeec/player_ias_tcl.vflset/en_US/base.js" {
+            (200, "var x={signatureTimestamp:20752001};".into())
+        } else if method == "POST" && body.contains(r#""signatureTimestamp":20752001"#) {
+            (200, PLAYER.to_string())
+        } else {
+            (404, String::new())
+        }
+    });
+    let (mut r, dir) = seeded("tcl", &base);
+    r.set_preprocessor(stub(FAKE_PLAYER));
+    r.refused();
+    r.resolve(VIDEO, Quality::High).await.unwrap();
+    let next = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
+    embedded_only(&next);
+    next.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(
+        log.lock().unwrap().len(),
+        4,
+        "one page, one player, two requests"
+    );
 }
 
 /// A child that can't be started (an antivirus may refuse it) leaves the preprocessing
@@ -706,7 +749,7 @@ async fn measure_resolves_and_a_new_player() {
         }
     });
     let dir = home("measure");
-    let player = install(&dir.join("players"), "096efeec", sts, body).unwrap();
+    let player = install(&dir.join("players"), &config().player, sts, body).unwrap();
     let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
     embedded_only(&r);
     if let Ok(exe) = std::env::var("MEASURE_PREPROCESSOR") {
@@ -756,14 +799,14 @@ async fn measure_resolves_and_a_new_player() {
             .as_ref()
             .unwrap()
             .player
-            .id
-            .clone();
+            .key
+            .to_string();
         peak = peak.max(private_mb());
         println!(
             "new player, resolve {i} at {:.1} s: {took:.1} ms (player {player}), private {peak:.1} MB at most",
             appeared.elapsed().as_secs_f64()
         );
-        if player == "abcd1234" || appeared.elapsed() > Duration::from_secs(60) {
+        if player == "abcd1234-main" || appeared.elapsed() > Duration::from_secs(60) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;

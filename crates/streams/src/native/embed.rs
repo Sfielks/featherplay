@@ -4,7 +4,7 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::{Value, json};
 
-use super::players::{installed, write_atomic};
+use super::players::{PlayerKey, installed, write_atomic};
 use super::{CLIENT_VERSION, EmbedConfig, Inner, Ready};
 
 impl Inner {
@@ -17,14 +17,18 @@ impl Inner {
             client_version: v["client_version"].as_str()?.to_string(),
             visitor_data: v["visitor_data"].as_str().map(str::to_string),
             host_flags: v["host_flags"].as_str().map(str::to_string),
-            player: v["player"].as_str()?.to_string(),
+            player: PlayerKey::parse(v["player"].as_str()?)?,
         };
         Some((config, v))
     }
 
     pub(super) fn load(&self) -> Option<Ready> {
         let (config, v) = self.saved()?;
-        let player = installed(&self.dir.join("players"), v["active"].as_str()?)?;
+        let active = PlayerKey::parse(v["active"].as_str()?)?;
+        if active.variant != config.player.variant {
+            return None;
+        }
+        let player = installed(&self.dir.join("players"), &active)?;
         Some(Ready {
             config,
             player,
@@ -38,8 +42,8 @@ impl Inner {
             "client_version": r.config.client_version,
             "visitor_data": r.config.visitor_data,
             "host_flags": r.config.host_flags,
-            "player": r.config.player,
-            "active": r.player.id,
+            "player": r.config.player.to_string(),
+            "active": r.player.key.to_string(),
             "fetched": r.fetched.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         });
         let _ = std::fs::create_dir_all(&self.dir)
@@ -49,9 +53,13 @@ impl Inner {
 
 /// The client config in an embed page (`https://www.youtube.com/embed/{id}?html5=1`).
 pub(crate) fn parse_embed_page(html: &str) -> Option<EmbedConfig> {
+    // Its stylesheet names the same player: the script's path tells the variant.
     let player = html.split("/s/player/").skip(1).find_map(|rest| {
-        let id = rest.split('/').next()?;
-        valid_player_id(id).then(|| id.to_string())
+        let (id, path) = rest.split_once('/')?;
+        let path = path.split(['"', '\'', '?', '#', '<', ' ']).next()?;
+        path.ends_with(".js")
+            .then(|| PlayerKey::for_page(id, path))
+            .flatten()
     })?;
     let client_version = json_string(html, "INNERTUBE_CONTEXT_CLIENT_VERSION")
         .or_else(|| json_string(html, "INNERTUBE_CLIENT_VERSION"))
@@ -63,10 +71,6 @@ pub(crate) fn parse_embed_page(html: &str) -> Option<EmbedConfig> {
         host_flags: json_string(html, "encryptedHostFlags"),
         player,
     })
-}
-
-pub(super) fn valid_player_id(id: &str) -> bool {
-    (4..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// The first `"key":"value"` string in `text`, unescaped.
@@ -87,6 +91,7 @@ fn json_string(text: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native::players::Variant;
     use crate::native::tests::config;
 
     #[test]
@@ -97,7 +102,7 @@ mod tests {
                 client_version: "2.20261028.01.00".into(),
                 visitor_data: Some("CgtTY3J1YmJlZA%3D%3D".into()),
                 host_flags: Some("AEZHscrubbed==".into()),
-                player: "096efeec".into(),
+                player: PlayerKey::new("096efeec", Variant::Main).unwrap(),
             }
         );
         // A page with only the player: yt-dlp's client version, nothing else.

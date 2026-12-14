@@ -68,8 +68,13 @@ only the controller loop ever touches the player.
    `n` and `sig` challenges solved. They're solved in QuickJS, a JavaScript engine built into
    the exe (`crates/streams/src/js.rs`), with yt-dlp's EJS solver scripts. Each new
    YouTube player is preprocessed once, in a short-lived child process of featherplay
-   itself (`--preprocess-player`), and cached. Resolves at once with the same player share
-   one loaded copy of it (12 MB), which answers the player's own challenges first.
+   itself (`--preprocess-player`), and cached by version and variant
+   (`players/{id}-{variant}.js`, as yt-dlp keys it, in `crates/streams/src/native/players.rs`).
+   The variant is the one the embed page's script names: `main`, or `tcl`, whose
+   `signatureTimestamp` is the 8-digit form ending in `001`. A request that must send the
+   8-digit form asks for the `tcl` variant of its player (`PlayerKey::with_sts_001`). Resolves
+   at once with the same player share one loaded copy of it (12 MB), which answers the
+   player's own challenges first.
 2. **yt-dlp with the embedded client**, if step 1 failed on our side.
 3. **yt-dlp's default clients**. If that fails in a way a newer yt-dlp might fix, it runs
    `yt-dlp -U` and tries once more.

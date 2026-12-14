@@ -16,7 +16,7 @@
 //! player's first, and ends once none of them waits any more.
 //!
 //! Compiling a preprocessed player (4 MB of JS) takes ~190 ms, so its bytecode is kept
-//! beside it (`{id}.bytecode`) and a resolve loads that. QuickJS doesn't check bytecode
+//! beside it (`{id}-{variant}.bytecode`) and a resolve loads that. QuickJS doesn't check bytecode
 //! it reads, so the file is trusted like the helpers beside it: it's the app's own, in the
 //! user's profile. Its first line ties it to the app version, the engine and the player
 //! file, and carries a checksum, so one that's stale or damaged is made again from the

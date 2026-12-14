@@ -6,8 +6,8 @@
 //! - The embed page gives the client version, the visitor data, the host flags and the
 //!   player's version. They're kept in `{home}/resolver/state.json` and fetched again after
 //!   `REFRESH_AFTER`, in the background, after a resolve that used the old ones.
-//! - Each player version is downloaded and preprocessed once, with yt-dlp's EJS solver
-//!   scripts (`ejs/`) in QuickJS (`js`), into `{home}/resolver/players/{id}.js`: the cached
+//! - Each player variant is downloaded and preprocessed once, with yt-dlp's EJS solver
+//!   scripts (`ejs/`) in QuickJS (`js`), into `{home}/resolver/players/{id}-{variant}.js`: the cached
 //!   transform, with its bytecode beside it. The last `KEEP_PLAYERS` are kept.
 //!   Preprocessing takes seconds, so it never sits in front of a song: a page that names
 //!   a new player is answered with an older one while the new one is made in the
@@ -46,7 +46,7 @@ use crate::chain::Check;
 use crate::js::{self, Solver};
 use crate::{Preprocessor, Quality, ResolvedStream, SignedPlayer, Via};
 use embed::parse_embed_page;
-use players::{PreprocessError, install, installed, newest, player_sts, warm};
+use players::{PlayerKey, PreprocessError, install, installed, newest, player_sts, warm};
 pub(crate) use request::{Answers, parse_player_response};
 use request::{
     finish, player_headers, player_request_body, visionos_headers, visionos_request_body,
@@ -161,14 +161,14 @@ pub(crate) struct EmbedConfig {
     pub visitor_data: Option<String>,
     /// `encryptedHostFlags`, which the embedded player sends in its playback context.
     pub host_flags: Option<String>,
-    /// The player's version, as in `/s/player/{player}/`.
-    pub player: String,
+    /// The player version on the page and the variant to request for it.
+    player: PlayerKey,
 }
 
 /// A player preprocessed by EJS, on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Player {
-    pub id: String,
+    key: PlayerKey,
     /// `signatureTimestamp`: the `sig` challenges the server sends are made for this player.
     pub sts: u64,
     pub path: PathBuf,
@@ -220,7 +220,7 @@ struct Inner {
     base: String,
     preprocessor: Preprocessor,
     /// The players being installed in the background, so each is installed once at a time.
-    installing: Mutex<HashSet<String>>,
+    installing: Mutex<HashSet<PlayerKey>>,
     state: tokio::sync::Mutex<Option<Ready>>,
     /// The page to drop from `state` before the next resolve (a URL was refused, or the
     /// request failed).
@@ -252,9 +252,9 @@ struct Health {
     failed_page: Option<u64>,
     off_until: Option<Instant>,
     /// Players whose challenges couldn't be solved.
-    bad: HashSet<String>,
+    bad: HashSet<PlayerKey>,
     /// How often the solver didn't answer for each player (`solve_failed`).
-    solver_timeouts: HashMap<String, u32>,
+    solver_timeouts: HashMap<PlayerKey, u32>,
     /// visionOS answers in a row without a stream.
     visionos_failures: u32,
     visionos_off_until: Option<Instant>,
@@ -356,18 +356,18 @@ impl Health {
     /// threw or ran past the solver's own limit, or when the solver didn't answer for it
     /// `SOLVER_TIMEOUTS` times (once may be a busy machine). A solver that stopped (its
     /// thread couldn't start) says nothing of the player.
-    fn solve_failed(&mut self, player: &str, e: &str) {
+    fn solve_failed(&mut self, player: &PlayerKey, e: &str) {
         let bad = match e {
             js::STOPPED => false,
             js::TIMED_OUT => {
-                let n = self.solver_timeouts.entry(player.to_string()).or_default();
+                let n = self.solver_timeouts.entry(player.clone()).or_default();
                 *n += 1;
                 *n >= SOLVER_TIMEOUTS
             }
             _ => true,
         };
         if bad {
-            self.bad.insert(player.to_string());
+            self.bad.insert(player.clone());
         }
     }
 
@@ -509,7 +509,7 @@ impl NativeResolver {
             Ok(ready) => {
                 log::info!(
                     "player {} ready {:.1}s after the start",
-                    ready.player.id,
+                    ready.player.key,
                     started.elapsed().as_secs_f64()
                 );
                 inner.save(&ready);
@@ -818,8 +818,8 @@ impl Inner {
             return Ok(Answers::default());
         }
         solver.solve(&n, &sig).await.map_err(|e| {
-            self.health.lock_or_recover().solve_failed(&player.id, &e);
-            failed(format!("player {}: {e}", player.id))
+            self.health.lock_or_recover().solve_failed(&player.key, &e);
+            failed(format!("player {}: {e}", player.key))
         })
     }
 
@@ -923,7 +923,7 @@ impl Inner {
         if st.is_none() {
             *st = self.load();
             // Saved while its page's player was still being installed: once more, once.
-            if let Some(r) = st.as_ref().filter(|r| r.player.id != r.config.player) {
+            if let Some(r) = st.as_ref().filter(|r| r.player.key != r.config.player) {
                 self.install_behind(&r.config.player);
             }
         }
@@ -932,9 +932,9 @@ impl Inner {
         // while it's installed), so a new player YouTube moved on to is found.
         if let Some(r) = st
             .as_ref()
-            .filter(|r| self.health.lock_or_recover().bad.contains(&r.player.id))
+            .filter(|r| self.health.lock_or_recover().bad.contains(&r.player.key))
         {
-            log::info!("player {} couldn't be solved: a fresh page", r.player.id);
+            log::info!("player {} couldn't be solved: a fresh page", r.player.key);
             let _ = std::fs::remove_file(self.dir.join("state.json"));
             *st = None;
         }
@@ -970,12 +970,14 @@ impl Inner {
         let config =
             parse_embed_page(&page).ok_or_else(|| failed("no player in the embed page"))?;
         let players = self.dir.join("players");
-        let good = |id: &str| !self.health.lock_or_recover().bad.contains(id);
-        let player = match installed(&players, &config.player).filter(|p| good(&p.id)) {
+        let good = |key: &PlayerKey| {
+            key.variant == config.player.variant && !self.health.lock_or_recover().bad.contains(key)
+        };
+        let player = match installed(&players, &config.player).filter(|p| good(&p.key)) {
             Some(player) => player,
             None => {
                 let older = fallback
-                    .filter(|old| old.path.is_file() && good(&old.id))
+                    .filter(|old| old.path.is_file() && good(&old.key))
                     .or_else(|| newest(&players, good));
                 match older {
                     Some(old) => {
@@ -994,65 +996,60 @@ impl Inner {
         })
     }
 
-    /// Installs player `id` in the background, once at a time, and hands it to the kept
+    /// Installs player `key` in the background, once at a time, and hands it to the kept
     /// page that names it. A failure waits for the next page that names the player.
-    fn install_behind(self: &Arc<Self>, id: &str) {
-        if self.health.lock_or_recover().bad.contains(id)
-            || !self.installing.lock_or_recover().insert(id.to_string())
+    fn install_behind(self: &Arc<Self>, key: &PlayerKey) {
+        if self.health.lock_or_recover().bad.contains(key)
+            || !self.installing.lock_or_recover().insert(key.clone())
         {
             return;
         }
-        let (inner, id) = (self.clone(), id.to_string());
+        let (inner, key) = (self.clone(), key.clone());
         crate::task::spawn_boxed(async move {
             let started = Instant::now();
-            match inner.install_player(&id).await {
+            match inner.install_player(&key).await {
                 Ok(player) => {
                     log::info!(
-                        "player {id} installed in the background in {:.1}s",
+                        "player {key} installed in the background in {:.1}s",
                         started.elapsed().as_secs_f64()
                     );
                     let mut st = inner.state.lock().await;
-                    if let Some(r) = st.as_mut().filter(|r| r.config.player == id) {
+                    if let Some(r) = st.as_mut().filter(|r| r.config.player == key) {
                         r.player = player;
                         inner.save(r);
                     }
                 }
-                Err(e) => log::warn!("installing player {id} in the background failed: {e}"),
+                Err(e) => log::warn!("installing player {key} in the background failed: {e}"),
             }
-            inner.installing.lock_or_recover().remove(&id);
+            inner.installing.lock_or_recover().remove(&key);
         });
     }
 
-    async fn install_player(&self, id: &str) -> Result<Player, NativeError> {
+    async fn install_player(&self, key: &PlayerKey) -> Result<Player, NativeError> {
         let players = self.dir.join("players");
         // Installed or not, a player that couldn't be solved doesn't answer.
-        if self.health.lock_or_recover().bad.contains(id) {
-            return Err(failed(format!("player {id} couldn't be solved")));
+        if self.health.lock_or_recover().bad.contains(key) {
+            return Err(failed(format!("player {key} couldn't be solved")));
         }
-        if let Some(p) = installed(&players, id) {
+        if let Some(p) = installed(&players, key) {
             return Ok(p);
         }
         let js = self
-            .get_text(
-                &format!(
-                    "{}/s/player/{id}/player_ias.vflset/en_US/base.js",
-                    self.base
-                ),
-                None,
-                DOWNLOAD_TIMEOUT,
-            )
+            .get_text(&key.url(&self.base), None, DOWNLOAD_TIMEOUT)
             .await?;
-        let sts = player_sts(&js).ok_or_else(|| failed(format!("player {id} has no sts")))?;
+        let sts = player_sts(&js)
+            .filter(|&sts| key.variant.accepts(sts))
+            .ok_or_else(|| failed(format!("player {key} has no matching sts")))?;
         let pre = self.preprocess(js).await.map_err(|e| match e {
             // Says nothing about the player: it's tried again next time.
             PreprocessError::NotStarted(e) | PreprocessError::Interrupted(e) => e,
             PreprocessError::Unsolved(e) => {
-                self.health.lock_or_recover().bad.insert(id.to_string());
+                self.health.lock_or_recover().bad.insert(key.clone());
                 e
             }
         })?;
-        let player = install(&players, id, sts, &pre)
-            .map_err(|e| failed(format!("saving player {id}: {e}")))?;
+        let player = install(&players, key, sts, &pre)
+            .map_err(|e| failed(format!("saving player {key}: {e}")))?;
         warm(&player).await;
         Ok(player)
     }

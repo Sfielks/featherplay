@@ -12,6 +12,14 @@ Notable changes to featherplay, newest first. The format follows
   include uploads that aren't catalogue songs (many game soundtracks exist only as those).
   They show in the same song list, and play, like and open their menu as songs do.
 
+### Fixed
+
+- **Songs resolve with YouTube's new players**: YouTube now serves only its `tcl` players,
+  whose challenges need yt-dlp's EJS solver 0.9.0 (bundled now, was 0.8.0) and whose
+  timestamp has 8 digits. featherplay fetches the player variant the page names, reads both
+  timestamp forms, and keeps each variant's prepared copy apart. The first start after the
+  update prepares the new player once, in the background (about 6 seconds on a fast PC).
+
 ## [0.10.1] - 2026-12-11
 
 ### Changed
