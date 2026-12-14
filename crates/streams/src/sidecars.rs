@@ -17,7 +17,7 @@ use crate::{ResolveError, SidecarError};
 // from the same "latest" release would only catch a broken download, not a replaced
 // release. Each hash is the one in that release's own checksum file (yt-dlp's
 // `SHA2-256SUMS`, deno's `.sha256sum`), and matched the downloaded binaries on 2026-11-03
-// (yt-dlp's again on 2026-11-27, when 2026.11.23 solved the player 2026.10.26 couldn't).
+// (yt-dlp's again on 2026-12-14, when 2026.12.12 brought EJS 0.9.0 and tcl player support).
 // yt-dlp then keeps itself current with `yt-dlp -U`, which fetches the build of its own
 // variant (`yt-dlp_arm64.exe` for the ARM64 one), whatever the file is called here.
 // Every system and architecture pins the same versions; `.github/workflows/sidecar-pins.yml`
@@ -49,9 +49,9 @@ struct Pins {
 
 #[cfg(any(test, all(windows, not(target_arch = "aarch64"))))]
 const X64: Pins = Pins {
-    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
-    ytdlp_sha256: "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
-    ytdlp_mirror: Some("https://featherplay.candygoogy.dev/helpers/yt-dlp/2026.11.23/yt-dlp.exe"),
+    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+    ytdlp_sha256: "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+    ytdlp_mirror: Some("https://featherplay.candygoogy.dev/helpers/yt-dlp/2026.12.12/yt-dlp.exe"),
     deno_zip: "deno-x86_64-pc-windows-msvc.zip",
     deno_url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
     deno_sha256: "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
@@ -61,10 +61,10 @@ const X64: Pins = Pins {
 
 #[cfg(any(test, all(windows, target_arch = "aarch64")))]
 const ARM64: Pins = Pins {
-    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_arm64.exe",
-    ytdlp_sha256: "9bb324203d02970b70dab6c9f6a48bd5ff185db7859d562cdacd1dc655ccb72a",
+    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_arm64.exe",
+    ytdlp_sha256: "3d672ebda85418e572033f6239c9f93f1c93b0db4f85460a84e62333e3e2a229",
     ytdlp_mirror: Some(
-        "https://featherplay.candygoogy.dev/helpers/yt-dlp/2026.11.23/yt-dlp_arm64.exe",
+        "https://featherplay.candygoogy.dev/helpers/yt-dlp/2026.12.12/yt-dlp_arm64.exe",
     ),
     deno_zip: "deno-aarch64-pc-windows-msvc.zip",
     deno_url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-pc-windows-msvc.zip",
@@ -80,8 +80,8 @@ const ARM64: Pins = Pins {
 // the 25 MiB a file the site may serve, so they come from GitHub only.
 #[cfg(any(test, all(target_os = "linux", not(target_arch = "aarch64"))))]
 const LINUX_X64: Pins = Pins {
-    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_linux",
-    ytdlp_sha256: "249ddb058234276bc449b9cd9492aad9f133bda5923c61a9e39983ae114ef17d",
+    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux",
+    ytdlp_sha256: "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a",
     ytdlp_mirror: None,
     deno_zip: "deno-x86_64-unknown-linux-gnu.zip",
     deno_url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip",
@@ -92,8 +92,8 @@ const LINUX_X64: Pins = Pins {
 
 #[cfg(any(test, all(target_os = "linux", target_arch = "aarch64")))]
 const LINUX_ARM64: Pins = Pins {
-    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_linux_aarch64",
-    ytdlp_sha256: "fb847a2e4a9ddc8cf5fcfb4bb7f42ba8969ecf72068def0278074f9d300bd13c",
+    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux_aarch64",
+    ytdlp_sha256: "13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a",
     ytdlp_mirror: None,
     deno_zip: "deno-aarch64-unknown-linux-gnu.zip",
     deno_url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-unknown-linux-gnu.zip",
@@ -108,8 +108,8 @@ const LINUX_ARM64: Pins = Pins {
 // the 25 MiB a file the site may serve.
 #[cfg(any(test, all(target_os = "macos", not(target_arch = "aarch64"))))]
 const MACOS_X64: Pins = Pins {
-    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_macos",
-    ytdlp_sha256: "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb",
+    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+    ytdlp_sha256: "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619",
     ytdlp_mirror: None,
     deno_zip: "deno-x86_64-apple-darwin.zip",
     deno_url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip",
@@ -120,8 +120,8 @@ const MACOS_X64: Pins = Pins {
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
 const MACOS_ARM64: Pins = Pins {
-    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_macos",
-    ytdlp_sha256: "57654854886d0398a798895aadf5173e2749fbb5e249b9f3728022ab376e11fb",
+    ytdlp_url: "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_macos",
+    ytdlp_sha256: "1f5896e8d8f6a29c97ce1b9831923284cbe852d086a52b9d7286065e5bbed619",
     ytdlp_mirror: None,
     deno_zip: "deno-aarch64-apple-darwin.zip",
     deno_url: "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip",
@@ -574,7 +574,7 @@ pub(crate) async fn output(cmd: tokio::process::Command) -> std::io::Result<std:
     spawn(cmd)?.wait_with_output().await
 }
 
-/// The version a sidecar's `--version` printed: yt-dlp prints `2026.11.23`, deno
+/// The version a sidecar's `--version` printed: yt-dlp prints `2026.12.12`, deno
 /// `deno 2.9.8 (stable, release, x86_64-pc-windows-msvc)` and two more lines.
 fn version_line(stdout: &str) -> Option<String> {
     let first = stdout.lines().map(str::trim).find(|l| !l.is_empty())?;
