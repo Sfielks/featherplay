@@ -322,17 +322,23 @@ impl YtDlpResolver {
 
     /// Brings yt-dlp up to date after a failure: at once the first time in a session, then
     /// only when the last update is a day old, so failing songs can't loop on `yt-dlp -U`;
-    /// after one that failed, not for `UPDATE_AGAIN_AFTER`. True when an update ran during
-    /// the call (this one's, or one it waited for), so trying again may help; a failed
-    /// update counts, the error being transient or not.
+    /// after one that failed (a daily update included), not for `UPDATE_AGAIN_AFTER`. True
+    /// when an update ran during the call (this one's, or one it waited for), so trying
+    /// again may help; a failed update counts, the error being transient or not.
     pub async fn update_helpers(&self) -> bool {
         let before = self.updates.load(Ordering::SeqCst);
         let _held = self.updating.lock().await;
         if self.updates.load(Ordering::SeqCst) != before {
             return true;
         }
+        // The cooldown first: a song failing within it leaves the session's one forced
+        // update for the first failure after it (a failed daily update offline at start
+        // mustn't cost the session its update when YouTube has moved on).
+        if self.update_failed_lately() {
+            return false;
+        }
         let force = !self.forced.swap(true, Ordering::SeqCst);
-        if !force && (self.sidecars.updated_recently() || self.update_failed_lately()) {
+        if !force && self.sidecars.updated_recently() {
             return false;
         }
         let updated = self.sidecars.update(force).await;
@@ -369,7 +375,8 @@ impl YtDlpResolver {
     /// The daily `yt-dlp -U`, when the helpers are there and the last update (or the first
     /// download) is a day old; never beside another update. The app asks at startup and when
     /// a song starts a day later. True when it ran (a failed run too: offline, it waits for
-    /// the next ask). It doesn't count as the update after a failure (`update_helpers`).
+    /// the next ask). It doesn't count as the update after a failure (`update_helpers`),
+    /// except that a failure starts the `UPDATE_AGAIN_AFTER` cooldown for both.
     pub async fn update_daily(&self) -> bool {
         if !self.sidecars.installed()
             || self.sidecars.updated_recently()
@@ -393,9 +400,10 @@ impl YtDlpResolver {
         true
     }
 
-    /// `update_helpers` has run this session: another helpers update won't help now.
+    /// Another helpers update won't help now: `update_helpers` has run this session, or an
+    /// update (a daily one included) failed within `UPDATE_AGAIN_AFTER`.
     pub fn helpers_tried(&self) -> bool {
-        self.forced.load(Ordering::SeqCst)
+        self.forced.load(Ordering::SeqCst) || self.update_failed_lately()
     }
 
     /// Why `id`'s last resolve went to yt-dlp instead of the native request, once.

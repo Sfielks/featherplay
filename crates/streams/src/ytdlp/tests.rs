@@ -44,7 +44,7 @@ async fn the_daily_update_runs_when_the_last_one_is_a_day_old() {
     *r.update_failed.lock().unwrap() = Some(Instant::now() - UPDATE_AGAIN_AFTER);
     assert!(r.update_daily().await, "a day later");
     assert!(
-        !r.helpers_tried(),
+        !r.forced.load(Ordering::SeqCst),
         "a daily update isn't the one after a failure"
     );
 }
@@ -83,6 +83,50 @@ async fn the_helpers_are_forced_up_to_date_once_a_session() {
     );
     *r.update_failed.lock().unwrap() = Some(Instant::now() - UPDATE_AGAIN_AFTER);
     assert!(r.update_helpers().await, "the daily update, a day later");
+}
+
+/// A daily `yt-dlp -U` that failed (GitHub out of reach) starts the one-hour cooldown for
+/// `update_helpers` too: the first failing song doesn't run a second `-U` within the hour.
+#[tokio::test]
+async fn a_failed_daily_update_starts_the_cooldown_for_update_helpers() {
+    let home = test_home("update-daily-cooldown");
+    let dir = home.join("sidecars");
+    std::fs::write(dir.join(YTDLP_EXE), b"not a program").unwrap();
+    std::fs::write(dir.join(DENO_EXE), b"not a program").unwrap();
+    let r = YtDlpResolver::with_native(Sidecars { dir }, None);
+
+    assert!(r.update_daily().await, "daily update runs and fails");
+    assert!(
+        r.helpers_tried(),
+        "within the hour, another update won't help (the stop notice says so)"
+    );
+    assert!(
+        !r.update_helpers().await,
+        "within the hour of a failed daily update: no second -U"
+    );
+
+    assert!(
+        !r.forced.load(Ordering::SeqCst),
+        "the cooldown keeps the session's forced update for later"
+    );
+
+    *r.update_failed.lock().unwrap() = Some(Instant::now() - UPDATE_AGAIN_AFTER);
+    assert!(
+        !r.helpers_tried(),
+        "the hour over, an update may help again"
+    );
+    assert!(
+        r.update_helpers().await,
+        "once the hour is over, a failing song may try -U again"
+    );
+    assert!(
+        r.forced.load(Ordering::SeqCst),
+        "and that was the forced one"
+    );
+    assert!(
+        !r.update_helpers().await,
+        "failing again starts a fresh cooldown"
+    );
 }
 
 /// yt-dlp says why a format is missing only in a warning ("n challenge solving failed",
