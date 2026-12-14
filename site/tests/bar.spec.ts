@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { wake } from "./helpers";
+import { laidOut, wake } from "./helpers";
 import { problems, settled, waitSettled, WIDTHS } from "./check";
 
 // The bar: docked at the top, one floating capsule once the page moves; two states and nothing
@@ -345,6 +345,10 @@ test.describe("on a phone", () => {
     const part = bar(page).locator("[data-secs]");
     await expect(part).toBeVisible();
     await expect(bar(page).locator(".b-nav")).toBeHidden();
+    // Every section at its true height first: just after a load the ones above Lyrics are
+    // still laid out at an estimate (release.ts), and settling to their sizes later moved
+    // Lyrics down past the aim, leaving What it leaves out (lit as Numbers) on screen.
+    await laidOut(page);
     // (Well into the section: the touch back up below stays in it.)
     await page.evaluate(() => scrollTo(0, document.getElementById("lyrics")!.getBoundingClientRect().top + scrollY + 240));
     await expect(part.locator("svg[data-on]")).toHaveAttribute("data-for", "lyrics");
