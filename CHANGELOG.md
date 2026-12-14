@@ -8,6 +8,10 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **A player that keeps failing to download or prepare no longer repeats its full wait on every
+  song**: after three transient failures in a row, featherplay backs off installing that player
+  for 5 minutes (leaving the visionOS client, which needs no player, and yt-dlp unaffected),
+  and resets once it succeeds or the route changes.
 - **No extra `yt-dlp -U` within the hour after a failed daily update**: a daily helper update
   that couldn't reach GitHub now starts the same one-hour cooldown as a failure-triggered
   update, so the first failing song doesn't run a second `-U` straight after, nor says it's

@@ -81,9 +81,13 @@ const KEEP_PLAYERS: usize = 3;
 const STRAY_AFTER: Duration = Duration::from_secs(600);
 /// After this many failures in a row to get an embed page (the step's own, not a client's:
 /// `crate::health` keeps those), resolves go straight to yt-dlp for `OFF_FOR`, and then one
-/// failure turns it off again.
+/// failure turns it off again. The same count and wait apply per player key when
+/// downloading or preprocessing that player keeps failing transiently (visionOS, which
+/// needs no player, and yt-dlp stay unaffected).
 const MAX_FAILURES: u32 = 3;
 const OFF_FOR: Duration = Duration::from_secs(5 * 60);
+/// Player keys kept in `Health::install_failures` at most.
+const INSTALL_BACKOFF_KEPT: usize = 16;
 /// How often the solver may not answer for one player before it counts as one that can't
 /// be solved: each time holds a resolve up to its watchdog (`Solver::solve`, ~30 s).
 const SOLVER_TIMEOUTS: u32 = 2;
@@ -229,13 +233,22 @@ enum Forget {
     Page(u64),
 }
 
+/// Transient install-failure backoff for one player key (`Health::install_failures`).
+#[derive(Clone, Copy, Default)]
+struct InstallBackoff {
+    failures: u32,
+    off_until: Option<Instant>,
+}
+
 /// The native step's own health; each client's is `crate::health`'s.
 #[derive(Default)]
 struct Health {
-    /// Failures in a row to get a page or a player.
+    /// Failures in a row to get an embed page.
     failures: u32,
     off_until: Option<Instant>,
-    /// Players whose challenges couldn't be solved.
+    /// Transient install failures per player key (download, missing sts, interrupted
+    /// preprocess): bounded to `OFF_FOR`, cleared on success or route change.
+    install_failures: HashMap<PlayerKey, InstallBackoff>,
     /// Players whose challenges couldn't be solved, and why.
     bad: HashMap<PlayerKey, String>,
     /// How often the solver didn't answer for each player (`solve_failed`).
@@ -294,6 +307,47 @@ impl Health {
         if bad {
             self.bad.insert(player.clone(), e.to_string());
         }
+    }
+
+    /// Whether `player`'s install is backed off at `now`.
+    fn install_off(&self, player: &PlayerKey, now: Instant) -> bool {
+        self.install_failures
+            .get(player)
+            .and_then(|b| b.off_until)
+            .is_some_and(|until| now < until)
+    }
+
+    /// `player`'s install failed transiently at `now`: after `MAX_FAILURES` in a row, back
+    /// off for `OFF_FOR`, then one failure after that backs off again. Bounded to
+    /// `INSTALL_BACKOFF_KEPT` keys.
+    fn install_failed(&mut self, player: &PlayerKey, now: Instant) {
+        if !self.install_failures.contains_key(player)
+            && self.install_failures.len() >= INSTALL_BACKOFF_KEPT
+        {
+            self.install_failures
+                .retain(|_, b| b.off_until.is_some_and(|t| now < t));
+            if self.install_failures.len() >= INSTALL_BACKOFF_KEPT
+                && let Some(evict) = self
+                    .install_failures
+                    .iter()
+                    .min_by_key(|(_, b)| (b.off_until, b.failures))
+                    .map(|(k, _)| k.clone())
+            {
+                self.install_failures.remove(&evict);
+            }
+        }
+        let b = self.install_failures.entry(player.clone()).or_default();
+        b.failures += 1;
+        if b.failures >= MAX_FAILURES {
+            b.failures = MAX_FAILURES - 1;
+            b.off_until = Some(now + OFF_FOR);
+        }
+    }
+
+    /// `player` installed (or was marked permanently unsolvable): clear its transient
+    /// install backoff.
+    fn install_cleared(&mut self, player: &PlayerKey) {
+        self.install_failures.remove(player);
     }
 }
 
@@ -389,13 +443,15 @@ impl NativeResolver {
     }
 
     /// The route to YouTube changed (DoH, proxy, VPN): drop the kept embed page (its
-    /// visitor belongs to the old route) and reset route-bound backoff, keeping player JS
-    /// verdicts (`bad`, `solver_timeouts`). The clients' health is reset by its owner.
+    /// visitor belongs to the old route) and reset route-bound backoff (embed page and
+    /// transient player install failures), keeping player JS verdicts (`bad`,
+    /// `solver_timeouts`). The clients' health is reset by its owner.
     pub(crate) fn route_changed(&self) {
         self.inner.drop_page(None);
         let mut h = self.inner.health.lock_or_recover();
         h.failures = 0;
         h.off_until = None;
+        h.install_failures.clear();
     }
 
     /// For the app's start. With no player to answer with (a first run, or players made by
@@ -1026,11 +1082,16 @@ impl Inner {
     }
 
     /// Installs player `key` in the background, once at a time, and hands it to the kept
-    /// page that names it. A failure waits for the next page that names the player.
+    /// page that names it. A failure waits for the next page that names the player, or until
+    /// repeated failures' backoff ends.
     fn install_behind(self: &Arc<Self>, key: &PlayerKey) {
-        if self.health.lock_or_recover().bad.contains_key(key)
-            || !self.installing.lock_or_recover().insert(key.clone())
         {
+            let h = self.health.lock_or_recover();
+            if h.bad.contains_key(key) || h.install_off(key, Instant::now()) {
+                return;
+            }
+        }
+        if !self.installing.lock_or_recover().insert(key.clone()) {
             return;
         }
         let (inner, key) = (self.clone(), key.clone());
@@ -1071,12 +1132,29 @@ impl Inner {
         if let Some(p) = installed(&players, key) {
             return Ok(p);
         }
+        self.install_ready(key)?;
         // One install at a time: a second caller finds the first one's player.
         let _installing = self.install.lock().await;
         self.not_bad(key)?;
         if let Some(p) = installed(&players, key) {
             return Ok(p);
         }
+        self.install_ready(key)?;
+        let res = self.download_and_install(&players, key).await;
+        let mut h = self.health.lock_or_recover();
+        match &res {
+            Ok(_) => h.install_cleared(key),
+            Err(_) if h.bad.contains_key(key) => h.install_cleared(key),
+            Err(_) => h.install_failed(key, Instant::now()),
+        }
+        res
+    }
+
+    async fn download_and_install(
+        &self,
+        players: &std::path::Path,
+        key: &PlayerKey,
+    ) -> Result<Player, NativeError> {
         let js = self
             .get_text(&key.url(&self.base), None, DOWNLOAD_TIMEOUT)
             .await?;
@@ -1092,10 +1170,24 @@ impl Inner {
                 e
             }
         })?;
-        let player = install(&players, key, sts, &pre)
+        let player = install(players, key, sts, &pre)
             .map_err(|e| failed(format!("saving player {key}: {e}")))?;
         warm(&player).await;
         Ok(player)
+    }
+
+    /// An error when `key`'s install is backed off after repeated transient failures.
+    fn install_ready(&self, key: &PlayerKey) -> Result<(), NativeError> {
+        if self
+            .health
+            .lock_or_recover()
+            .install_off(key, Instant::now())
+        {
+            return Err(failed(format!(
+                "player {key} install off for a while after repeated failures"
+            )));
+        }
+        Ok(())
     }
 
     /// An error, saying why, when player `key` couldn't be solved.

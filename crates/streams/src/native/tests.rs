@@ -1188,6 +1188,132 @@ async fn a_failed_player_install_is_tried_once_per_resolve() {
     assert_eq!(fetched.count(), 1, "{log:?}");
 }
 
+/// Repeated transient install failures of one player key back off for `OFF_FOR` (never
+/// longer than the step's own backoff), stay isolated per key, reset on success, and keep
+/// their table bounded.
+#[test]
+fn player_install_backoff_is_bounded_per_key_and_resets_on_success() {
+    let mut h = Health::default();
+    let key = PlayerKey::parse("abcd1234-main").unwrap();
+    let other = PlayerKey::parse("deadbeef-main").unwrap();
+    let t0 = Instant::now();
+
+    for _ in 0..MAX_FAILURES - 1 {
+        h.install_failed(&key, t0);
+        assert!(!h.install_off(&key, t0));
+    }
+    h.install_failed(&key, t0);
+    assert!(h.install_off(&key, t0));
+    assert!(h.install_off(&key, t0 + OFF_FOR - Duration::from_secs(1)));
+    assert!(!h.install_off(&key, t0 + OFF_FOR));
+    assert!(!h.install_off(&other, t0), "another player key stays on");
+
+    // Once the wait ends, one more failure backs off again for `OFF_FOR`.
+    let t1 = t0 + OFF_FOR;
+    h.install_failed(&key, t1);
+    assert!(h.install_off(&key, t1));
+    assert!(!h.install_off(&key, t1 + OFF_FOR));
+
+    // Success clears the backoff completely.
+    h.install_cleared(&key);
+    assert!(!h.install_off(&key, t1));
+    h.install_failed(&key, t1);
+    assert!(!h.install_off(&key, t1), "needs MAX_FAILURES again");
+
+    // Many failing keys stay within `INSTALL_BACKOFF_KEPT`.
+    for i in 0..(INSTALL_BACKOFF_KEPT * 2) {
+        let k = PlayerKey::parse(&format!("{i:08x}-main")).unwrap();
+        h.install_failed(&k, t1);
+    }
+    assert!(h.install_failures.len() <= INSTALL_BACKOFF_KEPT);
+}
+
+/// With visionOS off and a player failing to download transiently, `MAX_FAILURES` resolves
+/// back off that player key so later songs skip straight to yt-dlp without repeating the
+/// install wait. VisionOS stays unaffected, a retry runs once the wait ends, and success or
+/// `route_changed` clears the backoff.
+#[tokio::test]
+async fn repeated_player_install_failures_back_off_without_blocking_visionos() {
+    let fail_player = Arc::new(AtomicBool::new(true));
+    let fail = fail_player.clone();
+    let (base, log) = test_server::serve(move |method, path, body| {
+        if path.starts_with("/embed/") {
+            (200, EMBED.replace("096efeec", "abcd1234"))
+        } else if method == "POST" && body.contains(r#""VISIONOS""#) {
+            (200, VISIONOS_PLAYER.to_string())
+        } else if method == "POST" {
+            (200, PLAYER.to_string())
+        } else if fail.load(Ordering::SeqCst) {
+            (500, String::new())
+        } else {
+            (200, "var x={signatureTimestamp:20760};".into())
+        }
+    });
+    let dir = home("player-install-backoff");
+    let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
+    r.set_order(&[&clients::VISIONOS, &clients::EMBEDDED]);
+    r.set_preprocessor(stub(FAKE_PLAYER));
+    // Suppress background installs so only foreground resolve attempts are counted.
+    let key = PlayerKey::parse("abcd1234-main").unwrap();
+    r.inner.installing.lock().unwrap().insert(key.clone());
+    r.clients().set_off(VISIONOS, Duration::from_secs(300));
+
+    let player_fetches = || {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains("/s/player/"))
+            .count()
+    };
+
+    for expected in 1..=MAX_FAILURES as usize {
+        assert!(r.resolve(VIDEO, Quality::High).await.is_err());
+        assert_eq!(player_fetches(), expected);
+    }
+    // Backed off now: later resolves fail immediately without downloading the player.
+    assert!(r.resolve(VIDEO, Quality::High).await.is_err());
+    assert_eq!(player_fetches(), MAX_FAILURES as usize);
+    assert!(
+        r.inner.health.lock().unwrap().off_until.is_none(),
+        "embed page succeeded, so the whole step is still on"
+    );
+
+    // VisionOS needs no player, so it still answers while the player key is backed off.
+    r.clients().route_changed();
+    let s = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(client(&s), "VISIONOS");
+    assert_eq!(player_fetches(), MAX_FAILURES as usize);
+
+    // VisionOS off again; once the backoff ends, one failure backs off again.
+    r.clients().set_off(VISIONOS, Duration::from_secs(300));
+    r.inner
+        .health
+        .lock()
+        .unwrap()
+        .install_failures
+        .get_mut(&key)
+        .unwrap()
+        .off_until = Some(Instant::now());
+    assert!(r.resolve(VIDEO, Quality::High).await.is_err());
+    assert_eq!(player_fetches(), MAX_FAILURES as usize + 1);
+    assert!(r.resolve(VIDEO, Quality::High).await.is_err());
+    assert_eq!(
+        player_fetches(),
+        MAX_FAILURES as usize + 1,
+        "backed off again after one failure"
+    );
+
+    // A route change clears the player install backoff immediately.
+    r.route_changed();
+    assert!(r.inner.health.lock().unwrap().install_failures.is_empty());
+
+    // Once the player downloads, it installs, clears any backoff, and answers.
+    fail_player.store(false, Ordering::SeqCst);
+    let s = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(client(&s), "WEB_EMBEDDED_PLAYER");
+    assert!(r.inner.health.lock().unwrap().install_failures.is_empty());
+}
+
 /// What the native step answers when no client gives a stream: visionOS alone refusing
 /// a song isn't `NotAvailable` (no second client said so); an age check ends the resolve
 /// at once; a bot check from visionOS isn't hidden by the embed's answer after it.
