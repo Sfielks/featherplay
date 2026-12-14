@@ -299,7 +299,6 @@ mod tests {
         assert_eq!(installed(&dir, "bbbb0001"), None);
         assert!(install(&dir, "../evil", 1, "").is_err());
         assert_eq!(installed(&dir, "../aaaa0002"), None);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// A preprocessing child that ended without a reason (killed, crashed) says nothing of

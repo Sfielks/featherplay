@@ -69,7 +69,7 @@ async fn a_native_resolve_is_one_request() {
                 _ => (404, String::new()),
             },
         );
-    let (r, dir) = seeded("resolve", &base);
+    let (r, _dir) = seeded("resolve", &base);
     let s = r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(
         *log.lock().unwrap(),
@@ -88,7 +88,6 @@ async fn a_native_resolve_is_one_request() {
     assert_eq!(query_param(&s.url, "sig"), Some(want));
     assert_eq!((s.itag, s.mime.as_str()), (251, "audio/webm"));
     assert_eq!(s.video_title.as_deref(), Some("affection"));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A server for both clients: `visionos` answers the visionOS client's requests that
@@ -119,14 +118,13 @@ fn client(s: &ResolvedStream) -> String {
 #[tokio::test]
 async fn a_resolve_asks_as_visionos_first() {
     let (base, log) = two_clients(VISIONOS_PLAYER.to_string());
-    let (r, dir) = seeded_with_visionos("visionos", &base);
+    let (r, _dir) = seeded_with_visionos("visionos", &base);
     let s = r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(log.lock().unwrap().len(), 1, "one request");
     assert_eq!((client(&s).as_str(), s.itag), ("VISIONOS", 251));
     let want = parse_player_response(VISIONOS_PLAYER, VIDEO, Quality::High.itags());
     assert_eq!(s.url, want.unwrap().url);
     assert_eq!(s.available_at, None);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// No stream from the visionOS client (here a sign-in it asks for): the embedded one
@@ -136,7 +134,7 @@ async fn a_resolve_asks_as_visionos_first() {
 async fn without_a_visionos_stream_the_embedded_client_answers() {
     let bot = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
     let (base, log) = two_clients(bot.to_string());
-    let (r, dir) = seeded_with_visionos("no-visionos", &base);
+    let (r, _dir) = seeded_with_visionos("no-visionos", &base);
     for asked in [2, 4, 6] {
         let s = r.resolve(VIDEO, Quality::High).await.unwrap();
         assert_eq!(client(&s), "WEB_EMBEDDED_PLAYER");
@@ -153,7 +151,6 @@ async fn without_a_visionos_stream_the_embedded_client_answers() {
     );
     r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(log.lock().unwrap().len(), 10, "off again after one failure");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A visionOS answer with ads before the song would wait as long as an embedded one,
@@ -162,11 +159,10 @@ async fn without_a_visionos_stream_the_embedded_client_answers() {
 async fn a_visionos_answer_with_ads_goes_to_the_embedded_client() {
     let gated = VISIONOS_PLAYER.replacen('{', &format!("{{{AD_SLOT},"), 1);
     let (base, log) = two_clients(gated);
-    let (r, dir) = seeded_with_visionos("visionos-ads", &base);
+    let (r, _dir) = seeded_with_visionos("visionos-ads", &base);
     let s = r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(client(&s), "WEB_EMBEDDED_PLAYER");
     assert_eq!(log.lock().unwrap().len(), 2);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// What the visionOS client won't give for the song's sake (an age check, a song that's
@@ -183,7 +179,7 @@ async fn song_refusals_and_resolves_aside_leave_visionos_on() {
         ("aside", bot, true),
     ] {
         let (base, log) = two_clients(answer.to_string());
-        let (r, dir) = seeded_with_visionos(&format!("visionos-{name}"), &base);
+        let (r, _dir) = seeded_with_visionos(&format!("visionos-{name}"), &base);
         for _ in 0..VISIONOS_MAX_FAILURES {
             let s = if aside {
                 r.resolve_aside(VIDEO, Quality::High).await
@@ -199,7 +195,6 @@ async fn song_refusals_and_resolves_aside_leave_visionos_on() {
             n + 2,
             "{name}: visionOS wasn't asked"
         );
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -224,20 +219,18 @@ async fn both_clients_refusing_a_song_is_not_available() {
         })
     };
     let (base, log) = route(refused);
-    let (r, dir) = seeded_with_visionos("not-available", &base);
+    let (r, _dir) = seeded_with_visionos("not-available", &base);
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert_eq!(
         e,
         NativeError::NotAvailable("UNPLAYABLE: This video is not available".into())
     );
     assert_eq!(log.lock().unwrap().len(), 2, "visionOS, then the embed");
-    std::fs::remove_dir_all(&dir).unwrap();
 
     let (base, _) = route(refused);
-    let (r, dir) = seeded("not-available-embed", &base);
+    let (r, _dir) = seeded("not-available-embed", &base);
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert_eq!(e, NativeError::Skip("UNPLAYABLE: Video unavailable".into()));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// "This video is unavailable" for one song is the song's, but for different songs in a
@@ -261,13 +254,12 @@ fn unavailable_for_different_songs_in_a_row_turns_visionos_off() {
 #[tokio::test]
 async fn a_refused_visionos_url_twice_leaves_resolves_to_the_embedded_client() {
     let (base, log) = two_clients(VISIONOS_PLAYER.to_string());
-    let (r, dir) = seeded_with_visionos("visionos-refused", &base);
+    let (r, _dir) = seeded_with_visionos("visionos-refused", &base);
     r.visionos_refused();
     r.visionos_refused();
     let s = r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(client(&s), "WEB_EMBEDDED_PLAYER");
     assert_eq!(log.lock().unwrap().len(), 1, "no visionOS request");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// One refused visionOS URL (2026-11-18: one of 22 from one visitor) leaves visionOS on:
@@ -285,7 +277,7 @@ async fn after_one_refused_visionos_url_the_next_is_checked_first() {
         ),
     ] {
         let (base, log) = two_clients(VISIONOS_PLAYER.to_string());
-        let (r, dir) = seeded_with_visionos(name, &base);
+        let (r, _dir) = seeded_with_visionos(name, &base);
         r.visionos_refused();
         assert!(r.inner.health.lock().unwrap().visionos_on(), "{name}");
         *r.inner.check_as.lock().unwrap() = Some(check);
@@ -300,8 +292,6 @@ async fn after_one_refused_visionos_url_the_next_is_checked_first() {
             h.visionos_check, refused,
             "{name}: the next one checked too"
         );
-        drop(h);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
@@ -323,7 +313,7 @@ async fn a_fresh_resolve_uses_a_new_embed_page_once() {
             _ => (404, String::new()),
         }
     });
-    let (r, dir) = seeded("fresh", &base);
+    let (r, _dir) = seeded("fresh", &base);
     r.resolve_fresh(VIDEO, Quality::High).await.unwrap();
     r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(
@@ -337,13 +327,12 @@ async fn a_fresh_resolve_uses_a_new_embed_page_once() {
     let bodies = bodies.lock().unwrap();
     assert!(bodies[0].contains("fresh-visitor"), "{}", bodies[0]);
     assert!(bodies[1].contains(&kept), "{}", bodies[1]);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[tokio::test]
 async fn a_failed_request_forgets_the_config_and_three_turn_it_off() {
     let (base, log) = test_server::serve(|_, _, _| (500, String::new()));
-    let (r, dir) = seeded("fails", &base);
+    let (r, _dir) = seeded("fails", &base);
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert!(matches!(e, NativeError::Failed(_)), "{e:?}");
     assert!(
@@ -366,7 +355,6 @@ async fn a_failed_request_forgets_the_config_and_three_turn_it_off() {
     let n = log.lock().unwrap().len();
     assert!(r.resolve(VIDEO, Quality::High).await.is_err());
     assert_eq!(log.lock().unwrap().len(), n, "off again after one failure");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A request nobody answers is the network's failure, and keeps the page: the chain asks
@@ -379,11 +367,10 @@ async fn a_request_without_an_answer_is_the_networks_and_keeps_the_page() {
         .local_addr()
         .unwrap()
         .port();
-    let (r, dir) = seeded("no-answer", &format!("http://127.0.0.1:{port}"));
+    let (r, _dir) = seeded("no-answer", &format!("http://127.0.0.1:{port}"));
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert!(matches!(e, NativeError::Network(_)), "{e:?}");
     assert!(r.inner.forget.lock().unwrap().is_none(), "the page is kept");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Songs prepared in case they're clicked fail without counting: a page of them can't
@@ -391,14 +378,13 @@ async fn a_request_without_an_answer_is_the_networks_and_keeps_the_page() {
 #[tokio::test]
 async fn failures_of_songs_prepared_aside_do_not_turn_it_off() {
     let (base, log) = test_server::serve(|_, _, _| (500, String::new()));
-    let (r, dir) = seeded("aside", &base);
+    let (r, _dir) = seeded("aside", &base);
     for _ in 0..MAX_FAILURES {
         assert!(r.resolve_aside(VIDEO, Quality::High).await.is_err());
     }
     let n = log.lock().unwrap().len();
     assert!(r.resolve(VIDEO, Quality::High).await.is_err());
     assert!(log.lock().unwrap().len() > n, "still on: the click asks");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Some new visitors get answers without URLs, every time, while the kept one and other
@@ -423,7 +409,6 @@ async fn an_answer_without_a_url_drops_the_kept_page_for_the_next_start() {
         next_start.inner.load().is_none(),
         "the next start fetches a fresh embed page"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A kept state whose time is past what the clock can hold (damaged) is read as none,
@@ -437,7 +422,6 @@ fn a_kept_state_fetched_too_far_ahead_is_not_loaded() {
     std::fs::write(&path, v.to_string()).unwrap();
     let next_start = NativeResolver::with_dirs(dir.to_path_buf(), "http://127.0.0.1:9").unwrap();
     assert!(next_start.inner.load().is_none());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `PLAYER` with its formats' URLs taken out (a SABR-only answer).
@@ -470,7 +454,7 @@ async fn answers_without_urls_from_the_kept_page_ask_again_from_one_fresh_page()
             _ => (404, String::new()),
         }
     });
-    let (r, dir) = seeded("no-url-again", &base);
+    let (r, _dir) = seeded("no-url-again", &base);
     let (a, b, c) = tokio::join!(
         r.resolve(VIDEO, Quality::High),
         r.resolve(VIDEO, Quality::High),
@@ -487,7 +471,6 @@ async fn answers_without_urls_from_the_kept_page_ask_again_from_one_fresh_page()
         .count();
     assert_eq!(pages, 1, "one fresh page for the three");
     assert_eq!(r.inner.health.lock().unwrap().failures, 0);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Answers without URLs from fresh pages too: the failures of one page count once, so
@@ -514,7 +497,7 @@ async fn the_failures_of_one_page_count_once() {
             (200, bad.clone())
         }
     });
-    let (r, dir) = seeded("no-url-once", &base);
+    let (r, _dir) = seeded("no-url-once", &base);
     let resolve = || async {
         let e = r.resolve(VIDEO, Quality::High).await;
         let _ = done.send(());
@@ -537,7 +520,6 @@ async fn the_failures_of_one_page_count_once() {
         log.lock().unwrap().len() > n,
         "still on: the next resolve asks"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// An embed page that names player `abcd1234`, that player's JS (which has an `sts`),
@@ -605,8 +587,6 @@ async fn a_new_player_is_installed_behind_the_older_ones_answer() {
     let log = log.lock().unwrap();
     let fetched = log.iter().filter(|l| l.contains("/s/player/"));
     assert_eq!(fetched.count(), 1);
-    drop(log);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A player whose challenges couldn't be solved isn't the one answering from then on,
@@ -615,7 +595,7 @@ async fn a_new_player_is_installed_behind_the_older_ones_answer() {
 #[tokio::test]
 async fn a_player_that_couldnt_be_solved_gives_way_to_the_next_one() {
     let (base, log) = new_player_server();
-    let (mut r, dir) = seeded("bad-player", &base);
+    let (mut r, _dir) = seeded("bad-player", &base);
     r.set_preprocessor(stub(FAKE_PLAYER));
     r.inner.health.lock().unwrap().bad.insert("096efeec".into());
     r.resolve(VIDEO, Quality::High).await.unwrap();
@@ -627,7 +607,6 @@ async fn a_player_that_couldnt_be_solved_gives_way_to_the_next_one() {
         "the page's player wasn't installed: {:?}",
         log.lock().unwrap()
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A player whose challenges throw or run past the solver's limit can't be solved; one
@@ -676,7 +655,6 @@ async fn a_first_run_has_its_player_before_the_first_song() {
     let next_start = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
     next_start.prepare().await;
     assert_eq!(log.lock().unwrap().len(), 3);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A child that can't be started (an antivirus may refuse it) leaves the preprocessing
@@ -690,7 +668,6 @@ async fn a_preprocessor_that_cannot_start_leaves_the_work_to_this_process() {
     r.set_preprocessor(Preprocessor::Child(dir.join("no-such-program.exe")));
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert!(e.to_string().contains("EJS"), "{e}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// This process's private bytes, in MB.
@@ -793,7 +770,6 @@ async fn measure_resolves_and_a_new_player() {
     }
     tokio::time::sleep(Duration::from_secs(2)).await;
     println!("private at the end: {:.1} MB", private_mb());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The anonymous answer for an age-restricted song (`TxEHAQ7-bms`, 2026-11-27, music web
@@ -811,7 +787,7 @@ async fn an_age_restricted_song_is_asked_as_the_account() {
         NativeError::Skip("LOGIN_REQUIRED: Sign in to confirm your age".into())
     );
     let (base, log) = test_server::serve(|_, _, _| (404, String::new()));
-    let (r, dir) = seeded("signed", &base);
+    let (r, _dir) = seeded("signed", &base);
     let asked = Arc::new(Mutex::new(Vec::new()));
     let ask = |body: &'static str| -> SignedPlayer {
         let asked = asked.clone();
@@ -846,7 +822,6 @@ async fn an_age_restricted_song_is_asked_as_the_account() {
             .is_none()
     );
     assert!(log.lock().unwrap().is_empty(), "nothing anonymous");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A bot-check `LOGIN_REQUIRED` (with straight or curly apostrophe) is parsed as `Skip`,
@@ -874,7 +849,7 @@ async fn bot_check_login_required_and_route_changed() {
         ("POST", p) if p.starts_with("/youtubei/v1/player") => (200, PLAYER.to_string()),
         _ => (404, String::new()),
     });
-    let (r, dir) = seeded("route-changed", &base);
+    let (r, _dir) = seeded("route-changed", &base);
     {
         let mut h = r.inner.health.lock().unwrap();
         h.off_until = Some(Instant::now() + Duration::from_secs(600));
@@ -892,5 +867,4 @@ async fn bot_check_login_required_and_route_changed() {
         "route_changed drops the old embed page: {:?}",
         log.lock().unwrap()
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }

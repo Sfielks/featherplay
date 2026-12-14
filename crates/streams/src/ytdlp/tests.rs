@@ -42,7 +42,6 @@ async fn the_daily_update_runs_when_the_last_one_is_a_day_old() {
         !r.helpers_tried(),
         "a daily update isn't the one after a failure"
     );
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 /// The first failure of a session updates yt-dlp at once, however fresh the daily stamp;
@@ -73,7 +72,6 @@ async fn the_helpers_are_forced_up_to_date_once_a_session() {
         .set_modified(day_old)
         .unwrap();
     assert!(r.update_helpers().await, "the daily update, a day later");
-    std::fs::remove_dir_all(&home).unwrap();
 }
 
 /// yt-dlp says why a format is missing only in a warning ("n challenge solving failed",
@@ -239,7 +237,6 @@ mod first_run {
         let why = r.take_fallback_reason(&id).expect("a reason");
         assert!(why.contains("EJS"), "{why}");
         assert_eq!(r.take_fallback_reason(&id), None, "the reason told once");
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]
@@ -257,7 +254,6 @@ mod first_run {
             (requests(&log, "/yt-dlp.exe"), requests(&log, "/deno.zip")),
             (1, 1)
         );
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// A server error is tried twice more, after a pause, before the download fails.
@@ -271,7 +267,6 @@ mod first_run {
 
         assert!(went_on(&result), "got {result:?}");
         assert_eq!(requests(&log, "/yt-dlp.exe"), 3);
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// GitHub can't be reached for yt-dlp and sends a damaged Deno: both come from the
@@ -305,7 +300,6 @@ mod first_run {
             ),
             (1, 1)
         );
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// Both sources failing: the toast says what GitHub's failure was.
@@ -322,7 +316,6 @@ mod first_run {
             panic!("got {result:?}");
         };
         assert_eq!((e.fault, e.status), (HelperFault::Unreachable, Some(503)));
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// A file that doesn't match its pin is deleted, and said to be damaged.
@@ -345,7 +338,6 @@ mod first_run {
                 .join(format!("{YTDLP_EXE}.part"))
                 .exists()
         );
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// A missing file stays missing: no second try.
@@ -362,7 +354,6 @@ mod first_run {
             "got {result:?}"
         );
         assert_eq!(requests(&log, "/yt-dlp.exe"), 1);
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]
@@ -386,7 +377,6 @@ mod first_run {
         let second = r.resolve(&id).await;
         assert!(went_on(&second), "got {second:?}");
         assert_eq!(requests(&log, "/yt-dlp.exe"), 4);
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]
@@ -405,7 +395,6 @@ mod first_run {
             3,
             "one download, tried three times"
         );
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]
@@ -418,7 +407,6 @@ mod first_run {
 
         // The pinned release is new enough today: no `yt-dlp -U` right after it.
         assert!(!r.update_daily().await);
-        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[tokio::test]
@@ -435,7 +423,6 @@ mod first_run {
 
         assert!(went_on(&result), "got {result:?}");
         assert!(log.lock().unwrap().is_empty(), "{:?}", log.lock().unwrap());
-        std::fs::remove_dir_all(&home).unwrap();
     }
 }
 

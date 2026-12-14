@@ -91,7 +91,23 @@ impl AsRef<std::path::Path> for TestDir {
 #[cfg(test)]
 impl Drop for TestDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        remove_test_dir(&self.0);
+    }
+}
+
+/// Removes a test folder: waits for any detached player-JS runner working in it, retries
+/// briefly if the OS still holds a handle, and ignores a final failure so cleanup never
+/// fails a test.
+#[cfg(test)]
+pub(crate) fn remove_test_dir(dir: &std::path::Path) {
+    js::wait_for_runners_under(dir, Duration::from_secs(3));
+    for attempt in 0..25 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) if attempt + 1 < 25 => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return,
+        }
     }
 }
 

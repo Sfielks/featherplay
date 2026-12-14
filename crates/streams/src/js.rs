@@ -778,6 +778,63 @@ struct Runner {
 /// The run of each player file with solvers waiting on it, to share (`Solver::start`).
 static RUNNERS: Mutex<Vec<(PathBuf, Weak<Runner>)>> = Mutex::new(Vec::new());
 
+#[cfg(test)]
+mod runner_wait {
+    use std::path::{Path, PathBuf};
+    use std::sync::{Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    static ACTIVE: (Mutex<Vec<PathBuf>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+    pub(super) struct Guard(PathBuf);
+
+    impl Guard {
+        pub(super) fn new(player: PathBuf) -> Self {
+            ACTIVE
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(player.clone());
+            Self(player)
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let mut active = ACTIVE.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = active.iter().position(|p| p == &self.0) {
+                active.swap_remove(i);
+            }
+            ACTIVE.1.notify_all();
+        }
+    }
+
+    pub(super) fn wait_under(dir: &Path, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut active = ACTIVE.0.lock().unwrap_or_else(|e| e.into_inner());
+        while active.iter().any(|p| p.starts_with(dir)) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (guard, waited) = ACTIVE
+                .1
+                .wait_timeout(active, left)
+                .unwrap_or_else(|e| e.into_inner());
+            active = guard;
+            if waited.timed_out() {
+                break;
+            }
+        }
+    }
+}
+
+/// Waits for any detached `Runner` thread whose player lives under `dir` to exit, up to
+/// `timeout`.
+#[cfg(test)]
+pub(crate) fn wait_for_runners_under(dir: &Path, timeout: Duration) {
+    runner_wait::wait_under(dir, timeout);
+}
+
 impl Runner {
     /// Loads `player` on a thread of its own while the solvers' requests run.
     fn start(player: &Path, limits: Limits) -> std::io::Result<Arc<Self>> {
@@ -791,8 +848,12 @@ impl Runner {
         let over = || WATCHING.with(|w| w.borrow().as_ref().is_some_and(|w| w.over()));
         let (jobs, asked) = mpsc::channel::<Job>();
         let player = player.to_path_buf();
+        #[cfg(test)]
+        let runner_guard = runner_wait::Guard::new(player.clone());
         // Not joined: the thread ends once nobody waits.
         spawn_stopped_by(limits, over, move |ctx| {
+            #[cfg(test)]
+            let _runner_guard = runner_guard;
             watch(Watch::new(limits.time));
             let loaded = load(ctx, &player);
             let mut queue = std::collections::VecDeque::new();
@@ -1026,12 +1087,6 @@ _result.sig = (s) => s.slice(2).split("").reverse().join("");"#;
         }
     }
 
-    impl Drop for PlayerFile {
-        fn drop(&mut self) {
-            done(&self.path);
-        }
-    }
-
     fn player(name: &str, code: &str) -> PlayerFile {
         let dir = crate::test_dir(&format!("js-{name}"));
         let path = dir.join("player.js");
@@ -1048,17 +1103,6 @@ _result.sig = (s) => s.slice(2).split("").reverse().join("");"#;
             std::thread::sleep(Duration::from_millis(10));
         }
         panic!("no bytecode saved beside {}", player.display());
-    }
-
-    /// Removes the player's folder, once a save still running beside the answer let go of it.
-    fn done(player: &Path) {
-        let dir = player.parent().unwrap();
-        for _ in 0..100 {
-            if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 
     /// The player's answer to one `n` challenge.
@@ -1116,7 +1160,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             .unwrap();
         assert_eq!(a.n["abc"], "cba");
         assert_eq!(a.sig["xy123"], "123");
-        done(&p);
     }
 
     #[tokio::test]
@@ -1134,7 +1177,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
         // own): the answer comes from the bytecode.
         std::fs::write(&p, FAKE_PLAYER.replace("reverse", "REVERSE")).unwrap();
         assert_eq!(n(&p, "abc").await.unwrap(), "cba");
-        done(&p);
     }
 
     #[tokio::test]
@@ -1152,7 +1194,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             assert_eq!(n(&p, "abc").await.unwrap(), "cba");
             assert_eq!(saved_bytecode(&p), good, "made again");
         }
-        done(&p);
     }
 
     #[tokio::test]
@@ -1160,7 +1201,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
         let p = player("no-functions", "_result.x = 1; throw new Error('boom');");
         let e = n(&p, "abc").await.unwrap_err();
         assert!(e.contains("no n function") && e.contains("boom"), "{e}");
-        done(&p);
     }
 
     /// The player is YouTube's code: it gets the language, and nothing of the machine.
@@ -1175,7 +1215,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
                 .filter((name) => typeof globalThis[name] !== "undefined").join(",") || "none";"#,
         );
         assert_eq!(n(&p, host).await.unwrap(), "none");
-        done(&p);
     }
 
     /// Without their source text, functions print as native ones. A player that looks at
@@ -1192,7 +1231,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             from_source,
             "from its bytecode"
         );
-        done(&p);
     }
 
     /// Resolves at once with one player share its run: one loaded player (12 MB for
@@ -1220,7 +1258,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             "a run nobody waits on was kept"
         );
         drop(again);
-        done(&p);
     }
 
     /// A shared run answers the challenges the player waits for before those of resolves
@@ -1252,7 +1289,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             "the resolve ahead was answered first"
         );
         busy.await.unwrap().unwrap();
-        done(&p);
     }
 
     /// A player that never ends, recurses without end or fills the memory is stopped with
@@ -1276,7 +1312,6 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
             let solver = Solver::with_limits(&p, limits).unwrap();
             let e = solver.solve(&["abc".into()], &[]).await.unwrap_err();
             assert!(e.to_lowercase().contains(said), "{code}: {e}");
-            done(&p);
         }
     }
 
@@ -1302,6 +1337,5 @@ g.make=function(a,b,c){var d=new g.Url(a);d.set("alr","yes");if(c)d.set(b,c);ret
         assert_eq!(modified.len(), code.len());
         std::fs::write(&p, modified).unwrap();
         assert_eq!(n(&p, "hi").await.unwrap(), "hi:90000");
-        done(&p);
     }
 }

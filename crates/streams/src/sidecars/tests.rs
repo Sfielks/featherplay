@@ -245,7 +245,6 @@ async fn an_installed_helper_is_executable() {
 
     let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o755, "{mode:o}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Downloads both pinned releases from GitHub (~60 MB, ~85 MB on Linux) into a scratch dir,
@@ -273,7 +272,7 @@ async fn live_the_pinned_releases_install() {
     };
     assert_eq!(ytdlp, pinned(PINS.ytdlp_url));
     assert_eq!(deno, pinned(PINS.deno_url));
-    std::fs::remove_dir_all(&dir).unwrap();
+    crate::remove_test_dir(&dir);
 }
 
 /// The update stamp of 2026-11-03 stayed that old through the daily updates after it
@@ -295,7 +294,6 @@ async fn an_old_update_stamp_is_made_recent() {
     assert!(!is_recent(&stamp));
     touch(&stamp).await;
     assert!(is_recent(&stamp));
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// What a file step does while antivirus scans the new file: "in use" (os error 32)
@@ -376,7 +374,6 @@ async fn a_download_cut_off_mid_file_is_tried_again() {
 
     assert_eq!(got, Ok(()));
     assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// What a failed file step is, from the system's error.
@@ -463,5 +460,4 @@ async fn sha256_mismatch_rejected() {
         .await
         .unwrap();
     assert!(part.exists());
-    std::fs::remove_dir_all(&dir).unwrap();
 }
