@@ -6,6 +6,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-14
+
 ### Added
 
 - **A Videos filter in Search**, right after Songs: YouTube Music's own Videos results, which
@@ -39,6 +41,10 @@ Notable changes to featherplay, newest first. The format follows
   account's streams for age-restricted songs are never set aside.
 - **A slow PC no longer loses the built-in resolver to YouTube's bigger players**: preparing
   a player may take up to a minute (was 30 s), as the `tcl` ones take about 60% longer.
+- **A song's cover has round corners again**: in 0.10.1 the art inside a cover drew square,
+  so its corners showed past the rounded edge on the playing song's row.
+- **A first run downloads yt-dlp 2026.12.12** (was 2026.11.23), which knows YouTube's `tcl`
+  players.
 
 ## [0.10.1] - 2026-12-11
 
@@ -1599,7 +1605,8 @@ as a per-user installer or a portable exe.
 - A Language setting. featherplay ships in English and is ready for translations
   (CONTRIBUTING.md says how to add one).
 
-[Unreleased]: https://github.com/candygoogy/featherplay/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/candygoogy/featherplay/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/candygoogy/featherplay/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/candygoogy/featherplay/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/candygoogy/featherplay/compare/v0.9.2...v0.10.0
 [0.9.2]: https://github.com/candygoogy/featherplay/compare/v0.9.1...v0.9.2
