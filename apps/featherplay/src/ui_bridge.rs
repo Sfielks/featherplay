@@ -7,6 +7,7 @@ use std::fmt::{self, Write};
 use std::rc::Rc;
 use std::time::Duration;
 
+use featherplay_controller::stats::import::NAMED;
 use featherplay_core::model::{ArtistRef, LikeStatus, Track};
 use featherplay_core::text::plain;
 use featherplay_core::tr;
@@ -85,6 +86,12 @@ pub fn to_rows_after<T: Borrow<Track>>(tracks: &[T], base: usize) -> Vec<TrackRo
         .collect()
 }
 
+/// A catalogue page id. Imported listens can have a name in place of an album id.
+fn page_id(id: &str) -> Option<&str> {
+    let id = id.trim();
+    (!id.is_empty() && !id.starts_with(NAMED)).then_some(id)
+}
+
 /// Track `t`'s row as the `i`th of its list (numbered `i + 1`).
 pub fn to_row(t: &Track, i: usize) -> TrackRow {
     TrackRow {
@@ -95,8 +102,8 @@ pub fn to_row(t: &Track, i: usize) -> TrackRow {
         artist_id: t
             .artists
             .iter()
-            .find_map(|a| a.id.as_ref())
-            .map(|id| SharedString::from(id.0.as_str()))
+            .find_map(|a| page_id(&a.id.as_ref()?.0))
+            .map(SharedString::from)
             .unwrap_or_default(),
         album: t
             .album
@@ -106,7 +113,8 @@ pub fn to_row(t: &Track, i: usize) -> TrackRow {
         album_id: t
             .album
             .as_ref()
-            .map(|a| SharedString::from(a.id.0.as_str()))
+            .and_then(|a| page_id(&a.id.0))
+            .map(SharedString::from)
             .unwrap_or_default(),
         duration: t.duration.map(shown_duration).unwrap_or_default(),
         cover: Default::default(),
@@ -235,7 +243,7 @@ pub fn model<T: Clone + 'static>(items: Vec<T>) -> (Rc<VecModel<T>>, ModelRc<T>)
 #[cfg(test)]
 mod tests {
     use featherplay_core::model::{
-        AlbumId, ArtistId, ArtistRef, LikeStatus, PlaylistId, TrackId, VideoType,
+        AlbumId, AlbumRef, ArtistId, ArtistRef, LikeStatus, PlaylistId, TrackId, VideoType,
     };
 
     use super::*;
@@ -287,6 +295,28 @@ mod tests {
         assert_eq!(rows[0].artist.as_str(), "A, B");
         assert_eq!(rows[0].title.as_str(), "Song");
         assert_eq!(rows[0].duration.as_str(), "3:57");
+    }
+
+    #[test]
+    fn row_links_use_the_first_artist_with_an_id_and_skip_named_albums() {
+        let mut song = track("Song", &["A", "B", "C", "D"]);
+        song.artists[0].id = None;
+        song.artists[1].id = Some(ArtistId(" \t".into()));
+        for id in ["", "  ", " lb:Record "] {
+            song.album = Some(AlbumRef {
+                id: AlbumId(id.into()),
+                title: "Record".into(),
+            });
+            let row = to_row(&song, 0);
+            assert_eq!(row.artist_id, "UCC");
+            assert!(row.album_id.is_empty());
+            assert_eq!(row.album, "Record");
+        }
+        song.artists.truncate(2);
+        song.album.as_mut().unwrap().id = AlbumId(" MPREb_x ".into());
+        let row = to_row(&song, 0);
+        assert!(row.artist_id.is_empty());
+        assert_eq!(row.album_id, "MPREb_x");
     }
 
     #[test]

@@ -69,6 +69,7 @@ fn band_click(ui: &AppWindow, name: &str, button: PointerEventButton) {
 
 fn window(width: f32) -> AppWindow {
     let ui = AppWindow::new().expect("window");
+    featherplay::language::apply("");
     // Home's rows, as the app's wiring gives them.
     featherplay::pages::home::bind_rows(&ui);
     ui.window().set_size(slint::LogicalSize::new(width, 900.0));

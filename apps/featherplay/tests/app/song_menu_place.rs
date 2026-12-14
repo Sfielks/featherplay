@@ -1,11 +1,12 @@
-//! The song menu stays above the bottom bar, on the offscreen platform (no window is shown):
-//! opened from a row too low for it to fit below, it flips upward, ending above the row.
+//! The song menu's placement and links to the selected song's pages, offscreen.
 
+use featherplay::controller::Action;
 use featherplay::offscreen;
-use featherplay::ui::{AppWindow, SongMenu, Theme, TrackRow};
-use slint::{ComponentHandle, LogicalPosition};
+use featherplay::snapshot::Scene;
+use featherplay::ui::{AppWindow, Nav, PageKind, Player, QueueData, SongMenu, Theme, TrackRow};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
-use crate::support::click;
+use crate::support::{click, label};
 
 /// The panel swallows clicks on its padding; a click anywhere else closes the menu. So a
 /// click 3 px inside the panel's left edge, at `y`, tells whether the panel covers `y`.
@@ -18,7 +19,6 @@ fn panel_covers(w: &slint::Window, menu: &SongMenu, row: &TrackRow, top: f32, y:
     open
 }
 
-/// One test: the platform can be installed once per process.
 #[test]
 fn the_menu_flips_up_rather_than_run_into_the_bar() {
     let _pump = offscreen::install().expect("platform");
@@ -56,4 +56,125 @@ fn the_menu_flips_up_rather_than_run_into_the_bar() {
         panel_covers(w, &menu, &row, 384.0, 300.0),
         "the flipped menu isn't above its row"
     );
+}
+
+#[test]
+fn song_links_fit_between_dislike_and_add_to_playlist_at_minimum_size() {
+    let pump = offscreen::install().expect("platform");
+    let ui = AppWindow::new().expect("window");
+    featherplay::language::apply("");
+    let w = ui.window();
+    offscreen::resize(w, 480, 600);
+    ui.global::<Theme>().set_still(true);
+    ui.global::<Nav>().set_page(PageKind::Library);
+    ui.show().expect("show");
+    pump.once();
+
+    let menu = ui.global::<SongMenu>();
+    menu.set_library(1);
+
+    let rect = |name: &str| {
+        label::rect(
+            &label::find(w, name).unwrap_or_else(|| panic!("nothing visible says {name:?}")),
+        )
+    };
+
+    for (artist, album) in [("", ""), ("UCa", ""), ("", "MPREb_x"), ("UCa", "MPREb_x")] {
+        let row = TrackRow {
+            id: "selected".into(),
+            title: "Selected song".into(),
+            artist_id: artist.into(),
+            album_id: album.into(),
+            ..Default::default()
+        };
+
+        menu.invoke_show(row, 400.0, 460.0, 460.0);
+        pump.once();
+
+        assert_eq!(label::shows(w, "Go to artist"), !artist.is_empty());
+        assert_eq!(label::shows(w, "Go to album"), !album.is_empty());
+
+        let mut end = rect("Dislike").max_y();
+
+        if !artist.is_empty() {
+            assert!(rect("Go to artist").min_y() > end);
+            end = rect("Go to artist").max_y();
+        }
+
+        if !album.is_empty() {
+            assert!(rect("Go to album").min_y() >= end);
+            end = rect("Go to album").max_y();
+        }
+
+        // Exactly one divider before the playlist action, even with neither link.
+        assert_eq!(rect("Add to playlist").min_y() - end, 9.0);
+        menu.invoke_close();
+        pump.once();
+    }
+
+    // Play counts can arrive after the menu opens. Keep both ends above the bar.
+    menu.invoke_show(menu.get_track(), 400.0, 460.0, 460.0);
+    menu.set_stats_line("Played twice".into());
+    pump.once();
+
+    let panel = rect("Song menu");
+    assert!(panel.min_y() >= 8.0 && panel.max_y() <= 502.0);
+    assert!(rect("Selected song").max_y() <= rect("Play next").min_y());
+    assert!(rect("Copy link").max_y() <= rect("Played twice").min_y());
+    assert!(rect("Played twice").max_y() <= panel.max_y());
+
+    label::click(w, "Add to playlist");
+    pump.once();
+    assert!(menu.get_choosing());
+    assert!(!label::shows(w, "Go to artist"));
+    assert!(!label::shows(w, "Go to album"));
+
+    label::click(w, "Add to playlist");
+    pump.once();
+    assert!(!menu.get_choosing());
+    assert!(label::shows(w, "Go to album"));
+}
+
+#[test]
+fn song_links_open_the_selected_queue_rows_pages_without_playing_it() {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    scene.open("library").expect("library");
+    scene.sound(true).expect("playing");
+    scene.settle();
+    let nav = scene.ui.global::<Nav>();
+    let menu = scene.ui.global::<SongMenu>();
+    let player = scene.ui.global::<Player>();
+    let playing = player.get_track_id();
+    let queue = scene.ui.global::<QueueData>();
+    let mut row = queue.get_upcoming().row_data(0).expect("next song");
+    row.artist_id = "UCselected".into();
+    row.album_id = "MPREb_selected".into();
+    scene.take_actions();
+
+    menu.invoke_show_queue_item(row.clone(), 0, 1000.0, 300.0, 300.0);
+    label::click(&scene, "Go to artist");
+    assert!(!menu.get_open());
+    assert_eq!(nav.get_page(), PageKind::Artist);
+    assert_eq!(nav.get_page_id(), row.artist_id);
+    nav.invoke_back();
+    assert_eq!(nav.get_page(), PageKind::Library);
+
+    menu.invoke_show_queue_item(row.clone(), 0, 1000.0, 300.0, 300.0);
+    label::act(&scene, "Go to album");
+    assert!(!menu.get_open());
+    assert_eq!(nav.get_page(), PageKind::Album);
+    assert_eq!(nav.get_page_id(), row.album_id);
+    scene.settle();
+    assert_eq!(player.get_track_id(), playing);
+    assert!(player.get_playing());
+    assert_eq!(queue.get_upcoming().row_data(0).unwrap().id, row.id);
+    assert!(!scene.take_actions().iter().any(|a| matches!(
+        a,
+        Action::Play { .. }
+            | Action::Toggle
+            | Action::Queue(_)
+            | Action::PlayNext(_)
+            | Action::AddToQueue(_)
+            | Action::Radio(_)
+    )));
 }

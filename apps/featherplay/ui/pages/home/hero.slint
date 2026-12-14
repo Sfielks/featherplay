@@ -128,12 +128,11 @@ export global BandSizes {
     }
 }
 
-// Glyphs only the card uses: where a song plays from, by its kind.
+// Where a song plays from, by its kind.
 global BandIcons {
-    out property <string> album: "M12 4 a8 8 0 1 0 0.01 0 Z M12 10.2 a1.8 1.8 0 1 0 0.01 0 Z";
     out property <string> playlist: "M5 7 H15 M5 12 H15 M5 17 H11 M18.5 6.5 V15.5 M18.5 15.5 a2 2 0 1 1 -4 0 a2 2 0 1 1 4 0 Z";
     public pure function source(kind: ItemKind) -> string {
-        return kind == ItemKind.album ? self.album : (kind == ItemKind.artist ? Icons.person : self.playlist);
+        return kind == ItemKind.album ? Icons.album : (kind == ItemKind.artist ? Icons.person : self.playlist);
     }
 }
 

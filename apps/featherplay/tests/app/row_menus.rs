@@ -101,6 +101,7 @@ fn heart_likes(w: &slint::Window, liked: &Cell<i32>, page: &str, artist: bool) {
 fn more_and_heart_buttons_work() {
     let _pump = offscreen::install().expect("platform");
     let ui = AppWindow::new().expect("window");
+    featherplay::language::apply("");
     ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
     ui.global::<Theme>().set_still(true);
     ui.show().expect("show");
