@@ -1,28 +1,30 @@
-//! Resolves a stream with one InnerTube `player` request made from Rust, as the embedded
-//! player's client (`WEB_EMBEDDED_PLAYER`, yt-dlp's `web_embedded`), instead of a yt-dlp run.
-//! A yt-dlp run takes ~2.6 s: 0.6 s to start, the embed page, the player JS, the player API,
-//! 0.6 s to parse the whole player in deno, 0.35 s to exit.
+//! Resolves a stream with one InnerTube `player` request made from Rust instead of a
+//! yt-dlp run. A yt-dlp run takes ~2.6 s: 0.6 s to start, the embed page, the player JS,
+//! the player API, 0.6 s to parse the whole player in deno, 0.35 s to exit.
 //!
-//! - The embed page gives the client version, the visitor data, the host flags and the
-//!   player's version. They're kept in `{home}/resolver/state.json` and fetched again after
-//!   `REFRESH_AFTER`, in the background, after a resolve that used the old ones.
+//! - The embed page gives the visitor data, the embedded client's version and host flags,
+//!   and the player's version. They're kept in `{home}/resolver/state.json` and fetched
+//!   again after `REFRESH_AFTER`, in the background, after a resolve that used the old ones.
 //! - Each player variant is downloaded and preprocessed once, with yt-dlp's EJS solver
 //!   scripts (`ejs/`) in QuickJS (`js`), into `{home}/resolver/players/{id}-{variant}.js`: the cached
 //!   transform, with its bytecode beside it. The last `KEEP_PLAYERS` are kept.
 //!   Preprocessing takes seconds, so it never sits in front of a song: a page that names
 //!   a new player is answered with an older one while the new one is made in the
 //!   background, and a first run makes its player at startup (`prepare`).
-//! - A resolve then loads that player in QuickJS on a thread of its own (~20 ms from the
-//!   bytecode) while the player API request runs, and hands it the `n` and `sig`
+//! - A resolve asks the clients of `clients::ORDER` one after the other, with the kept
+//!   page's visitor, until one gives a stream: the visionOS app (no ads before the song,
+//!   URLs without challenges, so no player needed), then a TV (`TVHTML5`: URLs that play
+//!   to the end, mostly after ~5 s of ads, which a resolve ahead waits out), then the
+//!   embedded player (SABR only since 2026-12-14). It skips a client that's off
+//!   (`crate::health`: refused URLs, failing answers, answers without URLs) and checks the
+//!   URL of one on probation before it hands it over (`Inner::checked`).
+//! - A client that needs the player loads it in QuickJS on a thread of its own (~20 ms
+//!   from the bytecode) while the player API request runs, and hands it the `n` and `sig`
 //!   challenges once the answer is in (~1 ms).
-//! - Before that, each resolve asks as the visionOS app (`VISIONOS`, yt-dlp's `visionos`),
-//!   with the kept page's visitor. Its answers come without ads before the song, and its
-//!   URLs need no challenges, so it needs the page but not its player (it still waits for
-//!   a resolve's page and player, as the embedded client does). Any answer it gives no
-//!   stream with goes on to the embedded client.
 //!
 //! `YtDlpResolver` falls back to yt-dlp on any error here.
 
+mod clients;
 mod embed;
 mod players;
 mod request;
@@ -43,61 +45,32 @@ use featherplay_core::sync::LockExt;
 use serde_json::Value;
 
 use crate::chain::Check;
+use crate::health::Clients;
 use crate::js::{self, Solver};
 use crate::{Preprocessor, Quality, ResolvedStream, SignedPlayer, Via};
+use clients::{Ads, Client, Sts};
 use embed::parse_embed_page;
 use players::{PlayerKey, PreprocessError, install, installed, newest, player_sts, warm};
+use request::finish;
 pub(crate) use request::{Answers, parse_player_response};
-use request::{
-    finish, player_headers, player_request_body, visionos_headers, visionos_request_body,
-};
 
 const ORIGIN: &str = "https://www.youtube.com";
-const CLIENT_NAME: &str = "WEB_EMBEDDED_PLAYER";
-const CLIENT_ID: &str = "56";
 /// yt-dlp's (2026.10.26), for an embed page that has none.
 const CLIENT_VERSION: &str = "2.20260708.00.00";
-/// yt-dlp's for this client.
+/// yt-dlp's for the embedded client, and the embed page's.
 const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)";
 /// The page the player is "embedded" in: any page outside YouTube (yt-dlp's choice).
 const EMBED_URL: &str = "https://www.reddit.com/";
-/// The client asked first: yt-dlp's `visionos` (one of its default clients since
-/// 2026.08.19) and NewPipe's only one. On 2026-11-10 none of its 43 answers had ads before
-/// the song (the embedded client's: 12 of 22), and its URLs played to the end from their
-/// first byte, with no PO token. It wants a visitor: without one it asks for a sign-in
-/// ("confirm you're not a bot"). ANDROID_VR and TVHTML5_SIMPLY answered without ads too,
-/// but without a PO token their URLs were refused after the first MiB.
-pub(crate) const VISIONOS: &str = "VISIONOS";
-const VISIONOS_ID: &str = "101";
-/// yt-dlp's (2026.10.26).
-const VISIONOS_VERSION: &str = "1.02";
-const VISIONOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-/// After this many visionOS answers in a row without a stream, resolves ask the embedded
-/// client alone for `OFF_FOR`, and then one more failure turns it off again, so a client
-/// YouTube changed (or a kept visitor it won't answer) costs no request per song. Songs it
-/// can't give (made for kids, no such format) don't count.
-const VISIONOS_MAX_FAILURES: u32 = 3;
-/// Its answers took 91-154 ms (2026-11-10): one that takes longer goes on to the embedded
-/// client rather than hold the song up to `REQUEST_TIMEOUT`.
-const VISIONOS_TIMEOUT: Duration = Duration::from_secs(3);
-/// Refused visionOS URLs this close count together (`Health::visionos_refused`). The first
-/// leaves visionOS on, its next URL checked first: on 2026-11-18 one URL of 22 from one
-/// visitor was refused at its first byte, the others played, and 30 min of the embedded
-/// client alone cost 6-7 s on each song whose answer had ads.
-const VISIONOS_REFUSALS_WITHIN: Duration = Duration::from_secs(30 * 60);
-/// How long resolves ask the embedded client alone after a second refused visionOS URL:
-/// `OFF_FOR`, as for other failures. Its first URL after is checked (~0.2 s), and a
-/// refusal there goes on to the embedded client in the same resolve.
-const VISIONOS_REFUSED_AGAIN_FOR: Duration = OFF_FOR;
-/// After a third: the way YouTube refused the other clients' URLs without a PO token
-/// (after the first MiB, which the check doesn't see).
-const VISIONOS_REFUSED_FOR: Duration = Duration::from_secs(30 * 60);
+/// The visionOS client's name, as its URLs' `c=` (`clients::VISIONOS`).
+pub(crate) const VISIONOS: &str = clients::VISIONOS.name;
+/// The embedded client's name, as its URLs' `c=` (`clients::EMBEDDED`).
+pub(crate) const EMBEDDED: &str = clients::EMBEDDED.name;
 const REFRESH_AFTER: Duration = Duration::from_secs(12 * 3600);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
-/// When the process preprocessing a player is killed. Its own limit (`js`, 30 s) ends it
+/// When the process preprocessing a player is killed. Its own limit (`js`, 60 s) ends it
 /// first and says why; this is for one that hangs.
-const PREPROCESS_TIMEOUT: Duration = Duration::from_secs(40);
+const PREPROCESS_TIMEOUT: Duration = Duration::from_secs(75);
 const KEEP_PLAYERS: usize = 3;
 /// A temporary file in the players' folder this old belongs to no save still running.
 const STRAY_AFTER: Duration = Duration::from_secs(600);
@@ -229,7 +202,11 @@ struct Inner {
     pages: AtomicU64,
     refreshing: AtomicBool,
     health: Mutex<Health>,
-    /// What the checks answer in tests: a visionOS URL is https, which the test server isn't.
+    /// Each client's health, shared with the yt-dlp steps (`YtDlpResolver`).
+    clients: Arc<Clients>,
+    /// The clients a resolve asks, in order (`clients::ORDER`).
+    order: &'static [&'static Client],
+    /// What the checks answer in tests: a URL is https, which the test server isn't.
     #[cfg(test)]
     check_as: Mutex<Option<Check>>,
 }
@@ -245,6 +222,7 @@ enum Forget {
     Page(u64),
 }
 
+/// The native step's own health; each client's is `crate::health`'s.
 #[derive(Default)]
 struct Health {
     failures: u32,
@@ -255,73 +233,13 @@ struct Health {
     bad: HashSet<PlayerKey>,
     /// How often the solver didn't answer for each player (`solve_failed`).
     solver_timeouts: HashMap<PlayerKey, u32>,
-    /// visionOS answers in a row without a stream.
-    visionos_failures: u32,
-    visionos_off_until: Option<Instant>,
-    /// The songs visionOS said were unavailable since its last stream, the last
-    /// `VISIONOS_MAX_FAILURES` at most.
-    visionos_unavailable: Vec<String>,
-    /// Refused visionOS URLs within `VISIONOS_REFUSALS_WITHIN` of each other, and the last.
-    visionos_refusals: u32,
-    visionos_refused_at: Option<Instant>,
-    /// The next visionOS URL is checked before it's handed over (`Inner::checked`).
-    visionos_check: bool,
 }
 
-impl Health {
-    fn visionos_on(&self) -> bool {
-        self.visionos_off_until
-            .is_none_or(|until| Instant::now() >= until)
-    }
-
-    /// Counts visionOS's answer for `video`; enough in a row without a stream turn the
-    /// client off. "This video is unavailable" counts once it's said of different songs
-    /// in a row: for one song it's the song's, for several it's what a client config
-    /// YouTube no longer takes gets. `counts`: not for a song prepared aside
-    /// (`resolve_aside`), so a page of them can't turn it off for the clicks.
-    fn visionos_answered(
-        &mut self,
-        video: &str,
-        answer: &Result<ResolvedStream, NativeError>,
-        counts: bool,
-    ) {
-        match answer {
-            Ok(_) => {
-                self.visionos_failures = 0;
-                self.visionos_unavailable.clear();
-            }
-            Err(_) if !counts => {}
-            Err(NativeError::Failed(m)) if m.starts_with("ERROR:") => {
-                let songs = &mut self.visionos_unavailable;
-                if !songs.iter().any(|v| v == video) {
-                    songs.push(video.to_string());
-                    if songs.len() > VISIONOS_MAX_FAILURES as usize {
-                        songs.remove(0);
-                    }
-                }
-                if songs.len() >= VISIONOS_MAX_FAILURES as usize {
-                    self.visionos_failures = VISIONOS_MAX_FAILURES - 1;
-                    self.visionos_off(OFF_FOR);
-                }
-            }
-            Err(e) if song_not_client(e) => {}
-            Err(_) => {
-                self.visionos_failures += 1;
-                if self.visionos_failures >= VISIONOS_MAX_FAILURES {
-                    // The first resolve after the time off tries once.
-                    self.visionos_failures = VISIONOS_MAX_FAILURES - 1;
-                    self.visionos_off(OFF_FOR);
-                }
-            }
-        }
-    }
-}
-
-/// Whether a visionOS answer without a stream is the song's doing rather than the client's:
+/// Whether a client's answer without a stream is the song's doing rather than the client's:
 /// made for kids, no such format, DRM, an age check, or "This video is unavailable" (for
-/// one song: `Health::visionos_answered`). A sign-in it asks for otherwise ("confirm you're
+/// one song: `Clients::answered`). A sign-in it asks for otherwise ("confirm you're
 /// not a bot") is the client's.
-fn song_not_client(e: &NativeError) -> bool {
+pub(crate) fn song_not_client(e: &NativeError) -> bool {
     match e {
         NativeError::Skip(m) => {
             !m.starts_with("LOGIN_REQUIRED")
@@ -370,53 +288,25 @@ impl Health {
             self.bad.insert(player.clone());
         }
     }
-
-    /// A visionOS URL was refused (HTTP 403). The first within `VISIONOS_REFUSALS_WITHIN`
-    /// leaves visionOS on, a second turns it off for `VISIONOS_REFUSED_AGAIN_FOR`, a third
-    /// for `VISIONOS_REFUSED_FOR`. Its next URL is checked first.
-    fn visionos_refused(&mut self) {
-        let now = Instant::now();
-        if self
-            .visionos_refused_at
-            .is_none_or(|at| now.duration_since(at) > VISIONOS_REFUSALS_WITHIN)
-        {
-            self.visionos_refusals = 0;
-        }
-        self.visionos_refused_at = Some(now);
-        self.visionos_refusals += 1;
-        self.visionos_check = true;
-        let off = match self.visionos_refusals {
-            1 => {
-                log::info!("a visionOS URL was refused: its next one is checked first");
-                return;
-            }
-            2 => VISIONOS_REFUSED_AGAIN_FOR,
-            _ => VISIONOS_REFUSED_FOR,
-        };
-        log::info!(
-            "a visionOS URL was refused again: the embedded client alone for {} min",
-            off.as_secs() / 60
-        );
-        self.visionos_failures = VISIONOS_MAX_FAILURES - 1;
-        self.visionos_off(off);
-    }
-
-    /// visionOS off for `time`, or for longer if it's off for longer already.
-    fn visionos_off(&mut self, time: Duration) {
-        let until = Instant::now() + time;
-        self.visionos_off_until = Some(self.visionos_off_until.map_or(until, |t| t.max(until)));
-    }
 }
 
 impl NativeResolver {
     /// `dir`: where the state and the players go (`{home}/resolver`). `None` when no HTTP
     /// client can be built (then yt-dlp does every resolve).
-    pub(crate) fn new(dir: PathBuf) -> Option<Self> {
-        Self::with_dirs(dir, ORIGIN)
+    /// `clients`: the clients' health, shared with the yt-dlp steps.
+    pub(crate) fn new(dir: PathBuf, clients: Arc<Clients>) -> Option<Self> {
+        Self::with_clients(dir, ORIGIN, clients)
     }
 
-    /// `base`: `https://www.youtube.com`, or a test server.
+    /// `base`: `https://www.youtube.com`, or a test server. The clients' health is kept in
+    /// `{dir}/health.json`.
+    #[cfg(test)]
     pub(crate) fn with_dirs(dir: PathBuf, base: &str) -> Option<Self> {
+        let clients = Arc::new(Clients::load(Some(dir.join("health.json"))));
+        Self::with_clients(dir, base, clients)
+    }
+
+    fn with_clients(dir: PathBuf, base: &str, clients: Arc<Clients>) -> Option<Self> {
         let http = featherplay_proxy::Fresh::new(|| {
             featherplay_proxy::client()
                 .user_agent(USER_AGENT)
@@ -440,6 +330,8 @@ impl NativeResolver {
                 pages: AtomicU64::new(0),
                 refreshing: AtomicBool::new(false),
                 health: Mutex::new(Health::default()),
+                clients,
+                order: clients::ORDER,
                 #[cfg(test)]
                 check_as: Mutex::new(None),
             }),
@@ -453,31 +345,46 @@ impl NativeResolver {
         }
     }
 
-    /// A URL this client gave was refused: the next resolve starts from a fresh embed page.
+    /// The clients' health this resolver asks by.
+    pub(crate) fn clients(&self) -> &Arc<Clients> {
+        &self.inner.clients
+    }
+
+    /// The clients a resolve asks, in order, instead of `clients::ORDER`; before the first.
+    #[cfg(test)]
+    fn set_order(&mut self, order: &'static [&'static Client]) {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.order = order;
+        }
+    }
+
+    /// A URL this resolver gave was refused at its first byte: the next resolve starts from
+    /// a fresh embed page.
     pub(crate) fn refused(&self) {
         self.inner.drop_page(None);
     }
 
-    /// A visionOS URL was refused: see `Health::visionos_refused`.
-    pub(crate) fn visionos_refused(&self) {
-        self.inner.health.lock_or_recover().visionos_refused();
+    /// `url` was refused past its first byte, most likely for the visitor that got it (one
+    /// install's visionOS URLs were, 2026-12-14, while a fresh visitor's played to the end):
+    /// the next resolve starts from a fresh embed page, and the other URLs that visitor got
+    /// aren't handed out any more (`Clients::usable`).
+    pub(crate) fn drop_visitor(&self, url: &str) {
+        let clients = &self.inner.clients;
+        if let Some(page) = clients.page_of(url) {
+            clients.drop_page(page);
+        }
+        self.inner.drop_page(None);
     }
 
     /// The route to YouTube changed (DoH, proxy, VPN): drop the kept embed page (its
     /// visitor belongs to the old route) and reset route-bound backoff, keeping player JS
-    /// verdicts (`bad`, `solver_timeouts`).
+    /// verdicts (`bad`, `solver_timeouts`). The clients' health is reset by its owner.
     pub(crate) fn route_changed(&self) {
         self.inner.drop_page(None);
         let mut h = self.inner.health.lock_or_recover();
         h.failures = 0;
         h.failed_page = None;
         h.off_until = None;
-        h.visionos_failures = 0;
-        h.visionos_off_until = None;
-        h.visionos_unavailable.clear();
-        h.visionos_refusals = 0;
-        h.visionos_refused_at = None;
-        h.visionos_check = false;
     }
 
     /// For the app's start. With no player to answer with (a first run, or players made by
@@ -553,6 +460,10 @@ impl NativeResolver {
         {
             return Err(failed("off for a while after repeated failures"));
         }
+        // Not a failure of the step's: nothing to count.
+        if !inner.any_on() {
+            return Err(failed("every native client is off for now"));
+        }
         let (result, page) = inner.resolve(video, quality, counts).await;
         let mut h = inner.health.lock_or_recover();
         match &result {
@@ -583,11 +494,11 @@ impl NativeResolver {
     }
 
     /// `resolve` from a fresh embed page (a new visitor), for this answer only: the kept
-    /// page, the failure count and the next resolves stay as they were. For a gated answer
-    /// the player waits for (`Chain`): the page's player is the kept one unless YouTube
-    /// moved on, then the kept one answers and the new one is installed in the background.
-    /// Its URL refused later drops the kept page as any refused URL does (`refused`): rare,
-    /// and a fresh page is cheap.
+    /// page, the failure counts and the next resolves stay as they were. For a gated answer
+    /// the player waits for (`Chain`), whose fresh visitor's may come without ads: the
+    /// page's player is the kept one unless YouTube moved on, then the kept one answers and
+    /// the new one is installed in the background. Its URL refused later drops the kept
+    /// page as any refused URL does (`refused`): rare, and a fresh page is cheap.
     pub(crate) async fn resolve_fresh(
         &self,
         video: &str,
@@ -602,6 +513,9 @@ impl NativeResolver {
         {
             return Err(failed("off for a while after repeated failures"));
         }
+        if !inner.any_on() {
+            return Err(failed("every native client is off for now"));
+        }
         // Not waiting for a resolve that holds the state while it fetches a page.
         let kept = inner
             .state
@@ -609,7 +523,7 @@ impl NativeResolver {
             .ok()
             .and_then(|st| st.as_ref().map(|r| r.player.clone()));
         let ready = inner.fetch_ready(video, kept).await?;
-        inner.answer(video, quality, &ready, false).await
+        inner.ask_each(video, quality, ready, false, false).await.0
     }
 
     /// `video` as the signed-in account's music web player (`Inner::signed`), for a song
@@ -669,69 +583,109 @@ impl Inner {
         });
     }
 
-    /// A resolve from the kept page, and that page (`Ready::page`): the visionOS client's
-    /// answer, else the embedded client's; both refusing the song (`VISIONOS_REFUSAL`) is
-    /// `NotAvailable`. An embedded answer without a URL asks once more
-    /// from a fresh page (~0.45 s): some visitors get none every time while new ones do
-    /// (2026-11-09). Resolves at once that get none share the first one's fresh page.
-    /// `counts`: a visionOS failure counts towards turning it off (`Health::visionos_answered`).
+    /// Whether any client of `order` is on.
+    fn any_on(&self) -> bool {
+        self.order.iter().any(|c| self.clients.on(c.name))
+    }
+
+    /// A resolve from the kept page, and the page its answer came from (`Ready::page`).
+    /// `counts`: a client's failure counts towards turning it off (`Clients::answered`).
     async fn resolve(
         self: &Arc<Self>,
         video: &str,
         quality: Quality,
         counts: bool,
     ) -> (Result<ResolvedStream, NativeError>, Option<u64>) {
-        let ready = match self.ready(video, None).await {
-            Ok(r) => r,
-            Err(e) => return (Err(e), None),
-        };
+        match self.ready(video, None).await {
+            Ok(ready) => self.ask_each(video, quality, ready, true, counts).await,
+            Err(e) => (Err(e), None),
+        }
+    }
+
+    /// The clients of `order` that are on, one after the other, with `ready`'s visitor: the
+    /// first stream one gives (checked first if its client is on probation), else the last
+    /// client's failure. visionOS and the last client both refusing the song
+    /// (`VISIONOS_REFUSAL`, `EMBED_REFUSAL`) is `NotAvailable`. `kept`: `ready` is the page
+    /// resolves share, which a page-bound client's failure drops, and whose answer without a
+    /// URL asks once more from a fresh page (~0.45 s): some visitors got none every time
+    /// while new ones did (2026-11-09). Resolves at once that get none share the first
+    /// one's fresh page.
+    async fn ask_each(
+        self: &Arc<Self>,
+        video: &str,
+        quality: Quality,
+        mut ready: Ready,
+        kept: bool,
+        counts: bool,
+    ) -> (Result<ResolvedStream, NativeError>, Option<u64>) {
         // What visionOS said, when it refused the song.
         let mut refused: Option<String> = None;
-        if self.health.lock_or_recover().visionos_on() {
-            let answer = self.visionos(video, quality, &ready).await;
-            self.health
-                .lock_or_recover()
-                .visionos_answered(video, &answer, counts);
+        let mut last: Option<Result<ResolvedStream, NativeError>> = None;
+        for &client in self.order {
+            if !self.clients.on(client.name) {
+                continue;
+            }
+            let Some(sts) = client.sts(&ready.player) else {
+                // Its timestamp needs another variant of the page's player.
+                self.install_behind(&ready.config.player.with_sts_001());
+                continue;
+            };
+            let mut answer = self.ask(client, video, quality, &ready, sts, kept).await;
+            if kept && client.page_bound && matches!(answer, Err(NativeError::NoUrl(_))) {
+                // `ask` dropped the page.
+                match self.ready(video, Some(ready.page)).await {
+                    Ok(fresh) => {
+                        ready = fresh;
+                        answer = match client.sts(&ready.player) {
+                            Some(sts) => self.ask(client, video, quality, &ready, sts, kept).await,
+                            None => answer,
+                        };
+                    }
+                    Err(e) => answer = Err(e),
+                }
+            }
+            self.clients.answered(client.name, video, &answer, counts);
             match answer {
-                Ok(stream) if self.checked(&stream).await => {
+                Ok(stream) if self.checked(client, &stream).await => {
+                    self.clients.issued(&stream.url, ready.page);
                     return (Ok(stream), Some(ready.page));
                 }
-                Ok(_) => log::info!("resolve {video}: its visionOS URL was refused, as the embed"),
+                Ok(_) => {
+                    log::info!(
+                        "resolve {video}: its {} URL was refused at its check",
+                        client.name
+                    );
+                }
                 Err(e) => {
                     let (NativeError::Skip(m)
                     | NativeError::Failed(m)
                     | NativeError::Network(m)
                     | NativeError::NoUrl(m)
                     | NativeError::NotAvailable(m)) = &e;
-                    log::info!("resolve {video}: no visionOS stream ({m}), asking as the embed");
-                    if unplayable(&e, VISIONOS_REFUSAL) {
+                    log::info!("resolve {video}: no {} stream ({m})", client.name);
+                    if client.name == VISIONOS && unplayable(&e, VISIONOS_REFUSAL) {
                         refused = Some(m.clone());
                     }
+                    last = Some(Err(e));
                 }
             }
         }
-        match self.answer(video, quality, &ready, true).await {
-            // `answer` dropped the page.
-            Err(NativeError::NoUrl(_)) => match self.ready(video, Some(ready.page)).await {
-                Ok(fresh) => (
-                    self.answer(video, quality, &fresh, true).await,
-                    Some(fresh.page),
-                ),
-                Err(e) => (Err(e), None),
-            },
-            Err(e) if unplayable(&e, EMBED_REFUSAL) && refused.is_some() => {
-                let m = refused.unwrap_or_default();
-                (Err(NativeError::NotAvailable(m)), Some(ready.page))
+        let result = match last {
+            Some(Err(e)) if unplayable(&e, EMBED_REFUSAL) && refused.is_some() => {
+                Err(NativeError::NotAvailable(refused.unwrap_or_default()))
             }
-            result => (result, Some(ready.page)),
-        }
+            Some(result) => result,
+            None => Err(failed("no native client gave a stream")),
+        };
+        (result, Some(ready.page))
     }
 
-    /// Whether `stream`, a visionOS one, may be handed over: after a refused visionOS URL
-    /// (`Health::visionos_check`), only once its first byte isn't refused. One that plays
-    /// ends the checks; a refused one counts as a refusal.
-    async fn checked(&self, stream: &ResolvedStream) -> bool {
-        if !self.health.lock_or_recover().visionos_check {
+    /// Whether `stream`, `client`'s, may be handed over: while the client is on probation
+    /// (`Clients::on_probation`), only once a read past its first MiB isn't refused
+    /// (`ytdlp::far_check`). A URL with ads before the song can't be read before they
+    /// could be skipped: it's handed over, and the chain checks it once open.
+    async fn checked(&self, client: &Client, stream: &ResolvedStream) -> bool {
+        if stream.available_at.is_some() || !self.clients.on_probation(client.name) {
             return true;
         }
         #[cfg(test)]
@@ -741,47 +695,55 @@ impl Inner {
         let check = match scripted {
             Some(check) => check,
             None => match crate::ytdlp::check_client() {
-                Some(http) => crate::ytdlp::first_byte(&http, &stream.url).await,
+                Some(http) => crate::ytdlp::far_check(&http, &stream.url).await,
                 None => Check::Unknown,
             },
         };
-        let mut h = self.health.lock_or_recover();
-        match check {
-            Check::Refused => {
-                h.visionos_refused();
-                false
-            }
-            Check::Plays => {
-                h.visionos_check = false;
-                true
-            }
-            Check::Unknown => true,
-        }
+        self.clients.checked(client.name, check);
+        check != Check::Refused
     }
 
     fn next_page(&self) -> u64 {
         self.pages.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// One resolve from `ready`. `kept`: `ready` is the state resolves share, which a
-    /// failed request or a bad answer drops.
-    async fn answer(
+    /// One answer from `client` with `ready`'s visitor, sending `sts`. `kept`: `ready` is
+    /// the page resolves share, which a page-bound client's failed request or bad answer
+    /// drops.
+    async fn ask(
         &self,
+        client: &Client,
         video: &str,
         quality: Quality,
         ready: &Ready,
+        sts: Option<u64>,
         kept: bool,
     ) -> Result<ResolvedStream, NativeError> {
-        let player = ready.player.clone();
         let forget = || {
-            if kept {
+            if kept && client.page_bound {
                 self.drop_page(Some(ready));
             }
         };
+        if client.needs_visitor && ready.config.visitor_data.is_none() {
+            return Err(failed("no visitor"));
+        }
+        let player = &ready.player;
         // Loads the player while the request runs.
-        let solver =
-            Solver::start(&player.path).map_err(|e| failed(format!("starting the solver: {e}")))?;
-        let body = match self.player_request(video, ready).await {
+        let solver = match client.sts {
+            Sts::None => None,
+            Sts::Player | Sts::Suffix001 => Some(
+                Solver::start(&player.path)
+                    .map_err(|e| failed(format!("starting the solver: {e}")))?,
+            ),
+        };
+        let body = self
+            .post_player(
+                &client.body(video, &ready.config, sts),
+                &client.headers(&ready.config),
+                client.timeout,
+            )
+            .await;
+        let body = match body {
             Ok(b) => b,
             // No answer says nothing of the page: the next try, once the network is back,
             // needs no new one.
@@ -798,11 +760,27 @@ impl Inner {
                 forget();
             }
         })?;
-        let answers = self
-            .solve(&player, solver, &pending)
-            .await
-            .inspect_err(|_| forget())?;
-        finish(pending, &answers, answered)
+        if let (Some(gate), Ads::Next) = (pending.gate, client.ads) {
+            return Err(failed(format!(
+                "ads before the song, {:.1}s",
+                gate.as_secs_f64()
+            )));
+        }
+        let answers = match solver {
+            Some(solver) => self
+                .solve(player, solver, &pending)
+                .await
+                .inspect_err(|_| forget())?,
+            None if pending.n.is_some() || pending.sig.is_some() => {
+                return Err(failed("its URL has a challenge"));
+            }
+            None => Answers::default(),
+        };
+        let stream = finish(pending, &answers, answered)?;
+        Ok(ResolvedStream {
+            via: client.via,
+            ..stream
+        })
     }
 
     /// `pending`'s challenges answered by `player`.
@@ -858,44 +836,6 @@ impl Inner {
             }
             .await,
         )
-    }
-
-    /// One resolve as the visionOS app, with `ready`'s visitor. An answer with ads before
-    /// the song is no stream here: the embedded client's may come without.
-    async fn visionos(
-        &self,
-        video: &str,
-        quality: Quality,
-        ready: &Ready,
-    ) -> Result<ResolvedStream, NativeError> {
-        let visitor = ready
-            .config
-            .visitor_data
-            .as_deref()
-            .ok_or_else(|| failed("no visitor"))?;
-        let body = self
-            .post_player(
-                &visionos_request_body(video, visitor),
-                &visionos_headers(visitor),
-                VISIONOS_TIMEOUT,
-            )
-            .await?;
-        let answered = SystemTime::now();
-        let pending = parse_player_response(&body, video, quality.itags())?;
-        if pending.n.is_some() || pending.sig.is_some() {
-            return Err(failed("its URL has a challenge"));
-        }
-        if let Some(gate) = pending.gate {
-            return Err(failed(format!(
-                "ads before the song, {:.1}s",
-                gate.as_secs_f64()
-            )));
-        }
-        let stream = finish(pending, &Answers::default(), answered)?;
-        Ok(ResolvedStream {
-            via: Via::NativeVisionOs,
-            ..stream
-        })
     }
 
     /// The config and player to use: in memory, else on disk, else fetched. `after`: the
@@ -1071,15 +1011,6 @@ impl Inner {
         resp.text()
             .await
             .map_err(|e| network(format!("GET body: {e}")))
-    }
-
-    async fn player_request(&self, video: &str, ready: &Ready) -> Result<String, NativeError> {
-        self.post_player(
-            &player_request_body(video, &ready.config, ready.player.sts),
-            &player_headers(&ready.config),
-            REQUEST_TIMEOUT,
-        )
-        .await
     }
 
     /// The player API's answer to `body`, sent with the client's `headers`.

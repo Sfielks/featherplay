@@ -55,6 +55,12 @@ struct Script {
     no_helpers: bool,
     /// The next native step answers only once the other steps have had a turn.
     native_later: std::sync::atomic::AtomicBool,
+    /// The embedded client is off (`Steps::embedded_on`, `embedded_off`).
+    embedded_off: std::sync::atomic::AtomicBool,
+    /// The clients that are off, by the `c=` of their URLs (`Steps::usable`).
+    off: Vec<&'static str>,
+    /// The clients on probation (`Steps::on_probation`).
+    probation: Vec<&'static str>,
 }
 
 impl Script {
@@ -183,6 +189,24 @@ impl Steps for Script {
             .unwrap()
             .push(tokio::time::Instant::now());
         self.next("check", &self.checks)
+    }
+    fn usable(&self, url: &str) -> bool {
+        !self
+            .off
+            .iter()
+            .any(|c| query_param(url, "c").as_deref() == Some(c))
+    }
+    fn on_probation(&self, url: &str) -> bool {
+        self.probation
+            .iter()
+            .any(|c| query_param(url, "c").as_deref() == Some(c))
+    }
+    fn embedded_on(&self) -> bool {
+        !self.embedded_off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn embedded_off(&self, _: Duration) {
+        self.embedded_off
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -752,6 +776,9 @@ async fn when_both_fresh_embedded_urls_are_refused_the_client_goes_off() {
         ["native", "check", "embedded", "check", "default"]
     );
 
+    // Off natively too, by the clients' health. The song skips the native step (its URL
+    // was refused at its check), and yt-dlp's embedded client is off: the TV clients.
+    assert!(!s.embedded_on());
     assert_eq!(url(within(chain.resolve(&s, &id())).await), TV_URL);
     assert_eq!(s.calls(), ["default"], "off: straight to the TV clients");
 
@@ -1558,4 +1585,95 @@ async fn ytdlp_bot_check_falls_back_to_signed_without_updating_yt_dlp() {
         "{e:?}"
     );
     assert_eq!(s.calls(), ["native", "default"]);
+}
+
+/// While the embedded client is off (SABR only), a failed native step goes straight to
+/// yt-dlp's default clients, in doubt too, where the player's resolve would race it.
+#[tokio::test]
+async fn while_the_embedded_client_is_off_yt_dlp_runs_only_its_default_clients() {
+    let s = Script::default()
+        .native(Err(NativeError::NoUrl("format 251 has no URL".into())))
+        .default_clients(Ok(TV_URL));
+    s.embedded_off(EMBEDDED_OFF);
+    let chain = Chain::default();
+    assert_eq!(url(within(chain.resolve(&s, &id())).await), TV_URL);
+    assert_eq!(s.calls(), ["native", "default"]);
+
+    let chain = Chain::default();
+    chain.refused(&other(), NATIVE_URL);
+    let s = Script::default()
+        .native(Ok(VISIONOS_URL))
+        .check(Check::Refused)
+        .default_clients(Ok(TV_URL));
+    s.embedded_off(EMBEDDED_OFF);
+    assert_eq!(url(within(chain.resolve(&s, &id())).await), TV_URL);
+    assert_eq!(s.calls(), ["native", "check", "default"], "in doubt");
+}
+
+/// A default URL from a client that's off fails the step as a yt-dlp failure: yt-dlp is
+/// brought up to date (its defaults may have moved on) and asked once more.
+#[tokio::test]
+async fn a_default_url_from_a_client_thats_off_fails_and_updates_yt_dlp() {
+    let s = Script {
+        off: vec!["VISIONOS"],
+        ..Script::default()
+    }
+    .native(Err(NativeError::Failed(
+        "no native client gave a stream".into(),
+    )))
+    .embedded(Err(failed("ERROR: Requested format is not available")))
+    .default_clients(Ok(VISIONOS_URL))
+    .default_clients(Ok(TV_URL));
+    let chain = Chain::default();
+    assert_eq!(url(within(chain.resolve(&s, &id())).await), TV_URL);
+    assert_eq!(
+        s.calls(),
+        ["native", "embedded", "default", "update", "default"]
+    );
+
+    let s = Script {
+        off: vec!["VISIONOS"],
+        ..Script::default()
+    }
+    .native(Err(NativeError::Failed(
+        "no native client gave a stream".into(),
+    )))
+    .embedded(Err(failed("ERROR: Requested format is not available")))
+    .default_clients(Ok(VISIONOS_URL))
+    .default_clients(Ok(VISIONOS_URL));
+    let e = within(chain.resolve(&s, &id())).await.unwrap_err();
+    assert!(
+        matches!(&e, ResolveError::ToolFailed { stderr_tail, .. } if stderr_tail.contains("VISIONOS")),
+        "{e:?}"
+    );
+}
+
+/// A URL whose client is on probation is checked before it's handed over, a native one
+/// (here a TV one, after its gate) and a default one alike; a refused default one fails.
+#[tokio::test(start_paused = true)]
+async fn a_url_on_probation_is_checked_once_open() {
+    let s = Script {
+        probation: vec!["TVHTML5"],
+        ..Script::default()
+    }
+    .native_gated(TV_URL, 5)
+    .check(Check::Plays);
+    let chain = Chain::default();
+    let r = within_gates(chain.resolve_ahead(&s, &id(), &Notify::new(), Ahead::Later)).await;
+    assert_eq!(url(r), TV_URL);
+    assert_eq!(s.calls(), ["native", "check"]);
+
+    let s = Script {
+        probation: vec!["TVHTML5"],
+        ..Script::default()
+    }
+    .native(Err(NativeError::Failed(
+        "no native client gave a stream".into(),
+    )))
+    .embedded(Err(failed("ERROR: Requested format is not available")))
+    .default_clients(Ok(TV_URL))
+    .check(Check::Refused);
+    let e = within_gates(chain.resolve(&s, &id())).await.unwrap_err();
+    assert!(matches!(e, ResolveError::ToolFailed { .. }), "{e:?}");
+    assert_eq!(s.calls(), ["native", "embedded", "default", "check"]);
 }

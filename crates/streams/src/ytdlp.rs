@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use featherplay_core::model::TrackId;
@@ -9,8 +9,9 @@ use tokio::sync::Notify;
 
 use crate::chain::{Chain, Check, Steps};
 use crate::expiry::query_param;
+use crate::health::Clients;
 use crate::lenient;
-use crate::native::{NativeError, NativeResolver, VISIONOS};
+use crate::native::{EMBEDDED, NativeError, NativeResolver, VISIONOS};
 use crate::sidecars::{Installer, tail};
 use crate::{
     Ahead, Downloads, Preprocessor, Quality, ResolveError, ResolvedStream, Sidecars, SignedPlayer,
@@ -161,12 +162,15 @@ const EMBEDDED_ARGS: &str =
 /// never gets the account's cookies. The steps, in the order and with the rules of
 /// `Chain::resolve`:
 ///
-/// 1. The embedded player's client, asked from Rust (`native`: one request, ~0.3 s once
-///    the player is cached). It needs no helper: the player's challenges run in the
-///    QuickJS built in.
-/// 2. The same client through yt-dlp (`EMBEDDED_ARGS`, ~2.6 s).
-/// 3. yt-dlp's default clients (the TV clients, which gate their URLs behind a pre-roll ad
-///    until `available_at`).
+/// 1. The native step, asked from Rust (`native`: one request per client, ~0.3 s once the
+///    player is cached): visionOS, then a TV, then the embedded player, each while it's on
+///    (`crate::health`). It needs no helper: the player's challenges run in the QuickJS
+///    built in.
+/// 2. The embedded client through yt-dlp (`EMBEDDED_ARGS`, ~2.6 s), while that client is
+///    on: off for hours once its answers have no URLs (SABR only, since 2026-12-14).
+/// 3. yt-dlp's default clients, with no `--extractor-args`, so they follow yt-dlp's own
+///    updates (the TV clients, which gate their URLs behind a pre-roll ad until
+///    `available_at`). A URL from a client that's off fails the step.
 ///
 /// Steps 2 and 3 need the helpers (yt-dlp, and deno as its JavaScript runtime): a resolve
 /// waits for their download only when it gets to one of them (`helpers`).
@@ -178,8 +182,8 @@ pub struct YtDlpResolver {
     signed: Option<SignedPlayer>,
     /// The songs whose resolve waits for the helpers' download now.
     waiting: Mutex<Vec<TrackId>>,
-    /// Goes up at each refusal (`health_epoch`).
-    health: AtomicU64,
+    /// Each client's health, the native step's too (`crate::health`).
+    clients: Arc<Clients>,
     /// Told when a song's resolve starts to wait for it (`on_helpers_wait`).
     on_wait: Option<Told>,
     /// Told when a resolve ahead starts to wait out an ad gate (`on_gate_wait`).
@@ -201,7 +205,9 @@ pub struct YtDlpResolver {
 
 impl YtDlpResolver {
     pub fn new(sidecars: Sidecars) -> Self {
-        let native = NativeResolver::new(sidecars.home().join("resolver"));
+        let dir = sidecars.home().join("resolver");
+        let clients = Arc::new(Clients::load(Some(dir.join("health.json"))));
+        let native = NativeResolver::new(dir, clients);
         Self {
             proxy: || featherplay_proxy::for_url(featherplay_proxy::YOUTUBE),
             ..Self::with_native(sidecars, native)
@@ -209,13 +215,17 @@ impl YtDlpResolver {
     }
 
     fn with_native(sidecars: Sidecars, native: Option<NativeResolver>) -> Self {
+        let clients = match &native {
+            Some(n) => n.clients().clone(),
+            None => Arc::new(Clients::load(None)),
+        };
         Self {
             sidecars,
             chain: Chain::default(),
             native,
             signed: None,
             waiting: Mutex::default(),
-            health: AtomicU64::new(0),
+            clients,
             on_wait: None,
             on_gate: None,
             forced: AtomicBool::new(false),
@@ -356,35 +366,45 @@ impl YtDlpResolver {
     }
 
     /// The stream URL this resolver gave for `id` was refused (HTTP 403) before it
-    /// expired: see `Chain::refused`. The native step starts from a fresh embed page next
-    /// time, checked; refused twice, `id` skips it for a while. A refused visionOS URL has
-    /// the next one checked, and another one soon leaves the native step to the embedded
-    /// client for a while (`NativeResolver::visionos_refused`), whichever step gave it (yt-dlp's default
-    /// clients include visionOS).
+    /// expired, by the request that started at `at_byte`. Past the first byte (a URL served
+    /// only so far): the native step starts from a fresh visitor, the other URLs the old
+    /// one got aren't handed out, and the URL's client (`c=`) goes on probation, or off if
+    /// it was on it already (`Clients::refused_midstream`). At the first byte: an embedded
+    /// URL counts as `Chain::refused` says (the native step starts from a fresh embed page
+    /// then, checked; refused twice, `id` skips it for a while), another client's as
+    /// `Clients::refused_at_start` says, whichever step gave it (yt-dlp's default clients
+    /// include visionOS and a TV).
     pub fn refused(&self, id: &TrackId, url: &str, at_byte: u64) {
-        let _ = at_byte;
-        self.health.fetch_add(1, Ordering::Relaxed);
-        if query_param(url, "c").as_deref() == Some(VISIONOS) {
+        let Some(client) = query_param(url, "c") else {
+            return;
+        };
+        if at_byte > 0 {
             if let Some(n) = &self.native {
-                n.visionos_refused();
+                n.drop_visitor(url);
             }
-        } else if self.chain.refused(id, url)
-            && let Some(n) = &self.native
-        {
-            n.refused();
+            self.clients.refused_midstream(&client);
+        } else if client == EMBEDDED {
+            if self.chain.refused(id, url)
+                && let Some(n) = &self.native
+            {
+                n.refused();
+            }
+        } else {
+            self.clients.refused_at_start(&client);
         }
     }
 
     /// Whether a stream URL from this resolver may still be handed out: false while the
-    /// client that issued it is turned off. Stand-in: always true.
+    /// client that issued it (`c=`) is off, or when the native step got it with a visitor
+    /// it dropped after a URL was refused past its first byte (`Clients::usable`).
     pub fn usable(&self, url: &str) -> bool {
-        let _ = url;
-        true
+        self.clients.usable(url)
     }
 
-    /// Goes up each time a client is turned off. Stand-in: at each refusal.
+    /// Goes up each time a client is turned off or a visitor is dropped after a URL was
+    /// refused past its first byte: the kept streams `usable` turns down go then.
     pub fn health_epoch(&self) -> u64 {
-        self.health.load(Ordering::Relaxed)
+        self.clients.epoch()
     }
 
     /// The route to YouTube changed (DoH, proxy, VPN): clear per-route state (such as
@@ -392,6 +412,7 @@ impl YtDlpResolver {
     /// anonymously from the new route.
     pub fn route_changed(&self) {
         self.chain.route_changed();
+        self.clients.route_changed();
         if let Some(n) = &self.native {
             n.route_changed();
         }
@@ -629,9 +650,20 @@ impl Steps for Live<'_> {
         }
     }
 
+    /// yt-dlp's embedded run. One whose formats were skipped for SABR counts as a native
+    /// answer without a URL (`Clients::answered`), so the client goes off as soon.
     async fn embedded(&self, id: &TrackId) -> Result<ResolvedStream, ResolveError> {
         self.r.helpers(id).await?;
-        self.r.run(id, Some(EMBEDDED_ARGS), self.quality).await
+        let result = self.r.run(id, Some(EMBEDDED_ARGS), self.quality).await;
+        if let Err(ResolveError::ToolFailed { stderr_tail, .. }) = &result
+            && stderr_tail.contains("SABR")
+        {
+            let no_url = Err(NativeError::NoUrl("yt-dlp: SABR only".into()));
+            self.r
+                .clients
+                .answered(EMBEDDED, &id.0, &no_url, !self.aside);
+        }
+        result
     }
 
     async fn default_clients(&self, id: &TrackId) -> Result<ResolvedStream, ResolveError> {
@@ -643,18 +675,41 @@ impl Steps for Live<'_> {
         self.r.update_helpers().await
     }
 
+    /// A URL whose client is on probation is checked past its first MiB (`far_check`), and
+    /// the answer goes to its health; others at their first byte, and a refused visionOS
+    /// one counts as a refusal (`Clients::refused_at_start`).
     async fn check(&self, url: &str) -> Check {
+        let client = query_param(url, "c");
+        let far = client
+            .as_deref()
+            .is_some_and(|c| self.r.clients.on_probation(c));
         let check = match check_client() {
+            Some(http) if far => far_check(&http, url).await,
             Some(http) => first_byte(&http, url).await,
             None => Check::Unknown,
         };
-        if check == Check::Refused
-            && query_param(url, "c").as_deref() == Some(VISIONOS)
-            && let Some(n) = &self.r.native
-        {
-            n.visionos_refused();
+        match client.as_deref() {
+            Some(c) if far => self.r.clients.checked(c, check),
+            Some(VISIONOS) if check == Check::Refused => self.r.clients.refused_at_start(VISIONOS),
+            _ => {}
         }
         check
+    }
+
+    fn usable(&self, url: &str) -> bool {
+        self.r.clients.usable(url)
+    }
+
+    fn on_probation(&self, url: &str) -> bool {
+        query_param(url, "c").is_some_and(|c| self.r.clients.on_probation(&c))
+    }
+
+    fn embedded_on(&self) -> bool {
+        self.r.clients.on(EMBEDDED)
+    }
+
+    fn embedded_off(&self, time: Duration) {
+        self.r.clients.turn_off(EMBEDDED, time);
     }
 
     fn waits_at_gate(&self, id: &TrackId) {
@@ -686,11 +741,36 @@ pub(crate) fn check_client() -> Option<reqwest::Client> {
         .map(featherplay_proxy::Fresh::client)
 }
 
+/// How much `far_check` reads.
+const FAR_CHECK_LEN: u64 = 4096;
+/// Where `far_check` reads at most: past the first MiB, where URLs served only so far were
+/// refused (2026-12-14: from byte 262144 or 1048576).
+const FAR_CHECK_AT: u64 = 4 << 20;
+/// Where it reads when the URL doesn't say its length (`clen`): past 1.25 MiB.
+const FAR_CHECK_UNSIZED: u64 = 1_310_720;
+
+/// One `Range` request for 4 KiB of `url` at `min(clen - 4096, 4 MiB)`: what a URL served
+/// only so far refuses while its first byte plays. A range past the end (`clen` wrong or
+/// missing) answers 416, which is no answer.
+pub(crate) async fn far_check(http: &reqwest::Client, url: &str) -> Check {
+    let at = query_param(url, "clen")
+        .and_then(|l| l.parse::<u64>().ok())
+        .map_or(FAR_CHECK_UNSIZED, |len| {
+            len.saturating_sub(FAR_CHECK_LEN).min(FAR_CHECK_AT)
+        });
+    range_check(http, url, at, at + FAR_CHECK_LEN - 1).await
+}
+
 /// One `Range: bytes=0-0` request for `url`: the engine's first request, for one byte.
 pub(crate) async fn first_byte(http: &reqwest::Client, url: &str) -> Check {
+    range_check(http, url, 0, 0).await
+}
+
+/// What a request for bytes `from..=to` of `url` gets.
+async fn range_check(http: &reqwest::Client, url: &str, from: u64, to: u64) -> Check {
     let answer = http
         .get(url)
-        .header(reqwest::header::RANGE, "bytes=0-0")
+        .header(reqwest::header::RANGE, format!("bytes={from}-{to}"))
         .timeout(CHECK_TIMEOUT)
         .send()
         .await;

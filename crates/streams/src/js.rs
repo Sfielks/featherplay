@@ -67,12 +67,15 @@ const SOLVE: Limits = Limits {
     time: Duration::from_secs(10),
 };
 /// EJS parses the whole player (3 MB) with a JS parser written in JS: ~3.8 s, ~220 MB of
-/// the process at its peak, and under 1 MB of stack (2026-11-09).
+/// the process at its peak, and under 1 MB of stack (2026-11-09). The `tcl` variants every
+/// page names since 2026-12-06 take ~6 s (3.4 MB, 2026-12-14). A run past `time` counts as
+/// a player that can't be solved for the session (`Health::bad`), and the native step
+/// needs one: 60 s lets a PC ten times slower than the one measured make it.
 const PREPROCESS: Limits = Limits {
     memory: 768 << 20,
     stack: 16 << 20,
     thread_stack: 24 << 20,
-    time: Duration::from_secs(30),
+    time: Duration::from_secs(60),
 };
 
 /// The engine's name and version, as the diagnostics show it: `QuickJS-NG 0.16.2`.

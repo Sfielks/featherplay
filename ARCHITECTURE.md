@@ -67,11 +67,15 @@ only the controller loop ever touches the player.
 (`crates/streams/src/ytdlp.rs`), whose order of steps is in `crates/streams/src/chain.rs`
 (`Chain::run`):
 
-1. **The native step** (`crates/streams/src/native.rs`), one InnerTube request made from
-   Rust. It asks as the visionOS client first: those answers come without ads before the
-   song, and their URLs need no challenges. If visionOS gives no stream, it asks as the
-   embedded player's client (`WEB_EMBEDDED_PLAYER`). That client's URLs need YouTube's
-   `n` and `sig` challenges solved. They're solved in QuickJS, a JavaScript engine built into
+1. **The native step** (`crates/streams/src/native.rs`), one InnerTube request per client
+   made from Rust. The clients are data (`crates/streams/src/native/clients.rs`: name,
+   version, user agent, device fields, which timestamp, what ads mean), asked in
+   `clients::ORDER` while each is on: the visionOS client first (answers without ads before
+   the song, URLs without challenges), then a TV (`TVHTML5`, as yt-dlp's `tv_samsung`:
+   URLs that play to the end, mostly after ~5 s of ads, which a resolve ahead waits out
+   before the click), then the embedded player's client (`WEB_EMBEDDED_PLAYER`, SABR only
+   since 2026-12-14, so off most of the time). The TV and embedded clients' URLs need
+   YouTube's `n` and `sig` challenges solved. They're solved in QuickJS, a JavaScript engine built into
    the exe (`crates/streams/src/js.rs`), with yt-dlp's EJS solver scripts. Each new
    YouTube player is preprocessed once, in a short-lived child process of featherplay
    itself (`--preprocess-player`), and cached by version and variant
@@ -81,9 +85,24 @@ only the controller loop ever touches the player.
    8-digit form asks for the `tcl` variant of its player (`PlayerKey::with_sts_001`). Resolves
    at once with the same player share one loaded copy of it (12 MB), which answers the
    player's own challenges first.
-2. **yt-dlp with the embedded client**, if step 1 failed on our side.
-3. **yt-dlp's default clients**. If that fails in a way a newer yt-dlp might fix, it runs
-   `yt-dlp -U` and tries once more.
+2. **yt-dlp with the embedded client**, if step 1 failed on our side and the embedded
+   client is on.
+3. **yt-dlp's default clients**, with no `--extractor-args`, so they follow yt-dlp's own
+   updates. If that fails in a way a newer yt-dlp might fix, or gives a URL from a client
+   that's off, it runs `yt-dlp -U` and tries once more.
+
+**Client health** (`crates/streams/src/health.rs`) is kept per client, by the name a URL's
+`c=` carries, whichever step gave the URL. Answers without a stream three times in a row turn
+a client off for 5 minutes; answers without a URL (SABR only) for three songs in a row turn
+it off for 6 hours, kept in `{cache}/resolver/health.json` across restarts. A URL refused at
+its first byte leaves the client on with its next URL checked; a second refusal turns it off.
+A URL refused past its first byte (served only so far) drops the visitor that got it, whose
+other URLs aren't handed out any more, and puts the client on probation: its next URL is
+read 4 KiB past the first MiB before it's handed over (`ytdlp::far_check`), and a refused
+check or a second such refusal within 30 minutes turns it off for 30 minutes. A client whose
+time off ends comes back on probation. Each time a client goes off or a visitor is dropped,
+`YtDlpResolver::health_epoch` goes up, and the controller drops the streams `usable` turns
+down (see above).
 
 Every step asks without the account. A song refused for its age check ("Sign in to
 confirm your age", "this content is age-restricted") is asked once more as the signed-in
@@ -417,7 +436,7 @@ after another on `featherplay-writes`, so the newer copy lands last.
 | `{cache}/quick-search.json` | The quick search's last five picks | `apps/featherplay/src/quick_search.rs` |
 | `{cache}/shaders/shaders.dxbc` | Windows, GPU renderer: the shaders FXC compiled for Skia (DXBC), keyed by a hash of their source and options, at most 8 MB; another FXC version starts it over | `crates/platform/src/windows/shader_cache.rs` |
 | `{cache}/sidecars/` | yt-dlp and Deno (`FEATHERPLAY_SIDECARS_DIR` overrides this in every build, release builds included) | `crates/streams/src/sidecars.rs` |
-| `{cache}/resolver/` | The native resolver's `state.json` and preprocessed players (`players/`) | `crates/streams/src/native.rs` |
+| `{cache}/resolver/` | The native resolver's `state.json`, preprocessed players (`players/`), and `health.json` (the clients off for SABR-only answers, until when) | `crates/streams/src/native.rs`, `crates/streams/src/health.rs` |
 | `{cache}/yt-dlp-cache/`, `{cache}/deno-dir/` | The helpers' own caches | `crates/streams/src/ytdlp.rs`, `crates/streams/src/sidecars.rs` |
 | `{cache}/tmp/` | Audio being downloaded; stale files cleared at start | `crates/audio/src/tmp.rs` |
 | `{cache}/updates/`, `{cache}/update-check.json` | A downloaded setup and the last update check | `crates/controller/src/updates.rs`, `crates/controller/src/updates/install.rs` |

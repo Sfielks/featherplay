@@ -31,24 +31,27 @@ pub(super) const AD_SLOT: &str = r#""adSlots":[{"adSlotRenderer":{"adSlotMetadat
 /// A resolver over `base` whose state and player are already on disk, asking as the
 /// embed alone: these tests are about that client.
 fn seeded(name: &str, base: &str) -> (NativeResolver, crate::TestDir) {
-    let (r, dir) = seeded_with_visionos(name, base);
-    embedded_only(&r);
-    (r, dir)
+    seeded_asking(name, base, &[&clients::EMBEDDED])
 }
 
-/// Resolves ask the embedded client alone, as after repeated visionOS failures.
-fn embedded_only(r: &NativeResolver) {
-    r.inner.health.lock().unwrap().visionos_off_until =
-        Some(Instant::now() + Duration::from_secs(3600));
-}
-
-/// A resolver over `base` whose state and player are already on disk.
+/// A resolver over `base` whose state and player are already on disk, asking visionOS
+/// then the embed: these tests are about the two.
 fn seeded_with_visionos(name: &str, base: &str) -> (NativeResolver, crate::TestDir) {
+    seeded_asking(name, base, &[&clients::VISIONOS, &clients::EMBEDDED])
+}
+
+/// A resolver over `base` whose state and player are already on disk, asking `order`.
+fn seeded_asking(
+    name: &str,
+    base: &str,
+    order: &'static [&'static Client],
+) -> (NativeResolver, crate::TestDir) {
     let dir = home(name);
     let player = install(&dir.join("players"), &config().player, 20752, FAKE_PLAYER).unwrap();
     // Its bytecode now, so no save runs beside the resolves and the folder can go.
     js::warm(&player.path).unwrap();
-    let r = NativeResolver::with_dirs(dir.to_path_buf(), base).unwrap();
+    let mut r = NativeResolver::with_dirs(dir.to_path_buf(), base).unwrap();
+    r.set_order(order);
     r.inner.save(&Ready {
         config: config(),
         player,
@@ -142,7 +145,7 @@ async fn without_a_visionos_stream_the_embedded_client_answers() {
     }
     r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(log.lock().unwrap().len(), 7, "the embed alone after three");
-    r.inner.health.lock().unwrap().visionos_off_until = Some(Instant::now());
+    r.clients().end_off(VISIONOS);
     r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(
         log.lock().unwrap().len(),
@@ -180,7 +183,7 @@ async fn song_refusals_and_resolves_aside_leave_visionos_on() {
     ] {
         let (base, log) = two_clients(answer.to_string());
         let (r, _dir) = seeded_with_visionos(&format!("visionos-{name}"), &base);
-        for _ in 0..VISIONOS_MAX_FAILURES {
+        for _ in 0..crate::health::FAILURES {
             let s = if aside {
                 r.resolve_aside(VIDEO, Quality::High).await
             } else {
@@ -238,15 +241,15 @@ async fn both_clients_refusing_a_song_is_not_available() {
 #[test]
 fn unavailable_for_different_songs_in_a_row_turns_visionos_off() {
     let gone = Err(failed("ERROR: This video is unavailable"));
-    let mut h = Health::default();
-    for _ in 0..VISIONOS_MAX_FAILURES {
-        h.visionos_answered("aaaaaaaaaaa", &gone, true);
+    let h = Clients::load(None);
+    for _ in 0..crate::health::FAILURES {
+        h.answered(VISIONOS, "aaaaaaaaaaa", &gone, true);
     }
-    assert!(h.visionos_on(), "off for one song");
-    h.visionos_answered("bbbbbbbbbbb", &gone, true);
-    assert!(h.visionos_on(), "off for two songs");
-    h.visionos_answered("ccccccccccc", &gone, true);
-    assert!(!h.visionos_on(), "still on after three songs");
+    assert!(h.on(VISIONOS), "off for one song");
+    h.answered(VISIONOS, "bbbbbbbbbbb", &gone, true);
+    assert!(h.on(VISIONOS), "off for two songs");
+    h.answered(VISIONOS, "ccccccccccc", &gone, true);
+    assert!(!h.on(VISIONOS), "still on after three songs");
 }
 
 /// Two refused visionOS URLs in a row leave resolves to the embedded client for a while,
@@ -255,8 +258,8 @@ fn unavailable_for_different_songs_in_a_row_turns_visionos_off() {
 async fn a_refused_visionos_url_twice_leaves_resolves_to_the_embedded_client() {
     let (base, log) = two_clients(VISIONOS_PLAYER.to_string());
     let (r, _dir) = seeded_with_visionos("visionos-refused", &base);
-    r.visionos_refused();
-    r.visionos_refused();
+    r.clients().refused_at_start(VISIONOS);
+    r.clients().refused_at_start(VISIONOS);
     let s = r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(client(&s), "WEB_EMBEDDED_PLAYER");
     assert_eq!(log.lock().unwrap().len(), 1, "no visionOS request");
@@ -278,20 +281,23 @@ async fn after_one_refused_visionos_url_the_next_is_checked_first() {
     ] {
         let (base, log) = two_clients(VISIONOS_PLAYER.to_string());
         let (r, _dir) = seeded_with_visionos(name, &base);
-        r.visionos_refused();
-        assert!(r.inner.health.lock().unwrap().visionos_on(), "{name}");
+        r.clients().refused_at_start(VISIONOS);
+        assert!(r.clients().on(VISIONOS), "{name}");
         *r.inner.check_as.lock().unwrap() = Some(check);
         let s = r.resolve(VIDEO, Quality::High).await.unwrap();
         assert_eq!(client(&s), want, "{name}");
         assert_eq!(log.lock().unwrap().len(), requests, "{name}");
         assert_eq!(*r.inner.check_as.lock().unwrap(), None, "{name}: checked");
-        let h = r.inner.health.lock().unwrap();
         let refused = check == Check::Refused;
-        assert_eq!(h.visionos_on(), !refused, "{name}");
-        assert_eq!(
-            h.visionos_check, refused,
-            "{name}: the next one checked too"
-        );
+        assert_eq!(r.clients().on(VISIONOS), !refused, "{name}");
+        assert!(!r.clients().on_probation(VISIONOS), "{name}");
+        if refused {
+            r.clients().end_off(VISIONOS);
+            assert!(
+                r.clients().on_probation(VISIONOS),
+                "{name}: back on probation"
+            );
+        }
     }
 }
 
@@ -643,7 +649,7 @@ async fn a_first_run_has_its_player_before_the_first_song() {
     let (base, log) = new_player_server();
     let dir = home("first-run");
     let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
-    embedded_only(&r);
+    r.set_order(&[&clients::EMBEDDED]);
     r.set_preprocessor(stub(FAKE_PLAYER));
     r.prepare().await;
     assert_eq!(
@@ -690,8 +696,8 @@ async fn a_tcl_page_uses_its_own_player_and_timestamp_across_restarts() {
     r.set_preprocessor(stub(FAKE_PLAYER));
     r.refused();
     r.resolve(VIDEO, Quality::High).await.unwrap();
-    let next = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
-    embedded_only(&next);
+    let mut next = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
+    next.set_order(&[&clients::EMBEDDED]);
     next.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(
         log.lock().unwrap().len(),
@@ -751,7 +757,7 @@ async fn measure_resolves_and_a_new_player() {
     let dir = home("measure");
     let player = install(&dir.join("players"), &config().player, sts, body).unwrap();
     let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
-    embedded_only(&r);
+    r.set_order(&[&clients::EMBEDDED]);
     if let Ok(exe) = std::env::var("MEASURE_PREPROCESSOR") {
         r.set_preprocessor(Preprocessor::Child(exe.into()));
     }
@@ -910,4 +916,211 @@ async fn bot_check_login_required_and_route_changed() {
         "route_changed drops the old embed page: {:?}",
         log.lock().unwrap()
     );
+}
+
+/// The recorded embedded answer as the TV client's: the same formats, its URLs' `c=`.
+fn tv_player() -> String {
+    PLAYER.replace("c%3DWEB_EMBEDDED_PLAYER", "c%3DTVHTML5")
+}
+
+/// A server for the three clients, each answering by its `clientName`: `visionos` and
+/// `tv` for those, the recorded embedded answer for the embed. Logs each client asked.
+fn three_clients(visionos: String, tv: String) -> (String, Arc<Mutex<Vec<String>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let (base, _log) = test_server::serve(move |method, path, body| {
+        match (method, path.split('?').next().unwrap()) {
+            ("GET", p) if p.starts_with("/embed/") => (200, EMBED.to_string()),
+            ("POST", "/youtubei/v1/player") => {
+                let v: Value = serde_json::from_str(body).unwrap();
+                let name = v["context"]["client"]["clientName"]
+                    .as_str()
+                    .unwrap()
+                    .to_string();
+                seen.lock().unwrap().push(name.clone());
+                match name.as_str() {
+                    "VISIONOS" => (200, visionos.clone()),
+                    "TVHTML5" => (200, tv.clone()),
+                    _ => (200, PLAYER.to_string()),
+                }
+            }
+            _ => (404, String::new()),
+        }
+    });
+    (base, asked)
+}
+
+const BOT: &str = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
+
+/// A resolve asks visionOS, then the TV client, then the embed, skipping each one that's
+/// off: with visionOS off the TV client is the first asked, with both off the embed.
+#[tokio::test]
+async fn a_resolve_asks_visionos_then_the_tv_then_the_embed_while_each_is_on() {
+    let (base, asked) = three_clients(BOT.into(), tv_player());
+    let (r, _dir) = seeded_asking("three-clients", &base, clients::ORDER);
+    let s = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!((client(&s).as_str(), s.via), ("TVHTML5", Via::NativeTv));
+    assert_eq!(*asked.lock().unwrap(), ["VISIONOS", "TVHTML5"]);
+
+    asked.lock().unwrap().clear();
+    r.clients().set_off(VISIONOS, Duration::from_secs(60));
+    r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(*asked.lock().unwrap(), ["TVHTML5"], "visionOS off");
+
+    asked.lock().unwrap().clear();
+    r.clients().set_off("TVHTML5", Duration::from_secs(60));
+    let s = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(s.via, Via::NativeEmbedded);
+    assert_eq!(*asked.lock().unwrap(), ["WEB_EMBEDDED_PLAYER"], "both off");
+
+    asked.lock().unwrap().clear();
+    r.clients().set_off(EMBEDDED, Duration::from_secs(60));
+    let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
+    assert!(
+        matches!(e, NativeError::Failed(ref m) if m.contains("off")),
+        "{e:?}"
+    );
+    assert!(asked.lock().unwrap().is_empty(), "no request");
+    assert_eq!(r.inner.health.lock().unwrap().failures, 0, "not counted");
+}
+
+/// A TV answer with ads before the song is a stream that opens later (the chain waits
+/// it out), not a failure: the embed isn't asked.
+#[tokio::test]
+async fn a_tv_answer_with_ads_is_handed_over_with_its_gate() {
+    let gated = tv_player().replacen('{', &format!("{{{AD_SLOT},"), 1);
+    let (base, asked) = three_clients(BOT.into(), gated);
+    let (r, _dir) = seeded_asking("tv-ads", &base, clients::ORDER);
+    let s = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(client(&s), "TVHTML5");
+    assert!(s.available_at.is_some());
+    assert_eq!(*asked.lock().unwrap(), ["VISIONOS", "TVHTML5"]);
+}
+
+/// The embedded client's answers without URLs (SABR only) for three songs in a row turn it
+/// off for hours, kept for the next start: no request, nor fresh page, per song after.
+#[tokio::test]
+async fn answers_without_urls_for_three_songs_turn_the_embed_off_across_restarts() {
+    let bare = without_urls();
+    let (base, log) = test_server::serve(move |method, path, body| {
+        match (method, path.split('?').next().unwrap()) {
+            ("GET", p) if p.starts_with("/embed/") => (200, EMBED.to_string()),
+            ("POST", "/youtubei/v1/player") => {
+                let v: Value = serde_json::from_str(body).unwrap();
+                let video = v["videoId"].as_str().unwrap().to_string();
+                (200, bare.replace(VIDEO, &video))
+            }
+            _ => (404, String::new()),
+        }
+    });
+    let (r, dir) = seeded("sabr", &base);
+    for video in ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"] {
+        let e = r.resolve(video, Quality::High).await.unwrap_err();
+        assert!(matches!(e, NativeError::NoUrl(_)), "{e:?}");
+    }
+    assert!(!r.clients().on(EMBEDDED));
+    let n = log.lock().unwrap().len();
+    assert!(r.resolve("ddddddddddd", Quality::High).await.is_err());
+    assert_eq!(log.lock().unwrap().len(), n, "no request once off");
+    let next = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
+    assert!(!next.clients().on(EMBEDDED), "still off at the next start");
+}
+
+/// A URL refused past its first byte: its visitor is dropped (the next resolve fetches a
+/// fresh embed page), the other URLs that visitor got aren't usable, and the client's next
+/// URL is checked past its first MiB before it's handed over.
+#[tokio::test]
+async fn a_url_refused_partway_drops_its_visitor_and_checks_the_next_one() {
+    let kept = config().visitor_data.unwrap();
+    let page = EMBED.replace(&kept, "fresh-visitor");
+    let (base, log) = test_server::serve(move |method, path, body| {
+        match (method, path.split('?').next().unwrap()) {
+            ("GET", p) if p.starts_with("/embed/") => (200, page.clone()),
+            // The fresh visitor's URLs aren't the dropped one's.
+            ("POST", "/youtubei/v1/player") if body.contains("fresh-visitor") => {
+                (200, VISIONOS_PLAYER.replace("c=VISIONOS", "c=VISIONOS&v=2"))
+            }
+            ("POST", "/youtubei/v1/player") => (200, VISIONOS_PLAYER.to_string()),
+            _ => (404, String::new()),
+        }
+    });
+    let (r, _dir) = seeded_with_visionos("partway", &base);
+    let refused = r.resolve(VIDEO, Quality::High).await.unwrap();
+    let ahead = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert!(r.clients().usable(&ahead.url));
+    let epoch = r.clients().epoch();
+    // As `YtDlpResolver::refused` does for `at_byte > 0`.
+    r.drop_visitor(&refused.url);
+    r.clients().refused_midstream(VISIONOS);
+    assert!(r.clients().epoch() > epoch);
+    assert!(!r.clients().usable(&ahead.url), "the dropped visitor's URL");
+    assert!(r.clients().on(VISIONOS) && r.clients().on_probation(VISIONOS));
+    *r.inner.check_as.lock().unwrap() = Some(Check::Plays);
+    let s = r.resolve(VIDEO, Quality::High).await.unwrap();
+    assert_eq!(client(&s), "VISIONOS");
+    assert_eq!(*r.inner.check_as.lock().unwrap(), None, "checked");
+    assert!(!r.clients().on_probation(VISIONOS));
+    assert!(r.clients().usable(&s.url), "a fresh visitor's URL");
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log.iter().filter(|l| l.starts_with("GET /embed/")).count(),
+        1,
+        "{log:?}"
+    );
+}
+
+/// Live, signed out, a few requests: `song` through `order` from the resolver in
+/// `{FEATHERPLAY_HOME}/resolver`, then 4 KiB past its first 1.25 MiB once its gate is over
+/// (`ytdlp::far_check`). Prints the client, the resolve's time, the gate and the read.
+async fn live_once(
+    home: &std::path::Path,
+    label: &str,
+    order: &'static [&'static Client],
+    song: &str,
+) {
+    let mut r =
+        NativeResolver::with_clients(home.join("resolver"), ORIGIN, Arc::new(Clients::load(None)))
+            .unwrap();
+    r.set_order(order);
+    r.prepare().await;
+    let t = Instant::now();
+    let s = r.resolve(song, Quality::High).await;
+    let took = t.elapsed();
+    let s = match s {
+        Ok(s) => s,
+        Err(e) => {
+            println!("{label} {song}: {e} after {took:.2?}");
+            return;
+        }
+    };
+    let gate = s
+        .available_at
+        .and_then(|at| at.duration_since(SystemTime::now()).ok());
+    if let Some(gate) = gate {
+        tokio::time::sleep(gate + Duration::from_millis(200)).await;
+    }
+    let t2 = Instant::now();
+    let http = crate::ytdlp::check_client().unwrap();
+    let check = crate::ytdlp::far_check(&http, &s.url).await;
+    println!(
+        "{label} {song}: c={} itag {} resolved in {took:.2?}, gate {gate:.2?}, far read {check:?} in {:.2?}",
+        client(&s),
+        s.itag,
+        t2.elapsed()
+    );
+}
+
+/// The live check of the clients (2026-12-14): visionOS, then the TV clients with visionOS
+/// left out (the Samsung one featherplay asks, and the spare). Run by hand, signed out:
+/// `FEATHERPLAY_HOME=... RUSTFLAGS="--cfg ci" cargo nextest run -p featherplay-streams
+/// live_clients --run-ignored only --no-capture`.
+#[tokio::test]
+#[ignore = "live: a few YouTube requests"]
+async fn live_clients_read_past_the_first_mib() {
+    let home = PathBuf::from(std::env::var("FEATHERPLAY_HOME").expect("FEATHERPLAY_HOME"));
+    live_once(&home, "visionos", &[&clients::VISIONOS], "9WQBzXr4gFc").await;
+    for song in ["Jb6gcoR266U", "XgBPZ68L6TE"] {
+        live_once(&home, "tv_samsung", &[&clients::TV_SAMSUNG], song).await;
+        live_once(&home, "tv_downgraded", &[&clients::TV_DOWNGRADED], song).await;
+    }
 }

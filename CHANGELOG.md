@@ -24,6 +24,15 @@ Notable changes to featherplay, newest first. The format follows
   ahead of time (for the next songs, and saved from the last session) and gets the next songs
   again, the next one first. A song stopped partway goes on from where its sound stopped, and
   a next song cut off while it was being prepared is got again before it plays.
+- **A song whose stream stops partway goes on in about a second, not 13**: featherplay now
+  asks as a TV itself when the visionOS client fails (the TV's streams play to the end; a
+  short ad wait before the song, which songs got ahead of time have already sat out), and
+  no longer tries the embedded player first, which YouTube stopped giving streams to. A
+  stream cut off partway gets the next song a fresh visitor, and the kind that was cut off
+  is checked further in before it's trusted again, or left alone for half an hour. A kind
+  of stream YouTube no longer gives is left alone for hours, also after a restart.
+- **A slow PC no longer loses the built-in resolver to YouTube's bigger players**: preparing
+  a player may take up to a minute (was 30 s), as the `tcl` ones take about 60% longer.
 
 ## [0.10.1] - 2026-12-11
 

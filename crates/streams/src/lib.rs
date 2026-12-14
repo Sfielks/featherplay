@@ -10,6 +10,7 @@
 
 mod chain;
 mod expiry;
+mod health;
 mod js;
 mod lenient;
 mod native;
@@ -203,6 +204,8 @@ pub enum Via {
     NativeVisionOs,
     /// The native request as the embedded client, its challenges solved in QuickJS.
     NativeEmbedded,
+    /// The native request as a TV (`TVHTML5`), its challenges solved in QuickJS.
+    NativeTv,
     /// The native request as the signed-in account's music web player, for an
     /// age-restricted song; its challenges solved in QuickJS.
     NativeSigned,
@@ -222,6 +225,7 @@ impl Via {
         match self {
             Via::NativeVisionOs => "native visionOS",
             Via::NativeEmbedded => "native embedded (QuickJS)",
+            Via::NativeTv => "native TV (QuickJS)",
             Via::NativeSigned => "native signed in (QuickJS)",
             Via::YtDlpEmbedded => "yt-dlp embedded",
             Via::YtDlpDefault => "yt-dlp default",

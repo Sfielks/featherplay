@@ -1,100 +1,13 @@
-//! The player API requests' bodies and headers, and the reading of its answer.
+//! The reading of the player API's answer (the requests are `clients`').
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
-use serde_json::{Value, json};
-
-use super::{
-    CLIENT_ID, CLIENT_NAME, EMBED_URL, EmbedConfig, NativeError, Pending, USER_AGENT, VISIONOS,
-    VISIONOS_ID, VISIONOS_USER_AGENT, VISIONOS_VERSION, failed,
-};
+use super::{NativeError, Pending, failed};
 use crate::expiry::{form_value, query_param};
 use crate::lenient;
 use crate::{ResolvedStream, Via, expires_at_from_url};
-
-/// The player API request's body, as yt-dlp's `web_embedded` client sends it.
-pub(crate) fn player_request_body(video: &str, c: &EmbedConfig, sts: u64) -> Value {
-    let mut client = json!({
-        "clientName": CLIENT_NAME,
-        "clientVersion": c.client_version,
-        "userAgent": USER_AGENT,
-        "hl": "en",
-        "timeZone": "UTC",
-        "utcOffsetMinutes": 0,
-    });
-    if let Some(v) = &c.visitor_data {
-        client["visitorData"] = json!(v);
-    }
-    let mut playback = json!({
-        "html5Preference": "HTML5_PREF_WANTS",
-        "signatureTimestamp": sts,
-    });
-    if let Some(f) = &c.host_flags {
-        playback["encryptedHostFlags"] = json!(f);
-    }
-    json!({
-        "context": {
-            "client": client,
-            "thirdParty": { "embedUrl": EMBED_URL },
-        },
-        "videoId": video,
-        "playbackContext": { "contentPlaybackContext": playback },
-        "contentCheckOk": true,
-        "racyCheckOk": true,
-    })
-}
-
-/// The client headers of the player API request (the body and origin aside).
-pub(crate) fn player_headers(c: &EmbedConfig) -> Vec<(&'static str, String)> {
-    let mut h = vec![
-        ("X-YouTube-Client-Name", CLIENT_ID.to_string()),
-        ("X-YouTube-Client-Version", c.client_version.clone()),
-    ];
-    if let Some(v) = &c.visitor_data {
-        h.push(("X-Goog-Visitor-Id", v.clone()));
-    }
-    h
-}
-
-/// The player API request's body as yt-dlp's `visionos` client sends it: no player, so no
-/// `signatureTimestamp`.
-pub(crate) fn visionos_request_body(video: &str, visitor: &str) -> Value {
-    json!({
-        "context": {
-            "client": {
-                "clientName": VISIONOS,
-                "clientVersion": VISIONOS_VERSION,
-                "deviceMake": "Apple",
-                "deviceModel": "RealityDevice17,1",
-                "osName": "visionOS",
-                "osVersion": "26.5.23O471",
-                "userAgent": VISIONOS_USER_AGENT,
-                "hl": "en",
-                "timeZone": "UTC",
-                "utcOffsetMinutes": 0,
-                "visitorData": visitor,
-            },
-        },
-        "videoId": video,
-        "playbackContext": {
-            "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" },
-        },
-        "contentCheckOk": true,
-        "racyCheckOk": true,
-    })
-}
-
-/// The visionOS client's headers of the player API request (the body and origin aside).
-pub(crate) fn visionos_headers(visitor: &str) -> Vec<(&'static str, String)> {
-    vec![
-        ("User-Agent", VISIONOS_USER_AGENT.to_string()),
-        ("X-YouTube-Client-Name", VISIONOS_ID.to_string()),
-        ("X-YouTube-Client-Version", VISIONOS_VERSION.to_string()),
-        ("X-Goog-Visitor-Id", visitor.to_string()),
-    ]
-}
+use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -619,50 +532,9 @@ fn percent_encode(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::Quality;
-    use crate::native::tests::{AD_SLOT, PLAYER, VIDEO, VISIONOS_PLAYER, config};
+    use serde_json::Value;
 
-    #[test]
-    fn the_request_is_the_embedded_clients() {
-        let body = player_request_body(VIDEO, &config(), 20752);
-        let client = &body["context"]["client"];
-        assert_eq!(client["clientVersion"], "2.20261028.01.00");
-        assert_eq!(client["visitorData"], "CgtTY3J1YmJlZA%3D%3D");
-        assert_eq!(body["context"]["thirdParty"]["embedUrl"], EMBED_URL);
-        assert_eq!(body["videoId"], VIDEO);
-        let pb = &body["playbackContext"]["contentPlaybackContext"];
-        assert_eq!(pb["signatureTimestamp"], 20752);
-        assert_eq!(pb["encryptedHostFlags"], "AEZHscrubbed==");
-        assert_eq!(body["contentCheckOk"], true);
-        assert_eq!(body["racyCheckOk"], true);
-        let h = player_headers(&config());
-        assert!(h.contains(&("X-YouTube-Client-Version", "2.20261028.01.00".into())));
-        assert!(h.contains(&("X-Goog-Visitor-Id", "CgtTY3J1YmJlZA%3D%3D".into())));
-        // No visitor data or host flags: neither the fields nor the header.
-        let bare = EmbedConfig {
-            visitor_data: None,
-            host_flags: None,
-            ..config()
-        };
-        let body = player_request_body(VIDEO, &bare, 1);
-        assert!(body["context"]["client"].get("visitorData").is_none());
-        let pb = &body["playbackContext"]["contentPlaybackContext"];
-        assert!(pb.get("encryptedHostFlags").is_none());
-        assert_eq!(player_headers(&bare).len(), 2);
-    }
-
-    #[test]
-    fn the_visionos_request_is_yt_dlps() {
-        let body = visionos_request_body(VIDEO, "visitor");
-        let client = &body["context"]["client"];
-        assert_eq!(client["visitorData"], "visitor");
-        assert!(body["context"].get("thirdParty").is_none());
-        let pb = &body["playbackContext"]["contentPlaybackContext"];
-        assert!(pb.get("signatureTimestamp").is_none(), "no player");
-        assert_eq!(body["videoId"], VIDEO);
-        let h = visionos_headers("visitor");
-        assert!(h.contains(&("X-Goog-Visitor-Id", "visitor".into())));
-        assert!(h.contains(&("User-Agent", VISIONOS_USER_AGENT.into())));
-    }
+    use crate::native::tests::{AD_SLOT, PLAYER, VIDEO, VISIONOS_PLAYER};
 
     #[test]
     fn a_recorded_visionos_answer_has_a_url_without_challenges() {

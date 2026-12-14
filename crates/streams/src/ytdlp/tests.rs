@@ -589,6 +589,45 @@ async fn resolver_bot_check_falls_back_to_signed_and_resets_on_route_changed() {
     bot_mode.store(false, Ordering::SeqCst);
     r.route_changed();
     let s3 = r.resolve(&TrackId(VIDEO.into())).await.unwrap();
-    assert_eq!(s3.via, Via::NativeEmbedded);
+    // visionOS can't take the recorded answer's challenges: the TV client's next.
+    assert_eq!(s3.via, Via::NativeTv);
     assert_eq!(signed_calls.lock().unwrap().len(), 2, "no signed call");
+}
+
+/// The contract with the controller: a URL refused past its first byte puts its client on
+/// probation (usable, the epoch up, as its visitor goes), a second turns it off (not usable,
+/// the epoch up again); at the first byte, visionOS's second refusal turns it off, while an
+/// embedded one only puts the embedded URLs in doubt (`Chain::refused`).
+#[test]
+fn refusals_turn_a_client_off_for_usable_and_the_epoch() {
+    let home = test_home("health-contract");
+    let r = YtDlpResolver::with_native(
+        Sidecars {
+            dir: home.join("sidecars"),
+        },
+        None,
+    );
+    let id = TrackId("h46YpWrg55Q".into());
+    let tv = "https://r1.example/videoplayback?c=TVHTML5&id=1";
+    let visionos = "https://r1.example/videoplayback?c=VISIONOS&id=2";
+    let embedded = "https://r1.example/videoplayback?c=WEB_EMBEDDED_PLAYER&id=3";
+    r.refused(&id, tv, 262_144);
+    assert_eq!(r.health_epoch(), 1);
+    assert!(r.usable(tv), "on probation");
+    r.refused(&id, tv, 1_048_576);
+    assert_eq!(r.health_epoch(), 2);
+    assert!(!r.usable(tv) && r.usable(visionos));
+    r.refused(&id, embedded, 0);
+    assert_eq!(
+        r.health_epoch(),
+        2,
+        "an embedded URL at its first byte: doubt only"
+    );
+    r.refused(&id, visionos, 0);
+    assert!(r.usable(visionos), "one refusal");
+    r.refused(&id, visionos, 0);
+    assert!(!r.usable(visionos));
+    assert_eq!(r.health_epoch(), 3);
+    r.route_changed();
+    assert!(r.usable(tv) && r.usable(visionos));
 }

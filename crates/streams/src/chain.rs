@@ -10,7 +10,7 @@ use featherplay_core::sync::LockExt;
 use tokio::sync::{Notify, Semaphore, SemaphorePermit};
 
 use crate::expiry::query_param;
-use crate::native::{NativeError, VISIONOS};
+use crate::native::NativeError;
 use crate::{Ahead, ResolveError, ResolvedStream, Via};
 
 /// The `c=` of the embedded client's stream URLs.
@@ -70,7 +70,7 @@ pub(crate) enum Check {
 /// The steps of a resolve, each on its own. A URL a step gives may be refused until its
 /// `available_at` (the ads before the song): the chain waits that out.
 pub(crate) trait Steps: Sync {
-    /// The embedded client asked from Rust. `None` when there's no such step (no HTTP
+    /// The native step (`NativeResolver`). `None` when there's no such step (no HTTP
     /// client, or cookies, which it doesn't take).
     fn native(
         &self,
@@ -107,6 +107,21 @@ pub(crate) trait Steps: Sync {
     async fn signed(&self, _id: &TrackId) -> Option<Result<ResolvedStream, NativeError>> {
         None
     }
+    /// Whether `url` may be handed over: its client is on (`crate::health`).
+    fn usable(&self, _url: &str) -> bool {
+        true
+    }
+    /// Whether `url`'s client is on probation: its URL is checked (`check`, past its
+    /// first MiB then) before it's handed over.
+    fn on_probation(&self, _url: &str) -> bool {
+        false
+    }
+    /// Whether the embedded client is on (`crate::health`): step 2 runs only then.
+    fn embedded_on(&self) -> bool {
+        true
+    }
+    /// The embedded client's fresh URLs were refused: it's off for `time`, natively too.
+    fn embedded_off(&self, _time: Duration) {}
 }
 
 /// What the chain remembers between resolves.
@@ -333,11 +348,16 @@ impl Chain {
 
     /// In order:
     ///
-    /// 1. The native step. Skipped for `NATIVE_REFUSED_FOR` after the song's URL was
+    /// 1. The native step (visionOS, a TV, the embedded client, each while it's on:
+    ///    `crate::health`). Skipped for `NATIVE_REFUSED_FOR` after the song's URL was
     ///    refused twice (`refused`), or its native one at its check, or missing.
     /// 2. The embedded client through yt-dlp, when step 1 failed on our side. Skipped when
-    ///    the client said no to the video itself (not embeddable).
-    /// 3. yt-dlp's default clients (7-9 s with their ad gate). Not for a video step 1
+    ///    the client said no to the video itself (not embeddable), and while the client is
+    ///    off (`Steps::embedded_on`: SABR only since 2026-12-14, its URLs refused).
+    /// 3. yt-dlp's default clients (7-9 s with their ad gate). Its URL from a client that's
+    ///    off (`Steps::usable`) fails it as a yt-dlp failure, which runs `yt-dlp -U` and
+    ///    step 3 again as below; one from a client on probation is checked once open. Not
+    ///    for a video step 1
     ///    refused for its age check: without cookies these ask for a sign-in too; nor for
     ///    one both of its clients said isn't available (`NativeError::NotAvailable`). A failure
     ///    there that a newer yt-dlp may fix runs `yt-dlp -U` (`Steps::update`), then step 3
@@ -360,8 +380,10 @@ impl Chain {
     /// URL's first byte (one request, ~0.2 s) before handing it over, so a refused one
     /// costs no failed start. A refused native URL goes on to step 2 (~3 s, which played
     /// every time a native one was refused). A refused step 2 URL means the client really
-    /// fails: steps 1 and 2 are skipped for `EMBEDDED_OFF`. Meanwhile, a resolve the player
-    /// waits for runs steps 1 and 2 at once (`race`).
+    /// fails: it's off for `EMBEDDED_OFF`, step 2 and natively (`Steps::embedded_off`), while
+    /// step 1's other clients stay. Meanwhile, a resolve the player waits for runs steps 1
+    /// and 2 at once (`race`). A URL whose client is on probation (`Steps::on_probation`) is
+    /// checked too, past its first MiB (`Steps::check`).
     ///
     /// A step 1 whose request got no answer (`NativeError::Network`: DNS, connect, a timeout)
     /// is tried again a few times beside steps 2 and 3 (`beside_native_again`), as such a
@@ -397,11 +419,13 @@ impl Chain {
             // Nobody is signed in any more: clear the per-route mark and try anonymously.
             *self.bot_checked_until.lock_or_recover() = None;
         }
-        let (mut embedded, doubt) = self.embedded();
-        let native = embedded && !self.skips_native(id);
+        let (on, doubt) = self.embedded();
+        // Step 2: off while the embedded client is (SABR only, or its URLs refused).
+        let mut embedded = on && s.embedded_on();
+        let native = !self.skips_native(id);
         // Its URLs were refused before: a refused step 2 URL sends only it to step 3.
         let by_song = !native || listed(&self.refused_once, id);
-        if embedded && !native {
+        if !native {
             self.fall_back(
                 id,
                 "its URLs were refused (HTTP 403) or missing a moment ago".into(),
@@ -411,7 +435,7 @@ impl Chain {
             None
         } else if doubt && ahead.is_none() {
             let native = std::pin::pin!(self.native_step(s, id, true));
-            match self.race(s, id, native, true, by_song).await {
+            match self.race(s, id, native, embedded, true, by_song).await {
                 Some(r) => return r,
                 None => Some(One::NotEmbeddable),
             }
@@ -434,7 +458,7 @@ impl Chain {
                                 Some(one) => Ok(one),
                                 None => {
                                     let rest = std::pin::pin!(async { Some(rest.await) });
-                                    Err(self.race(s, id, rest, doubt, by_song).await)
+                                    Err(self.race(s, id, rest, embedded, doubt, by_song).await)
                                 }
                             }
                         }
@@ -450,7 +474,7 @@ impl Chain {
                                     let rest = std::pin::pin!(async {
                                         Some(self.gated_for_player(s, id, wait, doubt).await)
                                     });
-                                    Err(self.race(s, id, rest, doubt, by_song).await)
+                                    Err(self.race(s, id, rest, embedded, doubt, by_song).await)
                                 }
                             }
                         }
@@ -528,7 +552,7 @@ impl Chain {
         }
         let turn = self.turn(&mut ahead).await;
         let mut t = Instant::now();
-        let mut result = s.default_clients(id).await.map(by(Via::YtDlpDefault));
+        let mut result = Self::default_step(s, id).await;
         if let Err(e) = &result {
             log::warn!("{}", stage_failed(id, Stage::Default, e));
         }
@@ -543,7 +567,7 @@ impl Chain {
         if matches!(result, Err(ResolveError::ToolFailed { .. })) && s.update().await {
             // The retry is worth it even if the update fails (a transient error).
             t = Instant::now();
-            result = s.default_clients(id).await.map(by(Via::YtDlpDefault));
+            result = Self::default_step(s, id).await;
             if let Err(e) = &result {
                 log::warn!("{} (after yt-dlp -U)", stage_failed(id, Stage::Default, e));
             }
@@ -559,8 +583,26 @@ impl Chain {
             let took = stage_took(id, Stage::Default, t.elapsed(), gate_left(stream));
             log::info!("{took}");
             wait_gate(stream).await;
+            if s.on_probation(&stream.url)
+                && Self::opened(s, &stream.url, false).await == Check::Refused
+            {
+                let e = off_client(&stream.url, "was refused at its check");
+                log::warn!("{}", stage_failed(id, Stage::Default, &e));
+                return Err(e);
+            }
         }
         result
+    }
+
+    /// Step 3's answer. A URL from a client that's off fails it as a yt-dlp failure would,
+    /// so a newer yt-dlp is tried as for one (its default clients may have moved on).
+    async fn default_step(s: &impl Steps, id: &TrackId) -> Result<ResolvedStream, ResolveError> {
+        let stream = s.default_clients(id).await.map(by(Via::YtDlpDefault))?;
+        if s.usable(&stream.url) {
+            Ok(stream)
+        } else {
+            Err(off_client(&stream.url, "is off for now"))
+        }
     }
 
     /// The yt-dlp steps (`ytdlp`) beside the native step tried again (`native_again`), after
@@ -637,15 +679,25 @@ impl Chain {
     /// for the others, yt-dlp's ~3 s started with them instead of after them), or from a
     /// gated answer's wait (yt-dlp's answer may come without an ad, ~3 s instead of the
     /// gate's ~6 s). `doubt`: step 2's URL is checked. `by_song`: see `after_embedded`.
-    /// `None`: on to step 3.
+    /// `None`: on to step 3. `step2`: false while the embedded client is off: step 1 alone.
     async fn race(
         &self,
         s: &impl Steps,
         id: &TrackId,
         mut native: std::pin::Pin<&mut (dyn Future<Output = Option<One>> + Send)>,
+        step2: bool,
         doubt: bool,
         by_song: bool,
     ) -> Option<Result<ResolvedStream, ResolveError>> {
+        if !step2 {
+            return match native.await {
+                Some(One::Plays(stream)) => Some(Ok(stream)),
+                Some(One::Ends(e)) => Some(Err(e)),
+                Some(One::AgeGated(m)) => Some(self.signed_step(s, id, false, m).await),
+                Some(One::BotChecked(m)) => Some(self.bot_check_step(s, id, false, m).await),
+                Some(One::NotEmbeddable | One::Next | One::Offline) | None => None,
+            };
+        }
         let ytdlp = self.embedded_step(s, id, doubt);
         tokio::pin!(ytdlp);
         let first = if s.helpers_ready() {
@@ -811,11 +863,11 @@ impl Chain {
         }
     }
 
-    /// Step 1's URL once its gate has passed and, if it had one or URLs are in doubt, its
-    /// first byte plays. A refusal starts the doubt over; the native step's embed page is
-    /// kept then (URLs from one page were refused and played in turn). A refused visionOS
-    /// URL says nothing of the embedded client's: no doubt, and the song keeps its native
-    /// step (`Steps::check` told the native step: `NativeResolver::visionos_refused`).
+    /// Step 1's URL once its gate has passed and, if it had one, URLs are in doubt or its
+    /// client is on probation, its check plays. A refused embedded URL starts the doubt
+    /// over; the native step's embed page is kept then (URLs from one page were refused and
+    /// played in turn). Another client's says nothing of the embedded client's: no doubt,
+    /// and the song keeps its native step (`Steps::check` told the clients' health).
     async fn native_ready(
         &self,
         s: &impl Steps,
@@ -824,13 +876,13 @@ impl Chain {
         doubt: bool,
     ) -> One {
         let gated = wait_gate(&stream).await;
-        if !doubt && !gated {
+        if !doubt && !gated && !s.on_probation(&stream.url) {
             return One::Plays(stream);
         }
         match Self::opened(s, &stream.url, gated).await {
             Check::Plays | Check::Unknown => One::Plays(stream),
             Check::Refused => {
-                if query_param(&stream.url, "c").as_deref() != Some(VISIONOS) {
+                if query_param(&stream.url, "c").as_deref() == Some(EMBEDDED_CLIENT) {
                     self.doubt();
                     self.native_refused(id);
                 }
@@ -907,6 +959,9 @@ impl Chain {
                 log::info!("resolve {} [embedded]: bot check", id.0);
                 return Some(self.bot_check_step(s, id, false, m).await);
             }
+        }
+        if matches!(two, Two::Refused) && !by_song {
+            s.embedded_off(EMBEDDED_OFF);
         }
         self.after_embedded(id, two, by_song)
     }
@@ -1228,6 +1283,15 @@ pub(crate) fn bot_words(m: &str) -> bool {
     low.contains("confirm you're not a bot")
         || low.contains("confirm you are not a bot")
         || low.contains("not a bot")
+}
+
+/// Step 3's URL from `url`'s client, which is off or `why`.
+fn off_client(url: &str, why: &str) -> ResolveError {
+    let client = query_param(url, "c").unwrap_or_else(|| "an unnamed client".into());
+    ResolveError::ToolFailed {
+        code: 0,
+        stderr_tail: format!("yt-dlp's URL is from {client}, which {why}"),
+    }
 }
 
 /// The steps of `Chain::resolve`, as the log names them.
