@@ -94,8 +94,9 @@ env:
   ARM64_EXE: target/aarch64-pc-windows-msvc/release/featherplay.exe
 
 jobs:
-  # The whole test suite, the frame-cost and CPU-time ceilings included (CI's per-push run
-  # leaves those out): a release is built only from a commit that passes all of it.
+  # The whole test suite, the frame-cost, CPU-time and 4K memory ceilings included (CI's
+  # per-push run leaves out the 4K memory tests and runs the frame-cost tests only when
+  # UI-side paths change): a release is built only from a commit that passes all of it.
   test:
     runs-on: windows-2025
     timeout-minutes: 90

@@ -138,17 +138,23 @@ The advisories (known vulnerabilities, unmaintained and yanked crates) change wi
 RustSec database, not with the code, so `.github/workflows/advisories.yml` checks them on
 the changes that touch a `Cargo.toml`, `Cargo.lock` or `deny.toml`, and every day, when a
 failure opens an issue instead of failing the run. On pushes and pull requests CI uses
-nextest's `ci` profile, which leaves out the slow frame-cost and CPU-time ceilings. The
-weekly run's and `release.yml`'s x64 tests run everything; their ARM64 jobs use the `ci`
-profile too. A `linux` job runs clippy and the tests on Ubuntu, x86_64 and aarch64, and CI
-also runs the Linux rigs in `scripts/rig/`: the sound output, the app on a real X11 and
-Wayland desktop, and the AppImage in several distributions' containers and on a bare Ubuntu
-22.04 with no network, D-Bus or keyring, as the AppImage catalog tests it.
+nextest's `ci` profile, which leaves out the slow frame-cost, CPU-time and 4K memory
+ceilings; when a push or pull request touches UI, rendering, Slint/Skia patches or
+dependencies (and on manual runs), the Windows `check` job also runs `--profile ceilings` on
+the app tests to catch repaint-area, frame-count, next-page-bump and art-cost regressions on
+that change. The weekly run's and `release.yml`'s x64 tests run everything (the 4K memory
+tests included); their ARM64 jobs use the `ci` profile too. A `linux` job runs clippy and
+the tests on Ubuntu, x86_64 and aarch64, and CI also runs the Linux rigs in `scripts/rig/`:
+the sound output, the app on a real X11 and Wayland desktop, and the AppImage in several
+distributions' containers and on a bare Ubuntu 22.04 with no network, D-Bus or keyring, as
+the AppImage catalog tests it.
 
-All of those are debug builds, and the frame-cost tests check their millisecond limits in
-optimised builds only (a debug build checks what they repaint, not what it costs). The run
-that holds the limits is `cargo nextest run --release -p featherplay --profile ceilings`, on
-an otherwise idle Windows machine; it is one of the release checks in `RELEASING.md`.
+All of those are debug builds: the frame-cost tests still check what they repaint, their
+frame counts, Home's next-page bump ratio and what art adds to a 4K scroll frame (Skia's
+work, compiled optimised), while their absolute millisecond limits hold in optimised builds
+only. The run that holds those limits is `cargo nextest run --release -p featherplay
+--profile ceilings`, on an otherwise idle Windows machine; it is one of the release checks
+in `RELEASING.md`.
 
 The tests need [cargo-nextest](https://nexte.st), because it runs each test in its own
 process: Slint allows one platform per process, and most app tests install the offscreen

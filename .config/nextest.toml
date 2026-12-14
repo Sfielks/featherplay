@@ -24,19 +24,26 @@ filter = 'package(featherplay) & binary(app) & test(/^(smoothness|first_frames|h
 test-group = 'serial-perf'
 threads-required = 'num-test-threads'
 
-# The `ci` profile, for every push and pull request: everything but the frame-cost and
-# CPU-time ceilings above, which draw 4K frames in software one at a time and take most of a
-# full run (20 to 90 s each on a 2-core runner). The full suite, those included, runs weekly
-# and before every release (`cargo nextest run --workspace`, the default profile).
-# CI's Linux job always runs this profile: the ceilings were set on Windows, and the CPU-time
-# ones count thread cycles, which only Windows reports.
+# The `ci` profile, for every push and pull request: everything but the frame-cost, CPU-time
+# and 4K memory ceilings above, which draw 4K frames in software one at a time and take most
+# of a full run (10 to 80 s each on a 2-core runner). On Windows, when a push or pull request
+# touches UI-side paths (or on a manual run), ci.yml's `check` job runs `--profile ceilings`
+# right after to catch repaint-area, frame-count, next-page-bump and art-cost regressions on
+# the change that adds them. The full suite, the 4K memory tests included, runs weekly and
+# before every release (`cargo nextest run --workspace`, the default profile).
+# CI's Linux, ARM64 and macOS jobs always run this profile: the ceilings were set on Windows
+# x64, and the CPU-time ones count thread cycles, which only Windows reports.
 [profile.ci]
 default-filter = 'not (package(featherplay) & binary(app) & test(/^(smoothness|first_frames|home_scroll_bump|home_shelves_dropped|lyrics_frames|scroll_frames|resize_frames|lyrics_arrive|lyrics_button|skeleton_frames|content_fade|menu_frames|memory)::/))'
 
-# The `ceilings` profile: only the frame-cost ceilings, for an optimised build
-# (`cargo nextest run --release -p featherplay --profile ceilings`). Their millisecond limits
-# are checked in optimised builds only, and every other run is a debug build, so this is the
-# run that holds the limits. On the machine the limits were set on, with nothing else running.
+# The `ceilings` profile: only the frame-cost tests, running one at a time via `serial-perf`
+# (inherited from `profile.default.overrides`). Used in two ways:
+# - in an optimised build (`cargo nextest run --release -p featherplay --profile ceilings`),
+#   on an idle Windows machine (RELEASING.md), to hold the absolute millisecond ceilings;
+# - in a debug build (`cargo nextest run -p featherplay --test app --profile ceilings`), by
+#   ci.yml's `check` job on UI-side changes, where release-only tests are ignored and the
+#   checks that hold in debug (repaint share, frame counts, Home's next-page bump ratio and
+#   what art adds to a 4K scroll frame, which measures optimised Skia work) still run.
 [profile.ceilings]
 default-filter = 'package(featherplay) & binary(app) & test(/^(first_frames|home_scroll_bump|lyrics_frames|scroll_frames|lyrics_arrive|lyrics_button|skeleton_frames|content_fade|menu_frames)::/)'
 

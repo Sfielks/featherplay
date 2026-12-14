@@ -67,9 +67,67 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      # Full history so `UI paths` can diff against the push or pull-request base without a
+      # later fetch (persist-credentials is false).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      # On pushes and pull requests, check whether this change touches UI, rendering, Slint/Skia
+      # patches or dependency files so the debug-held frame-cost tests run on the change that
+      # could move them, without adding ~5 min to non-UI pushes. Manual runs always run them;
+      # the weekly schedule already runs the whole default profile in Test.
+      - name: UI paths
+        id: ui_paths
+        if: github.event_name != 'schedule'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            echo "Manual run: running the frame-cost tests."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base="$PR_BASE"
+            diff_range="${base}...HEAD"
+          else
+            base="$PUSH_BEFORE"
+            diff_range="${base}..HEAD"
+          fi
+
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "Base commit '$base' is unavailable; running the frame-cost tests."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! changed=$(git -c core.quotepath=off diff --no-renames --name-only "$diff_range"); then
+            echo "Could not diff '$diff_range'; running the frame-cost tests."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          matched=$(
+            printf '%s\n' "$changed" \
+              | grep -E '^(apps/featherplay/(ui/|src/|build\.rs$|Cargo\.toml$)|apps/featherplay/tests/app/(first_frames|home_scroll_bump|lyrics_frames|scroll_frames|lyrics_arrive|lyrics_button|skeleton_frames|content_fade|menu_frames|support)\.rs$|vendor/i-slint-(renderer-skia|backend-winit)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.config/nextest\.toml$|\.github/workflows/ci\.yml$)' \
+              | grep -Ev '\.(md|txt)$' \
+              || true
+          )
+          if [ -n "$matched" ]; then
+            echo "UI-side paths changed; running the frame-cost tests:"
+            echo "$matched"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No UI-side paths changed; skipping the frame-cost tests."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
 
       # Installs the toolchain and components named in rust-toolchain.toml.
       - name: Rust toolchain
@@ -106,12 +164,24 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          # Pushes and pull requests leave out the frame-cost and CPU-time ceilings (the `ci`
-          # profile in .config/nextest.toml); the weekly run and release.yml run everything.
+          # Pushes and pull requests leave out the frame-cost, CPU-time and 4K memory ceilings
+          # here (the `ci` profile in .config/nextest.toml); the step below runs the frame-cost
+          # checks when UI-side paths changed. The weekly run and release.yml run everything.
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then profile=default; else profile=ci; fi
           cargo nextest run --workspace --profile "$profile"
           # nextest does not run doc tests.
           cargo test --workspace --doc
+
+      # Debug-held frame-cost checks (repaint area, frame counts, Home's next-page bump ratio
+      # and what art adds to a 4K scroll frame; ~5 min on a 2-core runner): reuses the app test
+      # binary Test just built. Release-only millisecond ceilings are #[ignore]d in debug.
+      - name: Frame-cost tests
+        if: github.event_name != 'schedule' && steps.ui_paths.outputs.run == 'true'
+        shell: bash
+        run: |
+          export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
+          mkdir -p "$FEATHERPLAY_HOME"
+          cargo nextest run -p featherplay --test app --profile ceilings
 
   # Linux: clippy and the tests, as the `check` job runs them on Windows, on the offscreen
   # platform (no display). Two differences, both in the Test step: the `ci` profile always

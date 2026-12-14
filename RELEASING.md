@@ -36,9 +36,10 @@ RUSTFLAGS="--cfg ci" cargo nextest run --workspace
 RUSTFLAGS="--cfg ci" cargo test --workspace --doc
 ```
 
-Those are debug builds, where the frame-cost tests skip their millisecond limits. Run the
-limits in an optimised build too, with nothing else running on the machine (about a minute
-once built):
+Those are debug builds, where the frame-cost tests check repaint areas, frame counts,
+Home's next-page bump ratio and what art adds, and skip their absolute millisecond limits.
+Run the limits in an optimised build too, with nothing else running on the machine (about a
+minute once built):
 
 ```
 RUSTFLAGS="--cfg ci" cargo nextest run --release -p featherplay --profile ceilings
@@ -55,8 +56,9 @@ without the flag; one plays a quiet tone for a moment:
 cargo nextest run -p featherplay-audio --test it -E 'test(/^engine_local::/)'
 ```
 
-Commit as `chore: release X.Y.Z`, push `main`, and wait for CI to pass on that commit. Its
-Linux rigs include `linux-rig-appimage.yml`'s `bare` job: the release AppImage on a bare
+Commit as `chore: release X.Y.Z`, push `main`, and wait for CI to pass on that commit (its
+Windows `check` job runs the debug frame-cost tests too, since `Cargo.toml` and `Cargo.lock`
+changed). Its Linux rigs include `linux-rig-appimage.yml`'s `bare` job: the release AppImage on a bare
 Ubuntu 22.04 with no network, D-Bus or keyring, as the AppImage catalog tests it, which must
 show its window within 30 s. A red `bare` usually means the AppImage needs a library it
 doesn't carry (`bundled` in `packaging/linux/build-linux.sh`).
