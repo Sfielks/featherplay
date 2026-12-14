@@ -37,7 +37,6 @@ mod streams;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_audio::{AudioEngine, Compressor, StreamSource};
@@ -195,7 +194,7 @@ impl Controller {
         paths: Paths,
         ui: UiLink,
         settings: Settings,
-        resolver: Arc<dyn TestResolver>,
+        resolver: std::sync::Arc<dyn TestResolver>,
     ) -> Boxed<Result<Controller, String>> {
         Box::pin(Self::start_for_test(paths, ui, settings, resolver))
     }
