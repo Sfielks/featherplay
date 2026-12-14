@@ -47,6 +47,8 @@ struct Script {
     /// The signed-in account's answers; none scripted, nobody is signed in.
     signed: Mutex<VecDeque<Result<ResolvedStream, NativeError>>>,
     checks: Mutex<VecDeque<Check>>,
+    /// What each URL's last check said, as told to its client's health (`Steps::checked`).
+    verdicts: Mutex<Vec<Check>>,
     calls: Mutex<Vec<&'static str>>,
     /// When each check was made (tokio's clock, paused in the gate tests).
     checked_at: Mutex<Vec<tokio::time::Instant>>,
@@ -189,6 +191,9 @@ impl Steps for Script {
             .unwrap()
             .push(tokio::time::Instant::now());
         self.next("check", &self.checks)
+    }
+    fn checked(&self, _: &str, check: Check) {
+        self.verdicts.lock().unwrap().push(check);
     }
     fn usable(&self, url: &str) -> bool {
         !self
@@ -1610,8 +1615,9 @@ async fn while_the_embedded_client_is_off_yt_dlp_runs_only_its_default_clients()
     assert_eq!(s.calls(), ["native", "check", "default"], "in doubt");
 }
 
-/// A default URL from a client that's off fails the step as a yt-dlp failure: yt-dlp is
-/// brought up to date (its defaults may have moved on) and asked once more.
+/// A default URL from a client whose URLs are off is read past its first MiB: refused (or
+/// unanswered), the step fails as a yt-dlp failure, so yt-dlp is brought up to date (its
+/// defaults may have moved on) and asked once more.
 #[tokio::test]
 async fn a_default_url_from_a_client_thats_off_fails_and_updates_yt_dlp() {
     let s = Script {
@@ -1623,12 +1629,15 @@ async fn a_default_url_from_a_client_thats_off_fails_and_updates_yt_dlp() {
     )))
     .embedded(Err(failed("ERROR: Requested format is not available")))
     .default_clients(Ok(VISIONOS_URL))
+    .check(Check::Refused)
     .default_clients(Ok(TV_URL));
     let chain = Chain::default();
     assert_eq!(url(within(chain.resolve(&s, &id())).await), TV_URL);
     assert_eq!(
         s.calls(),
-        ["native", "embedded", "default", "update", "default"]
+        [
+            "native", "embedded", "default", "check", "update", "default"
+        ]
     );
 
     let s = Script {
@@ -1640,7 +1649,9 @@ async fn a_default_url_from_a_client_thats_off_fails_and_updates_yt_dlp() {
     )))
     .embedded(Err(failed("ERROR: Requested format is not available")))
     .default_clients(Ok(VISIONOS_URL))
-    .default_clients(Ok(VISIONOS_URL));
+    .check(Check::Unknown)
+    .default_clients(Ok(VISIONOS_URL))
+    .check(Check::Refused);
     let e = within(chain.resolve(&s, &id())).await.unwrap_err();
     assert!(
         matches!(&e, ResolveError::ToolFailed { stderr_tail, .. } if stderr_tail.contains("VISIONOS")),
@@ -1672,8 +1683,76 @@ async fn a_url_on_probation_is_checked_once_open() {
     )))
     .embedded(Err(failed("ERROR: Requested format is not available")))
     .default_clients(Ok(TV_URL))
+    .check(Check::Refused)
+    .default_clients(Ok(TV_URL))
     .check(Check::Refused);
     let e = within_gates(chain.resolve(&s, &id())).await.unwrap_err();
     assert!(matches!(e, ResolveError::ToolFailed { .. }), "{e:?}");
-    assert_eq!(s.calls(), ["native", "embedded", "default", "check"]);
+    assert_eq!(
+        s.calls(),
+        [
+            "native", "embedded", "default", "check", "update", "default", "check"
+        ]
+    );
+}
+
+/// When the native step gave nothing, a default URL from a client whose URLs are off is
+/// the route left: read past its first MiB, it's handed over if that plays, not thrown away.
+#[tokio::test]
+async fn a_default_url_from_an_off_client_that_plays_is_handed_over() {
+    let s = Script {
+        off: vec!["TVHTML5", "VISIONOS"],
+        ..Script::default()
+    }
+    .native(Err(NativeError::Failed(
+        "every native client is off for now".into(),
+    )))
+    .default_clients(Ok(TV_URL))
+    .check(Check::Plays);
+    s.embedded_off(EMBEDDED_OFF);
+    let chain = Chain::default();
+    assert_eq!(url(within(chain.resolve(&s, &id())).await), TV_URL);
+    assert_eq!(s.calls(), ["native", "default", "check"]);
+    assert_eq!(*s.verdicts.lock().unwrap(), [Check::Plays]);
+}
+
+/// A gated URL on probation whose gate opened late is checked again a second later, and
+/// only that last check is told to its client's health: a native TV one, and a default
+/// one alike.
+#[tokio::test(start_paused = true)]
+async fn a_gated_url_on_probation_tells_only_its_last_check() {
+    let s = Script {
+        probation: vec!["TVHTML5"],
+        ..Script::default()
+    }
+    .native_gated(TV_URL, 5)
+    .check(Check::Refused)
+    .check(Check::Plays);
+    let chain = Chain::default();
+    let r = within_gates(chain.resolve_ahead(&s, &id(), &Notify::new(), Ahead::Later)).await;
+    assert_eq!(url(r), TV_URL);
+    assert_eq!(s.calls(), ["native", "check", "check"]);
+    assert_eq!(*s.verdicts.lock().unwrap(), [Check::Plays]);
+
+    let s = Script {
+        probation: vec!["TVHTML5"],
+        ..Script::default()
+    }
+    .native(Err(NativeError::Failed(
+        "no native client gave a stream".into(),
+    )))
+    .embedded(Err(failed("ERROR: Requested format is not available")))
+    .check(Check::Refused)
+    .check(Check::Plays);
+    s.default
+        .lock()
+        .unwrap()
+        .push_back(Ok(gated_stream(TV_URL, 5)));
+    let r = within_gates(chain.resolve(&s, &id())).await;
+    assert_eq!(url(r), TV_URL);
+    assert_eq!(
+        s.calls(),
+        ["native", "embedded", "default", "check", "check"]
+    );
+    assert_eq!(*s.verdicts.lock().unwrap(), [Check::Plays]);
 }

@@ -37,6 +37,11 @@ async fn the_daily_update_runs_when_the_last_one_is_a_day_old() {
         .unwrap()
         .set_modified(day_old)
         .unwrap();
+    assert!(
+        !r.update_daily().await,
+        "the last one failed: not again within the hour"
+    );
+    *r.update_failed.lock().unwrap() = Some(Instant::now() - UPDATE_AGAIN_AFTER);
     assert!(r.update_daily().await, "a day later");
     assert!(
         !r.helpers_tried(),
@@ -45,7 +50,8 @@ async fn the_daily_update_runs_when_the_last_one_is_a_day_old() {
 }
 
 /// The first failure of a session updates yt-dlp at once, however fresh the daily stamp;
-/// after that, only once the stamp is a day old. No update loop.
+/// after that, only once the stamp is a day old, and an hour after one that failed. No
+/// update loop.
 #[tokio::test]
 async fn the_helpers_are_forced_up_to_date_once_a_session() {
     let home = test_home("update-once");
@@ -71,6 +77,11 @@ async fn the_helpers_are_forced_up_to_date_once_a_session() {
         .unwrap()
         .set_modified(day_old)
         .unwrap();
+    assert!(
+        !r.update_helpers().await,
+        "the last one failed (GitHub out of reach): not again within the hour"
+    );
+    *r.update_failed.lock().unwrap() = Some(Instant::now() - UPDATE_AGAIN_AFTER);
     assert!(r.update_helpers().await, "the daily update, a day later");
 }
 
@@ -630,4 +641,53 @@ fn refusals_turn_a_client_off_for_usable_and_the_epoch() {
     assert_eq!(r.health_epoch(), 3);
     r.route_changed();
     assert!(r.usable(tv) && r.usable(visionos));
+}
+
+/// The signed-in account's URLs (`WEB_REMIX`, the only route for its songs) are left out of
+/// the clients' health: refused, they turn nothing off and stay usable.
+#[test]
+fn a_refused_signed_in_url_turns_nothing_off() {
+    let home = test_home("health-signed");
+    let r = YtDlpResolver::with_native(
+        Sidecars {
+            dir: home.join("sidecars"),
+        },
+        None,
+    );
+    let id = TrackId("h46YpWrg55Q".into());
+    let signed = "https://r1.example/videoplayback?c=WEB_REMIX&id=1";
+    for at_byte in [262_144, 1_048_576, 0, 0, 0] {
+        r.refused(&id, signed, at_byte);
+    }
+    assert!(r.usable(signed));
+    assert_eq!(r.health_epoch(), 0);
+}
+
+/// A URL from a visitor dropped already, refused past its first byte too (the song playing
+/// while the next one's preload was refused), says nothing new: its client stays on
+/// probation, not off, until a fresh visitor's URL is refused.
+#[test]
+fn a_refusal_from_a_visitor_dropped_already_counts_once() {
+    let home = test_home("health-dropped");
+    let native = NativeResolver::with_dirs(home.join("resolver"), "http://127.0.0.1:1").unwrap();
+    let r = YtDlpResolver::with_native(
+        Sidecars {
+            dir: home.join("sidecars"),
+        },
+        Some(native),
+    );
+    let id = TrackId("h46YpWrg55Q".into());
+    let preload = "https://r1.example/videoplayback?c=VISIONOS&id=1";
+    let playing = "https://r1.example/videoplayback?c=VISIONOS&id=2";
+    let fresh = "https://r1.example/videoplayback?c=VISIONOS&id=3";
+    r.clients.issued(preload, 1);
+    r.clients.issued(playing, 1);
+    r.clients.issued(fresh, 2);
+    r.refused(&id, preload, 262_144);
+    let epoch = r.health_epoch();
+    r.refused(&id, playing, 262_144);
+    assert!(r.usable(fresh), "on probation, not off");
+    assert_eq!(r.health_epoch(), epoch, "nothing new");
+    r.refused(&id, fresh, 262_144);
+    assert!(!r.usable(fresh), "a fresh visitor's refusal turns it off");
 }

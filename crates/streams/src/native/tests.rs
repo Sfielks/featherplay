@@ -54,7 +54,7 @@ fn seeded_asking(
     r.set_order(order);
     r.inner.save(&Ready {
         config: config(),
-        player,
+        player: Some(player),
         fetched: SystemTime::now(),
         page: 0,
     });
@@ -168,19 +168,14 @@ async fn a_visionos_answer_with_ads_goes_to_the_embedded_client() {
     assert_eq!(log.lock().unwrap().len(), 2);
 }
 
-/// What the visionOS client won't give for the song's sake (an age check, a song that's
-/// unavailable) doesn't turn it off, nor do songs prepared aside: after as many as would
-/// turn it off, the next click still asks it first.
+/// What the visionOS client won't give for the song's sake (a song that's unavailable)
+/// doesn't turn it off, nor do songs prepared aside: after as many as would turn it off,
+/// the next click still asks it first. (An age check: `the_answer_without_a_stream_...`.)
 #[tokio::test]
 async fn song_refusals_and_resolves_aside_leave_visionos_on() {
-    let age = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm your age"}}"#;
     let gone = r#"{"playabilityStatus":{"status":"ERROR","reason":"This video is unavailable"}}"#;
     let bot = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
-    for (name, answer, aside) in [
-        ("age", age, false),
-        ("gone", gone, false),
-        ("aside", bot, true),
-    ] {
+    for (name, answer, aside) in [("gone", gone, false), ("aside", bot, true)] {
         let (base, log) = two_clients(answer.to_string());
         let (r, _dir) = seeded_with_visionos(&format!("visionos-{name}"), &base);
         for _ in 0..crate::health::FAILURES {
@@ -335,6 +330,8 @@ async fn a_fresh_resolve_uses_a_new_embed_page_once() {
     assert!(bodies[1].contains(&kept), "{}", bodies[1]);
 }
 
+/// A failed request drops the kept page; three pages in a row that can't be fetched turn
+/// the step off, so no request goes out after them.
 #[tokio::test]
 async fn a_failed_request_forgets_the_config_and_three_turn_it_off() {
     let (base, log) = test_server::serve(|_, _, _| (500, String::new()));
@@ -345,7 +342,7 @@ async fn a_failed_request_forgets_the_config_and_three_turn_it_off() {
         r.inner.forget.lock().unwrap().is_some(),
         "the next resolve fetches the embed page"
     );
-    for _ in 0..2 {
+    for _ in 0..MAX_FAILURES {
         let _ = r.resolve(VIDEO, Quality::High).await;
     }
     let n = log.lock().unwrap().len();
@@ -574,10 +571,11 @@ async fn a_new_player_is_installed_behind_the_older_ones_answer() {
     go.send(()).unwrap();
     for _ in 0..500 {
         let st = r.inner.state.lock().await;
-        if st
-            .as_ref()
-            .is_some_and(|st| st.player.key == st.config.player)
-        {
+        if st.as_ref().is_some_and(|st| {
+            st.player
+                .as_ref()
+                .is_some_and(|p| p.key == st.config.player)
+        }) {
             break;
         }
         drop(st);
@@ -610,7 +608,12 @@ async fn a_player_that_couldnt_be_solved_gives_way_to_the_next_one() {
     let (base, log) = new_player_server();
     let (mut r, _dir) = seeded("bad-player", &base);
     r.set_preprocessor(stub(FAKE_PLAYER));
-    r.inner.health.lock().unwrap().bad.insert(config().player);
+    r.inner
+        .health
+        .lock()
+        .unwrap()
+        .bad
+        .insert(config().player, String::new());
     r.resolve(VIDEO, Quality::High).await.unwrap();
     assert!(
         log.lock()
@@ -633,7 +636,7 @@ fn a_player_is_set_aside_for_its_own_failures_and_repeated_timeouts() {
         for e in errors {
             h.solve_failed(&player, e);
         }
-        h.bad.contains(&player)
+        h.bad.contains_key(&player)
     };
     assert!(bad(&["n: TypeError: not a function"]));
     assert!(bad(&[js::OVER_LIMIT]), "a run past the limit");
@@ -642,8 +645,9 @@ fn a_player_is_set_aside_for_its_own_failures_and_repeated_timeouts() {
     assert!(bad(&[js::TIMED_OUT, js::TIMED_OUT]), "timed out again");
 }
 
-/// A first run has no player. The app's start fetches a page and installs its player
-/// (`prepare`), so the first song is one request, as any other.
+/// A first run has no player. The app's start fetches a page and starts installing its
+/// player (`prepare`); a client that needs it waits for that install instead of making it
+/// again, so the first song is one request more, as any other.
 #[tokio::test]
 async fn a_first_run_has_its_player_before_the_first_song() {
     let (base, log) = new_player_server();
@@ -652,18 +656,16 @@ async fn a_first_run_has_its_player_before_the_first_song() {
     r.set_order(&[&clients::EMBEDDED]);
     r.set_preprocessor(stub(FAKE_PLAYER));
     r.prepare().await;
+    assert_eq!(log.lock().unwrap()[0], "GET /embed/?html5=1");
+    r.resolve(VIDEO, Quality::High).await.unwrap();
     assert_eq!(
         *log.lock().unwrap(),
         [
             "GET /embed/?html5=1",
-            "GET /s/player/abcd1234/player_ias.vflset/en_US/base.js"
-        ]
-    );
-    r.resolve(VIDEO, Quality::High).await.unwrap();
-    assert_eq!(
-        log.lock().unwrap().len(),
-        3,
-        "the song asked the player API"
+            "GET /s/player/abcd1234/player_ias.vflset/en_US/base.js",
+            "POST /youtubei/v1/player?prettyPrint=false"
+        ],
+        "the player installed once, then the song asked the player API"
     );
     // With a player there, a start asks nothing.
     let next_start = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
@@ -715,7 +717,8 @@ async fn a_preprocessor_that_cannot_start_leaves_the_work_to_this_process() {
     let dir = home("no-child");
     let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
     r.set_preprocessor(Preprocessor::Child(dir.join("no-such-program.exe")));
-    let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
+    let key = PlayerKey::new("abcd1234", players::Variant::Main).unwrap();
+    let e = r.inner.install_player(&key).await.unwrap_err();
     assert!(e.to_string().contains("EJS"), "{e}");
 }
 
@@ -763,7 +766,7 @@ async fn measure_resolves_and_a_new_player() {
     }
     r.inner.save(&Ready {
         config: config(),
-        player,
+        player: Some(player),
         fetched: SystemTime::now(),
         page: 0,
     });
@@ -803,8 +806,8 @@ async fn measure_resolves_and_a_new_player() {
             .lock()
             .await
             .as_ref()
+            .and_then(|st| st.player.as_ref())
             .unwrap()
-            .player
             .key
             .to_string();
         peak = peak.max(private_mb());
@@ -1123,4 +1126,85 @@ async fn live_clients_read_past_the_first_mib() {
         live_once(&home, "tv_samsung", &[&clients::TV_SAMSUNG], song).await;
         live_once(&home, "tv_downgraded", &[&clients::TV_DOWNGRADED], song).await;
     }
+}
+
+/// A first start after an update has no player of the page's variant yet, and making one
+/// takes up to a minute: visionOS, which needs none, answers meanwhile.
+#[tokio::test]
+async fn visionos_answers_while_the_first_player_is_made() {
+    let kept = config().visitor_data.unwrap();
+    let (base, _log) = test_server::serve(move |method, path, body| {
+        if path.starts_with("/embed/") {
+            (200, EMBED.replace("096efeec", "abcd1234"))
+        } else if method == "POST" && body.contains(r#""VISIONOS""#) && body.contains(&kept) {
+            (200, VISIONOS_PLAYER.to_string())
+        } else if method == "POST" {
+            (200, PLAYER.to_string())
+        } else {
+            (200, "var x={signatureTimestamp:20760};".into())
+        }
+    });
+    let dir = home("first-run-visionos");
+    let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
+    r.set_order(&[&clients::VISIONOS, &clients::EMBEDDED]);
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    r.set_preprocessor(Preprocessor::Stub(Arc::new(move |_: &str| {
+        let _ = wait.lock().unwrap().recv();
+        Ok(FAKE_PLAYER.to_string())
+    })));
+    r.prepare().await;
+    let s = tokio::time::timeout(Duration::from_secs(5), r.resolve(VIDEO, Quality::High))
+        .await
+        .expect("visionOS didn't wait for the player")
+        .unwrap();
+    assert_eq!(client(&s), "VISIONOS");
+    go.send(()).unwrap();
+}
+
+/// What the native step answers when no client gives a stream: visionOS alone refusing
+/// a song isn't `NotAvailable` (no second client said so); an age check ends the resolve
+/// at once; a bot check from visionOS isn't hidden by the embed's answer after it.
+#[tokio::test]
+async fn the_answer_without_a_stream_follows_what_the_clients_said() {
+    let refused =
+        r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"This video is not available"}}"#;
+    let age = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm your age"}}"#;
+    let bot = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
+    let embed = r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Video unavailable"}}"#;
+    let route = |visionos: &'static str| {
+        test_server::serve(move |method, path, body| {
+            match (method, path.split('?').next().unwrap()) {
+                ("POST", "/youtubei/v1/player") if body.contains(r#""VISIONOS""#) => {
+                    (200, visionos.to_string())
+                }
+                ("POST", "/youtubei/v1/player") => (200, embed.to_string()),
+                _ => (404, String::new()),
+            }
+        })
+    };
+
+    let (base, _) = route(refused);
+    let (r, _dir) = seeded_with_visionos("visionos-alone", &base);
+    r.clients().set_off(EMBEDDED, Duration::from_secs(60));
+    let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
+    assert!(matches!(e, NativeError::Skip(_)), "{e:?}");
+
+    let (base, log) = route(age);
+    let (r, _dir) = seeded_with_visionos("visionos-age", &base);
+    for asked in 1..=crate::health::FAILURES as usize + 1 {
+        let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
+        assert!(crate::chain::age_check(&e).is_some(), "{e:?}");
+        assert_eq!(
+            log.lock().unwrap().len(),
+            asked,
+            "visionOS alone, and still on: the song's doing"
+        );
+    }
+
+    let (base, log) = route(bot);
+    let (r, _dir) = seeded_with_visionos("visionos-bot", &base);
+    let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
+    assert!(crate::chain::bot_check(&e).is_some(), "{e:?}");
+    assert_eq!(log.lock().unwrap().len(), 2);
 }

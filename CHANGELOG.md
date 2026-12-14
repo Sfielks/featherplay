@@ -18,7 +18,8 @@ Notable changes to featherplay, newest first. The format follows
   whose challenges need yt-dlp's EJS solver 0.9.0 (bundled now, was 0.8.0) and whose
   timestamp has 8 digits. featherplay fetches the player variant the page names, reads both
   timestamp forms, and keeps each variant's prepared copy apart. The first start after the
-  update prepares the new player once, in the background (about 6 seconds on a fast PC).
+  update prepares the new player once, in the background (about 6 seconds on a fast PC),
+  and songs play meanwhile through the client that needs no player.
 - **Songs no longer stop again and again about 15 s in when YouTube stops serving one kind of
   stream partway**: once featherplay stops using that kind, it also drops the ones it got
   ahead of time (for the next songs, and saved from the last session) and gets the next songs
@@ -32,7 +33,10 @@ Notable changes to featherplay, newest first. The format follows
   no longer tries the embedded player first, which YouTube stopped giving streams to. A
   stream cut off partway gets the next song a fresh visitor, and the kind that was cut off
   is checked further in before it's trusted again, or left alone for half an hour. A kind
-  of stream YouTube no longer gives is left alone for hours, also after a restart.
+  of stream YouTube no longer gives is left alone for hours, also after a restart. A brief
+  network drop, or one way of asking that breaks, never leaves songs with no way to play:
+  a stream yt-dlp finds is checked and used rather than thrown away, and the signed-in
+  account's streams for age-restricted songs are never set aside.
 - **A slow PC no longer loses the built-in resolver to YouTube's bigger players**: preparing
   a player may take up to a minute (was 30 s), as the `tcl` ones take about 60% longer.
 

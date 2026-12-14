@@ -98,8 +98,12 @@ pub(crate) trait Steps: Sync {
     async fn default_clients(&self, id: &TrackId) -> Result<ResolvedStream, ResolveError>;
     /// `yt-dlp -U` after a failure: true when trying again may help.
     async fn update(&self) -> bool;
-    /// Asks for the first byte of `url`.
+    /// Asks for `url`'s first byte, or for 4 KiB past its first MiB when its client is on
+    /// probation or its URLs are off (`ytdlp::far_check`). Only asks: what it says is told
+    /// once, on the last check of the URL (`checked`).
     fn check(&self, url: &str) -> impl Future<Output = Check> + Send;
+    /// What the last check of `url` said, for its client's health (`Chain::opened`).
+    fn checked(&self, _url: &str, _check: Check) {}
     /// A resolve ahead of a click for `id` starts to wait out its native URL's ad gate.
     fn waits_at_gate(&self, _id: &TrackId) {}
     /// The native step as the signed-in account, for an age-restricted song. `None` while
@@ -311,17 +315,20 @@ impl Chain {
         (on, e.doubt_until.is_some_and(|until| now < until))
     }
 
-    /// What `url`'s first byte gets. A URL that was `gated` is asked once more
+    /// What `url`'s check gets (`Steps::check`). A URL that was `gated` is asked once more
     /// `GATE_RECHECK` later when refused: its gate is only known to the second, and the
-    /// engine takes a 403 on an embedded URL as final.
+    /// engine takes a 403 on an embedded URL as final. Only the last answer is told to the
+    /// client's health (`Steps::checked`), so a gate that opened late counts for nothing.
     async fn opened(s: &impl Steps, url: &str, gated: bool) -> Check {
-        match s.check(url).await {
+        let check = match s.check(url).await {
             Check::Refused if gated => {
                 tokio::time::sleep(GATE_RECHECK).await;
                 s.check(url).await
             }
             check => check,
-        }
+        };
+        s.checked(url, check);
+        check
     }
 
     /// A resolve the player waits for: see `run`.
@@ -354,14 +361,13 @@ impl Chain {
     /// 2. The embedded client through yt-dlp, when step 1 failed on our side. Skipped when
     ///    the client said no to the video itself (not embeddable), and while the client is
     ///    off (`Steps::embedded_on`: SABR only since 2026-12-14, its URLs refused).
-    /// 3. yt-dlp's default clients (7-9 s with their ad gate). Its URL from a client that's
-    ///    off (`Steps::usable`) fails it as a yt-dlp failure, which runs `yt-dlp -U` and
-    ///    step 3 again as below; one from a client on probation is checked once open. Not
-    ///    for a video step 1
-    ///    refused for its age check: without cookies these ask for a sign-in too; nor for
-    ///    one both of its clients said isn't available (`NativeError::NotAvailable`). A failure
-    ///    there that a newer yt-dlp may fix runs `yt-dlp -U` (`Steps::update`), then step 3
-    ///    again.
+    /// 3. yt-dlp's default clients (7-9 s with their ad gate). Its URL from a client whose
+    ///    URLs are off (`Steps::usable`), or on probation, is read past its first MiB once
+    ///    open (`default_ready`): the last route, so one that plays is handed over. Not for a
+    ///    video step 1 refused for its age check: without cookies these ask for a sign-in
+    ///    too; nor for one visionOS and another client said isn't available
+    ///    (`NativeError::NotAvailable`). A failure there that a newer yt-dlp may fix (a
+    ///    refused check too) runs `yt-dlp -U` (`Steps::update`), then step 3 again.
     ///
     /// A video any step refused for its age check is asked once more as the signed-in
     /// account, natively, and that answer ends the resolve (`signed_step`): the account is
@@ -551,58 +557,75 @@ impl Chain {
             }
         }
         let turn = self.turn(&mut ahead).await;
-        let mut t = Instant::now();
-        let mut result = Self::default_step(s, id).await;
-        if let Err(e) = &result {
-            log::warn!("{}", stage_failed(id, Stage::Default, e));
-        }
-        if let Some(m) = result.as_ref().err().and_then(ytdlp_age_check) {
+        let t = Instant::now();
+        let answer = Self::default_answer(s, id, "").await;
+        if let Some(m) = answer.as_ref().err().and_then(ytdlp_age_check) {
             drop(turn);
             return self.signed_step(s, id, false, m).await;
         }
-        if let Some(m) = result.as_ref().err().and_then(ytdlp_bot_check) {
+        if let Some(m) = answer.as_ref().err().and_then(ytdlp_bot_check) {
             drop(turn);
             return self.bot_check_step(s, id, false, m).await;
-        }
-        if matches!(result, Err(ResolveError::ToolFailed { .. })) && s.update().await {
-            // The retry is worth it even if the update fails (a transient error).
-            t = Instant::now();
-            result = Self::default_step(s, id).await;
-            if let Err(e) = &result {
-                log::warn!("{} (after yt-dlp -U)", stage_failed(id, Stage::Default, e));
-            }
         }
         drop(turn);
+        let mut result = Self::default_ready(s, id, answer, t).await;
+        if matches!(result, Err(ResolveError::ToolFailed { .. })) && s.update().await {
+            // The retry is worth it even if the update fails (a transient error).
+            let turn = self.turn(&mut ahead).await;
+            let t = Instant::now();
+            let answer = Self::default_answer(s, id, " (after yt-dlp -U)").await;
+            drop(turn);
+            result = Self::default_ready(s, id, answer, t).await;
+        }
         if let Some(m) = result.as_ref().err().and_then(ytdlp_age_check) {
             return self.signed_step(s, id, false, m).await;
         }
         if let Some(m) = result.as_ref().err().and_then(ytdlp_bot_check) {
             return self.bot_check_step(s, id, false, m).await;
-        }
-        if let Ok(stream) = &result {
-            let took = stage_took(id, Stage::Default, t.elapsed(), gate_left(stream));
-            log::info!("{took}");
-            wait_gate(stream).await;
-            if s.on_probation(&stream.url)
-                && Self::opened(s, &stream.url, false).await == Check::Refused
-            {
-                let e = off_client(&stream.url, "was refused at its check");
-                log::warn!("{}", stage_failed(id, Stage::Default, &e));
-                return Err(e);
-            }
         }
         result
     }
 
-    /// Step 3's answer. A URL from a client that's off fails it as a yt-dlp failure would,
-    /// so a newer yt-dlp is tried as for one (its default clients may have moved on).
-    async fn default_step(s: &impl Steps, id: &TrackId) -> Result<ResolvedStream, ResolveError> {
-        let stream = s.default_clients(id).await.map(by(Via::YtDlpDefault))?;
-        if s.usable(&stream.url) {
-            Ok(stream)
-        } else {
-            Err(off_client(&stream.url, "is off for now"))
+    /// Step 3's answer, before its gate and check; a failure is logged with `after`.
+    async fn default_answer(
+        s: &impl Steps,
+        id: &TrackId,
+        after: &str,
+    ) -> Result<ResolvedStream, ResolveError> {
+        let answer = s.default_clients(id).await.map(by(Via::YtDlpDefault));
+        if let Err(e) = &answer {
+            log::warn!("{}{after}", stage_failed(id, Stage::Default, e));
         }
+        answer
+    }
+
+    /// Step 3's URL (asked at `t`) once its gate has passed. One from a client whose URLs
+    /// are off (`Steps::usable`) or on probation is read past its first MiB first: the
+    /// native step gave nothing, so one from an off client that plays is the route left
+    /// (and its client's URLs play again: `Clients::checked`). Refused, or unanswered from
+    /// an off client, the step fails as a yt-dlp failure would, so a newer yt-dlp is tried
+    /// (its default clients may have moved on).
+    async fn default_ready(
+        s: &impl Steps,
+        id: &TrackId,
+        answer: Result<ResolvedStream, ResolveError>,
+        t: Instant,
+    ) -> Result<ResolvedStream, ResolveError> {
+        let stream = answer?;
+        let took = stage_took(id, Stage::Default, t.elapsed(), gate_left(&stream));
+        log::info!("{took}");
+        let gated = wait_gate(&stream).await;
+        let off = !s.usable(&stream.url);
+        if !off && !s.on_probation(&stream.url) {
+            return Ok(stream);
+        }
+        let failed = match Self::opened(s, &stream.url, gated).await {
+            Check::Refused => off_client(&stream.url, "was refused at its check"),
+            Check::Unknown if off => off_client(&stream.url, "is off, and its check got no answer"),
+            Check::Plays | Check::Unknown => return Ok(stream),
+        };
+        log::warn!("{}", stage_failed(id, Stage::Default, &failed));
+        Err(failed)
     }
 
     /// The yt-dlp steps (`ytdlp`) beside the native step tried again (`native_again`), after
@@ -1227,7 +1250,7 @@ async fn wait_gate(stream: &ResolvedStream) -> bool {
 /// The embedded client refused the video for its age check. yt-dlp's other clients ask
 /// for a sign-in then too ("Sign in to confirm your age"), so without cookies a yt-dlp
 /// run only adds ~4 s before the same answer. The client's message, if so.
-fn age_check(e: &NativeError) -> Option<&str> {
+pub(crate) fn age_check(e: &NativeError) -> Option<&str> {
     let NativeError::Skip(m) = e else {
         return None;
     };
@@ -1252,7 +1275,7 @@ fn age_words(m: &str) -> bool {
 /// The embedded client asked to sign in to confirm the viewer isn't a bot (common on VPN
 /// or proxy IPs): anonymous yt-dlp clients hit the same IP bot check, so fall back to the
 /// signed-in account instead. The client's message, if so.
-fn bot_check(e: &NativeError) -> Option<&str> {
+pub(crate) fn bot_check(e: &NativeError) -> Option<&str> {
     let NativeError::Skip(m) = e else {
         return None;
     };
@@ -1285,7 +1308,7 @@ pub(crate) fn bot_words(m: &str) -> bool {
         || low.contains("not a bot")
 }
 
-/// Step 3's URL from `url`'s client, which is off or `why`.
+/// Step 3's URL from `url`'s client, which `why`.
 fn off_client(url: &str, why: &str) -> ResolveError {
     let client = query_param(url, "c").unwrap_or_else(|| "an unnamed client".into());
     ResolveError::ToolFailed {
@@ -1297,7 +1320,7 @@ fn off_client(url: &str, why: &str) -> ResolveError {
 /// The steps of `Chain::resolve`, as the log names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
-    /// The embedded client asked from Rust.
+    /// The native clients asked from Rust (`NativeResolver`).
     Native,
     /// The embedded client through yt-dlp.
     Embedded,

@@ -85,28 +85,48 @@ only the controller loop ever touches the player.
    itself (`--preprocess-player`), and cached by version and variant
    (`players/{id}-{variant}.js`, as yt-dlp keys it, in `crates/streams/src/native/players.rs`).
    The variant is the one the embed page's script names: `main`, or `tcl`, whose
-   `signatureTimestamp` is the 8-digit form ending in `001`. A request that must send the
-   8-digit form asks for the `tcl` variant of its player (`PlayerKey::with_sts_001`). Resolves
-   at once with the same player share one loaded copy of it (12 MB), which answers the
-   player's own challenges first.
-2. **yt-dlp with the embedded client**, if step 1 failed on our side and the embedded
-   client is on.
+   `signatureTimestamp` is the 8-digit form ending in `001`. A client that must send the
+   8-digit form takes the `tcl` variant of the page's player (`PlayerKey::with_sts_001`),
+   installed in the background the first time, and is skipped until it is. A new player is
+   made in the background while an older one answers; with no player of the page's variant
+   at all (a first start, a variant switch), visionOS answers at once and only a client that
+   needs the player waits for that one install (`Inner::player_for`). Resolves at once with
+   the same player share one loaded copy of it (12 MB), which answers the player's own
+   challenges first. An age check from any client ends the step at once; a bot check from
+   any client is its answer when none gives a stream. The step itself goes off for 5
+   minutes only after three pages or players in a row couldn't be fetched; what each client
+   answers is that client's health (below).
+2. **yt-dlp with the embedded client**, if step 1 failed on our side, unless the embedded
+   client's URLs are off or its answers are SABR only.
 3. **yt-dlp's default clients**, with no `--extractor-args`, so they follow yt-dlp's own
-   updates. If that fails in a way a newer yt-dlp might fix, or gives a URL from a client
-   that's off, it runs `yt-dlp -U` and tries once more.
+   updates. A URL from a client whose URLs are off (or on probation) is read past its first
+   MiB once its ad gate has passed, and handed over if that plays: step 1 gave nothing, so
+   it's the route left, never thrown away unread. If the step fails in a way a newer yt-dlp
+   might fix (that check refused included), it runs `yt-dlp -U` and tries once more; a
+   `yt-dlp -U` that failed (GitHub out of reach) isn't run again for an hour.
 
 **Client health** (`crates/streams/src/health.rs`) is kept per client, by the name a URL's
-`c=` carries, whichever step gave the URL. Answers without a stream three times in a row turn
-a client off for 5 minutes; answers without a URL (SABR only) for three songs in a row turn
-it off for 6 hours, kept in `{cache}/resolver/health.json` across restarts. A URL refused at
-its first byte leaves the client on with its next URL checked; a second refusal turns it off.
-A URL refused past its first byte (served only so far) drops the visitor that got it, whose
+`c=` carries, and keeps two things apart: the client's **answers** to the native step, and
+its **URLs**, whichever step gave them. Failing answers only stop the native step asking it
+(yt-dlp asks the same client with its own version, player and visitor, so a broken native TV
+request doesn't block yt-dlp's TV URLs): answers without a stream three times in a row turn
+them off for 5 minutes, and answers without a URL (SABR only) for three songs in a row for 6
+hours, kept in `{cache}/resolver/health.json` across restarts. A request that got no answer
+is the connection's doing and counts for nothing. Refused URLs turn the client's URLs off
+(none handed over, and the native step doesn't ask it): a URL refused at its first byte
+leaves the client on with its next URL checked, and a second refusal turns its URLs off. A
+URL refused past its first byte (served only so far) drops the visitor that got it, whose
 other URLs aren't handed out any more, and puts the client on probation: its next URL is
 read 4 KiB past the first MiB before it's handed over (`ytdlp::far_check`), and a refused
-check or a second such refusal within 30 minutes turns it off for 30 minutes. A client whose
-time off ends comes back on probation. Each time a client goes off or a visitor is dropped,
+check or a second such refusal within 30 minutes turns its URLs off for 30 minutes; a
+refusal of a URL from a visitor dropped already counts for nothing. A check of a gated URL
+is told to the health once, after its recheck. A client whose time off ends comes back on
+probation, and after a time off for refused URLs one refused check turns them off again for
+30 minutes. The signed-in account's client (`WEB_REMIX`) isn't tracked: it's the only route
+for the songs it's asked for. Each time a client goes off or a visitor is dropped,
 `YtDlpResolver::health_epoch` goes up, and the controller drops the streams `usable` turns
-down (see above).
+down (see above). `health.json` is read leniently (a bad entry is skipped, a file over 64 KiB
+ignored) and written as the other saves are, through a temporary file of its own.
 
 Every step asks without the account. A song refused for its age check ("Sign in to
 confirm your age", "this content is age-restricted") is asked once more as the signed-in

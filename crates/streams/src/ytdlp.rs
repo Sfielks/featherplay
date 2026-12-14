@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_core::model::TrackId;
 use featherplay_core::sync::LockExt;
@@ -9,7 +9,7 @@ use tokio::sync::Notify;
 
 use crate::chain::{Chain, Check, Steps};
 use crate::expiry::query_param;
-use crate::health::Clients;
+use crate::health::{Clients, SIGNED};
 use crate::lenient;
 use crate::native::{EMBEDDED, NativeError, NativeResolver, VISIONOS};
 use crate::sidecars::{Installer, tail};
@@ -20,6 +20,9 @@ use crate::{
 use featherplay_proxy::Proxy;
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(45);
+/// After a `yt-dlp -U` that failed (GitHub out of reach), how long before another may run:
+/// else each failing song would run one (up to 2 min) and yt-dlp once more.
+const UPDATE_AGAIN_AFTER: Duration = Duration::from_secs(3600);
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -194,6 +197,8 @@ pub struct YtDlpResolver {
     updating: tokio::sync::Mutex<()>,
     /// Updates run so far, so a caller that waited for another's update can tell.
     updates: AtomicU64,
+    /// When the last `yt-dlp -U` failed, if it did (`UPDATE_AGAIN_AFTER`).
+    update_failed: Mutex<Option<Instant>>,
     /// Downloads the helpers when they're missing (`with_downloads`).
     installer: Option<Installer>,
     /// The `Quality` resolves ask for (`set_quality`), as `quality_to_u8`.
@@ -231,6 +236,7 @@ impl YtDlpResolver {
             forced: AtomicBool::new(false),
             updating: tokio::sync::Mutex::new(()),
             updates: AtomicU64::new(0),
+            update_failed: Mutex::new(None),
             installer: None,
             quality: AtomicU8::new(quality_to_u8(Quality::default())),
             proxy: || None,
@@ -315,9 +321,10 @@ impl YtDlpResolver {
     }
 
     /// Brings yt-dlp up to date after a failure: at once the first time in a session, then
-    /// only when the last update is a day old, so failing songs can't loop on `yt-dlp -U`.
-    /// True when an update ran during the call (this one's, or one it waited for), so
-    /// trying again may help; a failed update counts, the error being transient or not.
+    /// only when the last update is a day old, so failing songs can't loop on `yt-dlp -U`;
+    /// after one that failed, not for `UPDATE_AGAIN_AFTER`. True when an update ran during
+    /// the call (this one's, or one it waited for), so trying again may help; a failed
+    /// update counts, the error being transient or not.
     pub async fn update_helpers(&self) -> bool {
         let before = self.updates.load(Ordering::SeqCst);
         let _held = self.updating.lock().await;
@@ -325,14 +332,38 @@ impl YtDlpResolver {
             return true;
         }
         let force = !self.forced.swap(true, Ordering::SeqCst);
-        if !force && self.sidecars.updated_recently() {
+        if !force && (self.sidecars.updated_recently() || self.update_failed_lately()) {
             return false;
         }
-        if let Err(e) = self.sidecars.update(force).await {
-            log::warn!("yt-dlp -U failed: {e}");
-        }
-        self.updates.fetch_add(1, Ordering::SeqCst);
+        let updated = self.sidecars.update(force).await;
+        self.updated(
+            updated
+                .as_ref()
+                .err()
+                .map(|e| format!("yt-dlp -U failed: {e}")),
+        );
         true
+    }
+
+    /// Whether a `yt-dlp -U` failed within `UPDATE_AGAIN_AFTER`.
+    fn update_failed_lately(&self) -> bool {
+        self.update_failed
+            .lock_or_recover()
+            .is_some_and(|at| at.elapsed() < UPDATE_AGAIN_AFTER)
+    }
+
+    /// A `yt-dlp -U` ended, failing with `failed` (the log line) or not.
+    fn updated(&self, failed: Option<String>) {
+        let mut at = self.update_failed.lock_or_recover();
+        match failed {
+            Some(line) => {
+                log::warn!("{line}");
+                *at = Some(Instant::now());
+            }
+            None => *at = None,
+        }
+        drop(at);
+        self.updates.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The daily `yt-dlp -U`, when the helpers are there and the last update (or the first
@@ -340,18 +371,25 @@ impl YtDlpResolver {
     /// a song starts a day later. True when it ran (a failed run too: offline, it waits for
     /// the next ask). It doesn't count as the update after a failure (`update_helpers`).
     pub async fn update_daily(&self) -> bool {
-        if !self.sidecars.installed() || self.sidecars.updated_recently() {
+        if !self.sidecars.installed()
+            || self.sidecars.updated_recently()
+            || self.update_failed_lately()
+        {
             return false;
         }
         let _held = self.updating.lock().await;
-        if self.sidecars.updated_recently() {
+        if self.sidecars.updated_recently() || self.update_failed_lately() {
             return false;
         }
-        match self.sidecars.update_if_stale().await {
-            Ok(()) => log::info!("yt-dlp -U (daily) done"),
-            Err(e) => log::warn!("yt-dlp -U (daily) failed: {e}"),
+        let updated = self.sidecars.update_if_stale().await;
+        if updated.is_ok() {
+            log::info!("yt-dlp -U (daily) done");
         }
-        self.updates.fetch_add(1, Ordering::SeqCst);
+        self.updated(
+            updated
+                .err()
+                .map(|e| format!("yt-dlp -U (daily) failed: {e}")),
+        );
         true
     }
 
@@ -373,16 +411,28 @@ impl YtDlpResolver {
     /// URL counts as `Chain::refused` says (the native step starts from a fresh embed page
     /// then, checked; refused twice, `id` skips it for a while), another client's as
     /// `Clients::refused_at_start` says, whichever step gave it (yt-dlp's default clients
-    /// include visionOS and a TV).
+    /// include visionOS and a TV). A URL from a visitor dropped already says nothing new,
+    /// and the signed-in account's (`WEB_REMIX`, the only route for its songs) is left out
+    /// of the clients' health: the song is just resolved again.
     pub fn refused(&self, id: &TrackId, url: &str, at_byte: u64) {
         let Some(client) = query_param(url, "c") else {
             return;
         };
-        if at_byte > 0 {
-            if let Some(n) = &self.native {
-                n.drop_visitor(url);
+        if client == SIGNED {
+            log::info!(
+                "resolve {}: a signed-in URL was refused at byte {at_byte}",
+                id.0
+            );
+        } else if at_byte > 0 {
+            let fresh = self.native.as_ref().is_none_or(|n| n.drop_visitor(url));
+            if fresh {
+                self.clients.refused_midstream(&client);
+            } else {
+                log::info!(
+                    "resolve {}: a {client} URL of a visitor dropped already was refused",
+                    id.0
+                );
             }
-            self.clients.refused_midstream(&client);
         } else if client == EMBEDDED {
             if self.chain.refused(id, url)
                 && let Some(n) = &self.native
@@ -675,25 +725,28 @@ impl Steps for Live<'_> {
         self.r.update_helpers().await
     }
 
-    /// A URL whose client is on probation is checked past its first MiB (`far_check`), and
-    /// the answer goes to its health; others at their first byte, and a refused visionOS
-    /// one counts as a refusal (`Clients::refused_at_start`).
+    /// A URL whose client is on probation, or whose URLs are off, is read past its first
+    /// MiB (`far_check`); others at their first byte.
     async fn check(&self, url: &str) -> Check {
-        let client = query_param(url, "c");
-        let far = client
-            .as_deref()
-            .is_some_and(|c| self.r.clients.on_probation(c));
-        let check = match check_client() {
+        let far = query_param(url, "c").is_some_and(|c| self.r.clients.far_check(&c));
+        match check_client() {
             Some(http) if far => far_check(&http, url).await,
             Some(http) => first_byte(&http, url).await,
             None => Check::Unknown,
-        };
-        match client.as_deref() {
-            Some(c) if far => self.r.clients.checked(c, check),
-            Some(VISIONOS) if check == Check::Refused => self.r.clients.refused_at_start(VISIONOS),
-            _ => {}
         }
-        check
+    }
+
+    /// A far check's verdict goes to its client's health; a refused first byte of a
+    /// visionOS URL counts as a refusal (`Clients::refused_at_start`).
+    fn checked(&self, url: &str, check: Check) {
+        let Some(client) = query_param(url, "c") else {
+            return;
+        };
+        if self.r.clients.far_check(&client) {
+            self.r.clients.checked(&client, check);
+        } else if client == VISIONOS && check == Check::Refused {
+            self.r.clients.refused_at_start(VISIONOS);
+        }
     }
 
     fn usable(&self, url: &str) -> bool {
@@ -704,8 +757,10 @@ impl Steps for Live<'_> {
         query_param(url, "c").is_some_and(|c| self.r.clients.on_probation(&c))
     }
 
+    /// yt-dlp asks it with its own version and visitor: only its URLs refused, or its
+    /// answers SABR only, say yt-dlp's run would fail too.
     fn embedded_on(&self) -> bool {
-        self.r.clients.on(EMBEDDED)
+        self.r.clients.urls_on(EMBEDDED) && !self.r.clients.sabr_only(EMBEDDED)
     }
 
     fn embedded_off(&self, time: Duration) {
@@ -791,7 +846,7 @@ fn quality_to_u8(q: Quality) -> u8 {
 /// A step for `YtDlpResolver::probe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probe<'a> {
-    /// Step 1: the embedded client asked from Rust.
+    /// Step 1: the native clients asked from Rust (`NativeResolver`).
     Native,
     /// Step 2: the embedded client through yt-dlp, with the app's `--extractor-args`.
     Embedded,

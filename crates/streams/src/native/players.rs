@@ -229,7 +229,7 @@ pub(super) fn install(
 /// installs of a player, or two saves of the state) each rename their own.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
-pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let part = path.with_extension(format!(
         "{}-{}.part",
         std::process::id(),

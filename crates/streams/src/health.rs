@@ -1,32 +1,41 @@
-//! How each InnerTube client's stream URLs fare, keyed by the client's name as a URL's `c=`
-//! names it (`VISIONOS`, `TVHTML5`, `WEB_EMBEDDED_PLAYER`, ...), whichever step gave the
-//! URL: the native step asks only the clients that are on, a yt-dlp URL from a client that
-//! is off counts as a failed step, and the controller hands out a kept URL only while its
-//! client is on (`YtDlpResolver::usable`).
+//! How each InnerTube client fares, keyed by the client's name as a URL's `c=` names it
+//! (`VISIONOS`, `TVHTML5`, `WEB_EMBEDDED_PLAYER`, ...). Two things are kept apart:
+//!
+//! - **its answers** to the native step (`on`): failing ones only stop the native step
+//!   asking it. They say nothing of the URLs the same client gives yt-dlp, which asks it
+//!   with its own version, player and visitor.
+//! - **its URLs** (`urls_on`, `usable`), whichever step gave them: refused ones stop every
+//!   URL from it being handed over, a yt-dlp URL included (unless a read past its first MiB
+//!   plays: `Chain::default_ready`), and the native step doesn't ask it either.
+//!
+//! The signed-in music web player (`SIGNED`, `WEB_REMIX`) isn't tracked: it's the only
+//! route for the songs it's asked for, and its URLs are never turned down here.
 //!
 //! The rules, for each client:
 //!
 //! - **Answers without a stream** (a sign-in it asks for, an error, a config YouTube no
-//!   longer takes) `FAILURES` in a row turn it off for `OFF_FOR`. Songs it can't give (made
-//!   for kids, no such format, an age check) don't count, and "This video is unavailable"
-//!   counts once it's said of `FAILURES` different songs in a row.
+//!   longer takes) `FAILURES` in a row turn its answers off for `OFF_FOR`. Songs it can't
+//!   give (made for kids, no such format, an age check) don't count, nor does a request
+//!   that got no answer (the connection's doing, not the client's), and "This video is
+//!   unavailable" counts once it's said of `FAILURES` different songs in a row.
 //! - **Answers whose format has no URL** (SABR only) for `NO_URL_SONGS` songs in a row turn
-//!   it off for `NO_URL_OFF`, kept across restarts (`{home}/resolver/health.json`): the
+//!   its answers off for `NO_URL_OFF`, kept across restarts (`{home}/resolver/health.json`): the
 //!   embedded client has answered so for every song since 2026-12-14, and each answer cost a
 //!   request and a fresh embed page.
 //! - **A URL refused at its first byte**: the first within `REFUSALS_WITHIN` leaves the
 //!   client on, its next URL checked first (on 2026-11-18 one visionOS URL of 22 from one
 //!   visitor was refused, the others played, and 30 min without visionOS cost 6-7 s on each
-//!   song whose other answer had ads); a second turns it off for `OFF_FOR`, a third and
-//!   later ones for `REFUSED_FOR`.
+//!   song whose other answer had ads); a second turns its URLs off for `OFF_FOR`, a third
+//!   and later ones for `REFUSED_FOR`.
 //! - **A URL refused past its first byte** (served only so far: visionOS URLs from byte
 //!   262144 and 1048576 on 2026-12-14, in one install while a fresh one's played to the
 //!   end): the visitor that got it is dropped (`NativeResolver::drop_visitor`, its URLs no
 //!   longer handed out) and the client goes on probation: its next URL is checked with a
-//!   read past the first MiB (`FarCheck`). A second such refusal within `REFUSALS_WITHIN`,
-//!   or a refused check, turns it off for `REFUSED_FOR`.
+//!   read past the first MiB (`ytdlp::far_check`). A second such refusal within
+//!   `REFUSALS_WITHIN`, or a refused check, turns its URLs off for `REFUSED_FOR`. A refusal
+//!   of a URL from a visitor dropped already says nothing new and doesn't count.
 //! - **When a time off ends** the client comes back on probation, and one more failure of
-//!   the kind that turned it off turns it off again.
+//!   the kind that turned it off turns it off again (a refused URL: for `REFUSED_FOR`).
 //!
 //! `epoch` goes up each time a client goes off or a visitor is dropped, so the controller
 //! knows to drop the kept streams that are no longer usable.
@@ -42,7 +51,10 @@ use featherplay_core::sync::LockExt;
 use crate::ResolvedStream;
 use crate::chain::Check;
 use crate::expiry::query_param;
-use crate::native::{NativeError, song_not_client};
+use crate::native::{NativeError, song_not_client, write_atomic};
+
+/// The signed-in account's music web player (`NativeResolver::resolve_signed`): not tracked.
+pub(crate) const SIGNED: &str = "WEB_REMIX";
 
 /// Answers in a row without a stream that turn a client off.
 pub(crate) const FAILURES: u32 = 3;
@@ -61,8 +73,14 @@ const NO_URL_SONGS: usize = 3;
 const NO_URL_OFF: Duration = Duration::from_secs(6 * 3600);
 /// Native URLs remembered with the page (visitor) that got them, for `drop_page`.
 const ISSUED: usize = 256;
+/// `health.json` past this size isn't read: it holds a few entries of ~40 bytes.
+const SAVED_MAX: u64 = 64 * 1024;
+/// Entries of `health.json` read at most, and the longest client name taken.
+const SAVED_CLIENTS: usize = 32;
+const NAME_MAX: usize = 64;
 
-/// Why a client is off: what turns it off again at once once it's back.
+/// Why a client is off: what turns it off again at once once it's back. `Failures` and
+/// `NoUrl` turn its answers off, `Refused` its URLs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Why {
     Failures,
@@ -72,9 +90,14 @@ enum Why {
 
 #[derive(Default)]
 struct Client {
-    off_until: Option<(Instant, Why)>,
-    /// The next URL is checked before it's handed over (`FarCheck`).
+    /// Until when the native step doesn't ask it (`Why::Failures` or `Why::NoUrl`).
+    answers_off: Option<(Instant, Why)>,
+    /// Until when no URL from it is handed over, nor is it asked (`Why::Refused`).
+    urls_off: Option<Instant>,
+    /// The next URL is checked before it's handed over (`ytdlp::far_check`).
     probation: bool,
+    /// Back from a time off for refused URLs: the next refusal turns them off again.
+    refused_again: bool,
     failures: u32,
     /// The songs "This video is unavailable" was said of since the last stream.
     unavailable: Vec<String>,
@@ -90,33 +113,46 @@ struct Client {
 }
 
 impl Client {
-    fn is_off(&self, now: Instant) -> bool {
-        self.off_until.is_some_and(|(until, _)| now < until)
+    fn urls_off(&self, now: Instant) -> bool {
+        self.urls_off.is_some_and(|until| now < until)
     }
 
-    /// Off for `time` (or longer, if it's off for longer already).
+    /// Whether the native step may not ask it.
+    fn is_off(&self, now: Instant) -> bool {
+        self.urls_off(now) || self.answers_off.is_some_and(|(until, _)| now < until)
+    }
+
+    /// Off for `time` (or longer, if it's off for longer already): its URLs for
+    /// `Why::Refused`, else its answers.
     fn off(&mut self, time: Duration, why: Why) {
         let until = Instant::now() + time;
-        if self.off_until.is_none_or(|(t, _)| t < until) {
-            self.off_until = Some((until, why));
+        if why == Why::Refused {
+            if self.urls_off.is_none_or(|t| t < until) {
+                self.urls_off = Some(until);
+            }
+            self.probation = false;
+            self.refused_again = false;
+        } else if self.answers_off.is_none_or(|(t, _)| t < until) {
+            self.answers_off = Some((until, why));
         }
-        self.probation = false;
     }
 
-    /// A time off that ended: back on probation, one failure from off again.
+    /// Times off that ended: back on probation, one failure from off again.
     fn back(&mut self, now: Instant) {
-        let Some((until, why)) = self.off_until else {
-            return;
-        };
-        if now < until {
-            return;
+        if let Some((until, why)) = self.answers_off
+            && now >= until
+        {
+            self.answers_off = None;
+            self.probation = true;
+            match why {
+                Why::NoUrl => self.no_url_again = true,
+                Why::Failures | Why::Refused => self.failures = FAILURES - 1,
+            }
         }
-        self.off_until = None;
-        self.probation = true;
-        match why {
-            Why::Failures => self.failures = FAILURES - 1,
-            Why::Refused => {}
-            Why::NoUrl => self.no_url_again = true,
+        if self.urls_off.is_some_and(|until| now >= until) {
+            self.urls_off = None;
+            self.probation = true;
+            self.refused_again = true;
         }
     }
 }
@@ -137,17 +173,15 @@ pub(crate) struct Clients {
     issued: Mutex<Issued>,
     /// Where the long times off are kept (`NO_URL_OFF`); `None` in tests that don't care.
     file: Option<PathBuf>,
+    /// Held across a save, so an older snapshot never lands after a newer one.
+    saving: Mutex<()>,
 }
 
 impl Clients {
     /// The health kept in `file`, if any: clients still off for SABR-only answers stay off.
     pub(crate) fn load(file: Option<PathBuf>) -> Self {
         let mut clients = HashMap::new();
-        let saved = file
-            .as_ref()
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|s| serde_json::from_str::<HashMap<String, u64>>(&s).ok())
-            .unwrap_or_default();
+        let saved = file.as_deref().map(read_saved).unwrap_or_default();
         let (now, wall) = (Instant::now(), SystemTime::now());
         for (name, until) in saved {
             let left = crate::unix_secs(until)
@@ -157,7 +191,7 @@ impl Clients {
                 clients.insert(
                     name,
                     Client {
-                        off_until: Some((now + left, Why::NoUrl)),
+                        answers_off: Some((now + left, Why::NoUrl)),
                         ..Client::default()
                     },
                 );
@@ -168,6 +202,7 @@ impl Clients {
             epoch: AtomicU64::new(0),
             issued: Mutex::default(),
             file,
+            saving: Mutex::new(()),
         }
     }
 
@@ -188,20 +223,50 @@ impl Clients {
         f(c)
     }
 
-    /// Whether the native step may ask `name`, or a URL from it may be handed over.
+    /// Whether the native step may ask `name`: neither its answers nor its URLs are off.
     pub(crate) fn on(&self, name: &str) -> bool {
         self.with(name, |c| !c.is_off(Instant::now()))
     }
 
+    /// Whether `name`'s URLs may be handed over, whichever step got them.
+    pub(crate) fn urls_on(&self, name: &str) -> bool {
+        name == SIGNED || self.with(name, |c| !c.urls_off(Instant::now()))
+    }
+
+    /// Whether `name`'s answers are off for being SABR only (`NO_URL_OFF`).
+    pub(crate) fn sabr_only(&self, name: &str) -> bool {
+        self.with(
+            name,
+            |c| matches!(c.answers_off, Some((until, Why::NoUrl)) if Instant::now() < until),
+        )
+    }
+
     /// Whether `name`'s next URL is to be checked before it's handed over.
     pub(crate) fn on_probation(&self, name: &str) -> bool {
-        self.with(name, |c| c.probation)
+        name != SIGNED && self.with(name, |c| c.probation)
+    }
+
+    /// Whether a URL from `name` is read past its first MiB before it's handed over: on
+    /// probation, or its URLs are off (a yt-dlp URL that plays then is the only route left).
+    pub(crate) fn far_check(&self, name: &str) -> bool {
+        name != SIGNED && self.with(name, |c| c.probation || c.urls_off(Instant::now()))
     }
 
     /// Off for `time` from now (`why` decides what turns it off again once it's back).
     fn off(&self, name: &str, time: Duration, why: Why) {
+        if name == SIGNED {
+            return;
+        }
         self.with(name, |c| c.off(time, why));
-        log::info!("client {name} off for {} min", time.as_secs().div_ceil(60));
+        let what = if why == Why::Refused {
+            "URLs"
+        } else {
+            "answers"
+        };
+        log::info!(
+            "client {name}'s {what} off for {} min",
+            time.as_secs().div_ceil(60)
+        );
         self.bump();
         if why == Why::NoUrl {
             self.save();
@@ -218,7 +283,10 @@ impl Clients {
     pub(crate) fn usable(&self, url: &str) -> bool {
         let on = query_param(url, "c").is_none_or(|name| {
             let clients = self.clients.lock_or_recover();
-            clients.get(&name).is_none_or(|c| !c.is_off(Instant::now()))
+            name == SIGNED
+                || clients
+                    .get(&name)
+                    .is_none_or(|c| !c.urls_off(Instant::now()))
         });
         on && {
             let issued = self.issued.lock_or_recover();
@@ -252,10 +320,13 @@ impl Clients {
     }
 
     /// `page`'s visitor was dropped after a URL it got was refused past its first byte: its
-    /// other URLs aren't handed out.
-    pub(crate) fn drop_page(&self, page: u64) {
-        self.issued.lock_or_recover().dropped.insert(page);
-        self.bump();
+    /// other URLs aren't handed out. False when it was dropped already (nothing changes).
+    pub(crate) fn drop_page(&self, page: u64) -> bool {
+        let fresh = self.issued.lock_or_recover().dropped.insert(page);
+        if fresh {
+            self.bump();
+        }
+        fresh
     }
 
     /// Counts `name`'s answer for `video` (see the module docs). `counts`: false for a song
@@ -268,6 +339,9 @@ impl Clients {
         answer: &Result<ResolvedStream, NativeError>,
         counts: bool,
     ) {
+        if name == SIGNED {
+            return;
+        }
         let off = self.with(name, |c| match answer {
             Ok(_) => {
                 c.failures = 0;
@@ -276,7 +350,9 @@ impl Clients {
                 c.no_url_again = false;
                 None
             }
+            // The connection's doing: says nothing of the client.
             Err(_) if !counts => None,
+            Err(NativeError::Network(_)) => None,
             Err(NativeError::NoUrl(_)) => {
                 if !c.no_url.iter().any(|v| v == video) {
                     c.no_url.push(video.to_string());
@@ -314,8 +390,14 @@ impl Clients {
 
     /// A URL from `name` was refused (HTTP 403) at its first byte (see the module docs).
     pub(crate) fn refused_at_start(&self, name: &str) {
+        if name == SIGNED {
+            return;
+        }
         let off = self.with(name, |c| {
             let now = Instant::now();
+            if c.refused_again {
+                return Some(REFUSED_FOR);
+            }
             if c.refused_at
                 .is_none_or(|at| now.duration_since(at) > REFUSALS_WITHIN)
             {
@@ -339,9 +421,13 @@ impl Clients {
     /// A URL from `name` was refused past its first byte (see the module docs). The caller
     /// drops the visitor that got it.
     pub(crate) fn refused_midstream(&self, name: &str) {
+        if name == SIGNED {
+            return;
+        }
         let off = self.with(name, |c| {
             let now = Instant::now();
             let again = c.probation
+                || c.refused_again
                 || c.midstream_at
                     .is_some_and(|at| now.duration_since(at) <= REFUSALS_WITHIN);
             c.midstream_at = Some(now);
@@ -356,22 +442,35 @@ impl Clients {
         }
     }
 
-    /// What the check of a URL from `name` on probation said: one that plays ends the
-    /// probation; a refused one turns the client off (a refusal past the first byte if one
-    /// put it on probation, else one at its first byte); no answer leaves it as it was.
+    /// What the far check (`far_check`) of a URL from `name` said, once per URL: one that
+    /// plays ends the probation, and a time off for refused URLs (the URL reads past its
+    /// first MiB: they play again); a refused one turns its URLs off (for `REFUSED_FOR` if
+    /// a refusal past the first byte or a time off put it on probation, else as one at its
+    /// first byte); no answer leaves it as it was.
     pub(crate) fn checked(&self, name: &str, check: Check) {
+        if name == SIGNED {
+            return;
+        }
         match check {
-            Check::Plays => self.with(name, |c| c.probation = false),
+            Check::Plays => self.with(name, |c| {
+                c.probation = false;
+                c.refused_again = false;
+                c.urls_off = None;
+            }),
             Check::Unknown => {}
             Check::Refused => {
-                let midstream = self.with(name, |c| {
-                    c.midstream_at
-                        .is_some_and(|at| at.elapsed() <= REFUSALS_WITHIN)
+                let now = Instant::now();
+                let (off, midstream) = self.with(name, |c| {
+                    let midstream = c.refused_again
+                        || c.midstream_at
+                            .is_some_and(|at| now.duration_since(at) <= REFUSALS_WITHIN);
+                    (c.urls_off(now), midstream)
                 });
-                if midstream {
-                    self.off(name, REFUSED_FOR, Why::Refused);
-                } else {
-                    self.refused_at_start(name);
+                // Off already: nothing new.
+                match (off, midstream) {
+                    (true, _) => {}
+                    (false, true) => self.off(name, REFUSED_FOR, Why::Refused),
+                    (false, false) => self.refused_at_start(name),
                 }
             }
         }
@@ -381,9 +480,15 @@ impl Clients {
     /// old route says nothing of the new one. A client off for SABR-only answers stays off:
     /// that's the client's, not the route's.
     pub(crate) fn route_changed(&self) {
-        self.clients
-            .lock_or_recover()
-            .retain(|_, c| matches!(c.off_until, Some((_, Why::NoUrl))));
+        let mut clients = self.clients.lock_or_recover();
+        clients.retain(|_, c| matches!(c.answers_off, Some((_, Why::NoUrl))));
+        for c in clients.values_mut() {
+            *c = Client {
+                answers_off: c.answers_off,
+                ..Client::default()
+            };
+        }
+        drop(clients);
         self.issued.lock_or_recover().dropped.clear();
     }
 
@@ -392,12 +497,13 @@ impl Clients {
         let Some(file) = &self.file else {
             return;
         };
+        let _saving = self.saving.lock_or_recover();
         let (now, wall) = (Instant::now(), SystemTime::now());
         let saved: HashMap<String, u64> = self
             .clients
             .lock_or_recover()
             .iter()
-            .filter_map(|(name, c)| match c.off_until {
+            .filter_map(|(name, c)| match c.answers_off {
                 Some((until, Why::NoUrl)) if now < until => {
                     let at = wall + (until - now);
                     let secs = at.duration_since(UNIX_EPOCH).ok()?.as_secs();
@@ -409,12 +515,16 @@ impl Clients {
         let Ok(json) = serde_json::to_string(&saved) else {
             return;
         };
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, json)
-            .and_then(|()| std::fs::rename(&tmp, file))
-            .is_err()
-        {
-            log::warn!("couldn't save the clients' health to {}", file.display());
+        let written = match file.parent() {
+            Some(dir) => std::fs::create_dir_all(dir),
+            None => Ok(()),
+        }
+        .and_then(|()| write_atomic(file, json.as_bytes()));
+        if let Err(e) = written {
+            log::warn!(
+                "couldn't save the clients' health to {}: {e}",
+                file.display()
+            );
         }
     }
 
@@ -428,10 +538,56 @@ impl Clients {
     #[cfg(test)]
     pub(crate) fn end_off(&self, name: &str) {
         let mut clients = self.clients.lock_or_recover();
-        if let Some((until, _)) = clients.get_mut(name).and_then(|c| c.off_until.as_mut()) {
-            *until = Instant::now();
+        if let Some(c) = clients.get_mut(name) {
+            let now = Instant::now();
+            if let Some((until, _)) = c.answers_off.as_mut() {
+                *until = now;
+            }
+            if let Some(until) = c.urls_off.as_mut() {
+                *until = now;
+            }
         }
     }
+
+    /// For tests: `name`'s URLs off for `time`, as after refused ones.
+    #[cfg(test)]
+    pub(crate) fn set_urls_off(&self, name: &str, time: Duration) {
+        self.off(name, time, Why::Refused);
+    }
+}
+
+/// The entries of `file` (`health.json`), if it's there and not too big.
+fn read_saved(file: &std::path::Path) -> Vec<(String, u64)> {
+    use std::io::Read;
+    let mut text = String::new();
+    let read =
+        std::fs::File::open(file).and_then(|f| f.take(SAVED_MAX + 1).read_to_string(&mut text));
+    if read.is_err() || text.len() as u64 > SAVED_MAX {
+        return Vec::new();
+    }
+    parse_saved(&text)
+}
+
+/// `health.json`'s entries (client name, until when in unix seconds), leniently: an entry
+/// whose name isn't a client's (`A-Z`, `0-9`, `_`) or whose value isn't a whole number of
+/// seconds is skipped, and only the first `SAVED_CLIENTS` are taken.
+fn parse_saved(text: &str) -> Vec<(String, u64)> {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) else {
+        return Vec::new();
+    };
+    map.into_iter()
+        .filter(|(name, _)| client_name(name))
+        .filter_map(|(name, until)| Some((name, until.as_u64()?)))
+        .take(SAVED_CLIENTS)
+        .collect()
+}
+
+/// Whether `name` looks like an InnerTube client's name, as a URL's `c=` has it.
+fn client_name(name: &str) -> bool {
+    (1..=NAME_MAX).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
 }
 
 fn hash(url: &str) -> u64 {

@@ -24,11 +24,12 @@ impl Inner {
 
     pub(super) fn load(&self) -> Option<Ready> {
         let (config, v) = self.saved()?;
-        let active = PlayerKey::parse(v["active"].as_str()?)?;
-        if active.variant != config.player.variant {
-            return None;
-        }
-        let player = installed(&self.dir.join("players"), &active)?;
+        // None while the page's first player of its variant was being installed.
+        let player = v["active"]
+            .as_str()
+            .and_then(PlayerKey::parse)
+            .filter(|active| active.variant == config.player.variant)
+            .and_then(|active| installed(&self.dir.join("players"), &active));
         Some(Ready {
             config,
             player,
@@ -43,7 +44,7 @@ impl Inner {
             "visitor_data": r.config.visitor_data,
             "host_flags": r.config.host_flags,
             "player": r.config.player.to_string(),
-            "active": r.player.key.to_string(),
+            "active": r.player.as_ref().map(|p| p.key.to_string()),
             "fetched": r.fetched.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         });
         let _ = std::fs::create_dir_all(&self.dir)

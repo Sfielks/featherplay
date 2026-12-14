@@ -26,8 +26,8 @@ pub(crate) enum Sts {
     /// The kept page's player's, whichever variant it is.
     Player,
     /// The 8-digit form that ends in `001` (yt-dlp's `FORCE_STS_SUFFIX`), which only a `tcl`
-    /// player has: the client is skipped while the kept player isn't one, and that player
-    /// is installed in the background.
+    /// player has: on a page whose player isn't one, the client takes the `tcl` variant of
+    /// it (`Inner::player_for`), skipped while that's installed in the background.
     #[cfg_attr(not(test), expect(dead_code, reason = "the spare TV client's"))]
     Suffix001,
 }

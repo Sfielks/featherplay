@@ -8,16 +8,20 @@
 //! - Each player variant is downloaded and preprocessed once, with yt-dlp's EJS solver
 //!   scripts (`ejs/`) in QuickJS (`js`), into `{home}/resolver/players/{id}-{variant}.js`: the cached
 //!   transform, with its bytecode beside it. The last `KEEP_PLAYERS` are kept.
-//!   Preprocessing takes seconds, so it never sits in front of a song: a page that names
-//!   a new player is answered with an older one while the new one is made in the
-//!   background, and a first run makes its player at startup (`prepare`).
+//!   Preprocessing takes seconds, so it never sits in front of a client that needs no
+//!   player (visionOS): a page that names a new player is answered with an older one while
+//!   the new one is made in the background, a first run starts making its player at startup
+//!   (`prepare`), and with no player of the page's variant at all, only a client that needs
+//!   one waits for it (`Inner::player_for`).
 //! - A resolve asks the clients of `clients::ORDER` one after the other, with the kept
 //!   page's visitor, until one gives a stream: the visionOS app (no ads before the song,
 //!   URLs without challenges, so no player needed), then a TV (`TVHTML5`: URLs that play
 //!   to the end, mostly after ~5 s of ads, which a resolve ahead waits out), then the
 //!   embedded player (SABR only since 2026-12-14). It skips a client that's off
 //!   (`crate::health`: refused URLs, failing answers, answers without URLs) and checks the
-//!   URL of one on probation before it hands it over (`Inner::checked`).
+//!   URL of one on probation before it hands it over (`Inner::checked`). An age check ends
+//!   the resolve at once (no anonymous client plays the song), and a bot check from any
+//!   client is what the resolve answers when none gives a stream.
 //! - A client that needs the player loads it in QuickJS on a thread of its own (~20 ms
 //!   from the bytecode) while the player API request runs, and hands it the `n` and `sig`
 //!   challenges once the answer is in (~1 ms).
@@ -50,6 +54,7 @@ use crate::js::{self, Solver};
 use crate::{Preprocessor, Quality, ResolvedStream, SignedPlayer, Via};
 use clients::{Ads, Client, Sts};
 use embed::parse_embed_page;
+pub(crate) use players::write_atomic;
 use players::{PlayerKey, PreprocessError, install, installed, newest, player_sts, warm};
 use request::finish;
 pub(crate) use request::{Answers, parse_player_response};
@@ -74,10 +79,9 @@ const PREPROCESS_TIMEOUT: Duration = Duration::from_secs(75);
 const KEEP_PLAYERS: usize = 3;
 /// A temporary file in the players' folder this old belongs to no save still running.
 const STRAY_AFTER: Duration = Duration::from_secs(600);
-/// After this many failures in a row, resolves go straight to yt-dlp for `OFF_FOR`, and
-/// then one failure turns it off again. Resolves at once from one page that fail count
-/// once: on 2026-11-09 a start's three resolves failed together on one bad visitor, and
-/// 30 min off cost every song 2.6-10.8 s, while each fresh visitor got URLs.
+/// After this many failures in a row to get a page or a player (the step's own, not a
+/// client's: `crate::health` keeps those), resolves go straight to yt-dlp for `OFF_FOR`,
+/// and then one failure turns it off again.
 const MAX_FAILURES: u32 = 3;
 const OFF_FOR: Duration = Duration::from_secs(5 * 60);
 /// How often the solver may not answer for one player before it counts as one that can't
@@ -87,9 +91,9 @@ const SOLVER_TIMEOUTS: u32 = 2;
 /// Why a native resolve didn't give a stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NativeError {
-    /// The embedded client won't give this video (not embeddable, sign-in, none of the
-    /// formats wanted):
-    /// yt-dlp's embedded run would fail the same way, so its other clients go next.
+    /// The client won't give this video (not embeddable, sign-in, none of the formats
+    /// wanted): yt-dlp's embedded run would fail the same way, so its default clients go
+    /// next.
     Skip(String),
     /// Something on our side failed, or YouTube answered with an error: yt-dlp gets the
     /// whole resolve.
@@ -101,20 +105,20 @@ pub(crate) enum NativeError {
     /// The format wanted came without a URL (a SABR-only answer). yt-dlp gets the whole
     /// resolve, as for `Failed`; the same song tends to get such answers again.
     NoUrl(String),
-    /// visionOS and the embedded client both said the song isn't available (`VISIONOS_REFUSAL`):
-    /// YouTube won't give it to any client but its own music web player now. visionOS's
-    /// words.
+    /// visionOS and another client both said the song isn't available (`VISIONOS_REFUSAL`,
+    /// `EMBED_REFUSAL`): YouTube won't give it to any client but its own music web player
+    /// now. visionOS's words.
     NotAvailable(String),
 }
 
 impl std::fmt::Display for NativeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Skip(m) => write!(f, "not with the embedded client: {m}"),
+            Self::Skip(m) => write!(f, "not with this client: {m}"),
             Self::Failed(m) | Self::Network(m) | Self::NoUrl(m) => {
                 write!(f, "native resolve failed: {m}")
             }
-            Self::NotAvailable(m) => write!(f, "not available to visionOS nor the embed: {m}"),
+            Self::NotAvailable(m) => write!(f, "not available to visionOS nor the others: {m}"),
         }
     }
 }
@@ -151,8 +155,8 @@ pub(crate) struct Player {
 struct Ready {
     config: EmbedConfig,
     /// Usually `config.player`; an older one while the new one is being preprocessed, or
-    /// when it couldn't be.
-    player: Player,
+    /// when it couldn't be; none while the first one of the page's variant is.
+    player: Option<Player>,
     fetched: SystemTime,
     /// Which page this is in this run (`Inner::pages`): a newer one has a higher number.
     page: u64,
@@ -194,6 +198,9 @@ struct Inner {
     preprocessor: Preprocessor,
     /// The players being installed in the background, so each is installed once at a time.
     installing: Mutex<HashSet<PlayerKey>>,
+    /// Held across an install, so a resolve that needs the player being installed in the
+    /// background waits for that install instead of making it again.
+    install: tokio::sync::Mutex<()>,
     state: tokio::sync::Mutex<Option<Ready>>,
     /// The page to drop from `state` before the next resolve (a URL was refused, or the
     /// request failed).
@@ -225,12 +232,12 @@ enum Forget {
 /// The native step's own health; each client's is `crate::health`'s.
 #[derive(Default)]
 struct Health {
+    /// Failures in a row to get a page or a player.
     failures: u32,
-    /// The page of the last answer without a URL: another one from it doesn't count.
-    failed_page: Option<u64>,
     off_until: Option<Instant>,
     /// Players whose challenges couldn't be solved.
-    bad: HashSet<PlayerKey>,
+    /// Players whose challenges couldn't be solved, and why.
+    bad: HashMap<PlayerKey, String>,
     /// How often the solver didn't answer for each player (`solve_failed`).
     solver_timeouts: HashMap<PlayerKey, u32>,
 }
@@ -285,7 +292,7 @@ impl Health {
             _ => true,
         };
         if bad {
-            self.bad.insert(player.clone());
+            self.bad.insert(player.clone(), e.to_string());
         }
     }
 }
@@ -325,6 +332,7 @@ impl NativeResolver {
                 base: base.trim_end_matches('/').to_string(),
                 preprocessor: Preprocessor::InProcess,
                 installing: Mutex::default(),
+                install: tokio::sync::Mutex::new(()),
                 state: tokio::sync::Mutex::new(None),
                 forget: Mutex::new(None),
                 pages: AtomicU64::new(0),
@@ -367,13 +375,17 @@ impl NativeResolver {
     /// `url` was refused past its first byte, most likely for the visitor that got it (one
     /// install's visionOS URLs were, 2026-12-14, while a fresh visitor's played to the end):
     /// the next resolve starts from a fresh embed page, and the other URLs that visitor got
-    /// aren't handed out any more (`Clients::usable`).
-    pub(crate) fn drop_visitor(&self, url: &str) {
+    /// aren't handed out any more (`Clients::usable`). False when that visitor was dropped
+    /// already: then nothing changes, and the fresh page kept since stays.
+    pub(crate) fn drop_visitor(&self, url: &str) -> bool {
         let clients = &self.inner.clients;
-        if let Some(page) = clients.page_of(url) {
-            clients.drop_page(page);
+        if let Some(page) = clients.page_of(url)
+            && !clients.drop_page(page)
+        {
+            return false;
         }
         self.inner.drop_page(None);
+        true
     }
 
     /// The route to YouTube changed (DoH, proxy, VPN): drop the kept embed page (its
@@ -383,15 +395,14 @@ impl NativeResolver {
         self.inner.drop_page(None);
         let mut h = self.inner.health.lock_or_recover();
         h.failures = 0;
-        h.failed_page = None;
         h.off_until = None;
     }
 
     /// For the app's start. With no player to answer with (a first run, or players made by
-    /// other EJS scripts), fetches an embed page and installs its player now, so the first
-    /// song doesn't wait the seconds that takes; a resolve that comes meanwhile waits for
-    /// this install instead of starting its own. With a player, nothing is asked: the first
-    /// resolve does what it did.
+    /// other EJS scripts), fetches an embed page and starts installing its player in the
+    /// background, so the first song doesn't wait the seconds that takes: visionOS answers
+    /// meanwhile, and a client that needs the player waits for this install instead of
+    /// starting its own. With a player, nothing is asked: the first resolve does what it did.
     pub(crate) async fn prepare(&self) {
         let inner = &self.inner;
         // What deno ran until 0.2.1.
@@ -415,9 +426,9 @@ impl NativeResolver {
         match inner.fetch_ready("", None).await {
             Ok(ready) => {
                 log::info!(
-                    "player {} ready {:.1}s after the start",
-                    ready.player.key,
-                    started.elapsed().as_secs_f64()
+                    "embed page ready {:.1}s after the start, player {} installing",
+                    started.elapsed().as_secs_f64(),
+                    ready.config.player
                 );
                 inner.save(&ready);
                 *st = Some(ready);
@@ -466,23 +477,16 @@ impl NativeResolver {
         }
         let (result, page) = inner.resolve(video, quality, counts).await;
         let mut h = inner.health.lock_or_recover();
-        match &result {
-            Ok(_) | Err(NativeError::Skip(_) | NativeError::NotAvailable(_)) => {
-                h.failures = 0;
-                h.failed_page = None;
-            }
-            Err(_) if !counts => {}
-            Err(e) => {
-                // Other failures (a request, a player's challenges) count each time.
-                let page = page.filter(|_| matches!(e, NativeError::NoUrl(_)));
-                if page.is_none() || page != h.failed_page {
-                    h.failures += 1;
-                    h.failed_page = page;
-                    if h.failures >= MAX_FAILURES {
-                        // The first resolve after the time off tries once.
-                        h.failures = MAX_FAILURES - 1;
-                        h.off_until = Some(Instant::now() + OFF_FOR);
-                    }
+        match (&result, page) {
+            // A page, so whatever the clients answered is their health's.
+            (Ok(_), _) | (Err(_), Some(_)) => h.failures = 0,
+            (Err(_), None) if !counts => {}
+            (Err(_), None) => {
+                h.failures += 1;
+                if h.failures >= MAX_FAILURES {
+                    // The first resolve after the time off tries once.
+                    h.failures = MAX_FAILURES - 1;
+                    h.off_until = Some(Instant::now() + OFF_FOR);
                 }
             }
         }
@@ -521,7 +525,7 @@ impl NativeResolver {
             .state
             .try_lock()
             .ok()
-            .and_then(|st| st.as_ref().map(|r| r.player.clone()));
+            .and_then(|st| st.as_ref().and_then(|r| r.player.clone()));
         let ready = inner.fetch_ready(video, kept).await?;
         inner.ask_each(video, quality, ready, false, false).await.0
     }
@@ -551,12 +555,17 @@ impl NativeResolver {
         }
         let video = video.to_string();
         crate::task::spawn_boxed(async move {
-            let old = inner.state.lock().await.as_ref().map(|r| r.player.clone());
+            let old = inner
+                .state
+                .lock()
+                .await
+                .as_ref()
+                .and_then(|r| r.player.clone());
             if let Ok(mut ready) = inner.fetch_ready(&video, old).await {
                 let mut st = inner.state.lock().await;
                 // Its page's player may have been installed meanwhile (`install_behind`).
                 if let Some(own) = installed(&inner.dir.join("players"), &ready.config.player) {
-                    ready.player = own;
+                    ready.player = Some(own);
                 }
                 inner.save(&ready);
                 *st = Some(ready);
@@ -603,11 +612,13 @@ impl Inner {
     }
 
     /// The clients of `order` that are on, one after the other, with `ready`'s visitor: the
-    /// first stream one gives (checked first if its client is on probation), else the last
-    /// client's failure. visionOS and the last client both refusing the song
-    /// (`VISIONOS_REFUSAL`, `EMBED_REFUSAL`) is `NotAvailable`. `kept`: `ready` is the page
-    /// resolves share, which a page-bound client's failure drops, and whose answer without a
-    /// URL asks once more from a fresh page (~0.45 s): some visitors got none every time
+    /// first stream one gives (checked first if its client is on probation), else the
+    /// failure of the last client asked. An age check ends it at once (no anonymous client
+    /// plays the song), and a bot check from any client is the answer when no client gives
+    /// a stream. visionOS refusing the song (`VISIONOS_REFUSAL`) and the last client asked,
+    /// another one, too (`EMBED_REFUSAL`) is `NotAvailable`. `kept`: `ready` is the page
+    /// resolves share, which a page-bound client's failure drops, and whose answer without
+    /// a URL asks once more from a fresh page (~0.45 s): some visitors got none every time
     /// while new ones did (2026-11-09). Resolves at once that get none share the first
     /// one's fresh page.
     async fn ask_each(
@@ -620,26 +631,35 @@ impl Inner {
     ) -> (Result<ResolvedStream, NativeError>, Option<u64>) {
         // What visionOS said, when it refused the song.
         let mut refused: Option<String> = None;
-        let mut last: Option<Result<ResolvedStream, NativeError>> = None;
+        let mut bot: Option<NativeError> = None;
+        let mut last: Option<(&str, NativeError)> = None;
         for &client in self.order {
             if !self.clients.on(client.name) {
                 continue;
             }
-            let Some(sts) = client.sts(&ready.player) else {
-                // Its timestamp needs another variant of the page's player.
-                self.install_behind(&ready.config.player.with_sts_001());
-                continue;
+            let (player, sts) = match self.player_for(client, &mut ready).await {
+                Ok(Some(with)) => with,
+                Ok(None) => continue,
+                Err(e) => {
+                    // The player's doing, not the client's: not counted against it.
+                    log::info!("resolve {video}: no player for {}: {e}", client.name);
+                    last = Some((client.name, e));
+                    continue;
+                }
             };
-            let mut answer = self.ask(client, video, quality, &ready, sts, kept).await;
+            let mut answer = self
+                .ask(client, video, quality, &ready, player.as_ref(), sts, kept)
+                .await;
             if kept && client.page_bound && matches!(answer, Err(NativeError::NoUrl(_))) {
                 // `ask` dropped the page.
                 match self.ready(video, Some(ready.page)).await {
                     Ok(fresh) => {
                         ready = fresh;
-                        answer = match client.sts(&ready.player) {
-                            Some(sts) => self.ask(client, video, quality, &ready, sts, kept).await,
-                            None => answer,
-                        };
+                        if let Ok(Some((player, sts))) = self.player_for(client, &mut ready).await {
+                            answer = self
+                                .ask(client, video, quality, &ready, player.as_ref(), sts, kept)
+                                .await;
+                        }
                     }
                     Err(e) => answer = Err(e),
                 }
@@ -663,21 +683,65 @@ impl Inner {
                     | NativeError::NoUrl(m)
                     | NativeError::NotAvailable(m)) = &e;
                     log::info!("resolve {video}: no {} stream ({m})", client.name);
+                    if crate::chain::age_check(&e).is_some() {
+                        return (Err(e), Some(ready.page));
+                    }
+                    if crate::chain::bot_check(&e).is_some() {
+                        bot.get_or_insert_with(|| e.clone());
+                    }
                     if client.name == VISIONOS && unplayable(&e, VISIONOS_REFUSAL) {
                         refused = Some(m.clone());
                     }
-                    last = Some(Err(e));
+                    last = Some((client.name, e));
                 }
             }
         }
-        let result = match last {
-            Some(Err(e)) if unplayable(&e, EMBED_REFUSAL) && refused.is_some() => {
-                Err(NativeError::NotAvailable(refused.unwrap_or_default()))
-            }
-            Some(result) => result,
-            None => Err(failed("no native client gave a stream")),
+        let result = match (bot, last) {
+            (Some(e), _) => Err(e),
+            (None, Some((name, e))) => match refused {
+                Some(m) if name != VISIONOS && unplayable(&e, EMBED_REFUSAL) => {
+                    Err(NativeError::NotAvailable(m))
+                }
+                _ => Err(e),
+            },
+            (None, None) => Err(failed("no native client gave a stream")),
         };
         (result, Some(ready.page))
+    }
+
+    /// The player `client` answers with from `ready`, and the timestamp it sends: none for
+    /// a client that needs none. With no player of the page's variant yet (a first start,
+    /// or YouTube switched variants), the page's is installed now, or the install running
+    /// in the background is waited for: only by a client that needs it. A client that
+    /// needs the 8-digit timestamp of a `tcl` player (`Sts::Suffix001`) takes that variant
+    /// of the page's player once it's installed, and is skipped (`None`) until then.
+    async fn player_for(
+        self: &Arc<Self>,
+        client: &Client,
+        ready: &mut Ready,
+    ) -> Result<Option<(Option<Player>, Option<u64>)>, NativeError> {
+        if client.sts == Sts::None {
+            return Ok(Some((None, None)));
+        }
+        let player = match &ready.player {
+            Some(player) => player.clone(),
+            None => {
+                let player = self.install_player(&ready.config.player).await?;
+                ready.player = Some(player.clone());
+                player
+            }
+        };
+        if let Some(sts) = client.sts(&player) {
+            return Ok(Some((Some(player), sts)));
+        }
+        let key = ready.config.player.with_sts_001();
+        match installed(&self.dir.join("players"), &key) {
+            Some(other) => Ok(client.sts(&other).map(|sts| (Some(other), sts))),
+            None => {
+                self.install_behind(&key);
+                Ok(None)
+            }
+        }
     }
 
     /// Whether `stream`, `client`'s, may be handed over: while the client is on probation
@@ -707,15 +771,17 @@ impl Inner {
         self.pages.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// One answer from `client` with `ready`'s visitor, sending `sts`. `kept`: `ready` is
-    /// the page resolves share, which a page-bound client's failed request or bad answer
-    /// drops.
+    /// One answer from `client` with `ready`'s visitor, sending `sts`, its challenges
+    /// answered by `player` (`Inner::player_for`). `kept`: `ready` is the page resolves
+    /// share, which a page-bound client's failed request or bad answer drops.
+    #[expect(clippy::too_many_arguments, reason = "one request's parts")]
     async fn ask(
         &self,
         client: &Client,
         video: &str,
         quality: Quality,
         ready: &Ready,
+        player: Option<&Player>,
         sts: Option<u64>,
         kept: bool,
     ) -> Result<ResolvedStream, NativeError> {
@@ -727,14 +793,15 @@ impl Inner {
         if client.needs_visitor && ready.config.visitor_data.is_none() {
             return Err(failed("no visitor"));
         }
-        let player = &ready.player;
         // Loads the player while the request runs.
-        let solver = match client.sts {
-            Sts::None => None,
-            Sts::Player | Sts::Suffix001 => Some(
+        let solver = match (client.sts, player) {
+            (Sts::None, _) => None,
+            (Sts::Player | Sts::Suffix001, Some(player)) => Some((
+                player,
                 Solver::start(&player.path)
                     .map_err(|e| failed(format!("starting the solver: {e}")))?,
-            ),
+            )),
+            (Sts::Player | Sts::Suffix001, None) => return Err(failed("no player")),
         };
         let body = self
             .post_player(
@@ -767,7 +834,7 @@ impl Inner {
             )));
         }
         let answers = match solver {
-            Some(solver) => self
+            Some((player, solver)) => self
                 .solve(player, solver, &pending)
                 .await
                 .inspect_err(|_| forget())?,
@@ -814,7 +881,13 @@ impl Inner {
             Ok(r) => r,
             Err(e) => return Some(Err(e)),
         };
-        let player = ready.player;
+        let player = match ready.player {
+            Some(player) => player,
+            None => match self.install_player(&ready.config.player).await {
+                Ok(player) => player,
+                Err(e) => return Some(Err(e)),
+            },
+        };
         let solver = match Solver::start(&player.path) {
             Ok(s) => s,
             Err(e) => return Some(Err(failed(format!("starting the solver: {e}")))),
@@ -863,18 +936,24 @@ impl Inner {
         if st.is_none() {
             *st = self.load();
             // Saved while its page's player was still being installed: once more, once.
-            if let Some(r) = st.as_ref().filter(|r| r.player.key != r.config.player) {
+            if let Some(r) = st
+                .as_ref()
+                .filter(|r| r.player.as_ref().is_none_or(|p| p.key != r.config.player))
+            {
                 self.install_behind(&r.config.player);
             }
         }
         // A player whose challenges couldn't be solved gives way: the state that names it
         // goes, from the disk too, and a fresh page's player answers (an older good one
         // while it's installed), so a new player YouTube moved on to is found.
-        if let Some(r) = st
-            .as_ref()
-            .filter(|r| self.health.lock_or_recover().bad.contains(&r.player.key))
-        {
-            log::info!("player {} couldn't be solved: a fresh page", r.player.key);
+        let bad = |r: &Ready| {
+            r.player
+                .as_ref()
+                .filter(|p| self.health.lock_or_recover().bad.contains_key(&p.key))
+                .map(|p| p.key.clone())
+        };
+        if let Some(key) = st.as_ref().and_then(bad) {
+            log::info!("player {key} couldn't be solved: a fresh page");
             let _ = std::fs::remove_file(self.dir.join("state.json"));
             *st = None;
         }
@@ -894,7 +973,8 @@ impl Inner {
     /// same things) and a player to answer with. When the page's player isn't installed,
     /// an older one answers now (`fallback`, else the newest installed: YouTube accepts an
     /// older player's `sts` for a while) and the page's is installed in the background,
-    /// which takes seconds. Only with no player at all is the install waited for.
+    /// which takes seconds. With no player of the page's variant at all, none answers
+    /// until then: a client that needs one waits for it (`player_for`), visionOS doesn't.
     async fn fetch_ready(
         self: &Arc<Self>,
         video: &str,
@@ -911,21 +991,16 @@ impl Inner {
             parse_embed_page(&page).ok_or_else(|| failed("no player in the embed page"))?;
         let players = self.dir.join("players");
         let good = |key: &PlayerKey| {
-            key.variant == config.player.variant && !self.health.lock_or_recover().bad.contains(key)
+            key.variant == config.player.variant
+                && !self.health.lock_or_recover().bad.contains_key(key)
         };
         let player = match installed(&players, &config.player).filter(|p| good(&p.key)) {
-            Some(player) => player,
+            Some(player) => Some(player),
             None => {
-                let older = fallback
+                self.install_behind(&config.player);
+                fallback
                     .filter(|old| old.path.is_file() && good(&old.key))
-                    .or_else(|| newest(&players, good));
-                match older {
-                    Some(old) => {
-                        self.install_behind(&config.player);
-                        old
-                    }
-                    None => self.install_player(&config.player).await?,
-                }
+                    .or_else(|| newest(&players, good))
             }
         };
         Ok(Ready {
@@ -939,7 +1014,7 @@ impl Inner {
     /// Installs player `key` in the background, once at a time, and hands it to the kept
     /// page that names it. A failure waits for the next page that names the player.
     fn install_behind(self: &Arc<Self>, key: &PlayerKey) {
-        if self.health.lock_or_recover().bad.contains(key)
+        if self.health.lock_or_recover().bad.contains_key(key)
             || !self.installing.lock_or_recover().insert(key.clone())
         {
             return;
@@ -955,7 +1030,7 @@ impl Inner {
                     );
                     let mut st = inner.state.lock().await;
                     if let Some(r) = st.as_mut().filter(|r| r.config.player == key) {
-                        r.player = player;
+                        r.player = Some(player);
                         inner.save(r);
                     }
                 }
@@ -968,9 +1043,10 @@ impl Inner {
     async fn install_player(&self, key: &PlayerKey) -> Result<Player, NativeError> {
         let players = self.dir.join("players");
         // Installed or not, a player that couldn't be solved doesn't answer.
-        if self.health.lock_or_recover().bad.contains(key) {
-            return Err(failed(format!("player {key} couldn't be solved")));
-        }
+        self.not_bad(key)?;
+        // One install at a time: a second caller finds the first one's player.
+        let _installing = self.install.lock().await;
+        self.not_bad(key)?;
         if let Some(p) = installed(&players, key) {
             return Ok(p);
         }
@@ -984,7 +1060,8 @@ impl Inner {
             // Says nothing about the player: it's tried again next time.
             PreprocessError::NotStarted(e) | PreprocessError::Interrupted(e) => e,
             PreprocessError::Unsolved(e) => {
-                self.health.lock_or_recover().bad.insert(key.clone());
+                let why = e.to_string();
+                self.health.lock_or_recover().bad.insert(key.clone(), why);
                 e
             }
         })?;
@@ -992,6 +1069,14 @@ impl Inner {
             .map_err(|e| failed(format!("saving player {key}: {e}")))?;
         warm(&player).await;
         Ok(player)
+    }
+
+    /// An error, saying why, when player `key` couldn't be solved.
+    fn not_bad(&self, key: &PlayerKey) -> Result<(), NativeError> {
+        match self.health.lock_or_recover().bad.get(key) {
+            Some(why) => Err(failed(format!("player {key} couldn't be solved: {why}"))),
+            None => Ok(()),
+        }
     }
 
     async fn get_text(
