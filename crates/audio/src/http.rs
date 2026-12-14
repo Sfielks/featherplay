@@ -132,10 +132,8 @@ pub(crate) async fn get_range(
             .await;
         let err = match res {
             Ok(r) if r.status().is_success() => return Ok(r),
-            Ok(r) if r.status().is_client_error() => {
-                return Err(format!("HTTP {} at byte {start}", r.status().as_u16()));
-            }
-            Ok(r) => format!("HTTP {} at byte {start}", r.status().as_u16()),
+            Ok(r) if r.status().is_client_error() => return Err(status_error(r.status(), start)),
+            Ok(r) => status_error(r.status(), start),
             Err(e) => format!("request at byte {start} failed: {e}"),
         };
         let Some(delay) = RETRY_DELAYS.get(attempt) else {
@@ -146,8 +144,51 @@ pub(crate) async fn get_range(
     }
 }
 
+/// What `get_range` says of a request from byte `start` the server answered with `status`.
+fn status_error(status: StatusCode, start: u64) -> String {
+    format!("HTTP {} at byte {start}", status.as_u16())
+}
+
+/// The byte a request the stream's server refused (HTTP 403) started at, read back from
+/// the error `get_range` gave (`status_error`), also within a longer message; `None` for
+/// any other failure. At 0 it's the stream's first request; later, a URL the server serves
+/// only so far (2026-12-14: visionOS URLs refused from byte 262144, the request after the
+/// first 256 KB).
+pub(crate) fn refused_at(error: &str) -> Option<u64> {
+    let (_, rest) = error.split_once("HTTP 403 at byte ")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..digits].parse().ok()
+}
+
 /// The total length from `Content-Range: bytes 0-1048575/6953417`.
 pub(crate) fn total_from_content_range(r: &reqwest::Response) -> Option<u64> {
     let v = r.headers().get(CONTENT_RANGE)?.to_str().ok()?;
     v.rsplit('/').next()?.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refusal's byte is read back from the error `get_range` gives for it; no other
+    /// failure reads as one.
+    #[test]
+    fn a_refusal_is_read_back_with_its_byte() {
+        for start in [0, 262_144, u64::MAX] {
+            let e = status_error(StatusCode::FORBIDDEN, start);
+            assert_eq!(refused_at(&e), Some(start), "{e}");
+        }
+        for other in [
+            status_error(StatusCode::NOT_FOUND, 262_144),
+            status_error(StatusCode::SERVICE_UNAVAILABLE, 0),
+            "request at byte 0 failed: timed out".to_string(),
+            "HTTP 403 at byte ".to_string(),
+        ] {
+            assert_eq!(refused_at(&other), None, "{other}");
+        }
+        let wrapped = "stream read failed: HTTP 403 at byte 5 (gone)";
+        assert_eq!(refused_at(wrapped), Some(5));
+    }
 }

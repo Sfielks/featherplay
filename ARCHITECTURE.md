@@ -39,7 +39,13 @@ Before the click there's often a head start. A row the pointer rests on sends
 `Action::Prefetch`, and the rows on screen go as `Action::Prepare`
 (`apps/featherplay/src/prepare.rs`). The controller then resolves those songs ahead
 (`crates/controller/src/controller/streams.rs`), so a click often finds its stream already
-there and its first 256 KB already in memory.
+there and its first 256 KB already in memory. A stream is handed out only while the client
+that issued its URL is on (`YtDlpResolver::usable`). When the resolver turns a client off
+(its `health_epoch` goes up), the controller drops every stream that client issued: resolved
+ahead, saved in `streams.json`, and the next track's preload with its gapless join
+(`Input::StreamsDropped`). A resolve started before that which answers with such a URL is
+asked again. The queue's next tracks are then resolved again ahead, the next one first. The
+current track plays on.
 
 ### 2. The controller turns it into player inputs
 
@@ -121,6 +127,14 @@ requests into a temp file in `{cache}/tmp`, readable while it downloads
 (`crates/audio/src/download.rs`, with `crates/audio/src/http.rs`). A plain GET is throttled
 to about twice real time, and range chunks aren't. A start already fetched into memory
 (`crates/audio/src/head.rs`) is used without a request.
+
+A request the server refuses (HTTP 403) ends the download. The engine reports the URL and
+the byte the refused request started at: `AudioEvent::Refused` for the current track,
+`PreloadRefused` for a preloaded voice (at any byte) or a prefetched start. Byte 0 means an
+expired URL or an ad gate not over yet. A later byte means a URL the server serves only so
+far (visionOS URLs from byte 262144, since 2026-12-14). The controller tells the resolver
+(`YtDlpResolver::refused`), resolves the song again, and the player loads the new URL where
+the sound stopped.
 
 ### 5. The decoder
 

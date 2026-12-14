@@ -609,6 +609,22 @@ fn album_queue(albums: [Option<&str>; 3]) -> (Player, Vec<Effect>) {
     (p, fx)
 }
 
+/// The next song's stream came from a client turned off since (its URL would stop partway):
+/// its preload and the join on it go, and it's resolved again; the new one joins on.
+#[test]
+fn a_dropped_preload_is_resolved_again_and_joins_on_again() {
+    let (mut p, _) = album_queue([Some("x"), Some("x"), Some("x")]);
+    let fx = run(&mut p, Input::StreamsDropped(vec![id("b")]));
+    assert_eq!(fx, [Effect::Resolve(id("b")), Effect::JoinNext(None)]);
+    let fx = run(&mut p, resolved("b", secs(200)));
+    assert_eq!(
+        fx,
+        [Effect::Preload(id("b")), Effect::JoinNext(Some(id("b")))]
+    );
+    // Streams of other tracks leave it alone.
+    assert_eq!(run(&mut p, Input::StreamsDropped(vec![id("c")])), []);
+}
+
 #[test]
 fn the_albums_next_song_joins_on_without_a_load() {
     let (mut p, fx) = album_queue([Some("x"), Some("x"), Some("x")]);

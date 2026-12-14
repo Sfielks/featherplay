@@ -76,6 +76,11 @@ pub enum Input {
     /// The current stream's URL stopped working (HTTP 403): resolve again at the current
     /// position. Not counted as a failure, up to `MAX_EXPIRED_RETRIES` in a row.
     StreamExpired,
+    /// The streams of these tracks are gone (the client that issued their URLs was turned
+    /// off): the ones kept aside for later go too (the next track's preload, and with it
+    /// the join on with no gap, the spare, the parked one), and the next track is resolved
+    /// again. The current track plays on.
+    StreamsDropped(Vec<TrackId>),
     /// The current stream can't be opened, decoded or downloaded. Counts as a failure.
     AudioFailed(String),
     DeviceLost,
@@ -506,6 +511,7 @@ impl Player {
             Input::AudioEnded => self.audio_ended(&mut out),
             Input::AudioJoined => self.audio_joined(&mut out),
             Input::StreamExpired => self.stream_expired(&mut out),
+            Input::StreamsDropped(ids) => self.streams_dropped(&ids, &mut out),
             Input::AudioFailed(msg) => {
                 if matches!(self.phase, Phase::Loaded { .. }) {
                     self.fail(Failure::other(msg), &mut out);
@@ -1261,6 +1267,26 @@ impl Player {
         }
         self.stream = None;
         self.load_current(self.position, out);
+    }
+
+    fn streams_dropped(&mut self, ids: &[TrackId], out: &mut Vec<Effect>) {
+        let gone = |kept: &Option<(TrackId, StreamInfo)>| {
+            kept.as_ref().is_some_and(|(id, _)| ids.contains(id))
+        };
+        if gone(&self.spare) {
+            self.spare = None;
+        }
+        if gone(&self.parked) {
+            self.parked = None;
+        }
+        if matches!(&self.preload, Preload::Ready(id, _) if ids.contains(id)) {
+            self.preload = Preload::Idle;
+            // As after a queue edit: playing, the next track is resolved again at once;
+            // otherwise once the current one starts.
+            if matches!(self.phase, Phase::Loaded { started: true, .. }) {
+                self.maybe_preload(out);
+            }
+        }
     }
 
     fn device_lost(&mut self, out: &mut Vec<Effect>) {

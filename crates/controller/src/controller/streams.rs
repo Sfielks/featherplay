@@ -6,6 +6,13 @@
 //! first 256 KB fetched into memory (`AudioEngine::prefetch`) without a request; a fetch
 //! that's refused (HTTP 403) is told, and the track resolved again ahead, once.
 //!
+//! A stream is handed out only while the client that issued its URL is on
+//! (`YtDlpResolver::usable`). When the resolver turns a client off (its `health_epoch` goes
+//! up, looked at after each refusal and as each resolve ends), every stream it issued
+//! goes: resolved ahead, saved for the next session, and the next track's preload; a
+//! resolve that started before and answers with one is asked again. The queue's next
+//! tracks are then resolved again ahead, the next one first. The current track plays on.
+//!
 //! A song YouTube answers is unavailable isn't asked again for `UNAVAILABLE_FOR`: not ahead,
 //! and not for the player's preload, which gets the same answer at once. Only the player
 //! waiting to play the song (a click on it, Next, the queue reaching it) asks again.
@@ -80,6 +87,17 @@ fn address(url: &str) -> Option<&str> {
         .find_map(|kv| kv.strip_prefix("ip="))
 }
 
+/// Whether a stream URL may still be handed out (`YtDlpResolver::usable`); all of them
+/// until `Streams::set_usable`.
+#[derive(Clone)]
+pub(super) struct Usable(Arc<dyn Fn(&str) -> bool + Send + Sync>);
+
+impl Default for Usable {
+    fn default() -> Self {
+        Self(Arc::new(|_| true))
+    }
+}
+
 /// Why a resolve ahead was asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hint {
@@ -105,6 +123,9 @@ struct Running {
     at_gate: bool,
     /// `Streams::signed_out` when it started: one from before a sign-out isn't kept.
     since_sign_out: u64,
+    /// `Streams::health_epoch` when it started: an answer from a client turned off since
+    /// is asked again (`late`).
+    epoch: u64,
 }
 
 #[derive(Default)]
@@ -153,6 +174,10 @@ pub(super) struct Streams {
     signed_out: u64,
     /// Kept streams of resolves started before the last sign-out.
     unsaved: Vec<TrackId>,
+    /// Which URLs may be handed out.
+    usable: Usable,
+    /// The resolver's `health_epoch` at the last `sweep`.
+    health_epoch: u64,
 }
 
 /// How far a track's stream is from playing (`Streams::readiness`), least ready first.
@@ -186,6 +211,7 @@ impl Streams {
     fn fresh(&self, id: &TrackId, now: SystemTime) -> Option<&ResolvedStream> {
         self.get(id).filter(|s| {
             s.expires_at > now + FRESH_FOR
+                && (self.usable.0)(&s.url)
                 && (!self.restored.contains(id)
                     || self
                         .address
@@ -215,8 +241,69 @@ impl Streams {
             task: None,
             at_gate: false,
             since_sign_out: self.signed_out,
+            epoch: self.health_epoch,
         });
         Want::Start
+    }
+
+    /// Which stream URLs may be handed out from now on.
+    pub fn set_usable(&mut self, usable: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.usable = Usable(Arc::new(usable));
+    }
+
+    /// Whether `url` may be handed out.
+    pub fn usable(&self, url: &str) -> bool {
+        (self.usable.0)(url)
+    }
+
+    /// The resolver's health is at `epoch` now: when it changed since the last look (a
+    /// client was turned off), every kept stream whose URL may no longer be handed out
+    /// goes, but the one loaded last (the current track's, which plays on). Returns the
+    /// tracks whose streams went, or `None` when nothing changed.
+    pub fn sweep(&mut self, epoch: u64) -> Option<Vec<TrackId>> {
+        if epoch == self.health_epoch {
+            return None;
+        }
+        self.health_epoch = epoch;
+        let usable = self.usable.clone();
+        let loaded = self.loaded.as_ref().map(|l| l.url.as_str());
+        let mut gone = Vec::new();
+        self.cache.retain(|(id, s)| {
+            let stays = loaded == Some(s.url.as_str()) || (usable.0)(&s.url);
+            if !stays {
+                gone.push(id.clone());
+            }
+            stays
+        });
+        if !gone.is_empty() {
+            // The saved file loses them too.
+            self.changed = true;
+            self.restored.retain(|id| !gone.contains(id));
+            self.unsaved.retain(|id| !gone.contains(id));
+        }
+        Some(gone)
+    }
+
+    /// Whether `id`'s resolve started before the last `sweep`: its answer may come from a
+    /// client turned off since. One no longer tracked (stopped as it answered) isn't: its
+    /// answer is taken, as the player may still wait for it.
+    pub fn late(&self, id: &TrackId) -> bool {
+        self.running
+            .iter()
+            .any(|r| r.id == *id && r.epoch != self.health_epoch)
+    }
+
+    /// `id`'s resolve answered with a URL from a client turned off since it started: it
+    /// stops counting as running, and a hover's or the queue's is resolved ahead again.
+    /// Returns its hint (`None` for the player's own, which the caller starts again), or
+    /// `None` when it isn't tracked.
+    pub fn answered_late(&mut self, id: &TrackId) -> Option<Option<Hint>> {
+        let i = self.running.iter().position(|r| r.id == *id)?;
+        let hint = self.running.swap_remove(i).hint;
+        if let Some(h @ (Hint::Row | Hint::Queue)) = hint {
+            self.waiting.push_back((id.clone(), h));
+        }
+        Some(hint)
     }
 
     /// How soon the player could load `id` if it asked now.
@@ -459,15 +546,17 @@ impl Controller {
         }
     }
 
-    /// A preloaded or prefetched stream's URL was refused: it's resolved again ahead, so
+    /// A preloaded or prefetched stream's URL was refused (from `at_byte`; at any byte, as
+    /// one served only so far would stop mid-song): it's resolved again ahead, so
     /// Play needn't wait for the refusal and then the resolve (the restored track,
     /// 2026-11-05).
-    pub(super) fn preload_refused(&mut self, url: &str) {
+    pub(super) fn preload_refused(&mut self, url: &str, at_byte: u64) {
         let Some(id) = self.streams.forget_url(url) else {
             return;
         };
         if !self.streams.is_from_last_session(&id) {
-            self.resolver.refused(&id, url);
+            self.resolver.refused(&id, url, at_byte);
+            self.check_health();
         }
         if !self.streams.again_after_refusal(&id) {
             log!(
@@ -482,6 +571,45 @@ impl Controller {
         );
         self.streams.hint(&id, SystemTime::now());
         self.start_hints();
+    }
+
+    /// The resolver turned a client off since the last look: the streams it issued go (see
+    /// the module docs), the player's kept-aside ones with them, and the queue's next
+    /// tracks are resolved again ahead.
+    pub(super) fn check_health(&mut self) {
+        let Some(gone) = self.streams.sweep(self.resolver.health_epoch()) else {
+            return;
+        };
+        if gone.is_empty() {
+            return;
+        }
+        log!(
+            "a client was turned off: {} streams from it dropped, the next tracks resolved again",
+            gone.len()
+        );
+        self.input(Input::StreamsDropped(gone));
+        self.hint_queue_again();
+    }
+
+    /// `id`'s resolve answered `stream` from a client turned off since it started (a
+    /// resolve ahead started before a refusal): it isn't kept, and it's asked again, as
+    /// what it was. Returns false when `stream` may be used.
+    pub(super) fn answered_late(&mut self, id: &TrackId, stream: &ResolvedStream) -> bool {
+        if self.streams.usable(&stream.url) || !self.streams.late(id) {
+            return false;
+        }
+        log!(
+            "resolved {} through a client turned off since: asked again",
+            id.0
+        );
+        if let Some(None) = self.streams.answered_late(id)
+            && let Some(input) = self.resolve(id.clone())
+        {
+            // The player's own: started again at once.
+            self.input(input);
+        }
+        self.start_hints();
+        true
     }
 
     /// YouTube refused `id`, saying `why` (`ResolveError::is_refusal`): marked for the
@@ -733,6 +861,74 @@ mod tests {
         assert_eq!(s.forget_url("https://example.invalid/b"), None);
         assert_eq!(s.forget_url(&a.url), Some(id("a")));
         assert_eq!(s.want(&id("a"), now), Want::Start);
+    }
+
+    /// A stream from `client` (its URL's `c=`) for `s`.
+    fn from_client(s: &str, client: &str) -> ResolvedStream {
+        ResolvedStream {
+            url: format!("https://rr1.example.invalid/videoplayback?id={s}&c={client}&ip=1.2.3.4"),
+            ..stream(HOURS)
+        }
+    }
+
+    /// visionOS is turned off.
+    fn without_visionos(s: &mut Streams) {
+        s.set_usable(|url| !url.contains("c=VISIONOS"));
+    }
+
+    /// visionOS was turned off: its streams go, resolved ahead or saved from the last
+    /// session, and none is handed out meanwhile; the one playing stays, and so do other
+    /// clients'. The queue's tracks then resolve again ahead, the next one first.
+    #[test]
+    fn a_turned_off_clients_streams_go_and_the_next_tracks_resolve_again() {
+        let now = SystemTime::now();
+        let mut before = Streams::default();
+        before.done(&id("saved"), Some(&from_client("saved", "VISIONOS")), &[]);
+        let mut s = Streams::default();
+        s.restore(&before.saved(now), now);
+        for (x, client) in [
+            ("next", "VISIONOS"),
+            ("playing", "VISIONOS"),
+            ("tv", "TVHTML5"),
+        ] {
+            s.done(&id(x), Some(&from_client(x, client)), &[]);
+        }
+        s.loaded = Some(super::super::source(&from_client("playing", "VISIONOS")));
+        s.take_changed();
+        without_visionos(&mut s);
+        assert_eq!(s.readiness(&id("next"), now), Readiness::Unresolved);
+        assert_eq!(s.sweep(1), Some(vec![id("saved"), id("next")]));
+        assert_eq!(s.sweep(1), None, "nothing changed since");
+        assert!(s.take_changed(), "the saved file is written again");
+        let saved = s.saved(now);
+        assert!(!saved.contains("id=saved") && !saved.contains("id=next"));
+        assert!(saved.contains("id=playing") && saved.contains("id=tv"));
+        s.ahead(None, &[id("next"), id("tv"), id("later")], now);
+        let order: Vec<TrackId> = s.start_hints().into_iter().map(|(x, ..)| x).collect();
+        assert_eq!(order, [id("next"), id("later")]);
+    }
+
+    /// A resolve that started before visionOS was turned off and answers with its URL is
+    /// asked again, as what it was; one started after is taken as it comes.
+    #[test]
+    fn a_late_answer_from_a_turned_off_client_is_asked_again() {
+        let now = SystemTime::now();
+        let mut s = Streams::default();
+        without_visionos(&mut s);
+        s.hint(&id("row"), now);
+        s.start_hints();
+        assert_eq!(s.want(&id("clicked"), now), Want::Start);
+        s.sweep(1);
+        assert!(s.late(&id("row")) && s.late(&id("clicked")));
+        assert_eq!(s.answered_late(&id("row")), Some(Some(Hint::Row)));
+        assert_eq!(
+            s.answered_late(&id("clicked")),
+            Some(None),
+            "the caller asks again"
+        );
+        let again: Vec<TrackId> = s.start_hints().into_iter().map(|(x, ..)| x).collect();
+        assert_eq!(again, [id("row")]);
+        assert!(!s.late(&id("row")), "started since");
     }
 
     #[test]

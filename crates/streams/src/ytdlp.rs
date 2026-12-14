@@ -178,6 +178,8 @@ pub struct YtDlpResolver {
     signed: Option<SignedPlayer>,
     /// The songs whose resolve waits for the helpers' download now.
     waiting: Mutex<Vec<TrackId>>,
+    /// Goes up at each refusal (`health_epoch`).
+    health: AtomicU64,
     /// Told when a song's resolve starts to wait for it (`on_helpers_wait`).
     on_wait: Option<Told>,
     /// Told when a resolve ahead starts to wait out an ad gate (`on_gate_wait`).
@@ -213,6 +215,7 @@ impl YtDlpResolver {
             native,
             signed: None,
             waiting: Mutex::default(),
+            health: AtomicU64::new(0),
             on_wait: None,
             on_gate: None,
             forced: AtomicBool::new(false),
@@ -358,7 +361,9 @@ impl YtDlpResolver {
     /// the next one checked, and another one soon leaves the native step to the embedded
     /// client for a while (`NativeResolver::visionos_refused`), whichever step gave it (yt-dlp's default
     /// clients include visionOS).
-    pub fn refused(&self, id: &TrackId, url: &str) {
+    pub fn refused(&self, id: &TrackId, url: &str, at_byte: u64) {
+        let _ = at_byte;
+        self.health.fetch_add(1, Ordering::Relaxed);
         if query_param(url, "c").as_deref() == Some(VISIONOS) {
             if let Some(n) = &self.native {
                 n.visionos_refused();
@@ -368,6 +373,18 @@ impl YtDlpResolver {
         {
             n.refused();
         }
+    }
+
+    /// Whether a stream URL from this resolver may still be handed out: false while the
+    /// client that issued it is turned off. Stand-in: always true.
+    pub fn usable(&self, url: &str) -> bool {
+        let _ = url;
+        true
+    }
+
+    /// Goes up each time a client is turned off. Stand-in: at each refusal.
+    pub fn health_epoch(&self) -> u64 {
+        self.health.load(Ordering::Relaxed)
     }
 
     /// The route to YouTube changed (DoH, proxy, VPN): clear per-route state (such as

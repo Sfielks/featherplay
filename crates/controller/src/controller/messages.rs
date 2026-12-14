@@ -52,6 +52,10 @@ pub(super) enum Msg {
 
 impl Controller {
     pub(super) fn message(&mut self, msg: Msg) {
+        if matches!(msg, Msg::Resolved(..)) {
+            // The resolve may have turned a client off: what it issued goes first.
+            self.check_health();
+        }
         let input = match msg {
             Msg::PastListens(p) => {
                 self.past_listens_news(p);
@@ -72,6 +76,11 @@ impl Controller {
                 return;
             }
             Msg::Resolved(id, result) => {
+                if let Ok(stream) = &result
+                    && self.answered_late(&id, stream)
+                {
+                    return;
+                }
                 if let Err(ResolveError::Unavailable(why)) = &result {
                     // Not asked again for a while (`streams.rs`).
                     self.streams.unavailable(&id, why);
@@ -312,24 +321,30 @@ impl Controller {
                     (self.ui.events)(UiEvent::ToastError(no_sound_output()));
                     Input::DeviceLost
                 }
-                AudioEvent::Error(msg) if msg.contains("HTTP 403") => {
-                    log!("stream URL expired ({msg}), resolving again");
-                    // The re-resolve must not get the same URL back from the cache.
+                AudioEvent::Refused { url, at_byte } => {
+                    log!("stream URL refused (HTTP 403 at byte {at_byte}), resolving again");
                     let current = self
                         .player
                         .queue()
                         .current()
                         .map(|t| self.player.play_id(t));
-                    if let Some(id) = current
-                        && let Some(s) = self.streams.forget(&id)
-                        && !self.streams.is_from_last_session(&id)
-                    {
-                        self.resolver.refused(&id, &s.url);
+                    if let Some(id) = current {
+                        // The re-resolve must not get the same URL back from the cache.
+                        if self.streams.get(&id).is_some_and(|s| s.url == url) {
+                            self.streams.forget(&id);
+                        }
+                        if !self.streams.is_from_last_session(&id) {
+                            self.resolver.refused(&id, &url, at_byte);
+                            self.check_health();
+                        }
                     }
+                    // Where the sound stops: the engine's position now, not the last
+                    // tick's, so the new stream plays on from there.
+                    self.tick();
                     Input::StreamExpired
                 }
-                AudioEvent::PreloadRefused(url) => {
-                    self.preload_refused(&url);
+                AudioEvent::PreloadRefused { url, at_byte } => {
+                    self.preload_refused(&url, at_byte);
                     return;
                 }
                 AudioEvent::Silences { url, silences } => {

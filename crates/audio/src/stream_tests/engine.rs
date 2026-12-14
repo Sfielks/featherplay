@@ -313,7 +313,33 @@ fn engine_reports_a_refused_preload() {
     let url = format!("{}?c=WEB_EMBEDDED_PLAYER", server.url);
     engine.preload(src(&url));
     let event = events.recv_timeout(Duration::from_secs(3));
-    assert_eq!(event, Ok(crate::AudioEvent::PreloadRefused(url)));
+    assert_eq!(
+        event,
+        Ok(crate::AudioEvent::PreloadRefused { url, at_byte: 0 })
+    );
+}
+
+/// A preloaded stream whose server stops serving it partway (2026-12-14: visionOS URLs
+/// refused from byte 262144) says so with the byte, so the app resolves it again before the
+/// song reaches the gap; the voice is dropped either way.
+#[test]
+fn engine_reports_a_preload_refused_partway() {
+    let data = fixture("tone-10s-frag.m4a");
+    // Within the voice's 1.5 s ring, so its decoder reaches the gap without playing.
+    let at = data.len() as u64 / 10;
+    let server = serve(data, 1 << 20, Duration::ZERO);
+    server.log.stall.store(1, Ordering::SeqCst);
+    server.log.stall_at.store(at, Ordering::SeqCst);
+    server.log.refuse_from.store(at, Ordering::SeqCst);
+    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    let events = engine.events();
+    let url = format!("{}?c=VISIONOS", server.url);
+    engine.preload(src(&url));
+    let event = events.recv_timeout(Duration::from_secs(5));
+    assert_eq!(
+        event,
+        Ok(crate::AudioEvent::PreloadRefused { url, at_byte: at })
+    );
 }
 
 /// A track resolved ahead gets its head fetched: that fetch is the probe that finds a
@@ -327,7 +353,10 @@ fn engine_reports_a_refused_prefetch() {
     let url = format!("{}?c=WEB_EMBEDDED_PLAYER", server.url);
     engine.prefetch(&src(&url));
     let event = events.recv_timeout(Duration::from_secs(3));
-    assert_eq!(event, Ok(crate::AudioEvent::PreloadRefused(url)));
+    assert_eq!(
+        event,
+        Ok(crate::AudioEvent::PreloadRefused { url, at_byte: 0 })
+    );
 }
 
 #[test]

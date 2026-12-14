@@ -282,6 +282,9 @@ impl Controller {
 
         let presence = account::start_presence(&settings, &tx);
         let playing_from = queue::initial_playing_from(&initial);
+        let mut streams = super::streams::Streams::default();
+        let health = resolver.clone();
+        streams.set_usable(move |url| health.usable(url));
 
         Ok(Controller {
             player,
@@ -299,7 +302,7 @@ impl Controller {
             volume: opts.volume,
             fixture_stream: opts.fixture_stream,
             initial,
-            streams: Default::default(),
+            streams,
             song_versions: Default::default(),
             tx,
             rx,

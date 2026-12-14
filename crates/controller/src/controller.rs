@@ -318,6 +318,13 @@ impl Controller {
     }
 
     fn action(&mut self, action: Action) {
+        if matches!(action, Action::Previous | Action::SeekTo(_))
+            && *self.player.status() == Status::Loading
+        {
+            // Moves where a stream being resolved starts: a reload at 0.0 s after a refusal
+            // (2026-12-14) had no other trace.
+            log!("{action:?} while loading ({})", self.time_left());
+        }
         match action {
             Action::Toggle => self.input(Input::Toggle),
             Action::Next => self.input(Input::Next),

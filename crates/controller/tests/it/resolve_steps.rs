@@ -129,7 +129,7 @@ async fn chain_after_a_refusal(r: &YtDlpResolver, http: &reqwest::Client) {
     let Ok(s) = r.probe(&refused, Probe::Native).await else {
         return;
     };
-    r.refused(&refused, &s.url);
+    r.refused(&refused, &s.url, 0);
     for (name, song) in [("the refused song", SONGS[1]), ("another song", SONGS[2])] {
         let id = TrackId(song.into());
         let t = Instant::now();

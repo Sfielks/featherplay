@@ -585,6 +585,30 @@ fn expired_url_re_resolves_at_position() {
     assert_eq!(p.status(), &Status::Playing);
 }
 
+/// A URL refused partway through the song (2026-12-14: at byte 262144, ~16 s in) is
+/// resolved again, and the new one plays on from where the sound stopped, not from 0.
+#[test]
+fn a_url_refused_midway_resumes_where_the_sound_stopped() {
+    let mut p = playing(&["a", "b"]);
+    run(&mut p, tick(secs(14), t0()));
+    let fx = run(&mut p, Input::StreamExpired);
+    assert_eq!(fx.first(), Some(&Effect::Pause));
+    assert!(fx.contains(&Effect::Resolve(id("a"))), "{fx:?}");
+    // Ticks from the paused engine meanwhile don't move it.
+    run(&mut p, tick(secs(15), t0() + secs(5)));
+    let fx = run(&mut p, ok_until("a", t0() + 6 * HOUR));
+    assert_eq!(
+        fx,
+        [
+            Effect::Load {
+                id: id("a"),
+                start: secs(14)
+            },
+            Effect::Play
+        ]
+    );
+}
+
 #[test]
 fn auth_expired_keeps_current_track() {
     let mut p = playing(&["a", "b"]);

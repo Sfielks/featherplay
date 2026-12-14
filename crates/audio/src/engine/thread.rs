@@ -287,7 +287,7 @@ impl Engine {
                 }));
             }
             // Told like a refused preload: the app resolves the stream again.
-            Msg::HeadRefused(url) => self.emit(AudioEvent::PreloadRefused(url)),
+            Msg::HeadRefused(url) => self.emit(AudioEvent::PreloadRefused { url, at_byte: 0 }),
             Msg::SilencesKnown(url, music_end) => {
                 for v in [&self.current, &self.preloaded].into_iter().flatten() {
                     if v.shared.url == url {
@@ -413,7 +413,7 @@ impl Engine {
                 }
                 self.settle(seq);
                 if let Some(e) = error {
-                    self.emit(AudioEvent::Error(e));
+                    self.current_failed(e);
                 }
                 // `is_current` held above; a let-else rather than a panic on the engine
                 // thread, which would silence playback for good.
@@ -435,18 +435,22 @@ impl Engine {
                 }
                 if self.is_current(voice) {
                     self.status.lock_or_recover().pending = None;
-                    self.emit(AudioEvent::Error(msg));
+                    self.current_failed(msg);
                 } else if self
                     .preloaded
                     .as_ref()
                     .is_some_and(|p| p.shared.id == voice)
                 {
                     // Dropped; a later load of the URL tries again and reports. A refused
-                    // URL is told now, so the app can resolve it again before that load.
+                    // URL is told now, at any byte, so the app can resolve it again before
+                    // that load (one served only so far would stop mid-song).
                     if let Some(p) = self.preloaded.take()
-                        && msg.contains("HTTP 403 at byte 0")
+                        && let Some(at_byte) = crate::http::refused_at(&msg)
                     {
-                        self.emit(AudioEvent::PreloadRefused(p.shared.url.clone()));
+                        self.emit(AudioEvent::PreloadRefused {
+                            url: p.shared.url.clone(),
+                            at_byte,
+                        });
                     }
                 }
             }
@@ -847,6 +851,20 @@ impl Engine {
         }
         self.reported = now;
         g.reset_max_gap();
+    }
+
+    /// The current voice failed with `msg`: a refusal is told with its URL and byte, so the
+    /// app can tell an expired URL from one served only so far; anything else as an error.
+    fn current_failed(&mut self, msg: String) {
+        let refused = crate::http::refused_at(&msg).zip(self.current.as_ref());
+        let event = match refused {
+            Some((at_byte, v)) => AudioEvent::Refused {
+                url: v.shared.url.clone(),
+                at_byte,
+            },
+            None => AudioEvent::Error(msg),
+        };
+        self.emit(event);
     }
 
     fn emit(&mut self, ev: AudioEvent) {

@@ -315,6 +315,7 @@ impl Streams {
             task: None,
             at_gate: false,
             since_sign_out: self.signed_out,
+            epoch: self.health_epoch,
         });
         (id, urgent, ahead)
     }
@@ -411,6 +412,32 @@ impl Controller {
     /// (the next one is the player's own preload). Called again after each state change,
     /// so a queue edit, shuffle or repeat moves them.
     pub(crate) fn hint_queue(&mut self) {
+        let ahead = self.queue_ahead();
+        let (next, after) = match ahead.split_first() {
+            Some((next, after)) => (Some(next), after),
+            None => (None, &[][..]),
+        };
+        self.resolve_ahead(next, after, true);
+        self.look_up_ahead(AHEAD);
+    }
+
+    /// After a client was turned off (`check_health`): the queue's tracks up to `AHEAD`
+    /// resolved again, the next one first, as queue hints (the player's own resolve of
+    /// the next one takes its hint over, or covers it already). Paused or stopped, none.
+    /// The rows on screen aren't asked again in a burst: their resolves come as usual.
+    pub(crate) fn hint_queue_again(&mut self) {
+        if !self.player.wants_play() {
+            return;
+        }
+        let ahead = self.queue_ahead();
+        for id in self.streams.ahead(None, &ahead, SystemTime::now()) {
+            log!("resolve {} ahead: stopped, no longer up next", id.0);
+        }
+        self.start_hints();
+    }
+
+    /// The queue's tracks after the current one, up to `AHEAD`, nearest first.
+    fn queue_ahead(&self) -> Vec<TrackId> {
         let mut ahead = self.player.ahead(AHEAD);
         // Repeat All round a short queue: the current track's stream is the player's.
         let current = self
@@ -419,12 +446,7 @@ impl Controller {
             .current()
             .map(|t| self.player.play_id(t));
         ahead.retain(|id| Some(id) != current.as_ref());
-        let (next, after) = match ahead.split_first() {
-            Some((next, after)) => (Some(next), after),
-            None => (None, &[][..]),
-        };
-        self.resolve_ahead(next, after, true);
-        self.look_up_ahead(AHEAD);
+        ahead
     }
 
     /// Paused or stopped: the queue's resolves ahead stop, and the rows on screen's.

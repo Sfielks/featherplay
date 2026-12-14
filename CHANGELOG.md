@@ -19,6 +19,11 @@ Notable changes to featherplay, newest first. The format follows
   timestamp has 8 digits. featherplay fetches the player variant the page names, reads both
   timestamp forms, and keeps each variant's prepared copy apart. The first start after the
   update prepares the new player once, in the background (about 6 seconds on a fast PC).
+- **Songs no longer stop again and again about 15 s in when YouTube stops serving one kind of
+  stream partway**: once featherplay stops using that kind, it also drops the ones it got
+  ahead of time (for the next songs, and saved from the last session) and gets the next songs
+  again, the next one first. A song stopped partway goes on from where its sound stopped, and
+  a next song cut off while it was being prepared is got again before it plays.
 
 ## [0.10.1] - 2026-12-11
 

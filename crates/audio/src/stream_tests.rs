@@ -29,6 +29,9 @@ struct Log {
     sent: AtomicU64,
     /// Requests left to refuse with a 403 (the ad gate).
     refuse: AtomicU32,
+    /// Refuse with a 403 every request from this byte on (0: none), as for a URL served
+    /// only so far.
+    refuse_from: AtomicU64,
     /// Answer with the whole file (200), as a server that ignores `Range` does.
     whole: std::sync::atomic::AtomicBool,
     /// Requests left that stall: they send the body up to byte `stall_at`, then nothing
@@ -81,10 +84,13 @@ fn answer(conn: TcpStream, data: &[u8], log: &Log, rate: u64, delay: Duration) {
     }
     let mut conn = conn;
     std::thread::sleep(delay);
-    if log
-        .refuse
-        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-        .is_ok()
+    let from = log.refuse_from.load(Ordering::SeqCst);
+    let past = from > 0 && range.is_some_and(|(a, _)| a >= from);
+    if past
+        || log
+            .refuse
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
     {
         let _ = conn
             .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -243,13 +249,16 @@ fn wait_event(
             Ok(crate::AudioEvent::Error(e)) => {
                 panic!("engine error: {e}; before it:{}", or_none(&seen))
             }
+            Ok(crate::AudioEvent::Refused { at_byte, .. }) => {
+                panic!("refused at byte {at_byte}; before it:{}", or_none(&seen))
+            }
             Ok(ev) if ev == want => return t.elapsed(),
             Ok(ev) => {
                 let at = t.elapsed().as_secs_f64();
                 let _ = match ev {
                     // Their payloads would bury the rest.
                     crate::AudioEvent::Silences { .. } => write!(seen, " Silences@{at:.2}s"),
-                    crate::AudioEvent::PreloadRefused(_) => {
+                    crate::AudioEvent::PreloadRefused { .. } => {
                         write!(seen, " PreloadRefused@{at:.2}s")
                     }
                     ev => write!(seen, " {ev:?}@{at:.2}s"),

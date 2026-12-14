@@ -117,10 +117,19 @@ pub enum AudioEvent {
     DeviceLost,
     NoDevice,
     Error(String),
-    /// The URL of a stream `preload` or `prefetch` was given was refused (HTTP 403 on its
-    /// first request). Other preload failures stay quiet: a later `load` of the URL tries
-    /// again and reports.
-    PreloadRefused(String),
+    /// The current track's stream URL was refused (HTTP 403) on a request from `at_byte`
+    /// (0: its first). The sound stops where the bytes it got end, as for an `Error`.
+    Refused {
+        url: String,
+        at_byte: u64,
+    },
+    /// The URL of a stream `preload` or `prefetch` was given was refused (HTTP 403) on a
+    /// request from `at_byte`: its first (0), or a later one of a preloaded voice. Other
+    /// preload failures stay quiet: a later `load` of the URL tries again and reports.
+    PreloadRefused {
+        url: String,
+        at_byte: u64,
+    },
     /// While skip silence is on, the current track's silent runs, found by a scan of the
     /// whole stream once its download is complete (`Silences::spans` gives what a mode
     /// drops). Once per track, unless `AudioEngine::silences_known` was told its URL.
