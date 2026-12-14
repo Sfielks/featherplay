@@ -185,15 +185,19 @@ impl Steps for Script {
         self.calls.lock().unwrap().push("update");
         true
     }
-    async fn check(&self, _: &str) -> Check {
+    async fn check(&self, _: &str) -> Probed {
         self.checked_at
             .lock()
             .unwrap()
             .push(tokio::time::Instant::now());
-        self.next("check", &self.checks)
+        let check = self.next("check", &self.checks);
+        Probed {
+            check,
+            reach: Reach::Far,
+        }
     }
-    fn checked(&self, _: &str, check: Check) {
-        self.verdicts.lock().unwrap().push(check);
+    fn checked(&self, _: &str, probed: Probed) {
+        self.verdicts.lock().unwrap().push(probed.check);
     }
     fn usable(&self, url: &str) -> bool {
         !self

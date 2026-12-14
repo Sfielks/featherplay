@@ -48,7 +48,7 @@ use std::time::{Duration, Instant, SystemTime};
 use featherplay_core::sync::LockExt;
 use serde_json::Value;
 
-use crate::chain::Check;
+use crate::chain::{Check, Probed, Reach};
 use crate::health::Clients;
 use crate::js::{self, Solver};
 use crate::{Preprocessor, Quality, ResolvedStream, SignedPlayer, Via};
@@ -79,9 +79,9 @@ const PREPROCESS_TIMEOUT: Duration = Duration::from_secs(75);
 const KEEP_PLAYERS: usize = 3;
 /// A temporary file in the players' folder this old belongs to no save still running.
 const STRAY_AFTER: Duration = Duration::from_secs(600);
-/// After this many failures in a row to get a page or a player (the step's own, not a
-/// client's: `crate::health` keeps those), resolves go straight to yt-dlp for `OFF_FOR`,
-/// and then one failure turns it off again.
+/// After this many failures in a row to get an embed page (the step's own, not a client's:
+/// `crate::health` keeps those), resolves go straight to yt-dlp for `OFF_FOR`, and then one
+/// failure turns it off again.
 const MAX_FAILURES: u32 = 3;
 const OFF_FOR: Duration = Duration::from_secs(5 * 60);
 /// How often the solver may not answer for one player before it counts as one that can't
@@ -633,8 +633,11 @@ impl Inner {
         let mut refused: Option<String> = None;
         let mut bot: Option<NativeError> = None;
         let mut last: Option<(&str, NativeError)> = None;
+        // The page's player failed to install: the next client that needs one doesn't wait
+        // for the same install again in this resolve.
+        let mut no_player = false;
         for &client in self.order {
-            if !self.clients.on(client.name) {
+            if !self.clients.on(client.name) || (no_player && client.sts != Sts::None) {
                 continue;
             }
             let (player, sts) = match self.player_for(client, &mut ready).await {
@@ -644,6 +647,7 @@ impl Inner {
                     // The player's doing, not the client's: not counted against it.
                     log::info!("resolve {video}: no player for {}: {e}", client.name);
                     last = Some((client.name, e));
+                    no_player = true;
                     continue;
                 }
             };
@@ -727,6 +731,7 @@ impl Inner {
             Some(player) => player.clone(),
             None => {
                 let player = self.install_player(&ready.config.player).await?;
+                self.adopt(&player).await;
                 ready.player = Some(player.clone());
                 player
             }
@@ -756,15 +761,21 @@ impl Inner {
         let scripted = self.check_as.lock_or_recover().take();
         #[cfg(not(test))]
         let scripted = None;
-        let check = match scripted {
-            Some(check) => check,
+        let probed = match scripted {
+            Some(check) => Probed {
+                check,
+                reach: Reach::Far,
+            },
             None => match crate::ytdlp::check_client() {
                 Some(http) => crate::ytdlp::far_check(&http, &stream.url).await,
-                None => Check::Unknown,
+                None => Probed {
+                    check: Check::Unknown,
+                    reach: Reach::First,
+                },
             },
         };
-        self.clients.checked(client.name, check);
-        check != Check::Refused
+        self.clients.checked(client.name, &stream.url, probed, true);
+        probed.check != Check::Refused
     }
 
     fn next_page(&self) -> u64 {
@@ -884,7 +895,10 @@ impl Inner {
         let player = match ready.player {
             Some(player) => player,
             None => match self.install_player(&ready.config.player).await {
-                Ok(player) => player,
+                Ok(player) => {
+                    self.adopt(&player).await;
+                    player
+                }
                 Err(e) => return Some(Err(e)),
             },
         };
@@ -1028,11 +1042,7 @@ impl Inner {
                         "player {key} installed in the background in {:.1}s",
                         started.elapsed().as_secs_f64()
                     );
-                    let mut st = inner.state.lock().await;
-                    if let Some(r) = st.as_mut().filter(|r| r.config.player == key) {
-                        r.player = Some(player);
-                        inner.save(r);
-                    }
+                    inner.adopt(&player).await;
                 }
                 Err(e) => log::warn!("installing player {key} in the background failed: {e}"),
             }
@@ -1040,10 +1050,27 @@ impl Inner {
         });
     }
 
+    /// `player`, just installed, answers for the kept page that names it, kept on disk too
+    /// (`state.json`), so later resolves don't install it again.
+    async fn adopt(&self, player: &Player) {
+        let mut st = self.state.lock().await;
+        if let Some(r) = st
+            .as_mut()
+            .filter(|r| r.config.player == player.key && r.player.as_ref() != Some(player))
+        {
+            r.player = Some(player.clone());
+            self.save(r);
+        }
+    }
+
     async fn install_player(&self, key: &PlayerKey) -> Result<Player, NativeError> {
         let players = self.dir.join("players");
         // Installed or not, a player that couldn't be solved doesn't answer.
         self.not_bad(key)?;
+        // On disk already: no need to wait behind another player's install.
+        if let Some(p) = installed(&players, key) {
+            return Ok(p);
+        }
         // One install at a time: a second caller finds the first one's player.
         let _installing = self.install.lock().await;
         self.not_bad(key)?;

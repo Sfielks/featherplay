@@ -67,6 +67,25 @@ pub(crate) enum Check {
     Unknown,
 }
 
+/// How far into a URL a check read (`Steps::check`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Its first byte.
+    First,
+    /// Its end, short of its first MiB: a short song, which says nothing of whether the
+    /// client's URLs are refused past it.
+    Short,
+    /// Past its first MiB, where URLs served only so far are refused (`ytdlp::far_check`).
+    Far,
+}
+
+/// What a check of a URL got, and how far into it it read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Probed {
+    pub(crate) check: Check,
+    pub(crate) reach: Reach,
+}
+
 /// The steps of a resolve, each on its own. A URL a step gives may be refused until its
 /// `available_at` (the ads before the song): the chain waits that out.
 pub(crate) trait Steps: Sync {
@@ -100,10 +119,10 @@ pub(crate) trait Steps: Sync {
     async fn update(&self) -> bool;
     /// Asks for `url`'s first byte, or for 4 KiB past its first MiB when its client is on
     /// probation or its URLs are off (`ytdlp::far_check`). Only asks: what it says is told
-    /// once, on the last check of the URL (`checked`).
-    fn check(&self, url: &str) -> impl Future<Output = Check> + Send;
+    /// once, on the last check of the URL (`checked`), with how far it read.
+    fn check(&self, url: &str) -> impl Future<Output = Probed> + Send;
     /// What the last check of `url` said, for its client's health (`Chain::opened`).
-    fn checked(&self, _url: &str, _check: Check) {}
+    fn checked(&self, _url: &str, _probed: Probed) {}
     /// A resolve ahead of a click for `id` starts to wait out its native URL's ad gate.
     fn waits_at_gate(&self, _id: &TrackId) {}
     /// The native step as the signed-in account, for an age-restricted song. `None` while
@@ -320,15 +339,15 @@ impl Chain {
     /// engine takes a 403 on an embedded URL as final. Only the last answer is told to the
     /// client's health (`Steps::checked`), so a gate that opened late counts for nothing.
     async fn opened(s: &impl Steps, url: &str, gated: bool) -> Check {
-        let check = match s.check(url).await {
-            Check::Refused if gated => {
+        let probed = match s.check(url).await {
+            p if gated && p.check == Check::Refused => {
                 tokio::time::sleep(GATE_RECHECK).await;
                 s.check(url).await
             }
-            check => check,
+            p => p,
         };
-        s.checked(url, check);
-        check
+        s.checked(url, probed);
+        probed.check
     }
 
     /// A resolve the player waits for: see `run`.
@@ -602,9 +621,9 @@ impl Chain {
     /// Step 3's URL (asked at `t`) once its gate has passed. One from a client whose URLs
     /// are off (`Steps::usable`) or on probation is read past its first MiB first: the
     /// native step gave nothing, so one from an off client that plays is the route left
-    /// (and its client's URLs play again: `Clients::checked`). Refused, or unanswered from
-    /// an off client, the step fails as a yt-dlp failure would, so a newer yt-dlp is tried
-    /// (its default clients may have moved on).
+    /// (that URL is handed over, its client's other URLs stay off: `Clients::checked`).
+    /// Refused, or unanswered from an off client, the step fails as a yt-dlp failure would,
+    /// so a newer yt-dlp is tried (its default clients may have moved on).
     async fn default_ready(
         s: &impl Steps,
         id: &TrackId,

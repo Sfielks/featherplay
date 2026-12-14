@@ -605,6 +605,50 @@ async fn resolver_bot_check_falls_back_to_signed_and_resets_on_route_changed() {
     assert_eq!(signed_calls.lock().unwrap().len(), 2, "no signed call");
 }
 
+/// What a check did goes with its verdict: a first-byte read that plays says nothing of the
+/// client's health, even if the client went on probation while it ran; a far read that was
+/// refused counts, even if the probation ended meanwhile.
+#[test]
+fn a_checks_verdict_counts_by_the_read_it_made() {
+    let home = test_home("health-reach");
+    let r = YtDlpResolver::with_native(
+        Sidecars {
+            dir: home.join("sidecars"),
+        },
+        None,
+    );
+    let live = Live {
+        r: &r,
+        quality: Quality::High,
+        aside: false,
+    };
+    let id = TrackId("h46YpWrg55Q".into());
+    let tv = "https://r1.example/videoplayback?c=TVHTML5&id=1";
+    // The probe was a first-byte read; a refusal partway came in before its verdict.
+    r.refused(&id, tv, 262_144);
+    let first = Probed {
+        check: Check::Plays,
+        reach: Reach::First,
+    };
+    live.checked(tv, first);
+    assert!(
+        r.clients.on_probation("TVHTML5"),
+        "a first byte ends nothing"
+    );
+
+    let visionos = "https://r1.example/videoplayback?c=VISIONOS&id=2";
+    let far = Probed {
+        check: Check::Refused,
+        reach: Reach::Far,
+    };
+    live.checked(visionos, far);
+    live.checked(visionos, far);
+    assert!(
+        !r.usable(visionos),
+        "far reads refused count, probation or not"
+    );
+}
+
 /// The contract with the controller: a URL refused past its first byte puts its client on
 /// probation (usable, the epoch up, as its visitor goes), a second turns it off (not usable,
 /// the epoch up again); at the first byte, visionOS's second refusal turns it off, while an

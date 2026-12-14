@@ -1104,7 +1104,7 @@ async fn live_once(
     }
     let t2 = Instant::now();
     let http = crate::ytdlp::check_client().unwrap();
-    let check = crate::ytdlp::far_check(&http, &s.url).await;
+    let check = crate::ytdlp::far_check(&http, &s.url).await.check;
     println!(
         "{label} {song}: c={} itag {} resolved in {took:.2?}, gate {gate:.2?}, far read {check:?} in {:.2?}",
         client(&s),
@@ -1160,6 +1160,32 @@ async fn visionos_answers_while_the_first_player_is_made() {
         .unwrap();
     assert_eq!(client(&s), "VISIONOS");
     go.send(()).unwrap();
+}
+
+/// A page's player that fails to install (here: its JS has no `sts`) is tried once per
+/// resolve: the next client that needs a player doesn't wait for the same install again.
+#[tokio::test]
+async fn a_failed_player_install_is_tried_once_per_resolve() {
+    let (base, log) = test_server::serve(|method, path, _| {
+        if path.starts_with("/embed/") {
+            (200, EMBED.replace("096efeec", "abcd1234"))
+        } else if method == "POST" {
+            (200, PLAYER.to_string())
+        } else {
+            (200, "var x=1;".into())
+        }
+    });
+    let dir = home("player-fails");
+    let mut r = NativeResolver::with_dirs(dir.to_path_buf(), &base).unwrap();
+    r.set_order(&[&clients::EMBEDDED, &clients::TV_SAMSUNG]);
+    r.set_preprocessor(stub(FAKE_PLAYER));
+    // No install in the background: only the resolve's own attempts are counted.
+    let key = PlayerKey::parse("abcd1234-main").unwrap();
+    r.inner.installing.lock().unwrap().insert(key);
+    assert!(r.resolve(VIDEO, Quality::High).await.is_err());
+    let log = log.lock().unwrap();
+    let fetched = log.iter().filter(|l| l.contains("/s/player/"));
+    assert_eq!(fetched.count(), 1, "{log:?}");
 }
 
 /// What the native step answers when no client gives a stream: visionOS alone refusing

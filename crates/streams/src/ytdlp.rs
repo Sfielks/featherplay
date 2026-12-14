@@ -7,7 +7,7 @@ use featherplay_core::sync::LockExt;
 use serde::Deserialize;
 use tokio::sync::Notify;
 
-use crate::chain::{Chain, Check, Steps};
+use crate::chain::{Chain, Check, Probed, Reach, Steps};
 use crate::expiry::query_param;
 use crate::health::{Clients, SIGNED};
 use crate::lenient;
@@ -413,8 +413,10 @@ impl YtDlpResolver {
     /// `Clients::refused_at_start` says, whichever step gave it (yt-dlp's default clients
     /// include visionOS and a TV). A URL from a visitor dropped already says nothing new,
     /// and the signed-in account's (`WEB_REMIX`, the only route for its songs) is left out
-    /// of the clients' health: the song is just resolved again.
+    /// of the clients' health: the song is just resolved again. A URL whose far check
+    /// played is no longer handed over for it (`Clients::unverify`).
     pub fn refused(&self, id: &TrackId, url: &str, at_byte: u64) {
+        self.clients.unverify(url);
         let Some(client) = query_param(url, "c") else {
             return;
         };
@@ -727,25 +729,36 @@ impl Steps for Live<'_> {
 
     /// A URL whose client is on probation, or whose URLs are off, is read past its first
     /// MiB (`far_check`); others at their first byte.
-    async fn check(&self, url: &str) -> Check {
+    async fn check(&self, url: &str) -> Probed {
         let far = query_param(url, "c").is_some_and(|c| self.r.clients.far_check(&c));
+        let first = |check| Probed {
+            check,
+            reach: Reach::First,
+        };
         match check_client() {
             Some(http) if far => far_check(&http, url).await,
-            Some(http) => first_byte(&http, url).await,
-            None => Check::Unknown,
+            Some(http) => first(first_byte(&http, url).await),
+            None => first(Check::Unknown),
         }
     }
 
-    /// A far check's verdict goes to its client's health; a refused first byte of a
-    /// visionOS URL counts as a refusal (`Clients::refused_at_start`).
-    fn checked(&self, url: &str, check: Check) {
+    /// A far check's verdict goes to its client's health (`Clients::checked`), as the
+    /// native step's when the native step gave the URL; a refused first byte of a visionOS
+    /// URL counts as a refusal (`Clients::refused_at_start`). Whether it was a far check is
+    /// what the check did, not whether one would be made now.
+    fn checked(&self, url: &str, probed: Probed) {
         let Some(client) = query_param(url, "c") else {
             return;
         };
-        if self.r.clients.far_check(&client) {
-            self.r.clients.checked(&client, check);
-        } else if client == VISIONOS && check == Check::Refused {
-            self.r.clients.refused_at_start(VISIONOS);
+        match probed.reach {
+            Reach::Short | Reach::Far => {
+                let native = self.r.clients.page_of(url).is_some();
+                self.r.clients.checked(&client, url, probed, native);
+            }
+            Reach::First if client == VISIONOS && probed.check == Check::Refused => {
+                self.r.clients.refused_at_start(VISIONOS);
+            }
+            Reach::First => {}
         }
     }
 
@@ -803,17 +816,32 @@ const FAR_CHECK_LEN: u64 = 4096;
 const FAR_CHECK_AT: u64 = 4 << 20;
 /// Where it reads when the URL doesn't say its length (`clen`): past 1.25 MiB.
 const FAR_CHECK_UNSIZED: u64 = 1_310_720;
+/// A read from here on is past where URLs served only so far were refused: one that plays
+/// says the client's URLs play (`Reach::Far`). A read short of it (a song under ~1 MiB)
+/// says only that its own URL plays (`Reach::Short`).
+const FAR_ENOUGH: u64 = 1 << 20;
 
-/// One `Range` request for 4 KiB of `url` at `min(clen - 4096, 4 MiB)`: what a URL served
-/// only so far refuses while its first byte plays. A range past the end (`clen` wrong or
-/// missing) answers 416, which is no answer.
-pub(crate) async fn far_check(http: &reqwest::Client, url: &str) -> Check {
-    let at = query_param(url, "clen")
+/// Where `far_check` reads `url`: `min(clen - 4096, 4 MiB)`, past 1.25 MiB without `clen`.
+fn far_at(url: &str) -> u64 {
+    query_param(url, "clen")
         .and_then(|l| l.parse::<u64>().ok())
         .map_or(FAR_CHECK_UNSIZED, |len| {
             len.saturating_sub(FAR_CHECK_LEN).min(FAR_CHECK_AT)
-        });
-    range_check(http, url, at, at + FAR_CHECK_LEN - 1).await
+        })
+}
+
+/// One `Range` request for 4 KiB of `url` at `far_at`: what a URL served only so far
+/// refuses while its first byte plays. A range past the end (`clen` wrong or missing)
+/// answers 416, which is no answer.
+pub(crate) async fn far_check(http: &reqwest::Client, url: &str) -> Probed {
+    let at = far_at(url);
+    let reach = if at >= FAR_ENOUGH {
+        Reach::Far
+    } else {
+        Reach::Short
+    };
+    let check = range_check(http, url, at, at + FAR_CHECK_LEN - 1).await;
+    Probed { check, reach }
 }
 
 /// One `Range: bytes=0-0` request for `url`: the engine's first request, for one byte.

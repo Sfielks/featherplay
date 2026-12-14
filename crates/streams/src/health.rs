@@ -5,8 +5,10 @@
 //!   asking it. They say nothing of the URLs the same client gives yt-dlp, which asks it
 //!   with its own version, player and visitor.
 //! - **its URLs** (`urls_on`, `usable`), whichever step gave them: refused ones stop every
-//!   URL from it being handed over, a yt-dlp URL included (unless a read past its first MiB
-//!   plays: `Chain::default_ready`), and the native step doesn't ask it either.
+//!   URL from it being handed over, a yt-dlp URL included, and the native step doesn't ask
+//!   it either. A URL whose own far check played (`Chain::default_ready`: the route left
+//!   when the native step gave nothing) is handed over all the same, until it expires; its
+//!   client's other URLs stay off.
 //!
 //! The signed-in music web player (`SIGNED`, `WEB_REMIX`) isn't tracked: it's the only
 //! route for the songs it's asked for, and its URLs are never turned down here.
@@ -31,7 +33,9 @@
 //!   262144 and 1048576 on 2026-12-14, in one install while a fresh one's played to the
 //!   end): the visitor that got it is dropped (`NativeResolver::drop_visitor`, its URLs no
 //!   longer handed out) and the client goes on probation: its next URL is checked with a
-//!   read past the first MiB (`ytdlp::far_check`). A second such refusal within
+//!   read past the first MiB (`ytdlp::far_check`), and only such a read of a native URL
+//!   that plays ends it (yt-dlp asks the same `c=` with its own version and visitor, and
+//!   a song shorter than a MiB isn't read past it). A second such refusal within
 //!   `REFUSALS_WITHIN`, or a refused check, turns its URLs off for `REFUSED_FOR`. A refusal
 //!   of a URL from a visitor dropped already says nothing new and doesn't count.
 //! - **When a time off ends** the client comes back on probation, and one more failure of
@@ -49,7 +53,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use featherplay_core::sync::LockExt;
 
 use crate::ResolvedStream;
-use crate::chain::Check;
+use crate::chain::{Check, Probed, Reach};
 use crate::expiry::query_param;
 use crate::native::{NativeError, song_not_client, write_atomic};
 
@@ -73,6 +77,8 @@ const NO_URL_SONGS: usize = 3;
 const NO_URL_OFF: Duration = Duration::from_secs(6 * 3600);
 /// Native URLs remembered with the page (visitor) that got them, for `drop_page`.
 const ISSUED: usize = 256;
+/// URLs whose own far check played, handed over while their client's URLs are off.
+const VERIFIED: usize = 16;
 /// `health.json` past this size isn't read: it holds a few entries of ~40 bytes.
 const SAVED_MAX: u64 = 64 * 1024;
 /// Entries of `health.json` read at most, and the longest client name taken.
@@ -171,6 +177,8 @@ pub(crate) struct Clients {
     epoch: AtomicU64,
     /// Which page got each native URL, and the dropped pages.
     issued: Mutex<Issued>,
+    /// URLs (by hash) whose far check played, until they expire (`checked`).
+    verified: Mutex<VecDeque<(u64, SystemTime)>>,
     /// Where the long times off are kept (`NO_URL_OFF`); `None` in tests that don't care.
     file: Option<PathBuf>,
     /// Held across a save, so an older snapshot never lands after a newer one.
@@ -201,6 +209,7 @@ impl Clients {
             clients: Mutex::new(clients),
             epoch: AtomicU64::new(0),
             issued: Mutex::default(),
+            verified: Mutex::default(),
             file,
             saving: Mutex::new(()),
         }
@@ -278,8 +287,9 @@ impl Clients {
         self.off(name, time, Why::Refused);
     }
 
-    /// Whether `url` may be handed out: its client (`c=`) is on, and the visitor that got it
-    /// wasn't dropped after a URL refused past its first byte.
+    /// Whether `url` may be handed out: its client (`c=`) is on, or its own far check played
+    /// (`checked`), and the visitor that got it wasn't dropped after a URL refused past its
+    /// first byte.
     pub(crate) fn usable(&self, url: &str) -> bool {
         let on = query_param(url, "c").is_none_or(|name| {
             let clients = self.clients.lock_or_recover();
@@ -288,13 +298,49 @@ impl Clients {
                     .get(&name)
                     .is_none_or(|c| !c.urls_off(Instant::now()))
         });
-        on && {
+        (on || self.verified(url)) && {
             let issued = self.issued.lock_or_recover();
             let h = hash(url);
             !issued
                 .urls
                 .iter()
                 .any(|(u, page)| *u == h && issued.dropped.contains(page))
+        }
+    }
+
+    /// Whether `url`'s own far check played, and it hasn't expired.
+    fn verified(&self, url: &str) -> bool {
+        let h = hash(url);
+        let now = SystemTime::now();
+        self.verified
+            .lock_or_recover()
+            .iter()
+            .any(|(u, until)| *u == h && now < *until)
+    }
+
+    /// `url`'s far check played: it's handed over until it expires, whatever its client.
+    fn verify(&self, url: &str) {
+        let h = hash(url);
+        let until = crate::expiry::expires_at_from_url(url, SystemTime::now());
+        let mut verified = self.verified.lock_or_recover();
+        verified.retain(|(u, _)| *u != h);
+        verified.push_back((h, until));
+        if verified.len() > VERIFIED {
+            verified.pop_front();
+        }
+    }
+
+    /// `url` was refused after all: it's no longer handed over for its far check. Raises the
+    /// epoch when it was, so the controller drops it.
+    pub(crate) fn unverify(&self, url: &str) {
+        let h = hash(url);
+        let mut verified = self.verified.lock_or_recover();
+        let before = verified.len();
+        verified.retain(|(u, _)| *u != h);
+        let removed = verified.len() < before;
+        drop(verified);
+        if removed {
+            self.bump();
         }
     }
 
@@ -442,21 +488,27 @@ impl Clients {
         }
     }
 
-    /// What the far check (`far_check`) of a URL from `name` said, once per URL: one that
-    /// plays ends the probation, and a time off for refused URLs (the URL reads past its
-    /// first MiB: they play again); a refused one turns its URLs off (for `REFUSED_FOR` if
-    /// a refusal past the first byte or a time off put it on probation, else as one at its
-    /// first byte); no answer leaves it as it was.
-    pub(crate) fn checked(&self, name: &str, check: Check) {
+    /// What the far check (`far_check`) of `url`, from `name`, said, once per URL. One that
+    /// plays makes that URL usable until it expires (`usable`), whatever its client; and
+    /// ends the client's probation when it read past the first MiB (`Reach::Far`) of a URL
+    /// the native step gave (`native`). It never turns URLs that are off back on: their
+    /// time off runs out. A refused one turns its URLs off (for `REFUSED_FOR` if a refusal
+    /// past the first byte or a time off put it on probation, else as one at its first
+    /// byte); no answer leaves it as it was.
+    pub(crate) fn checked(&self, name: &str, url: &str, probed: Probed, native: bool) {
         if name == SIGNED {
             return;
         }
-        match check {
-            Check::Plays => self.with(name, |c| {
-                c.probation = false;
-                c.refused_again = false;
-                c.urls_off = None;
-            }),
+        match probed.check {
+            Check::Plays => {
+                self.verify(url);
+                if native && probed.reach == Reach::Far {
+                    self.with(name, |c| {
+                        c.probation = false;
+                        c.refused_again = false;
+                    });
+                }
+            }
             Check::Unknown => {}
             Check::Refused => {
                 let now = Instant::now();
@@ -490,6 +542,7 @@ impl Clients {
         }
         drop(clients);
         self.issued.lock_or_recover().dropped.clear();
+        self.verified.lock_or_recover().clear();
     }
 
     /// Writes the clients off for SABR-only answers, until when (unix seconds).

@@ -92,16 +92,19 @@ only the controller loop ever touches the player.
    at all (a first start, a variant switch), visionOS answers at once and only a client that
    needs the player waits for that one install (`Inner::player_for`). Resolves at once with
    the same player share one loaded copy of it (12 MB), which answers the player's own
-   challenges first. An age check from any client ends the step at once; a bot check from
-   any client is its answer when none gives a stream. The step itself goes off for 5
-   minutes only after three pages or players in a row couldn't be fetched; what each client
-   answers is that client's health (below).
+   challenges first. A player install that fails is tried once per resolve, not again for
+   the next client that needs it, and an installed player is written back to the kept page.
+   An age check from any client ends the step at once; a bot check from any client is its
+   answer when none gives a stream. The step itself goes off for 5 minutes only after three
+   embed pages in a row couldn't be fetched; what each client answers is that client's
+   health (below).
 2. **yt-dlp with the embedded client**, if step 1 failed on our side, unless the embedded
    client's URLs are off or its answers are SABR only.
 3. **yt-dlp's default clients**, with no `--extractor-args`, so they follow yt-dlp's own
    updates. A URL from a client whose URLs are off (or on probation) is read past its first
    MiB once its ad gate has passed, and handed over if that plays: step 1 gave nothing, so
-   it's the route left, never thrown away unread. If the step fails in a way a newer yt-dlp
+   it's the route left, never thrown away unread. That URL alone is handed over (until it
+   expires or is refused); the client's other URLs stay off. If the step fails in a way a newer yt-dlp
    might fix (that check refused included), it runs `yt-dlp -U` and tries once more; a
    `yt-dlp -U` that failed (GitHub out of reach) isn't run again for an hour.
 
@@ -117,8 +120,11 @@ is the connection's doing and counts for nothing. Refused URLs turn the client's
 leaves the client on with its next URL checked, and a second refusal turns its URLs off. A
 URL refused past its first byte (served only so far) drops the visitor that got it, whose
 other URLs aren't handed out any more, and puts the client on probation: its next URL is
-read 4 KiB past the first MiB before it's handed over (`ytdlp::far_check`), and a refused
-check or a second such refusal within 30 minutes turns its URLs off for 30 minutes; a
+read 4 KiB past the first MiB before it's handed over (`ytdlp::far_check`). Only such a
+read of a native URL that plays ends the probation: a song too short to read past its first
+MiB says nothing of the client, and yt-dlp's URLs share the `c=` of native clients (TV) while
+asking with their own version and visitor. A refused check or a second such refusal within
+30 minutes turns its URLs off for 30 minutes; a
 refusal of a URL from a visitor dropped already counts for nothing. A check of a gated URL
 is told to the health once, after its recheck. A client whose time off ends comes back on
 probation, and after a time off for refused URLs one refused check turns them off again for
