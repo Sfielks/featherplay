@@ -1,5 +1,5 @@
-//! Deflates yt-dlp's EJS solver library (`ejs/yt.solver.lib.min.js`, 152 KB of minified JS)
-//! into `OUT_DIR`, a third of its size in the exe. `native::ejs_lib` inflates it for the
+//! Deflates yt-dlp's EJS solver library (`ejs/yt.solver.lib.min.js`) into `OUT_DIR`,
+//! a third of its size in the exe. `js::ejs_lib` inflates it for the
 //! rare run that preprocesses a new player.
 #![allow(
     clippy::print_stdout,

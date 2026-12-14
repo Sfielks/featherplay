@@ -35,15 +35,14 @@ use serde_json::json;
 
 use crate::native::Answers;
 
-/// yt-dlp's EJS challenge solver, v0.8.0 with yt-dlp/ejs PR #81 (commit 40b7a7d) backported
-/// in the core: it keeps the player's top-level inheritance calls, which players since
-/// 2026-11-27 need (Unlicense; the lib bundles meriyah, ISC, and astring, MIT). Only
+/// yt-dlp's EJS challenge solver (Unlicense, see `ejs/README.md` for the release and
+/// hashes). The lib bundles meriyah (ISC) and astring (MIT). Only
 /// preprocessing a new player needs them. The lib is deflated by `build.rs` ([`ejs_lib`]).
 const EJS_LIB_DEFLATED: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/yt.solver.lib.min.js.deflate"));
 const EJS_CORE: &str = include_str!("../ejs/yt.solver.core.min.js");
 /// Preprocessed players carry it; one made by other scripts is made again.
-pub(crate) const EJS_VERSION: &str = "0.8.0+ejs81";
+pub(crate) const EJS_VERSION: &str = "0.9.0";
 
 /// What a run may use.
 #[derive(Clone, Copy)]
@@ -1026,8 +1025,13 @@ pub(crate) fn preprocess(js: &str) -> Result<String, String> {
     let timer = watch.clone();
     let run = spawn(PREPROCESS, watch, move |ctx| {
         let failed = |e: rquickjs::Error| format!("EJS: {}", thrown(ctx, &e));
+        // As in yt-dlp's ejs.py, require sees only the bundled modules. QuickJS has
+        // no structuredClone. Meriyah uses it for identifiers and string literals.
         let script = format!(
-            "{}\nObject.assign(globalThis, lib);\n{EJS_CORE}\njsc",
+            "{}\n\
+             const require = name => lib.lib[name];\n\
+             const structuredClone = node => JSON.parse(JSON.stringify(node));\n\
+             {EJS_CORE}\njsc.default",
             ejs_lib()
         );
         let jsc: Function = ctx.eval(script).map_err(failed)?;
