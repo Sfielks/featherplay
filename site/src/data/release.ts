@@ -1,5 +1,5 @@
-// The download: version 0.10.1, the files on the v0.10.1 release (built by release.yml on
-// 11 December 2026). Each file links straight to its download; the release page has the
+// The download: version 0.10.2, the files on the v0.10.2 release (built by release.yml on
+// 14 December 2026). Each file links straight to its download; the release page has the
 // checksums and notes. featherplay's memory, CPU and timing figures (numbers.ts) are 0.8.0's,
 // measured on 27 November on a release build of its code made on the measuring PC.
 //
@@ -49,7 +49,7 @@ export type LinuxBuild = {
 };
 
 const releases = links.releases;
-const version = "0.10.1";
+const version = "0.10.2";
 /** Bytes as MB the way Windows counts them (1,048,576 bytes), to two decimals. */
 export const toMB = (bytes: number): number => Math.round((bytes / 1_048_576) * 100) / 100;
 const file = (name: string, bytes: number | null): ReleaseFile => ({
@@ -58,13 +58,13 @@ const file = (name: string, bytes: number | null): ReleaseFile => ({
   sizeMB: bytes == null ? null : toMB(bytes),
   url: `${releases}/download/v${version}/${name}`,
 });
-const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 13_973_333);
-const portable: ReleaseFile | null = file("featherplay.exe", 39_619_072);
+const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 13_979_921);
+const portable: ReleaseFile | null = file("featherplay.exe", 39_711_232);
 const linuxFiles = [
-  file("featherplay-x86_64.AppImage", 16_366_072),
-  file("featherplay-x86_64.tar.gz", 16_558_259),
-  file("featherplay-aarch64.AppImage", 16_280_072),
-  file("featherplay-aarch64.tar.gz", 16_249_010),
+  file("featherplay-x86_64.AppImage", 16_386_552),
+  file("featherplay-x86_64.tar.gz", 16_584_460),
+  file("featherplay-aarch64.AppImage", 16_296_456),
+  file("featherplay-aarch64.tar.gz", 16_275_295),
 ];
 const linux: LinuxBuild | null = { appImage: linuxFiles[0], appImageArm: linuxFiles[2], files: linuxFiles, page: `${releases}/tag/v${version}` };
 
