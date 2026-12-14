@@ -3,9 +3,11 @@ name: Play probe
 # A manual experiment for the daily play check's redesign: can a GitHub runner get a
 # playable stream at all? For a few public Creative Commons songs it tries every resolver
 # step on its own (the native request, yt-dlp as the app runs it, yt-dlp's defaults and
-# single yt-dlp clients) without sign-in, fetches the first 1 MiB of each URL, and records
-# works / blocked / broken (crates/controller/tests/it/play_probe.rs). It never fails on a
-# blocked or broken step: the table in the job summary and the artifact is the result.
+# single yt-dlp clients) without sign-in, reads each URL the way the app does (0-262143,
+# then 262144-1310719, then a small read near the end of the file, pausing between reads
+# to catch midstream and aged-URL refusals), and records works / blocked / broken with any
+# failing read and byte offset (crates/controller/tests/it/play_probe.rs). It never fails
+# on a blocked or broken step: the table in the job summary and the artifact is the result.
 
 on:
   workflow_dispatch:
