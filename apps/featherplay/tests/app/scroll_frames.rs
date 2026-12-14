@@ -16,11 +16,17 @@
 //!
 //! Art adds little to a frame: on Home and Related the same scroll is measured again with no
 //! art. Resampling Home's art on every frame (it's decoded at a fixed size and the tiles are
-//! fluid) cost 10 ms of CPU a frame; drawn once into each cover's layer, it costs about 2 ms
-//! more than no art. Related's art is decoded at its displayed size (`ROW_COVER` × the
-//! scale), so it's drawn 1:1, with no resampling and no layer, and adds nothing (2026-10-30).
-//! That difference is skia's work, compiled optimised in every build, so it holds in a debug
-//! run too.
+//! fluid) cost 10 ms of CPU a frame; drawn once into each cover's layer, it stays well under
+//! `HOME_ART`. Related's art is decoded at its displayed size (`ROW_COVER` × the scale), but
+//! drawing each 40 px cover through an anti-aliased rounded clip (`clip_rrect` / `SkAAClip`)
+//! and stroking its hairline edge through that clip in every frame still added ~0.7 ms here
+//! (>1 ms on a 2-core CI runner). Every non-crossfading rounded `Cover` now defaults
+//! `layer-at-size` on, rasterising its rounded clip and hairline edge once into a cached BGRA
+//! layer (`CoverArtCached`, renderer change 7): each scroll frame blends that one same-format
+//! layer instead of three clipped items, so art is cheaper than an empty placeholder tile
+//! (2026-12-14: Related 1.18 / 1.28 ms release, art adds -0.21 / -0.20 ms; ~-0.4 ms in debug;
+//! Home 3.70 / 6.00 ms; playlist 2.60 / 4.67 ms). That difference is skia's work, compiled
+//! optimised in every build, so it holds in a debug run too.
 //!
 //! The frame's ceilings hold only in an optimised build, where Slint's part of the frame is
 //! what ships (a debug build's item-tree walk alone is over them). CPU time per frame is noisy

@@ -8,11 +8,15 @@ import { Icon } from "text.slint";
 // Empty (no art, or not loaded yet): a quiet note glyph (a person when `round`) on the empty
 // tile; art fades in over it. `crossfade` (bar, menu header, Home hero): a
 // new source dissolves over the old one instead of replacing it.
-// Art whose pixels aren't the cover's physical pixels (cards and tiles are fluid, their art is
-// decoded at a fixed size) draws through a cached layer at the cover's size, rounded corners and
-// all: a frame copies the layer instead of resampling the art through a rounded clip, which cost
-// a 4K Home scroll frame 10 ms. The layer lives as long as the cover, so long lists of such
-// covers belong in a `ListView` (Home, `CardGrid`), which drops what's scrolled away.
+// Covers whose art is scaled (fluid cards and tiles) or rounded (rows, cards, avatars, etc.)
+// draw through a cached BGRA layer at the cover's physical size (`CoverArtCached`, renderer
+// change 7), rounded corners and hairline edge baked in once: each frame blends that single
+// same-format layer instead of rasterising an anti-aliased rounded clip (`clip_rrect` /
+// `SkAAClip`) and drawing the art and hairline edge through it every frame, which cost a 4K
+// Home scroll frame 10 ms (6 ms at decoded size) and a 4K Related scroll frame ~0.7 ms on a
+// fast CPU (>1 ms on a 2-core runner). The layer lives as long as the cover, so long lists of
+// covers belong in a `ListView` (Home, `CardGrid`, song lists, Up next, Related), which drops
+// what's scrolled away.
 // The fade in is the layer's own opacity, outside it, so the layer is drawn once and blended
 // as it fades (the renderer's change 12); a fade inside it drew it again in every frame, and a
 // page of cards fading in at once cost ~15 ms a 4K frame (`tests/app/content_fade.rs`).
@@ -70,10 +74,13 @@ export component Cover inherits Rectangle {
     // pages): Slint draws a layer even where it's clipped away, so each one off the page
     // would still cost its whole draw when its row enters.
     in property <bool> layered: true;
-    // Takes its layer even when the art is decoded at the size shown (no resampling to
-    // save): drawn through its rounded clip, art at Home's tile size still cost a 4K scroll
-    // frame ~6 ms more than none (`tests/app/scroll_frames.rs`).
-    in property <bool> layer-at-size: false;
+    // Takes its layer even when the art is decoded at the size shown (no resampling to save):
+    // drawn through a rounded clip in every frame, even 40 px row art cost a 4K scroll frame
+    // ~0.7 ms (>1 ms on a 2-core runner) and Home's tiles ~6 ms (`tests/app/scroll_frames.rs`).
+    // On by default for every non-crossfading rounded cover, so corners and the hairline edge
+    // are rasterised once into the cached BGRA layer instead of in every frame; callers whose
+    // radius animates (`NowPlaying`) turn it off.
+    in property <bool> layer-at-size: !root.crossfade && (root.round || root.radius > 0px);
     // The art underneath while a crossfade runs, the art last shown, and whether the top
     // layer has settled. `empty` stays blank so `under` can drop its old image once faded out.
     property <image> empty;

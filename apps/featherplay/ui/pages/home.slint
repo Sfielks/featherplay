@@ -278,7 +278,6 @@ component TileShelf inherits Rectangle {
                     item: it;
                     playable: true;
                     on-page: parent.on-page;
-                    layer-at-size: true;
                     clicked => { Tiles.open(it); }
                     play => { Tiles.play(it); }
                 }

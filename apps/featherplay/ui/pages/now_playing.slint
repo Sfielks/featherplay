@@ -1193,7 +1193,10 @@ export component NowPlayingPage inherits Rectangle {
             // new one (Up next closing grows the cover): a layer would be made at the cover's
             // own size, larger than it shows in the lyrics view, for the few frames until
             // then. The first closing spent ~5.5 ms of its relayout making it (2026-11-20).
+            // No layer at decoded size either: `radius` animates on every frame of the lyrics
+            // toggle, which would re-render a large layer every frame.
             layered: self.source.width * 1phx >= self.width - 0.5px;
+            layer-at-size: false;
         }
 
         // The cover view's text is one block the cover's width, every line starting at its
