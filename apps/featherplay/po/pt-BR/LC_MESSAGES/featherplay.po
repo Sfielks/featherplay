@@ -1162,6 +1162,15 @@ msgctxt "search keywords"
 msgid "speakers, headphones, sound card"
 msgstr "alto-falantes, caixas de som, fones de ouvido, headset, placa de som, dispositivo de saída"
 
+#: src/pages/settings/search.rs:308 ui/pages/settings/sound.slint:65
+msgid "Keep playing when the output device changes"
+msgstr ""
+
+#: src/pages/settings/search.rs:310
+msgctxt "search keywords"
+msgid "pause, device lost, speakers, headphones, fallback, keep playing"
+msgstr ""
+
 #: src/pages/settings/search.rs:309 ui/pages/settings/lyrics.slint:20
 msgid "Show lyrics"
 msgstr "Mostrar letras"
@@ -1829,9 +1838,17 @@ msgstr "Reduz o volume das músicas mais altas para igualá-lo ao das demais, co
 msgid "High plays Opus, which sounds better than AAC at about the same data use. Standard always plays AAC at 128 kbps. Songs already loaded keep their quality."
 msgstr "Alta reproduz Opus, que tem qualidade superior ao AAC com consumo de dados semelhante. Padrão sempre reproduz AAC a 128 kbps. Músicas já carregadas mantêm sua qualidade."
 
-#: src/pages/settings/search.rs:988 ui/pages/settings/sound.slint:59
-msgid "If the device goes away, playback pauses and moves to the system default."
-msgstr "Se o dispositivo for desconectado, a reprodução é pausada e a saída de áudio passa a usar o dispositivo padrão do sistema."
+#: src/pages/settings/search.rs:1002 ui/pages/settings/sound.slint:59
+msgid ""
+"The device music plays to. If it goes away, featherplay moves to the system "
+"default."
+msgstr ""
+
+#: src/pages/settings/search.rs:1006 ui/pages/settings/sound.slint:67
+msgid ""
+"If the device goes away, playback moves to the system default and keeps "
+"playing. If there's no other device, it pauses as usual."
+msgstr ""
 
 #: src/pages/settings/search.rs:990 ui/pages/settings/lyrics.slint:22
 msgid "The Lyrics button in the bar and on Now playing, and the Lyrics tab beside Up next. Off: they're hidden, and no lyrics are looked up."

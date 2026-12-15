@@ -8,7 +8,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../crates/controller/src/controller.rs:752
+#: ../../crates/controller/src/controller.rs:782
 msgid "No sound output found. Connect speakers or headphones."
 msgstr ""
 
@@ -72,8 +72,8 @@ msgstr ""
 msgid "Last.fm said: {0} ({1})"
 msgstr ""
 
-#: ../../crates/controller/src/controller/account/settings.rs:489
-#: ../../crates/controller/src/controller/account/settings.rs:489
+#: ../../crates/controller/src/controller/account/settings.rs:497
+#: ../../crates/controller/src/controller/account/settings.rs:497
 msgid ""
 "Proxy credentials couldn't be saved to the system credential store; they "
 "will only last for this run."
@@ -214,7 +214,7 @@ msgstr ""
 msgid "Play song"
 msgstr ""
 
-#: ../../crates/integrations/src/discord.rs:32 ui/parts/covers.slint:246
+#: ../../crates/integrations/src/discord.rs:32 ui/parts/covers.slint:253
 msgid "Paused"
 msgstr ""
 
@@ -226,8 +226,8 @@ msgstr ""
 #: ../../crates/integrations/src/tooltip.rs:21
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1215 ui/mini_player.slint:467
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1215 ui/mini_player.slint:467 ui/pages/now_playing.slint:1242
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1215 ui/mini_player.slint:467 ui/pages/now_playing.slint:1242 ui/queue_panel.slint:348
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1215 ui/mini_player.slint:467 ui/pages/now_playing.slint:1245
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1215 ui/mini_player.slint:467 ui/pages/now_playing.slint:1245 ui/queue_panel.slint:348
 msgid "Nothing playing"
 msgstr ""
 
@@ -621,7 +621,7 @@ msgid "Artist"
 msgstr ""
 
 #: src/library_list.rs:306 src/pages/discography.rs:243
-#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1342
+#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1345
 msgid "Single"
 msgstr ""
 
@@ -737,14 +737,14 @@ msgstr ""
 msgid "Listed with its licence in THIRD_PARTY.md in the source repository."
 msgstr ""
 
-#: src/pages/about.rs:125 src/pages/settings/search.rs:775
-#: src/pages/about.rs:125 src/pages/settings/search.rs:775
+#: src/pages/about.rs:125 src/pages/settings/search.rs:782
+#: src/pages/about.rs:125 src/pages/settings/search.rs:782
 msgid "Check for updates"
 msgstr ""
 
 #: src/pages/about.rs:126 src/updates.rs:207 ui/mini_player.slint:391
-#: src/pages/about.rs:126 src/updates.rs:207 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:956
-#: src/pages/about.rs:126 src/updates.rs:207 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:956 ui/pages/sign_in.slint:373
+#: src/pages/about.rs:126 src/updates.rs:207 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:955
+#: src/pages/about.rs:126 src/updates.rs:207 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:955 ui/pages/sign_in.slint:373
 msgid "Try again"
 msgstr ""
 
@@ -932,12 +932,12 @@ msgstr ""
 msgid "Shortcuts forgot what you played"
 msgstr ""
 
-#: src/pages/settings.rs:977
+#: src/pages/settings.rs:978
 msgid ""
 "Enter a 17 to 20 digit Discord application ID, or leave blank for default."
 msgstr ""
 
-#: src/pages/settings.rs:1078
+#: src/pages/settings.rs:1079
 msgid ""
 "Enter a username or password, or click Remove to clear saved credentials."
 msgstr ""
@@ -1243,891 +1243,907 @@ msgctxt "search keywords"
 msgid "speakers, headphones, sound card"
 msgstr ""
 
-#: src/pages/settings/search.rs:309 ui/mini_player.slint:572
-#: src/pages/settings/search.rs:309 ui/mini_player.slint:572
-msgid "Show lyrics"
+#: src/pages/settings/search.rs:308 ui/pages/settings/sound.slint:65
+msgid "Keep playing when the output device changes"
 msgstr ""
 
-#: src/pages/settings/search.rs:311
+#: src/pages/settings/search.rs:310
 msgctxt "search keywords"
-msgid "words, karaoke"
+msgid "pause, device lost, speakers, headphones, fallback, keep playing"
 msgstr ""
 
-#: src/pages/settings/search.rs:316 ui/pages/settings/lyrics.slint:27
-msgid "Look up synced lyrics on LRCLIB"
+#: src/pages/settings/search.rs:316 ui/mini_player.slint:572
+#: src/pages/settings/search.rs:316 ui/mini_player.slint:572
+msgid "Show lyrics"
 msgstr ""
 
 #: src/pages/settings/search.rs:318
 msgctxt "search keywords"
-msgid "karaoke, timed"
+msgid "words, karaoke"
 msgstr ""
 
-#: src/pages/settings/search.rs:323 ui/lyrics_menu.slint:431
-#: src/pages/settings/search.rs:323 ui/lyrics_menu.slint:431
-msgid "Lyrics timed by the word"
+#: src/pages/settings/search.rs:323 ui/pages/settings/lyrics.slint:27
+msgid "Look up synced lyrics on LRCLIB"
 msgstr ""
 
 #: src/pages/settings/search.rs:325
 msgctxt "search keywords"
-msgid "karaoke, word by word, syllable, Unison, Better Lyrics, Lyrictified"
+msgid "karaoke, timed"
 msgstr ""
 
-#: src/pages/settings/search.rs:330 ui/pages/settings/lyrics.slint:50
-msgid "Translate"
+#: src/pages/settings/search.rs:330 ui/lyrics_menu.slint:431
+#: src/pages/settings/search.rs:330 ui/lyrics_menu.slint:431
+msgid "Lyrics timed by the word"
 msgstr ""
 
 #: src/pages/settings/search.rs:332
 msgctxt "search keywords"
-msgid "translation, meaning, language, lyrics"
+msgid "karaoke, word by word, syllable, Unison, Better Lyrics, Lyrictified"
 msgstr ""
 
-#: src/pages/settings/search.rs:337 ui/pages/settings/lyrics.slint:59
-msgid "Translation language"
+#: src/pages/settings/search.rs:337 ui/pages/settings/lyrics.slint:50
+msgid "Translate"
 msgstr ""
 
 #: src/pages/settings/search.rs:339
 msgctxt "search keywords"
-msgid "lyrics, translation, language, target"
+msgid "translation, meaning, language, lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:344 ui/pages/now_playing.slint:1426
-#: src/pages/settings/search.rs:344 ui/pages/now_playing.slint:1426
-msgid "Romanize"
+#: src/pages/settings/search.rs:344 ui/pages/settings/lyrics.slint:59
+msgid "Translation language"
 msgstr ""
 
 #: src/pages/settings/search.rs:346
 msgctxt "search keywords"
-msgid "romanization, romaji, pinyin, transliteration, Latin, lyrics"
+msgid "lyrics, translation, language, target"
 msgstr ""
 
-#: src/pages/settings/search.rs:351 ui/lyrics_menu.slint:342
-#: src/pages/settings/search.rs:351 ui/lyrics_menu.slint:342
-msgid "Text size"
-msgstr ""
-
-#: src/pages/settings/search.rs:352 ui/lyrics_menu.slint:351
-#: src/pages/settings/search.rs:352 ui/lyrics_menu.slint:351
-msgid "Small"
-msgstr ""
-
-#: src/pages/settings/search.rs:352 ui/lyrics_menu.slint:351
-#: src/pages/settings/search.rs:352 ui/lyrics_menu.slint:351
-msgid "Medium"
-msgstr ""
-
-#: src/pages/settings/search.rs:352 ui/lyrics_menu.slint:351
-#: src/pages/settings/search.rs:352 ui/lyrics_menu.slint:351
-msgid "Large"
+#: src/pages/settings/search.rs:351 ui/pages/now_playing.slint:1429
+#: src/pages/settings/search.rs:351 ui/pages/now_playing.slint:1429
+msgid "Romanize"
 msgstr ""
 
 #: src/pages/settings/search.rs:353
 msgctxt "search keywords"
-msgid "font, bigger, smaller, lyrics"
+msgid "romanization, romaji, pinyin, transliteration, Latin, lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:442
-#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:442
-msgid "Lyrics glow and depth"
+#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:342
+#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:342
+msgid "Text size"
+msgstr ""
+
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:351
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:351
+msgid "Small"
+msgstr ""
+
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:351
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:351
+msgid "Medium"
+msgstr ""
+
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:351
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:351
+msgid "Large"
 msgstr ""
 
 #: src/pages/settings/search.rs:360
 msgctxt "search keywords"
-msgid "blur, glow, depth of field, DoF, GPU, lyrics, effects"
+msgid "font, bigger, smaller, lyrics"
+msgstr ""
+
+#: src/pages/settings/search.rs:365 ui/lyrics_menu.slint:442
+#: src/pages/settings/search.rs:365 ui/lyrics_menu.slint:442
+msgid "Lyrics glow and depth"
 msgstr ""
 
 #: src/pages/settings/search.rs:367
 msgctxt "search keywords"
+msgid "blur, glow, depth of field, DoF, GPU, lyrics, effects"
+msgstr ""
+
+#: src/pages/settings/search.rs:374
+msgctxt "search keywords"
 msgid "karaoke, overlay, floating, on top, strip"
 msgstr ""
 
-#: src/pages/settings/search.rs:373 ui/pages/settings/scrobbling.slint:26
+#: src/pages/settings/search.rs:380 ui/pages/settings/scrobbling.slint:26
 msgid "Scrobble"
-msgstr ""
-
-#: src/pages/settings/search.rs:375
-msgctxt "search keywords"
-msgid "Last.fm, ListenBrainz, listening history"
-msgstr ""
-
-#: src/pages/settings/search.rs:380 ui/pages/settings/scrobbling.slint:33
-msgid "Scrobble other media"
 msgstr ""
 
 #: src/pages/settings/search.rs:382
 msgctxt "search keywords"
-msgid "podcast, uploads"
+msgid "Last.fm, ListenBrainz, listening history"
 msgstr ""
 
-#: src/pages/settings/search.rs:387 ui/pages/settings/scrobbling.slint:41
-msgid "Use alternative titles"
+#: src/pages/settings/search.rs:387 ui/pages/settings/scrobbling.slint:33
+msgid "Scrobble other media"
 msgstr ""
 
 #: src/pages/settings/search.rs:389
 msgctxt "search keywords"
-msgid "original title, romanised, romanized"
+msgid "podcast, uploads"
 msgstr ""
 
-#: src/pages/settings/search.rs:394 ui/pages/settings/scrobbling.slint:49
-msgid "Use alternative artists"
+#: src/pages/settings/search.rs:394 ui/pages/settings/scrobbling.slint:41
+msgid "Use alternative titles"
 msgstr ""
 
 #: src/pages/settings/search.rs:396
 msgctxt "search keywords"
-msgid "artist name, tags"
+msgid "original title, romanised, romanized"
+msgstr ""
+
+#: src/pages/settings/search.rs:401 ui/pages/settings/scrobbling.slint:49
+msgid "Use alternative artists"
 msgstr ""
 
 #: src/pages/settings/search.rs:403
 msgctxt "search keywords"
+msgid "artist name, tags"
+msgstr ""
+
+#: src/pages/settings/search.rs:410
+msgctxt "search keywords"
 msgid "scrobble, API key"
 msgstr ""
 
-#: src/pages/settings/search.rs:408 ui/pages/settings/scrobbling.slint:135
+#: src/pages/settings/search.rs:415 ui/pages/settings/scrobbling.slint:135
 msgid "Scrobble to Last.fm"
 msgstr ""
 
-#: src/pages/settings/search.rs:410 src/pages/settings/search.rs:424
+#: src/pages/settings/search.rs:417 src/pages/settings/search.rs:431
 msgctxt "search keywords"
 msgid "scrobble"
 msgstr ""
 
-#: src/pages/settings/search.rs:417
+#: src/pages/settings/search.rs:424
 msgctxt "search keywords"
 msgid "scrobble, token"
 msgstr ""
 
-#: src/pages/settings/search.rs:422 ui/pages/settings/scrobbling.slint:181
+#: src/pages/settings/search.rs:429 ui/pages/settings/scrobbling.slint:181
 msgid "Scrobble to ListenBrainz"
 msgstr ""
 
-#: src/pages/settings/search.rs:430 ui/pages/settings/scrobbling.slint:196
+#: src/pages/settings/search.rs:437 ui/pages/settings/scrobbling.slint:196
 msgid "Listening stats"
-msgstr ""
-
-#: src/pages/settings/search.rs:432
-msgctxt "search keywords"
-msgid "stats, statistics, keep, listening time, top songs, plays, privacy"
-msgstr ""
-
-#: src/pages/settings/search.rs:437 ui/pages/settings/scrobbling.slint:210
-msgid "Past listens"
 msgstr ""
 
 #: src/pages/settings/search.rs:439
 msgctxt "search keywords"
-msgid "stats, ListenBrainz import, bring in, history, scrobbles"
+msgid "stats, statistics, keep, listening time, top songs, plays, privacy"
 msgstr ""
 
-#: src/pages/settings/search.rs:444 ui/pages/settings/scrobbling.slint:251
-msgid "Clear listening stats"
-msgstr ""
-
-#: src/pages/settings/search.rs:445 ui/pages/settings/scrobbling.slint:257
-msgid "Clear…"
+#: src/pages/settings/search.rs:444 ui/pages/settings/scrobbling.slint:210
+msgid "Past listens"
 msgstr ""
 
 #: src/pages/settings/search.rs:446
 msgctxt "search keywords"
+msgid "stats, ListenBrainz import, bring in, history, scrobbles"
+msgstr ""
+
+#: src/pages/settings/search.rs:451 ui/pages/settings/scrobbling.slint:251
+msgid "Clear listening stats"
+msgstr ""
+
+#: src/pages/settings/search.rs:452 ui/pages/settings/scrobbling.slint:257
+msgid "Clear…"
+msgstr ""
+
+#: src/pages/settings/search.rs:453
+msgctxt "search keywords"
 msgid "stats, statistics, plays, delete, privacy"
 msgstr ""
 
-#: src/pages/settings/search.rs:452 ui/pages/settings/discord.slint:112
-#: src/pages/settings/search.rs:452 ui/pages/settings/discord.slint:112
+#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:112
+#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:112
 msgid "Discord status"
 msgstr ""
 
-#: src/pages/settings/search.rs:454
+#: src/pages/settings/search.rs:461
 msgctxt "search keywords"
 msgid "rich presence, activity"
 msgstr ""
 
-#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:138
+#: src/pages/settings/search.rs:466 ui/pages/settings/discord.slint:138
 msgid "Reconnect automatically"
 msgstr ""
 
-#: src/pages/settings/search.rs:461 src/pages/settings/search.rs:475
-#: src/pages/settings/search.rs:461 src/pages/settings/search.rs:475 src/pages/settings/search.rs:493
-#: src/pages/settings/search.rs:461 src/pages/settings/search.rs:475 src/pages/settings/search.rs:493
+#: src/pages/settings/search.rs:468 src/pages/settings/search.rs:482
+#: src/pages/settings/search.rs:468 src/pages/settings/search.rs:482 src/pages/settings/search.rs:500
+#: src/pages/settings/search.rs:468 src/pages/settings/search.rs:482 src/pages/settings/search.rs:500
 msgctxt "search keywords"
 msgid "rich presence"
 msgstr ""
 
-#: src/pages/settings/search.rs:466 ui/pages/settings/discord.slint:145
-#: src/pages/settings/search.rs:466 ui/pages/settings/discord.slint:145
+#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:145
+#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:145
 msgid "Custom app ID"
 msgstr ""
 
-#: src/pages/settings/search.rs:468
+#: src/pages/settings/search.rs:475
 msgctxt "search keywords"
 msgid "Discord, application ID, client ID, custom, rich presence"
 msgstr ""
 
-#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:196
+#: src/pages/settings/search.rs:480 ui/pages/settings/discord.slint:196
 msgid "Play song button"
 msgstr ""
 
-#: src/pages/settings/search.rs:480 ui/pages/settings/discord.slint:209
+#: src/pages/settings/search.rs:487 ui/pages/settings/discord.slint:209
 msgid "Links"
 msgstr ""
 
-#: src/pages/settings/search.rs:487 ui/pages/settings/discord.slint:223
+#: src/pages/settings/search.rs:494 ui/pages/settings/discord.slint:223
 msgid "Time"
 msgstr ""
 
-#: src/pages/settings/search.rs:489 ui/pages/settings/discord.slint:226
+#: src/pages/settings/search.rs:496 ui/pages/settings/discord.slint:226
 msgid "Progress bar"
 msgstr ""
 
-#: src/pages/settings/search.rs:490 ui/pages/settings/discord.slint:226
+#: src/pages/settings/search.rs:497 ui/pages/settings/discord.slint:226
 msgid "Time elapsed only"
 msgstr ""
 
-#: src/pages/settings/search.rs:491 ui/pages/settings/discord.slint:226
+#: src/pages/settings/search.rs:498 ui/pages/settings/discord.slint:226
 msgid "No time"
 msgstr ""
 
-#: src/pages/settings/search.rs:498 ui/pages/settings/discord.slint:236
+#: src/pages/settings/search.rs:505 ui/pages/settings/discord.slint:236
 msgid "Status text"
 msgstr ""
 
-#: src/pages/settings/search.rs:500 ui/pages/settings/discord.slint:239
-#: src/pages/settings/search.rs:500 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:507 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:507 ui/pages/settings/discord.slint:239
 msgid "Listening to featherplay"
 msgstr ""
 
-#: src/pages/settings/search.rs:501 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:508 ui/pages/settings/discord.slint:239
 msgid "Listening to the artist"
 msgstr ""
 
-#: src/pages/settings/search.rs:502 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:509 ui/pages/settings/discord.slint:239
 msgid "Listening to the song title"
 msgstr ""
 
-#: src/pages/settings/search.rs:509 ui/pages/settings/discord.slint:254
+#: src/pages/settings/search.rs:516 ui/pages/settings/discord.slint:254
 msgid "Clear activity"
-msgstr ""
-
-#: src/pages/settings/search.rs:511
-msgctxt "search keywords"
-msgid "rich presence, hide"
-msgstr ""
-
-#: src/pages/settings/search.rs:516 ui/pages/settings/discord.slint:271
-#: src/pages/settings/search.rs:516 ui/pages/settings/discord.slint:271
-msgid "Clear after a pause"
 msgstr ""
 
 #: src/pages/settings/search.rs:518
 msgctxt "search keywords"
+msgid "rich presence, hide"
+msgstr ""
+
+#: src/pages/settings/search.rs:523 ui/pages/settings/discord.slint:271
+#: src/pages/settings/search.rs:523 ui/pages/settings/discord.slint:271
+msgid "Clear after a pause"
+msgstr ""
+
+#: src/pages/settings/search.rs:525
+msgctxt "search keywords"
 msgid "rich presence, idle"
 msgstr ""
 
-#: src/pages/settings/search.rs:524 ui/pages/settings/local_api.slint:15
-#: src/pages/settings/search.rs:524 ui/pages/settings/local_api.slint:15
+#: src/pages/settings/search.rs:531 ui/pages/settings/local_api.slint:15
+#: src/pages/settings/search.rs:531 ui/pages/settings/local_api.slint:15
 msgid "API server"
-msgstr ""
-
-#: src/pages/settings/search.rs:526
-msgctxt "search keywords"
-msgid "Stream Deck, OBS, overlay, remote control"
-msgstr ""
-
-#: src/pages/settings/search.rs:531 ui/pages/settings/local_api.slint:38
-msgid "Port"
 msgstr ""
 
 #: src/pages/settings/search.rs:533
 msgctxt "search keywords"
-msgid "API, HTTP"
+msgid "Stream Deck, OBS, overlay, remote control"
 msgstr ""
 
-#: src/pages/settings/search.rs:538 ui/pages/settings/local_api.slint:52
-msgid "Access token"
+#: src/pages/settings/search.rs:538 ui/pages/settings/local_api.slint:38
+msgid "Port"
 msgstr ""
 
 #: src/pages/settings/search.rs:540
 msgctxt "search keywords"
-msgid "API, password, key"
+msgid "API, HTTP"
 msgstr ""
 
-#: src/pages/settings/search.rs:545 ui/pages/settings/local_api.slint:76
-msgid "Amuse"
+#: src/pages/settings/search.rs:545 ui/pages/settings/local_api.slint:52
+msgid "Access token"
 msgstr ""
 
 #: src/pages/settings/search.rs:547
 msgctxt "search keywords"
+msgid "API, password, key"
+msgstr ""
+
+#: src/pages/settings/search.rs:552 ui/pages/settings/local_api.slint:76
+msgid "Amuse"
+msgstr ""
+
+#: src/pages/settings/search.rs:554
+msgctxt "search keywords"
 msgid "overlay, widget"
 msgstr ""
 
-#: src/pages/settings/search.rs:554 ui/pages/settings/window.slint:544
-#: src/pages/settings/search.rs:554 ui/pages/settings/window.slint:544
+#: src/pages/settings/search.rs:561 ui/pages/settings/window.slint:544
+#: src/pages/settings/search.rs:561 ui/pages/settings/window.slint:544
 msgid "Start when you sign in to Windows"
 msgstr ""
 
-#: src/pages/settings/search.rs:556 ui/pages/settings/window.slint:544
-#: src/pages/settings/search.rs:556 ui/pages/settings/window.slint:544
+#: src/pages/settings/search.rs:563 ui/pages/settings/window.slint:544
+#: src/pages/settings/search.rs:563 ui/pages/settings/window.slint:544
 msgid "Start when you log in"
-msgstr ""
-
-#: src/pages/settings/search.rs:559
-msgctxt "search keywords"
-msgid "startup, autostart, boot, login, sign in"
-msgstr ""
-
-#: src/pages/settings/search.rs:564 ui/pages/settings/window.slint:565
-msgid "Start in the tray"
 msgstr ""
 
 #: src/pages/settings/search.rs:566
 msgctxt "search keywords"
-msgid "startup, autostart, boot, login, sign in, minimised, minimized"
+msgid "startup, autostart, boot, login, sign in"
 msgstr ""
 
 #: src/pages/settings/search.rs:571 ui/pages/settings/window.slint:565
-msgid "Start minimised"
+msgid "Start in the tray"
 msgstr ""
 
 #: src/pages/settings/search.rs:573
 msgctxt "search keywords"
+msgid "startup, autostart, boot, login, sign in, minimised, minimized"
+msgstr ""
+
+#: src/pages/settings/search.rs:578 ui/pages/settings/window.slint:565
+msgid "Start minimised"
+msgstr ""
+
+#: src/pages/settings/search.rs:580
+msgctxt "search keywords"
 msgid "startup, autostart, boot, login, sign in, tray, minimized"
 msgstr ""
 
-#: src/pages/settings/search.rs:578 ui/pages/settings/window.slint:576
+#: src/pages/settings/search.rs:585 ui/pages/settings/window.slint:576
 msgid "When I close the window"
 msgstr ""
 
-#: src/pages/settings/search.rs:580 ui/pages/settings/window.slint:579
+#: src/pages/settings/search.rs:587 ui/pages/settings/window.slint:579
 msgid "Ask"
 msgstr ""
 
-#: src/pages/settings/search.rs:581 ui/close_dialog.slint:223
-#: src/pages/settings/search.rs:581 ui/close_dialog.slint:223
+#: src/pages/settings/search.rs:588 ui/close_dialog.slint:223
+#: src/pages/settings/search.rs:588 ui/close_dialog.slint:223
 msgid "Close featherplay"
 msgstr ""
 
-#: src/pages/settings/search.rs:582 ui/close_dialog.slint:218
-#: src/pages/settings/search.rs:582 ui/close_dialog.slint:218
+#: src/pages/settings/search.rs:589 ui/close_dialog.slint:218
+#: src/pages/settings/search.rs:589 ui/close_dialog.slint:218
 msgid "Keep playing in the tray"
-msgstr ""
-
-#: src/pages/settings/search.rs:584
-msgctxt "search keywords"
-msgid "tray, minimise, minimize, background, quit"
-msgstr ""
-
-#: src/pages/settings/search.rs:589 ui/pages/settings/window.slint:583
-msgid "Turn off the mini player"
 msgstr ""
 
 #: src/pages/settings/search.rs:591
 msgctxt "search keywords"
+msgid "tray, minimise, minimize, background, quit"
+msgstr ""
+
+#: src/pages/settings/search.rs:596 ui/pages/settings/window.slint:583
+msgid "Turn off the mini player"
+msgstr ""
+
+#: src/pages/settings/search.rs:598
+msgctxt "search keywords"
 msgid "tray"
 msgstr ""
 
-#: src/pages/settings/search.rs:596 ui/pages/settings/window.slint:600
+#: src/pages/settings/search.rs:603 ui/pages/settings/window.slint:600
 msgid "Appearance"
 msgstr ""
 
-#: src/pages/settings/search.rs:598 ui/pages/settings/window.slint:610
+#: src/pages/settings/search.rs:605 ui/pages/settings/window.slint:610
 msgctxt "appearance"
 msgid "Dark"
 msgstr ""
 
-#: src/pages/settings/search.rs:599 ui/pages/settings/window.slint:610
+#: src/pages/settings/search.rs:606 ui/pages/settings/window.slint:610
 msgctxt "appearance"
 msgid "Light"
 msgstr ""
 
-#: src/pages/settings/search.rs:600 ui/pages/settings/window.slint:610
+#: src/pages/settings/search.rs:607 ui/pages/settings/window.slint:610
 msgctxt "appearance"
 msgid "System"
 msgstr ""
 
-#: src/pages/settings/search.rs:602
+#: src/pages/settings/search.rs:609
 msgctxt "search keywords"
 msgid "theme, dark mode, light mode, night"
 msgstr ""
 
-#: src/pages/settings/search.rs:607 ui/pages/settings/window.slint:620
+#: src/pages/settings/search.rs:614 ui/pages/settings/window.slint:620
 msgid "Theme"
 msgstr ""
 
-#: src/pages/settings/search.rs:609 src/pages/settings/window.rs:237
+#: src/pages/settings/search.rs:616 src/pages/settings/window.rs:237
 msgctxt "colour theme"
 msgid "Default"
 msgstr ""
 
-#: src/pages/settings/search.rs:617
+#: src/pages/settings/search.rs:624
 msgctxt "search keywords"
 msgid "colour, color, palette, skin, dark mode, light mode"
 msgstr ""
 
-#: src/pages/settings/search.rs:622 ui/pages/settings/window.slint:716
+#: src/pages/settings/search.rs:629 ui/pages/settings/window.slint:716
 msgid "Title bar"
 msgstr ""
 
-#: src/pages/settings/search.rs:624 ui/pages/settings/window.slint:720
+#: src/pages/settings/search.rs:631 ui/pages/settings/window.slint:720
 msgctxt "title bar"
 msgid "Integrated"
 msgstr ""
 
-#: src/pages/settings/search.rs:625 ui/pages/settings/window.slint:720
+#: src/pages/settings/search.rs:632 ui/pages/settings/window.slint:720
 msgctxt "title bar"
 msgid "System"
 msgstr ""
 
-#: src/pages/settings/search.rs:627
+#: src/pages/settings/search.rs:634
 msgctxt "search keywords"
 msgid "window buttons, caption, frame, snap"
 msgstr ""
 
-#: src/pages/settings/search.rs:632 ui/pages/settings/window.slint:734
+#: src/pages/settings/search.rs:639 ui/pages/settings/window.slint:734
 msgid "Background"
 msgstr ""
 
-#: src/pages/settings/search.rs:634 ui/pages/settings/window.slint:740
+#: src/pages/settings/search.rs:641 ui/pages/settings/window.slint:740
 msgctxt "background"
 msgid "Solid"
 msgstr ""
 
-#: src/pages/settings/search.rs:635 ui/pages/settings/window.slint:740
+#: src/pages/settings/search.rs:642 ui/pages/settings/window.slint:740
 msgctxt "background"
 msgid "Mica"
 msgstr ""
 
-#: src/pages/settings/search.rs:636 ui/pages/settings/window.slint:740
+#: src/pages/settings/search.rs:643 ui/pages/settings/window.slint:740
 msgctxt "background"
 msgid "Mica Alt"
 msgstr ""
 
-#: src/pages/settings/search.rs:638
+#: src/pages/settings/search.rs:645
 msgctxt "search keywords"
 msgid ""
 "Mica, backdrop, transparency, transparent, see-through, blur, glass, Windows "
 "11, wallpaper"
 msgstr ""
 
-#: src/pages/settings/search.rs:643 ui/pages/settings/window.slint:763
+#: src/pages/settings/search.rs:650 ui/pages/settings/window.slint:763
 msgid "Frosted glass"
 msgstr ""
 
-#: src/pages/settings/search.rs:645
+#: src/pages/settings/search.rs:652
 msgctxt "search keywords"
 msgid "blur, glass, translucent, translucency, backdrop, GPU, effects"
 msgstr ""
 
-#: src/pages/settings/search.rs:650 ui/pages/settings/window.slint:777
+#: src/pages/settings/search.rs:657 ui/pages/settings/window.slint:777
 msgid "Player bar visualizer"
 msgstr ""
 
-#: src/pages/settings/search.rs:652 ui/pages/settings/window.slint:783
+#: src/pages/settings/search.rs:659 ui/pages/settings/window.slint:783
 msgctxt "visualizer"
 msgid "Off"
 msgstr ""
 
-#: src/pages/settings/search.rs:653 ui/pages/settings/window.slint:783
+#: src/pages/settings/search.rs:660 ui/pages/settings/window.slint:783
 msgctxt "visualizer"
 msgid "Bars"
 msgstr ""
 
-#: src/pages/settings/search.rs:654 ui/pages/settings/window.slint:783
+#: src/pages/settings/search.rs:661 ui/pages/settings/window.slint:783
 msgctxt "visualizer"
 msgid "Line"
 msgstr ""
 
-#: src/pages/settings/search.rs:656
+#: src/pages/settings/search.rs:663
 msgctxt "search keywords"
 msgid "spectrum, waveform, analyser, analyzer, scope, oscilloscope, animation"
 msgstr ""
 
-#: src/pages/settings/search.rs:661 ui/pages/settings/window.slint:789
+#: src/pages/settings/search.rs:668 ui/pages/settings/window.slint:789
 msgid "Card size"
 msgstr ""
 
-#: src/pages/settings/search.rs:663 ui/pages/library.slint:47
-#: src/pages/settings/search.rs:663 ui/pages/library.slint:47
+#: src/pages/settings/search.rs:670 ui/pages/library.slint:47
+#: src/pages/settings/search.rs:670 ui/pages/library.slint:47
 msgctxt "card size"
 msgid "Compact"
 msgstr ""
 
-#: src/pages/settings/search.rs:664 ui/pages/library.slint:47
-#: src/pages/settings/search.rs:664 ui/pages/library.slint:47
+#: src/pages/settings/search.rs:671 ui/pages/library.slint:47
+#: src/pages/settings/search.rs:671 ui/pages/library.slint:47
 msgctxt "card size"
 msgid "Standard"
 msgstr ""
 
-#: src/pages/settings/search.rs:665 ui/pages/library.slint:47
-#: src/pages/settings/search.rs:665 ui/pages/library.slint:47
+#: src/pages/settings/search.rs:672 ui/pages/library.slint:47
+#: src/pages/settings/search.rs:672 ui/pages/library.slint:47
 msgctxt "card size"
 msgid "Large"
 msgstr ""
 
-#: src/pages/settings/search.rs:667
+#: src/pages/settings/search.rs:674
 msgctxt "search keywords"
 msgid ""
 "card size, grid, density, zoom, compact, large, library, albums, playlists"
 msgstr ""
 
-#: src/pages/settings/search.rs:672 ui/pages/settings/window.slint:799
+#: src/pages/settings/search.rs:679 ui/pages/settings/window.slint:799
 msgid "Language"
-msgstr ""
-
-#: src/pages/settings/search.rs:674
-msgctxt "search keywords"
-msgid "translation, locale"
-msgstr ""
-
-#: src/pages/settings/search.rs:679 ui/pages/settings/window.slint:807
-msgid "Accent"
-msgstr ""
-
-#: src/pages/settings/search.rs:680 src/pages/settings/window.rs:467
-#: src/pages/settings/search.rs:680 src/pages/settings/window.rs:467
-msgid "From the cover"
 msgstr ""
 
 #: src/pages/settings/search.rs:681
 msgctxt "search keywords"
+msgid "translation, locale"
+msgstr ""
+
+#: src/pages/settings/search.rs:686 ui/pages/settings/window.slint:807
+msgid "Accent"
+msgstr ""
+
+#: src/pages/settings/search.rs:687 src/pages/settings/window.rs:467
+#: src/pages/settings/search.rs:687 src/pages/settings/window.rs:467
+msgid "From the cover"
+msgstr ""
+
+#: src/pages/settings/search.rs:688
+msgctxt "search keywords"
 msgid "colour, color"
 msgstr ""
 
-#: src/pages/settings/search.rs:686 ui/pages/settings/window.slint:827
+#: src/pages/settings/search.rs:693 ui/pages/settings/window.slint:827
 msgid "Draw with"
 msgstr ""
 
-#: src/pages/settings/search.rs:688 ui/pages/settings/window.slint:832
+#: src/pages/settings/search.rs:695 ui/pages/settings/window.slint:832
 msgctxt "draw with"
 msgid "Graphics card"
 msgstr ""
 
-#: src/pages/settings/search.rs:689 ui/pages/settings/window.slint:832
+#: src/pages/settings/search.rs:696 ui/pages/settings/window.slint:832
 msgctxt "draw with"
 msgid "Processor"
 msgstr ""
 
-#: src/pages/settings/search.rs:691
+#: src/pages/settings/search.rs:698
 msgctxt "search keywords"
 msgid ""
 "GPU, CPU, graphics, hardware acceleration, renderer, performance, smooth, "
 "stutter, lag, memory, RAM, Remote Desktop"
 msgstr ""
 
-#: src/pages/settings/search.rs:696 ui/pages/settings/window.slint:898
+#: src/pages/settings/search.rs:703 ui/pages/settings/window.slint:898
 msgid "Track notifications"
-msgstr ""
-
-#: src/pages/settings/search.rs:698
-msgctxt "search keywords"
-msgid "popup"
-msgstr ""
-
-#: src/pages/settings/search.rs:703 ui/pages/settings/window.slint:906
-msgid "Show tooltips"
 msgstr ""
 
 #: src/pages/settings/search.rs:705
 msgctxt "search keywords"
-msgid "hints, hover"
+msgid "popup"
 msgstr ""
 
-#: src/pages/settings/search.rs:710 ui/pages/settings/window.slint:913
-msgid "Show settings in search suggestions"
+#: src/pages/settings/search.rs:710 ui/pages/settings/window.slint:906
+msgid "Show tooltips"
 msgstr ""
 
 #: src/pages/settings/search.rs:712
 msgctxt "search keywords"
-msgid "search, suggestions, top bar"
+msgid "hints, hover"
 msgstr ""
 
-#: src/pages/settings/search.rs:717 ui/pages/settings/shortcuts.slint:235
-#: src/pages/settings/search.rs:717 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:925
-#: src/pages/settings/search.rs:717 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:925 ui/shortcuts.slint:77
-msgid "Keyboard shortcuts"
+#: src/pages/settings/search.rs:717 ui/pages/settings/window.slint:913
+msgid "Show settings in search suggestions"
 msgstr ""
 
 #: src/pages/settings/search.rs:719
 msgctxt "search keywords"
-msgid "hotkeys, keys"
+msgid "search, suggestions, top bar"
 msgstr ""
 
-#: src/pages/settings/search.rs:724 ui/pages/settings/window.slint:937
-#: src/pages/settings/search.rs:724 ui/pages/settings/window.slint:937
-msgid "Global hotkeys"
+#: src/pages/settings/search.rs:724 ui/pages/settings/shortcuts.slint:235
+#: src/pages/settings/search.rs:724 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:925
+#: src/pages/settings/search.rs:724 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:925 ui/shortcuts.slint:77
+msgid "Keyboard shortcuts"
 msgstr ""
 
 #: src/pages/settings/search.rs:726
 msgctxt "search keywords"
-msgid "media keys, shortcuts"
+msgid "hotkeys, keys"
 msgstr ""
 
-#: src/pages/settings/search.rs:731 ui/pages/settings/quick_key.slint:225
-#: src/pages/settings/search.rs:731 ui/pages/settings/quick_key.slint:225 ui/pages/settings/quick_key.slint:286
-msgid "Quick search from anywhere"
+#: src/pages/settings/search.rs:731 ui/pages/settings/window.slint:937
+#: src/pages/settings/search.rs:731 ui/pages/settings/window.slint:937
+msgid "Global hotkeys"
 msgstr ""
 
 #: src/pages/settings/search.rs:733
 msgctxt "search keywords"
+msgid "media keys, shortcuts"
+msgstr ""
+
+#: src/pages/settings/search.rs:738 ui/pages/settings/quick_key.slint:225
+#: src/pages/settings/search.rs:738 ui/pages/settings/quick_key.slint:225 ui/pages/settings/quick_key.slint:286
+msgid "Quick search from anywhere"
+msgstr ""
+
+#: src/pages/settings/search.rs:740
+msgctxt "search keywords"
 msgid "launcher, hotkey, shortcut"
 msgstr ""
 
-#: src/pages/settings/search.rs:739 ui/pages/home.slint:804
-#: src/pages/settings/search.rs:739 ui/pages/home.slint:804
+#: src/pages/settings/search.rs:746 ui/pages/home.slint:803
+#: src/pages/settings/search.rs:746 ui/pages/home.slint:803
 msgid "Shortcuts"
-msgstr ""
-
-#: src/pages/settings/search.rs:741
-msgctxt "search keywords"
-msgid "home, pins, pinned, recent"
-msgstr ""
-
-#: src/pages/settings/search.rs:746 ui/pages/settings/window.slint:1007
-msgid "Suggest from what you play"
 msgstr ""
 
 #: src/pages/settings/search.rs:748
 msgctxt "search keywords"
-msgid "home, shortcuts, recent, played lately"
+msgid "home, pins, pinned, recent"
 msgstr ""
 
-#: src/pages/settings/search.rs:753 ui/pages/settings/window.slint:1014
-msgid "Forget suggestions"
-msgstr ""
-
-#: src/pages/settings/search.rs:754 ui/pages/settings/window.slint:1019
-msgid "Forget"
+#: src/pages/settings/search.rs:753 ui/pages/settings/window.slint:1007
+msgid "Suggest from what you play"
 msgstr ""
 
 #: src/pages/settings/search.rs:755
 msgctxt "search keywords"
+msgid "home, shortcuts, recent, played lately"
+msgstr ""
+
+#: src/pages/settings/search.rs:760 ui/pages/settings/window.slint:1014
+msgid "Forget suggestions"
+msgstr ""
+
+#: src/pages/settings/search.rs:761 ui/pages/settings/window.slint:1019
+msgid "Forget"
+msgstr ""
+
+#: src/pages/settings/search.rs:762
+msgctxt "search keywords"
 msgid "home, shortcuts, clear, history, privacy"
 msgstr ""
 
-#: src/pages/settings/search.rs:761 ui/pages/settings/account.slint:19
+#: src/pages/settings/search.rs:768 ui/pages/settings/account.slint:19
 msgid "Music account"
-msgstr ""
-
-#: src/pages/settings/search.rs:763
-msgctxt "search keywords"
-msgid "sign in, sign out, log out"
-msgstr ""
-
-#: src/pages/settings/search.rs:768 ui/pages/settings/account.slint:58
-msgid "Add what I play to my history"
 msgstr ""
 
 #: src/pages/settings/search.rs:770
 msgctxt "search keywords"
-msgid "history, listen again, recommendations, watch history, privacy"
+msgid "sign in, sign out, log out"
+msgstr ""
+
+#: src/pages/settings/search.rs:775 ui/pages/settings/account.slint:58
+msgid "Add what I play to my history"
 msgstr ""
 
 #: src/pages/settings/search.rs:777
 msgctxt "search keywords"
-msgid "version, new release"
-msgstr ""
-
-#: src/pages/settings/search.rs:782 ui/pages/settings/account.slint:73
-msgid "Install updates automatically"
+msgid "history, listen again, recommendations, watch history, privacy"
 msgstr ""
 
 #: src/pages/settings/search.rs:784
 msgctxt "search keywords"
-msgid "upgrade, version"
+msgid "version, new release"
 msgstr ""
 
-#: src/pages/settings/search.rs:789 ui/pages/settings/account.slint:81
-msgid "About featherplay"
+#: src/pages/settings/search.rs:789 ui/pages/settings/account.slint:73
+msgid "Install updates automatically"
 msgstr ""
 
 #: src/pages/settings/search.rs:791
 msgctxt "search keywords"
+msgid "upgrade, version"
+msgstr ""
+
+#: src/pages/settings/search.rs:796 ui/pages/settings/account.slint:81
+msgid "About featherplay"
+msgstr ""
+
+#: src/pages/settings/search.rs:798
+msgctxt "search keywords"
 msgid "version, licence, license, credits"
 msgstr ""
 
-#: src/pages/settings/search.rs:799 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:799 ui/pages/settings.slint:560 ui/pages/settings/shortcuts.slint:262
+#: src/pages/settings/search.rs:806 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:806 ui/pages/settings.slint:560 ui/pages/settings/shortcuts.slint:262
 msgid "Playback"
 msgstr ""
 
-#: src/pages/settings/search.rs:800 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:800 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:807 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:807 ui/pages/settings.slint:560
 msgid "Sound"
 msgstr ""
 
-#: src/pages/settings/search.rs:801 ui/bottom_bar.slint:462
-#: src/pages/settings/search.rs:801 ui/bottom_bar.slint:462 ui/mini_player.slint:191 ui/mini_player.slint:198
-#: src/pages/settings/search.rs:801 ui/bottom_bar.slint:462 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:414
-#: src/pages/settings/search.rs:801 ui/bottom_bar.slint:462 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:414 ui/pages/settings/lyrics.slint:12
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:462
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:462 ui/mini_player.slint:191 ui/mini_player.slint:198
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:462 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:414
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:462 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:414 ui/pages/settings/lyrics.slint:12
 msgid "Lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:802 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:802 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:809 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:809 ui/pages/settings.slint:560
 msgid "Scrobbling"
 msgstr ""
 
-#: src/pages/settings/search.rs:803 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:803 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:810 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:810 ui/pages/settings.slint:560
 msgid "Discord"
 msgstr ""
 
-#: src/pages/settings/search.rs:804 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:804 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:811 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:811 ui/pages/settings.slint:560
 msgid "Local API"
 msgstr ""
 
-#: src/pages/settings/search.rs:805 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:805 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:812 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:812 ui/pages/settings.slint:560
 msgid "Window"
 msgstr ""
 
-#: src/pages/settings/search.rs:806 ui/pages/settings.slint:560
-#: src/pages/settings/search.rs:806 ui/pages/settings.slint:560 ui/sidebar.slint:749 ui/sidebar.slint:755
+#: src/pages/settings/search.rs:813 ui/pages/settings.slint:560
+#: src/pages/settings/search.rs:813 ui/pages/settings.slint:560 ui/sidebar.slint:749 ui/sidebar.slint:755
 msgid "Account"
 msgstr ""
 
-#: src/pages/settings/search.rs:928 ui/pages/settings/playback.slint:18
+#: src/pages/settings/search.rs:935 ui/pages/settings/playback.slint:18
 msgid ""
 "Some uploads are music videos with intros or skits in the audio. Play the "
 "song version instead when there is one."
 msgstr ""
 
-#: src/pages/settings/search.rs:931 ui/pages/settings/playback.slint:25
+#: src/pages/settings/search.rs:938 ui/pages/settings/playback.slint:25
 msgid ""
 "When a playlist, album or other list ends, play on with songs like its last "
 "one. Off, the list starts again from the top. Repeat all always starts it "
 "again."
 msgstr ""
 
-#: src/pages/settings/search.rs:934 ui/pages/settings/playback.slint:32
+#: src/pages/settings/search.rs:941 ui/pages/settings/playback.slint:32
 msgid ""
 "Radio and autoplay leave out user uploads and podcast episodes. Tracks you "
 "pick always play."
 msgstr ""
 
-#: src/pages/settings/search.rs:938 ui/pages/settings/playback.slint:39
+#: src/pages/settings/search.rs:945 ui/pages/settings/playback.slint:39
 msgid "Skips the intros and outros SponsorBlock users marked in music videos."
 msgstr ""
 
-#: src/pages/settings/search.rs:940 ui/pages/settings/playback.slint:46
+#: src/pages/settings/search.rs:947 ui/pages/settings/playback.slint:46
 msgid ""
 "Playlists, albums and radio move past songs you've disliked. A song you pick "
 "yourself still plays."
 msgstr ""
 
-#: src/pages/settings/search.rs:943 ui/pages/settings/playback.slint:58
+#: src/pages/settings/search.rs:950 ui/pages/settings/playback.slint:58
 msgid ""
 "Skips the silence before a song starts and after it ends. Everywhere also "
 "shortens silences of 2 seconds or more inside a song."
 msgstr ""
 
-#: src/pages/settings/search.rs:946 ui/pages/settings/playback.slint:68
+#: src/pages/settings/search.rs:953 ui/pages/settings/playback.slint:68
 msgid ""
 "The end of a song fades into the next. Songs from the same album play "
 "without a fade, and Next and Previous cut."
 msgstr ""
 
-#: src/pages/settings/search.rs:949 ui/pages/settings/playback.slint:78
+#: src/pages/settings/search.rs:956 ui/pages/settings/playback.slint:78
 msgid ""
 "Next, Previous and a click on another song fade over 2 seconds instead of "
 "cutting."
 msgstr ""
 
-#: src/pages/settings/search.rs:952 ui/pages/settings/playback.slint:90
+#: src/pages/settings/search.rs:959 ui/pages/settings/playback.slint:90
 msgid ""
 "Adds a Sleep timer button to the player bar and to the tray menu, to pause "
 "the music after a while."
 msgstr ""
 
-#: src/pages/settings/search.rs:956 ui/pages/settings/playback.slint:91
+#: src/pages/settings/search.rs:963 ui/pages/settings/playback.slint:91
 msgid ""
 "Adds a Sleep timer button to the player bar, to pause the music after a "
 "while."
 msgstr ""
 
-#: src/pages/settings/search.rs:961 ui/pages/settings/playback.slint:109
+#: src/pages/settings/search.rs:968 ui/pages/settings/playback.slint:109
 msgid "Before the sleep timer pauses, the music fades out over this long."
 msgstr ""
 
-#: src/pages/settings/search.rs:963 ui/pages/settings/playback.slint:125
+#: src/pages/settings/search.rs:970 ui/pages/settings/playback.slint:125
 msgid ""
 "Faster or slower, at the same pitch. While it isn't 1×, the player bar "
 "shows it."
 msgstr ""
 
-#: src/pages/settings/search.rs:967 ui/pages/settings/playback.slint:135
+#: src/pages/settings/search.rs:974 ui/pages/settings/playback.slint:135
 msgid "How much the mouse wheel and the Up and Down keys change the volume."
 msgstr ""
 
-#: src/pages/settings/search.rs:969 ui/pages/settings/playback.slint:151
+#: src/pages/settings/search.rs:976 ui/pages/settings/playback.slint:151
 msgid ""
 "Route requests through an HTTP, HTTPS, SOCKS4 or SOCKS5 proxy, e.g. "
 "socks5://127.0.0.1:1080 or just 127.0.0.1:1080. Leave blank to use your "
 "system proxy."
 msgstr ""
 
-#: src/pages/settings/search.rs:972 ui/pages/settings/playback.slint:191
+#: src/pages/settings/search.rs:979 ui/pages/settings/playback.slint:191
 msgid ""
 "Optional username and password for this proxy, kept in Windows Credential "
 "Manager."
 msgstr ""
 
-#: src/pages/settings/search.rs:976 ui/pages/settings/playback.slint:192
+#: src/pages/settings/search.rs:983 ui/pages/settings/playback.slint:192
 msgid "Optional username and password for this proxy, kept in your keyring."
 msgstr ""
 
-#: src/pages/settings/search.rs:979 ui/pages/settings/playback.slint:262
+#: src/pages/settings/search.rs:986 ui/pages/settings/playback.slint:262
 msgid ""
 "A proxy is set, and it finds YouTube's servers itself, so this has no effect."
 msgstr ""
 
-#: src/pages/settings/search.rs:981 ui/pages/settings/playback.slint:263
+#: src/pages/settings/search.rs:988 ui/pages/settings/playback.slint:263
 msgid ""
 "Asks a secure DNS service (Google's, or else Cloudflare's) where YouTube's "
 "servers are, instead of your network's DNS. Turn on if songs can't play "
 "because a DNS service routes YouTube abroad."
 msgstr ""
 
-#: src/pages/settings/search.rs:984 ui/pages/settings/sound.slint:17
+#: src/pages/settings/search.rs:991 ui/pages/settings/sound.slint:17
 msgid "Shapes the sound of every song. Custom… lets you set each band."
 msgstr ""
 
-#: src/pages/settings/search.rs:985 ui/pages/settings/sound.slint:27
+#: src/pages/settings/search.rs:992 ui/pages/settings/sound.slint:27
 msgid ""
 "Brings quiet parts up and loud parts down, for low volume or a noisy room. "
 "Strong flattens a lot."
 msgstr ""
 
-#: src/pages/settings/search.rs:988 ui/pages/settings/sound.slint:37
+#: src/pages/settings/search.rs:995 ui/pages/settings/sound.slint:37
 msgid ""
 "Turns louder songs down to the same level, as YouTube Music's own player "
 "does."
 msgstr ""
 
-#: src/pages/settings/search.rs:991 ui/pages/settings/sound.slint:49
+#: src/pages/settings/search.rs:998 ui/pages/settings/sound.slint:49
 msgid ""
 "High plays Opus, which sounds better than AAC at about the same data use. "
 "Standard always plays AAC at 128 kbps. Songs already loaded keep their "
 "quality."
 msgstr ""
 
-#: src/pages/settings/search.rs:995 ui/pages/settings/sound.slint:59
+#: src/pages/settings/search.rs:1002 ui/pages/settings/sound.slint:59
 msgid ""
-"If the device goes away, playback pauses and moves to the system default."
+"The device music plays to. If it goes away, featherplay moves to the system "
+"default."
 msgstr ""
 
-#: src/pages/settings/search.rs:997 ui/pages/settings/lyrics.slint:22
+#: src/pages/settings/search.rs:1006 ui/pages/settings/sound.slint:67
+msgid ""
+"If the device goes away, playback moves to the system default and keeps "
+"playing. If there's no other device, it pauses as usual."
+msgstr ""
+
+#: src/pages/settings/search.rs:1009 ui/pages/settings/lyrics.slint:22
 msgid ""
 "The Lyrics button in the bar and on Now playing, and the Lyrics tab beside "
 "Up next. Off: they're hidden, and no lyrics are looked up."
 msgstr ""
 
-#: src/pages/settings/search.rs:1000 ui/pages/settings/lyrics.slint:29
+#: src/pages/settings/search.rs:1012 ui/pages/settings/lyrics.slint:29
 msgid ""
 "Lines follow the song. While lyrics are on screen, LRCLIB gets the song's "
 "title, artist, album and length. Off: only the lyrics that come with the "
 "song, synced for some songs."
 msgstr ""
 
-#: src/pages/settings/search.rs:1003 ui/pages/settings/lyrics.slint:37
+#: src/pages/settings/search.rs:1015 ui/pages/settings/lyrics.slint:37
 msgid ""
 "Each word lights up as it's sung. While lyrics are on screen, Lyrictified "
 "gets the song's title, and Unison (Better Lyrics) its video ID, or for a "
@@ -2135,364 +2151,364 @@ msgid ""
 "neither is asked."
 msgstr ""
 
-#: src/pages/settings/search.rs:1006 ui/pages/settings/lyrics.slint:52
+#: src/pages/settings/search.rs:1018 ui/pages/settings/lyrics.slint:52
 msgid ""
 "Show a translation under each line. While it's on, the lines on screen go to "
 "Google Translate."
 msgstr ""
 
-#: src/pages/settings/search.rs:1009 ui/pages/settings/lyrics.slint:61
+#: src/pages/settings/search.rs:1021 ui/pages/settings/lyrics.slint:61
 msgid ""
 "The language of the line under each lyric. Same as the app changes with the "
 "Language setting."
 msgstr ""
 
-#: src/pages/settings/search.rs:1012 ui/pages/settings/lyrics.slint:69
+#: src/pages/settings/search.rs:1024 ui/pages/settings/lyrics.slint:69
 msgid ""
 "Lyrics in another script, such as Japanese or Korean, also in Latin letters. "
 "Sent to Google Translate too."
 msgstr ""
 
-#: src/pages/settings/search.rs:1015 ui/pages/settings/lyrics.slint:84
+#: src/pages/settings/search.rs:1027 ui/pages/settings/lyrics.slint:84
 msgid "The lines on Now playing and in the Lyrics tab."
 msgstr ""
 
-#: src/pages/settings/search.rs:1016 ui/pages/settings/lyrics.slint:98
+#: src/pages/settings/search.rs:1028 ui/pages/settings/lyrics.slint:98
 msgid ""
 "Soft glow on the words being sung and a gentle blur on surrounding lines. "
 "Hover or scroll to bring them into focus."
 msgstr ""
 
-#: src/pages/settings/search.rs:1019 ui/pages/settings/lyrics.slint:116
-#: src/pages/settings/search.rs:1019 ui/pages/settings/lyrics.slint:116
+#: src/pages/settings/search.rs:1031 ui/pages/settings/lyrics.slint:116
+#: src/pages/settings/search.rs:1031 ui/pages/settings/lyrics.slint:116
 msgid "Not available on Wayland."
 msgstr ""
 
-#: src/pages/settings/search.rs:1020 ui/pages/settings/lyrics.slint:106
+#: src/pages/settings/search.rs:1032 ui/pages/settings/lyrics.slint:106
 msgid ""
 "The line being sung, in a small strip that stays on top of other apps. Drag "
 "it where you like; lock it to let clicks through."
 msgstr ""
 
-#: src/pages/settings/search.rs:1023 ui/pages/settings/scrobbling.slint:28
+#: src/pages/settings/search.rs:1035 ui/pages/settings/scrobbling.slint:28
 msgid ""
 "Send what you play to Last.fm and ListenBrainz, once you've played half a "
 "track or 4 minutes of it."
 msgstr ""
 
-#: src/pages/settings/search.rs:1026 ui/pages/settings/scrobbling.slint:35
+#: src/pages/settings/search.rs:1038 ui/pages/settings/scrobbling.slint:35
 msgid ""
 "Also scrobble user uploads and podcasts, not only songs and official music "
 "videos."
 msgstr ""
 
-#: src/pages/settings/search.rs:1029 ui/pages/settings/scrobbling.slint:43
+#: src/pages/settings/search.rs:1041 ui/pages/settings/scrobbling.slint:43
 msgid ""
 "Send the video's original title rather than the translated or romanised one "
 "shown here."
 msgstr ""
 
-#: src/pages/settings/search.rs:1032 ui/pages/settings/scrobbling.slint:51
+#: src/pages/settings/search.rs:1044 ui/pages/settings/scrobbling.slint:51
 msgid ""
 "Send the artist from the video's tags, spelled as the label has it, rather "
 "than the first artist shown."
 msgstr ""
 
-#: src/pages/settings/search.rs:1038 ui/pages/settings/scrobbling.slint:72
+#: src/pages/settings/search.rs:1050 ui/pages/settings/scrobbling.slint:72
 msgid ""
 "Last.fm refused your API key, so your scrobbles are kept here for now. Check "
 "it under API settings, or use ListenBrainz below."
 msgstr ""
 
-#: src/pages/settings/search.rs:1041 ui/pages/settings/scrobbling.slint:73
+#: src/pages/settings/search.rs:1053 ui/pages/settings/scrobbling.slint:73
 msgid ""
 "Last.fm refused featherplay's key, so your scrobbles are kept here for now. "
 "Add your own API key under API settings, or use ListenBrainz below."
 msgstr ""
 
-#: src/pages/settings/search.rs:1044 ui/pages/settings/scrobbling.slint:74
+#: src/pages/settings/search.rs:1056 ui/pages/settings/scrobbling.slint:74
 msgid "Connected. Scrobbles go to your Last.fm profile."
 msgstr ""
 
-#: src/pages/settings/search.rs:1045 ui/pages/settings/scrobbling.slint:78
+#: src/pages/settings/search.rs:1057 ui/pages/settings/scrobbling.slint:78
 msgid ""
 "Scrobble to your Last.fm profile. Enter an API key under API settings first."
 msgstr ""
 
-#: src/pages/settings/search.rs:1048 ui/pages/settings/scrobbling.slint:79
+#: src/pages/settings/search.rs:1060 ui/pages/settings/scrobbling.slint:79
 msgid "Scrobble what you play to your Last.fm profile."
 msgstr ""
 
-#: src/pages/settings/search.rs:1051 ui/pages/settings/scrobbling.slint:137
+#: src/pages/settings/search.rs:1063 ui/pages/settings/scrobbling.slint:137
 msgid "Off keeps the connection."
 msgstr ""
 
-#: src/pages/settings/search.rs:1055 ui/pages/settings/scrobbling.slint:148
+#: src/pages/settings/search.rs:1067 ui/pages/settings/scrobbling.slint:148
 msgid "Connected. Listens go to your ListenBrainz profile."
 msgstr ""
 
-#: src/pages/settings/search.rs:1058 ui/pages/settings/scrobbling.slint:149
+#: src/pages/settings/search.rs:1070 ui/pages/settings/scrobbling.slint:149
 msgid "Send listens to your ListenBrainz profile with your user token."
 msgstr ""
 
-#: src/pages/settings/search.rs:1062 ui/pages/settings/scrobbling.slint:183
+#: src/pages/settings/search.rs:1074 ui/pages/settings/scrobbling.slint:183
 msgid "Off keeps the token."
 msgstr ""
 
-#: src/pages/settings/search.rs:1064
+#: src/pages/settings/search.rs:1076
 msgid "What you play, kept on this PC for the Stats page. Nothing is sent."
 msgstr ""
 
-#: src/pages/settings/search.rs:1067 ui/pages/settings/scrobbling.slint:213
+#: src/pages/settings/search.rs:1079 ui/pages/settings/scrobbling.slint:213
 msgid "Bring in your ListenBrainz listens from before featherplay."
 msgstr ""
 
-#: src/pages/settings/search.rs:1069 ui/pages/settings/scrobbling.slint:214
+#: src/pages/settings/search.rs:1081 ui/pages/settings/scrobbling.slint:214
 msgid ""
 "Connect ListenBrainz under Services to bring in your listens from before "
 "featherplay."
 msgstr ""
 
-#: src/pages/settings/search.rs:1073 ui/pages/settings/scrobbling.slint:254
+#: src/pages/settings/search.rs:1085 ui/pages/settings/scrobbling.slint:254
 msgid ""
 "Removes every play kept on this PC. Scrobbles you sent stay where they are."
 msgstr ""
 
-#: src/pages/settings/search.rs:1075 ui/pages/settings/discord.slint:114
+#: src/pages/settings/search.rs:1087 ui/pages/settings/discord.slint:114
 msgid "This build has no Discord app ID."
 msgstr ""
 
-#: src/pages/settings/search.rs:1077 ui/pages/settings/discord.slint:115
+#: src/pages/settings/search.rs:1089 ui/pages/settings/discord.slint:115
 msgid "Show \"Listening to\" with the track on your Discord profile."
 msgstr ""
 
-#: src/pages/settings/search.rs:1080 ui/pages/settings/discord.slint:140
+#: src/pages/settings/search.rs:1092 ui/pages/settings/discord.slint:140
 msgid "When Discord isn't running or restarts, try again while music plays."
 msgstr ""
 
-#: src/pages/settings/search.rs:1082 ui/pages/settings/discord.slint:148
+#: src/pages/settings/search.rs:1094 ui/pages/settings/discord.slint:148
 msgid ""
 "Use your own Discord application ID so your status shows its name. Leave "
 "blank for featherplay's default."
 msgstr ""
 
-#: src/pages/settings/search.rs:1086 ui/pages/settings/discord.slint:256
+#: src/pages/settings/search.rs:1098 ui/pages/settings/discord.slint:256
 msgid ""
 "Remove the track from your profile until the next one starts or you resume."
 msgstr ""
 
-#: src/pages/settings/search.rs:1088 ui/pages/settings/discord.slint:273
+#: src/pages/settings/search.rs:1100 ui/pages/settings/discord.slint:273
 msgid "Remove the track when paused this long."
 msgstr ""
 
-#: src/pages/settings/search.rs:1090 ui/pages/settings/discord.slint:198
+#: src/pages/settings/search.rs:1102 ui/pages/settings/discord.slint:198
 msgid "A button under the activity that opens the song in a browser."
 msgstr ""
 
-#: src/pages/settings/search.rs:1093 ui/pages/settings/discord.slint:211
+#: src/pages/settings/search.rs:1105 ui/pages/settings/discord.slint:211
 msgid "The title opens the song, the artist their page and the cover the album."
 msgstr ""
 
-#: src/pages/settings/search.rs:1095 ui/pages/settings/discord.slint:225
+#: src/pages/settings/search.rs:1107 ui/pages/settings/discord.slint:225
 msgid "What your profile shows of the track's time while it plays."
 msgstr ""
 
-#: src/pages/settings/search.rs:1096 ui/pages/settings/discord.slint:238
+#: src/pages/settings/search.rs:1108 ui/pages/settings/discord.slint:238
 msgid "What your status says in member lists and DMs."
 msgstr ""
 
-#: src/pages/settings/search.rs:1097 ui/pages/settings/local_api.slint:17
+#: src/pages/settings/search.rs:1109 ui/pages/settings/local_api.slint:17
 msgid ""
 "Let stream overlays, Stream Deck and scripts on this PC show what's playing "
 "and control playback. Tools made for Pear's API Server work too."
 msgstr ""
 
-#: src/pages/settings/search.rs:1101 ui/pages/settings/local_api.slint:41
+#: src/pages/settings/search.rs:1113 ui/pages/settings/local_api.slint:41
 msgid "26538 is the one Pear Desktop uses, so its tools find featherplay."
 msgstr ""
 
-#: src/pages/settings/search.rs:1103 ui/pages/settings/local_api.slint:54
+#: src/pages/settings/search.rs:1115 ui/pages/settings/local_api.slint:54
 msgid ""
 "Apps send it as \"Authorization: Bearer\" and the token. It stays hidden "
 "here, so it doesn't show on stream. Regenerate disconnects the apps using "
 "the old one."
 msgstr ""
 
-#: src/pages/settings/search.rs:1106 ui/pages/settings/local_api.slint:78
+#: src/pages/settings/search.rs:1118 ui/pages/settings/local_api.slint:78
 msgid ""
 "Lets Amuse show what's playing. It needs no token: any app on this PC can "
 "see it, but no website other than Amuse's."
 msgstr ""
 
-#: src/pages/settings/search.rs:1109 ui/pages/settings/window.slint:546
+#: src/pages/settings/search.rs:1121 ui/pages/settings/window.slint:546
 msgid ""
 "featherplay opens by itself when you sign in. Nothing plays until you press "
 "play."
 msgstr ""
 
-#: src/pages/settings/search.rs:1112 ui/pages/settings/window.slint:547
+#: src/pages/settings/search.rs:1124 ui/pages/settings/window.slint:547
 msgid ""
 "featherplay opens by itself when you log in. Nothing plays until you press "
 "play."
 msgstr ""
 
-#: src/pages/settings/search.rs:1115 ui/pages/settings/window.slint:567
+#: src/pages/settings/search.rs:1127 ui/pages/settings/window.slint:567
 msgid ""
 "At sign-in there's no window, just the tray icon. Click it for the mini "
 "player."
 msgstr ""
 
-#: src/pages/settings/search.rs:1118 ui/pages/settings/window.slint:568
+#: src/pages/settings/search.rs:1130 ui/pages/settings/window.slint:568
 msgid "Your desktop has no tray, so the window starts minimised."
 msgstr ""
 
-#: src/pages/settings/search.rs:1120 ui/pages/settings/window.slint:578
+#: src/pages/settings/search.rs:1132 ui/pages/settings/window.slint:578
 msgid "In the tray, the music keeps going; quit from the tray icon's menu."
 msgstr ""
 
-#: src/pages/settings/search.rs:1122 ui/pages/settings/window.slint:585
+#: src/pages/settings/search.rs:1134 ui/pages/settings/window.slint:585
 msgid ""
 "Clicking the tray icon opens the main window instead. Right-click always "
 "shows the menu."
 msgstr ""
 
-#: src/pages/settings/search.rs:1127 ui/pages/settings/window.slint:608
+#: src/pages/settings/search.rs:1139 ui/pages/settings/window.slint:608
 msgid "System follows Windows' light or dark mode."
 msgstr ""
 
-#: src/pages/settings/search.rs:1128 ui/pages/settings/window.slint:608
+#: src/pages/settings/search.rs:1140 ui/pages/settings/window.slint:608
 msgid "System follows your desktop's light or dark mode."
 msgstr ""
 
-#: src/pages/settings/search.rs:1129 ui/pages/settings/window.slint:624
+#: src/pages/settings/search.rs:1141 ui/pages/settings/window.slint:624
 msgid ""
 "Every colour in the window. Default follows Appearance; the others bring "
 "their own light or dark."
 msgstr ""
 
-#: src/pages/settings/search.rs:1132 ui/pages/settings/window.slint:718
+#: src/pages/settings/search.rs:1144 ui/pages/settings/window.slint:718
 msgid ""
 "Integrated puts search, Back and the window buttons in one row. System is "
 "the plain bar Windows draws."
 msgstr ""
 
-#: src/pages/settings/search.rs:1136 ui/pages/settings/window.slint:737
+#: src/pages/settings/search.rs:1148 ui/pages/settings/window.slint:737
 msgid "Mica tints the window with your wallpaper, Mica Alt more strongly."
 msgstr ""
 
-#: src/pages/settings/search.rs:1138 ui/pages/settings/window.slint:769
+#: src/pages/settings/search.rs:1150 ui/pages/settings/window.slint:769
 msgid ""
 "Translucent blur on the player bar, menus, toasts, mini player and quick "
 "search."
 msgstr ""
 
-#: src/pages/settings/search.rs:1141 ui/pages/settings/window.slint:779
+#: src/pages/settings/search.rs:1153 ui/pages/settings/window.slint:779
 msgid "Moves along the foot of the player bar while music plays."
 msgstr ""
 
-#: src/pages/settings/search.rs:1142 ui/pages/settings/window.slint:791
+#: src/pages/settings/search.rs:1154 ui/pages/settings/window.slint:791
 msgid "How large cards are in Library, Search and discographies."
 msgstr ""
 
-#: src/pages/settings/search.rs:1143 ui/pages/settings/window.slint:801
+#: src/pages/settings/search.rs:1155 ui/pages/settings/window.slint:801
 msgid ""
 "System follows Windows' display language when featherplay has it, and "
 "English otherwise."
 msgstr ""
 
-#: src/pages/settings/search.rs:1146 ui/pages/settings/window.slint:802
+#: src/pages/settings/search.rs:1158 ui/pages/settings/window.slint:802
 msgid ""
 "System follows your system's language when featherplay has it, and English "
 "otherwise."
 msgstr ""
 
-#: src/pages/settings/search.rs:1149 ui/pages/settings/window.slint:810
+#: src/pages/settings/search.rs:1161 ui/pages/settings/window.slint:810
 msgid ""
 "From the cover takes the colour of the song that's playing, and a plain grey "
 "when the art has none."
 msgstr ""
 
-#: src/pages/settings/search.rs:1153 ui/pages/settings/window.slint:829
+#: src/pages/settings/search.rs:1165 ui/pages/settings/window.slint:829
 msgid ""
 "Graphics card scrolls and animates most smoothly. Processor uses less memory."
 msgstr ""
 
-#: src/pages/settings/search.rs:1155 ui/pages/settings/window.slint:900
+#: src/pages/settings/search.rs:1167 ui/pages/settings/window.slint:900
 msgid "Show a notification when the track changes."
 msgstr ""
 
-#: src/pages/settings/search.rs:1156 ui/pages/settings/window.slint:908
+#: src/pages/settings/search.rs:1168 ui/pages/settings/window.slint:908
 msgid "Names and shortcuts when you rest the pointer on a button."
 msgstr ""
 
-#: src/pages/settings/search.rs:1158 ui/pages/settings/window.slint:915
+#: src/pages/settings/search.rs:1170 ui/pages/settings/window.slint:915
 msgid "Matching settings appear below the music results in the search bar."
 msgstr ""
 
-#: src/pages/settings/search.rs:1160 ui/pages/settings/window.slint:927
+#: src/pages/settings/search.rs:1172 ui/pages/settings/window.slint:927
 msgid "Play, skip, search and move around without the mouse."
 msgstr ""
 
-#: src/pages/settings/search.rs:1162 ui/pages/settings/window.slint:939
+#: src/pages/settings/search.rs:1174 ui/pages/settings/window.slint:939
 msgid ""
 "Play, pause and skip from any app. Each key needs Ctrl, Alt, Shift or Win."
 msgstr ""
 
-#: src/pages/settings/search.rs:1165 ui/pages/settings/window.slint:940
+#: src/pages/settings/search.rs:1177 ui/pages/settings/window.slint:940
 msgid ""
 "Play, pause and skip from any app. Each key needs Ctrl, Alt, Shift or Super."
 msgstr ""
 
-#: src/pages/settings/search.rs:1169 ui/pages/settings/quick_key.slint:227
+#: src/pages/settings/search.rs:1181 ui/pages/settings/quick_key.slint:227
 msgid "Press the shortcut in any app to find a song and play it."
 msgstr ""
 
-#: src/pages/settings/search.rs:1172 ui/pages/settings/window.slint:1002
+#: src/pages/settings/search.rs:1184 ui/pages/settings/window.slint:1002
 msgid "Liked songs, your pins and what you play lately, first on Home."
 msgstr ""
 
-#: src/pages/settings/search.rs:1175 ui/pages/settings/window.slint:1009
+#: src/pages/settings/search.rs:1187 ui/pages/settings/window.slint:1009
 msgid "Off: Shortcuts shows Liked songs and your pins only."
 msgstr ""
 
-#: src/pages/settings/search.rs:1178 ui/pages/settings/window.slint:1016
+#: src/pages/settings/search.rs:1190 ui/pages/settings/window.slint:1016
 msgid "Clears what Shortcuts learned from your plays. Your pins stay."
 msgstr ""
 
-#: src/pages/settings/search.rs:1180 ui/pages/settings/account.slint:21
+#: src/pages/settings/search.rs:1192 ui/pages/settings/account.slint:21
 msgid "Not signed in."
 msgstr ""
 
-#: src/pages/settings/search.rs:1181 ui/pages/settings/account.slint:60
+#: src/pages/settings/search.rs:1193 ui/pages/settings/account.slint:60
 msgid ""
 "While you're signed in, songs you play for more than a few seconds go in "
 "your music account's history, as on the web and the phone, so Listen again "
 "and your recommendations learn from them."
 msgstr ""
 
-#: src/pages/settings/search.rs:1184 ui/pages/settings/account.slint:68
+#: src/pages/settings/search.rs:1196 ui/pages/settings/account.slint:68
 msgid ""
 "Once a day, and when songs keep failing to play, ask GitHub whether a newer "
 "featherplay is out. Off, featherplay only checks when you click Check for "
 "updates in About."
 msgstr ""
 
-#: src/pages/settings/search.rs:1187 ui/pages/settings/account.slint:75
+#: src/pages/settings/search.rs:1199 ui/pages/settings/account.slint:75
 msgid ""
 "Download a newer version in the background, check it, and install it when "
 "you click Restart to update. Only for the installed featherplay, not the "
 "portable exe."
 msgstr ""
 
-#: src/pages/settings/search.rs:1190 ui/pages/settings/account.slint:83
+#: src/pages/settings/search.rs:1202 ui/pages/settings/account.slint:83
 msgid "Version, licences and credits."
 msgstr ""
 
-#: src/pages/settings/search.rs:1596
+#: src/pages/settings/search.rs:1608
 msgid "Matches “{}”"
 msgstr ""
 
-#: src/pages/settings/search.rs:1667
+#: src/pages/settings/search.rs:1679
 msgid "Setting • {}"
 msgstr ""
 
@@ -3806,11 +3822,11 @@ msgstr ""
 msgid "Lines half a second later"
 msgstr ""
 
-#: ui/lyrics_menu.slint:422 ui/pages/now_playing.slint:1444
+#: ui/lyrics_menu.slint:422 ui/pages/now_playing.slint:1447
 msgid "Exit immersive mode"
 msgstr ""
 
-#: ui/lyrics_menu.slint:422 ui/pages/now_playing.slint:1444
+#: ui/lyrics_menu.slint:422 ui/pages/now_playing.slint:1447
 msgid "Immersive mode"
 msgstr ""
 
@@ -4094,7 +4110,7 @@ msgstr ""
 msgid "They may not be available where you are."
 msgstr ""
 
-#: ui/pages/artist.slint:74 ui/parts/cards.slint:216
+#: ui/pages/artist.slint:74 ui/parts/cards.slint:213
 msgid "Show all"
 msgstr ""
 
@@ -4103,8 +4119,8 @@ msgid "Radio"
 msgstr ""
 
 #: ui/pages/artist.slint:200 ui/pages/content.slint:407
-#: ui/pages/artist.slint:200 ui/pages/content.slint:407 ui/pages/now_playing.slint:1284
-#: ui/pages/artist.slint:200 ui/pages/content.slint:407 ui/pages/now_playing.slint:1284 ui/parts/rows.slint:89 ui/parts/rows.slint:242
+#: ui/pages/artist.slint:200 ui/pages/content.slint:407 ui/pages/now_playing.slint:1287
+#: ui/pages/artist.slint:200 ui/pages/content.slint:407 ui/pages/now_playing.slint:1287 ui/parts/rows.slint:89 ui/parts/rows.slint:242
 msgid "More"
 msgstr ""
 
@@ -4267,48 +4283,48 @@ msgstr ""
 msgid "Plays on your other devices count too."
 msgstr ""
 
-#: ui/pages/home.slint:447 ui/parts/covers.slint:281 ui/parts/rows.slint:205
+#: ui/pages/home.slint:446 ui/parts/covers.slint:288 ui/parts/rows.slint:205
 msgid "Pause {}"
 msgstr ""
 
-#: ui/pages/home.slint:447
+#: ui/pages/home.slint:446
 msgid "Shuffle Liked songs"
 msgstr ""
 
-#: ui/pages/home.slint:447 ui/parts/cards.slint:139 ui/parts/covers.slint:281
-#: ui/pages/home.slint:447 ui/parts/cards.slint:139 ui/parts/covers.slint:281
+#: ui/pages/home.slint:446 ui/parts/cards.slint:136 ui/parts/covers.slint:288
+#: ui/pages/home.slint:446 ui/parts/cards.slint:136 ui/parts/covers.slint:288
 msgid "Play {}"
 msgstr ""
 
-#: ui/pages/home.slint:600 ui/pages/home/more_menu.slint:178
+#: ui/pages/home.slint:599 ui/pages/home/more_menu.slint:178
 msgid "Pinned"
 msgstr ""
 
-#: ui/pages/home.slint:660 ui/pages/home.slint:702
+#: ui/pages/home.slint:659 ui/pages/home.slint:701
 msgid "{} more"
 msgstr ""
 
-#: ui/pages/home.slint:738 ui/pages/home.slint:752
+#: ui/pages/home.slint:737 ui/pages/home.slint:751
 msgid "Pin what you play most"
 msgstr ""
 
-#: ui/pages/home.slint:739 ui/pages/home.slint:759
+#: ui/pages/home.slint:738 ui/pages/home.slint:758
 msgid "Right-click a playlist, album or artist"
 msgstr ""
 
-#: ui/pages/home.slint:921
+#: ui/pages/home.slint:920
 msgid "Loading more of Home"
 msgstr ""
 
-#: ui/pages/home.slint:946 ui/pages/home.slint:951
+#: ui/pages/home.slint:945 ui/pages/home.slint:950
 msgid "More of Home didn’t load"
 msgstr ""
 
-#: ui/pages/home.slint:1063
+#: ui/pages/home.slint:1062
 msgid "Nothing on Home yet"
 msgstr ""
 
-#: ui/pages/home.slint:1064
+#: ui/pages/home.slint:1063
 msgid "Home fills in as you listen. Use Search to find something to play."
 msgstr ""
 
@@ -4557,27 +4573,27 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1426
+#: ui/pages/now_playing.slint:1429
 msgid "Translate to {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1427
+#: ui/pages/now_playing.slint:1430
 msgid "· This song is already in {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1427
+#: ui/pages/now_playing.slint:1430
 msgid "· A line in {} under each line"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1427
+#: ui/pages/now_playing.slint:1430
 msgid "· The lines in Latin letters"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1445
+#: ui/pages/now_playing.slint:1448
 msgid "· Esc"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1445
+#: ui/pages/now_playing.slint:1448
 msgid "· Full screen, just the song and lyrics"
 msgstr ""
 
@@ -5652,7 +5668,7 @@ msgstr ""
 msgid "Scroll right"
 msgstr ""
 
-#: ui/parts/covers.slint:246
+#: ui/parts/covers.slint:253
 msgid "Playing"
 msgstr ""
 

@@ -60,7 +60,7 @@ fn topic(id: SettingId) -> usize {
         S::PlaybackSpeed | S::VolumeStep => 3,
         S::Proxy | S::ProxyCredentials | S::DnsOverHttps => 4,
         S::Equalizer | S::Loudness | S::MatchVolumes => 5,
-        S::StreamingQuality | S::OutputDevice => 6,
+        S::StreamingQuality | S::OutputDevice | S::KeepPlayingOnDeviceChange => 6,
         S::Lyrics | S::LyricsLrclib | S::LyricsWordTimed => 7,
         S::LyricsTranslation | S::LyricsTranslationTarget | S::LyricsRomanization => 8,
         S::LyricsSize | S::LyricsEffects | S::DesktopLyrics => 9,
@@ -301,6 +301,13 @@ fn table() -> Vec<Row> {
             tr!("Output device"),
             &[],
             tr!("search keywords" => "speakers, headphones, sound card"),
+        ),
+        row(
+            SettingId::KeepPlayingOnDeviceChange,
+            1,
+            tr!("Keep playing when the output device changes"),
+            &[],
+            tr!("search keywords" => "pause, device lost, speakers, headphones, fallback, keep playing"),
         ),
         // Lyrics.
         row(
@@ -992,8 +999,13 @@ impl View {
                 "High plays Opus, which sounds better than AAC at about the same data use. Standard always plays AAC at 128 kbps. Songs already loaded keep their quality."
             ),
             S::OutputDevice => {
-                tr!("If the device goes away, playback pauses and moves to the system default.")
+                tr!(
+                    "The device music plays to. If it goes away, featherplay moves to the system default."
+                )
             }
+            S::KeepPlayingOnDeviceChange => tr!(
+                "If the device goes away, playback moves to the system default and keeps playing. If there's no other device, it pauses as usual."
+            ),
             S::Lyrics => tr!(
                 "The Lyrics button in the bar and on Now playing, and the Lyrics tab beside Up next. Off: they're hidden, and no lyrics are looked up."
             ),

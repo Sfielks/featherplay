@@ -510,12 +510,26 @@ impl Engine {
                 if !lost || sink != self.sink_gen || self.sink.is_none() {
                     return;
                 }
-                // Pause, then reopen: the same device if it's back, else the default one.
-                self.controls.paused.store(true, Ordering::SeqCst);
+                // Reopen: the same device if it's back, else the default one. Paused
+                // first, so the reopened output stays stopped, unless "keep playing" is on
+                // and playback was playing: then it starts on the fallback and goes on,
+                // with no `DeviceLost` for the app to pause on (as a `set_device` does).
+                // Already paused, or no device to reopen: pause and say so, as ever.
+                let keep_playing = self
+                    .controls
+                    .keep_playing_on_output_device_change
+                    .load(Ordering::Relaxed);
+                let was_paused = self.controls.paused.load(Ordering::SeqCst);
+                if !(keep_playing && !was_paused) {
+                    self.controls.paused.store(true, Ordering::SeqCst);
+                }
                 self.sink = None;
                 self.end_fades();
-                let _ = self.open_output(self.device.clone());
-                self.emit(AudioEvent::DeviceLost);
+                let reopened = self.open_output(self.device.clone()).is_ok();
+                if !continues_on_fallback(keep_playing, was_paused, reopened) {
+                    self.controls.paused.store(true, Ordering::SeqCst);
+                    self.emit(AudioEvent::DeviceLost);
+                }
             }
         }
     }
@@ -925,5 +939,31 @@ impl Engine {
             on_event(ev.clone());
         }
         self.subscribers.retain(|s| s.send(ev.clone()).is_ok());
+    }
+}
+
+/// Whether a lost output goes on playing on the device reopened in its place: only when
+/// "keep playing" is on, playback wasn't already paused, and a device did reopen.
+fn continues_on_fallback(keep_playing: bool, was_paused: bool, reopened: bool) -> bool {
+    keep_playing && !was_paused && reopened
+}
+
+#[cfg(test)]
+mod tests {
+    use super::continues_on_fallback;
+
+    #[test]
+    fn a_lost_device_only_plays_on_when_kept_playing_from_playing_onto_a_reopened_one() {
+        for keep_playing in [false, true] {
+            for was_paused in [false, true] {
+                for reopened in [false, true] {
+                    assert_eq!(
+                        continues_on_fallback(keep_playing, was_paused, reopened),
+                        keep_playing && !was_paused && reopened,
+                        "keep_playing={keep_playing} was_paused={was_paused} reopened={reopened}"
+                    );
+                }
+            }
+        }
     }
 }

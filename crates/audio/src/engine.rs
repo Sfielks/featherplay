@@ -554,6 +554,17 @@ impl AudioEngine {
         self.controls.match_volumes.store(on, Ordering::Relaxed);
     }
 
+    /// "Keep playing when the output device changes": if the output is lost while playing,
+    /// reopen the fallback (system default, or the same device if it's back) and play on
+    /// there, with no `AudioEvent::DeviceLost`. Off (the default), a lost device pauses
+    /// playback as [`AudioEvent::DeviceLost`] always has. Either way it stays paused when
+    /// it already was, and pauses when no device can be opened.
+    pub fn set_keep_playing_on_output_device_change(&self, on: bool) {
+        self.controls
+            .keep_playing_on_output_device_change
+            .store(on, Ordering::Relaxed);
+    }
+
     /// The position in the current track, and where its music ends if known; read
     /// together, so both are the same track's.
     pub fn playhead(&self) -> Playhead {

@@ -845,6 +845,7 @@ fn show(ctx: &Ctx) {
     show_equalizer(&data, &s);
     data.set_loudness(loudness_index(s.loudness));
     data.set_match_volumes(s.match_volumes);
+    data.set_keep_playing_on_device_change(s.keep_playing_on_output_device_change);
     data.set_skip_silence(skip_silence_index(s.skip_silence));
     data.set_crossfade(crossfade_index(s.crossfade));
     data.set_fade_on_skip(s.fade_on_skip);
@@ -1151,6 +1152,10 @@ fn toggled(ctx: &Rc<Ctx>, key: SettingKey, on: bool) {
         SettingKey::MatchVolumes => {
             data.set_match_volumes(on);
             Change::MatchVolumes(on)
+        }
+        SettingKey::KeepPlayingOnDeviceChange => {
+            data.set_keep_playing_on_device_change(on);
+            Change::KeepPlayingOnOutputDeviceChange(on)
         }
         SettingKey::Sponsorblock => {
             data.set_sponsorblock(on);

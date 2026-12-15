@@ -211,6 +211,9 @@ impl Controller {
         self.audio
             .set_compressor(compressor(self.settings.loudness));
         self.audio.set_match_volumes(self.settings.match_volumes);
+        self.audio.set_keep_playing_on_output_device_change(
+            self.settings.keep_playing_on_output_device_change,
+        );
         self.audio
             .set_skip_silences(skip_silences(self.settings.skip_silence));
         self.audio.set_crossfade(self.settings.crossfade > 0);

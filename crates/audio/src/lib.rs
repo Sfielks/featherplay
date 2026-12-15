@@ -35,7 +35,10 @@
 //! At most one `Refused` or `Error` comes per load. A preloaded stream's refusal, at any
 //! byte, comes as `PreloadRefused` as it happens, and the preloaded voice is dropped.
 //! - `DeviceLost` when the output device disappeared: playback is paused and moved to the
-//!   default device (or back to the same one if it reappeared).
+//!   default device (or back to the same one if it reappeared). With
+//!   `AudioEngine::set_keep_playing_on_output_device_change` on, a loss while playing
+//!   instead reopens the fallback device and playback goes on, with no event; `DeviceLost`
+//!   still comes when playback was already paused, or no device could be opened.
 //! - `NoDevice` when `play()` finds no output device at all (the speakers are off): the
 //!   engine stays paused, and the next `play()` looks again. No `Error` follows.
 #![cfg_attr(

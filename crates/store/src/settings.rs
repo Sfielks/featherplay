@@ -39,6 +39,12 @@ pub struct Settings {
     pub quick_search_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_device: Option<String>,
+    /// "Keep playing when the output device changes" (Settings > Sound, off by default):
+    /// if the device goes away while music is playing, playback moves to the system
+    /// default and keeps playing instead of pausing. Off, it pauses as it always has.
+    /// Anything but a bool loads as off.
+    #[serde(deserialize_with = "lenient")]
+    pub keep_playing_on_output_device_change: bool,
     pub volume: f32,
     /// The Up next panel was open when the app last ran.
     pub queue_open: bool,
@@ -610,6 +616,7 @@ impl Default for Settings {
             quick_search: false,
             quick_search_key: Settings::QUICK_SEARCH_KEY.to_string(),
             output_device: None,
+            keep_playing_on_output_device_change: false,
             volume: 0.7,
             queue_open: false,
             nowplaying_side_open: true,

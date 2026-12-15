@@ -38,6 +38,7 @@ export enum SettingKey {
     fade-on-skip,
     sleep-timer,
     match-volumes,
+    keep-playing-on-device-change,
     tooltips,
     dns-over-https,
     settings-in-suggestions,
@@ -185,6 +186,7 @@ export enum SettingId {
     match-volumes,
     streaming-quality,
     output-device,
+    keep-playing-on-device-change,
     // Lyrics.
     lyrics,
     lyrics-lrclib,
@@ -348,6 +350,7 @@ export global SettingsData {
     in property <[string]> devices;
     in property <[string]> device-details;
     in property <int> device-index;
+    in property <bool> keep-playing-on-device-change;
     // Scrobbling. `scrobbling` turns every service on or off; `scrobble` is Last.fm's own
     // switch and `listenbrainz` ListenBrainz's.
     in property <bool> scrobbling;

@@ -27,6 +27,8 @@ pub enum Change {
     Sponsorblock(bool),
     /// `None` is the system default.
     OutputDevice(Option<String>),
+    /// If the output device goes away, keep playing on the system default instead of pausing.
+    KeepPlayingOnOutputDeviceChange(bool),
     /// Scrobbling as a whole, for every service.
     Scrobbling(bool),
     /// Last.fm scrobbling on or off; the Last.fm session is kept either way.
@@ -172,6 +174,9 @@ impl Change {
             Change::SkipDisliked(v) => s.skip_disliked = v,
             Change::Sponsorblock(v) => s.sponsorblock = v,
             Change::OutputDevice(v) => s.output_device = v,
+            Change::KeepPlayingOnOutputDeviceChange(v) => {
+                s.keep_playing_on_output_device_change = v
+            }
             Change::Scrobbling(v) => s.scrobbling = v,
             Change::Scrobble(v) => s.lastfm_enabled = v,
             Change::ListenBrainz(v) => s.listenbrainz_enabled = v,
@@ -343,6 +348,9 @@ impl Controller {
             }
             Change::Sponsorblock(false) => self.segments = None,
             Change::OutputDevice(name) => self.audio.set_device(name.as_deref()),
+            Change::KeepPlayingOnOutputDeviceChange(on) => {
+                self.audio.set_keep_playing_on_output_device_change(on)
+            }
             Change::Scrobbling(_) | Change::Scrobble(_) | Change::ListenBrainz(_) => {
                 self.restart_scrobbler()
             }
@@ -697,6 +705,19 @@ mod tests {
         assert_eq!(p.speed_percent, 75);
         assert_eq!(crate::controller::playback_speed(&s), 0.75);
         assert_eq!(equalizer_bands(&s), Some([8.0, 0.0, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn keeping_playing_on_a_device_change_starts_off_and_toggles() {
+        let mut s = Settings::default();
+        assert!(
+            !s.keep_playing_on_output_device_change,
+            "off by default: a lost device pauses, as it always has"
+        );
+        Change::KeepPlayingOnOutputDeviceChange(true).apply(&mut s);
+        assert!(s.keep_playing_on_output_device_change);
+        Change::KeepPlayingOnOutputDeviceChange(false).apply(&mut s);
+        assert!(!s.keep_playing_on_output_device_change);
     }
 
     #[test]
