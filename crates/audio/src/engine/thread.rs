@@ -523,24 +523,24 @@ impl Engine {
 
     /// The open output went away (unplugged, or on Windows the system default it followed
     /// changed). It's reopened: the same device if it's back, else the default one. Off
-    /// "keep playing", or already paused, the reopened output stays stopped and the app is
-    /// told (`DeviceLost`) so it shows a pause. On, and playing, it starts on the reopened
-    /// output from where it was, as a `set_device` does, and the app isn't told; with
-    /// nothing to reopen it pauses and tells after all.
+    /// "keep playing", the reopened output stays stopped and the app is told (`DeviceLost`)
+    /// so it shows a pause. On, the reopened output carries on as the engine was: playing
+    /// from where it was, as a `set_device` does, or still paused (a song loading or a pause
+    /// the user chose), and the app isn't told; with nothing to reopen it pauses and tells
+    /// after all. Not telling a loading song matters: `DeviceLost` cancels its play intent.
     fn output_lost(&mut self) {
-        let play_on = self
+        let keep = self
             .controls
             .keep_playing_on_output_device_change
-            .load(Ordering::Relaxed)
-            && !self.controls.paused.load(Ordering::SeqCst);
-        if !play_on {
+            .load(Ordering::Relaxed);
+        if !keep {
             self.controls.paused.store(true, Ordering::SeqCst);
         }
         self.sink = None;
         self.end_fades();
         let reopened = self.open_output(self.device.clone()).is_ok();
-        if play_on && reopened {
-            log::info!("audio: output lost, playing on");
+        if keep && reopened {
+            log::info!("audio: output lost, carrying on");
             return;
         }
         log::info!("audio: output lost, paused");

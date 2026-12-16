@@ -144,15 +144,22 @@ fn engine_plays_on_from_where_it_was_after_a_lost_output_with_keep_playing_on() 
 }
 
 #[test]
-fn engine_with_keep_playing_on_still_pauses_when_paused_or_nothing_reopens() {
+fn engine_with_keep_playing_on_stays_paused_quietly_and_pauses_when_nothing_reopens() {
     let (engine, plugged, events, _server) = playing_on_a_device(true);
-    // Already paused: it stays paused, and says so as ever.
+    // Already paused (or a song still loading): it stays paused and the app isn't told,
+    // since `DeviceLost` would cancel a loading song's play intent.
     engine.pause();
+    let starts = engine.output_starts();
     engine.lose_output();
-    wait_event(
-        &events,
-        Duration::from_secs(2),
-        crate::AudioEvent::DeviceLost,
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        engine.output_starts() == starts,
+        "the reopened output started while paused"
+    );
+    let told: Vec<_> = events.try_iter().collect();
+    assert!(
+        !told.contains(&crate::AudioEvent::DeviceLost),
+        "a paused engine told the app: {told:?}"
     );
     engine.play();
     assert!(plays_on(&engine), "play didn't start the reopened output");
