@@ -2845,9 +2845,13 @@ msgstr "Sair do modo imersivo"
 msgid "Immersive mode"
 msgstr "Modo imersivo"
 
-#: ui/lyrics_menu.slint:423
-msgid "Full screen, just the song and lyrics"
-msgstr "Tela cheia, apenas a música e a letra"
+#: ui/lyrics_menu.slint:480
+msgid "Karaoke: one line at a time, no cover"
+msgstr ""
+
+#: ui/lyrics_menu.slint:481
+msgid "Regular Fullscreen: the cover and all the lines"
+msgstr ""
 
 #: ui/lyrics_menu.slint:432
 msgid "Each word lights up as it's sung"
@@ -2865,6 +2869,34 @@ msgstr "Escolher outra letra…"
 #: ui/lyrics_menu.slint:480
 msgid "If these are for another song"
 msgstr "Se esta letra for de outra música"
+
+#: ui/lyrics_menu.slint:638
+msgid "Immersive mode menu"
+msgstr ""
+
+#: ui/lyrics_menu.slint:681
+msgid "Regular Fullscreen"
+msgstr ""
+
+#: ui/lyrics_menu.slint:682
+msgid "The cover, and all the lines"
+msgstr ""
+
+#: ui/lyrics_menu.slint:691
+msgid "Karaoke"
+msgstr ""
+
+#: ui/lyrics_menu.slint:693
+msgid "One line at a time, centred, no cover"
+msgstr ""
+
+#: ui/lyrics_menu.slint:694
+msgid "Needs synced lyrics"
+msgstr ""
+
+#: ui/lyrics_menu.slint:707
+msgid "Back to the window"
+msgstr ""
 
 #: ui/lyrics_menu.slint:549 ui/lyrics_menu.slint:632
 msgid "In use"
@@ -3490,9 +3522,17 @@ msgstr "· Uma linha em {} abaixo de cada verso"
 msgid "· The lines in Latin letters"
 msgstr "· As linhas em caracteres latinos"
 
-#: ui/pages/now_playing.slint:1411
-msgid "· Esc"
-msgstr "· Esc"
+#: ui/pages/now_playing.slint:1475
+msgid "Immersive: Karaoke"
+msgstr ""
+
+#: ui/pages/now_playing.slint:1475
+msgid "Immersive: Regular Fullscreen"
+msgstr ""
+
+#: ui/pages/now_playing.slint:1476
+msgid "· Choose a mode, or exit"
+msgstr ""
 
 #: ui/pages/now_playing.slint:1411
 msgid "· Full screen, just the song and lyrics"
