@@ -523,9 +523,11 @@ impl LrcLib {
         let originals: Vec<Vec<Line>> = records
             .iter()
             .filter(|r| {
-                r.track_name
-                    .as_deref()
-                    .is_some_and(|t| same_title(&base, t))
+                // The version's own record never counts as its original, whatever it's titled.
+                r.id != picked.id
+                    && r.track_name
+                        .as_deref()
+                        .is_some_and(|t| same_title(&base, t))
                     && r.artist_name
                         .as_deref()
                         .is_some_and(|a| same_artist(&q.artist, a))

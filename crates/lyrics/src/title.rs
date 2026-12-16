@@ -174,15 +174,26 @@ fn words(text: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// Of `VERSION_WORDS`, the ones that are everyday words too ("Where We Live"): they name a
+/// version only as a part's first word ("Live at Wembley", "Acoustic Version") or right
+/// before one of `PLAIN_AFTER` ("Stripped Acoustic Version").
+const PLAIN_WORDS: [&str; 4] = ["live", "extended", "acoustic", "flip"];
+const PLAIN_AFTER: [&str; 6] = ["mix", "version", "edit", "session", "take", "set"];
+
 /// Whether `part` (a bracket, or what follows " - ") names a version: one of `VERSION_WORDS`
-/// ("mix" not after "original"), or "sped up" / "speed up".
+/// ("mix" not after "original", `PLAIN_WORDS` only where they lead), or "sped up" /
+/// "speed up".
 fn names_version(part: &str) -> bool {
     let w = words(part);
     w.iter().enumerate().any(|(i, (_, word))| {
         let before = i.checked_sub(1).map(|j| w[j].1.as_str());
+        let after = w.get(i + 1).map(|(_, a)| a.as_str());
         match word.as_str() {
             "mix" => before != Some("original"),
             "up" => matches!(before, Some("sped" | "speed")),
+            word if PLAIN_WORDS.contains(&word) => {
+                i == 0 || after.is_some_and(|a| PLAIN_AFTER.contains(&a))
+            }
             word => VERSION_WORDS.contains(&word),
         }
     })
@@ -294,6 +305,8 @@ mod tests {
             ("Song (Slowed + Reverb)", Some("Song")),
             ("Song - Live at Wembley", Some("Song")),
             ("Song VIP Mix", Some("Song")),
+            ("Song (Acoustic Version)", Some("Song")),
+            ("Song (Stripped Acoustic Version)", Some("Song")),
             ("Song (feat. X) [Remix]", Some("Song (feat. X)")),
             // Kept timing, or not a version at all.
             ("Song (Original Mix)", None),
@@ -305,6 +318,8 @@ mod tests {
             ("Song (feat. Live Band)", None),
             ("Cake Mix", None),
             ("Live Forever", None),
+            ("Song (Where We Live)", None),
+            ("Song - The Extended Family", None),
             ("Remix", None),
             ("(Live)", None),
             ("", None),
@@ -379,6 +394,10 @@ mod tests {
                 0 => format!("{base} ({any})"),
                 1 => format!("{base} [{any}]"),
                 2 => format!("{base} - {any}"),
+                // An everyday version word after another names one only before "Version".
+                3 if PLAIN_WORDS.contains(&any.to_lowercase().as_str()) => {
+                    format!("{base} ({other} {any} Version)")
+                }
                 3 => format!("{base} ({other} {any})"),
                 4 => format!("{base} {bare}"),
                 _ => format!("{base} {bare} (feat. {other})"),
