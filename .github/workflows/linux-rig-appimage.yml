@@ -248,7 +248,7 @@ jobs:
             echo '```'
             cat rig/out/results.txt 2>/dev/null || echo "no results"
             echo
-            cat rig/out/packages-*.txt 2>/dev/null
+            cat rig/out/packages-*.txt 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -294,7 +294,7 @@ jobs:
             echo '```'
             cat rig/out/results.txt 2>/dev/null || echo "no results"
             echo
-            cat rig/out/packages-bare.txt 2>/dev/null
+            cat rig/out/packages-bare.txt 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

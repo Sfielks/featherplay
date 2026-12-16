@@ -26,10 +26,30 @@ mkdir -p "$out"
 # shellcheck disable=SC1091
 . /etc/os-release
 
+apt_update() {
+    # archive.ubuntu.com can serve a mid-sync Packages index; retry on a clean list dir.
+    local stamp=/tmp/.fp-apt-updated
+    [ -f "$stamp" ] && return 0
+    local attempt delay
+    for attempt in 1 2 3 4; do
+        if apt-get update -qq -o Acquire::Retries=3; then
+            : >"$stamp"
+            return 0
+        fi
+        rm -rf /var/lib/apt/lists/*
+        if [ "$attempt" -lt 4 ]; then
+            delay=$((attempt * 5))
+            echo "packages.sh: apt-get update failed (attempt $attempt/4), retrying in ${delay}s" >&2
+            sleep "$delay"
+        fi
+    done
+    return 1
+}
+
 case "$ID:$set_name" in
 ubuntu:runtime | debian:runtime | ubuntu:bare | debian:bare)
     # 24.04 and Debian 13 renamed ALSA's library for the 64-bit time_t move.
-    apt-get update -qq
+    apt_update
     t64=
     if apt-cache show libasound2t64 >/dev/null 2>&1; then t64=t64; fi
     if [ "$set_name" = bare ]; then
@@ -80,9 +100,9 @@ echo "packages.sh: $PRETTY_NAME, $set_name: $*"
 case $ID in
 ubuntu | debian)
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
+    apt_update
     before=$(dpkg-query -W -f '${Package}\n' | sort)
-    apt-get install -y -qq --no-install-recommends "$@" >/dev/null
+    apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 "$@" >/dev/null
     after=$(dpkg-query -W -f '${Package}\n' | sort)
     ;;
 fedora)
