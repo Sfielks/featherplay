@@ -648,9 +648,6 @@ global LyricsDecorationIcons {
     // non-Latin text crossing an arrow into Latin letters (romanization).
     out property <string> translation: "M3.5 5.5 H13.5 M8.5 3 V5.5 M5 8.5 C6.4 11.7 9.1 14 12.5 15.4 M12.5 8.5 C11.3 12.2 8.3 15.3 4 17 M14 20 L17.5 10.5 L21 20 M15.2 16.8 H19.8";
     out property <string> romanization: "M3 4.5 H10 V13.5 H3 Z M5 7 H8 M5 10 H8 M11.5 9 H16 M13.8 6.8 L16.2 9 L13.8 11.2 M15 20 L18 12.5 L21 20 M16.2 17 H19.8";
-    // Leaving immersive mode: the four corners of the lyrics menu's glyph (`LyricsIcons`)
-    // pointing in.
-    out property <string> immersive-exit: "M9 4 V9 H4 M20 9 H15 V4 M15 20 V15 H20 M4 15 H9 V20";
 }
 
 // Where the queue comes from, centred in the stage's header: a small "Playing from" over
@@ -898,6 +895,9 @@ export component NowPlayingPage inherits Rectangle {
         // first toggle (the card round its strips: `tests/app/lyrics_button.rs`).
         root.pictured = root.pictured-at;
         root.shown = true;
+        // A page made while karaoke is already wanted starts in it: `swap-k` would sit at 0
+        // with nothing to change it, and the stage would stay hidden.
+        root.karaoke-drawn = root.karaoke-wanted;
         root.full-held = LyricsData.shown;
         root.side-in = root.side-shown;
         // `tint` and `reveal` too: bound to the toggle until a handler first set them, the

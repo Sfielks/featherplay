@@ -1641,6 +1641,8 @@ export component SyncedLines inherits Rectangle {
     }
     flick := Flickable {
         content-height: lines-lay.preferred-height;
+        // Karaoke shows one centred line: the wheel would only move it off centre.
+        interactive: !root.karaoke-mode;
         // No easing here: the scroll moves at once and each line follows it on its own
         // (`LyricLine.lag`), so the user's own scrolling stays direct too.
         flicked => {
