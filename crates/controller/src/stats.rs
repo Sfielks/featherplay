@@ -744,6 +744,12 @@ pub fn counts(dir: &Path, of: CountOf, key: &str) -> Option<Seen> {
     with_cache(dir, |c| c.index.get(of, key))
 }
 
+/// Builds the index for `dir` if it isn't, so `counts_now` answers at once (the song menu's
+/// plays line is there on its opening frame). Blocking: call it off the UI thread.
+pub fn warm(dir: &Path) {
+    with_cache(dir, |_| ());
+}
+
 /// `counts`, if the index is built already; never blocks on the files.
 pub fn counts_now(of: CountOf, key: &str) -> Option<Option<Seen>> {
     let cache = CACHE.try_lock().ok()?;
@@ -994,5 +1000,24 @@ mod tests {
         );
         let rebuilt = view(&dir, Ask::default(), now);
         assert_eq!(rebuilt, view_of(&all, Ask::default(), now));
+    }
+
+    /// `warm` builds the index, so `counts_now` answers without reading the files.
+    #[test]
+    fn warm_lets_counts_now_answer() {
+        let dir = crate::test_home("stats-warm");
+        let day = days_from_civil(2026, 11, 1);
+        save(
+            &dir,
+            &[row("a", day, 9, 200, "X"), row("a", day + 1, 9, 200, "X")],
+        )
+        .expect("save");
+        *CACHE.lock_or_recover() = None;
+        assert_eq!(counts_now(CountOf::Song, "a"), None);
+        warm(&dir);
+        assert_eq!(
+            counts_now(CountOf::Song, "a").flatten().map(|s| s.plays),
+            Some(2)
+        );
     }
 }

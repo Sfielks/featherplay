@@ -106,6 +106,15 @@ const PERIODS: [Period; 4] = [Period::Week, Period::Month, Period::Year, Period:
 
 pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
+    // The song menu's plays line answers on the menu's opening frame (`menu_line`): the
+    // index is built now, off the UI thread, not on the first open, where the line came late
+    // and grew the open menu.
+    if crate::pages::settings::keep_listening_stats() {
+        let dir = featherplay_store::stats::dir(&Paths::resolve());
+        featherplay_controller::task::blocking_detached(ctx.catalog.runtime(), move || {
+            stats::warm(&dir);
+        });
+    }
     let data = ui.global::<StatsData>();
     let c = ctx.clone();
     data.on_bring_in(move || {
