@@ -521,7 +521,8 @@ fn discord_pause_timeout_defaults_to_a_minute_and_keeps_a_saved_value() {
     let minutes = |text: &str| load_text(&p, text).discord_options.clear_after_minutes;
     assert_eq!(minutes("discord = true\n"), 1);
     assert_eq!(minutes("[discord_options]\nclear_on_pause = true\n"), 1);
-    for saved in [0, 10, 25] {
+    // A saved 10, the old default, moves to the new one (the schema 3 test below).
+    for saved in [0, 25] {
         assert_eq!(
             minutes(&format!(
                 "[discord_options]\nclear_after_minutes = {saved}\n"
@@ -1117,6 +1118,31 @@ maximised = true
     };
     s.save(&p).unwrap();
     assert_eq!(Settings::load(&p), s);
+}
+
+/// Schema 3: the old default pause timeout (10, which every save wrote) moves to the new
+/// default; a timeout the user picked stays.
+#[test]
+fn a_schema_2_file_moves_the_old_discord_pause_default_only() {
+    let home = TestHome::new("settings-schema-3-discord");
+    let p = home.paths();
+    fs::create_dir_all(&p.config).unwrap();
+    let file = p.config.join("settings.toml");
+    fs::write(
+        &file,
+        "schema = 2\n[discord_options]\nclear_after_minutes = 10\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Settings::load(&p).discord_options.clear_after_minutes,
+        DiscordOptions::default().clear_after_minutes
+    );
+    fs::write(
+        &file,
+        "schema = 2\n[discord_options]\nclear_after_minutes = 30\n",
+    )
+    .unwrap();
+    assert_eq!(Settings::load(&p).discord_options.clear_after_minutes, 30);
 }
 
 #[test]

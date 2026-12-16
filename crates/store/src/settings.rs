@@ -9,7 +9,7 @@ use crate::{DesktopLyrics, Paths, WindowPlace, atomic};
 
 /// The settings file layout this build writes. Raise it with each change that needs a
 /// migration, and add that step to `MIGRATIONS`.
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 /// User settings, stored in `config/settings.toml`. Missing keys and values of the wrong
 /// type take their defaults (see `load`); unknown keys are ignored, and dropped on save,
@@ -904,6 +904,21 @@ const MIGRATIONS: [fn(&mut toml::Table); SCHEMA as usize] = [
     // the higher number is what makes 0.9.0 and earlier keep their keys when they save over
     // this build's file (`save`), so going back a version and forward again loses neither.
     |_| {},
+    // 2 -> 3: the Discord card's pause timeout default went from 10 minutes to 1. Every save
+    // wrote the old default, so a 10 is moved to the new one; any other choice stays.
+    |file| {
+        if let Some(toml::Value::Table(discord)) = file.get_mut("discord_options")
+            && discord
+                .get("clear_after_minutes")
+                .and_then(toml::Value::as_integer)
+                == Some(10)
+        {
+            discord.insert(
+                "clear_after_minutes".into(),
+                toml::Value::Integer(i64::from(DiscordOptions::DEFAULT_MINUTES)),
+            );
+        }
+    },
 ];
 
 /// Brings a schema-`from` file up to `SCHEMA`; a newer file is left as it is.

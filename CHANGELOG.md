@@ -38,9 +38,8 @@ Notable changes to featherplay, newest first. The format follows
   moves beside the title and the bars or line get a lane of their own (a thin strip along the
   bar's foot in narrow windows), lit at the top, without the dashed peak caps, and coloured
   from the theme's accent instead of grey with black-and-white art.
-- **A paused track leaves your Discord status after 1 minute instead of 10 on new installs**, and
-  Clear after a pause can now be set to Right away. Settings saved by an earlier version keep
-  their timeout (10 minutes unless you changed it).
+- **A paused track leaves your Discord status after 1 minute instead of 10**, and Clear after a
+  pause can now be set to Right away. A timeout you picked yourself stays as it was.
 - **The once-a-minute log line while playing now records UI thread CPU time and frames drawn**
   (with the mini player's share when it was open), to help diagnose performance reports without
   turning on extra logging.
