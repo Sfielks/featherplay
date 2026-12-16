@@ -94,6 +94,8 @@ fn song_links_fit_between_dislike_and_add_to_playlist_at_minimum_size() {
         assert_eq!(label::shows(w, "Go to artist"), !artist.is_empty());
         assert_eq!(label::shows(w, "Go to album"), !album.is_empty());
 
+        // Without a play count line the menu fits at full row height.
+        assert_eq!(rect("Copy link").height(), 36.0);
         let mut end = rect("Dislike").max_y();
 
         if !artist.is_empty() {
@@ -164,6 +166,11 @@ fn song_links_open_the_selected_queue_rows_pages_without_playing_it() {
     assert!(!menu.get_open());
     assert_eq!(nav.get_page(), PageKind::Album);
     assert_eq!(nav.get_page_id(), row.album_id);
+    // On that album's page, Go to album would lead nowhere new.
+    menu.invoke_show_queue_item(row.clone(), 0, 1000.0, 300.0, 300.0);
+    assert!(!label::shows(&scene, "Go to album"));
+    assert!(label::shows(&scene, "Go to artist"));
+    menu.invoke_close();
     scene.settle();
     assert_eq!(player.get_track_id(), playing);
     assert!(player.get_playing());

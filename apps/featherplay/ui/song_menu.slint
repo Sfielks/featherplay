@@ -1,10 +1,11 @@
-// The song menu: Play next, Add to queue, Like or Dislike, Go to artist or album, Add to
-// playlist, Start radio, then Save to library (or Remove from library) and Copy link. Any track row opens it with `SongMenu.show(row, x, y, top)` (window
+// The song menu: Play next, Add to queue, Like or Dislike, Go to artist and Go to album (each
+// when the row has its id), Add to playlist, Start radio, then Save to library (or Remove from
+// library) and Copy link. Any track row opens it with `SongMenu.show(row, x, y, top)` (window
 // coordinates); `SongMenuLayer` in app.slint draws it over everything. `src/song_menu.rs`
 // connects the actions.
 import { ListView } from "list_view.slint";
 import { Theme, Icons, Curves } from "theme.slint";
-import { Nav } from "nav.slint";
+import { Nav, PageKind } from "nav.slint";
 import { MenuPanel } from "menu_panel.slint";
 import { TrackRow, CardItem, Icon, Body, Cover } from "parts.slint";
 import { PlaylistMenu } from "playlist_menu.slint";
@@ -149,8 +150,10 @@ export component SongMenuLayer inherits Rectangle {
     in property <length> bottom-limit: root.height;
     property <length> w: 256px;
     property <length> head-h: 56px;
-    property <bool> has-artist: SongMenu.track.artist-id != "";
-    property <bool> has-album: SongMenu.track.album-id != "";
+    // Go to artist and Go to album: shown when the row has the id, unless that page is the
+    // one open.
+    property <bool> has-artist: SongMenu.track.artist-id != "" && !(Nav.page == PageKind.artist && Nav.page-id == SongMenu.track.artist-id);
+    property <bool> has-album: SongMenu.track.album-id != "" && !(Nav.page == PageKind.album && Nav.page-id == SongMenu.track.album-id);
     property <int> rows: 7 + (root.has-artist ? 1 : 0) + (root.has-album ? 1 : 0) + (SongMenu.library > 0 ? 1 : 0);
     property <length> dividers-h: (root.has-artist || root.has-album ? 4 : 3) * 9px;
     // At minimum height the full menu with play counts needs shorter rows. Keep the
