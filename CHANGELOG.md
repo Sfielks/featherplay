@@ -49,6 +49,9 @@ Notable changes to featherplay, newest first. The format follows
   refused request.
 - **Explicit songs play as explicit**: when YouTube Music has both editions, the explicit one
   comes first, and music videos (often radio edits) switch to their song version more reliably.
+- **Lyrics of a VIP, remix or sped-up version no longer drift out of sync**: when LRCLIB's
+  record for the version carries the original recording's timing, featherplay shows one timed
+  for the version instead, or the words untimed.
 - **The mini player's lyrics use about 40 % less CPU when moving to the next line** (with visual
   effects on at 240 Hz, and about 30 % less at 60 Hz): easing blurs now step in fine increments
   that reuse their cached image between steps, blurred lines fade their brightness through the

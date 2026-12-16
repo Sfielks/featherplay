@@ -62,7 +62,10 @@ Every feature, with its keys and where its setting is. The
 - Synced lyrics, from LRCLIB or YouTube Music, follow the song in its cover's colour; click a
   line to jump there. The line sung is a little larger than the rest, and the lines move up one
   just after another as it changes. They're looked up only while on screen, and never with
-  Show lyrics off.
+  Show lyrics off. For a version of a song (VIP, remix, sped up, live and the like; not a
+  remaster or an edit), LRCLIB's timing is checked against the original's: a record timed for
+  the original gives way to one timed for the version, or failing one shows its words untimed
+  (Choose other lyrics still uses it timed if you pick it).
 - Lyrics timed by the word (Settings > Lyrics or the ⋯ beside the Lyrics pill; off by
   default): each word, or syllable, lights up as it's sung, where Lyrictified (an independent
   lyrics service, asked by the song's title alone) or Unison (Better Lyrics' community lyrics,

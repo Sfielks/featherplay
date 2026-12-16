@@ -114,6 +114,11 @@ pub struct Found {
     pub(super) from_song: bool,
     /// The user picked them (or none) in "Choose other lyrics".
     pub(super) picked: bool,
+    /// LRCLIB's record for the song, a version of another ("Aurora Vip"), turned out timed
+    /// for the original recording (`lrclib::LrcLib::find`): these are its lines, while its
+    /// words show untimed. Another source's lines timed as these are, the same copy, don't
+    /// show either (`as_they_come`). Empty otherwise.
+    pub(super) timed_for_original: Vec<Line>,
 }
 
 impl Found {
@@ -635,6 +640,10 @@ trait Weigh {
     fn by_word(&self) -> bool;
     /// Its timed lines, to check them against another source's.
     fn lines(&self) -> Option<&[Line]>;
+    /// Lines found timed for the original of the version the song is (`timed_for_original`).
+    fn copied(&self) -> Option<&[Line]> {
+        None
+    }
     /// What the log calls it.
     fn name(&self) -> &str;
 }
@@ -649,6 +658,11 @@ impl Weigh for Answer {
             Lyrics::Synced(lines) => Some(lines),
             Lyrics::Plain(_) => None,
         }
+    }
+
+    fn copied(&self) -> Option<&[Line]> {
+        let lines = &self.as_ref().ok()?.timed_for_original;
+        (!lines.is_empty()).then_some(lines.as_slice())
     }
 
     fn name(&self) -> &str {
@@ -669,7 +683,10 @@ impl Weigh for Answer {
 /// the reference: once its timed lines are known, an answer from an earlier source shows only
 /// if it has the same lyrics at about the same times (`agree::agrees`), and one that shows
 /// already but doesn't gives way to the reference's. Unison is timed by anyone: an entry can be
-/// another text, or timed for another cut of the song.
+/// another text, or timed for another cut of the song. When the reference's lyrics show
+/// untimed because LRCLIB's record had the original recording's timing (`Weigh::copied`), an
+/// earlier source's lines timed as that record's (Lyrictified mirrors LRCLIB) don't show
+/// either, and give way to the reference's if they show already.
 async fn as_they_come<T: Weigh>(
     title: &str,
     sources: Vec<Asking<'_, Option<T>>>,
@@ -683,6 +700,7 @@ async fn as_they_come<T: Weigh>(
     let mut shown: Option<(usize, bool)> = None;
     let mut shown_lines: Option<(String, Vec<Line>)> = None;
     let mut reference: Option<(String, Vec<Line>)> = None;
+    let mut copied: Option<Vec<Line>> = None;
     let mut stopped = std::pin::pin!(stopped);
     while asking.iter().any(Option::is_some) {
         let answer = std::future::poll_fn(|cx| {
@@ -716,10 +734,17 @@ async fn as_they_come<T: Weigh>(
         let mut misfit = false;
         if rank == last && rank > 0 {
             reference = named(&answer);
+            copied = answer.copied().map(<[Line]>::to_vec);
             misfit = matches!((&shown_lines, &reference), (Some((name, lines)), Some((r, theirs)))
-                if !agrees(title, name, lines, r, theirs));
-        } else if let (Some(lines), Some((r, theirs))) = (answer.lines(), &reference)
-            && !agrees(title, answer.name(), lines, r, theirs)
+                if !agrees(title, name, lines, r, theirs))
+                || matches!((&shown_lines, &copied), (Some((name, lines)), Some(c))
+                    if is_copy(title, name, lines, c));
+        } else if let Some(lines) = answer.lines()
+            && (matches!(&reference, Some((r, theirs))
+                if !agrees(title, answer.name(), lines, r, theirs))
+                || copied
+                    .as_deref()
+                    .is_some_and(|c| is_copy(title, answer.name(), lines, c)))
         {
             continue;
         }
@@ -766,6 +791,16 @@ fn agrees(title: &str, name: &str, lines: &[Line], reference: &str, theirs: &[Li
     agree
 }
 
+/// Whether `lines`, from `name`, are timed as `copied` (LRCLIB's record timed for the original
+/// recording) are: the same copy; logs a pass over.
+fn is_copy(title: &str, name: &str, lines: &[Line], copied: &[Line]) -> bool {
+    let copy = lrclib::same_timing(copied, lines);
+    if copy {
+        log!("lyrics {title:?}: passed over {name:?}, timed for the original recording");
+    }
+    copy
+}
+
 /// LRCLIB's synced lyrics for the track, or what it said short of them.
 async fn from_lrclib(use_lrclib: bool, track: &Track) -> Result<Found, FromLrclib> {
     if !use_lrclib {
@@ -793,8 +828,13 @@ async fn from_lrclib(use_lrclib: bool, track: &Track) -> Result<Found, FromLrcli
                 Lookup::Found {
                     lyrics: Lyrics::Plain(text),
                     id,
+                    copied_timing,
                     ..
-                } => Err(FromLrclib::Plain(text, id)),
+                } => Err(FromLrclib::Plain(
+                    text,
+                    id,
+                    copied_timing.unwrap_or_default(),
+                )),
                 _ => Err(FromLrclib::Missed),
             }
         }
@@ -864,8 +904,9 @@ async fn lrclib_or_song(source: &Source, use_lrclib: bool, track: &Track) -> Ans
 enum FromLrclib {
     /// Nothing, or not asked (Settings).
     Missed,
-    /// Plain lyrics only, and the record's id.
-    Plain(String, Option<u64>),
+    /// Plain lyrics only, the record's id, and its lines when they were timed for the
+    /// original recording of the version the song is (`Found::timed_for_original`).
+    Plain(String, Option<u64>, Vec<Line>),
     /// It couldn't tell: an error or an outage.
     Failed(String),
 }
@@ -898,12 +939,13 @@ fn settle(lrclib: FromLrclib, own: Result<Option<SongLyrics>, String>) -> Result
         Err(e) => Err(e),
     };
     let lrclib_failed = match lrclib {
-        FromLrclib::Plain(text, id) => {
+        FromLrclib::Plain(text, id, timed_for_original) => {
             return Ok(Found {
                 lyrics: Some(Lyrics::Plain(text)),
                 credit: lrclib_credit().into(),
                 keep: true,
                 lrclib_id: id,
+                timed_for_original,
                 ..Found::default()
             });
         }
@@ -1403,6 +1445,65 @@ mod tests {
         );
     }
 
+    /// An answer with its lines and the lines it found timed for the original recording:
+    /// whose it is, whether it's timed by the word, its lines and those (empty for none).
+    type Marked = (&'static str, bool, Vec<Line>, Vec<Line>);
+
+    impl Weigh for Marked {
+        fn by_word(&self) -> bool {
+            self.1
+        }
+
+        fn lines(&self) -> Option<&[Line]> {
+            (!self.2.is_empty()).then_some(self.2.as_slice())
+        }
+
+        fn copied(&self) -> Option<&[Line]> {
+            (!self.3.is_empty()).then_some(self.3.as_slice())
+        }
+
+        fn name(&self) -> &str {
+            self.0
+        }
+    }
+
+    impl Who for Marked {
+        fn who(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_copy_of_lines_timed_for_the_original_should_never_show_over_their_words_untimed() {
+        // (Lyrictified, Unison, LRCLIB): LRCLIB's record for the version is timed for the
+        // original, so its words show untimed; Lyrictified's line-timed copy of it never does.
+        let copy = || lines_from(500, false);
+        let lyrictified = |ms| after(ms, Some(("lyrictified", false, copy(), Vec::new())));
+        let lrclib = || after(100, Some(("lrclib", false, Vec::new(), copy())));
+        let got = shown(vec![lyrictified(8000), after(300, None), lrclib()]).await;
+        assert_eq!(got, [("lrclib", ms(100))]);
+        // Lyrictified first: it shows until LRCLIB's answer comes and takes its place.
+        let got = shown(vec![lyrictified(50), after(300, None), lrclib()]).await;
+        assert_eq!(got, [("lyrictified", ms(50)), ("lrclib", ms(100))]);
+        // Unison's lines timed for the version itself (3 s later by then) still show.
+        let unison = after(
+            300,
+            Some(("unison", true, lines_from(3500, false), Vec::new())),
+        );
+        let got = shown(vec![lyrictified(8000), unison, lrclib()]).await;
+        assert_eq!(got, [("lrclib", ms(100)), ("unison", ms(300))]);
+    }
+
+    #[test]
+    fn lrclibs_words_untimed_should_carry_the_lines_timed_for_the_original() {
+        let copy = lines_from(500, false);
+        let lrclib = FromLrclib::Plain("LRCLIB's words".into(), Some(9), copy.clone());
+        let found = settle(lrclib, plain()).expect("LRCLIB's plain lyrics");
+        assert_eq!(found.lyrics, Some(Lyrics::Plain("LRCLIB's words".into())));
+        assert_eq!(found.lrclib_id, Some(9));
+        assert_eq!(found.timed_for_original, copy);
+    }
+
     #[test]
     fn query_should_strip_video_tags_and_keep_version_tags() {
         let video = |title: &str| Track {
@@ -1511,7 +1612,7 @@ mod tests {
 
     #[test]
     fn youtube_musics_timed_lyrics_should_come_before_lrclibs_plain_ones() {
-        let lrclib_plain = || FromLrclib::Plain("LRCLIB's words".into(), None);
+        let lrclib_plain = || FromLrclib::Plain("LRCLIB's words".into(), None, Vec::new());
         let found = settle(lrclib_plain(), timed()).expect("timed lyrics");
         assert!(matches!(found.lyrics, Some(Lyrics::Synced(_))));
         // No timed lines: LRCLIB's plain lyrics, as before, even if the song's own failed.
