@@ -293,6 +293,10 @@ pub struct SkiaItemRenderer<'a> {
     /// featherplay patch (change 58): true on the sub-renderer inside `render_group_blur_image`
     /// so nested group blurs register their property reads directly on the outer entry's tracker.
     in_group_blur: bool,
+    /// featherplay patch (change 74): optional transparent dirty-probe `Rectangle` immediately
+    /// following a depth-of-field sentinel, skipped while recording the cached blur so easing
+    /// `dof-blur` between quantised steps doesn't dirty the cache tracker.
+    skip_dirty_probe: Option<ItemRc>,
     /// featherplay patch (GPU, change 54): optional cached bar blur state (only on the main
     /// frame renderer, never on offscreen layer sub-renderers).
     bar_blur: Option<BarBlurState<'a>>,
@@ -346,6 +350,7 @@ impl<'a> SkiaItemRenderer<'a> {
             group_blur_cache,
             group_blur_frame: 0,
             in_group_blur: false,
+            skip_dirty_probe: None,
             bar_blur: None,
             text_glow_pass: false,
             text_glow_brush: None,
@@ -1302,7 +1307,11 @@ impl<'a> SkiaItemRenderer<'a> {
         size: skia_safe::ISize,
         sigma: f32,
         is_glow: bool,
+        skip_dirty_probe: Option<ItemRc>,
     ) -> Option<skia_safe::Image> {
+        if !self.in_group_blur {
+            crate::GROUP_BLUR_RENDERS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        }
         let color_type = match self.canvas.image_info().color_type() {
             skia_safe::ColorType::Unknown => skia_safe::ColorType::RGBA8888,
             ct => ct,
@@ -1330,6 +1339,7 @@ impl<'a> SkiaItemRenderer<'a> {
             self.group_blur_cache,
         );
         sub_renderer.in_group_blur = true;
+        sub_renderer.skip_dirty_probe = skip_dirty_probe;
         if buf_w != size.width || buf_h != size.height {
             sub_renderer.scale(scale_x, scale_y);
         }
@@ -1486,7 +1496,7 @@ impl ItemRenderer for SkiaItemRenderer<'_> {
         size: LogicalSize,
         _cache: &CachedRenderingData,
     ) {
-        if self.current_state.hollow {
+        if self.current_state.hollow || self.skip_dirty_probe.as_ref() == Some(self_rc) {
             return;
         }
         self.track_behind_bar(
@@ -2510,9 +2520,11 @@ impl SkiaItemRenderer<'_> {
         // `border_color == #00000001`. Zero `BackdropBlur` items are used, so `i-slint-core`
         // never expands dirty rects across lyrics lines.
         let sentinel = group_blur_sentinel(item_rc);
-        if let Some((logical_sigma, is_glow)) = sentinel
-            && logical_sigma * self.scale_factor.get() >= 0.05
+        if let Some((logical_sigma, is_glow, sentinel_node)) = sentinel.as_ref()
+            && *logical_sigma * self.scale_factor.get() >= 0.05
         {
+            let logical_sigma = *logical_sigma;
+            let is_glow = *is_glow;
             let effective_alpha = opacity * self.current_state.alpha;
             if (effective_alpha * 255.0) as u32 == 0 {
                 if !self.group_blur_cache.is_empty() {
@@ -2536,12 +2548,19 @@ impl SkiaItemRenderer<'_> {
                 return RenderingResult::ContinueRenderingWithoutChildren;
             }
             let target_size = skia_safe::ISize::new(phys_w, phys_h);
-            let sigma = logical_sigma * self.scale_factor.get();
+            let scale = self.scale_factor.get();
+            let sigma = if is_glow {
+                logical_sigma * scale
+            } else {
+                quantize_group_blur_sigma(logical_sigma, scale, self.is_gpu)
+            };
             let sigma_bits = sigma.to_bits();
             let is_gpu = self.is_gpu;
+            let skip_dirty_probe =
+                if !is_glow { dirty_probe_sibling(sentinel_node) } else { None };
 
             let blurred = if self.in_group_blur {
-                self.render_group_blur_image(item_rc, target_size, sigma, is_glow)
+                self.render_group_blur_image(item_rc, target_size, sigma, is_glow, skip_dirty_probe)
             } else {
                 let (mapped_rect, visible_rect) = if self.group_blur_frame != 0 {
                     let mapped = self.canvas.local_to_device_as_3x3().map_rect(dst_rect).0;
@@ -2561,22 +2580,28 @@ impl SkiaItemRenderer<'_> {
                     let mut entry = self.group_blur_cache.get_or_update_cache_entry_ref_unless(
                         item_rc,
                         || {
-                            // Track item geometry and sentinel properties inside the cache's
-                            // dependency tracker in addition to child properties.
+                            // Track item geometry inside the cache's dependency tracker in
+                            // addition to child properties. Sentinel sigma and mode are checked
+                            // explicitly in `is_stale` against the quantised `sigma_bits` so
+                            // easing between quantised steps reuses the cached image (change 74).
                             let _ = item_rc.geometry();
-                            let _ = group_blur_sentinel(item_rc);
-                            self.render_group_blur_image(item_rc, target_size, sigma, is_glow).map(
-                                |image| crate::CachedGroupBlur {
-                                    size: target_size,
-                                    sigma_bits,
-                                    is_glow,
-                                    is_gpu,
-                                    last_frame: self.group_blur_frame,
-                                    last_mapped_rect: mapped_rect,
-                                    last_visible_rect: visible_rect,
-                                    image,
-                                },
+                            self.render_group_blur_image(
+                                item_rc,
+                                target_size,
+                                sigma,
+                                is_glow,
+                                skip_dirty_probe.clone(),
                             )
+                            .map(|image| crate::CachedGroupBlur {
+                                size: target_size,
+                                sigma_bits,
+                                is_glow,
+                                is_gpu,
+                                last_frame: self.group_blur_frame,
+                                last_mapped_rect: mapped_rect,
+                                last_visible_rect: visible_rect,
+                                image,
+                            })
                         },
                         |cached| {
                             cached.as_ref().is_none_or(|c| {
@@ -2657,7 +2682,7 @@ impl SkiaItemRenderer<'_> {
         // tail of a 220 ms DoF fade), never fall through to `Opacity::need_layer` for the near-1.0
         // sentinel opacity: a glow with zero sigma draws nothing, and DoF text renders directly
         // through `PartialRenderer` without an unnecessary offscreen `save_layer`.
-        if let Some((_, is_glow)) = sentinel {
+        if let Some((_, is_glow, _)) = sentinel {
             if is_glow {
                 return RenderingResult::ContinueRenderingWithoutChildren;
             }
@@ -2835,12 +2860,45 @@ fn blur_at_half_resolution(
     Some(surface.image_snapshot())
 }
 
-/// featherplay patch (change 55 & 70, VENDORED.md): checks whether `item_rc`'s first child
+/// featherplay patch (change 74, VENDORED.md): quantises a depth-of-field group blur's sigma
+/// to a fine grid so an easing blur reuses its cached image across frames between steps,
+/// while keeping every resting radius (multiples of 0.2 logical px) exact at every DPI scale.
+/// Divides 0.2 logical px into `n` sub-steps so the physical grid step never exceeds `0.1` px
+/// on software canvases (`0.025` px on GPU, where blurs are hardware-accelerated and
+/// `lyrics_blur` verifies smooth per-frame 240 Hz steps on stationary lines), and keeps the
+/// minimum at `0.05` px so an active blur never drops out to direct zoomed text early.
+fn quantize_group_blur_sigma(logical_sigma: f32, scale: f32, is_gpu: bool) -> f32 {
+    let max_phys_step = if is_gpu { 0.025 } else { 0.1 };
+    let n = ((0.2 * scale) / max_phys_step).ceil().max(1.0);
+    let divs = 5.0 * n;
+    (((logical_sigma * divs).round() / divs) * scale).max(0.05)
+}
+
+/// featherplay patch (change 74, VENDORED.md): returns the transparent leaf `Rectangle`
+/// immediately following a depth-of-field sentinel (`background: rgba(0, 0, 0, 0 * dof-blur)`),
+/// so `render_group_blur_image` can skip evaluating its background inside `group_blur_cache`'s
+/// dependency tracker while leaving the sentinel's dirty-tracking child intact for the partial
+/// renderer.
+fn dirty_probe_sibling(sentinel_node: &ItemRc) -> Option<ItemRc> {
+    sentinel_node.next_sibling().filter(|sib| {
+        sib.first_child().is_none()
+            && sib.downcast::<i_slint_core::items::Rectangle>().is_some_and(|r| {
+                i_slint_core::properties::evaluate_no_tracking(|| {
+                    matches!(
+                        r.as_pin_ref().background(),
+                        Brush::SolidColor(c) if c == Color::from_argb_u8(0, 0, 0, 0)
+                    )
+                })
+            })
+    })
+}
+
+/// featherplay patch (change 55, 70 & 74, VENDORED.md): checks whether `item_rc`'s first child
 /// (unwrapping a lone compiler-kept `Empty` / `Rectangle` / `Clip` wrapper in debug builds) is a
 /// 0x0 `BasicBorderRectangle` or `BorderRectangle` sentinel with `border_width >= 0.05` and
-/// `border_color == #00000001`. Returns `Some((logical_sigma, is_glow))` where
+/// `border_color == #00000001`. Returns `Some((logical_sigma, is_glow, sentinel_node))` where
 /// `is_glow = border_radius > 0.5`.
-fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool)> {
+fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool, ItemRc)> {
     let mut node = item_rc.first_child()?;
     for _ in 0..3 {
         if let Some(rect) = node.downcast::<i_slint_core::items::BasicBorderRectangle>() {
@@ -2854,7 +2912,7 @@ fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool)> {
                         Brush::SolidColor(c) if c == Color::from_argb_u8(1, 0, 0, 0)
                     )
                 {
-                    return Some((bw, r.border_radius().get() > 0.5));
+                    return Some((bw, r.border_radius().get() > 0.5, node));
                 }
             }
             return None;
@@ -2870,7 +2928,7 @@ fn group_blur_sentinel(item_rc: &ItemRc) -> Option<(f32, bool)> {
                         Brush::SolidColor(c) if c == Color::from_argb_u8(1, 0, 0, 0)
                     )
                 {
-                    return Some((bw, r.border_radius().get() > 0.5));
+                    return Some((bw, r.border_radius().get() > 0.5, node));
                 }
             }
             return None;

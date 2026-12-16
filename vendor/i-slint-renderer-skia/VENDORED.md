@@ -1,7 +1,7 @@
 # Vendored: i-slint-renderer-skia 1.19.1
 
-This is the crate as published on crates.io, with sixty-seven changes. They keep the numbers they
-had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 73 came after); 1, 2, 3, 20, 21 and 23
+This is the crate as published on crates.io, with sixty-eight changes. They keep the numbers they
+had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 74 came after); 1, 2, 3, 20, 21 and 23
 went with 1.19 (see the end). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
 4. `software_surface.rs`: `PRESENTED_PIXELS`, a process-wide count of the physical pixels the
@@ -1097,6 +1097,28 @@ Change 73 counts software frames presented, with optional per-window counters (2
     both renderers and splits out the mini player's frames (`apps/featherplay/src/mini.rs`) at a
     cost of one relaxed atomic add per software present and zero extra work on GPU presents.
 
+Change 74 quantises easing depth-of-field blur sigmas and skips the DoF dirty probe inside the blur cache (2026-12-16):
+
+74. `itemrenderer.rs` (`quantize_group_blur_sigma`, `dirty_probe_sibling`, `skip_dirty_probe`,
+    `visit_opacity_inner`, `render_group_blur_image`, `draw_rectangle`), `lib.rs`
+    (`GROUP_BLUR_RENDERS`), marked `featherplay patch (change 74)`: depth-of-field group blurs
+    (`!is_glow`) quantise their sigma onto a logical grid of `0.2 / n` px (choosing the smallest
+    integer `n` keeping the physical step at most `0.1` px on software canvases and `0.025` px on
+    GPU canvases, floored at `0.05` px while active) so every resting radius (multiples of `0.2`
+    logical px: `0.8`, `1.4`, `2.0`, `2.4`, `3.4` px) lands on an exact grid point at every DPI
+    scale while an easing blur reuses its cached image between steps. `visit_opacity_inner` drops
+    the redundant `group_blur_sentinel` read inside `group_blur_cache`'s closure (relying on the
+    `sigma_bits` check in `is_stale`) and passes the sentinel's transparent leaf sibling
+    (`dirty_probe_sibling`, `rgba(0, 0, 0, 0 * root.dof-blur / 1px)` in `lyrics.slint`) as
+    `skip_dirty_probe` during `render_group_blur_image` so `draw_rectangle` does not subscribe
+    the blur cache's `PropertyTracker` to `root.dof-blur` while the partial renderer still sees
+    the probe for dirty-rect tracking. Paired with `lyrics.slint`'s `blurred` and `extras-set`
+    change handlers, easing within one quantised step reuses the cached blur image with zero
+    re-blurs. `GROUP_BLUR_RENDERS` counts top-level `render_group_blur_image` calls for tests.
+    Tests: `lyrics_frames.rs`
+    (`mini_dof_blur_quantisation_reuses_cached_blurs_and_keeps_resting_sigmas`), `lyrics_blur.rs`
+    (GPU 100/150/200 %), `lyrics_view.rs`, `lyrics_fades.rs`.
+
 ## Dropped on the move to 1.19 (2026-11-25)
 
 - **1.** `wgpu-30` out of the default features: featherplay's `slint` feature is now
@@ -1184,7 +1206,9 @@ featherplay uses.
 | 69 typefaces of unused font files let go of | Neutral | No | Skia's typefaces and fontique's blobs; on Linux FreeType's structures instead of DirectWrite's. |
 | 70 smooth group-blur cutoff (0.05 px) and DoF half-res threshold (4.0 px) | Neutral | No | Pure Skia blur rendering thresholds, identical on GPU and software canvases. |
 | 71 `suspend` drops the window handles | Neutral | No | Only Wayland (or `SLINT_DESTROY_WINDOW_ON_HIDE`) hides through `suspend`; elsewhere it runs when a window goes for good. |
+| 72 half-res text blurs drawn whole first | Neutral | No | Pure Skia blur rendering, identical on GPU and software canvases. |
 | 73 `PRESENTED_FRAMES` and `present_counter_for_new_windows` | Neutral | `SURFACE_PRESENT_COUNTER` under `softbuffer` | One relaxed atomic add per software present on every target; `PRESENTED_FRAMES` and `present_counter_for_new_windows` are un-gated so callers compile everywhere. |
+| 74 quantised DoF group-blur sigma, skip DoF dirty probe in blur cache, `GROUP_BLUR_RENDERS` | Neutral | No | Pure Skia/Slint caching; `0.1` px software / `0.025` px GPU step via `self.is_gpu`. |
 
 ## Why
 
@@ -1261,8 +1285,11 @@ licence, which allows modified copies).
    draws a cached group's children through the partial renderer some other way
    (`lyrics_view.rs` checks the repainted share), change 68 unless the new renderer clears the
    layer cache on a scale change (`layer_scale.rs` checks it), change 69 unless the new font cache
-   lets go of unused typefaces itself (`fonts_let_go.rs` checks it), and change 73
-   (`PRESENTED_FRAMES` and `present_counter_for_new_windows`, read by `apps/featherplay/src/memory.rs`).
+   lets go of unused typefaces itself (`fonts_let_go.rs` checks it), change 72 (`lyrics_blur.rs`
+   checks it), change 73 (`PRESENTED_FRAMES` and `present_counter_for_new_windows`, read by
+   `apps/featherplay/src/memory.rs`), and change 74
+   (`mini_dof_blur_quantisation_reuses_cached_blurs_and_keeps_resting_sigmas` and
+   `lyrics_blur.rs` check it).
 4. Bump the `=x.y.z` pins in the workspace `Cargo.toml`, check `cargo tree -i wgpu-core`
    prints nothing without the `gpu` feature, build (Windows and Linux, see Platforms) and measure the release exe.
 

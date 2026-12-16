@@ -495,6 +495,12 @@ pub struct SkiaSharedContext(#[allow(dead_code)] Rc<SkiaSharedContextInner>);
 pub static BAR_BLUR_RECOMPUTES: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 
+/// featherplay patch (change 74): how many top-level group blur / glow images were rendered
+/// (`render_group_blur_image`), for tests and measurements.
+#[doc(hidden)]
+pub static GROUP_BLUR_RENDERS: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
 /// featherplay patch (change 72): a group blur the renderer keeps (`group_blur_images`): its
 /// size and its image's in physical pixels, its sigma in physical pixels, and whether it's a
 /// glow. For featherplay's tests.

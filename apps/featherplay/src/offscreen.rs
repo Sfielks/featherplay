@@ -476,6 +476,11 @@ pub fn group_blur_images(window: &Window) -> Result<Vec<GroupBlurImage>, String>
     Ok(presenting(window)?.renderer.group_blur_images())
 }
 
+/// How many top-level group blur / glow images the renderer has rendered so far.
+pub fn group_blur_renders() -> u64 {
+    i_slint_renderer_skia::GROUP_BLUR_RENDERS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Windows drops what the window showed (its surface is reallocated: minimized and
 /// restored, a display change), while the renderer's own buffer survives.
 pub fn lose_surface(window: &Window) -> Result<(), String> {

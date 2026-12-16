@@ -519,7 +519,10 @@ export component LyricLine inherits Rectangle {
     property <bool> gap: root.text == "";
     property <bool> live: !root.gap && !root.plain;
     property <bool> has-extras: !root.gap && (root.romanization != "" || root.translation != "" || root.waiting);
-    property <float> extras-k: (!root.mini || root.plain || root.show-extras) && root.has-extras ? 1.0 : 0.0;
+    property <float> extras-target: root.has-extras && (!root.mini || root.plain || root.show-extras) ? 1.0 : 0.0;
+    property <float> extras-set: 0.0;
+    changed extras-target => { root.extras-set = root.extras-target; }
+    property <float> extras-k: root.extras-set;
     animate extras-k {
         duration: root.mini && !root.plain && root.easing && Theme.moving ? Theme.t-follow : 0ms;
         easing: Curves.lyric;
@@ -565,7 +568,9 @@ export component LyricLine inherits Rectangle {
     init => {
         root.lit = root.level;
         root.dof-set = root.target-dof;
+        root.blurred = root.target-dof > 0px;
         root.heavy-set = root.heavy ? 1 : 0;
+        root.extras-set = root.extras-target;
     }
     // Its changes ease: on screen, and not catching up (`LyricsData.catching-up`).
     property <bool> easing: root.on-screen && !LyricsData.catching-up;
@@ -639,18 +644,26 @@ export component LyricLine inherits Rectangle {
         duration: root.easing && Theme.fading ? 220ms : 0ms;
         easing: Curves.ease-out;
     }
+    // Set only when `dof-blur > 0px` flips, so bindings inside the blur group (`text-reveal`,
+    // `ink-alpha` and the group's own `opacity`) aren't dirtied on every frame of the blur ease.
+    property <bool> blurred: false;
+    changed dof-blur => {
+        if (root.dof-blur > 0px) != root.blurred {
+            root.blurred = root.dof-blur > 0px;
+        }
+    }
     // Combined visibility fade: view reveal and the mini player's edge fade (`edge-k`).
     // While blurred, both are applied by the outer group-blur `Opacity` instead of a
     // per-line save-layer, keeping the cached blurred line texture valid across fades.
     property <float> fade: root.reveal * root.edge-k;
-    property <float> text-reveal: root.dof-blur > 0px ? 1.0 : root.fade;
+    property <float> text-reveal: root.blurred ? 1.0 : root.fade;
     // The mini player's three inks are `Theme.text1` at three alphas, so a blurred line keeps
     // `c-current` inside the group and eases its level through the blur group's opacity (`ink-k`)
     // instead of re-blurring on every frame of the 400 ms ink ease. Unblurred mini lines read
     // the same `ink-k` into `drawn-ink` so crossing `dof-blur == 0px` never jumps or restarts.
     // While the light-theme hairline (`heavy-k`) eases, fill and stroke overlap inside the group,
     // so keep per-glyph ink until `heavy-k` reaches 0 to preserve the exact composited shade.
-    property <bool> ink-alpha: root.mini && root.dof-blur > 0px && root.heavy-k <= 0;
+    property <bool> ink-alpha: root.mini && root.blurred && root.heavy-k <= 0;
     property <float> ink-k: root.plain || root.lit == 0 ? 1.0 : (root.lit < 0 ? 0.38 : 0.58);
     animate ink-k { duration: root.easing ? Theme.t-line : 0ms; easing: Curves.ease-out; }
     property <float> quiet-k: root.lit < 0 ? 0.38 : 0.58;
@@ -818,7 +831,7 @@ export component LyricLine inherits Rectangle {
             y: -root.halo;
             width: parent.width + 2 * root.halo;
             height: parent.height + 2 * root.halo;
-            opacity: root.dof-blur > 0px ? root.fade * (root.ink-alpha ? root.ink-k : 1.0) * 0.9999 : 1.0;
+            opacity: root.blurred ? root.fade * (root.ink-alpha ? root.ink-k : 1.0) * 0.9999 : 1.0;
             Rectangle {
                 width: 0px;
                 height: 0px;
