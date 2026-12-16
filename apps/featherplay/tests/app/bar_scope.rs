@@ -4,12 +4,13 @@
 //! nothing, without animation effects it draws nothing and analyses nothing, both modes draw
 //! without paths, in their lane beside the moved transport or (in a narrow window) along the
 //! bar's foot, never behind a control, the speed pill never switches the layout, off the bar is
-//! as it was, and the colour rule.
+//! as it was, the colour rule, and karaoke's horizon.
 
 use featherplay::controller::{AccountAction, Action, Change};
 use featherplay::snapshot::Scene;
 use featherplay::ui::{
-    BarScope, BarScopeMode, BarScopePlace, Player, SettingId, SettingsData, SettingsSearch, Theme,
+    BarScope, BarScopeMode, BarScopePlace, Immersive, ImmersiveMode, LyricsData, Player, SettingId,
+    SettingsData, SettingsSearch, Theme,
 };
 use featherplay::visualizer;
 use featherplay_store::BarVisualizer;
@@ -19,7 +20,10 @@ use std::ops::ControlFlow;
 use i_slint_core::item_tree::ItemRc;
 use i_slint_core::items::AccessibleRole;
 use i_slint_core::window::WindowInner;
-use slint::{Color, ComponentHandle, LogicalPosition, Model, Rgba8Pixel, SharedPixelBuffer};
+use slint::{
+    Color, ComponentHandle, LogicalPosition, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer,
+    VecModel,
+};
 
 use crate::support::{self, label};
 
@@ -471,5 +475,96 @@ fn immersive_mode_keeps_the_visualizer_at_the_windows_foot() {
     assert!(
         visualizer::runs(),
         "the controls are back, the clock doesn't run"
+    );
+}
+
+/// The bars as they are, against the same frame with every bar (and peak) at rest.
+fn bars_drawn(scene: &Scene) -> Vec<(f32, f32)> {
+    let data = scene.ui.global::<BarScope>();
+    let on = frame(scene);
+    let rest = ModelRc::new(VecModel::from(vec![0.0f32; data.get_bars().row_count()]));
+    data.set_bars(rest.clone());
+    data.set_peaks(rest);
+    scene.settle();
+    let off = frame(scene);
+    visualizer::show_still(&scene.ui, BarVisualizer::Blocks);
+    scene.settle();
+    changed(scene, &on, &off)
+}
+
+#[test]
+fn karaoke_draws_a_mirrored_horizon_and_gives_way_to_the_controls() {
+    // SAFETY: set before anything reads it, on the test's only thread so far.
+    unsafe { std::env::set_var("FEATHERPLAY_FIXTURES", "demo") };
+    let (w, h) = (1568.0f32, 882.0f32);
+    let scene = Scene::new(w as u32, h as u32, true, false).expect("scene");
+    scene.play(false).expect("player");
+    scene.open("now-playing").expect("now playing");
+    scene.settle();
+    scene.ui.global::<LyricsData>().invoke_toggle_view();
+    scene.settle();
+    scene
+        .ui
+        .global::<SettingsData>()
+        .invoke_pick_bar_visualizer(1);
+    visualizer::show_still(&scene.ui, BarVisualizer::Blocks);
+    scene.settle();
+    let immersive = scene.ui.global::<Immersive>();
+    immersive.invoke_enter(ImmersiveMode::Karaoke);
+    immersive.invoke_hide_controls();
+    scene.settle();
+    // The band is made as a frame is.
+    frame(&scene);
+    scene.settle();
+    let data = scene.ui.global::<BarScope>();
+    assert_eq!(data.get_place(), BarScopePlace::Horizon);
+    // One side's worth: 46 % of the width, at a 9 px slot.
+    assert_eq!(data.get_bars().row_count(), 80);
+
+    // Under the line, between 4 % and 96 % of the width, 76 px at most over the hairline.
+    let px = bars_drawn(&scene);
+    let foot = h - scene.ui.global::<Theme>().get_bar_inset();
+    all_within(
+        "the horizon",
+        &px,
+        (w * 0.04, w * 0.96),
+        (foot - 3.0 - 76.0, foot),
+        2000,
+    );
+    // Mirrored about the centre: as much drawn either side, tall in the middle (the bass)
+    // and low toward the ends.
+    let cx = w / 2.0;
+    let left = px.iter().filter(|p| p.0 < cx).count();
+    assert!(
+        left.abs_diff(px.len() - left) * 20 < px.len(),
+        "not mirrored: {left} of {} left of the centre",
+        px.len()
+    );
+    let tallest = |near: f32, far: f32| {
+        px.iter()
+            .filter(|p| (near..far).contains(&(p.0 - cx).abs()))
+            .map(|p| foot - p.1)
+            .fold(0.0f32, f32::max)
+    };
+    let (middle, ends) = (tallest(0.0, w * 0.1), tallest(w * 0.38, w * 0.46));
+    assert!(
+        middle > 30.0 && ends < middle * 0.3,
+        "it doesn't fade toward the ends: {middle} px in the middle, {ends} px at the ends"
+    );
+
+    // The controls back: the horizon fades away and the bar's own view, in its lane, takes
+    // the span, so nothing is drawn outside the lane.
+    immersive.invoke_reveal();
+    scene.settle();
+    assert_eq!(data.get_place(), BarScopePlace::Lane);
+    let bar = bar_box(&scene);
+    let title = ((bar.x1 - bar.x0 - 1000.0) / 2.0).clamp(112.0, 240.0);
+    let lane0 = bar.x0 + 84.0 + title + 20.0 + 280.0 + 24.0;
+    all_within(
+        "with the controls back",
+        &bars_drawn(&scene),
+        (lane0, group_x(&scene, &bar) - 24.0),
+        (bar.top + 16.0, bar.top + 72.0),
+        100,
     );
 }

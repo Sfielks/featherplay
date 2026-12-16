@@ -243,8 +243,9 @@ In order, from the decoded samples to the device:
    energy (left to right from bass to treble) or the line's points into models for
    `ui/bar_scope.slint`, which draws them as plain rectangles (a path set anew each frame opened
    a 64 MB GPU heap at 4K) in the bar's own lane beside the moved transport, along the bar's
-   foot in a narrow window, or across immersive mode's band (`BarScope.place`), never behind a
-   control. How many there are follows the width they draw across (`BarScope.span`).
+   foot in a narrow window, or across immersive mode's band (karaoke's horizon mirrors each
+   band from the centre; `BarScope.place`), never behind a control. How many there are follows
+   the width they draw across (`BarScope.span`).
 
 Settings reach the audio thread as atomics. Nothing on that thread waits for a lock (a
 gapless join only tries one), allocates or does I/O.

@@ -1,8 +1,9 @@
 //! The player bar's visualizer (`ui/bar_scope.slint`; Settings › Window › Player bar
 //! visualizer, `bar_visualizer`): off, the spectrum as bars with their peaks, or the waveform as
-//! a line. It draws in a lane of its own in the bar, along the bar's foot in a narrow window, or
-//! across immersive mode's band (`BarScope.place`). Bars run left to right from bass to treble,
-//! fitted to where they draw. The motion is Spotifast's player bar (MIT);
+//! a line. It draws in a lane of its own in the bar, along the bar's foot in a narrow window,
+//! across immersive mode's band, or as karaoke's horizon (`BarScope.place`). Bars run left to
+//! right from bass to treble (on the horizon, from the centre out to both sides), fitted to where
+//! they draw. The motion is Spotifast's player bar (MIT);
 //! `featherplay_audio::Scope` has it.
 //!
 //! It costs nothing unless it's drawn: the output's tap (`featherplay_audio::set_scope`) and
@@ -128,7 +129,13 @@ impl Shapes {
                     BAR_SLOT
                 };
                 let min = if lane { LANE_MIN_BARS } else { MIN_BARS };
-                let n = fit(span, slot, min, MAX_BARS);
+                // Karaoke's horizon mirrors each band from the centre: one side's worth.
+                let side = if place == BarScopePlace::Horizon {
+                    span / 2.0
+                } else {
+                    span
+                };
+                let n = fit(side, slot, min, MAX_BARS);
                 self.bars.resize(n, 0.0);
                 self.peaks.resize(n, 0.0);
             }
@@ -611,6 +618,13 @@ mod tests {
         assert_eq!(fitted(1568.0, BarScopePlace::Full), (MAX_BARS, MAX_POINTS));
         assert_eq!(fitted(40.0, BarScopePlace::Full), (MIN_BARS, MIN_POINTS));
         assert_eq!(fitted(4000.0, BarScopePlace::Strip), (MAX_BARS, MAX_POINTS));
+        // The horizon (92 % of a 1568 and a 2560 px window): bars for one side of the span,
+        // the line across all of it.
+        assert_eq!(fitted(1442.0, BarScopePlace::Horizon), (80, MAX_POINTS));
+        assert_eq!(
+            fitted(2355.0, BarScopePlace::Horizon),
+            (MAX_BARS, MAX_POINTS)
+        );
         const { assert!(MAX_BARS <= 128, "more bands than the analysis gives") };
     }
 

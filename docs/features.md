@@ -218,7 +218,10 @@ All off until you turn them on, except Match song volumes.
   carry a gentle hue sweep from the cover's or chosen accent (gold and orange sweep toward red,
   never olive; with black-and-white art, the theme's own accent softened), and follow the
   sound after the equalizer but not the volume. With Windows' animation effects
-  off it draws nothing (the choice is kept), and it stops while immersive mode hides the bar.
+  off it draws nothing (the choice is kept). In immersive mode it runs along the window's foot
+  while the controls are away (in karaoke as a horizon under the line, mirrored from the
+  centre with bass in the middle and fading out well before the corners), and gives way to the
+  bar's own when they come back.
   It reads the sound only while it draws: a song plays and the window shows.
 - **Card size** (Compact, Standard or Large, in Settings > Window and in the view switch on
   Library's Playlists, Albums and Artists tabs) sets card density across Library, Search and artist discographies,

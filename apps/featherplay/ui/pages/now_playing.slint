@@ -20,7 +20,7 @@
 // the cover view: the Lyrics pill says so, with a note under it saying why. It reads the `Player` global; the
 // rest comes from `src/pages/now_playing.rs` through `NowPlayingData`.
 import { ListView } from "../list_view.slint";
-import { BarScopeView } from "../bar_scope.slint";
+import { BarScopePlace, BarScopeView } from "../bar_scope.slint";
 import { Theme, Curves, Icons } from "../theme.slint";
 import { TrackRow, Body, Display, Cover, IconButton, SongRow, Tabs, Icon, RowsShown, ShownRows, SongList } from "../parts.slint";
 import { Nav, PageKind, Frame } from "../nav.slint";
@@ -1464,7 +1464,7 @@ export component NowPlayingPage inherits Rectangle {
                 }
             }
             // Immersive mode, as the menu's row has it: this opens the modes' menu under it
-            // (Regular Fullscreen or Karaoke, and the way out while on). It fades with the
+            // (Regular full screen or Karaoke, and the way out while on). It fades with the
             // rest of the header and comes back with it on a pointer move.
             immersive-button := LyricsExtraButton {
                 width: root.head-control;
@@ -1490,8 +1490,10 @@ export component NowPlayingPage inherits Rectangle {
                 clicked => { root.open-lyrics-menu(); }
             }
         }
-        // Immersive mode keeps the player bar's visualizer at the window's foot, without the
-        // bar's controls, in both modes. The bar's own view gives up the span while hidden.
+        // Immersive mode keeps the player bar's visualizer at the window's foot while the
+        // controls are away: across the stage in Regular full screen, the horizon under the
+        // line in karaoke. It fades out as the
+        // controls and the bar come back, and the bar's own view (in its lane) takes the span.
         if root.immersive && SettingsData.bar-visualizer != 0: BarScopeView {
             x: 0;
             y: root.stage-h - self.height - Theme.bar-inset;
@@ -1499,6 +1501,10 @@ export component NowPlayingPage inherits Rectangle {
             height: Theme.bar-h;
             radius: 0px;
             mark: Theme.accent;
+            place: root.karaoke ? BarScopePlace.horizon : BarScopePlace.full;
+            take-span: !Immersive.controls;
+            visible: root.chrome < 1;
+            opacity: 1 - root.chrome;
         }
     }
     // Where the header's controls are, for the window's hit test while they're in its top row:
