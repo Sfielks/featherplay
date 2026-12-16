@@ -2,6 +2,10 @@
 //! artist, album and length; `/api/search` is the fallback when that finds nothing or
 //! fails, matched here by title, artist and length (see `best_match`).
 //!
+//! A version's title ("Aurora Vip", "Song (Club Mix)": `title::version_of`) may get a record
+//! labelled right but carrying the original recording's timing, which drifts against the
+//! version: its synced record is checked against the original's (`LrcLib::find`).
+//!
 //! Every request is sent once, with a `User-Agent` naming featherplay (LRCLIB asks for
 //! one), no cookies, redirects only within lrclib.net, a timeout and a cap on the body.
 
@@ -10,8 +14,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::lrc::{self, Lyrics};
-use crate::title::GUEST;
+use crate::lrc::{self, Line, Lyrics};
+use crate::title::{self, GUEST};
 
 const BASE: &str = "https://lrclib.net/api/";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -19,6 +23,10 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY: usize = 1024 * 1024;
 /// How far a record's length may be from the track's to count as the same recording.
 const LENGTH_SLACK_S: f64 = 3.0;
+/// How far apart two records may start the same line and still be timed alike.
+const SAME_START: Duration = Duration::from_millis(350);
+/// Below this many lines with words there is too little to tell two timings apart.
+const MIN_TIMED_LINES: usize = 6;
 
 /// One LRCLIB record (`/api/get` returns one, `/api/search` an array of them).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -96,6 +104,61 @@ impl Record {
     pub fn synced(&self) -> bool {
         self.instrumental != Some(true) && self.synced_text().is_some()
     }
+
+    /// Its synced lines, when `lyrics` would give them.
+    fn lines(&self) -> Option<Vec<Line>> {
+        match self.lyrics()? {
+            Lyrics::Synced(lines) => Some(lines),
+            Lyrics::Plain(_) => None,
+        }
+    }
+
+    /// Its words without their timing: the plain text, or the synced lines' text.
+    fn untimed(&self) -> Option<String> {
+        let plain = self.plain_lyrics.as_deref().map(str::trim);
+        if let Some(text) = plain.filter(|t| !t.is_empty()) {
+            return Some(text.to_string());
+        }
+        let lines = self.lines()?;
+        let text: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        let text = text.join("\n");
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+}
+
+/// Whether `b` is timed as `a` is: `a` has `MIN_TIMED_LINES` lines with words or more, and
+/// at least 80 % of them have a line with the same words (case, spaces and punctuation aside)
+/// in `b` starting within `SAME_START`. LRCLIB's copies of one record agree within 0.06 s;
+/// another cut of the song (a VIP at 96 % of the tempo) was 2 s off at its first line and
+/// 10 s by its last.
+pub fn same_timing(a: &[Line], b: &[Line]) -> bool {
+    let key = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let theirs: Vec<(Duration, String)> = b
+        .iter()
+        .map(|l| (l.start, key(&l.text)))
+        .filter(|(_, k)| !k.is_empty())
+        .collect();
+    let (mut of, mut found) = (0usize, 0usize);
+    for line in a {
+        let k = key(&line.text);
+        if k.is_empty() {
+            continue;
+        }
+        of += 1;
+        if theirs
+            .iter()
+            .any(|(start, t)| *t == k && start.abs_diff(line.start) <= SAME_START)
+        {
+            found += 1;
+        }
+    }
+    of >= MIN_TIMED_LINES && found * 10 >= of * 8
 }
 
 /// What a lookup is matched on.
@@ -290,6 +353,9 @@ pub enum Lookup {
         via: Via,
         /// The record's LRCLIB id, when it has one.
         id: Option<u64>,
+        /// The record's synced lines when they turned out timed for the original recording
+        /// of the version the track is (`LrcLib::find`): `lyrics` are then its words untimed.
+        copied_timing: Option<Vec<Line>>,
     },
     /// LRCLIB has nothing for the track: no exact record, and none of the search's
     /// `results` matched it.
@@ -305,14 +371,21 @@ impl fmt::Display for Lookup {
         match self {
             Lookup::Found {
                 lyrics,
-                via: Via::Exact,
+                via,
+                copied_timing,
                 ..
-            } => write!(f, "{} (exact match)", kind(lyrics)),
-            Lookup::Found {
-                lyrics,
-                via: Via::Search { results },
-                ..
-            } => write!(f, "{} (search, {results} results)", kind(lyrics)),
+            } => {
+                match via {
+                    Via::Exact => write!(f, "{} (exact match)", kind(lyrics))?,
+                    Via::Search { results } => {
+                        write!(f, "{} (search, {results} results)", kind(lyrics))?;
+                    }
+                }
+                if copied_timing.is_some() {
+                    f.write_str(", its timing the original recording's")?;
+                }
+                Ok(())
+            }
             Lookup::Missed { results } => write!(f, "no match (search, {results} results)"),
         }
     }
@@ -341,11 +414,21 @@ impl LrcLib {
     }
 
     /// The track's lyrics: the exact record when it's synced, else the best search result
-    /// (synced first), else the exact record's plain text. At most two requests.
+    /// (synced first), else the exact record's plain text. At most two requests, and one
+    /// more when the title names a version and the lyrics are synced (`check_version`).
     ///
     /// A failed exact lookup doesn't end it: the search may still find the track. An error
     /// only when no lyrics were found and a request failed, since the miss isn't certain.
     pub async fn find(&self, q: &Query) -> Result<Lookup, Error> {
+        let (lookup, synced) = self.match_track(q).await?;
+        match (synced, title::version_of(&q.title)) {
+            (Some(picked), Some(base)) => Ok(self.check_version(q, base, lookup, picked).await),
+            _ => Ok(lookup),
+        }
+    }
+
+    /// `find` short of the version check: what was found, and the record when it's synced.
+    async fn match_track(&self, q: &Query) -> Result<(Lookup, Option<Record>), Error> {
         let mut exact = None;
         let mut failed = None;
         if let (Some(album), Some(duration)) = (&q.album, q.duration) {
@@ -360,15 +443,20 @@ impl LrcLib {
                 Ok(body) => body.map(|b| parse_record(&b)).transpose(),
                 Err(e) => Err(e),
             };
-            match record.map(|r| r.and_then(|r| r.lyrics().map(|l| (l, r.id)))) {
-                Ok(Some((lyrics @ Lyrics::Synced(_), id))) => {
-                    return Ok(Lookup::Found {
-                        lyrics,
-                        via: Via::Exact,
-                        id,
-                    });
-                }
-                Ok(plain) => exact = plain,
+            match record {
+                Ok(Some(r)) => match r.lyrics() {
+                    Some(lyrics @ Lyrics::Synced(_)) => {
+                        let found = Lookup::Found {
+                            lyrics,
+                            via: Via::Exact,
+                            id: r.id,
+                            copied_timing: None,
+                        };
+                        return Ok((found, Some(r)));
+                    }
+                    plain => exact = plain.map(|l| (l, r.id)),
+                },
+                Ok(None) => {}
                 Err(e) => failed = Some(e),
             }
         }
@@ -377,45 +465,127 @@ impl LrcLib {
             lyrics,
             via: Via::Exact,
             id,
+            copied_timing: None,
         });
         match (searched, exact, failed) {
             (
-                Ok(
+                Ok((
                     found @ Lookup::Found {
                         lyrics: Lyrics::Synced(_),
                         ..
                     },
-                ),
+                    record,
+                )),
                 _,
                 _,
-            ) => Ok(found),
-            (_, Some(exact), _) => Ok(exact),
-            (Ok(Lookup::Missed { .. }), None, Some(e)) => Err(e),
-            (searched, None, _) => searched,
+            ) => Ok((found, record)),
+            (_, Some(exact), _) => Ok((exact, None)),
+            (Ok((Lookup::Missed { .. }, _)), None, Some(e)) => Err(e),
+            (searched, None, _) => searched.map(|(lookup, _)| (lookup, None)),
         }
     }
 
-    /// `/api/search` by title and artist, and the record among its answers that fits.
-    async fn search(&self, q: &Query) -> Result<Lookup, Error> {
+    /// The synced record `picked` for a version of the song `base` (`title::version_of`),
+    /// checked against the original's timing: one `/api/search` for `base` by the artist.
+    /// When a record of the original is timed as `picked` is (`same_timing`), LRCLIB filed
+    /// the original's timing under the version's name: another record of the version with
+    /// timing of its own takes its place (as `best_match` picks), or failing one, `picked`'s
+    /// words show untimed (`copied_timing`). A failed search, or no synced record of the
+    /// original, leaves `picked`: the check takes the timing away only on evidence.
+    async fn check_version(&self, q: &Query, base: &str, lookup: Lookup, picked: Record) -> Lookup {
+        let (mine, via, id) = match lookup {
+            Lookup::Found {
+                lyrics: Lyrics::Synced(lines),
+                via,
+                id,
+                ..
+            } => (lines, via, id),
+            other => return other,
+        };
+        let keep = |lines| Lookup::Found {
+            lyrics: Lyrics::Synced(lines),
+            via,
+            id,
+            copied_timing: None,
+        };
+        let base = title::without_guests(base);
+        let params = [
+            ("track_name", base.as_str()),
+            ("artist_name", q.artist.as_str()),
+        ];
+        let Ok(Some(body)) = self.fetch("search", &params).await else {
+            return keep(mine);
+        };
+        let Ok(records) = parse_search(&body) else {
+            return keep(mine);
+        };
+        let results = records.len();
+        let originals: Vec<Vec<Line>> = records
+            .iter()
+            .filter(|r| {
+                r.track_name
+                    .as_deref()
+                    .is_some_and(|t| same_title(&base, t))
+                    && r.artist_name
+                        .as_deref()
+                        .is_some_and(|a| same_artist(&q.artist, a))
+            })
+            .filter_map(Record::lines)
+            .collect();
+        let copied = |lines: &[Line]| originals.iter().any(|o| same_timing(o, lines));
+        if !copied(&mine) {
+            return keep(mine);
+        }
+        let own: Vec<Record> = records
+            .into_iter()
+            .filter(|r| r.id != picked.id && r.lines().is_some_and(|l| !copied(&l)))
+            .collect();
+        if let Some(r) = best_match(own, q)
+            && let Some(lyrics) = r.lyrics()
+        {
+            return Lookup::Found {
+                lyrics,
+                via: Via::Search { results },
+                id: r.id,
+                copied_timing: None,
+            };
+        }
+        match picked.untimed() {
+            Some(text) => Lookup::Found {
+                lyrics: Lyrics::Plain(text),
+                via,
+                id,
+                copied_timing: Some(mine),
+            },
+            None => keep(mine),
+        }
+    }
+
+    /// `/api/search` by title and artist, the record among its answers that fits, and that
+    /// record.
+    async fn search(&self, q: &Query) -> Result<(Lookup, Option<Record>), Error> {
         let params = [
             ("track_name", q.title.as_str()),
             ("artist_name", q.artist.as_str()),
         ];
         let Some(body) = self.fetch("search", &params).await? else {
-            return Ok(Lookup::Missed { results: 0 });
+            return Ok((Lookup::Missed { results: 0 }, None));
         };
         let records = parse_search(&body)?;
         let results = records.len();
-        Ok(
-            match best_match(records, q).and_then(|r| r.lyrics().map(|l| (l, r.id))) {
-                Some((lyrics, id)) => Lookup::Found {
+        let best = best_match(records, q).and_then(|r| r.lyrics().map(|l| (l, r)));
+        Ok(match best {
+            Some((lyrics, r)) => (
+                Lookup::Found {
                     lyrics,
                     via: Via::Search { results },
-                    id,
+                    id: r.id,
+                    copied_timing: None,
                 },
-                None => Lookup::Missed { results },
-            },
-        )
+                Some(r),
+            ),
+            None => (Lookup::Missed { results }, None),
+        })
     }
 
     /// `/api/search` for `text` (any of title, artist and album, as typed): every record
@@ -508,6 +678,58 @@ mod tests {
     }
 
     proptest! {
+        /// Lines are timed as themselves when there are enough of them to tell (whatever
+        /// their text), and the check never panics.
+        #[test]
+        fn any_lines_should_be_timed_as_themselves_once_there_are_enough(
+            lines in prop::collection::vec((0u64..300_000, ".{0,30}"), 0..40),
+        ) {
+            let lines: Vec<Line> = lines
+                .into_iter()
+                .map(|(ms, text)| Line { start: Duration::from_millis(ms), text })
+                .collect();
+            let worded = lines
+                .iter()
+                .filter(|l| l.text.chars().any(char::is_alphanumeric))
+                .count();
+            prop_assert_eq!(same_timing(&lines, &lines), worded >= MIN_TIMED_LINES);
+        }
+
+        /// The same lines a little sooner or later (under `SAME_START`) are timed alike; moved
+        /// further everywhere, or stretched as another cut of the song is, they aren't.
+        #[test]
+        fn lines_moved_past_the_slack_should_not_be_timed_alike(
+            gaps in prop::collection::vec(1_000u64..8_000, MIN_TIMED_LINES..40),
+            near in -350i64..=350,
+            far in 351i64..20_000,
+            sooner in any::<bool>(),
+            stretch in 1.03f64..1.10,
+            lead in 1_000f64..3_000.0,
+        ) {
+            let mut at = 0;
+            let lines: Vec<Line> = gaps
+                .iter()
+                .enumerate()
+                .map(|(i, gap)| {
+                    at += gap;
+                    Line { start: Duration::from_millis(at), text: format!("Line {i} of words") }
+                })
+                .collect();
+            let moved = |to: &dyn Fn(f64) -> f64| -> Vec<Line> {
+                lines
+                    .iter()
+                    .map(|l| Line {
+                        start: Duration::from_millis(to(l.start.as_millis() as f64).max(0.0) as u64),
+                        text: l.text.clone(),
+                    })
+                    .collect()
+            };
+            let far = if sooner { -far } else { far };
+            prop_assert!(same_timing(&lines, &moved(&|ms| ms + near as f64)));
+            prop_assert!(!same_timing(&lines, &moved(&|ms| ms + far as f64)));
+            prop_assert!(!same_timing(&lines, &moved(&|ms| ms * stretch + lead)));
+        }
+
         /// Every supported guest marker strips the guest credit so the titled song matches its
         /// bare title, both ways; `ft ` without its dot only in brackets.
         #[test]

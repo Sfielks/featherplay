@@ -4,15 +4,25 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use featherplay_lyrics::Lyrics;
 use featherplay_lyrics::lrclib::{
-    Lookup, LrcLib, Query, Via, best_match, parse_record, parse_search, same_artist, same_title,
+    Lookup, LrcLib, Query, Record, Via, best_match, parse_record, parse_search, same_artist,
+    same_timing, same_title,
 };
 
 const GET: &str = include_str!("../fixtures/lrclib_get.json");
 const SEARCH_DONT_STOP: &str = include_str!("../fixtures/lrclib_search_dont_stop.json");
+/// "Aurora Vip" by Kirara Magic (2026-12-16), its words replaced with placeholder lines (the
+/// same words, the same placeholder in every record): `/api/get`'s record, LRCLIB's answer
+/// to `/api/search` for "Aurora" by the artist (the original's records and the VIP's, all
+/// timed for the original), and the VIP's own timing (NetEase's) for its lines.
+const GET_AURORA_VIP: &str = include_str!("../fixtures/lrclib_get_aurora_vip.json");
+const SEARCH_AURORA: &str = include_str!("../fixtures/lrclib_search_aurora.json");
+const AURORA_VIP_OWN_TIMING: &str = include_str!("../fixtures/aurora_vip_own_timing.lrc");
 
 fn query(title: &str, artist: &str, seconds: Option<u64>) -> Query {
     Query {
@@ -230,4 +240,205 @@ async fn an_answer_of_no_stated_length_past_the_cap_should_be_refused() {
     let lrclib = LrcLib::with_base(&base).expect("client");
     let e = lrclib.search_text("anything").await.expect_err("too large");
     assert!(e.to_string().contains("too large"), "{e}");
+}
+
+/// A stand-in for lrclib.net answering `get` and `search` each with its (status, body), as
+/// long as the test runs; counts the requests it answered.
+fn counting_stand_in(get: (u16, String), search: (u16, String)) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
+    let base = format!("http://{}/api/", listener.local_addr().expect("address"));
+    let count = Arc::new(AtomicUsize::new(0));
+    let served = count.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut line = String::new();
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            reader.read_line(&mut line).expect("request line");
+            let mut header = String::new();
+            while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+                header.clear();
+            }
+            served.fetch_add(1, Ordering::SeqCst);
+            let (status, body) = if line.starts_with("GET /api/get") {
+                &get
+            } else {
+                &search
+            };
+            let reply = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    (base, count)
+}
+
+/// The track: "Aurora Vip", Kirara Magic, "Floating Star", 225 s.
+fn aurora_vip() -> Query {
+    Query {
+        title: "Aurora Vip".into(),
+        artist: "Kirara Magic".into(),
+        album: Some("Floating Star".into()),
+        duration: Some(Duration::from_millis(225_500)),
+    }
+}
+
+/// The base search with one more record for the VIP, timed for it (NetEase's timing).
+fn search_with_own_vip_record() -> String {
+    let mut records: Vec<serde_json::Value> =
+        serde_json::from_str(SEARCH_AURORA).expect("the recorded search");
+    records.push(serde_json::json!({
+        "id": 1,
+        "trackName": "Aurora VIP",
+        "artistName": "Kirara Magic",
+        "albumName": "Floating Star",
+        "duration": 225.0,
+        "instrumental": false,
+        "syncedLyrics": AURORA_VIP_OWN_TIMING,
+    }));
+    serde_json::Value::from(records).to_string()
+}
+
+fn lines(record: &Record) -> Vec<featherplay_lyrics::Line> {
+    match record.lyrics() {
+        Some(Lyrics::Synced(lines)) => lines,
+        other => panic!("synced lines expected, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_vips_records_should_be_timed_as_the_original_and_its_own_timing_not() {
+    let records = parse_search(SEARCH_AURORA).expect("the recorded search");
+    let by_id = |id| {
+        let r = records
+            .iter()
+            .find(|r| r.id == Some(id))
+            .expect("the record");
+        lines(r)
+    };
+    let vip = lines(&parse_record(GET_AURORA_VIP).expect("the record"));
+    // The original's records, the one with its own timing (0.06-0.55 s off) among them.
+    for original in [10126911, 3742263, 6746406, 31049448] {
+        assert!(same_timing(&by_id(original), &vip), "{original}");
+    }
+    let own = featherplay_lyrics::lrc::parse(AURORA_VIP_OWN_TIMING).expect("lines");
+    assert!(!same_timing(&by_id(10126911), &own));
+    assert!(!same_timing(&own, &vip));
+}
+
+#[tokio::test]
+async fn a_versions_record_timed_for_the_original_should_show_its_words_untimed() {
+    let (base, served) =
+        counting_stand_in((200, GET_AURORA_VIP.into()), (200, SEARCH_AURORA.into()));
+    let lrclib = LrcLib::with_base(&base).expect("client");
+    let found = lrclib.find(&aurora_vip()).await.expect("an answer");
+    let Lookup::Found {
+        lyrics: Lyrics::Plain(text),
+        via: Via::Exact,
+        id: Some(9268605),
+        copied_timing: Some(copied),
+    } = &found
+    else {
+        panic!("the record's words untimed expected, got {found:?}");
+    };
+    assert!(text.starts_with("Placeholder line 1\n"), "{text}");
+    assert_eq!(copied.len(), 27);
+    assert!(
+        found
+            .to_string()
+            .ends_with("its timing the original recording's")
+    );
+    // `/api/get`, then one search for the original.
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_versions_record_with_its_own_timing_should_take_the_copys_place() {
+    let (base, served) = counting_stand_in(
+        (200, GET_AURORA_VIP.into()),
+        (200, search_with_own_vip_record()),
+    );
+    let lrclib = LrcLib::with_base(&base).expect("client");
+    let found = lrclib.find(&aurora_vip()).await.expect("an answer");
+    let Lookup::Found {
+        lyrics: Lyrics::Synced(lines),
+        id: Some(1),
+        copied_timing: None,
+        ..
+    } = &found
+    else {
+        panic!("the VIP's own record expected, got {found:?}");
+    };
+    assert_eq!(lines[0].start, Duration::from_millis(14_429));
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_versions_record_should_stay_timed_without_evidence_against_it() {
+    // Its own timing (no record of the original timed alike), or the search for the
+    // original failing: the record stays synced.
+    let mut own: serde_json::Value = serde_json::from_str(GET_AURORA_VIP).expect("json");
+    own["syncedLyrics"] = AURORA_VIP_OWN_TIMING.into();
+    for (get, search) in [
+        (own.to_string(), (200, SEARCH_AURORA.to_string())),
+        (GET_AURORA_VIP.to_string(), (503, "{}".to_string())),
+    ] {
+        let (base, served) = counting_stand_in((200, get), search);
+        let lrclib = LrcLib::with_base(&base).expect("client");
+        let found = lrclib.find(&aurora_vip()).await.expect("an answer");
+        assert!(
+            matches!(
+                found,
+                Lookup::Found {
+                    lyrics: Lyrics::Synced(_),
+                    id: Some(9268605),
+                    copied_timing: None,
+                    ..
+                }
+            ),
+            "{found:?}"
+        );
+        assert_eq!(served.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_remaster_or_a_song_naming_no_version_should_stay_timed_in_one_request() {
+    // A remaster carries the original's timing rightly; a normal song isn't checked.
+    let mut remaster: serde_json::Value = serde_json::from_str(GET_AURORA_VIP).expect("json");
+    remaster["trackName"] = "Aurora - Remastered 2011".into();
+    let remastered = Query {
+        title: "Aurora - Remastered 2011".into(),
+        ..aurora_vip()
+    };
+    let get_lucky = Query {
+        title: "Get Lucky".into(),
+        artist: "Daft Punk".into(),
+        album: Some("Random Access Memories".into()),
+        duration: Some(Duration::from_secs(367)),
+    };
+    for (record, q) in [
+        (remaster.to_string(), remastered),
+        (GET.to_string(), get_lucky),
+    ] {
+        let (base, served) = counting_stand_in((200, record), (200, SEARCH_AURORA.into()));
+        let lrclib = LrcLib::with_base(&base).expect("client");
+        let found = lrclib.find(&q).await.expect("an answer");
+        assert!(
+            matches!(
+                found,
+                Lookup::Found {
+                    lyrics: Lyrics::Synced(_),
+                    via: Via::Exact,
+                    copied_timing: None,
+                    ..
+                }
+            ),
+            "{}: {found:?}",
+            q.title
+        );
+        assert_eq!(served.load(Ordering::SeqCst), 1, "{}", q.title);
+    }
 }
