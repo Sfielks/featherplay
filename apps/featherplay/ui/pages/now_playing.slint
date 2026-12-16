@@ -773,7 +773,21 @@ export component NowPlayingPage inherits Rectangle {
     // leaving immersive mode, and stays there when they come back (`Immersive.mode` is set
     // back, so it doesn't switch on its own).
     property <bool> karaoke-ready: LyricsData.state == LyricsState.synced && LyricsData.lines.length > 0;
-    property <bool> karaoke: root.immersive && Immersive.mode == ImmersiveMode.karaoke && root.karaoke-ready;
+    property <bool> karaoke-wanted: root.immersive && Immersive.mode == ImmersiveMode.karaoke && root.karaoke-ready;
+    // Into or out of karaoke the stage fades rather than cuts: the song and lines fade out
+    // (`t-fast`), the layout swaps and the line centres while nothing shows (`karaoke-drawn`),
+    // then they fade in (`t-page`). Without motion those are 100 and 120 ms. A snapshot
+    // (`Theme.still`, no fades) swaps at once.
+    property <bool> karaoke-drawn;
+    property <bool> karaoke: Theme.fading ? root.karaoke-drawn : root.karaoke-wanted;
+    property <float> swap-k: root.karaoke-drawn == root.karaoke-wanted ? 1 : 0;
+    animate swap-k { duration: root.karaoke-drawn == root.karaoke-wanted ? Theme.t-page : Theme.t-fast; easing: Curves.ease-out; }
+    changed swap-k => {
+        if self.swap-k <= 0 {
+            root.karaoke-drawn = root.karaoke-wanted;
+        }
+    }
+    property <float> stage-k: Theme.fading ? root.swap-k : 1;
     property <ImmersiveMode> immersive-mode: Immersive.mode;
     changed immersive-mode => {
         if self.immersive-mode == ImmersiveMode.karaoke && !root.karaoke-ready {
@@ -1169,6 +1183,7 @@ export component NowPlayingPage inherits Rectangle {
             width: root.cover-size - 2px;
             height: root.cover-size - 2px;
             visible: !root.karaoke;
+            opacity: root.stage-k;
             transform-origin: { x: 0, y: 0 };
             transform-scale: root.art-scale;
             border-radius: max(Theme.r-xl, root.to-radius * root.cover-size / root.to-size);
@@ -1188,6 +1203,7 @@ export component NowPlayingPage inherits Rectangle {
             width: root.cover-size - 2 * stage.glow-in;
             height: root.cover-size - 2 * stage.glow-in;
             visible: !root.karaoke;
+            opacity: root.stage-k;
             transform-origin: { x: 0, y: 0 };
             transform-scale: root.art-scale;
             border-radius: Theme.r-xl;
@@ -1202,6 +1218,7 @@ export component NowPlayingPage inherits Rectangle {
             width: root.cover-size;
             height: root.cover-size;
             visible: !root.karaoke;
+            opacity: root.stage-k;
             transform-origin: { x: 0, y: 0 };
             transform-scale: root.art-scale;
             // The corners as they look: r-xl in the cover view, r-l in the lyrics' column (r-m
@@ -1264,6 +1281,7 @@ export component NowPlayingPage inherits Rectangle {
             width: stage.title-w;
             height: self.preferred-height;
             visible: !root.karaoke && root.lyr < 1;
+            opacity: root.stage-k;
             text: Player.has-track ? Player.title : @tr("Nothing playing");
             font-size: root.title-size;
             wrap: word-wrap;
@@ -1282,6 +1300,7 @@ export component NowPlayingPage inherits Rectangle {
             width: self.preferred-width;
             height: self.preferred-height;
             visible: !root.karaoke;
+            opacity: root.stage-k;
             spacing: Theme.s1;
             // Shown together, with a song: hidden rather than made and dropped (an `if` costs
             // the exe a component of its own), their room counted only with a song.
@@ -1322,6 +1341,7 @@ export component NowPlayingPage inherits Rectangle {
             y: root.title-y;
             width: root.stack ? stage.text-w : root.fl-cover;
             visible: !root.karaoke && root.lyr > 0;
+            opacity: root.stage-k;
             text: Player.has-track ? Player.title : @tr("Nothing playing");
             font-size: root.title-size;
             color: LyricsData.ink.current.transparentize(1 - root.lyr);
@@ -1337,6 +1357,7 @@ export component NowPlayingPage inherits Rectangle {
             y: stage.artists-y;
             height: root.artists-h + 2px * root.lyr;
             visible: !root.karaoke;
+            opacity: root.stage-k;
             room: stage.text-w;
             text: Player.artist;
             tint: root.ink1.mix(root.ink2, 1 - root.lyr);
@@ -1357,6 +1378,7 @@ export component NowPlayingPage inherits Rectangle {
             && album.room < 4 * Theme.t-body;
         Rectangle {
             visible: Player.album != "" && !stage.album-stub && !root.karaoke;
+            opacity: root.stage-k;
             x: root.text-x;
             y: stage.album-y;
             width: stage.text-w;
@@ -1404,7 +1426,7 @@ export component NowPlayingPage inherits Rectangle {
             bottom: 0;
             card: false;
             header-status: stage.status-room;
-            reveal: root.reveal;
+            reveal: root.reveal * root.stage-k;
             pictured: root.pictured;
             edge-top: NowPlayingData.backdrop-top;
             edge-bottom: NowPlayingData.backdrop-bottom;
@@ -1492,7 +1514,7 @@ export component NowPlayingPage inherits Rectangle {
         }
         // Immersive mode keeps the player bar's visualizer at the window's foot while the
         // controls are away: across the stage in Regular full screen, the horizon under the
-        // line in karaoke. It fades out as the
+        // line in karaoke (swapped with the layout, while it's faded out). It fades out as the
         // controls and the bar come back, and the bar's own view (in its lane) takes the span.
         if root.immersive && SettingsData.bar-visualizer != 0: BarScopeView {
             x: 0;
@@ -1504,7 +1526,7 @@ export component NowPlayingPage inherits Rectangle {
             place: root.karaoke ? BarScopePlace.horizon : BarScopePlace.full;
             take-span: !Immersive.controls;
             visible: root.chrome < 1;
-            opacity: 1 - root.chrome;
+            opacity: (1 - root.chrome) * root.stage-k;
         }
     }
     // Where the header's controls are, for the window's hit test while they're in its top row:

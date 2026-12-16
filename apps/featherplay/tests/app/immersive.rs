@@ -716,3 +716,96 @@ fn every_modes_row_tells_a_screen_reader_what_it_does() {
         assert!(row.is_some(), "the row {name:?} doesn't say {detail:?}");
     }
 }
+
+/// The next line with words after `from`.
+fn next_sung(scene: &Scene, from: usize) -> usize {
+    let lines = scene.ui.global::<LyricsData>().get_lines();
+    ((from + 1)..lines.row_count())
+        .find(|&i| !lines.row_data(i).unwrap_or_default().is_empty())
+        .expect("a line after it")
+}
+
+#[test]
+fn karaoke_fades_the_stage_out_and_in_instead_of_cutting() {
+    // Out over `t-fast`, the layout swapped while nothing shows, in over `t-page`: 140 + 200
+    // ms, 100 + 120 without motion. Both ways.
+    let scene = moving_scene();
+    let data = scene.ui.global::<LyricsData>();
+    data.set_current(sung_line(&scene) as i32);
+    let immersive = scene.ui.global::<Immersive>();
+    immersive.invoke_enter(ImmersiveMode::Regular);
+    scene.settle();
+    offscreen::freeze_clock();
+    for (motion, out_ms, in_ms) in [(true, 140, 200), (false, 100, 120)] {
+        scene.ui.global::<Theme>().set_motion(motion);
+        advance_ms(&scene, 32);
+        let area = stage_area(&scene);
+        for (to, regular_after) in [
+            (ImmersiveMode::Karaoke, false),
+            (ImmersiveMode::Regular, true),
+        ] {
+            let what = format!("{to:?}, motion {motion}");
+            let before = frame(&scene);
+            immersive.invoke_enter(to);
+            advance_ms(&scene, out_ms - 40);
+            assert_eq!(
+                visible_lines(&scene).len() > 1,
+                !regular_after,
+                "{what}: the layout swapped before the stage faded out"
+            );
+            assert!(
+                diff_pixels(&before, &frame(&scene), area) > 100,
+                "{what}: the stage didn't fade out"
+            );
+            advance_ms(&scene, 64);
+            assert_eq!(
+                visible_lines(&scene).len() > 1,
+                regular_after,
+                "{what}: the layout didn't swap once faded out"
+            );
+            let coming = frame(&scene);
+            advance_ms(&scene, in_ms + 100);
+            let settled = frame(&scene);
+            assert!(
+                diff_pixels(&coming, &settled, area) > 100,
+                "{what}: the stage didn't fade in"
+            );
+            advance_ms(&scene, 64);
+            assert_eq!(
+                diff_pixels(&settled, &frame(&scene), area),
+                0,
+                "{what}: it never settled"
+            );
+        }
+    }
+}
+
+#[test]
+fn karaoke_lets_the_old_line_go_sooner_than_the_new_one_comes() {
+    // The old line out in 240 ms (`t-line` x 0.6), the new one in over 400.
+    let scene = moving_scene();
+    scene
+        .ui
+        .global::<Immersive>()
+        .invoke_enter(ImmersiveMode::Karaoke);
+    scene.settle();
+    scene.ui.global::<Theme>().set_motion(true);
+    offscreen::freeze_clock();
+    let data = scene.ui.global::<LyricsData>();
+    let current = sung_line(&scene);
+    data.set_current(current as i32);
+    advance_ms(&scene, 600);
+    data.set_current(next_sung(&scene, current) as i32);
+    advance_ms(&scene, 208);
+    assert_eq!(
+        visible_lines(&scene).len(),
+        2,
+        "the old line was gone before 240 ms"
+    );
+    advance_ms(&scene, 48);
+    assert_eq!(
+        visible_lines(&scene).len(),
+        1,
+        "the old line still showed past 240 ms"
+    );
+}
