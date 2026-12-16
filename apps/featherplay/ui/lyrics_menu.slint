@@ -42,8 +42,9 @@ export global LyricsMenu {
 export enum ImmersiveMode { regular, karaoke }
 
 // Full-screen lyrics without the app's chrome. The controls return on pointer movement and
-// leave again after `AppWindow`'s short timer. It is passing view state, never a setting; the
-// mode is too (the next start is in Regular Fullscreen).
+// leave again after `AppWindow`'s short timer. It is passing view state, never a setting. The
+// mode chosen lasts the session: leaving keeps it, so the next entry (the lyrics menu's row,
+// the header's menu) is in the same mode, and a new start is in Regular full screen.
 export global Immersive {
     in-out property <bool> active;
     // The mode shown, or the one entering will show. Kept while active: switching it never
