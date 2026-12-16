@@ -6,6 +6,12 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The once-a-minute log line while playing now records UI thread CPU time and frames drawn**
+  (with the mini player's share when it was open), to help diagnose performance reports without
+  turning on extra logging.
+
 ### Fixed
 
 - **The mini player's lyrics use far less CPU when they move to the next line**: blurred lines

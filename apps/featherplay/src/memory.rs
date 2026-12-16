@@ -22,11 +22,14 @@
 //! cloaked until that frame (`restore_starts`, at most `FIRST_FRAME_WAIT`), and it's painted its
 //! ground meanwhile, which shows if the frame is late (`restored`).
 //!
-//! While sound plays, the private bytes go to the log once a minute (`tick`, on a timer of its
-//! own that runs only while sound plays, so nothing runs for it while paused).
+//! While sound plays, the private bytes, UI-thread CPU time and presented frames go to the log
+//! once a minute (`tick`, on a timer of its own that runs only while sound plays, so nothing
+//! runs for it while paused).
 
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use i_slint_core::item_tree::ItemRc;
@@ -65,6 +68,9 @@ thread_local! {
     static HIDDEN: Cell<bool> = const { Cell::new(false) };
     /// When `tick` last logged.
     static LOGGED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// UI-thread CPU time and presented-frame counters at the start of the current minute window
+    /// (taken when `LOG_TIMER` starts and at each `tick`, cleared when playback stops).
+    static MARK: Cell<Option<ActivityMark>> = const { Cell::new(None) };
     /// `tick`'s timer, running while sound plays.
     static LOG_TIMER: Timer = Timer::default();
     /// Lets go of what's kept for a quick restore `KEEP_FOR_RESTORE` after the window was hidden.
@@ -395,12 +401,114 @@ pub(crate) fn resume_drawing(window: &slint::Window) {
     crate::repaint::all(window);
 }
 
+/// Frames presented by the mini player's software surface
+/// (`vendor/i-slint-renderer-skia`, change 73).
+static MINI_PRESENTS: AtomicU64 = AtomicU64::new(0);
+
+/// The mini player's software present counter, passed to
+/// `i_slint_renderer_skia::present_counter_for_new_windows` when the mini player is created.
+pub(crate) fn mini_presents() -> &'static AtomicU64 {
+    &MINI_PRESENTS
+}
+
+/// Snapshot of the UI thread's CPU time and presented-frame counters at one moment.
+#[derive(Clone, Copy)]
+struct ActivityMark {
+    at: Instant,
+    /// This thread's user + kernel CPU time so far; `None` if the OS did not report it.
+    cpu: Option<Duration>,
+    /// Frames presented across all windows other than the mini player (GPU and software).
+    other_frames: u64,
+    /// Frames presented by the mini player.
+    mini_frames: u64,
+}
+
+impl ActivityMark {
+    fn now(at: Instant) -> Self {
+        let cpu = featherplay_platform::thread::user_and_kernel_time()
+            .map(|(user, kernel)| user.saturating_add(kernel));
+        let other_frames = i_slint_renderer_skia::software_surface::PRESENTED_FRAMES
+            .load(Ordering::Relaxed)
+            .saturating_add(gpu_presents());
+        let mini_frames = MINI_PRESENTS.load(Ordering::Relaxed);
+        Self {
+            at,
+            cpu,
+            other_frames,
+            mini_frames,
+        }
+    }
+
+    fn delta_since(self, prev: Self) -> ActivityDelta {
+        let other = self.other_frames.saturating_sub(prev.other_frames);
+        let mini = self.mini_frames.saturating_sub(prev.mini_frames);
+        ActivityDelta {
+            wall: self.at.saturating_duration_since(prev.at),
+            cpu: self
+                .cpu
+                .zip(prev.cpu)
+                .map(|(now, before)| now.saturating_sub(before)),
+            total_frames: other.saturating_add(mini),
+            mini_frames: mini,
+        }
+    }
+}
+
+/// UI-thread CPU and presented frames between two `ActivityMark`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ActivityDelta {
+    wall: Duration,
+    cpu: Option<Duration>,
+    total_frames: u64,
+    mini_frames: u64,
+}
+
+/// Formats the once-a-minute `memory:` log line. `activity` is `None` on the first line after
+/// playback starts or resumes, so it never mixes idle or paused time into a playing window.
+fn format_tick(
+    private: u64,
+    covers: u64,
+    hidden: bool,
+    activity: Option<ActivityDelta>,
+    mini_open: bool,
+) -> String {
+    let mut line = format!(
+        "memory: private {:.0} MB, decoded covers cached {:.1} MB{}",
+        mb(private),
+        mb(covers),
+        if hidden { ", window hidden" } else { "" }
+    );
+    if let Some(delta) = activity {
+        line.push_str("; ");
+        if let Some(cpu) = delta.cpu {
+            let ms = cpu.as_secs_f64() * 1000.0;
+            let pct = if delta.wall.is_zero() {
+                0.0
+            } else {
+                (cpu.as_secs_f64() / delta.wall.as_secs_f64()) * 100.0
+            };
+            let _ = write!(line, "UI thread {ms:.0} ms CPU ({pct:.1} %), ");
+        }
+        let unit = if delta.total_frames == 1 {
+            "frame"
+        } else {
+            "frames"
+        };
+        let _ = write!(line, "{} {unit}", delta.total_frames);
+        if delta.mini_frames > 0 || mini_open {
+            let _ = write!(line, " (mini player {})", delta.mini_frames);
+        }
+    }
+    line
+}
+
 /// Sound plays (`true`) or stopped: the memory log's timer runs only while it plays, shown or
 /// not. The first line comes as sound starts, if a minute has passed since the last.
 pub fn playing(on: bool) {
     LOG_TIMER.with(|timer| {
         if !on {
             timer.stop();
+            MARK.set(None);
             return;
         }
         if timer.running() {
@@ -408,6 +516,11 @@ pub fn playing(on: bool) {
         }
         if let Some(ctx) = Ctx::get() {
             tick(&ctx);
+        }
+        // If `tick` skipped because the last line was under a minute ago, take a fresh mark here
+        // so the timer's next tick measures only continuous playback since resuming.
+        if MARK.get().is_none() {
+            MARK.set(Some(ActivityMark::now(Instant::now())));
         }
         timer.start(TimerMode::Repeated, EVERY, || {
             if let Some(ctx) = Ctx::get() {
@@ -417,7 +530,7 @@ pub fn playing(on: bool) {
     });
 }
 
-/// Logs the private bytes, once a minute at most.
+/// Logs the private bytes, UI-thread CPU time and presented frames, once a minute at most.
 fn tick(ctx: &Ctx) {
     let now = Instant::now();
     let due = LOGGED.get().is_none_or(|t| now.duration_since(t) >= EVERY);
@@ -425,12 +538,18 @@ fn tick(ctx: &Ctx) {
         return;
     }
     LOGGED.set(Some(now));
-    log!(
-        "memory: private {:.0} MB, decoded covers cached {:.1} MB{}",
-        mb(private_bytes()),
-        mb(ctx.covers.cached_bytes() as u64),
-        if is_hidden() { ", window hidden" } else { "" }
+    let current = ActivityMark::now(now);
+    let activity = MARK
+        .replace(Some(current))
+        .map(|prev| current.delta_since(prev));
+    let line = format_tick(
+        private_bytes(),
+        ctx.covers.cached_bytes() as u64,
+        is_hidden(),
+        activity,
+        crate::mini::is_open(),
     );
+    log!("{line}");
 }
 
 #[cfg(test)]
@@ -454,5 +573,83 @@ mod tests {
         gpu_rebuilt();
         assert!(!device_due());
         assert!(ground_due());
+    }
+
+    #[test]
+    fn activity_delta_and_log_line_formatting() {
+        let mb_bytes = |n: u64| n * 1024 * 1024;
+        let t0 = Instant::now();
+        let prev = ActivityMark {
+            at: t0,
+            cpu: Some(Duration::from_millis(1_000)),
+            other_frames: 100,
+            mini_frames: 10,
+        };
+        let curr = ActivityMark {
+            at: t0 + Duration::from_secs(60),
+            cpu: Some(Duration::from_millis(1_412)),
+            other_frames: 140,
+            mini_frames: 1_800,
+        };
+        let delta = curr.delta_since(prev);
+        assert_eq!(
+            delta,
+            ActivityDelta {
+                wall: Duration::from_secs(60),
+                cpu: Some(Duration::from_millis(412)),
+                total_frames: 1_830,
+                mini_frames: 1_790,
+            }
+        );
+
+        // First line after start/resume omits CPU and frames.
+        assert_eq!(
+            format_tick(mb_bytes(54), 0, true, None, false),
+            "memory: private 54 MB, decoded covers cached 0.0 MB, window hidden"
+        );
+        // Hidden window with mini player drawing.
+        assert_eq!(
+            format_tick(mb_bytes(54), 0, true, Some(delta), false),
+            "memory: private 54 MB, decoded covers cached 0.0 MB, window hidden; UI thread 412 ms CPU (0.7 %), 1830 frames (mini player 1790)"
+        );
+        // Shown window, no mini player activity, singular frame.
+        assert_eq!(
+            format_tick(
+                mb_bytes(120),
+                512 * 1024,
+                false,
+                Some(ActivityDelta {
+                    wall: Duration::from_secs(60),
+                    cpu: Some(Duration::from_millis(30_000)),
+                    total_frames: 1,
+                    mini_frames: 0,
+                }),
+                false,
+            ),
+            "memory: private 120 MB, decoded covers cached 0.5 MB; UI thread 30000 ms CPU (50.0 %), 1 frame"
+        );
+        // Mini player open with 0 frames still names it; zero wall time never divides by zero.
+        assert_eq!(
+            format_tick(
+                mb_bytes(54),
+                0,
+                true,
+                Some(ActivityDelta {
+                    wall: Duration::ZERO,
+                    cpu: Some(Duration::from_millis(16)),
+                    total_frames: 0,
+                    mini_frames: 0,
+                }),
+                true,
+            ),
+            "memory: private 54 MB, decoded covers cached 0.0 MB, window hidden; UI thread 16 ms CPU (0.0 %), 0 frames (mini player 0)"
+        );
+        // Missing CPU time still logs frames without fabricating 0 ms CPU.
+        let no_cpu = ActivityMark { cpu: None, ..curr }.delta_since(prev);
+        assert_eq!(no_cpu.cpu, None);
+        assert_eq!(
+            format_tick(mb_bytes(54), 0, false, Some(no_cpu), false),
+            "memory: private 54 MB, decoded covers cached 0.0 MB; 1830 frames (mini player 1790)"
+        );
     }
 }

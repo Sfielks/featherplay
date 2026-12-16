@@ -1,7 +1,7 @@
 # Vendored: i-slint-renderer-skia 1.19.1
 
-This is the crate as published on crates.io, with sixty-six changes. They keep the numbers they
-had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 72 came after); 1, 2, 3, 20, 21 and 23
+This is the crate as published on crates.io, with sixty-seven changes. They keep the numbers they
+had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 73 came after); 1, 2, 3, 20, 21 and 23
 went with 1.19 (see the end). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
 4. `software_surface.rs`: `PRESENTED_PIXELS`, a process-wide count of the physical pixels the
@@ -1085,6 +1085,18 @@ Change 72 blurs the lyrics' text at half resolution again, its text drawn whole 
     changes the third to fifth lines more than 2.5 times both frames beside it; change 70
     fails it).
 
+Change 73 counts software frames presented, with optional per-window counters (2026-12-16):
+
+73. `software_surface.rs` (`PRESENTED_FRAMES`, `SoftbufferRenderBuffer::presents`), `lib.rs`
+    (`present_counter_for_new_windows`, `SkiaRenderer::present_counter`,
+    `SURFACE_PRESENT_COUNTER`), marked `featherplay patch (change 73)`: each non-skipped software
+    present increments one `AtomicU64` (`Relaxed`): `PRESENTED_FRAMES` by default, or a
+    window-specific static counter attached when its `SkiaRenderer` is created via
+    `present_counter_for_new_windows`. Paired with `wgpu_30_surface::GPU_PRESENTS`, featherplay's
+    once-a-minute log line (`apps/featherplay/src/memory.rs`) reports total frames drawn across
+    both renderers and splits out the mini player's frames (`apps/featherplay/src/mini.rs`) at a
+    cost of one relaxed atomic add per software present and zero extra work on GPU presents.
+
 ## Dropped on the move to 1.19 (2026-11-25)
 
 - **1.** `wgpu-30` out of the default features: featherplay's `slint` feature is now
@@ -1172,6 +1184,7 @@ featherplay uses.
 | 69 typefaces of unused font files let go of | Neutral | No | Skia's typefaces and fontique's blobs; on Linux FreeType's structures instead of DirectWrite's. |
 | 70 smooth group-blur cutoff (0.05 px) and DoF half-res threshold (4.0 px) | Neutral | No | Pure Skia blur rendering thresholds, identical on GPU and software canvases. |
 | 71 `suspend` drops the window handles | Neutral | No | Only Wayland (or `SLINT_DESTROY_WINDOW_ON_HIDE`) hides through `suspend`; elsewhere it runs when a window goes for good. |
+| 73 `PRESENTED_FRAMES` and `present_counter_for_new_windows` | Neutral | `SURFACE_PRESENT_COUNTER` under `softbuffer` | One relaxed atomic add per software present on every target; `PRESENTED_FRAMES` and `present_counter_for_new_windows` are un-gated so callers compile everywhere. |
 
 ## Why
 
@@ -1248,7 +1261,8 @@ licence, which allows modified copies).
    draws a cached group's children through the partial renderer some other way
    (`lyrics_view.rs` checks the repainted share), change 68 unless the new renderer clears the
    layer cache on a scale change (`layer_scale.rs` checks it), change 69 unless the new font cache
-   lets go of unused typefaces itself (`fonts_let_go.rs` checks it).
+   lets go of unused typefaces itself (`fonts_let_go.rs` checks it), and change 73
+   (`PRESENTED_FRAMES` and `present_counter_for_new_windows`, read by `apps/featherplay/src/memory.rs`).
 4. Bump the `=x.y.z` pins in the workspace `Cargo.toml`, check `cargo tree -i wgpu-core`
    prints nothing without the `gpu` feature, build (Windows and Linux, see Platforms) and measure the release exe.
 

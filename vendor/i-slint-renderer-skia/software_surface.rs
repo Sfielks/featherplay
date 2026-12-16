@@ -39,6 +39,11 @@ pub trait RenderBuffer {
 /// featherplay's frame log reads it around each paint.
 pub static PRESENTED_PIXELS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// featherplay patch (change 73, VENDORED.md): the frames softbuffer surfaces without a
+/// per-window counter ([`crate::present_counter_for_new_windows`]) have presented so far
+/// (skipped empty-damage frames are not counted).
+pub static PRESENTED_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// featherplay patch (change 15, VENDORED.md): the user is moving or sizing featherplay's main
 /// window by its frame (between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE); featherplay sets it.
 /// Process-wide: another window drawn meanwhile (the mini player) may keep a buffer a little
@@ -97,6 +102,10 @@ struct SoftbufferRenderBuffer {
     /// the window's size its last frame was painted at.
     buffer: std::cell::Cell<(u32, u32)>,
     painted: std::cell::Cell<(u32, u32)>,
+    /// featherplay patch (change 73): counter incremented once per presented frame (defaults to
+    /// [`PRESENTED_FRAMES`], or the window's own counter from
+    /// [`crate::present_counter_for_new_windows`]).
+    presents: &'static std::sync::atomic::AtomicU64,
 }
 
 #[cfg(feature = "softbuffer")]
@@ -197,6 +206,8 @@ impl RenderBuffer for SoftbufferRenderBuffer {
                 damage_rects.iter().map(|r| u64::from(r.width.get()) * u64::from(r.height.get())).sum(),
                 std::sync::atomic::Ordering::Relaxed,
             );
+            // featherplay patch (change 73): count this presented frame in the window's counter.
+            self.presents.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             target_buffer.present_with_damage(&damage_rects)
         } else {
             // featherplay patch: the whole buffer, for its frame log.
@@ -204,6 +215,8 @@ impl RenderBuffer for SoftbufferRenderBuffer {
                 u64::from(width.get()) * u64::from(height.get()),
                 std::sync::atomic::Ordering::Relaxed,
             );
+            // featherplay patch (change 73): count this presented frame in the window's counter.
+            self.presents.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // featherplay patch (change 15): the window's part of the buffer.
             target_buffer.present_with_damage(&[softbuffer::Rect { x: 0, y: 0, width, height }])
         }
@@ -265,6 +278,8 @@ impl super::Surface for SoftwareSurface {
             surface: RefCell::new(surface),
             buffer: Default::default(),
             painted: Default::default(),
+            // featherplay patch (change 73): per-window present counter, or the shared software one.
+            presents: crate::SURFACE_PRESENT_COUNTER.get().unwrap_or(&PRESENTED_FRAMES),
         });
 
         Ok(Self { render_buffer: surface_access })

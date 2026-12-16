@@ -198,6 +198,9 @@ fn create_with(ctx: &Rc<Ctx>, offered: bool, lyrics_open: bool) -> Result<MiniPl
     // One mini player on screen: the last one, still fading out, goes now.
     finish_closing();
     let size = if lyrics_open { SIZE_LYRICS } else { SIZE };
+    // Count this window's software presents separately for the once-a-minute log (`memory.rs`).
+    // The renderer is created on the first `window()` call inside `inspect`.
+    i_slint_renderer_skia::present_counter_for_new_windows(Some(crate::memory::mini_presents()));
     let ui = popup::creating(|| {
         MiniPlayer::new().inspect(|ui| {
             let data = ui.global::<MiniData>();
@@ -208,8 +211,9 @@ fn create_with(ctx: &Rc<Ctx>, offered: bool, lyrics_open: bool) -> Result<MiniPl
             ui.window()
                 .set_size(slint::LogicalSize::new(size.0, size.1));
         })
-    })
-    .map_err(|e| format!("window: {e}"))?;
+    });
+    i_slint_renderer_skia::present_counter_for_new_windows(None);
+    let ui = ui.map_err(|e| format!("window: {e}"))?;
     wire(&ui, &main);
     let mini = Rc::new(Mini {
         ui: ui.clone_strong(),

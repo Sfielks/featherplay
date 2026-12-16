@@ -987,6 +987,9 @@ pub struct SkiaRenderer {
     /// featherplay patch (GPU): this window may draw on the GPU (`gpu_for_new_windows`
     /// was on when it was made); otherwise it always draws in software.
     may_use_gpu: bool,
+    /// featherplay patch (change 73): optional per-window software present counter captured from
+    /// [`present_counter_for_new_windows`] when this renderer was made.
+    present_counter: Option<&'static core::sync::atomic::AtomicU64>,
     surface: RefCell<Option<Box<dyn Surface>>>,
     surface_factory: SurfaceFactoryFn,
     pre_present_callback: RefCell<Option<Box<dyn FnMut()>>>,
@@ -1020,6 +1023,13 @@ static GPU_FOR_NEW_WINDOWS: core::sync::atomic::AtomicBool =
 /// GPU device and swapchain.
 pub fn gpu_for_new_windows(on: bool) {
     GPU_FOR_NEW_WINDOWS.store(on, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// featherplay patch (change 73): gives windows created while this is set their own software
+/// present counter instead of [`software_surface::PRESENTED_FRAMES`]. Each present still pays
+/// one relaxed atomic increment. Call with `None` right after creating the window.
+pub fn present_counter_for_new_windows(counter: Option<&'static core::sync::atomic::AtomicU64>) {
+    NEXT_PRESENT_COUNTER.set(counter);
 }
 
 /// featherplay patch (GPU): called once, with the reason, when the GPU can't make a
@@ -1094,6 +1104,16 @@ thread_local! {
     /// featherplay patch (GPU, change 53): set by [`drop_gpu_on_next_zero_resize`] so the next
     /// zero-size `resize` drops the GPU surface unconditionally.
     static FORCE_DROP_SURFACE: Cell<bool> = const { Cell::new(false) };
+    /// featherplay patch (change 73): present counter given to new [`SkiaRenderer`]s
+    /// ([`present_counter_for_new_windows`]).
+    static NEXT_PRESENT_COUNTER: Cell<Option<&'static core::sync::atomic::AtomicU64>> =
+        const { Cell::new(None) };
+    /// featherplay patch (change 73): present counter of the renderer currently making a surface
+    /// in [`SkiaRenderer::make_surface_of_kind`], read by [`software_surface::SoftwareSurface::new`].
+    #[cfg(feature = "softbuffer")]
+    pub(crate) static SURFACE_PRESENT_COUNTER: Cell<
+        Option<&'static core::sync::atomic::AtomicU64>,
+    > = const { Cell::new(None) };
 }
 
 /// featherplay patch (GPU): what [`SkiaRenderer::set_window_handle`] was given.
@@ -1181,6 +1201,7 @@ impl SkiaRenderer {
             remakes_screen: Default::default(),
             fell_back: Default::default(),
             may_use_gpu: GPU_FOR_NEW_WINDOWS.load(core::sync::atomic::Ordering::Relaxed),
+            present_counter: NEXT_PRESENT_COUNTER.get(),
             surface: Default::default(),
             surface_factory,
             pre_present_callback: Default::default(),
@@ -1365,6 +1386,20 @@ impl SkiaRenderer {
         (window, display, api, transparent): WindowHandles,
         size: PhysicalWindowSize,
     ) -> Result<Box<dyn Surface>, PlatformError> {
+        // featherplay patch (change 73): hand this renderer's present counter to any
+        // `SoftwareSurface` created inside this call, and restore the slot on exit or unwind.
+        #[cfg(feature = "softbuffer")]
+        struct PresentCounterGuard(Option<&'static core::sync::atomic::AtomicU64>);
+        #[cfg(feature = "softbuffer")]
+        impl Drop for PresentCounterGuard {
+            fn drop(&mut self) {
+                SURFACE_PRESENT_COUNTER.set(self.0);
+            }
+        }
+        #[cfg(feature = "softbuffer")]
+        let _present_counter =
+            PresentCounterGuard(SURFACE_PRESENT_COUNTER.replace(self.present_counter));
+
         #[cfg(skia_backend_software)]
         let software = |window, display, api| {
             surface_factory::<software_surface::SoftwareSurface>(
