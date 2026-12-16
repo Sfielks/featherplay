@@ -19,13 +19,17 @@ Notable changes to featherplay, newest first. The format follows
   (headphones unplugged, a Bluetooth device disconnecting) or, on Windows, when the system
   default changes, instead of pausing. With no device left to play on, it still pauses.
 - **Karaoke mode, and a menu of immersive modes**: the full-screen button in the lyrics header
-  now opens a menu with **Regular Fullscreen** (as before: the cover and every line) and
+  now opens a menu with **Regular full screen** (as before: the cover and every line) and
   **Karaoke** (one synced line at a time, centred on the stage without the cover, its
-  translation or romanization under it, word timing, glow and instrumental breaks kept).
+  translation or romanization under it, word timing, glow and instrumental breaks kept, short
+  gaps with the same quiet cue as the regular view). Its text grows with large windows, the
+  stage fades into and out of it instead of cutting, and a line gives way to the next a little
+  sooner. With the player bar visualizer on, karaoke draws it as a horizon under the line:
+  mirrored from the centre, bass in the middle, fading out well before the corners.
   Switching modes stays in full screen, Up/Down/Home/End/Enter work in the menu, Escape closes
-  it before leaving immersive mode, and the ⋯ menu's row follows the same mode. Karaoke is
-  offered only for synced lyrics; a song that loses them falls back to Regular Fullscreen
-  without leaving full screen.
+  it before leaving immersive mode, and the ⋯ menu's row follows the same mode for the rest of
+  the session. Karaoke is offered only for synced lyrics; a song that loses them falls back to
+  Regular full screen without leaving full screen.
 
 ### Changed
 
