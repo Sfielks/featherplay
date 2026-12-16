@@ -694,3 +694,25 @@ fn the_karaoke_row_says_why_it_cant_without_synced_lyrics() {
         ImmersiveMode::Regular
     );
 }
+
+#[test]
+fn every_modes_row_tells_a_screen_reader_what_it_does() {
+    let scene = scene();
+    enter(&scene);
+    open_modes(&scene);
+    for (name, detail) in [
+        ("Regular Fullscreen", "The cover, and all the lines"),
+        ("Karaoke", "One line at a time, centred, no cover"),
+        ("Exit immersive mode", "Back to the window"),
+    ] {
+        let row = label::shown_where(&scene, |item, l| {
+            l == name && item.accessible_role() == AccessibleRole::Button
+        })
+        .into_iter()
+        .find(|item| {
+            item.accessible_string_property(AccessibleStringProperty::Description)
+                .is_some_and(|d| d == detail)
+        });
+        assert!(row.is_some(), "the row {name:?} doesn't say {detail:?}");
+    }
+}

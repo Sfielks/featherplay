@@ -680,6 +680,7 @@ export component ImmersiveMenuLayer inherits Rectangle {
                 icon: LyricsIcons.immersive;
                 label: @tr("Regular Fullscreen");
                 detail: @tr("The cover, and all the lines");
+                description: self.detail;
                 checkable: true;
                 checked: Immersive.mode == ImmersiveMode.regular;
                 selected: root.selected == 0;
@@ -705,6 +706,7 @@ export component ImmersiveMenuLayer inherits Rectangle {
                 icon: LyricsIcons.immersive-exit;
                 label: @tr("Exit immersive mode");
                 detail: @tr("Back to the window");
+                description: self.detail;
                 selected: root.selected == 2;
                 clicked => { root.exit(); }
             }
