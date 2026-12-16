@@ -448,6 +448,25 @@ impl Player {
         }
     }
 
+    /// The track id the current slot is waiting on a stream resolve for, if any (even while
+    /// paused during a resolve).
+    pub fn resolving(&self) -> Option<&TrackId> {
+        match &self.phase {
+            Phase::Resolving { id, .. } => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether the current track may still switch to its song version: it is still waiting on
+    /// its initial resolve at the start, before anything has been announced or played. A
+    /// mid-song re-resolve (after stream expiry or a seek) never switches.
+    pub fn can_switch_current(&self, id: &TrackId) -> bool {
+        !self.announced
+            && self.position.is_zero()
+            && self.listening.is_none()
+            && matches!(&self.phase, Phase::Resolving { id: r, start } if r == id && start.is_zero())
+    }
+
     /// Whether the current song's end will pause (`Input::PauseAtEnd`), until it does.
     pub fn pauses_at_end(&self) -> bool {
         self.pause_at_end
@@ -637,17 +656,18 @@ impl Player {
             Input::SongVersion { video, song } => {
                 if self.prefs.prefer_song_versions {
                     let mut changed = false;
-                    // Still resolving (nothing loaded or sounding yet): upgrade to the song
-                    // version before it starts, so a quick click on a music video plays its
-                    // song version (often explicit where the official video is a clean edit).
-                    if let Phase::Resolving { id, start } = &self.phase
-                        && *id == video
+                    // Still resolving before the track has been announced or played: upgrade
+                    // to the song version so a quick click on a music video plays its song
+                    // version (often explicit where the official video is a clean edit).
+                    if self.can_switch_current(&video)
+                        && self.queue.set_current_song_version(&video, &song)
                     {
-                        let start = *start;
-                        if self.queue.set_current_song_version(&video, &song) {
-                            self.load_current(start, &mut out);
-                            changed = true;
+                        let paused = !self.play_intent && self.status == Status::Paused;
+                        self.load_current(Duration::ZERO, &mut out);
+                        if paused {
+                            self.set_status(Status::Paused, &mut out);
                         }
+                        changed = true;
                     }
                     // Upcoming entries upgrade too, even if the next track's video was
                     // already preloading: `queue_edited` replans the preload to the song.

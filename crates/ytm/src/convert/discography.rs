@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::explicit::{has_explicit_badge, norm, prefer_marked};
+use super::explicit::{has_explicit_badge, prefer_explicit, release_bucket, same_release_edition};
 use super::explore::base64;
 use super::playlists::{grid_token, library_album};
 use super::{available, check_error, text};
@@ -78,13 +78,10 @@ fn releases_of(v: &Value) -> Result<Releases, ApiError> {
     })
 }
 
-/// Keeps the explicit edition when an artist's discography lists both explicit and clean
-/// editions of the same release (same title and kind).
+/// Moves the explicit edition ahead of a clean edition when an artist's discography lists
+/// both editions of the same release (same title and kind), keeping every row.
 fn prefer_explicit_releases(items: Vec<(Release, bool)>) -> Vec<Release> {
-    prefer_marked(items, |r| {
-        let title = norm(&r.album.title);
-        (!title.is_empty()).then(|| (title, r.kind.as_deref().map(norm)))
-    })
+    prefer_explicit(items, release_bucket, same_release_edition)
 }
 
 /// A release card, with whether it carries `MUSIC_EXPLICIT_BADGE`. Its kind is the

@@ -55,6 +55,7 @@ impl Controller {
         log!("acting as {identity:?}");
         self.api = Some(next.clone());
         self.ui.catalog.set(Source::Live(next));
+        self.song_versions.clear_missing();
         let key = (!identity.is_default()).then(|| identity.key());
         if self.settings.identity != key {
             self.settings.identity = key;

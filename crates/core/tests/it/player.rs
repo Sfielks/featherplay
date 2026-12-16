@@ -340,6 +340,106 @@ fn a_song_version_found_while_resolving_switches_before_playback() {
     assert_eq!(p.queue().current().unwrap().video_version(), Some(&id("v")));
 }
 
+/// Pausing while waiting for a song version still switches to the song when it lands, resolves
+/// it, and stays paused until the user resumes.
+#[test]
+fn a_song_version_found_while_paused_during_initial_resolve_stays_paused() {
+    let video = typed("v", VideoType::MusicVideo);
+    let mut p = Player::new(prefs(true, true));
+    run(
+        &mut p,
+        Input::PlayTracks {
+            tracks: vec![video],
+            start: 0,
+            radio: false,
+        },
+    );
+    run(&mut p, Input::Toggle);
+    assert_eq!(p.status(), &Status::Paused);
+    assert_eq!(p.resolving(), Some(&id("v")));
+    assert!(p.can_switch_current(&id("v")));
+
+    let song = video_with_song().counterpart.unwrap();
+    let fx = p.handle(Input::SongVersion {
+        video: id("v"),
+        song: *song,
+    });
+    assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
+    assert_eq!(p.queue().current().unwrap().id, id("s"));
+    assert_eq!(p.status(), &Status::Paused);
+    assert_eq!(p.resolving(), Some(&id("s")));
+
+    // Resolving the song while paused loads it paused; resuming plays it.
+    let fx = run(&mut p, ok("s"));
+    assert!(fx.contains(&Effect::Load {
+        id: id("s"),
+        start: Duration::ZERO
+    }));
+    assert!(!fx.contains(&Effect::Play));
+    assert_eq!(p.status(), &Status::Paused);
+
+    let fx = run(&mut p, Input::Toggle);
+    assert!(fx.contains(&Effect::Play), "{fx:?}");
+    assert_eq!(p.status(), &Status::Loading);
+}
+
+/// Stream expiry re-enters `Phase::Resolving` mid-song: once a track has been announced or
+/// played, a late `SongVersion` must never swap out the current track (which is already being
+/// scrobbled and heard).
+#[test]
+fn stream_expiry_mid_song_never_switches_to_a_late_song_version() {
+    // Even if expiry hits right after AudioStarted (before any tick advances position):
+    let video = typed("v", VideoType::MusicVideo);
+    let mut p = Player::new(prefs(true, true));
+    run(
+        &mut p,
+        Input::PlayTracks {
+            tracks: vec![video.clone()],
+            start: 0,
+            radio: false,
+        },
+    );
+    run(&mut p, ok("v"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, Input::StreamExpired);
+    assert_eq!(p.resolving(), Some(&id("v")));
+    assert!(
+        !p.can_switch_current(&id("v")),
+        "announced track must not switch on re-resolve"
+    );
+    let song = video_with_song().counterpart.unwrap();
+    let fx = p.handle(Input::SongVersion {
+        video: id("v"),
+        song: (*song).clone(),
+    });
+    assert!(!fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
+    assert_eq!(p.queue().current().unwrap().id, id("v"));
+
+    // And after playing partway into the track:
+    let mut p = Player::new(prefs(true, true));
+    run(
+        &mut p,
+        Input::PlayTracks {
+            tracks: vec![video],
+            start: 0,
+            radio: false,
+        },
+    );
+    run(&mut p, ok("v"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(0), t0()));
+    run(&mut p, tick(secs(40), t0() + secs(40)));
+    run(&mut p, Input::StreamExpired);
+    assert_eq!(p.resolving(), Some(&id("v")));
+    assert!(!p.can_switch_current(&id("v")));
+    let fx = p.handle(Input::SongVersion {
+        video: id("v"),
+        song: *song,
+    });
+    assert!(!fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
+    assert_eq!(p.queue().current().unwrap().id, id("v"));
+}
+
 /// The video plays (its song version wasn't ready), and its radio starts with the video
 /// again, as its song: that's the same recording, not the next song.
 #[test]

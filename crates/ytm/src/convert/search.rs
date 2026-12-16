@@ -14,7 +14,8 @@ use ytmapi_rs::query::search::{
 };
 
 use super::explicit::{
-    album_key, has_explicit_badge, prefer_explicit_songs, prefer_marked, song_key, track_key,
+    album_bucket, has_explicit_badge, prefer_explicit, prefer_explicit_songs, same_album_edition,
+    same_song_edition, song_bucket,
 };
 use super::home::{card_author, watch_track};
 use super::playlists::{flex_column, playlist_row, runs_of};
@@ -33,8 +34,8 @@ use ytmapi_rs::query::Query;
 
 /// A row ytmapi-rs can't read is read from the raw JSON (`search_song_row`): the Songs
 /// filter also lists music videos, which have no album and no plays column. When both an
-/// explicit and clean version (or a song and its music video) appear for the same track, the
-/// explicit song is kept and promoted to the earlier slot.
+/// explicit and clean song edition appear for the same recording, the explicit song moves
+/// ahead of the clean one without dropping any row or touching video rows.
 pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
     let Some((v, extra)) = results_extra(raw)? else {
         return Ok(Vec::new());
@@ -170,7 +171,7 @@ pub fn search_albums(raw: &str) -> Result<Vec<AlbumSummary>, ApiError> {
             (album_summary(a, &extra), explicit)
         })
         .collect();
-    Ok(prefer_marked(tagged, album_key))
+    Ok(prefer_explicit(tagged, album_bucket, same_album_edition))
 }
 
 pub fn search_artists(raw: &str) -> Result<Vec<ArtistSummary>, ApiError> {
@@ -249,25 +250,19 @@ pub fn search_suggestions(raw: &str) -> Result<SearchSuggestions, ApiError> {
             results.push((res, has_explicit_badge(r, "badges")));
         }
     }
-    let songs_first: Vec<(SuggestedResult, bool)> = prefer_marked(
-        results
-            .into_iter()
-            .map(|(res, exp)| {
-                let is_song =
-                    matches!(&res.item, HomeItem::Track(t) if t.video_type == VideoType::Song);
-                ((res, exp), is_song)
-            })
-            .collect(),
-        |(res, _)| match &res.item {
-            HomeItem::Track(t) => track_key(t),
+    out.results = prefer_explicit(
+        results,
+        |res| match &res.item {
+            HomeItem::Track(t) => song_bucket(t).map(|k| (0u8, k)),
+            HomeItem::Album(a) => album_bucket(a).map(|k| (1u8, k)),
             _ => None,
         },
+        |a, b| match (&a.item, &b.item) {
+            (HomeItem::Track(x), HomeItem::Track(y)) => same_song_edition(x, y),
+            (HomeItem::Album(x), HomeItem::Album(y)) => same_album_edition(x, y),
+            _ => false,
+        },
     );
-    out.results = prefer_marked(songs_first, |res| match &res.item {
-        HomeItem::Track(t) => song_key(t).map(|k| (0u8, k)),
-        HomeItem::Album(a) => album_key(a).map(|k| (1u8, k)),
-        _ => None,
-    });
     Ok(out)
 }
 

@@ -1,18 +1,22 @@
-//! Choosing the explicit version when YouTube Music lists both explicit and clean
-//! editions (search results, suggestions, artist albums/singles, discography).
+//! Moving the explicit edition ahead of a clean edition when YouTube Music lists both
+//! (search results, search suggestions, artist albums/singles, discography).
 //!
-//! Restricted accounts receive no `MUSIC_EXPLICIT_BADGE` items from YouTube Music, so
-//! clean items with no explicit counterpart in the same list are left untouched.
+//! Lists never drop a row and never touch video rows: matching editions are only reordered
+//! within their own slots so the explicit edition comes first. Restricted accounts receive
+//! no `MUSIC_EXPLICIT_BADGE` items, so clean-only lists stay untouched.
 
 use std::collections::HashMap;
-use std::hash::Hash;
+use std::time::Duration;
 
 use featherplay_core::model::{ArtistRef, Track, VideoType};
 use serde_json::Value;
 
-use crate::AlbumSummary;
+use crate::{AlbumSummary, Release};
 
 const EXPLICIT_ICON: &str = "MUSIC_EXPLICIT_BADGE";
+/// Maximum difference between two tracks' lengths for them to count as clean/explicit
+/// editions of the same recording.
+const MAX_DURATION_DIFF: Duration = Duration::from_secs(2);
 
 /// Whether `v[field]` holds an inline `MUSIC_EXPLICIT_BADGE` (`badges` on list rows and
 /// watch-panel items, `subtitleBadges` on two-row cards).
@@ -28,7 +32,7 @@ pub(super) fn has_explicit_badge(v: &Value, field: &str) -> bool {
 
 /// Normalises a title or artist name for matching two editions of the same work:
 /// lowercased, trimmed, with internal whitespace collapsed.
-pub(super) fn norm(s: &str) -> String {
+fn norm(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for word in s.split_whitespace() {
         if !out.is_empty() {
@@ -39,214 +43,271 @@ pub(super) fn norm(s: &str) -> String {
     out
 }
 
-/// Matching key for a song or music video: `(title, artists)`. `None` when either is empty
-/// so untitled/unattributed rows never collapse into each other.
-pub(super) fn track_key(t: &Track) -> Option<(String, Vec<String>)> {
-    if !matches!(t.video_type, VideoType::Song | VideoType::MusicVideo) {
+/// Whether two artist lists refer to the same artist(s): compares `ArtistId`s when both
+/// entries have one, otherwise normalised names. Empty artist lists never match.
+fn artists_match(a: &[ArtistRef], b: &[ArtistRef]) -> bool {
+    if a.is_empty() || a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).all(|(x, y)| match (&x.id, &y.id) {
+        (Some(ix), Some(iy)) => ix == iy,
+        _ => {
+            let nx = norm(&x.name);
+            !nx.is_empty() && nx == norm(&y.name)
+        }
+    })
+}
+
+/// Whether two optional durations are close enough (within `MAX_DURATION_DIFF`) when both
+/// are known.
+fn durations_match(a: Option<Duration>, b: Option<Duration>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => x.abs_diff(y) <= MAX_DURATION_DIFF,
+        _ => true,
+    }
+}
+
+/// Bucket key for a catalogue song (`VideoType::Song` only; videos are never touched).
+pub(super) fn song_bucket(t: &Track) -> Option<String> {
+    if t.video_type != VideoType::Song || t.artists.is_empty() {
         return None;
     }
-    title_artists_key(&t.title, &t.artists)
+    let title = norm(&t.title);
+    (!title.is_empty()).then_some(title)
 }
 
-/// Matching key for an album summary: `(title, artists)`.
-pub(super) fn album_key(a: &AlbumSummary) -> Option<(String, Vec<String>)> {
-    title_artists_key(&a.title, &a.artists)
+/// Whether two catalogue songs (already in the same normalised-title bucket) are editions
+/// of the same recording: matching artists (by id when both have one, else name) and
+/// durations within 2 s when both have one.
+pub(super) fn same_song_edition(a: &Track, b: &Track) -> bool {
+    a.video_type == VideoType::Song
+        && b.video_type == VideoType::Song
+        && artists_match(&a.artists, &b.artists)
+        && durations_match(a.duration, b.duration)
 }
 
-fn title_artists_key(title: &str, artists: &[ArtistRef]) -> Option<(String, Vec<String>)> {
-    let t = norm(title);
-    if t.is_empty() {
+/// Bucket key for an album summary.
+pub(super) fn album_bucket(a: &AlbumSummary) -> Option<String> {
+    if a.artists.is_empty() {
         return None;
     }
-    let a: Vec<String> = artists
-        .iter()
-        .map(|a| norm(&a.name))
-        .filter(|n| !n.is_empty())
-        .collect();
-    if a.is_empty() {
-        return None;
+    let title = norm(&a.title);
+    (!title.is_empty()).then_some(title)
+}
+
+/// Whether two album summaries (already in the same normalised-title bucket) are editions
+/// of the same album: matching artists (by id when both have one, else name) and `single`.
+pub(super) fn same_album_edition(a: &AlbumSummary, b: &AlbumSummary) -> bool {
+    a.single == b.single && artists_match(&a.artists, &b.artists)
+}
+
+/// Bucket key for a release on an artist's discography page (all cards belong to that
+/// artist, so artist names may be omitted on cards).
+pub(super) fn release_bucket(r: &Release) -> Option<(String, Option<String>)> {
+    let title = norm(&r.album.title);
+    (!title.is_empty()).then(|| (title, r.kind.as_deref().map(norm)))
+}
+
+/// Whether two releases in the same `(title, kind)` bucket are editions of the same
+/// release: artists match when both list them, otherwise same artist page.
+pub(super) fn same_release_edition(a: &Release, b: &Release) -> bool {
+    if !a.album.artists.is_empty() && !b.album.artists.is_empty() {
+        artists_match(&a.album.artists, &b.album.artists)
+    } else {
+        true
     }
-    Some((t, a))
 }
 
-/// Matching key for a song (ATV only) in `prefer_explicit`.
-pub(super) fn song_key(t: &Track) -> Option<(String, Vec<String>)> {
-    (t.video_type == VideoType::Song)
-        .then(|| title_artists_key(&t.title, &t.artists))
-        .flatten()
-}
-
-/// When a list has both a preferred item (`preferred == true`, e.g. explicit or ATV song)
-/// and a non-preferred item (`preferred == false`) with the same key, keeps the preferred
-/// item(s) and drops the non-preferred duplicate(s), promoting the first preferred item to
-/// the earliest index any item with that key held.
+/// Moves every explicit item (`explicit == true`) ahead of any earlier clean item
+/// (`explicit == false`) in the same `bucket` that satisfies `same_edition`, shifting only
+/// those matching clean items right across their own slots.
 ///
-/// Keys with only non-preferred items (non-explicit songs, or a restricted account), keys
-/// with multiple preferred items, and items with `None` key stay untouched in their order.
-pub(super) fn prefer_marked<T, K>(
-    items: Vec<(T, bool)>,
-    mut key: impl FnMut(&T) -> Option<K>,
+/// Pure permutation: no item is ever dropped, items without a matching counterpart never
+/// move, and relative order among explicit items and among clean items is preserved.
+pub(super) fn prefer_explicit<T, B>(
+    mut items: Vec<(T, bool)>,
+    mut bucket: impl FnMut(&T) -> Option<B>,
+    mut same_edition: impl FnMut(&T, &T) -> bool,
 ) -> Vec<T>
 where
-    K: Eq + Hash,
+    B: Eq + std::hash::Hash,
 {
-    let keys: Vec<Option<K>> = items.iter().map(|(item, _)| key(item)).collect();
-    let mut earliest: HashMap<&K, usize> = HashMap::new();
-    let mut first_pref: HashMap<&K, usize> = HashMap::new();
-    for (i, ((_, pref), k)) in items.iter().zip(&keys).enumerate() {
-        let Some(k) = k.as_ref() else { continue };
-        earliest.entry(k).or_insert(i);
-        if *pref {
-            first_pref.entry(k).or_insert(i);
+    let mut buckets: HashMap<B, Vec<usize>> = HashMap::new();
+    for (i, (item, _)) in items.iter().enumerate() {
+        if let Some(b) = bucket(item) {
+            buckets.entry(b).or_default().push(i);
         }
     }
-    if first_pref.is_empty() {
-        return items.into_iter().map(|(item, _)| item).collect();
-    }
-    // Map: earliest slot index -> index of the preferred item promoted into it.
-    let mut promote_to: HashMap<usize, usize> = HashMap::new();
-    let mut promoted_from: HashMap<usize, bool> = HashMap::new();
-    for (k, &pref_idx) in &first_pref {
-        let early = earliest[k];
-        if early < pref_idx {
-            promote_to.insert(early, pref_idx);
-            promoted_from.insert(pref_idx, true);
+    for indices in buckets.into_values() {
+        if indices.len() < 2 {
+            continue;
         }
-    }
-    let has_pref: Vec<bool> = keys
-        .iter()
-        .map(|k| k.as_ref().is_some_and(|k| first_pref.contains_key(k)))
-        .collect();
-    let mut slots: Vec<Option<(T, bool)>> = items.into_iter().map(Some).collect();
-    let mut out = Vec::with_capacity(slots.len());
-    for i in 0..slots.len() {
-        if let Some(&from) = promote_to.get(&i) {
-            if let Some((item, _)) = slots[from].take() {
-                out.push(item);
+        let has_exp = indices.iter().any(|&i| items[i].1);
+        let has_clean = indices.iter().any(|&i| !items[i].1);
+        if !has_exp || !has_clean {
+            continue;
+        }
+        for pos in 0..indices.len() {
+            let exp_idx = indices[pos];
+            if !items[exp_idx].1 {
+                continue;
             }
-            continue;
+            // Matching clean items sitting earlier in this bucket.
+            let earlier_clean: Vec<usize> = indices[..pos]
+                .iter()
+                .copied()
+                .filter(|&c| !items[c].1 && same_edition(&items[c].0, &items[exp_idx].0))
+                .collect();
+            if earlier_clean.is_empty() {
+                continue;
+            }
+            // Rotate right across `[earlier_clean..., exp_idx]` so `exp_idx` lands in the
+            // earliest matching clean slot and the clean items keep their relative order.
+            let mut prev = exp_idx;
+            for &clean_idx in earlier_clean.iter().rev() {
+                items.swap(clean_idx, prev);
+                prev = clean_idx;
+            }
         }
-        if promoted_from.contains_key(&i) {
-            continue;
-        }
-        let Some((item, pref)) = slots[i].take() else {
-            continue;
-        };
-        if has_pref[i] && !pref {
-            continue;
-        }
-        out.push(item);
     }
-    out
+    items.into_iter().map(|(item, _)| item).collect()
 }
 
-/// Prefers songs (ATV) over music videos (OMV) with the same `(title, artists)`, then
-/// explicit songs over clean songs with the same `(title, artists)`.
+/// Moves explicit catalogue songs ahead of matching clean catalogue songs without dropping
+/// any rows or touching video rows.
 pub(super) fn prefer_explicit_songs(items: Vec<(Track, bool)>) -> Vec<Track> {
-    // Pass 1: if both an ATV Song and an OMV MusicVideo share `(title, artists)`, drop the
-    // OMV duplicate and promote the Song (preserving each track's explicit flag).
-    let with_song_pref: Vec<((Track, bool), bool)> = items
-        .into_iter()
-        .map(|(t, exp)| {
-            let is_song = t.video_type == VideoType::Song;
-            ((t, exp), is_song)
-        })
-        .collect();
-    let songs_first = prefer_marked(with_song_pref, |(t, _)| track_key(t));
-    // Pass 2: among ATV Songs, prefer explicit over clean.
-    prefer_marked(songs_first, song_key)
+    prefer_explicit(items, song_bucket, same_song_edition)
 }
 
 #[cfg(test)]
 mod tests {
+    use featherplay_core::model::{ArtistId, LikeStatus, TrackId};
     use proptest::prelude::*;
 
     use super::*;
 
-    #[test]
-    fn clean_ranked_above_explicit_promotes_explicit_and_drops_clean() {
-        let items = vec![
-            (("a", "clean"), false),
-            (("b", "other"), false),
-            (("a", "explicit"), true),
-        ];
-        let out = prefer_marked(items, |(k, _)| Some(*k));
-        assert_eq!(out, vec![("a", "explicit"), ("b", "other")]);
+    fn song(id: &str, title: &str, artist_id: Option<&str>, artist: &str, secs: u64) -> Track {
+        Track {
+            id: TrackId(id.into()),
+            title: title.into(),
+            artists: vec![ArtistRef {
+                id: artist_id.map(|s| ArtistId(s.into())),
+                name: artist.into(),
+            }],
+            album: None,
+            duration: Some(Duration::from_secs(secs)),
+            video_type: VideoType::Song,
+            thumbnail: None,
+            like: LikeStatus::Indifferent,
+            counterpart: None,
+            library: None,
+        }
     }
 
     #[test]
-    fn explicit_ranked_above_clean_drops_clean() {
+    fn clean_before_explicit_moves_explicit_first_without_dropping_any_row() {
         let items = vec![
-            (("a", "explicit"), true),
-            (("a", "clean"), false),
-            (("b", "other"), false),
+            (
+                song("clean", "Without Me", Some("UC1"), "Eminem", 291),
+                false,
+            ),
+            (
+                song("other", "Lose Yourself", Some("UC1"), "Eminem", 321),
+                false,
+            ),
+            (song("exp", "Without Me", Some("UC1"), "Eminem", 290), true),
         ];
-        let out = prefer_marked(items, |(k, _)| Some(*k));
-        assert_eq!(out, vec![("a", "explicit"), ("b", "other")]);
+        let out = prefer_explicit_songs(items);
+        let ids: Vec<&str> = out.iter().map(|t| t.id.0.as_str()).collect();
+        assert_eq!(ids, ["exp", "other", "clean"]);
     }
 
     #[test]
-    fn clean_only_and_multiple_explicit_editions_are_kept() {
+    fn different_artist_ids_or_durations_over_2s_do_not_match() {
         let items = vec![
-            (("a", "clean1"), false),
-            (("b", "exp1"), true),
-            (("a", "clean2"), false),
-            (("b", "exp2"), true),
+            (
+                song("other_artist", "Track", Some("UC_A"), "Same", 200),
+                false,
+            ),
+            (
+                song("radio_edit", "Track", Some("UC_B"), "Same", 180),
+                false,
+            ),
+            (
+                song("clean_same", "Track", Some("UC_B"), "Same", 202),
+                false,
+            ),
+            (song("exp_same", "Track", Some("UC_B"), "Same", 200), true),
         ];
-        let out = prefer_marked(items, |(k, _)| Some(*k));
+        let out = prefer_explicit_songs(items);
+        let ids: Vec<&str> = out.iter().map(|t| t.id.0.as_str()).collect();
         assert_eq!(
-            out,
-            vec![
-                ("a", "clean1"),
-                ("b", "exp1"),
-                ("a", "clean2"),
-                ("b", "exp2")
-            ]
+            ids,
+            ["other_artist", "radio_edit", "exp_same", "clean_same"]
         );
     }
 
+    #[test]
+    fn video_rows_are_never_reordered_or_dropped() {
+        let mut mv = song("omv", "Without Me", Some("UC1"), "Eminem", 291);
+        mv.video_type = VideoType::MusicVideo;
+        let exp = song("atv", "Without Me", Some("UC1"), "Eminem", 291);
+        let out = prefer_explicit_songs(vec![(mv, false), (exp, true)]);
+        let ids: Vec<&str> = out.iter().map(|t| t.id.0.as_str()).collect();
+        assert_eq!(ids, ["omv", "atv"]);
+    }
+
     proptest! {
+        /// `prefer_explicit` never removes or duplicates a row, only permutes within a key,
+        /// places every explicit item ahead of every clean item of the same key, and keeps
+        /// relative order among explicit items and among clean items.
         #[test]
-        fn prefer_marked_invariants(
+        fn prefer_explicit_is_a_within_key_permutation(
             input in prop::collection::vec((prop::option::of(0u8..6), any::<bool>()), 0..40)
         ) {
             let tagged: Vec<_> = input
                 .iter()
                 .enumerate()
-                .map(|(i, &(k, p))| ((i, k, p), p))
+                .map(|(i, &(k, exp))| ((i, k, exp), exp))
                 .collect();
-            let out = prefer_marked(tagged, |&(_, k, _)| k);
-            prop_assert!(out.len() <= input.len());
+            let out = prefer_explicit(tagged, |&(_, k, _)| k, |a, b| a.1 == b.1);
 
-            let explicit_keys: std::collections::HashSet<u8> = input
-                .iter()
-                .filter_map(|&(k, p)| p.then_some(k).flatten())
-                .collect();
+            // Exact same length and exact same multiset of rows (a permutation).
+            prop_assert_eq!(out.len(), input.len());
+            let mut in_ids: Vec<usize> = (0..input.len()).collect();
+            let mut out_ids: Vec<usize> = out.iter().map(|&(i, ..)| i).collect();
+            out_ids.sort_unstable();
+            in_ids.sort_unstable();
+            prop_assert_eq!(out_ids, in_ids);
 
-            // Every preferred item survives, and no non-preferred duplicate of an explicit key survives.
-            let expected_explicit: usize = input.iter().filter(|&&(_, p)| p).count();
-            let actual_explicit: usize = out.iter().filter(|&&(_, _, p)| p).count();
-            prop_assert_eq!(actual_explicit, expected_explicit);
-            for &(_, k, p) in &out {
-                if let Some(k) = k
-                    && explicit_keys.contains(&k)
-                {
-                    prop_assert!(p, "clean duplicate of explicit key {k} survived");
+            // Key at every slot is unchanged: items only move within their own key's slots.
+            for (slot, &(orig_i, k, exp)) in out.iter().enumerate() {
+                prop_assert_eq!(k, input[slot].0);
+                prop_assert_eq!(exp, input[orig_i].1);
+                if k.is_none() {
+                    prop_assert_eq!(orig_i, slot);
                 }
             }
-            // Items with no explicit key (clean-only or None) keep their exact original relative order.
-            let unaffected_in: Vec<usize> = input
-                .iter()
-                .enumerate()
-                .filter(|&(_, &(k, _))| k.is_none_or(|k| !explicit_keys.contains(&k)))
-                .map(|(i, _)| i)
-                .collect();
-            let unaffected_out: Vec<usize> = out
-                .iter()
-                .filter(|&&(_, k, _)| k.is_none_or(|k| !explicit_keys.contains(&k)))
-                .map(|&(i, _, _)| i)
-                .collect();
-            prop_assert_eq!(unaffected_out, unaffected_in);
+
+            // Within each key: all explicit items come before all clean items, preserving
+            // relative order within each group.
+            for key in 0u8..6 {
+                let group: Vec<(usize, bool)> = out
+                    .iter()
+                    .filter_map(|&(i, k, exp)| (k == Some(key)).then_some((i, exp)))
+                    .collect();
+                let seen_clean_before_exp = group
+                    .iter()
+                    .skip_while(|&&(_, exp)| exp)
+                    .any(|&(_, exp)| exp);
+                prop_assert!(!seen_clean_before_exp, "explicit after clean for key {key}");
+                let exp_indices: Vec<usize> =
+                    group.iter().filter(|&&(_, e)| e).map(|&(i, _)| i).collect();
+                let clean_indices: Vec<usize> =
+                    group.iter().filter(|&&(_, e)| !e).map(|&(i, _)| i).collect();
+                prop_assert!(exp_indices.windows(2).all(|w| w[0] < w[1]));
+                prop_assert!(clean_indices.windows(2).all(|w| w[0] < w[1]));
+            }
         }
     }
 }

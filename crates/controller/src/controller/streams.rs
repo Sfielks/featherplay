@@ -930,7 +930,8 @@ impl Controller {
         }
         // A clicked music video whose song version hasn't been checked yet: look up its
         // counterpart first so the explicit song plays instead of a clean music video edit.
-        if waits_to_play(&self.player, &id)
+        // Never defer a mid-song re-resolve (after expiry or a seek).
+        if self.player.can_switch_current(&id)
             && let Some(current) = self.player.queue().current().cloned()
             && current.id == id
             && self.look_up_song_version_urgent(&current)

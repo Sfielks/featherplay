@@ -286,6 +286,7 @@ impl Controller {
                 forget_library(&self.paths);
                 self.api = Some(api.clone());
                 self.ui.catalog.set(Source::Live(api));
+                self.song_versions.clear_missing();
                 // No identity is saved now: the window asks which one when there are several,
                 // holding the sign-in until it's chosen (`account_picker`).
                 (self.ui.events)(UiEvent::AskIdentity);

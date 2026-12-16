@@ -14,15 +14,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
-- **Explicit songs now play instead of clean edits or censored music videos**: when YouTube Music
-  lists both an explicit edition (`MUSIC_EXPLICIT_BADGE`) and a clean edition (or a song and its
-  music video) in Search, search suggestions, an artist's releases or discography, featherplay
-  keeps the explicit song or album in the earlier slot and drops the clean duplicate (leaving
-  clean-only lists untouched for restricted accounts). "Prefer song versions" also now looks up
-  a visible, hovered or clicked music video's song counterpart before resolving the video's own
-  stream, upgrades a still-resolving clicked video or a preloading next track to its song
-  version once found, and stops throwing away a known song version when the video's stream was
-  already cached.
+- **Explicit songs play as explicit**: when YouTube Music has both editions, the explicit one
+  comes first, and music videos (often radio edits) switch to their song version more reliably.
 - **The mini player's lyrics use about 40 % less CPU when moving to the next line** (with visual
   effects on at 240 Hz, and about 30 % less at 60 Hz): easing blurs now step in fine increments
   that reuse their cached image between steps, blurred lines fade their brightness through the

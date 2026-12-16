@@ -8,7 +8,7 @@ use ytmapi_rs::common::{ArtistChannelID, Explicit, YoutubeID};
 use ytmapi_rs::parse::{AlbumResult, GetArtist};
 use ytmapi_rs::query::GetArtistQuery;
 
-use super::explicit::{album_key, has_explicit_badge, prefer_marked};
+use super::explicit::{album_bucket, has_explicit_badge, prefer_explicit, same_album_edition};
 use super::explore::base64;
 use super::home::{card_views, channel_item, shelf_of};
 use super::library::{header_save, row_library, subscription};
@@ -320,7 +320,7 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         no_subscribe: false,
     };
     shelves_into(&mut artist, shelves, &me, &mut explicit_albums);
-    artist.albums = prefer_marked(
+    artist.albums = prefer_explicit(
         artist
             .albums
             .into_iter()
@@ -329,9 +329,10 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
                 (a, exp)
             })
             .collect(),
-        album_key,
+        album_bucket,
+        same_album_edition,
     );
-    artist.singles = prefer_marked(
+    artist.singles = prefer_explicit(
         artist
             .singles
             .into_iter()
@@ -340,7 +341,8 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
                 (a, exp)
             })
             .collect(),
-        album_key,
+        album_bucket,
+        same_album_edition,
     );
     Ok(artist)
 }

@@ -211,6 +211,7 @@ impl Controller {
                 self.unreachable = None;
                 self.api = Some(api.clone());
                 self.ui.catalog.set(Source::Live(api));
+                self.song_versions.clear_missing();
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.check_identity();
             }

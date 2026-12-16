@@ -19,10 +19,10 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
 
 use featherplay_core::model::{Track, TrackId, VideoType};
-use featherplay_core::player::Input;
+use featherplay_core::player::{Input, Player};
 use featherplay_ytm::ApiError;
 
-use super::streams::waits_to_play;
+use super::streams::Streams;
 use super::{Controller, Msg};
 use crate::catalog::Source;
 
@@ -89,6 +89,12 @@ impl SongVersions {
 
     pub fn started(&mut self, video: &TrackId) {
         self.running.push(video.clone());
+    }
+
+    /// Drops cached "no song version" entries while keeping discovered song versions. Called
+    /// when signing in so missing counterparts from a guest or previous session don't stick.
+    pub fn clear_missing(&mut self) {
+        self.known.retain(|(_, song)| song.is_some());
     }
 
     /// What a watch playlist says: each music video in it has the song version it names,
@@ -170,15 +176,28 @@ pub(super) fn with_song_versions(mut input: Input, known: &SongVersions) -> Inpu
 }
 
 impl Controller {
+    /// Whether the catalogue can return song-version counterparts: signed in (or fixtures).
+    /// Signed-out watch playlists omit counterparts, so learning or looking up as a guest
+    /// would cache false "none"s across a later sign-in.
+    fn catalog_has_counterparts(&self) -> bool {
+        matches!(
+            self.ui.catalog.source(),
+            Source::Live(_) | Source::Fixtures(_)
+        )
+    }
+
     /// Whether song-version lookups can return a counterpart: "Prefer song versions" is on
-    /// and the catalogue is signed in (or fixtures). Signed-out watch playlists carry no
-    /// counterparts, so asking as a guest would cache false "none"s across a later sign-in.
+    /// and the catalogue is signed in (or fixtures).
     fn can_look_up_song_versions(&self) -> bool {
-        self.settings.prefer_song_versions
-            && matches!(
-                self.ui.catalog.source(),
-                Source::Live(_) | Source::Fixtures(_)
-            )
+        self.settings.prefer_song_versions && self.catalog_has_counterparts()
+    }
+
+    /// Learns counterparts from a watch playlist (radio or continuation) only while signed in
+    /// (or fixtures), so guest answers never cache missing counterparts across a sign-in.
+    pub(super) fn learn_song_versions(&mut self, tracks: &[Track]) {
+        if self.catalog_has_counterparts() {
+            self.song_versions.learn(tracks);
+        }
     }
 
     /// Whether `t` is a music video whose song version is still unknown and worth waiting
@@ -275,15 +294,22 @@ impl Controller {
     }
 
     /// If `Controller::resolve` deferred resolving `video` while waiting for its song
-    /// version lookup and no song version is taking its place, resolve `video` now.
+    /// version lookup and no song version is taking its place, resolve `video` now, even if
+    /// the user paused during the lookup, so resuming can play rather than staying stuck in
+    /// `Loading`.
     fn resume_deferred_video(&mut self, video: TrackId) {
-        if waits_to_play(&self.player, &video)
-            && self.streams.resolve_of(&video).is_none()
+        if should_resume_deferred(&self.player, &self.streams, &video)
             && let Some(input) = self.resolve(video)
         {
             self.input(input);
         }
     }
+}
+
+/// Whether `video` is still the current track waiting on a deferred stream resolve (including
+/// while paused during the lookup) and no stream resolve is already running for it.
+fn should_resume_deferred(player: &Player, streams: &Streams, video: &TrackId) -> bool {
+    player.resolving() == Some(video) && streams.resolve_of(video).is_none()
 }
 
 #[cfg(test)]
@@ -418,5 +444,72 @@ mod tests {
         s.prune_expired(t0 + RADIO_FRESH);
         assert_eq!(s.radios.len(), 1);
         assert_eq!(s.radios[0].0, id("fresh"));
+    }
+
+    /// Pausing during a deferred song-version lookup that returns no song must still resume
+    /// resolving the video so a later resume plays instead of getting stuck in `Loading`.
+    #[test]
+    fn pausing_during_a_deferred_lookup_still_resolves_the_video() {
+        use featherplay_core::player::{Effect, PlaybackPrefs, Status, StreamInfo};
+
+        let mut player = Player::new(PlaybackPrefs {
+            prefer_song_versions: true,
+            skip_non_music_in_radio: true,
+            scrobble_other_media: false,
+            list_end: Default::default(),
+            skip_disliked: true,
+            crossfade: None,
+            fade_on_skip: false,
+            speed_percent: 100,
+        });
+        let streams = Streams::default();
+
+        // Click on a music video -> enters Phase::Resolving; Controller defers stream resolve.
+        let fx = player.handle(play(typed("v", VideoType::MusicVideo)));
+        assert!(fx.contains(&Effect::Resolve(id("v"))));
+        // User pauses while the song-version lookup is still in flight.
+        player.handle(Input::Toggle);
+        assert_eq!(player.status(), &Status::Paused);
+
+        // Lookup returns None: deferred resolve must still proceed while paused.
+        assert!(
+            should_resume_deferred(&player, &streams, &id("v")),
+            "paused resolve must still be resumed when the lookup finds no song"
+        );
+
+        // Once the video resolves while paused, it loads paused and resuming plays it.
+        let fx = player.handle(Input::Resolved {
+            id: id("v"),
+            result: Ok(StreamInfo {
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+                duration: Some(Duration::from_secs(200)),
+            }),
+        });
+        assert!(fx.contains(&Effect::Load {
+            id: id("v"),
+            start: Duration::ZERO
+        }));
+        assert!(!fx.contains(&Effect::Play));
+        assert_eq!(player.status(), &Status::Paused);
+
+        let fx = player.handle(Input::Toggle);
+        assert!(fx.contains(&Effect::Play), "resume plays the loaded video");
+        assert_eq!(player.status(), &Status::Loading);
+    }
+
+    #[test]
+    fn clear_missing_drops_none_entries_and_keeps_known_songs() {
+        let mut s = found();
+        s.done(&id("missing"), None, Instant::now());
+        assert!(s.is_known(&id("v")));
+        assert!(s.is_known(&id("missing")));
+
+        s.clear_missing();
+        assert!(s.is_known(&id("v")), "known song version stays");
+        assert!(
+            !s.is_known(&id("missing")),
+            "missing entry cleared so sign-in can look it up"
+        );
+        assert!(s.wants(&typed("missing", VideoType::MusicVideo)));
     }
 }

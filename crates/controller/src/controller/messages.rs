@@ -173,7 +173,7 @@ impl Controller {
             Msg::Continuation(last, result) => match result {
                 Ok(tracks) => {
                     log!("continuation after {}: {} tracks", last.0, tracks.len());
-                    self.song_versions.learn(&tracks);
+                    self.learn_song_versions(&tracks);
                     Input::ContinuationLoaded(last, tracks)
                 }
                 Err(e) => {
@@ -249,7 +249,7 @@ impl Controller {
             }
             Msg::Radio(seed, result) => match result {
                 Ok(tracks) if !tracks.is_empty() => {
-                    self.song_versions.learn(&tracks);
+                    self.learn_song_versions(&tracks);
                     let start = tracks.iter().position(|t| t.id == seed).unwrap_or(0);
                     log!("radio for {}: {} tracks", seed.0, tracks.len());
                     self.playing_from = playing_from(&tracks, start, true);

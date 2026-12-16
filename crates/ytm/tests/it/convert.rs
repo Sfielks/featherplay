@@ -1805,8 +1805,8 @@ fn explicit_badge() -> Value {
 }
 
 /// When Search (Songs) lists both a clean version and an explicit version of the same song,
-/// the explicit one is kept at the earlier position and the clean duplicate is dropped;
-/// clean-only songs stay as they were (so restricted accounts aren't emptied).
+/// the explicit one moves ahead of the clean one without dropping any row; clean-only songs
+/// stay as they were (so restricted accounts aren't emptied).
 #[test]
 fn search_songs_prefers_explicit_over_clean_duplicate() {
     let mut v: Value = serde_json::from_str(&fixture("search_songs")).unwrap();
@@ -1840,16 +1840,16 @@ fn search_songs_prefers_explicit_over_clean_duplicate() {
     rows.insert(2, explicit_row);
 
     let songs = convert::search_songs(&v.to_string()).expect("parse");
-    assert_eq!(songs[0].id.0, exp_id, "explicit promoted to slot 0");
-    assert!(
-        !songs.iter().any(|t| t.id.0 == clean_id),
-        "clean duplicate dropped"
+    assert_eq!(songs.len(), 21, "no row is dropped");
+    assert_eq!(songs[0].id.0, exp_id, "explicit moved to slot 0");
+    assert_eq!(
+        songs[2].id.0, clean_id,
+        "clean edition shifted into the explicit row's old slot"
     );
-    assert_eq!(songs.len(), 20, "all other clean-only songs kept");
 }
 
 /// When Search (Albums) or an Artist page lists both clean and explicit editions of the same
-/// album, the explicit edition is kept at the earlier position and the clean duplicate dropped.
+/// album, the explicit edition moves ahead of the clean one without dropping any row.
 #[test]
 fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
     // Search albums: clean at 0, explicit twin at 2.
@@ -1883,11 +1883,15 @@ fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
     r["badges"] = json!([explicit_badge()]);
     rows.insert(2, explicit_row);
 
+    let before = convert::search_albums(&fixture("search_albums"))
+        .expect("parse")
+        .len();
     let albums = convert::search_albums(&v.to_string()).expect("parse");
-    assert_eq!(albums[0].id.0, exp_id, "explicit album promoted to slot 0");
-    assert!(
-        !albums.iter().any(|a| a.id.0 == clean_id),
-        "clean duplicate album dropped"
+    assert_eq!(albums.len(), before + 1, "no album row is dropped");
+    assert_eq!(albums[0].id.0, exp_id, "explicit album moved to slot 0");
+    assert_eq!(
+        albums[2].id.0, clean_id,
+        "clean edition kept after explicit"
     );
 
     // Artist page: clean album card at 0, explicit twin at 1.
@@ -1928,14 +1932,24 @@ fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
     cr["subtitleBadges"] = json!([explicit_badge()]);
     cards.insert(1, exp_card);
 
+    let before_artist = convert::artist(&fixture("artist"))
+        .expect("parse")
+        .albums
+        .len();
     let artist = convert::artist(&av.to_string()).expect("parse");
+    assert_eq!(
+        artist.albums.len(),
+        before_artist + 1,
+        "no artist album dropped"
+    );
     assert_eq!(artist.albums[0].id.0, exp_card_id);
-    assert!(!artist.albums.iter().any(|a| a.id.0 == clean_card_id));
+    assert_eq!(artist.albums[1].id.0, clean_card_id);
 }
 
-/// Search suggestions prefer an explicit ATV song over a clean duplicate or OMV duplicate.
+/// Search suggestions move an explicit ATV song ahead of a clean duplicate without dropping
+/// rows or reordering music videos.
 #[test]
-fn search_suggestions_prefers_explicit_song_over_clean_or_video() {
+fn search_suggestions_moves_explicit_song_ahead_without_dropping() {
     let raw = json!({
         "contents": [{
             "searchSuggestionsSectionRenderer": {
@@ -1982,17 +1996,22 @@ fn search_suggestions_prefers_explicit_song_over_clean_or_video() {
         }]
     });
     let sugg = convert::search_suggestions(&raw.to_string()).expect("parse");
-    assert_eq!(sugg.results.len(), 1);
-    match &sugg.results[0].item {
-        HomeItem::Track(t) => assert_eq!(t.id.0, "EXPLICIT_ID"),
-        other => panic!("expected track, got {other:?}"),
-    }
+    assert_eq!(sugg.results.len(), 2, "both editions kept");
+    let ids: Vec<&str> = sugg
+        .results
+        .iter()
+        .map(|r| match &r.item {
+            HomeItem::Track(t) => t.id.0.as_str(),
+            other => panic!("expected track, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(ids, ["EXPLICIT_ID", "CLEAN_ID"]);
 }
 
-/// When Search (Songs) lists a music video (OMV) before the song (ATV) of the same track,
-/// the song is promoted and the music video duplicate is dropped.
+/// Search (Songs) never reorders or drops music video (OMV) rows relative to song (ATV) rows;
+/// switching from a video to its song happens at play time through "Prefer song versions".
 #[test]
-fn search_songs_prefers_song_over_music_video_duplicate() {
+fn search_songs_leaves_music_video_rows_untouched() {
     let mut v: Value = serde_json::from_str(&fixture("search_songs")).unwrap();
     let rows = v
         .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
@@ -2026,16 +2045,15 @@ fn search_songs_prefers_song_over_music_video_duplicate() {
     rows.insert(0, omv_row);
 
     let songs = convert::search_songs(&v.to_string()).expect("parse");
-    assert_eq!(songs[0].id.0, atv_id, "ATV song promoted over OMV");
-    assert_eq!(songs[0].video_type, VideoType::Song);
-    assert!(
-        !songs.iter().any(|t| t.id.0 == omv_id),
-        "OMV duplicate dropped"
-    );
+    assert_eq!(songs.len(), 21, "neither video nor song dropped");
+    assert_eq!(songs[0].id.0, omv_id, "video stays where YouTube listed it");
+    assert_eq!(songs[0].video_type, VideoType::MusicVideo);
+    assert_eq!(songs[1].id.0, atv_id, "song stays right behind it");
+    assert_eq!(songs[1].video_type, VideoType::Song);
 }
 
-/// An artist's discography grid prefers the explicit edition when both editions of a release
-/// appear side by side.
+/// An artist's discography grid moves the explicit edition ahead of a clean edition without
+/// dropping any row.
 #[test]
 fn discography_prefers_explicit_release_over_clean_duplicate() {
     let mut v: Value = serde_json::from_str(&fixture("artist_releases")).unwrap();
@@ -2069,7 +2087,12 @@ fn discography_prefers_explicit_release_over_clean_duplicate() {
     cr["subtitleBadges"] = json!([explicit_badge()]);
     items.insert(1, exp_card);
 
+    let before = convert::artist_releases(&fixture("artist_releases"))
+        .expect("parse")
+        .items
+        .len();
     let releases = convert::artist_releases(&v.to_string()).expect("parse");
+    assert_eq!(releases.items.len(), before + 1, "no release row dropped");
     assert_eq!(releases.items[0].album.id.0, exp_id);
-    assert!(!releases.items.iter().any(|r| r.album.id.0 == clean_id));
+    assert_eq!(releases.items[1].album.id.0, clean_id);
 }
