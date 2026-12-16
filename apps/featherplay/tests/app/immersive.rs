@@ -809,3 +809,32 @@ fn karaoke_lets_the_old_line_go_sooner_than_the_new_one_comes() {
         "the old line still showed past 240 ms"
     );
 }
+
+#[test]
+fn karaoke_shows_a_short_gap_with_the_regular_views_cue() {
+    let scene = scene();
+    let data = scene.ui.global::<LyricsData>();
+    // A spacer line after the one sung, played as a gap.
+    let gap = next_sung(&scene, sung_line(&scene));
+    let mut lines: Vec<slint::SharedString> = data.get_lines().iter().collect();
+    lines[gap] = "".into();
+    data.set_lines(ModelRc::new(VecModel::from(lines)));
+    data.set_current(gap as i32);
+    data.set_instrumental_line(gap as i32);
+    data.set_instrumental_gap(true);
+    scene.settle();
+    enter_karaoke(&scene);
+    let stage = scene.ui.global::<NowPlayingData>().get_stage_box();
+    let cue = label::rects(&scene, "Instrumental");
+    assert_eq!(cue.len(), 1, "no gap cue in karaoke: {cue:?}");
+    let c = cue[0].center();
+    assert!(
+        (c.x - (stage.x + stage.lw / 2.0)).abs() < 40.0
+            && (c.y - (stage.y + stage.lh / 2.0)).abs() < 20.0,
+        "the cue isn't centred: {c:?} in {stage:?}"
+    );
+    assert!(
+        visible_lines(&scene).is_empty(),
+        "a sung line shows in the gap"
+    );
+}

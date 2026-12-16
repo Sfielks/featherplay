@@ -579,12 +579,12 @@ export component LyricLine inherits Rectangle {
     }
     // Its changes ease: on screen, and not catching up (`LyricsData.catching-up`).
     property <bool> easing: root.on-screen && !LyricsData.catching-up;
-    // Karaoke: 1 on the line being sung, fading to 0 for the one it replaces; every other
-    // line stays at 0, so none shows dimly behind it. The old line leaves sooner (`t-line` x
-    // 0.6) than the new one comes in (`t-line`).
+    // Karaoke: 1 on the line being sung (or the gap being played, with its cue), fading to 0 for
+    // the one it replaces; every other line stays at 0, so none shows dimly behind it. The old
+    // line leaves sooner (`t-line` x 0.6) than the new one comes in (`t-line`).
     // It follows the line being sung in either mode (read only in karaoke), so going into
     // karaoke shows the line at once, under the stage's own fade (`NowPlayingPage.swap-k`).
-    property <float> karaoke-k: root.current-line && !root.gap ? 1 : 0;
+    property <float> karaoke-k: root.current-line ? 1 : 0;
     animate karaoke-k { duration: root.easing && Theme.moving ? (root.current-line ? Theme.t-line : Theme.t-line * 0.6) : 0ms; easing: Curves.ease-out; }
     // The line as shown: the view's reveal, and in karaoke its own fade in and out.
     property <float> shown-k: root.reveal * (root.karaoke ? root.karaoke-k : 1);
@@ -725,9 +725,9 @@ export component LyricLine inherits Rectangle {
         // Active empty spacer row (e.g. instrumental intro/interlude between verses): show a
         // quiet inline cue instead of an empty chasm so synced playback never looks stuck.
         // At most as tall as the row and the padding of the lines on either side of it: the
-        // side tab's Small size has rows of 10 px.
+        // side tab's Small size has rows of 10 px. Centred in karaoke.
         if root.gap && root.current-line && !root.plain && !root.mini && root.shown-k > 0: Rectangle {
-            x: Theme.s3;
+            x: root.centered ? (parent.width - self.width) / 2 : Theme.s3;
             y: (parent.height - self.height) / 2;
             width: gap-cue.preferred-width;
             height: min(20px, parent.height + root.size / 3);
