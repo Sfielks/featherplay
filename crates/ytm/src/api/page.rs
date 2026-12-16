@@ -4,8 +4,8 @@
 //! ytmapi-rs 0.3.3's `BrowserToken::from_str` reads the whole page (~670 KB) before it looks.
 //! The version is in its first ~25 KB, which the server sends at once; the rest (the page's
 //! own data) follows several hundred ms later. Stopping at the version signs in that much
-//! sooner and leaves the link to the requests the start waits for. The answers are
-//! `from_str`'s as `map_error` sorts them.
+//! sooner and leaves the link to the requests the start waits for. A consent or error page
+//! without the version says nothing about whether the account is signed in.
 
 use ytmapi_rs::auth::BrowserToken;
 
@@ -22,14 +22,14 @@ const MARKER: &[u8] = b"INNERTUBE_CLIENT_VERSION\":\"";
 const UNSUPPORTED: &[u8] = b"Sorry, YouTube Music is not optimised for your browser. Check for updates or try Google Chrome.";
 
 /// Signs in with `cookies` over `http` (its identity headers go too): one request for
-/// `url`'s page, dropped once the version is in. No `SAPISID` cookie or no version on the
-/// page: `AuthExpired`; a failed request: `Network`.
+/// `url`'s page, dropped once the version is in. No signing cookie is an expired session.
+/// An unreadable page is a connection or parse failure.
 pub(super) async fn sign_in(
     http: &reqwest::Client,
     url: &str,
     cookies: &str,
-) -> Result<BrowserToken, ApiError> {
-    let sapisid = sapisid(cookies).ok_or(ApiError::AuthExpired)?;
+) -> Result<String, ApiError> {
+    sapisid(cookies).ok_or(ApiError::AuthExpired)?;
     let network = |e: reqwest::Error| ApiError::Network(e.to_string());
     let mut page = http
         .get(url)
@@ -38,21 +38,32 @@ pub(super) async fn sign_in(
         .send()
         .await
         .map_err(network)?;
+    if !page.status().is_success() {
+        return Err(ApiError::Network(format!(
+            "sign-in page: status {}",
+            page.status()
+        )));
+    }
     let mut scan = VersionScan::default();
     while let Some(piece) = page.chunk().await.map_err(network)? {
         if let Some(found) = scan.push(&piece) {
-            return token(cookies, sapisid, &found?);
+            return found;
         }
     }
     Err(scan.end())
 }
 
-/// The `SAPISID` cookie's value, as `from_str` reads it.
+/// The signing cookie, including when it comes last. Like the browser, fall back
+/// to the third-party equivalent if SAPISID is absent.
 pub(super) fn sapisid(cookies: &str) -> Option<&str> {
-    cookies
-        .split_once("SAPISID=")
-        .and_then(|(_, rest)| rest.split_once(';'))
-        .map(|(value, _)| value)
+    ["SAPISID", "__Secure-3PAPISID"]
+        .into_iter()
+        .find_map(|name| {
+            cookies
+                .split(';')
+                .filter_map(|p| p.trim().split_once('='))
+                .find_map(|(key, value)| (key == name && !value.is_empty()).then_some(value))
+        })
 }
 
 /// A `BrowserToken` from its parts. ytmapi-rs 0.3.3 builds one only from the page's
@@ -113,9 +124,13 @@ impl VersionScan {
         if find(&self.page, UNSUPPORTED).is_some() {
             unsupported()
         } else {
-            ApiError::AuthExpired
+            missing_version()
         }
     }
+}
+
+fn missing_version() -> ApiError {
+    ApiError::Parse("no client version on the sign-in page".into())
 }
 
 fn unsupported() -> ApiError {
@@ -133,7 +148,6 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use proptest::prelude::*;
-    use ytmapi_rs::auth::AuthToken;
 
     use super::*;
 
@@ -157,7 +171,7 @@ mod tests {
         text.split_once("INNERTUBE_CLIENT_VERSION\":\"")
             .and_then(|(_, rest)| rest.split_once('"'))
             .map(|(v, _)| v.to_string())
-            .ok_or(ApiError::AuthExpired)
+            .ok_or_else(missing_version)
     }
 
     /// Pages made of the pieces that matter: markers, quotes, versions, the refusal, filler.
@@ -228,14 +242,14 @@ mod tests {
         let url = slow_page();
         let http = reqwest::Client::new();
         let t = Instant::now();
-        let token = sign_in(&http, &url, "SAPISID=abc; HSID=x;")
+        let version = sign_in(&http, &url, "SAPISID=abc; HSID=x;")
             .await
             .expect("signed in");
         assert!(
             t.elapsed() < Duration::from_secs(5),
             "waited for the page's rest"
         );
-        assert_eq!(token.client_version(), "1.20261130.07.00");
+        assert_eq!(version, "1.20261130.07.00");
     }
 
     #[tokio::test]

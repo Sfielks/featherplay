@@ -31,7 +31,26 @@ pub(super) fn http_client_with(
     identity: &Identity,
     timeout: Duration,
 ) -> Result<reqwest::Client, ApiError> {
-    featherplay_proxy::client()
+    build(identity, timeout, None)
+}
+
+pub(super) fn account_http(
+    identity: &Identity,
+    cookies: &std::sync::Arc<super::cookies::Cookies>,
+) -> Result<reqwest::Client, ApiError> {
+    build(identity, TIMEOUT, Some(cookies))
+}
+
+fn build(
+    identity: &Identity,
+    timeout: Duration,
+    cookies: Option<&std::sync::Arc<super::cookies::Cookies>>,
+) -> Result<reqwest::Client, ApiError> {
+    let mut builder = featherplay_proxy::client();
+    if let Some(cookies) = cookies {
+        builder = builder.cookie_provider(cookies.clone());
+    }
+    builder
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(timeout)
         .pool_max_idle_per_host(2)
@@ -129,6 +148,33 @@ fn error_code(raw: &str) -> Option<u64> {
         .ok()
         .and_then(|r| r.error)
         .and_then(|e| e.code)
+}
+
+/// ytmapi-rs hands us only the body. Keep a normal signed-in page on the fast
+/// path, and verify any negative signal against the JSON before retrying.
+pub(super) fn denied(raw: &str) -> bool {
+    let body = raw.trim_start().strip_prefix(")]}'").unwrap_or(raw);
+    if body.contains(r#""error""#) && matches!(error_code(body), Some(401 | 403)) {
+        return true;
+    }
+    if body.contains(r#""logged_in""#)
+        && !body.contains(r#""key":"logged_in","value":"1""#)
+        && crate::convert::logged_in(body) == Some(false)
+    {
+        return true;
+    }
+    if body.contains(r#""loggedOut""#)
+        && !body.contains(r#""loggedOut":false"#)
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(body)
+    {
+        return v
+            .get("data")
+            .unwrap_or(&v)
+            .pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+    }
+    false
 }
 
 /// An error answer to a signed-in request that a fresh client version might fix: any but a

@@ -33,20 +33,23 @@ ways in:
   installed, it reads **Use your browser**, "None found that featherplay can open", and
   **Why?** lists the ones it can open.
 - **Paste from any browser** works with every browser, through its developer tools:
-  1. Open music.youtube.com in your browser, signed in.
+  1. Open music.youtube.com in a private window and sign in.
   2. Press F12, open the Network tab, type browse in its filter and reload the page.
   3. Right-click the browse request, pick Copy and then Copy as cURL, then paste it into the field.
+
+  Close the private window after copying. Leaving YouTube open in the same browser session
+  can invalidate the copy you pasted.
 
   It takes **Copy as cURL** (bash or cmd) or **Copy as PowerShell** from Chrome, Edge, Brave
   or Firefox, a bare `Cookie` header, or the contents of a `cookies.txt` file, as
   cookie-export extensions and yt-dlp's `--cookies` write it; featherplay keeps only the
-  YouTube cookies that haven't expired. A pasted session can stop working after a while,
-  because the browser keeps renewing its own copy. On Linux with no browser featherplay can
+  YouTube cookies that haven't expired. On Linux with no browser featherplay can
   open, this option is open already.
 
 featherplay never reads your password, and the main window never contains a browser. It keeps
 the session in Windows Credential Manager, or on Linux in your desktop's keyring; the session
 gives the same access to your account as a signed-in browser, so treat it like a password.
+When YouTube Music renews the session cookies, featherplay updates the saved copy.
 **Sign out**, in Settings > Account or the account menu, removes it. yt-dlp never receives your
 session cookies: stream lookups run without an account, and only age-restricted songs or
 lookups that hit YouTube's bot check on a VPN or proxy are requested directly by featherplay

@@ -190,7 +190,15 @@ impl YtMusic {
     #[inline(never)]
     pub fn remove_from_history<'a>(&'a self, token: &'a str) -> Boxed<'a, ()> {
         Box::pin(async move {
-            let raw = self.account_post(&Post::of(&FeedbackQuery(token))).await?;
+            let raw = self
+                .account()?
+                .0
+                .raw_json_query::<Post>(Post::of(&FeedbackQuery(token)))
+                .await
+                .map_err(map_error)?;
+            if super::http::denied(&raw) {
+                return self.write_result(Err(ApiError::AuthExpired)).await;
+            }
             let done = serde_json::from_str::<serde_json::Value>(&raw)
                 .ok()
                 .and_then(|v| v.pointer("/feedbackResponses/0/isProcessed")?.as_bool());

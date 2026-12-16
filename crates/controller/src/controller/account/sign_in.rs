@@ -5,7 +5,7 @@ use std::fmt;
 
 use featherplay_core::tr;
 
-use featherplay_store::{SecretKey, Settings, delete_secret, set_secret};
+use featherplay_store::{SecretKey, Settings, delete_secret, get_secret, set_secret};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 use super::{AccountEvent, AccountMsg, Cookies};
@@ -99,7 +99,8 @@ impl Controller {
         // The sign-in window's profile too, so the next sign-in can pick another account.
         let profile = self.paths.cache.join("webview2");
         crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
-            if let Err(e) = delete_secret(SecretKey::YtCookies) {
+            let deleted = with_store(|| delete_secret(SecretKey::YtCookies));
+            if let Err(e) = deleted {
                 log!("deleting the session failed: {e}");
             }
             remove_profile(&profile);
@@ -167,8 +168,39 @@ async fn check_session(cookies: Cookies) -> Result<(YtMusic, bool), String> {
     api.library_playlists()
         .await
         .map_err(|e| sign_in_error(&e))?;
-    let kept = keep_session(cookies, |header| set_secret(SecretKey::YtCookies, header)).await;
+    let header = api.cookie_header().unwrap_or(cookies.0);
+    let kept = keep_session(Cookies(header.clone()), |header| {
+        with_store(|| set_secret(SecretKey::YtCookies, header))
+    })
+    .await;
+    if kept {
+        save_renewals(&api, &header);
+    }
     Ok((api, kept))
+}
+
+/// Serialize the compare and save with sign-out and replacement sign-ins. No
+/// credential store operation runs on the HTTP thread.
+fn with_store<T>(f: impl FnOnce() -> T) -> T {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f()
+}
+
+pub(crate) fn save_renewals(api: &YtMusic, stored: &str) {
+    api.on_cookie_change(stored, |previous, next| {
+        crate::task::write_in_order(move || {
+            with_store(|| {
+                if get_secret(SecretKey::YtCookies).as_ref() == Some(&previous)
+                    && let Err(e) = set_secret(SecretKey::YtCookies, &next)
+                {
+                    log!("saving the renewed session failed: {e}");
+                }
+            })
+        });
+    });
 }
 
 /// Stores a session's cookie header for the next start with `store` (Credential Manager),

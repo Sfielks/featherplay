@@ -43,7 +43,7 @@ use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 pub use settings::Change;
 use sign_in::forget_library;
-pub(super) use sign_in::saved_identity;
+pub(super) use sign_in::{save_renewals, saved_identity};
 
 use super::{Controller, Msg, UiEvent};
 use crate::catalog::Source;

@@ -185,12 +185,15 @@ impl Controller {
                 log!("no cookies: signed out");
                 None
             }
-            Some(cookies) => {
+            Some((cookies, stored)) => {
                 let identity = account::saved_identity(&settings);
                 let (result, at_once) =
                     reconnect::stored_session(&cookies, &identity, &paths).await;
                 match reconnect::outcome(result) {
                     reconnect::Outcome::Live(api) => {
+                        if stored {
+                            account::save_renewals(&api, &cookies);
+                        }
                         resumed = at_once;
                         if resumed {
                             log!("signed in with the kept client version");
@@ -450,7 +453,8 @@ const COOKIES_FILE_ALLOWED: bool = cfg!(any(debug_assertions, feature = "dev-coo
 /// The cookie header: from the credential store, or `FEATHERPLAY_COOKIES_FILE` in a dev
 /// build. Its contents are never logged. None with the performance harness's fixtures
 /// (`fixtures`): no account is read.
-pub(super) fn cookie_header(fixtures: bool) -> Option<String> {
+/// The flag is true only for the OS store. Dev headers stay in memory.
+pub(super) fn cookie_header(fixtures: bool) -> Option<(String, bool)> {
     if fixtures {
         return None;
     }
@@ -459,13 +463,15 @@ pub(super) fn cookie_header(fixtures: bool) -> Option<String> {
             log!("{COOKIES_FILE_VAR} is ignored: this is a release build");
         } else {
             match std::fs::read_to_string(&path) {
-                Ok(text) if !text.trim().is_empty() => return Some(text.trim().to_string()),
+                Ok(text) if !text.trim().is_empty() => {
+                    return Some((text.trim().to_string(), false));
+                }
                 Ok(_) => log!("{COOKIES_FILE_VAR} is empty"),
                 Err(e) => log!("can't read {COOKIES_FILE_VAR}: {}", e.kind()),
             }
         }
     }
-    get_secret(SecretKey::YtCookies)
+    get_secret(SecretKey::YtCookies).map(|header| (header, true))
 }
 
 fn apply_startup_proxy_with(

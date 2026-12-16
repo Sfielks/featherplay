@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::guest::web_client_version;
 use super::http::{cookie_host, http_client_with};
+use super::query::AccountSwitcherQuery;
 use super::*;
 
 /// A local port that takes connections and never answers.
@@ -45,20 +46,7 @@ fn serve_once(reply: String) -> (String, std::thread::JoinHandle<String>) {
         "http://{}/getAccountSwitcherEndpoint",
         listener.local_addr().unwrap()
     );
-    let served = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept");
-        let mut head = Vec::new();
-        let mut buf = [0u8; 1024];
-        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = stream.read(&mut buf).expect("read");
-            if n == 0 {
-                break;
-            }
-            head.extend_from_slice(&buf[..n]);
-        }
-        stream.write_all(reply.as_bytes()).expect("write");
-        String::from_utf8_lossy(&head).to_lowercase()
-    });
+    let served = std::thread::spawn(move || answer(&listener, &reply));
     (url, served)
 }
 
@@ -117,12 +105,16 @@ async fn an_identity_sends_its_index_and_page_id_headers() {
 #[tokio::test]
 async fn the_mobile_lyrics_request_goes_without_the_session() {
     // The mobile client is refused (400) with the web session's cookies; lyrics are public.
-    let (url, served) = one_request();
-    let public = http_client(&Identity::default()).unwrap();
+    let (url, served) = serve_once(
+        "HTTP/1.1 200 OK\r\nSet-Cookie: SIDCC=guest; Path=/\r\nConnection: close\r\n\r\n{}".into(),
+    );
+    let api = YtMusic::resume("SAPISID=x", &Identity::default(), "1.2").unwrap();
+    let public = api.public_http();
     mobile_browse(&public, &url, "MPLYt_x")
         .await
         .expect("request");
     let head = served.join().expect("server");
+    assert_eq!(api.cookie_header().as_deref(), Some("SAPISID=x"));
     assert!(head.starts_with("post "), "{head}");
     assert!(!head.contains("\r\ncookie:"), "cookies sent");
     assert!(!head.contains("\r\nauthorization:"), "authorization sent");
@@ -220,11 +212,11 @@ fn another_identity_of_a_resumed_session_is_resumed_too() {
 #[tokio::test]
 async fn only_a_resumed_session_refreshes() {
     // Nothing listens anywhere here: a request would fail as a network error instead.
-    let token: BrowserToken = serde_json::from_value(serde_json::json!({
-        "sapisid": "abc", "client_version": "1.20261101.01.00", "cookies": "SAPISID=abc;"
-    }))
-    .unwrap();
-    let connected = YtMusic::with_token(token, Identity::default()).unwrap();
+    let cookies = Cookies::new("SAPISID=abc;");
+    let id = Identity::default();
+    let http = account_http(&id, &cookies).unwrap();
+    let connected =
+        YtMusic::account_session(cookies, &id, "1.20261101.01.00", false, http).unwrap();
     assert!(!connected.is_resumed());
     assert_eq!(connected.refresh().await, Ok(None));
     assert_eq!(YtMusic::guest().unwrap().refresh().await, Ok(None));
@@ -236,8 +228,14 @@ fn an_error_answer_but_a_refused_session_may_be_the_client_version() {
         r#"{"error":{"code":400,"message":"Precondition check failed."}}"#
     ));
     assert!(refused(r#"{"error":{"code":404}}"#));
-    assert!(!refused(r#"{"error":{"code":401}}"#), "the session ended");
-    assert!(!refused(r#"{"error":{"code":403}}"#), "the session ended");
+    assert!(
+        !refused(r#"{"error":{"code":401}}"#),
+        "a session check is needed"
+    );
+    assert!(
+        !refused(r#"{"error":{"code":403}}"#),
+        "a session check is needed"
+    );
     assert!(!refused(r#"{"responseContext":{},"contents":{}}"#));
     let page = format!(
         r#"{{"contents":"{}","error":{{"code":400}}}}"#,
@@ -498,4 +496,98 @@ async fn a_discography_that_goes_on_or_repeats_stops() {
     assert_eq!(ids.len(), RELEASE_PAGES + 1);
     let (ids, asked) = follow_discography(|_| release_page(false, &[1], Some("t1".into()))).await;
     assert_eq!((ids.len(), asked.len()), (2, 1));
+}
+
+fn answer(listener: &TcpListener, reply: &str) -> String {
+    let (mut stream, _) = listener.accept().expect("accept");
+    let mut head = Vec::new();
+    let mut buf = [0; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut buf).expect("read");
+        assert_ne!(n, 0);
+        head.extend_from_slice(&buf[..n]);
+    }
+    stream.write_all(reply.as_bytes()).expect("write");
+    String::from_utf8_lossy(&head).to_lowercase()
+}
+
+/// A pair of GETs to the same endpoint, as on a refusal and a retry.
+fn read_twice(first: &str, second: &str) -> (String, std::thread::JoinHandle<[String; 2]>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/browse", listener.local_addr().unwrap());
+    let replies =
+        [first, second].map(|body| format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{body}"));
+    let served = std::thread::spawn(move || replies.map(|reply| answer(&listener, &reply)));
+    (url, served)
+}
+
+fn renewal_page() -> (String, std::thread::JoinHandle<String>) {
+    serve_once("HTTP/1.1 200 OK\r\nSet-Cookie: __Secure-1PSIDTS=new==; Domain=.youtube.com; Path=/; Secure\r\nSet-Cookie: SIDCC=next; Path=/\r\nConnection: close\r\n\r\n{\"INNERTUBE_CLIENT_VERSION\":\"1.2\"}".into())
+}
+
+const REFUSED: &str = r#"{"error":{"code":403}}"#;
+const LOGGED_OUT: &str = r#"{"responseContext":{"serviceTrackingParams":[{"params":[{"key":"logged_in","value":"0"}]}]}}"#;
+
+#[tokio::test]
+async fn a_refused_read_retries_with_the_renewed_header_and_saves_it_once() {
+    let old = "SAPISID=a; __Secure-1PSIDTS=old; PREF=x";
+    let next = "SAPISID=a; __Secure-1PSIDTS=new==; PREF=x; SIDCC=next";
+    let api = YtMusic::resume(old, &Identity::default(), "1.2").unwrap();
+    let other = api.as_identity(&Identity::new(1, None).unwrap()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    api.on_cookie_change(old, move |previous, header| {
+        tx.send((previous, header)).unwrap()
+    });
+    let (page, served) = renewal_page();
+    let (url, reads) = read_twice(REFUSED, "{}");
+    let query = AccountSwitcherQuery(&url);
+    assert_eq!(
+        api.read_account(&query, &page, &query, Ok).await.as_deref(),
+        Ok("{}")
+    );
+    let requests = reads.join().unwrap();
+    assert!(requests[0].contains(&old.to_lowercase()));
+    assert!(requests[1].contains(&next.to_lowercase()));
+    assert!(served.join().unwrap().contains(&old.to_lowercase()));
+    assert_eq!(rx.try_recv().unwrap(), (old.to_string(), next.to_string()));
+    assert!(rx.try_recv().is_err());
+    let (url, sent) = one_request();
+    other
+        .raw_account(&AccountSwitcherQuery(&url))
+        .await
+        .unwrap();
+    assert!(sent.join().unwrap().contains(&next.to_lowercase()));
+}
+
+#[tokio::test]
+async fn only_a_refused_account_check_after_renewal_ends_the_session() {
+    for (answer, expired) in [(LOGGED_OUT, true), ("{}", false)] {
+        let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+        let (page, _) = renewal_page();
+        let (url, _) = read_twice(LOGGED_OUT, REFUSED);
+        let (check, _) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{answer}"
+        ));
+        let err = api
+            .read_account(
+                &AccountSwitcherQuery(&url),
+                &page,
+                &AccountSwitcherQuery(&check),
+                Ok,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err == ApiError::AuthExpired, expired);
+        if !expired {
+            assert!(matches!(err, ApiError::Network(_)));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_consent_page_is_not_an_expired_session() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let (page, _) =
+        serve_once("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n<html>Consent</html>".into());
+    assert!(matches!(api.renew(&page).await, Err(ApiError::Parse(_))));
 }

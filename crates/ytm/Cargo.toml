@@ -15,8 +15,10 @@ featherplay-core = { path = "../core" }
 # `reqwest`: hands ytmapi-rs our own client, which carries the identity headers, over
 # `featherplay-proxy`'s TLS.
 ytmapi-rs = { workspace = true, features = ["simplified-queries", "reqwest"] }
+# `cookies` exposes Set-Cookie on ytmapi-rs requests.
 # `json` and `gzip` (already on through ytmapi-rs): the mobile lyrics request we send ourselves.
-reqwest = { workspace = true, features = ["json", "gzip"] }
+reqwest = { workspace = true, features = ["json", "gzip", "cookies"] }
+cookie = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # One line per list item ytmapi-rs can't read (`convert`), into the app's log.

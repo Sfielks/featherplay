@@ -509,6 +509,12 @@ session bus, `supports(Feature::SecretStorage)` is false, every secret is refuse
 sign-in lasts for that run only: the sign-in page and Settings say so, and so does a toast
 after a sign-in. Nothing is ever written to a plain file instead.
 
+Signed-in HTTP clients share the session's cookie header across identities. They accept
+renewals from music.youtube.com (`crates/ytm/src/api/cookies.rs`). The controller saves them
+in order only while the previous header still matches the OS credential. A refused read can
+retry once after fetching the music page, then an independent account request checks for
+sign-out. Writes are never replayed.
+
 Dev builds can read the cookie header from a file named by `FEATHERPLAY_COOKIES_FILE` instead
 (see `apps/featherplay/src/main.rs`).
 

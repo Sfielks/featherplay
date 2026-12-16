@@ -179,7 +179,13 @@ impl Controller {
         let fixtures = self.fixture_stream.is_some();
         crate::task::spawn_detached(async move {
             let result = match cookie_header(fixtures) {
-                Some(cookies) => Some(YtMusic::connect(&cookies, &identity).await),
+                Some((cookies, stored)) => {
+                    let result = YtMusic::connect(&cookies, &identity).await;
+                    if stored && let Ok(api) = &result {
+                        account::save_renewals(api, &cookies);
+                    }
+                    Some(result)
+                }
                 None => None,
             };
             let _ = tx.send(Msg::Reconnected(result));

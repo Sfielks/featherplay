@@ -190,24 +190,27 @@ impl PostQuery for AccountMenuQuery {
 /// The account switcher, fetched as raw JSON: the GET behind the account menu's
 /// "Switch account" (`getAccountSwitcherEndpoint`). Innertube's `account/accounts_list`
 /// answers the music client with no accounts.
-pub(super) struct AccountSwitcherQuery;
+pub(super) const SWITCHER: AccountSwitcherQuery<'static> =
+    AccountSwitcherQuery("https://music.youtube.com/getAccountSwitcherEndpoint");
 
-impl Query<BrowserToken> for AccountSwitcherQuery {
+pub(super) struct AccountSwitcherQuery<'a>(pub(super) &'a str);
+
+impl Query<BrowserToken> for AccountSwitcherQuery<'_> {
     type Output = Unparsed;
     type Method = GetMethod;
 }
 
-impl GetQuery for AccountSwitcherQuery {
+impl GetQuery for AccountSwitcherQuery<'_> {
     fn url(&self) -> &str {
-        "https://music.youtube.com/getAccountSwitcherEndpoint"
+        self.0
     }
     fn params(&self) -> Vec<(&str, std::borrow::Cow<'_, str>)> {
         vec![]
     }
 }
 
-impl ParseFrom<AccountSwitcherQuery> for Unparsed {
-    fn parse_from(_: ProcessedResult<AccountSwitcherQuery>) -> ytmapi_rs::Result<Self> {
+impl ParseFrom<AccountSwitcherQuery<'_>> for Unparsed {
+    fn parse_from(_: ProcessedResult<AccountSwitcherQuery<'_>>) -> ytmapi_rs::Result<Self> {
         Ok(Unparsed)
     }
 }

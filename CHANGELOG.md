@@ -14,6 +14,9 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **Fewer unexpected sign-outs.** featherplay saves renewed YouTube Music session cookies
+  and checks the account before asking you to sign in again after a refused request.
+
 - **Explicit songs play as explicit**: when YouTube Music has both editions, the explicit one
   comes first, and music videos (often radio edits) switch to their song version more reliably.
 - **The mini player's lyrics use about 40 % less CPU when moving to the next line** (with visual

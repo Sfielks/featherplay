@@ -5530,16 +5530,18 @@ msgstr ""
 
 #: ui/pages/sign_in.slint:591
 msgid ""
-"1. Open music.youtube.com in your browser, signed in.\n2. Press ⌥⌘I, open "
-"the Network tab, type browse in its filter and reload the page.\n3. Right-"
-"click the browse request and pick Copy, then Copy as cURL."
+"1. Open music.youtube.com in a private window and sign in. Close it after "
+"copying so the session stays valid longer.\n2. Press ⌥⌘I, open the "
+"Network tab, type browse in its filter and reload the page.\n3. Right-click "
+"the browse request and pick Copy, then Copy as cURL."
 msgstr ""
 
 #: ui/pages/sign_in.slint:592
 msgid ""
-"1. Open music.youtube.com in your browser, signed in.\n2. Press F12, open "
-"the Network tab, type browse in its filter and reload the page.\n3. Right-"
-"click the browse request and pick Copy, then Copy as cURL."
+"1. Open music.youtube.com in a private window and sign in. Close it after "
+"copying so the session stays valid longer.\n2. Press F12, open the Network "
+"tab, type browse in its filter and reload the page.\n3. Right-click the "
+"browse request and pick Copy, then Copy as cURL."
 msgstr ""
 
 #: ui/pages/sign_in.slint:663

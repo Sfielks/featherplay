@@ -4182,10 +4182,10 @@ msgid "With its developer tools (F12)"
 msgstr "Com as ferramentas de desenvolvedor (F12)"
 
 #: ui/pages/sign_in.slint:592
-msgid "1. Open music.youtube.com in your browser, signed in.\n"
+msgid "1. Open music.youtube.com in a private window and sign in. Close it after copying so the session stays valid longer.\n"
 "2. Press F12, open the Network tab, type browse in its filter and reload the page.\n"
 "3. Right-click the browse request and pick Copy, then Copy as cURL."
-msgstr "1. Abra music.youtube.com no navegador com sua conta conectada.\n"
+msgstr "1. Abra music.youtube.com em uma janela privada e entre na sua conta. Feche a janela depois de copiar para a sessão durar mais.\n"
 "2. Pressione F12, abra a aba Rede (Network), digite browse no filtro e recarregue a página.\n"
 "3. Clique com o botão direito na requisição browse e escolha Copiar e depois Copiar como cURL."
 
@@ -5579,10 +5579,10 @@ msgid "With its developer tools (⌥⌘I)"
 msgstr "Com as ferramentas do desenvolvedor do navegador (⌥⌘I)"
 
 #: ui/pages/sign_in.slint:591
-msgid "1. Open music.youtube.com in your browser, signed in.\n"
+msgid "1. Open music.youtube.com in a private window and sign in. Close it after copying so the session stays valid longer.\n"
 "2. Press ⌥⌘I, open the Network tab, type browse in its filter and reload the page.\n"
 "3. Right-click the browse request and pick Copy, then Copy as cURL."
-msgstr "1. Abra music.youtube.com no navegador com sua conta já conectada.\n"
+msgstr "1. Abra music.youtube.com em uma janela privada e entre na sua conta. Feche a janela depois de copiar para a sessão durar mais.\n"
 "2. Pressione ⌥⌘I, abra a aba Rede (Network), digite browse no filtro e recarregue a página.\n"
 "3. Clique com o botão direito na requisição browse, selecione Copiar e depois Copiar como cURL."
 
