@@ -553,8 +553,8 @@ export component LyricLine inherits Rectangle {
     property <color> c-next: root.mini ? Theme.text1.transparentize(0.42) : LyricsData.ink.next;
     // Unified three-level tonal hierarchy across synced, plain, side, and mini views:
     // main = 100% ink, romanization = 64% ink (400), translation = 82% ink (500).
-    property <color> romaji-ink: root.ink.transparentize(0.36);
-    property <color> trans-ink: root.ink.transparentize(0.18);
+    property <color> romaji-ink: root.drawn-ink.transparentize(0.36);
+    property <color> trans-ink: root.drawn-ink.transparentize(0.18);
     // `level` as drawn: set by its change handler, which compares values, before the frame is
     // drawn. Every line's `level` is marked dirty when the line playing changes, though only
     // two change: read straight, every line's text was drawn again in the glide's first frame,
@@ -612,7 +612,7 @@ export component LyricLine inherits Rectangle {
     property <length> centre: root.y + root.lagged + root.height / 2;
     property <float> edge-k: root.fade-view > 0px ? clamp(min(root.centre, root.fade-view - root.centre) / 18px, 0, 1) : 1;
     // Animated as a private property: a root animating a public one is copied into each use.
-    property <brush> ground: !root.live || root.reveal <= 0 ? transparent : (root.mini ? Theme.state(ta.pressed, ta.has-hover && root.hot) : Theme.panel-state(ta.pressed, ta.has-hover && root.hot));
+    property <color> ground: !root.live || root.reveal <= 0 ? transparent : (root.mini ? Theme.state(ta.pressed, ta.has-hover && root.hot) : Theme.panel-state(ta.pressed, ta.has-hover && root.hot));
     animate ground { duration: Theme.t-hover; }
     // The line playing is drawn at full size (with a gentle lift when effects are on) and the
     // others a little smaller, eased with the scroll and rippling with it. It scales what is
@@ -639,9 +639,30 @@ export component LyricLine inherits Rectangle {
         duration: root.easing && Theme.fading ? 220ms : 0ms;
         easing: Curves.ease-out;
     }
-    // While blurred, `reveal` is applied by the outer group-blur `Opacity`, keeping the cached
-    // blurred line texture valid across reveal and instrumental fade-outs.
-    property <float> text-reveal: root.dof-blur > 0px ? 1.0 : root.reveal;
+    // Combined visibility fade: view reveal and the mini player's edge fade (`edge-k`).
+    // While blurred, both are applied by the outer group-blur `Opacity` instead of a
+    // per-line save-layer, keeping the cached blurred line texture valid across fades.
+    property <float> fade: root.reveal * root.edge-k;
+    property <float> text-reveal: root.dof-blur > 0px ? 1.0 : root.fade;
+    // The mini player's three inks are `Theme.text1` at three alphas, so a blurred line keeps
+    // `c-current` inside the group and eases its level through the blur group's opacity (`ink-k`)
+    // instead of re-blurring on every frame of the 400 ms ink ease. Unblurred mini lines read
+    // the same `ink-k` into `drawn-ink` so crossing `dof-blur == 0px` never jumps or restarts.
+    // While the light-theme hairline (`heavy-k`) eases, fill and stroke overlap inside the group,
+    // so keep per-glyph ink until `heavy-k` reaches 0 to preserve the exact composited shade.
+    property <bool> ink-alpha: root.mini && root.dof-blur > 0px && root.heavy-k <= 0;
+    property <float> ink-k: root.plain || root.lit == 0 ? 1.0 : (root.lit < 0 ? 0.38 : 0.58);
+    animate ink-k { duration: root.easing ? Theme.t-line : 0ms; easing: Curves.ease-out; }
+    property <float> quiet-k: root.lit < 0 ? 0.38 : 0.58;
+    animate quiet-k { duration: root.easing ? Theme.t-line : 0ms; easing: Curves.ease-out; }
+    property <color> drawn-ink: root.mini
+        ? (root.ink-alpha ? root.c-current : root.c-current.transparentize(1 - root.ink-k))
+        : root.ink;
+    property <color> drawn-quiet: root.mini
+        ? (root.ink-alpha
+            ? (root.lit > 0 ? root.c-current : root.c-current.transparentize(1 - clamp(root.quiet-k / max(root.ink-k, 0.001), 0, 1)))
+            : root.c-current.transparentize(1 - root.quiet-k))
+        : root.quiet;
     // Sung-word bloom strength (faded smoothly on line transition; tracks `reveal` directly
     // during toggle and instrumental fades without lagging behind it), colour, and Gaussian sigma.
     property <float> glow-active: (root.live && root.lit == 0 && LyricsData.effects) ? 1 : 0;
@@ -663,15 +684,16 @@ export component LyricLine inherits Rectangle {
         + (root.translation != "" ? ". " + root.translation : "");
     accessible-description: root.live ? @tr("Plays from this line") : "";
     accessible-action-default => { root.clicked(); }
-    // The line's look, as one block: moved by `shift`, scaled by `zoom`, faded at the edges.
+    // The line's look, as one block: moved by `shift`, scaled by `zoom`. The mini player's
+    // edge fade (`edge-k`) folds into the blur/glow group opacities and text/tile colours
+    // instead of an `opacity` here, avoiding a save-layer on every line near an edge.
     Rectangle {
         y: root.shift;
-        opacity: root.edge-k;
         transform-origin: { x: root.pad-side, y: self.height / 2 };
         transform-scale: root.zoom;
         Rectangle {
             border-radius: root.mini ? 7px : Theme.r-m;
-            background: root.ground;
+            background: root.ground == transparent ? transparent : root.ground.transparentize(1 - root.edge-k);
         }
         // Active empty spacer row (e.g. instrumental intro/interlude between verses): show a
         // quiet inline cue instead of an empty chasm so synced playback never looks stuck.
@@ -718,7 +740,7 @@ export component LyricLine inherits Rectangle {
             height: (root.flow-h > 0 ? root.flow-h : glow-guess.preferred-height) + 2 * root.glow-pad;
             // Keep strictly below 1.0 so Slint always routes through `visit_opacity`
             // even once `glow-k` settles at 1.0.
-            opacity: root.glow-k * 0.9999;
+            opacity: root.glow-k * root.edge-k * 0.9999;
             Rectangle {
                 width: 0px;
                 height: 0px;
@@ -766,7 +788,7 @@ export component LyricLine inherits Rectangle {
             height: glow-line.preferred-height + 2 * root.glow-pad;
             // Keep strictly below 1.0 so Slint always routes through `visit_opacity`
             // even once `glow-k` settles at 1.0.
-            opacity: root.glow-k * 0.9999;
+            opacity: root.glow-k * root.edge-k * 0.9999;
             Rectangle {
                 width: 0px;
                 height: 0px;
@@ -796,7 +818,7 @@ export component LyricLine inherits Rectangle {
             y: -root.halo;
             width: parent.width + 2 * root.halo;
             height: parent.height + 2 * root.halo;
-            opacity: root.dof-blur > 0px ? root.reveal * 0.9999 : 1.0;
+            opacity: root.dof-blur > 0px ? root.fade * (root.ink-alpha ? root.ink-k : 1.0) * 0.9999 : 1.0;
             Rectangle {
                 width: 0px;
                 height: 0px;
@@ -850,8 +872,8 @@ export component LyricLine inherits Rectangle {
                             for part in word.parts: LyricSyllable {
                                 text: part.text;
                                 size: root.size;
-                                ink: root.ink;
-                                quiet: root.quiet;
+                                ink: root.drawn-ink;
+                                quiet: root.drawn-quiet;
                                 playing: root.lit == 0;
                                 live: root.on-screen && root.lit == 0;
                                 live-fill: root.on-screen && root.lit == 0 ? clamp((LyricsData.progress - part.start) / max(part.end - part.start, 1), 0, 1) : (root.lit < 0 ? 1 : 0);
@@ -877,7 +899,7 @@ export component LyricLine inherits Rectangle {
                         text: root.text;
                         font-size: root.main-size;
                         font-weight: root.main-weight;
-                        color: root.heavy-k > 0 ? transparent : root.ink.transparentize(1 - root.text-reveal);
+                        color: root.heavy-k > 0 ? transparent : root.drawn-ink.transparentize(1 - root.text-reveal);
                         wrap: word-wrap;
                         overflow: clip;
                     }
@@ -893,7 +915,7 @@ export component LyricLine inherits Rectangle {
                         text: root.text;
                         font-size: root.main-size;
                         font-weight: root.main-weight;
-                        color: root.ink.transparentize(1 - root.text-reveal);
+                        color: root.drawn-ink.transparentize(1 - root.text-reveal);
                         wrap: word-wrap;
                         overflow: clip;
                         stroke: self.color.transparentize(1 - root.heavy-k);

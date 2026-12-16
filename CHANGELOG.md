@@ -8,6 +8,10 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **The mini player's lyrics use far less CPU when they move to the next line**: blurred lines
+  now fade their brightness through the cached blur instead of re-blurring on every frame, and
+  lines near the stage's top and bottom edges fade without per-line offscreen layers, keeping
+  the same look and frame rate.
 - **A player that keeps failing to download or prepare no longer repeats its full wait on every
   song**: after three transient failures in a row, featherplay backs off installing that player
   for 5 minutes (leaving the visionOS client, which needs no player, and yt-dlp unaffected),
