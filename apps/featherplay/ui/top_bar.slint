@@ -182,8 +182,8 @@ component SuggestionRow inherits Rectangle {
     }
 }
 
-// The rows under the field. It unfolds as the menus once did (before `MenuPanel` took
-// `t-unfold`): the card unfolds from the field's side over `t-expand`, the rows riding its moving edge,
+// The rows under the field. The card unfolds from the field's side over the menus' `t-unfold`
+// (`ease-out`), its few rows riding its moving edge,
 // clipped by it, drawn whole from the first frame, so the page never shows through them as it
 // would through a fade; closing, it folds back over `t-fast`, Escape quicker (`quick`). With
 // Windows' animation effects off it shows and goes at once, whole. Its own look stays: the panel's
@@ -199,8 +199,8 @@ component SuggestionsPanel inherits Rectangle {
     property <float> reveal: root.open ? 1 : 0;
     // Without motion, none: it's there or gone in one frame.
     animate reveal {
-        duration: !Theme.moving ? 0ms : root.open ? Theme.t-expand : (root.quick ? min(Theme.t-expand * 0.8, Theme.t-fast) : Theme.t-fast);
-        easing: Curves.ease-drawer;
+        duration: !Theme.moving ? 0ms : root.open ? Theme.t-unfold : (root.quick ? min(Theme.t-expand * 0.8, Theme.t-fast) : Theme.t-fast);
+        easing: root.open ? Curves.ease-out : Curves.ease-drawer;
     }
     property <length> full-h: min(rows.preferred-height, root.room);
     height: root.reveal > 0 ? root.full-h : 0px;
