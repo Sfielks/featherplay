@@ -838,3 +838,46 @@ fn karaoke_shows_a_short_gap_with_the_regular_views_cue() {
         "a sung line shows in the gap"
     );
 }
+
+#[test]
+fn karaoke_leaves_no_empty_buttons_for_a_screen_reader() {
+    let scene = scene();
+    let data = scene.ui.global::<LyricsData>();
+    data.set_current(sung_line(&scene) as i32);
+    scene.settle();
+    enter_karaoke(&scene);
+    let lines: Vec<String> = data
+        .get_lines()
+        .iter()
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_string())
+        .collect();
+    let is_line = |item: &label::ItemRc, l: &str| {
+        item.accessible_role() == AccessibleRole::Button
+            && lines
+                .iter()
+                .any(|line| l == line || l.starts_with(&format!("{line}. ")))
+    };
+    assert!(
+        label::any_where(&scene, is_line).len() > 1,
+        "the hidden lines aren't kept"
+    );
+    assert_eq!(
+        label::shown_where(&scene, is_line).len(),
+        1,
+        "lines a screen reader finds other than the one sung"
+    );
+    let stage = scene.ui.global::<NowPlayingData>().get_stage_box();
+    let empty = label::shown_where(&scene, |item, l| {
+        let r = label::rect(item);
+        item.accessible_role() == AccessibleRole::Button
+            && l.is_empty()
+            && r.min_y() >= stage.y
+            && r.max_y() <= stage.y + stage.lh
+    });
+    assert!(
+        empty.is_empty(),
+        "{} empty buttons on the stage",
+        empty.len()
+    );
+}

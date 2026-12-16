@@ -586,6 +586,8 @@ export component LyricLine inherits Rectangle {
     // karaoke shows the line at once, under the stage's own fade (`NowPlayingPage.swap-k`).
     property <float> karaoke-k: root.current-line ? 1 : 0;
     animate karaoke-k { duration: root.easing && Theme.moving ? (root.current-line ? Theme.t-line : Theme.t-line * 0.6) : 0ms; easing: Curves.ease-out; }
+    // A karaoke line not showing isn't there for a screen reader either.
+    property <bool> karaoke-hidden: root.karaoke && root.karaoke-k <= 0;
     // The line as shown: the view's reveal, and in karaoke its own fade in and out.
     property <float> shown-k: root.reveal * (root.karaoke ? root.karaoke-k : 1);
     // The line's level eases on its own; the toggle's fade is applied over it, every frame.
@@ -704,13 +706,19 @@ export component LyricLine inherits Rectangle {
     property <length> glow-sigma: root.mini ? (Theme.dark ? 6.0px : 3.5px) : (Theme.dark ? 8.5px : 5.0px);
     property <length> halo: LyricsData.effects ? (root.mini ? 8px : 12px) : 0px;
     property <length> glow-pad: root.mini ? 24px : 32px;
-    accessible-role: button;
-    accessible-enabled: root.live && (!root.karaoke || root.karaoke-k > 0);
-    accessible-label: root.karaoke && root.karaoke-k <= 0 ? "" : root.text
-        + (root.romanization != "" ? ". " + root.romanization : "")
-        + (root.translation != "" ? ". " + root.translation : "");
-    accessible-description: root.live ? @tr("Plays from this line") : "";
-    accessible-action-default => { root.clicked(); }
+    // The line as a screen reader finds it, in its layout slot: hidden with a karaoke line
+    // that isn't showing, so no empty button is left in the tree. First, so it comes before
+    // the line's own texts.
+    Rectangle {
+        visible: !root.karaoke-hidden;
+        accessible-role: button;
+        accessible-enabled: root.live;
+        accessible-label: root.text
+            + (root.romanization != "" ? ". " + root.romanization : "")
+            + (root.translation != "" ? ". " + root.translation : "");
+        accessible-description: root.live ? @tr("Plays from this line") : "";
+        accessible-action-default => { root.clicked(); }
+    }
     // The line's look, as one block: moved by `shift`, scaled by `zoom`. The mini player's
     // edge fade (`edge-k`) folds into the blur/glow group opacities and text/tile colours
     // instead of an `opacity` here, avoiding a save-layer on every line near an edge.
