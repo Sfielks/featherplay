@@ -10,7 +10,8 @@
 // pill, the volume's slider (to a popup from its button) and the extra buttons in turn
 // (`show-speed`); below about 666, the volume's button (to the Up next sheet), then Shuffle and
 // Repeat (to the sheet too), Not for me and the times (`show-order`). The wheel anywhere over
-// the bar sets the volume, at every width.
+// the bar sets the volume, at every width. While the visualizer draws, the transport moves
+// beside the title and the visualizer takes a lane before the right-hand group (`lane`).
 //
 // While a song plays the bar sits on the song's cover field, as Home's band and Now playing do
 // (`BarField`): the slice of Now playing's field that lies under the bar there, so the bar is
@@ -27,7 +28,7 @@ import { NowPlayingData, FieldPiece } from "pages/now_playing.slint";
 import { Chips } from "pages/content.slint";
 import { SettingsData } from "pages/settings/data.slint";
 import { Sleep, SleepButton } from "sleep_timer.slint";
-import { BarScope, BarScopeView } from "bar_scope.slint";
+import { BarScope, BarScopeMode, BarScopePlace, BarScopeView } from "bar_scope.slint";
 
 // The bar's colours on the song's cover field (`BottomBar`, `FieldPiece`): on while a song
 // plays and Now playing's bank of rows is in for the theme (made in the frame a song, the theme
@@ -971,6 +972,17 @@ export component BottomBar inherits Rectangle {
     // a 280 px time row: the time row narrows to the transport's width, and the title takes
     // the rest.
     property <bool> squeezed: self.width - root.end-gap - root.core-w - 36px < root.fit-x;
+    // While the visualizer draws (`BarScope.mode`), it takes a lane of its own (`lane`): the
+    // title keeps 112 to 240 px, the middle column (280 px) follows 20 px after it, and the
+    // lane runs from 24 px after that to 24 px before the right-hand group, in a 56 px well.
+    // Whether there's room for a 160 px lane is counted from the bar's width and the right-hand
+    // group's fixed buttons only (as the groups above are), never from the speed pill or the
+    // sleep timer's running text: one coming or going narrows the lane but never flips the
+    // layout, so it can't flicker. Less room (a window under about 1050 px): today's layout,
+    // and the visualizer on a strip along the bar's foot.
+    property <length> lane-title: clamp((self.width - 1000px) / 2, 112px, 240px);
+    property <length> lane-x: 84px + root.lane-title + 20px + 280px + 24px;
+    property <bool> lane: BarScope.mode != BarScopeMode.off && self.width - root.end-gap - root.core-w - root.volume-w - root.extras-w - 24px - root.lane-x >= 160px;
     // The middle column (the transport, the time and the line), and what's left either side
     // for the title: it stays clear of the buttons on the right at 960 px, every group in.
     // The speed pill, while it shows, sits just left of the right-hand group, which then
@@ -986,13 +998,14 @@ export component BottomBar inherits Rectangle {
     // Narrow (`squeezed`), the middle column keeps to its least (the whole transport while it
     // has Shuffle and Repeat, else a 200 px time row) and the title takes the rest; without
     // the times, it's the transport alone.
-    property <length> center-w: !root.show-times ? root.transport-w : (root.squeezed ? (root.show-order ? 240px : 200px) : max(280px, min(max(320px, min(600px, self.width - 2 * max(root.right-w + root.end-gap + 2px, 180px))), root.anchor - 12px - 180px)));
+    property <length> center-w: root.lane ? 280px : !root.show-times ? root.transport-w : (root.squeezed ? (root.show-order ? 240px : 200px) : max(280px, min(max(320px, min(600px, self.width - 2 * max(root.right-w + root.end-gap + 2px, 180px))), root.anchor - 12px - 180px)));
     // Where the speed popup centres (in the bar).
     out property <length> speed-centre: speed-pill.x + speed-pill.width / 2;
     // The sleep timer's button: after the mini player's, if that shows. Idle 36 px; running,
     // it takes the time left's text only while that leaves the time row 320 px and the title
     // 80 px (`sleep-room`), the long form first.
-    property <length> sleep-room: self.width - root.end-gap - tail.preferred-width - (SettingsData.has-tray ? 0px : 40px) - 4px - (root.show-speed ? root.pill-w : 0px) - 12px - 320px - 180px;
+    // With the visualizer's lane, the text goes before the lane would be under 160 px.
+    property <length> sleep-room: self.width - root.end-gap - tail.preferred-width - (SettingsData.has-tray ? 0px : 40px) - 4px - (root.show-speed ? root.pill-w : 0px) - (root.lane ? 24px + 160px + root.lane-x : 12px + 320px + 180px);
     property <length> sleep-long-w: sleep-long.preferred-width + Sleep.pill-pad;
     property <length> sleep-short-w: sleep-short.preferred-width + Sleep.pill-pad;
     out property <string> sleep-text: !Sleep.running ? "" : (root.sleep-long-w <= root.sleep-room ? Sleep.long-text : (root.sleep-short-w <= root.sleep-room ? Sleep.short-text : ""));
@@ -1007,8 +1020,8 @@ export component BottomBar inherits Rectangle {
     // the times, 24 px, twice the transport's own gaps, so the two read as two groups (down
     // to 12 px, where the window is too narrow for a title and that would reach the cover).
     property <length> middle-w: max(root.center-w, root.transport-w);
-    property <length> middle-x: !root.show-times ? max(root.anchor - 24px - root.middle-w, min(root.anchor - 12px - root.middle-w, 84px)) : (root.squeezed ? root.anchor - 12px - root.middle-w : min(max((self.width - root.middle-w) / 2, 180px), root.anchor - 12px - root.middle-w));
-    property <length> left-w: max(root.squeezed ? 0px : 80px, root.middle-x + (root.middle-w - root.center-w) / 2 - 100px);
+    property <length> middle-x: root.lane ? 84px + root.lane-title + 20px : !root.show-times ? max(root.anchor - 24px - root.middle-w, min(root.anchor - 12px - root.middle-w, 84px)) : (root.squeezed ? root.anchor - 12px - root.middle-w : min(max((self.width - root.middle-w) / 2, 180px), root.anchor - 12px - root.middle-w));
+    property <length> left-w: root.lane ? root.lane-title : max(root.squeezed ? 0px : 80px, root.middle-x + (root.middle-w - root.center-w) / 2 - 100px);
     // The title and the artist show while they have a word's room.
     property <bool> titled: root.left-w >= 32px;
     // The transport: Previous, play and Next (`transport`), with Shuffle and Repeat 12 px
@@ -1137,14 +1150,16 @@ export component BottomBar inherits Rectangle {
         border-color: Theme.glass-rim;
     }
 
-    // The full-bar visualizer (`bar_scope.slint`), behind everything that follows and clipped to
-    // the floating bar's rounded shape.
+    // The visualizer (`bar_scope.slint`): its well in the lane, or a 10 px strip along the
+    // bar's foot, 24 px in from the rounded ends (6 px, under the seek line, once that runs
+    // along the foot). It draws nothing while it's off.
     BarScopeView {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        radius: root.border-radius;
+        place: root.lane ? BarScopePlace.lane : BarScopePlace.strip;
+        x: root.lane ? root.lane-x : 24px;
+        y: root.lane ? 16px : (root.show-times ? 76px : 80px);
+        width: root.lane ? max(0px, root.anchor - 24px - root.lane-x) : max(0px, root.width - 48px);
+        height: root.lane ? 56px : (root.show-times ? 10px : 6px);
+        radius: root.lane ? 12px : 0px;
         mark: Theme.accent;
         take-span: root.visible;
     }

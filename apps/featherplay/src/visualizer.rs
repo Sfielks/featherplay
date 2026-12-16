@@ -1,18 +1,18 @@
 //! The player bar's visualizer (`ui/bar_scope.slint`; Settings › Window › Player bar
-//! visualizer, `bar_visualizer`): off, the spectrum as full-bar bars with hanging peak caps and
-//! a subtle bass-reactive floor glow, or the waveform as a full-bar oscilloscope line rendered
-//! as a dual-bloom halo and lagged mirrored echo ribbon. Bars run left to right from bass to
-//! treble, density-fitted to the player bar's width. The motion is Spotifast's player bar (MIT);
+//! visualizer, `bar_visualizer`): off, the spectrum as bars with their peaks, or the waveform as
+//! a line. It draws in a lane of its own in the bar, along the bar's foot in a narrow window, or
+//! across immersive mode's band (`BarScope.place`). Bars run left to right from bass to treble,
+//! fitted to where they draw. The motion is Spotifast's player bar (MIT);
 //! `featherplay_audio::Scope` has it.
 //!
 //! It costs nothing unless it's drawn: the output's tap (`featherplay_audio::set_scope`) and
 //! the clock run only while the setting isn't Off, Windows' animation effects are on
 //! (`Theme.motion`; without them it draws nothing, and the setting is kept), the bar is visible
 //! (`BarScope.room`), a song plays and the window shows. Then a 30 fps clock reads the tap and
-//! writes the bars, peak caps, bass level or line points into models, a row only when it
+//! writes the bars, peaks, bass level or line points into models, a row only when it
 //! changed: plain rectangles (`bar_scope.slint`), as a path set anew each frame made the GPU
-//! renderer open another 64 MB heap at 4K. How many bars and points there are follows the player
-//! bar's width (`BarScope.span`). On a pause (or digital silence in Line mode) the bars, peak
+//! renderer open another 64 MB heap at 4K. How many bars and points there are follows the width
+//! they draw across and the place (`BarScope.span`, `BarScope.place`). On a pause (or digital silence in Line mode) the bars, peak
 //! caps and bass glow settle to rest while the line damps and fades out, and then the clock
 //! stops until sound plays again.
 
@@ -26,21 +26,27 @@ use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::app::Ctx;
 use crate::pages::settings;
-use crate::ui::{AppWindow, BarScope, BarScopeMode, Theme};
+use crate::ui::{AppWindow, BarScope, BarScopeMode, BarScopePlace, Theme};
 
 /// One frame: 30 fps, the playing mark's rate.
 const FRAME: Duration = Duration::from_millis(33);
 /// How often the clock looks while the window is minimised and nothing will say when it's
 /// back (`tick`).
 const MINIMISED_LOOK: Duration = Duration::from_millis(500);
-/// Bars: one every `BAR_SLOT` pixels of the player bar, between `MIN_BARS` and `MAX_BARS`
-/// (128 matches the analysis' maximum band count).
+/// Bars: one every `BAR_SLOT` pixels of the span (`STRIP_BAR_SLOT` on the bar's foot), between
+/// `MIN_BARS` (`LANE_MIN_BARS` in the bar's lane) and `MAX_BARS` (128 matches the analysis'
+/// maximum band count; the strip shows only in windows too narrow for the lane, where it's
+/// under 128 slots anyway).
 const BAR_SLOT: f32 = 9.0;
+const STRIP_BAR_SLOT: f32 = 8.0;
 const MIN_BARS: usize = 48;
+const LANE_MIN_BARS: usize = 16;
 const MAX_BARS: usize = 128;
-/// Line: a point every `POINT_SLOT` pixels, between `MIN_POINTS` and `MAX_POINTS`.
+/// Line: a point every `POINT_SLOT` pixels, between `MIN_POINTS` (`LANE_MIN_POINTS` in the
+/// lane) and `MAX_POINTS`.
 const POINT_SLOT: f32 = 10.0;
 const MIN_POINTS: usize = 64;
+const LANE_MIN_POINTS: usize = 24;
 const MAX_POINTS: usize = 144;
 /// Line opacity fade rates (per second): quick rise when sound arrives (~125 ms), gentle decay
 /// when paused or during digital silence (~220 ms) while damping the trace toward the midline.
@@ -85,7 +91,7 @@ fn smooth_bass(prev: f32, target: f32) -> f32 {
     quantize_bass(next)
 }
 
-/// What one frame shows: the bars' heights and hanging peak caps (`0..1`, left = bass to
+/// What one frame shows: the bars' heights and peaks (`0..1`, left = bass to
 /// right = treble), the bass floor glow energy (`0..1`), or the line's points from -1 to 1
 /// (`BarScope.points`), shown while `line` is on.
 #[derive(Default)]
@@ -105,23 +111,31 @@ impl Shapes {
         self.bass = 0.0;
     }
 
-    /// Fits the bars, peak caps and line points to a player bar `span` pixels wide.
+    /// Fits the bars, peaks and line points to `span` pixels at `place`.
     #[cfg(test)]
-    fn fit(&mut self, span: f32) {
-        self.fit_for(span, BarVisualizer::Blocks);
-        self.fit_for(span, BarVisualizer::Line);
+    fn fit(&mut self, span: f32, place: BarScopePlace) {
+        self.fit_for(span, place, BarVisualizer::Blocks);
+        self.fit_for(span, place, BarVisualizer::Line);
     }
 
-    fn fit_for(&mut self, span: f32, mode: BarVisualizer) {
+    fn fit_for(&mut self, span: f32, place: BarScopePlace, mode: BarVisualizer) {
+        let lane = place == BarScopePlace::Lane;
         match mode {
             BarVisualizer::Blocks => {
-                let n = fit(span, BAR_SLOT, MIN_BARS, MAX_BARS);
+                let slot = if place == BarScopePlace::Strip {
+                    STRIP_BAR_SLOT
+                } else {
+                    BAR_SLOT
+                };
+                let min = if lane { LANE_MIN_BARS } else { MIN_BARS };
+                let n = fit(span, slot, min, MAX_BARS);
                 self.bars.resize(n, 0.0);
                 self.peaks.resize(n, 0.0);
             }
             BarVisualizer::Line => {
+                let min = if lane { LANE_MIN_POINTS } else { MIN_POINTS };
                 self.points
-                    .resize(fit(span, POINT_SLOT, MIN_POINTS, MAX_POINTS), 0.0);
+                    .resize(fit(span, POINT_SLOT, min, MAX_POINTS), 0.0);
             }
             BarVisualizer::Off => {}
         }
@@ -236,7 +250,7 @@ impl Shapes {
     }
 }
 
-/// A model of one value a row: a bar's height, a peak cap's height or a point's.
+/// A model of one value a row: a bar's height, its peak's or a point's.
 type Rows = Rc<VecModel<f32>>;
 
 thread_local! {
@@ -351,7 +365,7 @@ fn show_mode(ui: &AppWindow, mode: BarVisualizer) {
 }
 
 /// Whether the clock runs: only while something draws, sound plays and the window shows, and
-/// on a pause until the bars and peak caps are at rest.
+/// on a pause until the bars and peaks are at rest.
 pub fn runs() -> bool {
     STATE.with(|s| s.timer.running())
 }
@@ -362,7 +376,7 @@ pub fn analyses() -> bool {
 }
 
 /// For `--snapshot --visualizer`: the mode, drawn still from a deterministic musical spectrum
-/// (with hanging peak caps and bass glow) or waveform, with no tap and no clock; drawn again as
+/// (with peaks and bass glow) or waveform, with no tap and no clock; drawn again as
 /// the player bar's width changes.
 pub fn show_still(ui: &AppWindow, mode: BarVisualizer) {
     attach(ui);
@@ -381,7 +395,8 @@ pub fn show_still(ui: &AppWindow, mode: BarVisualizer) {
 
 fn still(ui: &AppWindow, mode: BarVisualizer) {
     let mut shapes = Shapes::default();
-    shapes.fit_for(ui.global::<BarScope>().get_span(), mode);
+    let data = ui.global::<BarScope>();
+    shapes.fit_for(data.get_span(), data.get_place(), mode);
     if mode == BarVisualizer::Blocks {
         let n = shapes.bars.len();
         let denom = n.saturating_sub(1).max(1) as f32;
@@ -504,10 +519,10 @@ fn tick(ctx: &Rc<Ctx>) {
         .replace(Some(now))
         .map_or(FRAME, |last| now.saturating_duration_since(last));
     let mode = drawn(&ui, state.setting.get());
-    let span = ui.global::<BarScope>().get_span();
+    let data = ui.global::<BarScope>();
     let dt = elapsed.as_secs_f32().clamp(0.0, 0.25);
     let mut shapes = state.shapes.borrow_mut();
-    shapes.fit_for(span, mode);
+    shapes.fit_for(data.get_span(), data.get_place(), mode);
     let moving = match mode {
         BarVisualizer::Off => {
             shapes.clear_bars();
@@ -557,7 +572,7 @@ mod tests {
     #[test]
     fn silence_draws_nothing_and_a_flat_line() {
         let mut shapes = Shapes::default();
-        shapes.fit(1080.0);
+        shapes.fit(1080.0, BarScopePlace::Full);
         let n = shapes.bars.len();
         shapes.bars(&vec![0.0; n], &vec![0.0; n], 0.0);
         shapes.line(&vec![0.0; shapes.points.len()]);
@@ -573,36 +588,36 @@ mod tests {
     }
 
     #[test]
-    fn the_bars_and_points_fit_the_bar_width() {
-        let mut shapes = Shapes::default();
-        // 1100 px window: a 1080 px bar.
-        shapes.fit(1080.0);
-        assert_eq!((shapes.bars.len(), shapes.points.len()), (120, 108));
-        assert_eq!(shapes.peaks.len(), shapes.bars.len());
-        // 2560 px window: a 2540 px bar hits the caps cleanly.
-        shapes.fit(2540.0);
+    fn the_bars_and_points_fit_their_place() {
+        let fitted = |span: f32, place| {
+            let mut shapes = Shapes::default();
+            shapes.fit(span, place);
+            assert_eq!(shapes.peaks.len(), shapes.bars.len());
+            (shapes.bars.len(), shapes.points.len())
+        };
+        // The bar's lane at 1100 px: 210 px, its bars 10 px in from each end.
+        assert_eq!(fitted(190.0, BarScopePlace::Lane), (21, LANE_MIN_POINTS));
+        // At 2560 px: a 1542 px lane.
+        assert_eq!(fitted(1522.0, BarScopePlace::Lane), (MAX_BARS, MAX_POINTS));
+        // The smallest lane (160 px) keeps its own minimum.
         assert_eq!(
-            (shapes.bars.len(), shapes.points.len()),
-            (MAX_BARS, MAX_POINTS)
+            fitted(140.0, BarScopePlace::Lane),
+            (LANE_MIN_BARS, LANE_MIN_POINTS)
         );
-        // Narrow bar keeps a crisp minimum, 4K never asks for more than the analysis gives.
-        shapes.fit(40.0);
-        assert_eq!(
-            (shapes.bars.len(), shapes.points.len()),
-            (MIN_BARS, MIN_POINTS)
-        );
-        shapes.fit(4000.0);
-        assert_eq!(
-            (shapes.bars.len(), shapes.points.len()),
-            (MAX_BARS, MAX_POINTS)
-        );
+        // The foot strip in a 1000 px window: 932 px at an 8 px pitch.
+        assert_eq!(fitted(932.0, BarScopePlace::Strip), (117, 93));
+        // Immersive mode's band across a 1568 px window, and 4K never asks for more than the
+        // analysis gives.
+        assert_eq!(fitted(1568.0, BarScopePlace::Full), (MAX_BARS, MAX_POINTS));
+        assert_eq!(fitted(40.0, BarScopePlace::Full), (MIN_BARS, MIN_POINTS));
+        assert_eq!(fitted(4000.0, BarScopePlace::Strip), (MAX_BARS, MAX_POINTS));
         const { assert!(MAX_BARS <= 128, "more bands than the analysis gives") };
     }
 
     #[test]
     fn bars_map_bass_to_treble_left_to_right_with_peak_caps() {
         let mut shapes = Shapes::default();
-        shapes.fit(900.0);
+        shapes.fit(900.0, BarScopePlace::Full);
         let n = shapes.bars.len();
         let levels: Vec<f32> = (0..n).map(|b| 1.0 - b as f32 / n as f32).collect();
         let peaks: Vec<f32> = levels.iter().map(|&v| (v + 0.1).min(1.0)).collect();
@@ -615,7 +630,7 @@ mod tests {
         );
         assert!(
             shapes.peaks.iter().zip(&shapes.bars).all(|(&p, &b)| p >= b),
-            "peak caps dropped below bars"
+            "peaks dropped below bars"
         );
         assert!(shapes.peaks[n / 2] > shapes.bars[n / 2]);
         assert_eq!(shapes.bass, 0.75);
@@ -624,7 +639,7 @@ mod tests {
     #[test]
     fn line_fades_in_on_signal_and_damps_and_fades_out_on_pause_or_silence() {
         let mut shapes = Shapes::default();
-        shapes.fit_for(1080.0, BarVisualizer::Line);
+        shapes.fit_for(1080.0, BarScopePlace::Full, BarVisualizer::Line);
         let wave = vec![0.8; shapes.points.len()];
         shapes.line(&wave);
         // Active signal ramps opacity up to 1.0 smoothly.
@@ -653,7 +668,7 @@ mod tests {
     #[test]
     fn bass_glow_decays_smoothly_to_rest_and_fit_for_only_resizes_active_mode() {
         let mut shapes = Shapes::default();
-        shapes.fit_for(1080.0, BarVisualizer::Blocks);
+        shapes.fit_for(1080.0, BarScopePlace::Full, BarVisualizer::Blocks);
         assert!(!shapes.bars.is_empty() && !shapes.peaks.is_empty());
         assert!(shapes.points.is_empty());
 

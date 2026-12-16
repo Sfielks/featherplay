@@ -241,9 +241,10 @@ In order, from the decoded samples to the device:
    motion, a song plays and the window shows (and while bars, peak caps, bass glow or the line
    fade settle to rest on pause), and writes the bars' heights, peak caps and bass
    energy (left to right from bass to treble) or the line's points into models for
-   `ui/bar_scope.slint`, which draws them as plain rectangles across the player bar, behind the
-   controls and clipped to the bar's rounded shape (a path set anew each frame opened a 64 MB
-   GPU heap at 4K). How many there are follows the player bar's width (`BarScope.span`).
+   `ui/bar_scope.slint`, which draws them as plain rectangles (a path set anew each frame opened
+   a 64 MB GPU heap at 4K) in the bar's own lane beside the moved transport, along the bar's
+   foot in a narrow window, or across immersive mode's band (`BarScope.place`), never behind a
+   control. How many there are follows the width they draw across (`BarScope.span`).
 
 Settings reach the audio thread as atomics. Nothing on that thread waits for a lock (a
 gapless join only tries one), allocates or does I/O.

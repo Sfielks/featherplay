@@ -29,6 +29,10 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Changed
 
+- **The player bar visualizer no longer runs behind the controls**: with it on, the transport
+  moves beside the title and the bars or line get a lane of their own (a thin strip along the
+  bar's foot in narrow windows), lit at the top, without the dashed peak caps, and coloured
+  from the theme's accent instead of grey with black-and-white art.
 - **The once-a-minute log line while playing now records UI thread CPU time and frames drawn**
   (with the mini player's share when it was open), to help diagnose performance reports without
   turning on extra logging.

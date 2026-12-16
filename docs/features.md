@@ -208,14 +208,16 @@ All off until you turn them on, except Match song volumes.
   turns itself off in a contrast theme or when the processor draws.
 - **Player bar visualizer** (Settings > Window; by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)): Off (the default), Bars or Line,
-  drawn across the full player bar behind the controls, clipped to the bar's rounded shape and
-  fading out at both ends. Bars show the spectrum from bass on the left to treble on the right,
-  density-fitted to the bar's width, with vertical-gradient bodies, hanging peak caps and a
-  subtle bass-reactive floor glow; Line draws the phase-locked full-bar waveform as a
-  dual-bloom luminous ribbon (soft outer veil, inner halo, crisp core) over a mirrored echo,
-  gently fading out on pause or silence. Both carry a gentle analogous hue sweep
-  from the cover's or chosen accent (staying monochrome silver/slate for black-and-white art),
-  and follow the sound after the equalizer but not the volume. With Windows' animation effects
+  never drawn behind a control or a word. With it on, the transport and the seek line move
+  beside the title and the visualizer gets a lane of its own, a quiet well between them and the
+  right-hand buttons; in a window under about 1050 px the bar keeps its usual layout and the
+  visualizer runs as a thin strip along the bar's foot. Both fade out at their ends. Bars show
+  the spectrum from bass on the left to treble on the right, fitted to the lane, lit at the top,
+  each with its peak as a faint column joined to it; Line draws the phase-locked waveform as a
+  crisp core over a soft halo and a mirrored echo, gently fading out on pause or silence. Both
+  carry a gentle hue sweep from the cover's or chosen accent (gold and orange sweep toward red,
+  never olive; with black-and-white art, the theme's own accent softened), and follow the
+  sound after the equalizer but not the volume. With Windows' animation effects
   off it draws nothing (the choice is kept), and it stops while immersive mode hides the bar.
   It reads the sound only while it draws: a song plays and the window shows.
 - **Card size** (Compact, Standard or Large, in Settings > Window and in the view switch on
