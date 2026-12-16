@@ -1,5 +1,5 @@
 //! Immersive mode, from the lyrics menu or the header's modes menu: the window goes full
-//! screen with the song and its lyrics, in Regular Fullscreen (the cover and every line) or
+//! screen with the song and its lyrics, in Regular full screen (the cover and every line) or
 //! Karaoke (one line at a time, centred, no cover). Escape closes the modes menu first, then
 //! leaves immersive mode, then Now playing; leaving the lyrics ends it, a song without lyrics
 //! doesn't, and going to the tray does. The controls hide after three seconds, not while a
@@ -67,7 +67,9 @@ fn open_menu(scene: &Scene) {
 /// A press on the header's immersive button, opening the modes menu.
 fn open_modes(scene: &Scene) {
     let button = label::shown_where(scene, |item, l| {
-        (l == "Immersive mode" || l == "Immersive: Regular Fullscreen" || l == "Immersive: Karaoke")
+        (l == "Immersive mode"
+            || l == "Immersive: Regular full screen"
+            || l == "Immersive: Karaoke")
             && item.accessible_role() == AccessibleRole::Button
     });
     assert_eq!(
@@ -361,7 +363,7 @@ fn the_headers_button_opens_the_modes_and_the_menu_is_the_way_out() {
     let immersive = scene.ui.global::<Immersive>();
     let menu = scene.ui.global::<ImmersiveMenu>();
     open_modes(&scene);
-    press(&scene, "Regular Fullscreen");
+    press(&scene, "Regular full screen");
     assert!(
         immersive.get_active(),
         "the mode didn't start immersive mode"
@@ -382,10 +384,10 @@ fn the_modes_menu_lists_them_checks_the_one_on_and_switches_live() {
     let immersive = scene.ui.global::<Immersive>();
     let menu = scene.ui.global::<ImmersiveMenu>();
     open_modes(&scene);
-    assert!(label::shows(&scene, "Regular Fullscreen"));
+    assert!(label::shows(&scene, "Regular full screen"));
     assert!(label::shows(&scene, "Karaoke"));
     assert!(!label::shows(&scene, "Exit immersive mode"));
-    assert!(checked(&scene, "Regular Fullscreen"));
+    assert!(checked(&scene, "Regular full screen"));
     assert!(!checked(&scene, "Karaoke"));
 
     // Down, Enter: Karaoke, and the window full screen.
@@ -400,14 +402,14 @@ fn the_modes_menu_lists_them_checks_the_one_on_and_switches_live() {
     open_modes(&scene);
     assert!(label::shows(&scene, "Exit immersive mode"));
     assert!(checked(&scene, "Karaoke"));
-    assert!(!checked(&scene, "Regular Fullscreen"));
+    assert!(!checked(&scene, "Regular full screen"));
     // Picking the mode already on just closes the menu.
     press(&scene, "Karaoke");
     assert!(!menu.get_open());
     assert!(immersive.get_active(), "picking the active mode left it");
     assert_eq!(immersive.get_mode(), ImmersiveMode::Karaoke);
 
-    // Home, Enter: Regular Fullscreen, still full screen: a live switch, not a leave and
+    // Home, Enter: Regular full screen, still full screen: a live switch, not a leave and
     // re-enter.
     open_modes(&scene);
     let full = scene.ui.window().is_fullscreen();
@@ -436,7 +438,7 @@ fn the_modes_menu_lists_them_checks_the_one_on_and_switches_live() {
 fn escape_closes_the_modes_menu_first_then_immersive_then_now_playing() {
     let scene = scene();
     open_modes(&scene);
-    press(&scene, "Regular Fullscreen");
+    press(&scene, "Regular full screen");
     assert!(scene.ui.global::<Immersive>().get_active());
     open_modes(&scene);
     escape(&scene);
@@ -462,7 +464,7 @@ fn the_modes_menu_holds_the_controls_while_open() {
         scene.settle();
     };
     open_modes(&scene);
-    press(&scene, "Regular Fullscreen");
+    press(&scene, "Regular full screen");
     assert!(controls(&scene));
     open_modes(&scene);
     wait(10_000);
@@ -701,7 +703,7 @@ fn every_modes_row_tells_a_screen_reader_what_it_does() {
     enter(&scene);
     open_modes(&scene);
     for (name, detail) in [
-        ("Regular Fullscreen", "The cover, and all the lines"),
+        ("Regular full screen", "The cover, and all the lines"),
         ("Karaoke", "One line at a time, centred, no cover"),
         ("Exit immersive mode", "Back to the window"),
     ] {

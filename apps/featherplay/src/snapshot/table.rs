@@ -120,7 +120,7 @@ pub const PAGES: &[&str] = &[
     "now-playing-lyrics-full-menu-moved",
     "now-playing-lyrics-full-choose",
     // Immersive mode (the modes menu's rows; the window full screen): just after it starts,
-    // the controls showing, and once they've hidden; in Regular Fullscreen or Karaoke.
+    // the controls showing, and once they've hidden; in Regular full screen or Karaoke.
     "now-playing-lyrics-full-immersive",
     "now-playing-lyrics-full-immersive-quiet",
     "now-playing-lyrics-full-immersive-karaoke",

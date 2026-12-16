@@ -2850,7 +2850,7 @@ msgid "Karaoke: one line at a time, no cover"
 msgstr ""
 
 #: ui/lyrics_menu.slint:481
-msgid "Regular Fullscreen: the cover and all the lines"
+msgid "Regular full screen: the cover and all the lines"
 msgstr ""
 
 #: ui/lyrics_menu.slint:432
@@ -2875,7 +2875,7 @@ msgid "Immersive mode menu"
 msgstr ""
 
 #: ui/lyrics_menu.slint:681
-msgid "Regular Fullscreen"
+msgid "Regular full screen"
 msgstr ""
 
 #: ui/lyrics_menu.slint:682
@@ -3527,7 +3527,7 @@ msgid "Immersive: Karaoke"
 msgstr ""
 
 #: ui/pages/now_playing.slint:1475
-msgid "Immersive: Regular Fullscreen"
+msgid "Immersive: Regular full screen"
 msgstr ""
 
 #: ui/pages/now_playing.slint:1476
@@ -3535,8 +3535,8 @@ msgid "· Choose a mode, or exit"
 msgstr ""
 
 #: ui/pages/now_playing.slint:1411
-msgid "· Full screen, just the song and lyrics"
-msgstr "· Tela cheia, apenas a música e a letra"
+msgid "· Choose a full screen mode"
+msgstr ""
 
 #: ui/pages/playlist.slint:175
 msgid "Sign in to see your liked songs"

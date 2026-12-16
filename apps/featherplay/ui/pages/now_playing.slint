@@ -769,7 +769,7 @@ export component NowPlayingPage inherits Rectangle {
     // the song and lines.
     property <bool> immersive: Immersive.active;
     // Karaoke draws one synced line at a time, centred, without the cover. It needs timed
-    // lines: losing them (a plain song, none found) falls back to Regular Fullscreen without
+    // lines: losing them (a plain song, none found) falls back to Regular full screen without
     // leaving immersive mode, and stays there when they come back (`Immersive.mode` is set
     // back, so it doesn't switch on its own).
     property <bool> karaoke-ready: LyricsData.state == LyricsState.synced && LyricsData.lines.length > 0;
@@ -1499,7 +1499,7 @@ export component NowPlayingPage inherits Rectangle {
                 icon: root.immersive && Immersive.mode == ImmersiveMode.karaoke ? Icons.lyrics : LyricsIcons.immersive;
                 label: !root.immersive
                     ? @tr("Immersive mode")
-                    : (Immersive.mode == ImmersiveMode.karaoke ? @tr("Immersive: Karaoke") : @tr("Immersive: Regular Fullscreen"));
+                    : (Immersive.mode == ImmersiveMode.karaoke ? @tr("Immersive: Karaoke") : @tr("Immersive: Regular full screen"));
                 hint: root.immersive ? @tr("· Choose a mode, or exit") : @tr("· Choose a full screen mode");
                 on: root.immersive;
                 clicked => {

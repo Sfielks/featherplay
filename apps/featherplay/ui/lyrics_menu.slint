@@ -479,7 +479,7 @@ export component LyricsMenuLayer inherits Rectangle {
                 label: Immersive.active ? @tr("Exit immersive mode") : @tr("Immersive mode");
                 detail: Immersive.mode == ImmersiveMode.karaoke
                     ? @tr("Karaoke: one line at a time, no cover")
-                    : @tr("Regular Fullscreen: the cover and all the lines");
+                    : @tr("Regular full screen: the cover and all the lines");
                 description: self.detail;
                 clicked => { root.immersive(); }
             }
@@ -561,7 +561,7 @@ export component LyricsMenuLayer inherits Rectangle {
 }
 
 // The immersive mode menu (board 2026-12-12): under the header's button, in the lyrics menu's
-// style. Regular Fullscreen is today's immersive mode, the cover and every line; Karaoke is
+// style. Regular full screen is today's immersive mode, the cover and every line; Karaoke is
 // one line at a time, centred, without the cover, for synced lyrics. While immersive mode is
 // on there is a way out at its foot. Picking the mode already on just closes it; picking
 // another while on switches at once, the window staying full screen (`Immersive.enter`).
@@ -679,7 +679,7 @@ export component ImmersiveMenuLayer inherits Rectangle {
             ActionRow {
                 enabled: root.open;
                 icon: LyricsIcons.immersive;
-                label: @tr("Regular Fullscreen");
+                label: @tr("Regular full screen");
                 detail: @tr("The cover, and all the lines");
                 description: self.detail;
                 checkable: true;
