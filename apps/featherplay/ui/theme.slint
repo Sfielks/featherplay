@@ -585,7 +585,8 @@ export global Theme {
     out property <duration> t-menu: fading ? (motion ? 180ms : 120ms) : 0ms;  // popovers in; a menu's fade without motion
     out property <duration> t-page: fading ? (motion ? 200ms : 120ms) : 0ms;  // page enter
     out property <duration> t-panel: moving ? 240ms : 0ms;                    // Up next slide
-    out property <duration> t-expand: moving ? 220ms : 0ms;                   // unfolding: a row's detail, Settings' expanders, every menu (`MenuPanel`)
+    out property <duration> t-expand: moving ? 220ms : 0ms;                   // unfolding in place: a row's detail, Settings' expanders
+    out property <duration> t-unfold: moving ? 160ms : 0ms;                   // every menu opening (`MenuPanel`), with `Curves.ease-out`
     out property <duration> t-cover: fading ? 240ms : 0ms;                    // cover crossfade
     out property <duration> t-toast: fading ? (motion ? 220ms : 120ms) : 0ms;
     out property <duration> t-colour: fading && !switching ? 300ms : 0ms;     // the cover accent's crossfade
@@ -622,7 +623,7 @@ export global Theme {
 export global Curves {
     out property <easing> ease-out: cubic-bezier(0.23, 1, 0.32, 1);        // enter, press, release
     out property <easing> ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);    // on-screen moves (shelf paging)
-    out property <easing> ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);     // Up next panel; menus and expanders unfolding
+    out property <easing> ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);     // Up next panel; expanders unfolding, menus folding
     out property <easing> ease-hover: ease;                                // colour changes
     // Springs (Slint's duration and bounce, as SwiftUI's): they carry their velocity when
     // interrupted, and settle and stop by themselves. A press springs back past rest a

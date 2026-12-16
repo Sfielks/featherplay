@@ -1,10 +1,12 @@
 // The panel every in-window menu opens in (the song, item, playlist, album, account and
 // lyrics menus, Settings' choice menu and Explore's country list): the raised card with its
-// edge and shadow, and its motion. Opening, it unfolds from the edge at what opened it, as an expander does
-// (`ExpanderBody` in pages/settings/rows.slint): it grows from nothing to its height over
-// `t-expand` and its rows ride the edge that moves, clipped by the card, so nothing is
-// see-through on the way; closing, it folds back over `t-fast`, and Escape folds it quicker, at 0.8 of its
-// opening (`quick`). Reopened while it folds, it unfolds again from where it is. With Windows'
+// edge and shadow, and its motion. Opening, it unfolds from the edge at what opened it: it
+// grows from nothing to its height over `t-unfold` (160 ms, `ease-out`), quicker than an
+// expander's `t-expand`, since a menu is opened often and moves further. Its rows stay put
+// under the moving edge, clipped by the card, so nothing is see-through on the way, and only
+// slide 6 px out from the anchor's side (a tall menu's rows riding the edge read as slow,
+// 2026-12-17); closing, it folds back over `t-fast` on `ease-drawer`, Escape (`quick`) no
+// slower. Reopened while it folds, it unfolds again from where it is. With Windows'
 // animation effects off it shows and goes at once, whole: no fade, so the page never shows
 // through it (2026-12-04). Its height follows the content's while
 // it's open (the song menu's playlist list), eased once it has unfolded. What's inside is
@@ -16,7 +18,8 @@ export component MenuPanel inherits Rectangle {
     // Opens upward: the card grows from its foot (the layer places its foot at the anchor,
     // from `height`).
     in property <bool> up;
-    // Closed by Escape: it folds at 0.8 of its opening's time, never slower than a click outside (`t-fast`).
+    // Closed by Escape: it folds at 0.8 of an expander's opening, capped at a click outside's
+    // `t-fast`, which is what that comes to (140 ms): Escape folds as a click outside does.
     in property <bool> quick;
     // The content's height, open.
     in property <length> full-h;
@@ -26,8 +29,8 @@ export component MenuPanel inherits Rectangle {
     out property <bool> unfolded: root.reveal >= 1;
     // Without motion, none: it's there or gone in one frame.
     animate reveal {
-        duration: !Theme.moving ? 0ms : root.open ? Theme.t-expand : (root.quick ? min(Theme.t-expand * 0.8, Theme.t-fast) : Theme.t-fast);
-        easing: Curves.ease-drawer;
+        duration: !Theme.moving ? 0ms : root.open ? Theme.t-unfold : (root.quick ? min(Theme.t-expand * 0.8, Theme.t-fast) : Theme.t-fast);
+        easing: root.open ? Curves.ease-out : Curves.ease-drawer;
     }
     // Eased only once unfolded, so the content's height at opening isn't an animation.
     property <length> content-h: root.full-h;
@@ -62,9 +65,10 @@ export component MenuPanel inherits Rectangle {
             border-width: 1px;
             border-color: Theme.glass-rim;
         }
-        // What's inside rides the edge that moves.
+        // What's inside stays put under the edge that moves (its foot on the card's, opening
+        // up), 6 px nearer the anchor while folded.
         Rectangle {
-            y: root.up ? 0px : card.height - root.content-h;
+            y: (root.up ? card.height - root.content-h : 0px) + (Theme.moving ? (1 - root.reveal) * (root.up ? 6px : -6px) : 0px);
             height: root.content-h;
             @children
         }

@@ -182,8 +182,8 @@ component SuggestionRow inherits Rectangle {
     }
 }
 
-// The rows under the field. It opens as the app's menus do (`MenuPanel` in menu_panel.slint):
-// the card unfolds from the field's side over `t-expand`, the rows riding its moving edge,
+// The rows under the field. It unfolds as the menus once did (before `MenuPanel` took
+// `t-unfold`): the card unfolds from the field's side over `t-expand`, the rows riding its moving edge,
 // clipped by it, drawn whole from the first frame, so the page never shows through them as it
 // would through a fade; closing, it folds back over `t-fast`, Escape quicker (`quick`). With
 // Windows' animation effects off it shows and goes at once, whole. Its own look stays: the panel's

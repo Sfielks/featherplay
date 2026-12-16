@@ -623,7 +623,8 @@ component ExpanderState {
 // head row's foot, so the head and its rows read as one. Its head row is `search`, and `on`
 // while there's anything inside.
 //
-// It unfolds as the menus do (`MenuPanel`): over `t-expand` it grows from nothing to its
+// It unfolds in place, over `t-expand` (the menus' `MenuPanel` opens quicker, over
+// `t-unfold`, its rows still): it grows from nothing to its
 // rows' height, the rows riding its foot down from under the head row as one block, clipped,
 // and the rows under it on the page move down with it; it folds back over `t-fast` (without
 // motion, both at once). Turned off by its head's switch, its rows go at once and the room
