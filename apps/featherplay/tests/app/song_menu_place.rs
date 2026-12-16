@@ -158,6 +158,12 @@ fn song_links_open_the_selected_queue_rows_pages_without_playing_it() {
     assert!(!menu.get_open());
     assert_eq!(nav.get_page(), PageKind::Artist);
     assert_eq!(nav.get_page_id(), row.artist_id);
+    // On that artist's page, Go to artist would lead nowhere new.
+    menu.invoke_show_queue_item(row.clone(), 0, 1000.0, 300.0, 300.0);
+    assert!(!label::shows(&scene, "Go to artist"));
+    assert!(label::shows(&scene, "Go to album"));
+    menu.invoke_close();
+    scene.settle();
     nav.invoke_back();
     assert_eq!(nav.get_page(), PageKind::Library);
 

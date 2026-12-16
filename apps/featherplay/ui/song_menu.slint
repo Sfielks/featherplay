@@ -13,6 +13,11 @@ import { PlaylistMenu } from "playlist_menu.slint";
 export global SongMenu {
     out property <bool> open;
     out property <TrackRow> track;
+    // Go to artist and Go to album: shown when the row has the id, unless that page is the
+    // one open. Set on opening, so the menu keeps its rows while it folds away after one
+    // of them changed the page.
+    out property <bool> show-artist;
+    out property <bool> show-album;
     out property <length> anchor-x;
     out property <length> anchor-y;
     // Where a menu that opens upward ends: the top of the row or button it was opened from.
@@ -53,6 +58,8 @@ export global SongMenu {
     // doesn't cover its own row. For a right-click, `top` is `y`.
     public function show(t: TrackRow, x: length, y: length, top: length) {
         self.track = t;
+        self.show-artist = t.artist-id != "" && !(Nav.page == PageKind.artist && Nav.page-id == t.artist-id);
+        self.show-album = t.album-id != "" && !(Nav.page == PageKind.album && Nav.page-id == t.album-id);
         self.queue-index = -1;
         self.anchor-x = x;
         self.anchor-y = y;
@@ -150,10 +157,8 @@ export component SongMenuLayer inherits Rectangle {
     in property <length> bottom-limit: root.height;
     property <length> w: 256px;
     property <length> head-h: 56px;
-    // Go to artist and Go to album: shown when the row has the id, unless that page is the
-    // one open.
-    property <bool> has-artist: SongMenu.track.artist-id != "" && !(Nav.page == PageKind.artist && Nav.page-id == SongMenu.track.artist-id);
-    property <bool> has-album: SongMenu.track.album-id != "" && !(Nav.page == PageKind.album && Nav.page-id == SongMenu.track.album-id);
+    property <bool> has-artist: SongMenu.show-artist;
+    property <bool> has-album: SongMenu.show-album;
     property <int> rows: 7 + (root.has-artist ? 1 : 0) + (root.has-album ? 1 : 0) + (SongMenu.library > 0 ? 1 : 0);
     property <length> dividers-h: (root.has-artist || root.has-album ? 4 : 3) * 9px;
     // At minimum height the full menu with play counts needs shorter rows. Keep the
