@@ -393,12 +393,15 @@ fn mini_glide_cost() {
                 effects(&scene, on);
                 for (hz, frame) in [(240, FRAME_240), (60, FRAME_60)] {
                     mini_glides(&scene, &mini, 12, 2, frame);
+                    let renders_before = offscreen::group_blur_renders();
                     let changes = mini_glides(&scene, &mini, 14, 12, frame);
+                    let renders = offscreen::group_blur_renders() - renders_before;
                     report(
                         &format!(
-                            "mini {:.0} %, effects {}, {hz} Hz",
+                            "mini {:.0} %, effects {}, {hz} Hz (blur renders {:.1}/chg)",
                             scale * 100.0,
-                            if on { "on" } else { "off" }
+                            if on { "on" } else { "off" },
+                            renders as f64 / changes.len() as f64,
                         ),
                         &changes,
                     );
@@ -430,14 +433,34 @@ fn full_view_glide_cost() {
         for on in [true, false] {
             data.set_effects(on);
             glides(&scene, 12, 2);
+            let renders_before = offscreen::group_blur_renders();
             let changes: Vec<Change> = glides(&scene, 14, 12)
                 .iter()
                 .map(|r| change_of(r))
                 .collect();
+            let renders = offscreen::group_blur_renders() - renders_before;
+            let kept = offscreen::group_blur_images(scene.ui.window()).expect("blurs");
+            let cur_bytes: usize = kept
+                .iter()
+                .map(|b| b.image.0 as usize * b.image.1 as usize * 4)
+                .sum();
+            let baked_bytes: usize = kept
+                .iter()
+                .map(|b| {
+                    let s = if b.glow { 1.0 } else { 0.9 };
+                    let w = (b.size.0 as f32 * s).ceil() as usize;
+                    let h = (b.size.1 as f32 * s).ceil() as usize;
+                    w * h * 4
+                })
+                .sum();
             report(
                 &format!(
-                    "full view 4K 150 %, effects {}",
-                    if on { "on" } else { "off" }
+                    "full view 4K 150 %, effects {} (blur renders {:.1}/chg, cache {:.2} MB, baked {:.2} MB, {} entries)",
+                    if on { "on" } else { "off" },
+                    renders as f64 / changes.len() as f64,
+                    cur_bytes as f64 / (1024.0 * 1024.0),
+                    baked_bytes as f64 / (1024.0 * 1024.0),
+                    kept.len(),
                 ),
                 &changes,
             );
@@ -451,5 +474,182 @@ fn full_view_glide_cost() {
             .collect();
         report("full view 4K 150 %, effects on, motion off", &changes);
         scene.ui.global::<Theme>().set_motion(true);
+    }
+}
+
+/// Writes `img` to `out/name.png`; when `compare` is set and holds a baseline of the same
+/// name, prints the largest channel difference and count of pixels over 2 levels and writes
+/// an amplified diff PNG beside it.
+fn save_and_compare(
+    out: &std::path::Path,
+    compare: Option<&std::path::Path>,
+    name: &str,
+    img: &image::RgbaImage,
+) {
+    img.save(out.join(format!("{name}.png"))).expect("save png");
+    let Some(base_dir) = compare else {
+        return;
+    };
+    let base_path = base_dir.join(format!("{name}.png"));
+    let base = image::open(&base_path)
+        .unwrap_or_else(|e| panic!("open baseline {}: {e}", base_path.display()))
+        .to_rgba8();
+    assert_eq!(
+        img.dimensions(),
+        base.dimensions(),
+        "{name}: image size changed"
+    );
+    let mut max_diff = 0u8;
+    let mut over2 = 0usize;
+    let (w, h) = img.dimensions();
+    let mut diff = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let a = base.get_pixel(x, y).0;
+            let b = img.get_pixel(x, y).0;
+            let dr = a[0].abs_diff(b[0]);
+            let dg = a[1].abs_diff(b[1]);
+            let db = a[2].abs_diff(b[2]);
+            let da = a[3].abs_diff(b[3]);
+            let m = dr.max(dg).max(db).max(da);
+            max_diff = max_diff.max(m);
+            if m > 2 {
+                over2 += 1;
+                diff.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+            } else {
+                diff.put_pixel(
+                    x,
+                    y,
+                    image::Rgba([
+                        dr.saturating_mul(32),
+                        dg.saturating_mul(32),
+                        db.saturating_mul(32),
+                        255,
+                    ]),
+                );
+            }
+        }
+    }
+    diff.save(out.join(format!("{name}-diff.png")))
+        .expect("save diff png");
+    println!(
+        "{name}: max channel diff {max_diff}, >2 levels: {over2}/{} px",
+        w as usize * h as usize
+    );
+}
+
+/// Captures the mini player's presented frame as RGBA.
+fn mini_shown(mini: &featherplay::ui::MiniPlayer) -> image::RgbaImage {
+    let px = offscreen::shown(mini.window()).expect("mini shown");
+    image::RgbaImage::from_raw(px.width(), px.height(), px.as_bytes().to_vec()).expect("image")
+}
+
+/// Renders the mini player's lyrics offscreen at fixed frozen-clock times through a line
+/// change (0, 40, 80, 120, 200, 240, 400 ms at 100 % and 150 % with effects on, plus 100 %
+/// with effects off and in the light theme) and writes PNGs to `FEATHERPLAY_PIXEL_OUT`. When
+/// `FEATHERPLAY_PIXEL_COMPARE` names a baseline directory, compares each frame against it and
+/// writes diff PNGs beside the captures.
+#[test]
+#[ignore = "pixel comparison capture"]
+fn mini_glide_pixels() {
+    let out = std::env::var_os("FEATHERPLAY_PIXEL_OUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::support::own_home().join("mini-glide-pixels"));
+    std::fs::create_dir_all(&out).expect("pixel out dir");
+    let compare = std::env::var_os("FEATHERPLAY_PIXEL_COMPARE").map(std::path::PathBuf::from);
+    let (scene, mini) = mini_scene();
+    let data = scene.ui.global::<LyricsData>();
+
+    let capture = |tag: &str, times_ms: &[u64]| {
+        // Fixed step counts so the frozen clock stays identical across builds.
+        for line in [12, 13] {
+            data.set_current(line);
+            featherplay::mini::lyrics_changed(&scene.ctx);
+            for _ in 0..200 {
+                mini_step(&scene, &mini, FRAME_240);
+            }
+        }
+        data.set_current(14);
+        featherplay::mini::lyrics_changed(&scene.ctx);
+        // t = 0 ms: present right after the change without advancing the clock.
+        scene.run_queued();
+        offscreen::present(mini.window()).expect("present");
+        if times_ms.contains(&0) {
+            save_and_compare(
+                &out,
+                compare.as_deref(),
+                &format!("{tag}-000ms"),
+                &mini_shown(&mini),
+            );
+        }
+        let max_ms = times_ms.iter().copied().max().unwrap_or(0);
+        for step_idx in 1..=(max_ms / 4) {
+            mini_step(&scene, &mini, FRAME_240);
+            let ms = step_idx * 4;
+            if times_ms.contains(&ms) {
+                save_and_compare(
+                    &out,
+                    compare.as_deref(),
+                    &format!("{tag}-{ms:03}ms"),
+                    &mini_shown(&mini),
+                );
+            }
+        }
+    };
+
+    let all_times = [0, 40, 80, 120, 200, 240, 400];
+    for scale in [1.0, 1.5] {
+        mini_at(&scene, &mini, scale);
+        effects(&scene, true);
+        capture(&format!("mini-{:.0}-on", scale * 100.0), &all_times);
+    }
+    mini_at(&scene, &mini, 1.0);
+    effects(&scene, false);
+    capture("mini-100-off", &[0, 40, 120, 400]);
+
+    scene.theme(false);
+    featherplay::mini::theme_changed(&scene.ctx);
+    for _ in 0..100 {
+        mini_step(&scene, &mini, FRAME_240);
+    }
+    effects(&scene, true);
+    capture("mini-100-light-on", &[40, 120, 240, 400]);
+}
+
+/// Depth-of-field blur sigma quantisation (vendored renderer change 74): easing a line's blur
+/// in the mini player reuses cached images between quantised steps (well below the ~190/change
+/// unquantised count) while resting lines keep their exact target sigmas at both 100 % and 150 %.
+#[test]
+fn mini_dof_blur_quantisation_reuses_cached_blurs_and_keeps_resting_sigmas() {
+    let (scene, mini) = mini_scene();
+    scene.sound(false).expect("pause");
+    effects(&scene, true);
+    for (scale, expected) in [(1.0f32, [0.8f32, 1.4, 2.0]), (1.5f32, [1.2f32, 2.1, 3.0])] {
+        mini_at(&scene, &mini, scale);
+        mini_glides(&scene, &mini, 12, 1, FRAME_240);
+        let renders_before = offscreen::group_blur_renders();
+        let changes = mini_glides(&scene, &mini, 14, 4, FRAME_240);
+        let per_change =
+            (offscreen::group_blur_renders() - renders_before) as f64 / changes.len() as f64;
+        assert!(
+            per_change < 100.0,
+            "at {:.0} %: expected quantised blur renders < 100/change, got {per_change:.1}",
+            scale * 100.0
+        );
+        let kept = offscreen::group_blur_images(mini.window()).expect("blurs");
+        let texts: Vec<_> = kept.iter().filter(|b| !b.glow).collect();
+        assert!(
+            !texts.is_empty(),
+            "at {:.0} %: no resting DoF blurs kept",
+            scale * 100.0
+        );
+        for b in &texts {
+            assert!(
+                expected.iter().any(|&e| b.sigma.to_bits() == e.to_bits()),
+                "at {:.0} %: resting blur sigma {} did not match exact resting levels {expected:?}",
+                scale * 100.0,
+                b.sigma
+            );
+        }
     }
 }
