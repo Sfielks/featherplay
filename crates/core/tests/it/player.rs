@@ -282,8 +282,8 @@ fn a_music_video_with_a_song_version_is_queued_as_the_song() {
     assert_eq!(p.queue().current().unwrap().id, id("v"), "videos preferred");
 }
 
-/// A song version found once the video is queued: the entries to come play the song; the
-/// current one plays on as it started, never switching mid-song.
+/// A song version found once the video is already playing: the entries to come play the
+/// song; the current one plays on as it started, never switching mid-song.
 #[test]
 fn a_song_version_found_later_changes_only_the_entries_to_come() {
     let video = typed("v", VideoType::MusicVideo);
@@ -296,6 +296,8 @@ fn a_song_version_found_later_changes_only_the_entries_to_come() {
             radio: false,
         },
     );
+    run(&mut p, ok("v"));
+    run(&mut p, Input::AudioStarted);
     let song = video_with_song().counterpart.unwrap();
     let fx = p.handle(Input::SongVersion {
         video: id("v"),
@@ -311,6 +313,31 @@ fn a_song_version_found_later_changes_only_the_entries_to_come() {
         .collect();
     assert_eq!(upcoming, ["x", "s"]);
     assert_eq!(p.queue().upcoming()[1].video_version(), Some(&id("v")));
+}
+
+/// A song version found while the clicked video is still resolving (nothing has played yet):
+/// switches to the song before playback starts and resolves it instead.
+#[test]
+fn a_song_version_found_while_resolving_switches_before_playback() {
+    let video = typed("v", VideoType::MusicVideo);
+    let mut p = Player::new(prefs(true, true));
+    run(
+        &mut p,
+        Input::PlayTracks {
+            tracks: vec![video],
+            start: 0,
+            radio: false,
+        },
+    );
+    let song = video_with_song().counterpart.unwrap();
+    let fx = p.handle(Input::SongVersion {
+        video: id("v"),
+        song: *song,
+    });
+    assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
+    assert!(fx.contains(&Effect::StateChanged), "{fx:?}");
+    assert_eq!(p.queue().current().unwrap().id, id("s"));
+    assert_eq!(p.queue().current().unwrap().video_version(), Some(&id("v")));
 }
 
 /// The video plays (its song version wasn't ready), and its radio starts with the video
@@ -360,10 +387,11 @@ fn turning_song_versions_off_and_on_swaps_the_entries_to_come() {
     assert_eq!(p.queue().upcoming()[0].id, id("s"));
 }
 
-/// The next video's stream is already being fetched: a song version found now would make
-/// its start wait for another, so it plays as the video.
+/// Even when the next video's stream started preloading as soon as the current song began,
+/// a song version found for it replaces the upcoming entry and replans the preload to the
+/// song so the explicit ATV plays instead of the video.
 #[test]
-fn a_song_version_found_after_the_next_video_is_preloaded_waits() {
+fn a_song_version_found_while_next_video_is_preloaded_replaces_it() {
     let mut p = playing(&["a"]);
     run(
         &mut p,
@@ -371,14 +399,12 @@ fn a_song_version_found_after_the_next_video_is_preloaded_waits() {
     );
     assert_eq!(p.ahead(1), [id("v")]);
     let song = video_with_song().counterpart.unwrap();
-    run(
-        &mut p,
-        Input::SongVersion {
-            video: id("v"),
-            song: *song,
-        },
-    );
-    assert_eq!(p.queue().upcoming()[0].id, id("v"));
+    let fx = p.handle(Input::SongVersion {
+        video: id("v"),
+        song: *song,
+    });
+    assert_eq!(p.queue().upcoming()[0].id, id("s"));
+    assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
 }
 
 /// A radio's continuation comes in as song versions too.

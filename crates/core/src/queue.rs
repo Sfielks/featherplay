@@ -459,6 +459,26 @@ impl Queue {
         true
     }
 
+    /// The current entry, if it's the music video `video` without a song version yet,
+    /// becomes `song` (`Track::into_song_version`). Returns whether it changed.
+    pub fn set_current_song_version(&mut self, video: &TrackId, song: &Track) -> bool {
+        if song.video_type != VideoType::Song {
+            return false;
+        }
+        let matches = self.tracks.get(self.index).is_some_and(|t| {
+            t.id == *video && t.video_type == VideoType::MusicVideo && t.counterpart.is_none()
+        });
+        if !matches {
+            return false;
+        }
+        if let Some(t) = self.tracks.get_mut(self.index) {
+            t.counterpart = Some(Box::new(song.clone()));
+            swap_version(t);
+            return true;
+        }
+        false
+    }
+
     /// The upcoming entries of the music video `video` that know no song version become
     /// `song` (`Track::into_song_version`). Returns whether any did.
     pub fn set_song_version(&mut self, video: &TrackId, song: &Track) -> bool {

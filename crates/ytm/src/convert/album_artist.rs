@@ -4,10 +4,11 @@ use featherplay_core::model::{
     AlbumId, AlbumRef, ArtistId, ArtistRef, PlaylistId, Track, TrackId, VideoType,
 };
 use serde_json::Value;
-use ytmapi_rs::common::{ArtistChannelID, YoutubeID};
+use ytmapi_rs::common::{ArtistChannelID, Explicit, YoutubeID};
 use ytmapi_rs::parse::{AlbumResult, GetArtist};
 use ytmapi_rs::query::GetArtistQuery;
 
+use super::explicit::{album_key, has_explicit_badge, prefer_marked};
 use super::explore::base64;
 use super::home::{card_views, channel_item, shelf_of};
 use super::library::{header_save, row_library, subscription};
@@ -266,23 +267,41 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         .collect();
     let top_songs = merge_skipped("artist top songs", top_songs, song_rows, playlist_row);
     let releases_of =
-        |r: Option<ytmapi_rs::parse::GetArtistAlbums>, single: bool| -> Vec<AlbumSummary> {
+        |r: Option<ytmapi_rs::parse::GetArtistAlbums>, single: bool| -> Vec<(AlbumSummary, bool)> {
             r.map(|r| r.results)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|a: AlbumResult| AlbumSummary {
-                    id: AlbumId(a.album_id.get_raw().to_string()),
-                    title: a.title,
-                    artists: vec![me.clone()],
-                    year: non_empty(a.year),
-                    thumbnail: best(&a.thumbnails),
-                    single,
+                .map(|a: AlbumResult| {
+                    let explicit = a.explicit == Explicit::IsExplicit;
+                    (
+                        AlbumSummary {
+                            id: AlbumId(a.album_id.get_raw().to_string()),
+                            title: a.title,
+                            artists: vec![me.clone()],
+                            year: non_empty(a.year),
+                            thumbnail: best(&a.thumbnails),
+                            single,
+                        },
+                        explicit,
+                    )
                 })
                 .collect()
         };
+    let mut explicit_albums: std::collections::HashSet<AlbumId> = std::collections::HashSet::new();
+    let mut take_releases = |r: Option<ytmapi_rs::parse::GetArtistAlbums>, single: bool| {
+        releases_of(r, single)
+            .into_iter()
+            .map(|(a, exp)| {
+                if exp {
+                    explicit_albums.insert(a.id.clone());
+                }
+                a
+            })
+            .collect()
+    };
     let mut artist = Artist {
-        albums: releases_of(releases.albums, false),
-        singles: releases_of(releases.singles, true),
+        albums: take_releases(releases.albums, false),
+        singles: take_releases(releases.singles, true),
         summary,
         top_songs,
         videos: Vec::new(),
@@ -300,13 +319,40 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         podcast: false,
         no_subscribe: false,
     };
-    shelves_into(&mut artist, shelves, &me);
+    shelves_into(&mut artist, shelves, &me, &mut explicit_albums);
+    artist.albums = prefer_marked(
+        artist
+            .albums
+            .into_iter()
+            .map(|a| {
+                let exp = explicit_albums.contains(&a.id);
+                (a, exp)
+            })
+            .collect(),
+        album_key,
+    );
+    artist.singles = prefer_marked(
+        artist
+            .singles
+            .into_iter()
+            .map(|a| {
+                let exp = explicit_albums.contains(&a.id);
+                (a, exp)
+            })
+            .collect(),
+        album_key,
+    );
     Ok(artist)
 }
 
 /// The carousels' cards and where they go on, each in its place on `artist`, the page of
 /// `me`.
-fn shelves_into(artist: &mut Artist, shelves: Vec<(Kind, Cards, Option<Goes>)>, me: &ArtistRef) {
+fn shelves_into(
+    artist: &mut Artist,
+    shelves: Vec<(Kind, Cards, Option<Goes>)>,
+    me: &ArtistRef,
+    explicit_albums: &mut std::collections::HashSet<AlbumId>,
+) {
     let typed_albums = !artist.albums.is_empty();
     for (kind, items, more) in shelves {
         let shelf = kind.of(&me.name);
@@ -320,13 +366,21 @@ fn shelves_into(artist: &mut Artist, shelves: Vec<(Kind, Cards, Option<Goes>)>, 
             (Shelf::Videos, Some((to, page))) => artist.videos_all = playlist_more((to, &page)),
             _ => {}
         }
-        for (item, views) in items {
+        for (item, views, explicit) in items {
             let video = |track| ArtistVideo { track, views };
             match (shelf, item) {
                 (Shelf::Albums, HomeItem::Album(a)) if !typed_albums => {
+                    if explicit {
+                        explicit_albums.insert(a.id.clone());
+                    }
                     release(artist, a, me, false);
                 }
-                (Shelf::Singles, HomeItem::Album(a)) => release(artist, a, me, true),
+                (Shelf::Singles, HomeItem::Album(a)) => {
+                    if explicit {
+                        explicit_albums.insert(a.id.clone());
+                    }
+                    release(artist, a, me, true);
+                }
                 (Shelf::Videos, HomeItem::Track(t)) => artist.videos.push(video(t)),
                 (Shelf::Live, HomeItem::Track(t)) => artist.live.push(video(t)),
                 (Shelf::Playlists, HomeItem::Playlist(p)) => artist.playlists.push(p),
@@ -405,7 +459,8 @@ fn channel(v: &Value, h: &Value) -> Result<Artist, ApiError> {
         subscribed: subscription.as_ref().is_some_and(|s| s.subscribed),
         subscribers: subscription.and_then(|s| s.subscribers),
     };
-    shelves_into(&mut artist, artist_shelves(v), &me);
+    let mut explicit_albums = std::collections::HashSet::new();
+    shelves_into(&mut artist, artist_shelves(v), &me, &mut explicit_albums);
     Ok(artist)
 }
 
@@ -430,8 +485,9 @@ fn release(artist: &mut Artist, mut a: AlbumSummary, me: &ArtistRef, single: boo
     }
 }
 
-/// A carousel's cards, each with the views it says (a video's).
-type Cards = Vec<(HomeItem, Option<String>)>;
+/// A carousel's cards, each with the views it says (a video's) and whether it carries
+/// `MUSIC_EXPLICIT_BADGE`.
+type Cards = Vec<(HomeItem, Option<String>, bool)>;
 
 /// Where a shelf goes on: the page, and its type.
 type More<'v> = (BrowseRef, &'v str);
@@ -525,12 +581,14 @@ fn artist_shelves(v: &Value) -> Vec<(Kind, Cards, Option<Goes>)> {
                 .into_iter()
                 .flatten()
                 .filter_map(|card| {
-                    let runs = card
-                        .pointer("/musicTwoRowItemRenderer/subtitle/runs")
+                    let r = card.get("musicTwoRowItemRenderer");
+                    let runs = r
+                        .and_then(|r| r.pointer("/subtitle/runs"))
                         .and_then(Value::as_array)
                         .map(Vec::as_slice)
                         .unwrap_or_default();
-                    Some((channel_item(card)?, card_views(runs)))
+                    let explicit = r.is_some_and(|r| has_explicit_badge(r, "subtitleBadges"));
+                    Some((channel_item(card)?, card_views(runs), explicit))
                 })
                 .collect();
             let more = section

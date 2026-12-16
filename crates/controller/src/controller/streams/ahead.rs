@@ -398,12 +398,20 @@ impl Controller {
     }
 
     /// `Action::Prepare`: the song rows on screen, the likeliest click first, resolved
-    /// ahead while a song plays (see the module docs).
+    /// ahead while a song plays (see the module docs). Visible music videos whose song
+    /// version isn't known yet have their song version looked up instead of resolving the
+    /// video's own stream ahead.
     pub(crate) fn prepare(&mut self, rows: Vec<(TrackId, Option<Track>)>) {
-        let ids = rows
-            .into_iter()
-            .map(|(id, track)| self.play_id_of(id, track))
-            .collect();
+        let mut ids = Vec::with_capacity(rows.len());
+        for (id, track) in rows {
+            if let Some(ref t) = track
+                && self.waiting_for_song_version(t)
+            {
+                self.look_up_song_version(t);
+                continue;
+            }
+            ids.push(self.play_id_of(id, track));
+        }
         for id in self.streams.on_screen(ids, SystemTime::now()) {
             log!("prepare {}: stopped, no longer on screen", id.0);
         }

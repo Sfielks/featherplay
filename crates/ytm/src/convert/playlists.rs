@@ -379,6 +379,12 @@ pub(super) fn playlist_row(item: &Value) -> Option<Track> {
         .filter(|s| !s.is_empty())?;
     let kind = watch
         .and_then(|w| w.pointer(MUSIC_VIDEO_TYPE))
+        .or_else(|| {
+            runs_of(flex_column(r, 0)).first().and_then(|run| {
+                run.pointer("/navigationEndpoint/watchEndpoint")
+                    .and_then(|w| w.pointer(MUSIC_VIDEO_TYPE))
+            })
+        })
         .and_then(Value::as_str)
         .unwrap_or_default();
     // Uploads play from the owner's locker, which the stream resolver can't reach.

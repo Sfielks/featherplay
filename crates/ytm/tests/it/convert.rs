@@ -1793,3 +1793,283 @@ proptest::proptest! {
         let _ = convert::parse_spoken_duration(&text);
     }
 }
+
+fn explicit_badge() -> Value {
+    json!({
+        "musicInlineBadgeRenderer": {
+            "accessibilityData": { "accessibilityData": { "label": "Explicit" } },
+            "icon": { "iconType": "MUSIC_EXPLICIT_BADGE" },
+            "trackingParams": ""
+        }
+    })
+}
+
+/// When Search (Songs) lists both a clean version and an explicit version of the same song,
+/// the explicit one is kept at the earlier position and the clean duplicate is dropped;
+/// clean-only songs stay as they were (so restricted accounts aren't emptied).
+#[test]
+fn search_songs_prefers_explicit_over_clean_duplicate() {
+    let mut v: Value = serde_json::from_str(&fixture("search_songs")).unwrap();
+    let rows = v
+        .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
+        .unwrap();
+    let clean_row = rows[0].clone();
+    let clean_id = clean_row
+        .pointer("/musicResponsiveListItemRenderer/playlistItemData/videoId")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    // Make an explicit twin at index 2 (after a clean copy at index 0).
+    let mut explicit_row = clean_row;
+    let exp_id = "EXPLICIT_ID";
+    let r = explicit_row
+        .get_mut("musicResponsiveListItemRenderer")
+        .unwrap();
+    r["playlistItemData"]["videoId"] = json!(exp_id);
+    if let Some(w) = r.pointer_mut("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint") {
+        w["videoId"] = json!(exp_id);
+    }
+    if let Some(w) = r.pointer_mut("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint") {
+        w["videoId"] = json!(exp_id);
+    }
+    r["badges"] = json!([explicit_badge()]);
+    rows.insert(2, explicit_row);
+
+    let songs = convert::search_songs(&v.to_string()).expect("parse");
+    assert_eq!(songs[0].id.0, exp_id, "explicit promoted to slot 0");
+    assert!(
+        !songs.iter().any(|t| t.id.0 == clean_id),
+        "clean duplicate dropped"
+    );
+    assert_eq!(songs.len(), 20, "all other clean-only songs kept");
+}
+
+/// When Search (Albums) or an Artist page lists both clean and explicit editions of the same
+/// album, the explicit edition is kept at the earlier position and the clean duplicate dropped.
+#[test]
+fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
+    // Search albums: clean at 0, explicit twin at 2.
+    let mut v: Value = serde_json::from_str(&fixture("search_albums")).unwrap();
+    let rows = v
+        .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
+        .unwrap();
+    let mut clean_row = rows[0].clone();
+    clean_row
+        .get_mut("musicResponsiveListItemRenderer")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("badges");
+    let clean_id = clean_row
+        .pointer("/musicResponsiveListItemRenderer/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    rows[0] = clean_row.clone();
+    let mut explicit_row = clean_row;
+    let exp_id = "MPREb_EXPLICIT_TEST";
+    let r = explicit_row
+        .get_mut("musicResponsiveListItemRenderer")
+        .unwrap();
+    r["navigationEndpoint"]["browseEndpoint"]["browseId"] = json!(exp_id);
+    r["badges"] = json!([explicit_badge()]);
+    rows.insert(2, explicit_row);
+
+    let albums = convert::search_albums(&v.to_string()).expect("parse");
+    assert_eq!(albums[0].id.0, exp_id, "explicit album promoted to slot 0");
+    assert!(
+        !albums.iter().any(|a| a.id.0 == clean_id),
+        "clean duplicate album dropped"
+    );
+
+    // Artist page: clean album card at 0, explicit twin at 1.
+    let mut av: Value = serde_json::from_str(&fixture("artist")).unwrap();
+    let cards = av
+        .pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| {
+            let sh = s.get_mut("musicCarouselShelfRenderer")?;
+            let title = sh
+                .pointer("/header/musicCarouselShelfBasicHeaderRenderer/title/runs/0/text")
+                .and_then(Value::as_str)?;
+            (title == "Albums").then(|| sh.get_mut("contents")?.as_array_mut())?
+        })
+        .unwrap();
+    let mut clean_card = cards[0].clone();
+    clean_card
+        .get_mut("musicTwoRowItemRenderer")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("subtitleBadges");
+    let clean_card_id = clean_card
+        .pointer("/musicTwoRowItemRenderer/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    cards[0] = clean_card.clone();
+    let mut exp_card = clean_card;
+    let exp_card_id = "MPREb_ARTIST_EXPLICIT";
+    let cr = exp_card.get_mut("musicTwoRowItemRenderer").unwrap();
+    cr["navigationEndpoint"]["browseEndpoint"]["browseId"] = json!(exp_card_id);
+    if let Some(b) = cr.pointer_mut("/title/runs/0/navigationEndpoint/browseEndpoint") {
+        b["browseId"] = json!(exp_card_id);
+    }
+    cr["subtitleBadges"] = json!([explicit_badge()]);
+    cards.insert(1, exp_card);
+
+    let artist = convert::artist(&av.to_string()).expect("parse");
+    assert_eq!(artist.albums[0].id.0, exp_card_id);
+    assert!(!artist.albums.iter().any(|a| a.id.0 == clean_card_id));
+}
+
+/// Search suggestions prefer an explicit ATV song over a clean duplicate or OMV duplicate.
+#[test]
+fn search_suggestions_prefers_explicit_song_over_clean_or_video() {
+    let raw = json!({
+        "contents": [{
+            "searchSuggestionsSectionRenderer": {
+                "contents": [
+                    {
+                        "musicResponsiveListItemRenderer": {
+                            "flexColumns": [
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Without Me" }] } } },
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                    { "text": "Song" }, { "text": " • " }, { "text": "Eminem" }
+                                ] } } }
+                            ],
+                            "navigationEndpoint": {
+                                "watchEndpoint": {
+                                    "videoId": "CLEAN_ID",
+                                    "watchEndpointMusicSupportedConfigs": {
+                                        "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "musicResponsiveListItemRenderer": {
+                            "badges": [explicit_badge()],
+                            "flexColumns": [
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Without Me" }] } } },
+                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                                    { "text": "Song" }, { "text": " • " }, { "text": "Eminem" }
+                                ] } } }
+                            ],
+                            "navigationEndpoint": {
+                                "watchEndpoint": {
+                                    "videoId": "EXPLICIT_ID",
+                                    "watchEndpointMusicSupportedConfigs": {
+                                        "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }]
+    });
+    let sugg = convert::search_suggestions(&raw.to_string()).expect("parse");
+    assert_eq!(sugg.results.len(), 1);
+    match &sugg.results[0].item {
+        HomeItem::Track(t) => assert_eq!(t.id.0, "EXPLICIT_ID"),
+        other => panic!("expected track, got {other:?}"),
+    }
+}
+
+/// When Search (Songs) lists a music video (OMV) before the song (ATV) of the same track,
+/// the song is promoted and the music video duplicate is dropped.
+#[test]
+fn search_songs_prefers_song_over_music_video_duplicate() {
+    let mut v: Value = serde_json::from_str(&fixture("search_songs")).unwrap();
+    let rows = v
+        .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
+        .unwrap();
+    let mut atv_row = rows[0].clone();
+    let atv_id = atv_row
+        .pointer("/musicResponsiveListItemRenderer/playlistItemData/videoId")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    atv_row["musicResponsiveListItemRenderer"]["badges"] = json!([explicit_badge()]);
+    let mut omv_row = rows[0].clone();
+    let omv_id = "OMV_VIDEO_ID";
+    let r = omv_row.get_mut("musicResponsiveListItemRenderer").unwrap();
+    r["playlistItemData"]["videoId"] = json!(omv_id);
+    if let Some(w) = r.pointer_mut("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint") {
+        w["videoId"] = json!(omv_id);
+        w["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"] =
+            json!("MUSIC_VIDEO_TYPE_OMV");
+    }
+    if let Some(w) = r.pointer_mut("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint") {
+        w["videoId"] = json!(omv_id);
+        w["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"] =
+            json!("MUSIC_VIDEO_TYPE_OMV");
+    }
+    rows[0] = atv_row;
+    rows.insert(0, omv_row);
+
+    let songs = convert::search_songs(&v.to_string()).expect("parse");
+    assert_eq!(songs[0].id.0, atv_id, "ATV song promoted over OMV");
+    assert_eq!(songs[0].video_type, VideoType::Song);
+    assert!(
+        !songs.iter().any(|t| t.id.0 == omv_id),
+        "OMV duplicate dropped"
+    );
+}
+
+/// An artist's discography grid prefers the explicit edition when both editions of a release
+/// appear side by side.
+#[test]
+fn discography_prefers_explicit_release_over_clean_duplicate() {
+    let mut v: Value = serde_json::from_str(&fixture("artist_releases")).unwrap();
+    let items = v
+        .pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.pointer_mut("/gridRenderer/items")?.as_array_mut())
+        .unwrap();
+    let mut clean_card = items[0].clone();
+    clean_card
+        .get_mut("musicTwoRowItemRenderer")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("subtitleBadges");
+    let clean_id = clean_card
+        .pointer("/musicTwoRowItemRenderer/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    items[0] = clean_card.clone();
+    let mut exp_card = clean_card;
+    let exp_id = "MPREb_DISCOG_EXPLICIT";
+    let cr = exp_card.get_mut("musicTwoRowItemRenderer").unwrap();
+    cr["navigationEndpoint"]["browseEndpoint"]["browseId"] = json!(exp_id);
+    if let Some(b) = cr.pointer_mut("/title/runs/0/navigationEndpoint/browseEndpoint") {
+        b["browseId"] = json!(exp_id);
+    }
+    cr["subtitleBadges"] = json!([explicit_badge()]);
+    items.insert(1, exp_card);
+
+    let releases = convert::artist_releases(&v.to_string()).expect("parse");
+    assert_eq!(releases.items[0].album.id.0, exp_id);
+    assert!(!releases.items.iter().any(|r| r.album.id.0 == clean_id));
+}

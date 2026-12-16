@@ -420,7 +420,9 @@ impl Controller {
             Action::Prefetch { id, track } => match track {
                 Some(t) => {
                     self.look_up_song_version(&t);
-                    self.hint(std::slice::from_ref(&t));
+                    if !self.waiting_for_song_version(&t) {
+                        self.hint(std::slice::from_ref(&t));
+                    }
                 }
                 None => self.hint_id(id),
             },
@@ -540,13 +542,7 @@ impl Controller {
         let mut next = Some(first);
         while let Some(input) = next.take().or_else(|| inputs.pop_front()) {
             let input = if self.settings.prefer_song_versions {
-                let now = SystemTime::now();
-                song_versions::with_song_versions(
-                    input,
-                    &self.song_versions,
-                    self.player.queue().current().is_none(),
-                    |id| self.streams.readiness(id, now),
-                )
+                song_versions::with_song_versions(input, &self.song_versions)
             } else {
                 input
             };

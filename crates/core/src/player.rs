@@ -635,17 +635,29 @@ impl Player {
                 }
             }
             Input::SongVersion { video, song } => {
-                // The video's stream is already on its way as the next track's: the song
-                // would make that start wait for another resolve, so the video plays.
-                let preloading = matches!(
-                    &self.preload,
-                    Preload::Requested(p) | Preload::Ready(p, _) if *p == video
-                );
-                if self.prefs.prefer_song_versions
-                    && !preloading
-                    && self.queue.set_song_version(&video, &song)
-                {
-                    self.queue_edited(&mut out);
+                if self.prefs.prefer_song_versions {
+                    let mut changed = false;
+                    // Still resolving (nothing loaded or sounding yet): upgrade to the song
+                    // version before it starts, so a quick click on a music video plays its
+                    // song version (often explicit where the official video is a clean edit).
+                    if let Phase::Resolving { id, start } = &self.phase
+                        && *id == video
+                    {
+                        let start = *start;
+                        if self.queue.set_current_song_version(&video, &song) {
+                            self.load_current(start, &mut out);
+                            changed = true;
+                        }
+                    }
+                    // Upcoming entries upgrade too, even if the next track's video was
+                    // already preloading: `queue_edited` replans the preload to the song.
+                    if self.queue.set_song_version(&video, &song) {
+                        self.queue_edited(&mut out);
+                        changed = true;
+                    }
+                    if changed && !out.contains(&Effect::StateChanged) {
+                        out.push(Effect::StateChanged);
+                    }
                 }
             }
         }

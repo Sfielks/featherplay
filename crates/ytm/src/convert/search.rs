@@ -4,7 +4,7 @@ use featherplay_core::model::{
     AlbumId, ArtistId, LikeStatus, PlaylistId, Track, TrackId, VideoType,
 };
 use serde_json::Value;
-use ytmapi_rs::common::YoutubeID;
+use ytmapi_rs::common::{Explicit, YoutubeID};
 use ytmapi_rs::parse::{
     SearchResultAlbum, SearchResultArtist, SearchResultPlaylist, SearchResultSong,
 };
@@ -13,6 +13,9 @@ use ytmapi_rs::query::search::{
     AlbumsFilter, ArtistsFilter, FilteredSearch, PlaylistsFilter, SongsFilter,
 };
 
+use super::explicit::{
+    album_key, has_explicit_badge, prefer_explicit_songs, prefer_marked, song_key, track_key,
+};
 use super::home::{card_author, watch_track};
 use super::playlists::{flex_column, playlist_row, runs_of};
 use super::radio::{browse_target, byline};
@@ -29,18 +32,21 @@ use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::query::Query;
 
 /// A row ytmapi-rs can't read is read from the raw JSON (`search_song_row`): the Songs
-/// filter also lists music videos, which have no album and no plays column.
+/// filter also lists music videos, which have no album and no plays column. When both an
+/// explicit and clean version (or a song and its music video) appear for the same track, the
+/// explicit song is kept and promoted to the earlier slot.
 pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
     let Some((v, extra)) = results_extra(raw)? else {
         return Ok(Vec::new());
     };
     let q: SearchQuery<FilteredSearch<SongsFilter>> = "".into();
     let (songs, skipped): (Vec<SearchResultSong>, _) = process_lenient_value(raw, v, &q)?;
-    let songs = songs
+    let songs: Vec<(Track, bool)> = songs
         .into_iter()
         .map(|s| {
             let id = s.video_id.get_raw().to_string();
-            Track {
+            let explicit = s.explicit == Explicit::IsExplicit || extra.is_explicit(&id);
+            let track = Track {
                 artists: extra.artists_or(&id, &s.artist),
                 album: s.album.map(album_ref),
                 duration: parse_duration(&s.duration),
@@ -51,15 +57,12 @@ pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
                 library: extra.rows.get(&id).and_then(|r| r.library.clone()),
                 title: s.title,
                 id: TrackId(id),
-            }
+            };
+            (track, explicit)
         })
         .collect();
-    Ok(merge_skipped(
-        "search songs",
-        songs,
-        skipped,
-        search_song_row,
-    ))
+    let merged = merge_skipped("search songs", songs, skipped, search_song_row_explicit);
+    Ok(prefer_explicit_songs(merged))
 }
 
 /// The Videos filter's rows, read from the raw JSON as `search_song_row` reads a song row:
@@ -144,6 +147,14 @@ fn search_song_row(item: &Value) -> Option<Track> {
     Some(track)
 }
 
+/// `search_song_row`, paired with whether the row carries `MUSIC_EXPLICIT_BADGE`.
+fn search_song_row_explicit(item: &Value) -> Option<(Track, bool)> {
+    let explicit = item
+        .get("musicResponsiveListItemRenderer")
+        .is_some_and(|r| has_explicit_badge(r, "badges"));
+    Some((search_song_row(item)?, explicit))
+}
+
 pub fn search_albums(raw: &str) -> Result<Vec<AlbumSummary>, ApiError> {
     let Some((v, extra)) = results_extra(raw)? else {
         return Ok(Vec::new());
@@ -151,10 +162,15 @@ pub fn search_albums(raw: &str) -> Result<Vec<AlbumSummary>, ApiError> {
     let q: SearchQuery<FilteredSearch<AlbumsFilter>> = "".into();
     let (albums, skipped): (Vec<SearchResultAlbum>, _) = process_lenient_value(raw, v, &q)?;
     log_left_out("search albums", &skipped);
-    Ok(albums
+    let tagged: Vec<(AlbumSummary, bool)> = albums
         .into_iter()
-        .map(|a| album_summary(a, &extra))
-        .collect())
+        .map(|a| {
+            let id = a.album_id.get_raw();
+            let explicit = a.explicit == Explicit::IsExplicit || extra.is_explicit(id);
+            (album_summary(a, &extra), explicit)
+        })
+        .collect();
+    Ok(prefer_marked(tagged, album_key))
 }
 
 pub fn search_artists(raw: &str) -> Result<Vec<ArtistSummary>, ApiError> {
@@ -221,15 +237,37 @@ pub fn search_suggestions(raw: &str) -> Result<SearchSuggestions, ApiError> {
         .filter_map(|s| s.pointer("/searchSuggestionsSectionRenderer/contents"))
         .filter_map(Value::as_array)
         .flatten();
+    let mut results: Vec<(SuggestedResult, bool)> = Vec::new();
     for item in items {
         if let Some(r) = item.get("searchSuggestionRenderer") {
             out.queries.extend(query_suggestion(r, false));
         } else if let Some(r) = item.get("historySuggestionRenderer") {
             out.queries.extend(query_suggestion(r, true));
-        } else if let Some(r) = item.get("musicResponsiveListItemRenderer") {
-            out.results.extend(suggested_result(r));
+        } else if let Some(r) = item.get("musicResponsiveListItemRenderer")
+            && let Some(res) = suggested_result(r)
+        {
+            results.push((res, has_explicit_badge(r, "badges")));
         }
     }
+    let songs_first: Vec<(SuggestedResult, bool)> = prefer_marked(
+        results
+            .into_iter()
+            .map(|(res, exp)| {
+                let is_song =
+                    matches!(&res.item, HomeItem::Track(t) if t.video_type == VideoType::Song);
+                ((res, exp), is_song)
+            })
+            .collect(),
+        |(res, _)| match &res.item {
+            HomeItem::Track(t) => track_key(t),
+            _ => None,
+        },
+    );
+    out.results = prefer_marked(songs_first, |res| match &res.item {
+        HomeItem::Track(t) => song_key(t).map(|k| (0u8, k)),
+        HomeItem::Album(a) => album_key(a).map(|k| (1u8, k)),
+        _ => None,
+    });
     Ok(out)
 }
 

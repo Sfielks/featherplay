@@ -3,15 +3,17 @@
 //! the video alone, so "Prefer song versions" had nothing to play for them.
 //!
 //! A video's own watch playlist (the radio seeded on it: the request a click on it makes
-//! anyway, for what plays after it) names its song as its first entry's counterpart. So
-//! that a start never waits on it, it's asked ahead: when the video's card or row is
-//! hovered or pressed, and for the queue's tracks ahead. A click that comes before the
-//! answer, or before the song's stream is as ready as the video's, plays the video, which
-//! then stays (no switch mid-song); the answer serves the next time. The radio a click
-//! starts after a lookup reuses its watch playlist, so the click asks nothing more.
+//! anyway, for what plays after it) names its song as its first entry's counterpart. It's
+//! asked ahead when a music video shows on screen (`prepare`), when its card or row is
+//! hovered (`Prefetch`), and for the queue's tracks ahead, without resolving the video's
+//! own stream meanwhile. If a click still arrives before the answer, the video's resolve
+//! waits on the lookup so the song version (often explicit where the official music video
+//! is a clean radio edit) plays from the start, falling back to the video when it has none.
+//! The radio a click starts after a lookup reuses its watch playlist, so the click asks
+//! nothing more.
 //!
 //! Each video is asked at most once a session (a failure counts as "none"), `LOOKUPS` at a
-//! time; nothing retries.
+//! time for background lookups; nothing retries.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant, SystemTime};
@@ -20,8 +22,9 @@ use featherplay_core::model::{Track, TrackId, VideoType};
 use featherplay_core::player::Input;
 use featherplay_ytm::ApiError;
 
-use super::streams::Readiness;
+use super::streams::waits_to_play;
 use super::{Controller, Msg};
+use crate::catalog::Source;
 
 /// Videos whose answer is kept, oldest dropped first.
 const KNOWN: usize = 256;
@@ -46,6 +49,14 @@ pub(super) struct SongVersions {
 impl SongVersions {
     fn known(&self, video: &TrackId) -> Option<&Option<Track>> {
         self.known.iter().find(|(v, _)| v == video).map(|(_, s)| s)
+    }
+
+    pub fn is_known(&self, video: &TrackId) -> bool {
+        self.known(video).is_some()
+    }
+
+    pub fn is_running(&self, video: &TrackId) -> bool {
+        self.running.contains(video)
     }
 
     fn remember(&mut self, video: TrackId, song: Option<Track>) {
@@ -141,53 +152,71 @@ impl SongVersions {
     }
 }
 
-/// `input` with the song versions found for the music videos it brings (`fill`). A track it
-/// starts plays its song version only if the song's stream is as ready as the video's
-/// (`ready`): a start never waits longer for the song. Otherwise it plays the video, and
-/// stays on it.
-pub(super) fn with_song_versions(
-    mut input: Input,
-    known: &SongVersions,
-    queue_empty: bool,
-    ready: impl Fn(&TrackId) -> Readiness,
-) -> Input {
-    let (tracks, start): (&mut [Track], Option<usize>) = match &mut input {
-        Input::PlayTracks { tracks, start, .. } => (tracks, Some(*start)),
-        Input::PlayNextAll(tracks) | Input::Enqueue(tracks) | Input::ExtendList { tracks, .. } => {
-            (tracks, queue_empty.then_some(0))
-        }
-        Input::PlayNext(t) => (std::slice::from_mut(t), queue_empty.then_some(0)),
-        Input::ContinuationLoaded(_, tracks) => (tracks, None),
+/// `input` with the song versions found for the music videos it brings (`fill`).
+pub(super) fn with_song_versions(mut input: Input, known: &SongVersions) -> Input {
+    let tracks: &mut [Track] = match &mut input {
+        Input::PlayTracks { tracks, .. }
+        | Input::PlayNextAll(tracks)
+        | Input::Enqueue(tracks)
+        | Input::ExtendList { tracks, .. }
+        | Input::ContinuationLoaded(_, tracks) => tracks,
+        Input::PlayNext(t) => std::slice::from_mut(t),
         _ => return input,
     };
     for t in tracks.iter_mut() {
         known.fill(t);
     }
-    if let Some(t) = start.and_then(|i| tracks.get_mut(i))
-        && let Some(song) = t.song_version()
-        && ready(&song.id) < ready(&t.id)
-    {
-        log!(
-            "play {}: its song version {} isn't as ready, the video plays",
-            t.id.0,
-            song.id.0
-        );
-        t.counterpart = None;
-    }
     input
 }
 
 impl Controller {
-    /// Looks up the song version of a hovered or upcoming music video, when nobody knows
-    /// it yet (see the module docs).
+    /// Whether song-version lookups can return a counterpart: "Prefer song versions" is on
+    /// and the catalogue is signed in (or fixtures). Signed-out watch playlists carry no
+    /// counterparts, so asking as a guest would cache false "none"s across a later sign-in.
+    fn can_look_up_song_versions(&self) -> bool {
+        self.settings.prefer_song_versions
+            && matches!(
+                self.ui.catalog.source(),
+                Source::Live(_) | Source::Fixtures(_)
+            )
+    }
+
+    /// Whether `t` is a music video whose song version is still unknown and worth waiting
+    /// on before resolving the video's own stream.
+    pub(super) fn waiting_for_song_version(&self, t: &Track) -> bool {
+        self.can_look_up_song_versions()
+            && t.video_type == VideoType::MusicVideo
+            && t.counterpart.is_none()
+            && !self.song_versions.is_known(&t.id)
+    }
+
+    /// Looks up the song version of a visible, hovered or upcoming music video, when nobody
+    /// knows it yet (see the module docs).
     pub(super) fn look_up_song_version(&mut self, t: &Track) {
-        if !self.settings.prefer_song_versions || !self.song_versions.wants(t) {
+        if !self.can_look_up_song_versions() || !self.song_versions.wants(t) {
             return;
         }
-        log!("song version of {}: looking it up", t.id.0);
-        self.song_versions.started(&t.id);
+        self.spawn_song_version_lookup(&t.id, "looking it up");
+    }
+
+    /// Urgent lookup for a music video the player is waiting to start right now (bypasses
+    /// the background `LOOKUPS` cap). Returns `true` when a lookup is in flight and the
+    /// video's stream resolve should wait for it.
+    pub(super) fn look_up_song_version_urgent(&mut self, t: &Track) -> bool {
+        if !self.waiting_for_song_version(t) {
+            return false;
+        }
+        if !self.song_versions.is_running(&t.id) {
+            self.spawn_song_version_lookup(&t.id, "looking it up before play");
+        }
+        true
+    }
+
+    fn spawn_song_version_lookup(&mut self, id: &TrackId, why: &str) {
+        log!("song version of {}: {why}", id.0);
+        self.song_versions.started(id);
         let source = self.ui.catalog.source();
-        let (id, tx) = (t.id.clone(), self.tx.clone());
+        let (id, tx) = (id.clone(), self.tx.clone());
         crate::task::spawn_detached(async move {
             let result = source.radio(&id).await;
             let _ = tx.send(Msg::SongVersion(id, result));
@@ -225,10 +254,12 @@ impl Controller {
         };
         let Some(mut song) = self.song_versions.done(&video, answer, Instant::now()) else {
             log!("song version of {}: none", video.0);
+            self.resume_deferred_video(video);
             return;
         };
         log!("song version of {}: {}", video.0, song.id.0);
         if !self.settings.prefer_song_versions {
+            self.resume_deferred_video(video);
             return;
         }
         let id = song.id.clone();
@@ -236,11 +267,22 @@ impl Controller {
         if let Some(like) = self.likes.get(&id) {
             song.like = *like;
         }
-        // Its entries to come in the queue play the song now.
+        // Current (if still resolving) and upcoming entries play the song now.
         self.input(Input::SongVersion { video, song });
         // And a click on the card or row that asked plays it: its stream ahead too.
         self.streams.hint(&id, SystemTime::now());
         self.start_hints();
+    }
+
+    /// If `Controller::resolve` deferred resolving `video` while waiting for its song
+    /// version lookup and no song version is taking its place, resolve `video` now.
+    fn resume_deferred_video(&mut self, video: TrackId) {
+        if waits_to_play(&self.player, &video)
+            && self.streams.resolve_of(&video).is_none()
+            && let Some(input) = self.resolve(video)
+        {
+            self.input(input);
+        }
     }
 }
 
@@ -347,49 +389,20 @@ mod tests {
         }
     }
 
-    /// A click plays the song version found ahead, once its stream is as ready as the
-    /// video's.
+    /// A click always plays the known song version (often explicit where the video is a
+    /// clean radio edit) rather than falling back to the video.
     #[test]
-    fn a_click_plays_the_song_version_when_it_is_as_ready() {
+    fn a_click_plays_the_known_song_version() {
         let s = found();
-        let ready = |t: &TrackId| {
-            if t.0 == "s" {
-                Readiness::Here
-            } else {
-                Readiness::Resolving
-            }
-        };
-        let input = with_song_versions(play(typed("v", VideoType::MusicVideo)), &s, true, ready);
+        let input = with_song_versions(play(typed("v", VideoType::MusicVideo)), &s);
         assert_eq!(started(input).song_version().map(|t| &t.id), Some(&id("s")));
     }
 
-    /// The video's stream is ready and the song's isn't: the video plays, as before, so
-    /// the start isn't slower.
-    #[test]
-    fn a_click_plays_the_video_when_the_song_would_start_later() {
-        let s = found();
-        let ready = |t: &TrackId| {
-            if t.0 == "v" {
-                Readiness::Here
-            } else {
-                Readiness::Resolving
-            }
-        };
-        let input = with_song_versions(play(typed("v", VideoType::MusicVideo)), &s, true, ready);
-        assert_eq!(started(input).counterpart, None);
-    }
-
-    /// Tracks added after the current one take the song versions found; none of them
-    /// starts, so readiness doesn't matter.
+    /// Tracks added after the current one take the song versions found.
     #[test]
     fn tracks_added_to_the_queue_take_their_song_versions() {
         let s = found();
-        let input = with_song_versions(
-            Input::Enqueue(vec![typed("v", VideoType::MusicVideo)]),
-            &s,
-            false,
-            |_| Readiness::Unresolved,
-        );
+        let input = with_song_versions(Input::Enqueue(vec![typed("v", VideoType::MusicVideo)]), &s);
         let Input::Enqueue(tracks) = input else {
             panic!()
         };

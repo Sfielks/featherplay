@@ -14,6 +14,7 @@
 mod account;
 mod album_artist;
 mod discography;
+mod explicit;
 mod explore;
 mod history;
 mod home;
@@ -605,6 +606,8 @@ struct Row {
     thumbnail: Option<String>,
     /// A song row's "Save to library" item (`library::row_library`).
     library: Option<std::sync::Arc<featherplay_core::model::LibraryToggle>>,
+    /// Whether the row carries `MUSIC_EXPLICIT_BADGE`.
+    explicit: bool,
 }
 
 impl Extra {
@@ -654,10 +657,12 @@ impl Extra {
                         val.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails"),
                     );
                     let library = library::row_library(val);
+                    let explicit = explicit::has_explicit_badge(val, "badges");
                     extra.rows.entry(key.to_string()).or_insert(Row {
                         artists,
                         thumbnail,
                         library,
+                        explicit,
                     });
                 }
             }
@@ -668,6 +673,10 @@ impl Extra {
 
     fn video_type_or(&self, id: &str, default: VideoType) -> VideoType {
         self.types.get(id).copied().unwrap_or(default)
+    }
+
+    fn is_explicit(&self, key: &str) -> bool {
+        self.rows.get(key).is_some_and(|r| r.explicit)
     }
 
     /// Linked artists of the row, else the plain artist text as one artist.

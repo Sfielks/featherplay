@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use super::explicit::{has_explicit_badge, norm, prefer_marked};
 use super::explore::base64;
 use super::playlists::{grid_token, library_album};
 use super::{available, check_error, text};
@@ -34,23 +35,24 @@ fn releases_of(v: &Value) -> Result<Releases, ApiError> {
     check_error(v)?;
     if let Some(items) = v.pointer(GRID_CONTINUATION_ITEMS).and_then(Value::as_array) {
         return Ok(Releases {
-            items: items.iter().filter_map(release).collect(),
+            items: prefer_explicit_releases(items.iter().filter_map(release).collect()),
             ..Releases::default()
         });
     }
     let list = v
         .pointer(SECTION_LIST)
         .ok_or_else(|| ApiError::Parse("discography has no section list".into()))?;
-    let items = list
-        .get("contents")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s.pointer("/gridRenderer/items"))
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(release)
-        .collect();
+    let items = prefer_explicit_releases(
+        list.get("contents")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.pointer("/gridRenderer/items"))
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(release)
+            .collect(),
+    );
     let header = list.pointer(SIDE_HEADER);
     let side = |at: &str| {
         header
@@ -76,12 +78,22 @@ fn releases_of(v: &Value) -> Result<Releases, ApiError> {
     })
 }
 
-/// A release card. Its kind is the subtitle's first word when a year follows it
-/// (`Album • 2013`).
-fn release(item: &Value) -> Option<Release> {
+/// Keeps the explicit edition when an artist's discography lists both explicit and clean
+/// editions of the same release (same title and kind).
+fn prefer_explicit_releases(items: Vec<(Release, bool)>) -> Vec<Release> {
+    prefer_marked(items, |r| {
+        let title = norm(&r.album.title);
+        (!title.is_empty()).then(|| (title, r.kind.as_deref().map(norm)))
+    })
+}
+
+/// A release card, with whether it carries `MUSIC_EXPLICIT_BADGE`. Its kind is the
+/// subtitle's first word when a year follows it (`Album • 2013`).
+fn release(item: &Value) -> Option<(Release, bool)> {
     let album = library_album(item)?;
-    let runs = item
-        .pointer("/musicTwoRowItemRenderer/subtitle/runs")
+    let r = item.get("musicTwoRowItemRenderer");
+    let runs = r
+        .and_then(|r| r.pointer("/subtitle/runs"))
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
@@ -93,7 +105,8 @@ fn release(item: &Value) -> Option<Release> {
     let kind = first
         .filter(|t| !t.is_empty() && album.year.as_deref() != Some(*t) && runs.len() > 1)
         .map(str::to_string);
-    Some(Release { album, kind })
+    let explicit = r.is_some_and(|r| has_explicit_badge(r, "subtitleBadges"));
+    Some((Release { album, kind }, explicit))
 }
 
 /// A kind chip: a tap on one that's on turns it off (`onDeselectedCommand`), on one that's

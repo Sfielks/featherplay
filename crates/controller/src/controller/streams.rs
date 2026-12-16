@@ -206,6 +206,7 @@ pub(super) enum Answer {
 }
 
 /// How far a track's stream is from playing (`Streams::readiness`), least ready first.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Readiness {
     /// A resolve would start from nothing (a hint still waiting for its turn too).
@@ -359,6 +360,7 @@ impl Streams {
     }
 
     /// How soon the player could load `id` if it asked now.
+    #[cfg(test)]
     pub fn readiness(&self, id: &TrackId, now: SystemTime) -> Readiness {
         if self.fresh(id, now).is_some() {
             Readiness::Here
@@ -925,6 +927,15 @@ impl Controller {
                 id,
                 result: Err(super::notice::failure(&e)),
             });
+        }
+        // A clicked music video whose song version hasn't been checked yet: look up its
+        // counterpart first so the explicit song plays instead of a clean music video edit.
+        if waits_to_play(&self.player, &id)
+            && let Some(current) = self.player.queue().current().cloned()
+            && current.id == id
+            && self.look_up_song_version_urgent(&current)
+        {
+            return None;
         }
         // A client turned off since the last look: none of its streams answers.
         self.check_health_later();
