@@ -307,7 +307,7 @@ fn table() -> Vec<Row> {
             1,
             tr!("Keep playing when the output device changes"),
             &[],
-            tr!("search keywords" => "pause, device lost, speakers, headphones, fallback, keep playing"),
+            tr!("search keywords" => "unplug, disconnect, Bluetooth, headphones, speakers, default device, pause"),
         ),
         // Lyrics.
         row(
@@ -999,12 +999,10 @@ impl View {
                 "High plays Opus, which sounds better than AAC at about the same data use. Standard always plays AAC at 128 kbps. Songs already loaded keep their quality."
             ),
             S::OutputDevice => {
-                tr!(
-                    "The device music plays to. If it goes away, featherplay moves to the system default."
-                )
+                tr!("If the device goes away, playback moves to the system default.")
             }
             S::KeepPlayingOnDeviceChange => tr!(
-                "If the device goes away, playback moves to the system default and keeps playing. If there's no other device, it pauses as usual."
+                "If the device goes away or the system default changes, music plays on through the system default instead of pausing. With no device to play on, it pauses."
             ),
             S::Lyrics => tr!(
                 "The Lyrics button in the bar and on Now playing, and the Lyrics tab beside Up next. Off: they're hidden, and no lyrics are looked up."

@@ -1168,7 +1168,7 @@ msgstr ""
 
 #: src/pages/settings/search.rs:310
 msgctxt "search keywords"
-msgid "pause, device lost, speakers, headphones, fallback, keep playing"
+msgid "unplug, disconnect, Bluetooth, headphones, speakers, default device, pause"
 msgstr ""
 
 #: src/pages/settings/search.rs:309 ui/pages/settings/lyrics.slint:20
@@ -1839,15 +1839,14 @@ msgid "High plays Opus, which sounds better than AAC at about the same data use.
 msgstr "Alta reproduz Opus, que tem qualidade superior ao AAC com consumo de dados semelhante. Padrão sempre reproduz AAC a 128 kbps. Músicas já carregadas mantêm sua qualidade."
 
 #: src/pages/settings/search.rs:1002 ui/pages/settings/sound.slint:59
-msgid ""
-"The device music plays to. If it goes away, featherplay moves to the system "
-"default."
-msgstr ""
+msgid "If the device goes away, playback moves to the system default."
+msgstr "Se o dispositivo for desconectado, a saída de áudio passa a usar o dispositivo padrão do sistema."
 
 #: src/pages/settings/search.rs:1006 ui/pages/settings/sound.slint:67
 msgid ""
-"If the device goes away, playback moves to the system default and keeps "
-"playing. If there's no other device, it pauses as usual."
+"If the device goes away or the system default changes, music plays on "
+"through the system default instead of pausing. With no device to play on, it "
+"pauses."
 msgstr ""
 
 #: src/pages/settings/search.rs:990 ui/pages/settings/lyrics.slint:22

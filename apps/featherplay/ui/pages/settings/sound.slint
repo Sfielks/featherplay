@@ -56,7 +56,7 @@ export component SoundSection inherits Group {
         DropdownRow {
             label: @tr("Output device");
             search: SettingId.output-device;
-            detail: @tr("The device music plays to. If it goes away, featherplay moves to the system default.");
+            detail: @tr("If the device goes away, playback moves to the system default.");
             choices: SettingsData.devices;
             details: SettingsData.device-details;
             selected: SettingsData.device-index;
@@ -64,7 +64,7 @@ export component SoundSection inherits Group {
         ToggleRow {
             label: @tr("Keep playing when the output device changes");
             search: SettingId.keep-playing-on-device-change;
-            detail: @tr("If the device goes away, playback moves to the system default and keeps playing. If there's no other device, it pauses as usual.");
+            detail: @tr("If the device goes away or the system default changes, music plays on through the system default instead of pausing. With no device to play on, it pauses.");
             key: SettingKey.keep-playing-on-device-change;
             checked: SettingsData.keep-playing-on-device-change;
         }
