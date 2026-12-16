@@ -13,6 +13,11 @@ Notable changes to featherplay, newest first. The format follows
   goes to the song's first artist or its album without touching what plays. Each shows only
   when the song has that page, and not on that page itself. In a window too short for every
   row, the menu's rows get a little shorter so it still fits above the player bar.
+- **Keep playing when the output device changes** (by [ios7jbpro](https://github.com/ios7jbpro),
+  [#42](https://github.com/candygoogy/featherplay/pull/42)): a switch in Settings > Sound, off
+  by default. On, music plays on through the system default when the device goes away
+  (headphones unplugged, a Bluetooth device disconnecting) or, on Windows, when the system
+  default changes, instead of pausing. With no device left to play on, it still pauses.
 
 ### Changed
 

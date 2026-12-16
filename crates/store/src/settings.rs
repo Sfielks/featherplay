@@ -40,8 +40,9 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_device: Option<String>,
     /// "Keep playing when the output device changes" (Settings > Sound, off by default):
-    /// if the device goes away while music is playing, playback moves to the system
-    /// default and keeps playing instead of pausing. Off, it pauses as it always has.
+    /// if the device goes away while music is playing (or, on Windows, the system default
+    /// it plays on changes), playback moves to the system default and keeps playing instead
+    /// of pausing. Off, it pauses as it always has.
     /// Anything but a bool loads as off.
     #[serde(deserialize_with = "lenient")]
     pub keep_playing_on_output_device_change: bool,

@@ -84,8 +84,9 @@ pub(crate) struct Controls {
     /// "Match song volumes": each voice plays at its song's level (`VoiceShared::set_level`),
     /// which every source reads once per refill and ramps to over `LEVEL_RAMP`.
     pub match_volumes: AtomicBool,
-    /// "Keep playing when the output device changes": a device lost while playing is
-    /// reopened on the fallback (system default) and playback goes on, instead of pausing.
+    /// "Keep playing when the output device changes": an output lost while playing is
+    /// reopened on the fallback (`Engine::output_lost`) and playback goes on, instead of
+    /// pausing.
     pub keep_playing_on_output_device_change: AtomicBool,
     /// The playback speed (`f32` bits), which every source reads once per refill: at 1.0 it
     /// copies from the ring, otherwise it plays the ring through its `Stretch`.

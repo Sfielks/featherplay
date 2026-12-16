@@ -495,6 +495,32 @@ fn search_finds_discord_custom_app_id_even_while_discord_is_off() {
 }
 
 #[test]
+fn search_finds_keep_playing_by_bluetooth_and_its_switch_flips_it() {
+    let scene = settings();
+    ctrl(&scene, "f");
+    type_text(&scene, "bluetooth");
+    assert_eq!(counts(&scene), [0, 1, 0, 0, 0, 0, 0, 0]);
+    let name = "Keep playing when the output device changes";
+    assert!(
+        find(&scene, name).is_some(),
+        "searching 'bluetooth' should find it"
+    );
+    let data = scene.ui.global::<SettingsData>();
+    assert!(!data.get_keep_playing_on_device_change(), "it starts on");
+    label::any_where(&scene, |item, l| {
+        l == name && item.accessible_role() == AccessibleRole::Switch
+    })
+    .first()
+    .expect("its switch")
+    .accessible_action(&AccessibilityAction::Default);
+    scene.settle();
+    assert!(
+        data.get_keep_playing_on_device_change(),
+        "the switch didn't flip it"
+    );
+}
+
+#[test]
 fn search_finds_proxy_and_proxy_setting_updates_youtube_proxied() {
     let scene = settings();
     ctrl(&scene, "f");

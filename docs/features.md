@@ -116,7 +116,8 @@ Every feature, with its keys and where its setting is. The
   one (Skip songs I've disliked, in Settings > Playback).
 - Songs YouTube won't play right now show dimmed, say why when you point at them, and are
   skipped, with one notice for the queue.
-- If the output device you picked goes away, playback pauses and moves to the default one.
+- If the output device you picked goes away, playback pauses and moves to the default one;
+  with Keep playing when the output device changes (Settings > Sound) it plays on there.
   The volume follows a curve that matches how loudness sounds, in steps you choose, and the
   mouse wheel anywhere over the player bar sets it.
 - **Proxy** (Settings > Playback > Proxy) routes requests through a custom `http://`,

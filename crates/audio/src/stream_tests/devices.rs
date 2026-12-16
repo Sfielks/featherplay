@@ -67,3 +67,101 @@ fn engine_wake_does_nothing_while_playing() {
     std::thread::sleep(Duration::from_millis(60));
     assert_eq!(engine.output_starts(), started);
 }
+
+/// The tone playing on a fake device that's there, past its first sound, with "keep playing
+/// when the output device changes" set to `keep_playing`. The server must outlive the engine.
+fn playing_on_a_device(
+    keep_playing: bool,
+) -> (
+    crate::AudioEngine,
+    Arc<AtomicBool>,
+    std::sync::mpsc::Receiver<crate::AudioEvent>,
+    super::Server,
+) {
+    let server = serve(fixture("tone-10s-frag.m4a"), 1 << 20, Duration::ZERO);
+    let (engine, plugged) = unplugged();
+    plugged.store(true, Ordering::SeqCst);
+    engine.set_keep_playing_on_output_device_change(keep_playing);
+    let events = engine.events();
+    engine.load(src(&server.url), Duration::ZERO);
+    engine.play();
+    wait_event(&events, Duration::from_secs(3), crate::AudioEvent::Started);
+    (engine, plugged, events, server)
+}
+
+/// Whether the position moves on by 200 ms within 2 s: the output is playing.
+fn plays_on(engine: &crate::AudioEngine) -> bool {
+    let from = engine.position();
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        if engine.position() >= from + Duration::from_millis(200) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn engine_pauses_on_a_lost_output_with_keep_playing_off() {
+    let (engine, _plugged, events, _server) = playing_on_a_device(false);
+    engine.lose_output();
+    wait_event(
+        &events,
+        Duration::from_secs(2),
+        crate::AudioEvent::DeviceLost,
+    );
+    let at = engine.position();
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(
+        engine.position(),
+        at,
+        "it played on after the output went away"
+    );
+}
+
+#[test]
+fn engine_plays_on_from_where_it_was_after_a_lost_output_with_keep_playing_on() {
+    let (engine, _plugged, events, _server) = playing_on_a_device(true);
+    assert!(plays_on(&engine), "the tone didn't play");
+    let before = engine.position();
+    let starts = engine.output_starts();
+    engine.lose_output();
+    assert!(plays_on(&engine), "it stopped after the output went away");
+    assert!(
+        engine.position() > before,
+        "the position went back on the reopened output"
+    );
+    assert!(
+        engine.output_starts() > starts,
+        "the reopened output never started"
+    );
+    let told: Vec<_> = events.try_iter().collect();
+    assert!(
+        !told.contains(&crate::AudioEvent::DeviceLost),
+        "the app was told to pause: {told:?}"
+    );
+}
+
+#[test]
+fn engine_with_keep_playing_on_still_pauses_when_paused_or_nothing_reopens() {
+    let (engine, plugged, events, _server) = playing_on_a_device(true);
+    // Already paused: it stays paused, and says so as ever.
+    engine.pause();
+    engine.lose_output();
+    wait_event(
+        &events,
+        Duration::from_secs(2),
+        crate::AudioEvent::DeviceLost,
+    );
+    engine.play();
+    assert!(plays_on(&engine), "play didn't start the reopened output");
+    // Playing, with no device left to reopen.
+    plugged.store(false, Ordering::SeqCst);
+    engine.lose_output();
+    wait_event(
+        &events,
+        Duration::from_secs(2),
+        crate::AudioEvent::DeviceLost,
+    );
+}

@@ -139,6 +139,9 @@ pub(crate) enum Msg {
         sink: u64,
         lost: bool,
     },
+    /// The output went away, as a lost `DeviceError` for the open sink says. For tests.
+    #[cfg(test)]
+    LoseOutput,
     /// A source that left the mixer, dropped here rather than on the audio thread: its
     /// voice's ring (~0.5 MB, ~50 µs to free) may go with it.
     Retired(Box<dyn Send>),
@@ -554,9 +557,10 @@ impl AudioEngine {
         self.controls.match_volumes.store(on, Ordering::Relaxed);
     }
 
-    /// "Keep playing when the output device changes": if the output is lost while playing,
-    /// reopen the fallback (system default, or the same device if it's back) and play on
-    /// there, with no `AudioEvent::DeviceLost`. Off (the default), a lost device pauses
+    /// "Keep playing when the output device changes": if the output is lost while playing
+    /// (the device went away, or on Windows the system default it followed changed),
+    /// reopen the fallback (the same device if it's back, else the system default) and play
+    /// on there, with no `AudioEvent::DeviceLost`. Off (the default), a lost output pauses
     /// playback as [`AudioEvent::DeviceLost`] always has. Either way it stays paused when
     /// it already was, and pauses when no device can be opened.
     pub fn set_keep_playing_on_output_device_change(&self, on: bool) {
@@ -598,6 +602,12 @@ impl AudioEngine {
     #[cfg(test)]
     pub(crate) fn glitches(&self) -> Counts {
         self.controls.glitches.snapshot()
+    }
+
+    /// The output device goes away, as when it's unplugged. For tests.
+    #[cfg(test)]
+    pub(crate) fn lose_output(&self) {
+        self.send(Msg::LoseOutput);
     }
 
     /// How many times the output started. For tests.

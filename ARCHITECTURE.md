@@ -264,6 +264,13 @@ buffer of about 50 ms. The output thread joins Windows' "Pro Audio" scheduling c
 `TrackStarted`, and the log gets a "first sound … ms after the load" line that breaks the
 wait down step by step.
 
+If the output goes away (cpal says the device is gone or, on Windows, that the system default
+changed under an output that follows it), `Engine::output_lost` in
+`crates/audio/src/engine/thread.rs` reopens it: the same device if it's back, else the
+default. It stays paused and sends `AudioEvent::DeviceLost`, which the player shows as a pause,
+unless "Keep playing when the output device changes" is on and music was playing: then it plays
+on from where it was.
+
 ### 8. Back to the window
 
 After each change the controller sends `UiEvent::Player` with a `PlayerState`. Its Up next
