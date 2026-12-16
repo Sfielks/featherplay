@@ -14,8 +14,8 @@ use crate::app::Ctx;
 use crate::controller::{Change, PlayerState};
 use crate::ui::{DiscordPart, DiscordPreview, DiscordState, SettingsData};
 
-/// The pause timeouts the stepper goes through, in minutes.
-const PAUSE_MINUTES: [u32; 9] = [1, 2, 5, 10, 15, 20, 30, 60, 120];
+/// The pause timeouts the stepper goes through, in minutes; 0 clears on the pause.
+const PAUSE_MINUTES: [u32; 10] = [0, 1, 2, 5, 10, 15, 20, 30, 60, 120];
 
 /// The Discord application's name, which "Listening to …" shows by default.
 const APP_NAME: &str = "featherplay";
@@ -41,9 +41,7 @@ pub(super) fn unlight(data: &SettingsData) {
 pub(super) fn show_discord(data: &SettingsData, o: &DiscordOptions) {
     data.set_discord_auto_reconnect(o.auto_reconnect);
     data.set_discord_clear_on_pause(o.clear_on_pause);
-    data.set_discord_clear_minutes(
-        o.clear_after_minutes.clamp(1, DiscordOptions::MAX_MINUTES) as i32
-    );
+    data.set_discord_clear_minutes(o.clear_after_minutes.min(DiscordOptions::MAX_MINUTES) as i32);
     data.set_discord_time(match o.time {
         DiscordTime::Bar => 0,
         DiscordTime::Elapsed => 1,
@@ -83,7 +81,7 @@ pub fn step_minutes(minutes: u32, dir: i32) -> u32 {
         PAUSE_MINUTES.iter().find(|&&m| m > minutes)
     };
     next.copied()
-        .unwrap_or(minutes.clamp(1, DiscordOptions::MAX_MINUTES))
+        .unwrap_or(minutes.min(DiscordOptions::MAX_MINUTES))
 }
 
 /// Edits the Discord options: the page, the window's copy and the controller.
@@ -299,9 +297,10 @@ mod tests {
         // A value from the file goes to the nearest step either way.
         assert_eq!(step_minutes(25, 1), 30);
         assert_eq!(step_minutes(25, -1), 20);
-        // The ends stay put.
-        assert_eq!(step_minutes(1, -1), 1);
+        // The ends stay put; the low end is "right away".
+        assert_eq!(step_minutes(1, -1), 0);
+        assert_eq!(step_minutes(0, -1), 0);
+        assert_eq!(step_minutes(0, 1), 1);
         assert_eq!(step_minutes(120, 1), 120);
-        assert_eq!(step_minutes(0, -1), 1);
     }
 }

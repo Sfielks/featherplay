@@ -709,7 +709,8 @@ pub fn is_valid_discord_app_id(s: &str) -> bool {
 pub struct DiscordOptions {
     /// Retry with backoff while music plays when Discord isn't running or restarts.
     pub auto_reconnect: bool,
-    /// Clear the activity once playback has stayed paused for `clear_after_minutes`.
+    /// Clear the activity once playback has stayed paused for `clear_after_minutes`; 0
+    /// clears it as soon as playback pauses.
     pub clear_on_pause: bool,
     pub clear_after_minutes: u32,
     #[serde(deserialize_with = "lenient")]
@@ -752,10 +753,14 @@ impl DiscordOptions {
     /// The longest pause timeout, a day.
     pub const MAX_MINUTES: u32 = 24 * 60;
 
-    /// How long a paused track stays up, or `None` to keep it until playback resumes.
+    /// The pause timeout by default, in minutes.
+    pub const DEFAULT_MINUTES: u32 = 1;
+
+    /// How long a paused track stays up (zero: not at all), or `None` to keep it until
+    /// playback resumes.
     pub fn clear_after(&self) -> Option<std::time::Duration> {
         self.clear_on_pause.then(|| {
-            let minutes = self.clear_after_minutes.clamp(1, Self::MAX_MINUTES);
+            let minutes = self.clear_after_minutes.min(Self::MAX_MINUTES);
             std::time::Duration::from_secs(u64::from(minutes) * 60)
         })
     }
@@ -772,7 +777,7 @@ impl Default for DiscordOptions {
         DiscordOptions {
             auto_reconnect: true,
             clear_on_pause: true,
-            clear_after_minutes: 10,
+            clear_after_minutes: Self::DEFAULT_MINUTES,
             time: DiscordTime::default(),
             status_text: DiscordStatusText::default(),
             links: true,

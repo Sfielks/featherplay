@@ -942,11 +942,11 @@ msgid ""
 "Enter a username or password, or click Remove to clear saved credentials."
 msgstr "[Enter a username or password, or click Remove to clear saved credentials.]"
 
-#: src/pages/settings/discord.rs:135
+#: src/pages/settings/discord.rs:133
 msgid "Song title"
 msgstr "[Song title]"
 
-#: src/pages/settings/discord.rs:167
+#: src/pages/settings/discord.rs:165
 msgid "Listening to {}"
 msgstr "[Listening to {}]"
 
@@ -4578,7 +4578,7 @@ msgstr "[Use the automatic match]"
 msgid "Search LRCLIB yourself"
 msgstr "[Search LRCLIB yourself]"
 
-#: ui/pages/lyrics.slint:1812 ui/pages/lyrics.slint:1832
+#: ui/pages/lyrics.slint:1814 ui/pages/lyrics.slint:1834
 msgid "Next: {}"
 msgstr "[Next: {}]"
 
@@ -4594,11 +4594,11 @@ msgstr "[Similar to {}]"
 msgid "Nothing related found"
 msgstr "[Nothing related found]"
 
-#: ui/pages/now_playing.slint:679
+#: ui/pages/now_playing.slint:676
 msgid "Playing from {}"
 msgstr "[Playing from {}]"
 
-#: ui/pages/now_playing.slint:690 ui/queue_panel.slint:272
+#: ui/pages/now_playing.slint:687 ui/queue_panel.slint:272
 msgid "Playing from"
 msgstr "[Playing from]"
 
@@ -4841,6 +4841,10 @@ msgstr "[OK]"
 #: ui/pages/settings/discord.slint:50
 msgid "Shorter"
 msgstr "[Shorter]"
+
+#: ui/pages/settings/discord.slint:56
+msgid "Right away"
+msgstr "[Right away]"
 
 #: ui/pages/settings/discord.slint:56
 msgid "{n} min"

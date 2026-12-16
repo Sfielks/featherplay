@@ -942,11 +942,11 @@ msgid ""
 "Enter a username or password, or click Remove to clear saved credentials."
 msgstr ""
 
-#: src/pages/settings/discord.rs:135
+#: src/pages/settings/discord.rs:133
 msgid "Song title"
 msgstr ""
 
-#: src/pages/settings/discord.rs:167
+#: src/pages/settings/discord.rs:165
 msgid "Listening to {}"
 msgstr ""
 
@@ -4578,7 +4578,7 @@ msgstr ""
 msgid "Search LRCLIB yourself"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1812 ui/pages/lyrics.slint:1832
+#: ui/pages/lyrics.slint:1814 ui/pages/lyrics.slint:1834
 msgid "Next: {}"
 msgstr ""
 
@@ -4594,11 +4594,11 @@ msgstr ""
 msgid "Nothing related found"
 msgstr ""
 
-#: ui/pages/now_playing.slint:679
+#: ui/pages/now_playing.slint:676
 msgid "Playing from {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:690 ui/queue_panel.slint:272
+#: ui/pages/now_playing.slint:687 ui/queue_panel.slint:272
 msgid "Playing from"
 msgstr ""
 
@@ -4840,6 +4840,10 @@ msgstr ""
 
 #: ui/pages/settings/discord.slint:50
 msgid "Shorter"
+msgstr ""
+
+#: ui/pages/settings/discord.slint:56
+msgid "Right away"
 msgstr ""
 
 #: ui/pages/settings/discord.slint:56

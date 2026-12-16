@@ -187,7 +187,8 @@ All off until you turn them on, except Match song volumes.
   couldn't be sent go later.
 - Discord status shows what you're playing, once you turn it on, with an optional **Custom app
   ID** (Settings > Discord) so your status shows your own application's name, and Settings
-  previews what your friends see.
+  previews what your friends see. A paused track leaves your status after a minute by
+  default, or right away, or after the time you pick under **Clear after a pause**.
 - A [local API](local-api.md) for Stream Deck plugins, stream overlays and scripts, and
   [Amuse](local-api.md#amuse) support for the Amuse widget, both off until you turn them on.
 - The account menu switches between your Google accounts and their brand channels.

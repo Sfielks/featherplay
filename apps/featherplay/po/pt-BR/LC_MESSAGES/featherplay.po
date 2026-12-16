@@ -3720,6 +3720,10 @@ msgid "Shorter"
 msgstr "Mais curto"
 
 #: ui/pages/settings/discord.slint:56
+msgid "Right away"
+msgstr "Na hora"
+
+#: ui/pages/settings/discord.slint:56
 msgid "{n} min"
 msgid_plural "{n} min"
 msgstr[0] "{n} min"

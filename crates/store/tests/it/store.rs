@@ -57,7 +57,7 @@ fn settings_defaults_when_missing() {
             discord_options: DiscordOptions {
                 auto_reconnect: true,
                 clear_on_pause: true,
-                clear_after_minutes: 10,
+                clear_after_minutes: 1,
                 time: DiscordTime::Bar,
                 status_text: DiscordStatusText::Title,
                 links: true,
@@ -502,13 +502,43 @@ fn settings_unknown_keys_ignored_and_bad_file_falls_back_to_defaults() {
 #[test]
 fn discord_pause_timeout_is_clamped() {
     let mut o = DiscordOptions::default();
-    assert_eq!(o.clear_after(), Some(Duration::from_secs(600)));
-    o.clear_after_minutes = 0;
     assert_eq!(o.clear_after(), Some(Duration::from_secs(60)));
+    o.clear_after_minutes = 0;
+    assert_eq!(o.clear_after(), Some(Duration::ZERO), "right away");
     o.clear_after_minutes = u32::MAX;
     assert_eq!(o.clear_after(), Some(Duration::from_secs(24 * 3600)));
     o.clear_on_pause = false;
     assert_eq!(o.clear_after(), None);
+}
+
+/// A file without the key takes the one minute default. A saved value loads as written,
+/// 0 ("right away") and the old default 10 alike: the file can't tell a default it saved
+/// from a choice, so no saved value is moved.
+#[test]
+fn discord_pause_timeout_defaults_to_a_minute_and_keeps_a_saved_value() {
+    let home = TestHome::new("settings-discord-pause");
+    let p = home.paths();
+    let minutes = |text: &str| load_text(&p, text).discord_options.clear_after_minutes;
+    assert_eq!(minutes("discord = true\n"), 1);
+    assert_eq!(minutes("[discord_options]\nclear_on_pause = true\n"), 1);
+    for saved in [0, 10, 25] {
+        assert_eq!(
+            minutes(&format!(
+                "[discord_options]\nclear_after_minutes = {saved}\n"
+            )),
+            saved
+        );
+    }
+
+    let right_away = Settings {
+        discord_options: DiscordOptions {
+            clear_after_minutes: 0,
+            ..DiscordOptions::default()
+        },
+        ..Settings::default()
+    };
+    right_away.save(&p).unwrap();
+    assert_eq!(Settings::load(&p), right_away);
 }
 
 /// Each choice's spelling in the file, both ways: the text loads as the value, and the value

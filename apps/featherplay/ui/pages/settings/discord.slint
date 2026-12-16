@@ -39,7 +39,7 @@ component DiscordOption inherits Rectangle {
     }
 }
 
-// The pause timeout: shorter, the minutes, longer.
+// The pause timeout: shorter, the minutes (0: right away), longer.
 component MinutesStepper inherits HorizontalLayout {
     in property <int> minutes;
     in property <bool> enabled: true;
@@ -48,12 +48,12 @@ component MinutesStepper inherits HorizontalLayout {
         height: 32px;
         label: "−";
         accessible-label: @tr("Shorter");
-        enabled: root.enabled && root.minutes > 1;
+        enabled: root.enabled && root.minutes > 0;
         clicked => { SettingsData.discord-step-minutes(-1); }
     }
     Body {
         min-width: 56px;
-        text: @tr("{n} min" | "{n} min" % root.minutes);
+        text: root.minutes == 0 ? @tr("Right away") : @tr("{n} min" | "{n} min" % root.minutes);
         color: root.enabled ? Theme.text1 : Theme.text3;
         horizontal-alignment: center;
         vertical-alignment: center;

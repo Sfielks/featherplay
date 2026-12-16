@@ -704,12 +704,12 @@ mod tests {
         r.send(Msg::Show(np("a", false)), 5);
         assert_eq!(r.sets(), 2, "paused: sent again without the time");
         assert_eq!(r.fake.seen().sets[1].start, None);
-        // The only timer while paused: the 10 minute timeout.
-        assert_eq!(r.w.deadline(r.at(5)), Some(r.at(5 + 600)));
+        // The only timer while paused: the one minute timeout.
+        assert_eq!(r.w.deadline(r.at(5)), Some(r.at(5 + 60)));
 
-        r.wake(5 + 599);
+        r.wake(5 + 59);
         assert_eq!(r.clears(), 0);
-        r.wake(5 + 600);
+        r.wake(5 + 60);
         assert_eq!(r.clears(), 1);
         assert!(r.w.shown.is_none());
         assert_eq!(r.w.deadline(r.at(700)), None, "cleared: no timers at all");
@@ -717,6 +717,29 @@ mod tests {
         // Playing again shows it again.
         r.send(Msg::Show(np("a", true)), 800);
         assert_eq!(r.sets(), 3);
+    }
+
+    #[test]
+    fn right_away_clears_on_the_pause_and_a_resume_shows_it_again() {
+        let right_away = DiscordOptions {
+            clear_after_minutes: 0,
+            ..Default::default()
+        };
+        let mut r = rig(true, right_away);
+        r.send(Msg::Show(np("a", true)), 0);
+        assert_eq!(r.sets(), 1);
+
+        r.send(Msg::Show(np("a", false)), 5);
+        assert_eq!(r.sets(), 1, "no paused card goes out first");
+        assert_eq!(r.clears(), 1);
+        assert!(r.w.shown.is_none());
+        assert_eq!(r.w.deadline(r.at(5)), None, "cleared: no timers at all");
+
+        r.send(Msg::Show(np("a", true)), 30);
+        assert_eq!(r.sets(), 2);
+        let card = r.fake.seen().sets[1].clone();
+        assert_eq!(card.details, "Song a");
+        assert!(card.start.is_some(), "with its time again");
     }
 
     #[test]
