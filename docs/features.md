@@ -30,7 +30,9 @@ Every feature, with its keys and where its setting is. The
   featherplay, and the empty box lists your last five picks.
 - Right-click a song or a playlist to play it next, queue it, shuffle it or start a radio, or
   to rename or delete a playlist of your own; a playlist's own page has Rename and Delete in
-  its ⋯ too. An album's ⋯ menu likes or dislikes all its songs.
+  its ⋯ too. An album's ⋯ menu likes or dislikes all its songs. A song's menu also has Go to
+  artist and Go to album, wherever the song shows (by [Sfielks](https://github.com/Sfielks),
+  [#41](https://github.com/candygoogy/featherplay/pull/41)).
 - New playlist, from the sidebar, the Library's Playlists or a song's Add to playlist (where the
   song goes straight in). New playlists are private.
 - Save to library: the bookmark beside Shuffle on an album or someone else's playlist (it

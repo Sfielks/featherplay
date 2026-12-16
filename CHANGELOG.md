@@ -6,6 +6,14 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
+  [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,
+  goes to the song's first artist or its album without touching what plays. Each shows only
+  when the song has that page, and not on that page itself. In a window too short for every
+  row, the menu's rows get a little shorter so it still fits above the player bar.
+
 ### Changed
 
 - **The once-a-minute log line while playing now records UI thread CPU time and frames drawn**
