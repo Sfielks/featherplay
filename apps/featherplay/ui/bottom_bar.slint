@@ -230,10 +230,7 @@ export component SeekLine inherits Rectangle {
         visible: self.opacity > 0;
         transform-scale: root.active || !Theme.moving ? 1.0 : 0.5;
         animate opacity { duration: Theme.t-fast; easing: Curves.ease-out; }
-        animate transform-scale {
-            duration: root.active ? Theme.t-release : Theme.t-fast;
-            easing: root.active ? Curves.release : Curves.ease-out;
-        }
+        animate transform-scale { duration: Theme.t-fast; easing: Curves.ease-out; }
     }
     // The time under the pointer, 8 px above the line; over a mark, a muted "Silence" after it.
     Rectangle {

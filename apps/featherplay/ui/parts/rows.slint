@@ -233,7 +233,19 @@ export component TrackListRow inherits Rectangle {
             fade: self.shown ? 1 : 0;
             visible: self.fade > 0;
             animate fade { duration: Theme.t-hover; easing: Curves.ease-hover; }
-            clicked => { root.like-clicked(); }
+            // A like added here pops the glyph as `LikeButton`'s does (0.8, back to 1 over
+            // `t-fast`), without a Timer in every row: `popped` follows `pops` over `t-fast`,
+            // and the gap between them is how much of the pop is left.
+            property <int> pops;
+            property <float> popped: self.pops;
+            animate popped { duration: Theme.moving ? Theme.t-fast : 0ms; easing: Curves.ease-out; }
+            glyph-scale: 1 - 0.2 * (self.pops - self.popped);
+            clicked => {
+                if !root.track.liked {
+                    self.pops += 1;
+                }
+                root.like-clicked();
+            }
         }
         IconButton {
             x: parent.width - 44px;

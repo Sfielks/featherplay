@@ -251,7 +251,9 @@ export component SongMenuLayer inherits Rectangle {
             height: Theme.row-cover;
             radius: Theme.r-s;
             source: SongMenu.track.cover;
-            crossfade: true;
+            // Its own song's art from the opening frame: a crossfade would show the last
+            // song's for a moment.
+            crossfade: false;
         }
         VerticalLayout {
             x: Theme.s2 + 8px + Theme.row-cover + 12px;

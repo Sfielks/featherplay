@@ -283,8 +283,10 @@ export component Switch inherits Rectangle {
             height: self.knob-h;
             border-radius: self.height / 2;
             background: root.checked ? Theme.on-solid : (sta.has-hover && root.enabled ? Theme.text1 : Theme.text2);
-            // Its colour and size change with the slide, not before it.
-            animate x, width, height, background { duration: Theme.t-hover; easing: ease-out; }
+            // Its colour and size change with the slide, not before it. Without motion it
+            // doesn't slide or squash; the colour still eases.
+            animate x, width, height { duration: Theme.moving ? Theme.t-hover : 0ms; easing: ease-out; }
+            animate background { duration: Theme.t-hover; easing: ease-out; }
         }
     }
 }

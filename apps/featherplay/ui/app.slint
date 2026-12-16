@@ -245,8 +245,9 @@ export component AppWindow inherits Window {
     // panel (`card-k`). It reads `full-page` alone, so nothing drawn from it is marked dirty
     // but by this change.
     property <float> np-k: root.full-page ? 1 : 0;
-    animate np-k { duration: Theme.t-panel; easing: Curves.ease-drawer; }
-    // Now playing's opacity as it leaves: over the clock's last 88 %, so it's gone by ~80 ms.
+    // Leaving takes 0.8 of the opening, as Up next does (192 ms).
+    animate np-k { duration: root.full-page ? Theme.t-panel : Theme.t-panel * 0.8; easing: Curves.ease-drawer; }
+    // Now playing's opacity as it leaves: over the clock's last 88 %, so it's gone by ~65 ms.
     property <float> np-o: clamp((root.np-k - 0.12) / 0.88, 0, 1);
     // Up next is open on both sides of the change, as wide on both: the frame's side panel
     // and Now playing's card. Between `wide-min` and `panel-wide-min` the two widths differ,
@@ -449,7 +450,9 @@ export component AppWindow inherits Window {
     // in the tray, with reduced motion, on Explore, a mood, Settings, About or Sign in, with
     // the song's row off screen (or not in History), with no tile for the song's page on Home,
     // or with the tabs on Related or Lyrics (or closed on Now playing), it isn't armed: it woke
-    // 30 times a second for no frame there (2026-12-10, History 2026-12-11).
+    // 30 times a second for no frame there (2026-12-10, History 2026-12-11). It rests too while
+    // a menu, popup or dialog is open (`overlay-open`): under a frosted menu each step repainted
+    // the whole menu (2026-12-17).
     // Up next is the tab shown: picked, or in the Lyrics tab's place while the full view shows
     // the lyrics or they're off (`SideTabs.tab`).
     property <bool> up-next-tab: NowPlayingData.tab == 0 || (NowPlayingData.tab == 2 && (LyricsData.shown || !LyricsData.on));
@@ -457,7 +460,7 @@ export component AppWindow inherits Window {
     property <bool> marks-shown: root.up-next-shown || ((Nav.page != PageKind.explore && Nav.page != PageKind.mood && Nav.page != PageKind.settings && Nav.page != PageKind.about && Nav.page != PageKind.sign-in) && (Mark.rows || (Nav.page == PageKind.home && HomeData.playing-tile)));
     Timer {
         interval: Mark.step;
-        running: Player.playing && !Player.loading && Theme.moving && !root.minimized && !Frame.hidden && root.marks-shown;
+        running: Player.playing && !Player.loading && Theme.moving && !root.minimized && !Frame.hidden && root.marks-shown && !root.overlay-open;
         triggered => { Mark.frame += 1; }
     }
     // The Lyrics tab's lines are timed only while it's on screen (pages/lyrics.slint).

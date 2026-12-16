@@ -40,6 +40,9 @@ Notable changes to featherplay, newest first. The format follows
   from the theme's accent instead of grey with black-and-white art.
 - **A paused track leaves your Discord status after 1 minute instead of 10**, and Clear after a
   pause can now be set to Right away. A timeout you picked yourself stays as it was.
+- **Menus open faster and motion is calmer**: menus unfold in 160 ms with their items standing
+  still, the song menu shows its own cover and play count right away, buttons spring back with
+  less bounce, Now playing closes a little quicker, and liking a song in a list pops its heart.
 - **The once-a-minute log line while playing now records UI thread CPU time and frames drawn**
   (with the mini player's share when it was open), to help diagnose performance reports without
   turning on extra logging.

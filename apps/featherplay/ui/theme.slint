@@ -626,9 +626,9 @@ export global Curves {
     out property <easing> ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);     // Up next panel; expanders unfolding, menus folding
     out property <easing> ease-hover: ease;                                // colour changes
     // Springs (Slint's duration and bounce, as SwiftUI's): they carry their velocity when
-    // interrupted, and settle and stop by themselves. A press springs back past rest a
-    // little; the play button's shape and the tab pill a little less.
-    out property <easing> release: spring(0.4);
+    // interrupted, and settle and stop by themselves. A press springs back with a trace of
+    // give (1.5 % of the travel past rest); the play button's shape a little more.
+    out property <easing> release: spring(0.2);
     out property <easing> morph: spring(0.25);
     // The tab pill's glide: `ease-out` with its first handle lifted, so it leaves at speed
     // (a tenth of the way in the first 8 ms, where a spring from rest has gone 2 %), passes
