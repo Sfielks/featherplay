@@ -24,6 +24,7 @@ mod playlists;
 mod radio;
 mod search;
 
+pub(crate) use account::account_check;
 pub use account::{account_info, accounts};
 pub use album_artist::{album, artist};
 pub(crate) use discography::releases_page;
@@ -127,6 +128,19 @@ pub fn video_type(s: &str) -> VideoType {
 /// `None` when the response doesn't say.
 pub fn logged_in(raw: &str) -> Option<bool> {
     logged_in_of(&serde_json::from_str(raw).ok()?)
+}
+
+/// A signed-out reply: `logged_in` is 0 or `loggedOut` is set, at the top or under the
+/// account switcher's `data`.
+pub(crate) fn signed_out(raw: &str) -> bool {
+    serde_json::from_str::<Value>(raw).is_ok_and(|v| signed_out_of(v.get("data").unwrap_or(&v)))
+}
+
+fn signed_out_of(v: &Value) -> bool {
+    logged_in_of(v) == Some(false)
+        || v.pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+            .and_then(Value::as_bool)
+            == Some(true)
 }
 
 /// `logged_in` of a page already parsed.

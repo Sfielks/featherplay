@@ -1408,8 +1408,6 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | const_format | 0.2.37 | Zlib | all |
 | const_format_proc_macros | 0.2.37 | Zlib | all |
 | convert_case | 0.10.0 | MIT | all |
-| cookie | 0.18.3 | MIT OR Apache-2.0 | all |
-| cookie_store | 0.22.1 | MIT OR Apache-2.0 | all |
 | core_detect | 1.0.0 | MIT OR Apache-2.0 | Windows x64, Linux x86_64 |
 | countme | 3.0.1 | MIT OR Apache-2.0 | all |
 | cpal | 0.18.2 | Apache-2.0 | all |
@@ -1426,14 +1424,13 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | cursor-icon | 1.2.0 | MIT OR Apache-2.0 OR Zlib | all |
 | dasp_sample | 0.11.0 | MIT OR Apache-2.0 | all |
 | data-url | 0.3.2 | MIT OR Apache-2.0 | all |
-| deranged | 0.5.9 | MIT OR Apache-2.0 | all |
 | derive_more | 2.1.1 | MIT | all |
 | derive_more-impl | 2.1.1 | MIT | all |
 | digest | 0.11.3 | MIT OR Apache-2.0 | all |
 | discord-rich-presence | 1.1.0 | MIT | all |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | all |
 | dlib | 0.5.3 | MIT | Linux |
-| document-features | 0.2.12 | MIT OR Apache-2.0 | all |
+| document-features | 0.2.12 | MIT OR Apache-2.0 | Windows |
 | downcast-rs | 1.2.1 | MIT OR Apache-2.0 | Linux |
 | dpi | 0.1.2 | Apache-2.0 AND MIT | all |
 | either | 1.19.0 | MIT OR Apache-2.0 | all |
@@ -1563,7 +1560,7 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | linux-raw-sys | 0.4.15 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux |
 | litemap | 0.8.3 | Unicode-3.0 | all |
-| litrs | 1.1.0 | MIT OR Apache-2.0 | all |
+| litrs | 1.1.0 | MIT OR Apache-2.0 | Windows |
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | all |
 | log | 0.4.34 | MIT OR Apache-2.0 | all |
 | lyon_algorithms | 1.0.22 | MIT OR Apache-2.0 | all |
@@ -1589,7 +1586,6 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | num | 0.4.3 | MIT OR Apache-2.0 | Linux |
 | num-bigint | 0.4.8 | MIT OR Apache-2.0 | all |
 | num-complex | 0.4.6 | MIT OR Apache-2.0 | all |
-| num-conv | 0.2.2 | MIT OR Apache-2.0 | all |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 | all |
 | num-iter | 0.1.46 | MIT OR Apache-2.0 | Linux |
 | num-rational | 0.4.2 | MIT OR Apache-2.0 | all |
@@ -1624,14 +1620,11 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | polling | 3.11.0 | Apache-2.0 OR MIT | Linux |
 | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | all |
 | potential_utf | 0.1.6 | Unicode-3.0 | all |
-| powerfmt | 0.2.1 | MIT OR Apache-2.0 | all |
 | presser | 0.3.1 | MIT OR Apache-2.0 | Windows |
 | primal-check | 0.3.4 | MIT OR Apache-2.0 | all |
 | proc-macro-crate | 3.5.0 | MIT OR Apache-2.0 | all |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | all |
 | profiling | 1.0.18 | MIT OR Apache-2.0 | Windows |
-| psl-types | 2.0.11 | MIT OR Apache-2.0 | all |
-| publicsuffix | 2.3.0 | MIT OR Apache-2.0 | all |
 | pulldown-cmark | 0.13.6 | MIT | all |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | all |
 | quick-error | 2.0.1 | MIT OR Apache-2.0 | all |
@@ -1726,9 +1719,6 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | all |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | Linux |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | all |
-| time | 0.3.55 | MIT OR Apache-2.0 | all |
-| time-core | 0.1.9 | MIT OR Apache-2.0 | all |
-| time-macros | 0.2.32 | MIT OR Apache-2.0 | all |
 | tiny-skia | 0.11.4 | BSD-3-Clause | Linux |
 | tiny-skia-path | 0.11.4 | BSD-3-Clause | Linux |
 | tiny-xlib | 0.2.5 | MIT OR Apache-2.0 OR Zlib | Linux |
@@ -5205,40 +5195,6 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: cookie 0.18.3
-
-```
-Copyright (c) 2017 Sergio Benitez
-Copyright (c) 2014 Alex Crichton
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-```
-
-### MIT License
-
 Used by: h2 0.4.20
 
 ```
@@ -6391,33 +6347,6 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: powerfmt 0.2.1
-
-```
-Copyright (c) 2023 Jacob Pratt et al.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
 Used by: cursor-icon 1.2.0, wayland-csd-frame 0.3.0
 
 ```
@@ -6505,33 +6434,6 @@ THE SOFTWARE.
 
 ### MIT License
 
-Used by: deranged 0.5.9
-
-```
-Copyright (c) 2024 Jacob Pratt et al.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
 Used by: bit-set 0.10.0
 
 ```
@@ -6569,60 +6471,6 @@ Used by: annotate-snippets 0.12.17, anstyle 1.0.14, serde_spanned 1.1.2, toml 1.
 
 ```
 Copyright (c) Individual contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: num-conv 0.2.2
-
-```
-Copyright (c) Jacob Pratt
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: time 0.3.55, time-core 0.1.9, time-macros 0.2.32
-
-```
-Copyright (c) Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -7071,70 +6919,12 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
-Used by: publicsuffix 2.3.0
-
-```
-MIT License
-
-Copyright (c) 2016 Rushmore Mushambi
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
 Used by: field-offset 0.3.6
 
 ```
 MIT License
 
 Copyright (c) 2016-2021 Diggory Blake, and other contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: cookie_store 0.22.1
-
-```
-MIT License
-
-Copyright (c) 2017
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -7415,35 +7205,6 @@ Used by: souvlaki 0.9.3
 MIT License
 
 Copyright (c) 2021 Aldo Acevedo
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-```
-
-### MIT License
-
-Used by: psl-types 2.0.11
-
-```
-MIT License
-
-Copyright (c) 2021 Rushmore Mushambi
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

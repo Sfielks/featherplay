@@ -189,18 +189,48 @@ fn with_store<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Saves the renewals of a session stored as `stored` (`YtMusic::on_cookie_change`), in
+/// order, off the HTTP thread (`save_renewal`).
 pub(crate) fn save_renewals(api: &YtMusic, stored: &str) {
-    api.on_cookie_change(stored, |previous, next| {
+    let last = std::sync::Arc::new(std::sync::Mutex::new(stored.to_owned()));
+    api.on_cookie_change(stored, move |previous, next| {
+        let last = last.clone();
         crate::task::write_in_order(move || {
             with_store(|| {
-                if get_secret(SecretKey::YtCookies).as_ref() == Some(&previous)
-                    && let Err(e) = set_secret(SecretKey::YtCookies, &next)
-                {
-                    log!("saving the renewed session failed: {e}");
-                }
-            })
+                save_renewal(
+                    &last,
+                    &previous,
+                    &next,
+                    get_secret(SecretKey::YtCookies),
+                    |header| set_secret(SecretKey::YtCookies, header),
+                );
+            });
         });
     });
+}
+
+/// Replaces the `stored` credential with `next` only while it's still this session's: the
+/// header `next` renews, or the last one this client saved (`last`), as after a failed or
+/// overtaken write. Never after a sign-out (nothing stored) or another sign-in.
+fn save_renewal<E: fmt::Display>(
+    last: &std::sync::Mutex<String>,
+    previous: &str,
+    next: &str,
+    stored: Option<String>,
+    save: impl FnOnce(&str) -> Result<(), E>,
+) {
+    let mut last = last
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(stored) = stored else { return };
+    if stored == next {
+        next.clone_into(&mut last);
+    } else if stored == previous || stored == *last {
+        match save(next) {
+            Ok(()) => next.clone_into(&mut last),
+            Err(e) => log!("saving the renewed session failed: {e}"),
+        }
+    }
 }
 
 /// Stores a session's cookie header for the next start with `store` (Credential Manager),
@@ -271,6 +301,40 @@ mod tests {
         assert!(kept, "a stored session counted as refused");
         let report = crate::diagnostics::report(true, &Settings::default());
         assert_eq!(report.sign_in_save, None);
+    }
+
+    #[test]
+    fn renewals_are_saved_only_over_this_sessions_own_header() {
+        use std::cell::RefCell;
+        let store = RefCell::new(Some("A".to_string()));
+        let fail = std::cell::Cell::new(false);
+        let last = std::sync::Mutex::new("A".to_string());
+        let renew = |previous: &str, next: &str| {
+            let stored = store.borrow().clone();
+            save_renewal(&last, previous, next, stored, |header| {
+                if fail.get() {
+                    return Err("refused");
+                }
+                *store.borrow_mut() = Some(header.into());
+                Ok(())
+            });
+        };
+        renew("A", "B");
+        assert_eq!(store.borrow().as_deref(), Some("B"));
+        // A failed write doesn't stop the next renewal.
+        fail.set(true);
+        renew("B", "C");
+        fail.set(false);
+        renew("C", "D");
+        assert_eq!(store.borrow().as_deref(), Some("D"));
+        // Signed out: nothing is written.
+        *store.borrow_mut() = None;
+        renew("D", "E");
+        assert_eq!(*store.borrow(), None);
+        // Another sign-in: its header stays.
+        *store.borrow_mut() = Some("N".into());
+        renew("E", "F");
+        assert_eq!(store.borrow().as_deref(), Some("N"));
     }
 
     #[test]

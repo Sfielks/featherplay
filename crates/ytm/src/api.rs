@@ -1,6 +1,7 @@
 //! `YtMusic`: the requests. Parsing lives in `convert`.
 //!
-//! A refused read gets one retry after checking the session. Writes are never replayed.
+//! A refused read is sent once more after the music page renews the session; a second
+//! refusal is checked with another account request (`read_account`). Writes are never replayed.
 //!
 //! Signed out (`YtMusic::guest`), the client reads the catalogue as a visitor: search,
 //! albums, artists, public playlists, Home, Explore, radio and lyrics. What belongs to an
@@ -55,9 +56,7 @@ use ytmapi_rs::query::{
 
 use self::cookies::Cookies;
 use self::guest::{GuestToken, plausible_version};
-use self::http::{
-    account_client, account_http, empty, guest_error, guest_reply, http_client, refused,
-};
+use self::http::{account_client, empty, guest_error, guest_reply, http_client, refused};
 use self::query::{
     AccountMenuQuery, Browse, HomeQuery, MOBILE_BROWSE_URL, MoveInPlaylist, Post, mobile_browse,
 };
@@ -111,6 +110,19 @@ enum Session {
     Guest(Arc<Mutex<(u64, ytmapi_rs::YtMusic<GuestToken>)>>),
 }
 
+/// What a signed-in read needs: the catalogue (search, albums, Home), which a signed-out
+/// reply still carries, or the account (its library, history, Liked songs, identities).
+#[derive(Clone, Copy)]
+enum Need {
+    Catalogue,
+    Account,
+}
+
+/// A refusal while the account still checks out: the endpoint, not the session.
+fn refusal() -> ApiError {
+    ApiError::Network("YouTube Music refused the request".into())
+}
+
 struct AccountState {
     route: u64,
     header: Arc<str>,
@@ -155,8 +167,8 @@ impl YtMusic {
     /// `identity`.
     pub async fn connect(cookies: &str, identity: &Identity) -> Result<YtMusic, ApiError> {
         let cookies = Cookies::new(cookies.trim());
-        let http = account_http(identity, &cookies)?;
-        let version = page::sign_in(&http, page::PAGE_URL, &cookies.header()).await?;
+        let http = http_client(identity)?;
+        let version = page::sign_in(&http, page::PAGE_URL, &cookies).await?;
         Self::account_session(cookies, identity, &version, false, http)
     }
 
@@ -174,8 +186,13 @@ impl YtMusic {
             return Err(ApiError::Parse("the kept client version isn't one".into()));
         }
         let cookies = Cookies::new(cookies.trim());
-        let http = account_http(identity, &cookies)?;
-        Self::account_session(cookies, identity, client_version, true, http)
+        Self::account_session(
+            cookies,
+            identity,
+            client_version,
+            true,
+            http_client(identity)?,
+        )
     }
 
     /// The client version a signed-in client sends (to keep for `resume`): a resumed one's
@@ -253,7 +270,7 @@ impl YtMusic {
             identity,
             &token.client_version(),
             resumed,
-            account_http(identity, cookies)?,
+            http_client(identity)?,
         )?;
         next.number = self.number;
         Ok(next)
@@ -282,8 +299,13 @@ impl YtMusic {
         let token = page::token(&header, sapisid, version)?;
         let number = session_of(sapisid);
         let route = featherplay_proxy::route();
-        // A public mobile reply must never update the signed-in cookie jar.
-        let public = http_client(&Identity::default())?;
+        // The default identity's client sends no identity headers, so it's the public one
+        // too, as a visitor's: one pool, and the lyrics request may go on an open connection.
+        let public = if identity.is_default() {
+            http.clone()
+        } else {
+            http_client(&Identity::default())?
+        };
         let inner = account_client(&token, http.clone())?;
         Ok(YtMusic {
             session: Session::Account {
@@ -419,12 +441,12 @@ impl YtMusic {
         let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw("VLLM"));
         let base = Post::of(&query);
         let mut paging = convert::PlaylistPaging::default();
-        let mut page = paging.read_as(&self.raw_post(base.clone()).await?, true)?;
+        let mut page = paging.read_as(&self.account_read(&base).await?, true)?;
         let mut tracks = std::mem::take(&mut page.tracks);
         while let Some(t) = page.token.take()
             && paging.pages() < MAX_PAGES
         {
-            page = paging.read(&self.raw_post(base.next(t)).await?)?;
+            page = paging.read(&self.account_read(&base.next(t)).await?)?;
             tracks.append(&mut page.tracks);
         }
         Ok(tracks)
@@ -523,7 +545,11 @@ impl YtMusic {
         if signed_in {
             self.account()?;
         }
-        let raw = self.raw(&playlist_query(id)).await?;
+        let raw = if signed_in {
+            self.account_read(&Post::of(&playlist_query(id))).await?
+        } else {
+            self.raw(&playlist_query(id)).await?
+        };
         match convert::first_page(&raw, id, signed_in) {
             // A podcast's list (a pasted `playlist?list=PL…`) has no header there: its show
             // page has, one more request.
@@ -837,9 +863,13 @@ impl YtMusic {
             params: None,
             country: None,
         };
-        self.read_account(&Post::of(&query), page::PAGE_URL, &query::SWITCHER, |raw| {
-            convert::history(&raw)
-        })
+        self.read_account(
+            &Post::of(&query),
+            Need::Account,
+            page::PAGE_URL,
+            &query::SWITCHER,
+            |raw| convert::history(&raw),
+        )
         .await
     }
 
@@ -860,6 +890,7 @@ impl YtMusic {
             let raw = self
                 .read_account(
                     &query::SWITCHER,
+                    Need::Account,
                     page::PAGE_URL,
                     &Post::of(&AccountMenuQuery),
                     Ok,
@@ -872,7 +903,7 @@ impl YtMusic {
     /// The account menu's raw JSON, for recording the fixture. It holds the
     /// account's personal data: scrub it before it's stored anywhere.
     pub async fn account_menu_raw(&self) -> Result<String, ApiError> {
-        self.account_post(&Post::of(&AccountMenuQuery)).await
+        self.account_read(&Post::of(&AccountMenuQuery)).await
     }
 
     /// One `browse` page as raw JSON: `id` (`FEmusic_charts`, …), with the page's `params`
@@ -923,37 +954,39 @@ impl YtMusic {
         })
     }
 
-    /// One retry for reads. The page can refresh both cookies and the client
-    /// version. An endpoint can still forbid the request for a signed-in user.
+    /// A signed-in read that YouTube Music can serve with the catalogue alone.
     async fn raw_account<Q: Query<BrowserToken>>(&self, query: &Q) -> Result<String, ApiError> {
-        self.read_account(query, page::PAGE_URL, &query::SWITCHER, Ok)
+        self.read_account(query, Need::Catalogue, page::PAGE_URL, &query::SWITCHER, Ok)
             .await
     }
 
+    /// A signed-in read: sent, and on a refusal (`http::denied`) sent once more after the
+    /// music page renewed the session, or after a resumed session's version was refused
+    /// (`refresh`). A second refusal is checked with `check`, another account request: a
+    /// signed-out session is `AuthExpired`; a signed-in one makes an account read (`need`)
+    /// a refused request, and hands a catalogue read the reply, as before any check.
     async fn read_account<Q: Query<BrowserToken>, C: Query<BrowserToken>, T>(
         &self,
         query: &Q,
+        need: Need,
         page_url: &str,
         check: &C,
         parse: fn(String) -> Result<T, ApiError>,
     ) -> Result<T, ApiError> {
-        let read = |raw: String| {
-            if http::denied(&raw) {
-                Err(ApiError::AuthExpired)
-            } else {
-                parse(raw)
-            }
-        };
         let (client, token) = self.account()?;
         let raw = client.raw_json_query::<Q>(query).await.map_err(map_error)?;
-        let version_error = self.is_resumed() && refused(&raw);
-        let first = read(raw);
-        if matches!(first, Err(ApiError::AuthExpired)) {
-            self.renew(page_url).await?;
-        } else if !version_error
+        if http::denied(&raw) {
+            // A sign-out sent to a consent page can't renew; the check still tells.
+            if let Err(e) = self.renew(page_url).await {
+                return Err(match self.check_account(check).await {
+                    Some(false) => ApiError::AuthExpired,
+                    _ => e,
+                });
+            }
+        } else if !(self.is_resumed() && refused(&raw))
             || !matches!(self.refresh().await, Ok(Some(fresh)) if fresh != token.client_version())
         {
-            return first;
+            return parse(raw);
         }
         let raw = self
             .account()?
@@ -961,39 +994,78 @@ impl YtMusic {
             .raw_json_query::<Q>(query)
             .await
             .map_err(map_error)?;
-        match read(raw) {
-            Err(ApiError::AuthExpired) => self.confirm_refusal(check).await,
-            result => result,
+        if !http::denied(&raw) {
+            return parse(raw);
+        }
+        match (self.check_account(check).await, need) {
+            (Some(false), _) => Err(ApiError::AuthExpired),
+            (_, Need::Catalogue) => parse(raw),
+            (Some(true), Need::Account) => Err(refusal()),
+            // Not the check's usual answer: the session stays, and so does the read's error.
+            (None, Need::Account) => Err(ApiError::Network(format!(
+                "the account read was refused ({})",
+                http::refusal_reason(&raw)
+            ))),
         }
     }
 
-    /// Check the account independently of the refused operation, including after a
-    /// write (which may already have taken effect and must never be repeated).
-    async fn confirm_refusal<C: Query<BrowserToken>, T>(&self, check: &C) -> Result<T, ApiError> {
+    /// What `check`, an account request independent of the refused one, says about the
+    /// session (`convert::account_check`). None when it fails or answers otherwise.
+    async fn check_account<C: Query<BrowserToken>>(&self, check: &C) -> Option<bool> {
         let raw = self
-            .account()?
+            .account()
+            .ok()?
             .0
             .raw_json_query::<C>(check)
             .await
-            .map_err(map_error)?;
-        Err(if http::denied(&raw) {
-            ApiError::AuthExpired
-        } else {
-            ApiError::Network("YouTube Music refused the request".into())
-        })
+            .ok()?;
+        convert::account_check(&raw)
     }
 
+    /// A write, sent once (it may have taken effect): a refusal is checked (`write_result`).
     async fn write<Q: Query<BrowserToken>>(&self, query: Q) -> Result<Q::Output, ApiError> {
-        let result = self.account()?.0.query(query).await.map_err(map_error);
-        self.write_result(result).await
+        self.write_to(query, page::PAGE_URL, &query::SWITCHER).await
     }
 
+    async fn write_to<Q: Query<BrowserToken>, C: Query<BrowserToken>>(
+        &self,
+        query: Q,
+        page_url: &str,
+        check: &C,
+    ) -> Result<Q::Output, ApiError> {
+        let result = self.account()?.0.query(query).await.map_err(map_error);
+        self.checked(result, page_url, check).await
+    }
+
+    /// A write's answer (`write`).
     async fn write_result<T>(&self, result: Result<T, ApiError>) -> Result<T, ApiError> {
-        if matches!(result, Err(ApiError::AuthExpired)) {
-            self.renew(page::PAGE_URL).await?;
-            return self.confirm_refusal(&query::SWITCHER).await;
+        self.checked(result, page::PAGE_URL, &query::SWITCHER).await
+    }
+
+    /// A write's `AuthExpired`, renewed and checked as a read's second refusal is: only a
+    /// signed-out session stays `AuthExpired`. The write is never repeated.
+    async fn checked<T, C: Query<BrowserToken>>(
+        &self,
+        result: Result<T, ApiError>,
+        page_url: &str,
+        check: &C,
+    ) -> Result<T, ApiError> {
+        if !matches!(result, Err(ApiError::AuthExpired)) {
+            return result;
         }
-        result
+        let renewed = self.renew(page_url).await;
+        match self.check_account(check).await {
+            Some(false) => Err(ApiError::AuthExpired),
+            _ => Err(renewed.err().unwrap_or_else(refusal)),
+        }
+    }
+
+    /// An account read for library pages, Liked songs and the like: refused while the
+    /// account still checks out is a refused request, never a signed-out page's
+    /// `AuthExpired`. Boxed (`raw_post`).
+    #[inline(never)]
+    fn account_read<'a>(&'a self, query: &'a Post<'_>) -> Boxed<'a, String> {
+        Box::pin(self.read_account(query, Need::Account, page::PAGE_URL, &query::SWITCHER, Ok))
     }
 
     /// `raw_account` for a `Post`, which most account requests are. Boxed (`raw_post`).
@@ -1040,7 +1112,10 @@ impl YtMusic {
         let header = cookies.header();
         if guard.route != route || !Arc::ptr_eq(&guard.header, &header) {
             if guard.route != route {
-                guard.http = account_http(&self.identity, cookies)?;
+                match http_client(&self.identity) {
+                    Ok(http) => guard.http = http,
+                    Err(e) => log::warn!("ytm: account client wasn't rebuilt: {e}"),
+                }
                 guard.route = route;
             }
             let version = guard.token.client_version().into_owned();
@@ -1049,14 +1124,14 @@ impl YtMusic {
         Ok((guard.inner.clone(), guard.http.clone(), guard.token.clone()))
     }
 
-    /// Revisit the music site with the latest header. Set-Cookie is applied by the
-    /// HTTP client before the page body arrives, even if the version hasn't changed.
+    /// Revisit the music site with the latest header: its renewals go into the shared
+    /// header (`page::sign_in`), even if the version hasn't changed.
     async fn renew(&self, url: &str) -> Result<String, ApiError> {
         let Session::Account { state, cookies, .. } = &self.session else {
             return Err(ApiError::SignInRequired);
         };
         let (_, http, _) = self.account_snapshot()?;
-        let version = page::sign_in(&http, url, &cookies.header()).await?;
+        let version = page::sign_in(&http, url, cookies).await?;
         state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1075,7 +1150,7 @@ impl YtMusic {
         base: Post<'_>,
         read: fn(&str, usize) -> convert::Page<Vec<T>>,
     ) -> Result<Vec<T>, ApiError> {
-        let first = read(&self.account_post(&base).await?, 0);
+        let first = read(&self.account_read(&base).await?, 0);
         if first.logged_in == Some(false) {
             return Err(ApiError::AuthExpired);
         }
@@ -1085,7 +1160,7 @@ impl YtMusic {
         while let Some(t) = token.take()
             && pages < MAX_PAGES
         {
-            let page = read(&self.account_post(&base.next(t)).await?, pages);
+            let page = read(&self.account_read(&base.next(t)).await?, pages);
             pages += 1;
             items.extend(page.items?);
             token = page.token;

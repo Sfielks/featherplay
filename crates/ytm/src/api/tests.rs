@@ -105,16 +105,12 @@ async fn an_identity_sends_its_index_and_page_id_headers() {
 #[tokio::test]
 async fn the_mobile_lyrics_request_goes_without_the_session() {
     // The mobile client is refused (400) with the web session's cookies; lyrics are public.
-    let (url, served) = serve_once(
-        "HTTP/1.1 200 OK\r\nSet-Cookie: SIDCC=guest; Path=/\r\nConnection: close\r\n\r\n{}".into(),
-    );
-    let api = YtMusic::resume("SAPISID=x", &Identity::default(), "1.2").unwrap();
-    let public = api.public_http();
+    let (url, served) = one_request();
+    let public = http_client(&Identity::default()).unwrap();
     mobile_browse(&public, &url, "MPLYt_x")
         .await
         .expect("request");
     let head = served.join().expect("server");
-    assert_eq!(api.cookie_header().as_deref(), Some("SAPISID=x"));
     assert!(head.starts_with("post "), "{head}");
     assert!(!head.contains("\r\ncookie:"), "cookies sent");
     assert!(!head.contains("\r\nauthorization:"), "authorization sent");
@@ -214,7 +210,7 @@ async fn only_a_resumed_session_refreshes() {
     // Nothing listens anywhere here: a request would fail as a network error instead.
     let cookies = Cookies::new("SAPISID=abc;");
     let id = Identity::default();
-    let http = account_http(&id, &cookies).unwrap();
+    let http = http_client(&id).unwrap();
     let connected =
         YtMusic::account_session(cookies, &id, "1.20261101.01.00", false, http).unwrap();
     assert!(!connected.is_resumed());
@@ -542,7 +538,9 @@ async fn a_refused_read_retries_with_the_renewed_header_and_saves_it_once() {
     let (url, reads) = read_twice(REFUSED, "{}");
     let query = AccountSwitcherQuery(&url);
     assert_eq!(
-        api.read_account(&query, &page, &query, Ok).await.as_deref(),
+        api.read_account(&query, Need::Catalogue, &page, &query, Ok)
+            .await
+            .as_deref(),
         Ok("{}")
     );
     let requests = reads.join().unwrap();
@@ -559,29 +557,109 @@ async fn a_refused_read_retries_with_the_renewed_header_and_saves_it_once() {
     assert!(sent.join().unwrap().contains(&next.to_lowercase()));
 }
 
+const SIGNED_IN: &str = include_str!("../../tests/fixtures/account_switcher.json");
+const SIGNED_OUT: &str = include_str!("../../tests/fixtures/account_switcher_signed_out.json");
+
+fn reply(body: &str) -> String {
+    format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}")
+}
+
 #[tokio::test]
-async fn only_a_refused_account_check_after_renewal_ends_the_session() {
-    for (answer, expired) in [(LOGGED_OUT, true), ("{}", false)] {
+async fn a_second_refusal_ends_the_session_only_if_the_account_check_says_signed_out() {
+    let cases = [
+        (SIGNED_OUT, Need::Account, Err(ApiError::AuthExpired)),
+        (REFUSED, Need::Catalogue, Err(ApiError::AuthExpired)),
+        (
+            ")]}'\n{\"code\":\"SUCCESS\",\"data\":{}}",
+            Need::Account,
+            Err(ApiError::AuthExpired),
+        ),
+        (SIGNED_IN, Need::Account, Err(refusal())),
+        (SIGNED_IN, Need::Catalogue, Ok(LOGGED_OUT.to_string())),
+        (
+            "<html>Consent</html>",
+            Need::Catalogue,
+            Ok(LOGGED_OUT.to_string()),
+        ),
+    ];
+    for (answer, need, expected) in cases {
         let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
         let (page, _) = renewal_page();
-        let (url, _) = read_twice(LOGGED_OUT, REFUSED);
-        let (check, _) = serve_once(format!(
-            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{answer}"
-        ));
-        let err = api
+        let (url, _) = read_twice(REFUSED, LOGGED_OUT);
+        let (check, _) = serve_once(reply(answer));
+        let got = api
             .read_account(
                 &AccountSwitcherQuery(&url),
+                need,
                 &page,
                 &AccountSwitcherQuery(&check),
                 Ok,
             )
-            .await
-            .unwrap_err();
-        assert_eq!(err == ApiError::AuthExpired, expired);
-        if !expired {
-            assert!(matches!(err, ApiError::Network(_)));
-        }
+            .await;
+        assert_eq!(got, expected, "{answer:.40}");
     }
+}
+
+#[tokio::test]
+async fn an_unclear_account_check_keeps_the_session() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let (page, _) = renewal_page();
+    let (url, _) = read_twice(REFUSED, REFUSED);
+    let (check, _) = serve_once(reply("<html>Consent</html>"));
+    let got = api
+        .read_account(
+            &AccountSwitcherQuery(&url),
+            Need::Account,
+            &page,
+            &AccountSwitcherQuery(&check),
+            Ok,
+        )
+        .await;
+    assert!(
+        matches!(&got, Err(ApiError::Network(m)) if m.contains("API error code 403")),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_write_is_sent_once() {
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let writes = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/write", writes.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        answer(&writes, &reply(REFUSED));
+        writes
+    });
+    let (page, _) = renewal_page();
+    let (check, _) = serve_once(reply(SIGNED_IN));
+    let got = api
+        .write_to(
+            AccountSwitcherQuery(&url),
+            &page,
+            &AccountSwitcherQuery(&check),
+        )
+        .await;
+    assert!(matches!(got, Err(ref e) if *e == refusal()));
+    let writes = served.join().unwrap();
+    writes.set_nonblocking(true).unwrap();
+    assert!(writes.accept().is_err(), "the write was sent again");
+}
+
+#[test]
+fn the_account_check_reads_the_switcher_and_the_menu() {
+    let menu = include_str!("../../tests/fixtures/account_menu.json");
+    assert_eq!(convert::account_check(SIGNED_IN), Some(true));
+    assert_eq!(
+        convert::account_check(&format!(")]}}'\n{SIGNED_IN}")),
+        Some(true)
+    );
+    assert_eq!(convert::account_check(menu), Some(true));
+    assert_eq!(convert::account_check(SIGNED_OUT), Some(false));
+    assert_eq!(convert::account_check(REFUSED), Some(false));
+    assert_eq!(convert::account_check(r#"{"error":{"code":500}}"#), None);
+    assert_eq!(convert::account_check("<html></html>"), None);
+    assert!(http::denied(SIGNED_OUT));
+    assert!(!http::denied(SIGNED_IN));
 }
 
 #[tokio::test]

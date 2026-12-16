@@ -9,6 +9,7 @@
 
 use ytmapi_rs::auth::BrowserToken;
 
+use super::cookies::Cookies;
 use crate::ApiError;
 
 /// The page `from_str` reads.
@@ -22,19 +23,21 @@ const MARKER: &[u8] = b"INNERTUBE_CLIENT_VERSION\":\"";
 const UNSUPPORTED: &[u8] = b"Sorry, YouTube Music is not optimised for your browser. Check for updates or try Google Chrome.";
 
 /// Signs in with `cookies` over `http` (its identity headers go too): one request for
-/// `url`'s page, dropped once the version is in. No signing cookie is an expired session.
-/// An unreadable page is a connection or parse failure.
+/// `url`'s page, dropped once the version is in. The page's session renewals go into
+/// `cookies` before its body is read. No signing cookie is an expired session. An
+/// unreadable page is a connection or parse failure.
 pub(super) async fn sign_in(
     http: &reqwest::Client,
     url: &str,
-    cookies: &str,
+    cookies: &Cookies,
 ) -> Result<String, ApiError> {
-    sapisid(cookies).ok_or(ApiError::AuthExpired)?;
+    let header = cookies.header();
+    sapisid(&header).ok_or(ApiError::AuthExpired)?;
     let network = |e: reqwest::Error| ApiError::Network(e.to_string());
     let mut page = http
         .get(url)
         .header(reqwest::header::USER_AGENT, USER_AGENT)
-        .header(reqwest::header::COOKIE, cookies)
+        .header(reqwest::header::COOKIE, &*header)
         .send()
         .await
         .map_err(network)?;
@@ -44,6 +47,8 @@ pub(super) async fn sign_in(
             page.status()
         )));
     }
+    let renewals = page.headers().get_all(reqwest::header::SET_COOKIE);
+    cookies.renew(page.url(), renewals.iter().filter_map(|h| h.to_str().ok()));
     let mut scan = VersionScan::default();
     while let Some(piece) = page.chunk().await.map_err(network)? {
         if let Some(found) = scan.push(&piece) {
@@ -242,7 +247,7 @@ mod tests {
         let url = slow_page();
         let http = reqwest::Client::new();
         let t = Instant::now();
-        let version = sign_in(&http, &url, "SAPISID=abc; HSID=x;")
+        let version = sign_in(&http, &url, &Cookies::new("SAPISID=abc; HSID=x;"))
             .await
             .expect("signed in");
         assert!(
@@ -255,7 +260,7 @@ mod tests {
     #[tokio::test]
     async fn no_sapisid_cookie_is_an_expired_session_without_a_request() {
         let http = reqwest::Client::new();
-        let refused = sign_in(&http, "http://127.0.0.1:9/", "HSID=x;").await;
+        let refused = sign_in(&http, "http://127.0.0.1:9/", &Cookies::new("HSID=x;")).await;
         assert_eq!(refused.err(), Some(ApiError::AuthExpired));
     }
 }

@@ -40,6 +40,23 @@ pub fn account_info(raw: &str) -> Result<AccountInfo, ApiError> {
     })
 }
 
+/// What an account check (the switcher, or the account menu) says about the session:
+/// `Some(false)` for a refusal, a signed-out reply or one that lists no account, `Some(true)`
+/// when it lists one, None for an answer that isn't the endpoint's (a page, another error).
+pub(crate) fn account_check(raw: &str) -> Option<bool> {
+    let body = raw.trim_start();
+    let body = body.strip_prefix(")]}'").unwrap_or(body);
+    let v: Value = serde_json::from_str(body).ok()?;
+    if let Some(error) = v.get("error") {
+        let code = error.get("code").and_then(Value::as_u64);
+        return matches!(code, Some(401 | 403)).then_some(false);
+    }
+    if super::signed_out_of(v.get("data").unwrap_or(&v)) {
+        return Some(false);
+    }
+    Some(accounts(body, &crate::Identity::default()).is_ok() || account_info(body).is_ok())
+}
+
 /// The account switcher (`getAccountSwitcherEndpoint`): every identity it lists, in its
 /// order, once each. The Google account index comes from each item's sign-in URL
 /// (`authuser`), the brand account from its `pageIdToken`. `current` is the identity the

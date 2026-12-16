@@ -37,8 +37,8 @@ ways in:
   2. Press F12, open the Network tab, type browse in its filter and reload the page.
   3. Right-click the browse request, pick Copy and then Copy as cURL, then paste it into the field.
 
-  Close the private window after copying. Leaving YouTube open in the same browser session
-  can invalidate the copy you pasted.
+  Close the private window after copying: a pasted session can still stop working when the
+  browser it came from signs out or renews it.
 
   It takes **Copy as cURL** (bash or cmd) or **Copy as PowerShell** from Chrome, Edge, Brave
   or Firefox, a bare `Cookie` header, or the contents of a `cookies.txt` file, as
@@ -49,7 +49,8 @@ ways in:
 featherplay never reads your password, and the main window never contains a browser. It keeps
 the session in Windows Credential Manager, or on Linux in your desktop's keyring; the session
 gives the same access to your account as a signed-in browser, so treat it like a password.
-When YouTube Music renews the session cookies, featherplay updates the saved copy.
+When YouTube Music renews the session cookies as featherplay loads its page, featherplay
+updates the saved copy.
 **Sign out**, in Settings > Account or the account menu, removes it. yt-dlp never receives your
 session cookies: stream lookups run without an account, and only age-restricted songs or
 lookups that hit YouTube's bot check on a VPN or proxy are requested directly by featherplay
