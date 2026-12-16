@@ -658,6 +658,14 @@ fn the_account_check_reads_the_switcher_and_the_menu() {
     assert_eq!(convert::account_check(REFUSED), Some(false));
     assert_eq!(convert::account_check(r#"{"error":{"code":500}}"#), None);
     assert_eq!(convert::account_check("<html></html>"), None);
+    // JSON that isn't the endpoint's says nothing; the endpoint's own reply with no account
+    // is a sign-out.
+    assert_eq!(convert::account_check("{}"), None);
+    assert_eq!(convert::account_check(r#"{"code":"ERROR"}"#), None);
+    assert_eq!(
+        convert::account_check(r#"{"code":"SUCCESS","data":{"responseContext":{},"actions":[]}}"#),
+        Some(false)
+    );
     assert!(http::denied(SIGNED_OUT));
     assert!(!http::denied(SIGNED_IN));
 }

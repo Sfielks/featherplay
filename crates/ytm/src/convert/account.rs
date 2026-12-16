@@ -54,7 +54,16 @@ pub(crate) fn account_check(raw: &str) -> Option<bool> {
     if super::signed_out_of(v.get("data").unwrap_or(&v)) {
         return Some(false);
     }
-    Some(accounts(body, &crate::Identity::default()).is_ok() || account_info(body).is_ok())
+    if accounts(body, &crate::Identity::default()).is_ok() || account_info(body).is_ok() {
+        return Some(true);
+    }
+    // No account listed: signed out only when the reply is the endpoint's own (the
+    // switcher's `SUCCESS` with its data, or a response context); any other JSON is an
+    // answer we don't know.
+    let switcher =
+        v.get("code").and_then(Value::as_str) == Some("SUCCESS") && v.get("data").is_some();
+    let data = v.get("data").unwrap_or(&v);
+    (switcher || data.get("responseContext").is_some()).then_some(false)
 }
 
 /// The account switcher (`getAccountSwitcherEndpoint`): every identity it lists, in its
