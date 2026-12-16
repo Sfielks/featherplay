@@ -1489,17 +1489,18 @@ export component NowPlayingPage inherits Rectangle {
                     }
                 }
             }
-            // Immersive mode, as the menu's row has it: this opens the modes' menu under it
-            // (Regular full screen or Karaoke, and the way out while on). It fades with the
-            // rest of the header and comes back with it on a pointer move.
+            // Immersive mode: this opens the modes' menu under it (Regular full screen or
+            // Karaoke, and the way out while on). Off, its glyph is immersive mode's; on, the
+            // mode's, ringed. It fades with the rest of the header and comes back with it on a
+            // pointer move.
             immersive-button := LyricsExtraButton {
                 width: root.head-control;
                 height: root.head-control;
-                icon: Immersive.mode == ImmersiveMode.karaoke ? Icons.lyrics : LyricsIcons.immersive;
+                icon: root.immersive && Immersive.mode == ImmersiveMode.karaoke ? Icons.lyrics : LyricsIcons.immersive;
                 label: !root.immersive
                     ? @tr("Immersive mode")
                     : (Immersive.mode == ImmersiveMode.karaoke ? @tr("Immersive: Karaoke") : @tr("Immersive: Regular Fullscreen"));
-                hint: root.immersive ? @tr("· Choose a mode, or exit") : @tr("· Full screen, just the song and lyrics");
+                hint: root.immersive ? @tr("· Choose a mode, or exit") : @tr("· Choose a full screen mode");
                 on: root.immersive;
                 clicked => {
                     if ImmersiveMenu.open {
