@@ -955,6 +955,10 @@ export component NowPlayingPage inherits Rectangle {
     property <length> hd-lines-y: root.hd-top + root.hd-cover + Theme.s5 + Theme.s1;
     // The lyrics view's box in the stage: beside the cover's column, stacked under the header,
     // or in karaoke the whole stage, the line centred in it.
+    // Karaoke's one line, on an empty stage: the full view's size up to a 1600 x 900 stage,
+    // growing with the stage from there to half as large again (39 px at 2560 x 1440 for
+    // Medium).
+    property <length> karaoke-size: LyricsData.full-size(root.layout-stage-w >= Theme.lyric-wide-min) * clamp(min(root.layout-stage-w / 1600px, root.stage-h / 900px), 1, 1.5);
     property <length> lines-x: root.karaoke ? 0px : ((root.stack ? root.pad : root.fl-lyrics-x) - Theme.s3);
     property <length> target-lines-x: root.karaoke ? 0px : ((root.stack ? root.pad : root.target-fl-x + root.fl-cover + Theme.s9) - Theme.s3);
     property <length> lines-y: root.karaoke ? 0px : (root.stack ? root.hd-lines-y : root.fl-top);
@@ -1420,7 +1424,7 @@ export component NowPlayingPage inherits Rectangle {
             y: root.lines-y;
             width: root.lines-w;
             height: root.stage-h - self.y;
-            size: root.karaoke ? LyricsData.full-size(root.layout-stage-w >= Theme.lyric-wide-min) : (root.stack ? root.hd-lyric : LyricsData.full-size(root.layout-stage-w >= Theme.lyric-wide-min));
+            size: root.karaoke ? root.karaoke-size : (root.stack ? root.hd-lyric : LyricsData.full-size(root.layout-stage-w >= Theme.lyric-wide-min));
             pad-x: root.karaoke ? Theme.s5 : Theme.s3;
             karaoke: root.karaoke;
             bottom: 0;
