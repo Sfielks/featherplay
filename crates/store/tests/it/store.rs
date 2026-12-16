@@ -512,8 +512,8 @@ fn discord_pause_timeout_is_clamped() {
 }
 
 /// A file without the key takes the one minute default. A saved value loads as written,
-/// 0 ("right away") and the old default 10 alike: the file can't tell a default it saved
-/// from a choice, so no saved value is moved.
+/// 0 ("right away") included; an older file's 10, the old default, moves to the new one
+/// (`a_schema_2_file_moves_the_old_discord_pause_default_only`).
 #[test]
 fn discord_pause_timeout_defaults_to_a_minute_and_keeps_a_saved_value() {
     let home = TestHome::new("settings-discord-pause");
@@ -1143,6 +1143,13 @@ fn a_schema_2_file_moves_the_old_discord_pause_default_only() {
     )
     .unwrap();
     assert_eq!(Settings::load(&p).discord_options.clear_after_minutes, 30);
+    // A schema 3 file's 10 is a choice made since: it stays.
+    fs::write(
+        &file,
+        "schema = 3\n[discord_options]\nclear_after_minutes = 10\n",
+    )
+    .unwrap();
+    assert_eq!(Settings::load(&p).discord_options.clear_after_minutes, 10);
 }
 
 #[test]

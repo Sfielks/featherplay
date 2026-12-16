@@ -52,7 +52,8 @@ component MinutesStepper inherits HorizontalLayout {
         clicked => { SettingsData.discord-step-minutes(-1); }
     }
     Body {
-        min-width: 56px;
+        // Wide enough for "Right away" (and its translations) so the pills don't move.
+        min-width: 84px;
         text: root.minutes == 0 ? @tr("Right away") : @tr("{n} min" | "{n} min" % root.minutes);
         color: root.enabled ? Theme.text1 : Theme.text3;
         horizontal-alignment: center;
