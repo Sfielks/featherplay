@@ -18,7 +18,8 @@ Notable changes to featherplay, newest first. The format follows
   by default. On, music plays on through the system default when the device goes away
   (headphones unplugged, a Bluetooth device disconnecting) or, on Windows, when the system
   default changes, instead of pausing. With no device left to play on, it still pauses.
-- **Karaoke mode, and a menu of immersive modes**: the full-screen button in the lyrics header
+- **Karaoke mode, and a menu of immersive modes** (by [ios7jbpro](https://github.com/ios7jbpro),
+  [#39](https://github.com/candygoogy/featherplay/pull/39)): the full-screen button in the lyrics header
   now opens a menu with **Regular full screen** (as before: the cover and every line) and
   **Karaoke** (one synced line at a time, centred on the stage without the cover, its
   translation or romanization under it, word timing, glow and instrumental breaks kept, short
