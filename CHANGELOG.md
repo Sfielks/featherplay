@@ -251,6 +251,9 @@ Notable changes to featherplay, newest first. The format follows
   video), the video itself plays.
 - **A mono AAC stream plays at its own speed**: one channel was read as two, so such a song
   would have played twice as fast and an octave up.
+- **Turning a proxy app (Clash, v2rayN) on or off while featherplay runs is followed** on
+  Windows: Windows' manual proxy is read again within 30 s of a change, instead of only at
+  start, so songs, covers and lyrics don't keep going to a proxy that has quit.
 
 ## [0.10.2] - 2026-12-14
 

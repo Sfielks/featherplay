@@ -29,7 +29,7 @@ mod winhttp;
 
 use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use reqwest::Url;
@@ -577,23 +577,61 @@ pub fn route() -> u64 {
     doh::route()
 }
 
-/// Cached system proxy matcher, keyed by `doh::route()` so route changes (custom proxy
-/// updates, DoH switches) invalidate it without re-querying the Windows Registry on every
-/// `client()` call.
-static SYSTEM_MATCHER: Mutex<Option<(u64, Arc<Matcher>)>> = Mutex::new(None);
+/// How long the system's proxy settings (the environment, Windows' manual proxy), once
+/// read, stand before a request reads them again: a proxy app (Clash, v2rayN) sets and clears
+/// Windows' manual proxy as it starts and quits. Read only as requests ask, so nothing runs
+/// while the app is idle.
+const SYSTEM_PROXY_FOR: Duration = Duration::from_secs(30);
 
+/// The system's proxy settings as last read (`system_matcher`): the route then, and when.
+struct SystemMatcher {
+    route: u64,
+    read: Instant,
+    matcher: Arc<Matcher>,
+}
+
+static SYSTEM_MATCHER: Mutex<Option<SystemMatcher>> = Mutex::new(None);
+
+/// The system's proxy settings, read again once `SYSTEM_PROXY_FOR` passed or the route changed
+/// (custom proxy, DoH). When the proxy for YouTube Music changed since the last read, the
+/// route changes too (`doh::bump_route`), so `Fresh` clients drop the connections the old
+/// way kept.
 fn system_matcher() -> Arc<Matcher> {
+    system_matcher_with(SYSTEM_PROXY_FOR, Matcher::from_system)
+}
+
+fn system_matcher_with(max_age: Duration, read: impl FnOnce() -> Matcher) -> Arc<Matcher> {
     let current = doh::route();
     let mut cache = SYSTEM_MATCHER
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    if let Some((route, matcher)) = cache.as_ref()
-        && *route == current
+    if let Some(c) = cache.as_ref()
+        && c.route == current
+        && c.read.elapsed() < max_age
     {
-        return matcher.clone();
+        return c.matcher.clone();
     }
-    let matcher = Arc::new(Matcher::from_system());
-    *cache = Some((current, matcher.clone()));
+    let matcher = Arc::new(read());
+    let mut route = current;
+    if let Some(old) = cache.as_ref()
+        && old.route == current
+    {
+        let music = Url::parse("https://music.youtube.com/").expect("a valid URL");
+        let (was, now) = (fixed_for(&old.matcher, &music), fixed_for(&matcher, &music));
+        if was != now {
+            log::info!(
+                "proxy: the system's proxy changed: {}",
+                now.as_ref().map_or("none".to_string(), ToString::to_string)
+            );
+            doh::bump_route();
+            route = doh::route();
+        }
+    }
+    *cache = Some(SystemMatcher {
+        route,
+        read: Instant::now(),
+        matcher: matcher.clone(),
+    });
     matcher
 }
 
@@ -624,7 +662,7 @@ pub fn client() -> reqwest::ClientBuilder {
     if has_credentials(&fixed) {
         return builder;
     }
-    following(builder, LOOKUPS.clone(), fixed)
+    following(builder, LOOKUPS.clone(), system_matcher)
 }
 
 /// A shared HTTP client for infrequent JSON APIs (SponsorBlock, Last.fm, ListenBrainz,
@@ -705,15 +743,15 @@ impl fmt::Debug for Fresh {
     }
 }
 
-/// `builder` with every request asking `choose` for its proxy.
+/// `builder` with every request asking `choose` for its proxy, with what `fixed` says now
+/// (`system_matcher`, read again as it changes).
 fn following(
     builder: reqwest::ClientBuilder,
     lookups: Arc<Lookups>,
-    fixed: impl Into<Arc<Matcher>>,
+    fixed: impl Fn() -> Arc<Matcher> + Send + Sync + 'static,
 ) -> reqwest::ClientBuilder {
-    let fixed = fixed.into();
     builder.proxy(reqwest::Proxy::custom(move |url| {
-        choose(&lookups, &fixed, url).map(|proxy| proxy.url)
+        choose(&lookups, &fixed(), url).map(|proxy| proxy.url)
     }))
 }
 
@@ -838,6 +876,32 @@ mod tests {
     use super::lookups::fake::{Reply, Windows, nothing};
     use super::lookups::{Found, Source, System};
     use super::*;
+
+    /// No proxy in the system's settings, for `following`.
+    fn no_system_proxy() -> Arc<Matcher> {
+        Arc::new(Matcher::builder().build())
+    }
+
+    /// A proxy app quits (or starts) while the app runs: the next read after the settings'
+    /// lifetime sees it, and the route changes so kept connections are dropped.
+    #[test]
+    fn a_changed_system_proxy_is_read_again_and_changes_the_route() {
+        let music = Url::parse("https://music.youtube.com/").unwrap();
+        let clash = || Matcher::builder().all("http://127.0.0.1:7890").build();
+        let first = system_matcher_with(Duration::from_secs(30), clash);
+        assert!(fixed_for(&first, &music).is_some());
+        let before = route();
+        // Within its lifetime the settings aren't read again.
+        let kept = system_matcher_with(Duration::from_secs(30), || unreachable!());
+        assert!(Arc::ptr_eq(&first, &kept));
+        // The same settings read again: the route stays.
+        system_matcher_with(Duration::ZERO, clash);
+        assert_eq!(route(), before);
+        // Cleared: no proxy from now on, on a new route.
+        let now = system_matcher_with(Duration::ZERO, || Matcher::builder().build());
+        assert_eq!(fixed_for(&now, &music), None);
+        assert!(route() > before, "the route didn't change");
+    }
 
     const LYRICS: &str = "https://lrclib.net/";
 
@@ -1065,7 +1129,7 @@ mod tests {
         let client = following(
             reqwest::Client::builder().resolve("music.example", origin),
             lookups.clone(),
-            Matcher::builder().build(),
+            no_system_proxy,
         )
         .timeout(Duration::from_secs(10))
         .build()
@@ -1147,7 +1211,7 @@ mod tests {
         let client = following(
             reqwest::Client::builder().resolve("music.example", origin),
             lookups.clone(),
-            Matcher::builder().build(),
+            no_system_proxy,
         )
         .build()
         .unwrap();
