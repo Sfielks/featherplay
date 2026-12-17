@@ -726,3 +726,45 @@ async fn a_hosts_pause_right_after_a_seek_reaches_the_room() {
     host.quit().await;
     guest.quit().await;
 }
+
+/// The host edits Up next twice while paused: the guest's second requeue waits for the load
+/// gap, and runs when it ends though no tick runs while paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paused_guest_takes_the_hosts_last_up_next_after_the_load_gap() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
+    host.send(Action::Play {
+        tracks: vec![song(1)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest playing with the host", || in_step(&host, &guest)).await;
+    host.send(Action::Toggle);
+    wait_until("the guest paused with the host", || {
+        guest.state().is_some_and(|s| !s.playing)
+    })
+    .await;
+    host.send(Action::AddToQueue(song(2)));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    host.send(Action::AddToQueue(song(3)));
+    wait_until("the guest's Up next as the host's", || {
+        guest.state().is_some_and(|s| {
+            s.upcoming
+                .iter()
+                .map(|t| t.id.0.as_str())
+                .collect::<Vec<_>>()
+                == ["songAAAA002", "songAAAA003"]
+        })
+    })
+    .await;
+    assert!(
+        !guest.state().unwrap().playing,
+        "still paused with the host"
+    );
+    host.quit().await;
+    guest.quit().await;
+}

@@ -622,7 +622,9 @@ featherplay. Three parts:
   (`HOST_GAP`; a change within it is sent when it ends, from a one-off timer in the loop,
   `Together::due`, as no tick runs while paused); a guest plays the room's
   song with the host's queue behind it and seeks past 1.5 s of drift, loading another song
-  at most every 2 s (`LOAD_GAP`, so song changes can't drive its YouTube requests). While a guest, the
+  at most every 2 s (`LOAD_GAP`, so song changes can't drive its YouTube requests; a held
+  load or Up next waits on the same one-off timer, which each check sets again or clears, so a
+  room never keeps the 250 ms tick alive). While a guest, the
   speed, skip silence, crossfade, autoplay and SponsorBlock follow the room
   (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out; the
   host skips one only when its room says so and more than half of the guests can't play it

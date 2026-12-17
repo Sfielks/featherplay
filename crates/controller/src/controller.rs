@@ -282,7 +282,7 @@ impl Controller {
         let mut ctrl_c_live = true;
         loop {
             // Paused, idle or stopped, nothing wakes this loop but its inputs.
-            let wanted = self.player.needs_ticks() || self.together.load_waiting();
+            let wanted = self.player.needs_ticks();
             if wanted && !ticking {
                 tick.reset();
             }
@@ -307,8 +307,8 @@ impl Controller {
             // A search while the Play on menu is open, a speaker's state while on one.
             let speakers_due = self.speakers.due();
             let speakers_at = speakers_due.map_or_else(tokio::time::Instant::now, Into::into);
-            // A room's held-back check (a host's change within its send gap); no timer
-            // otherwise.
+            // A room's held-back check (a host's change within its send gap, a guest's load
+            // within its load gap); no timer otherwise.
             let together_due = self.together.due();
             let together_at = together_due.map_or_else(tokio::time::Instant::now, Into::into);
             tokio::select! {

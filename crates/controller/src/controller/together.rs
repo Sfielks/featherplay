@@ -228,7 +228,8 @@ pub(super) enum Plan {
     },
     Seek(Duration),
     Play(bool),
-    /// Another song, but one loaded less than `LOAD_GAP` ago: the next tick tries again.
+    /// Another song, but one loaded less than `LOAD_GAP` ago: tried again when the gap ends
+    /// (`load_due`).
     Wait,
 }
 
@@ -311,6 +312,12 @@ fn guest_plan_ref(
 pub(super) fn requeue_plan(changed: bool, load_ok: bool, plan: &Plan) -> (bool, bool) {
     let now = changed && load_ok;
     (now, changed && !now && !matches!(plan, Plan::Load { .. }))
+}
+
+/// When a guest's load or Up next held back by `LOAD_GAP` (after its last load, `loaded`)
+/// is tried again.
+pub(super) fn load_due(loaded: Option<Instant>) -> Option<Instant> {
+    loaded.map(|t| t + LOAD_GAP)
 }
 
 /// What the host last sent.
@@ -490,11 +497,13 @@ pub(super) struct Room {
     tried: Vec<TrackId>,
     left: Vec<Track>,
     seeked: Option<Instant>,
-    /// A guest: when it last loaded the room's song, and whether a load waits for `LOAD_GAP`.
+    /// A guest: when it last loaded the room's song.
     loaded: Option<Instant>,
-    load_waiting: bool,
-    /// A check held back until then, which runs without the tick (the tick stops while
-    /// paused): the host's change within `HOST_GAP` of its last send.
+    /// A check held back until then, which runs once without the tick (the tick stops while
+    /// paused): the host's change within `HOST_GAP` of its last send, or a guest's load or
+    /// Up next waiting for `LOAD_GAP`. Each check sets it again, or clears it, so nothing a
+    /// guest does meanwhile (a pause, other music, sitting out, the room lost) leaves a
+    /// timer running.
     due: Option<Instant>,
     /// When the connection dropped, and how many tries since.
     lost: Option<(Instant, u32)>,
@@ -590,11 +599,6 @@ impl Together {
 
     pub fn is_guest(&self) -> bool {
         self.room.as_ref().is_some_and(|r| !r.view.host)
-    }
-
-    /// A guest's song change waits for `LOAD_GAP`: ticks until it loads, even when paused.
-    pub fn load_waiting(&self) -> bool {
-        self.room.as_ref().is_some_and(|r| r.load_waiting)
     }
 
     /// When a held-back check runs (`Room::due`).
@@ -747,7 +751,6 @@ impl Controller {
                     left: Vec::new(),
                     seeked: None,
                     loaded: None,
-                    load_waiting: false,
                     due: None,
                     lost: None,
                 });
@@ -1102,9 +1105,12 @@ impl Controller {
         let Some(room) = self.together.room.as_mut() else {
             return;
         };
+        if room.view.host {
+            return;
+        }
+        room.due = None;
         // A lost room plays alone: nothing to follow until Rejoin opens it again.
-        if room.view.host
-            || room.view.phase == Phase::Lost
+        if room.view.phase == Phase::Lost
             || !(room.view.following || now_too)
             || room.view.sitting_out.is_some()
         {
@@ -1136,8 +1142,8 @@ impl Controller {
             cooled,
             load_ok,
         );
-        room.load_waiting = plan == Plan::Wait;
-        if room.load_waiting {
+        if plan == Plan::Wait {
+            room.due = load_due(room.loaded);
             return;
         }
         let expected = follow.expected(now);
@@ -1156,7 +1162,9 @@ impl Controller {
                 .any(|(a, b)| a != &b.id);
         // A new Up next re-resolves the guest's next song too: it waits for `LOAD_GAP` as well.
         let (requeue, waiting) = requeue_plan(up_next_changed, load_ok, &plan);
-        room.load_waiting = waiting;
+        if waiting {
+            room.due = load_due(room.loaded);
+        }
         room.view.following = true;
         let view_changed =
             room.view.catching_up != prev_catching_up || room.view.following != prev_following;
@@ -1279,7 +1287,7 @@ impl Controller {
         self.together_fill();
     }
 
-    /// A held-back check's time came (`Together::due`).
+    /// A held-back check's time came (`Together::due`): the host's send, or a guest's load.
     pub(super) fn together_due(&mut self) {
         if let Some(room) = self.together.room.as_mut() {
             room.due = None;
@@ -1761,6 +1769,13 @@ mod tests {
             playing: true,
         };
         assert_eq!(requeue_plan(true, true, &load), (true, false));
+    }
+
+    #[test]
+    fn a_held_back_load_is_tried_again_when_the_gap_ends() {
+        let t0 = Instant::now();
+        assert_eq!(load_due(Some(t0)), Some(t0 + LOAD_GAP));
+        assert_eq!(load_due(None), None);
     }
 
     #[test]
