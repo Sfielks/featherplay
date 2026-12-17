@@ -54,3 +54,10 @@ pub fn history(raw: &str) -> Result<Vec<HistoryDay>, ApiError> {
     }
     Ok(days)
 }
+
+/// A history page that only asks to sign in (`history`'s `AuthExpired`), even with no
+/// signed-out flag: a refusal to renew and check, as a 401/403 is. A page without a message
+/// isn't parsed for it.
+pub(crate) fn history_asks_to_sign_in(raw: &str) -> bool {
+    raw.contains(r#""messageRenderer""#) && matches!(history(raw), Err(ApiError::AuthExpired))
+}

@@ -538,7 +538,7 @@ async fn a_refused_read_retries_with_the_renewed_header_and_saves_it_once() {
     let (url, reads) = read_twice(REFUSED, "{}");
     let query = AccountSwitcherQuery(&url);
     assert_eq!(
-        api.read_account(&query, Need::Catalogue, &page, &query)
+        api.read_account(&query, Need::Catalogue, &page, &query, http::denied)
             .await
             .as_deref(),
         Ok("{}")
@@ -593,6 +593,7 @@ async fn a_second_refusal_ends_the_session_only_if_the_account_check_says_signed
                 need,
                 &page,
                 &AccountSwitcherQuery(&check),
+                http::denied,
             )
             .await;
         assert_eq!(got, expected, "{answer:.40}");
@@ -611,6 +612,7 @@ async fn an_unclear_account_check_keeps_the_session() {
             Need::Account,
             &page,
             &AccountSwitcherQuery(&check),
+            http::denied,
         )
         .await;
     assert!(
@@ -637,12 +639,58 @@ async fn a_refused_catalogue_read_keeps_a_passing_session() {
                 Need::Catalogue,
                 &page,
                 &AccountSwitcherQuery(&check),
+                http::denied,
             )
             .await;
         assert!(
             matches!(&got, Err(ApiError::Network(m)) if m.contains(said)),
             "{answer:.20}: {got:?}"
         );
+    }
+}
+
+/// A history page that only asks to sign in, with no signed-out flag in it.
+fn history_asking_to_sign_in() -> String {
+    serde_json::json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{
+        "tabRenderer": { "content": { "sectionListRenderer": { "contents": [{
+            "itemSectionRenderer": { "contents": [{ "messageRenderer": {
+                "text": { "runs": [{ "text": "Sign in to view your history" }] } } }] } }] } } }
+    }] } } })
+    .to_string()
+}
+
+/// Such a page is a refusal as a 401/403 is: renewed and asked again, and asked twice, the
+/// account check decides; it never ends a session on its own.
+#[tokio::test]
+async fn a_history_that_asks_to_sign_in_is_retried_and_checked() {
+    let asks = history_asking_to_sign_in();
+    let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+    let (page, _) = renewal_page();
+    let (url, reads) = read_twice(&asks, "{}");
+    let query = AccountSwitcherQuery(&url);
+    let got = api
+        .read_account(&query, Need::Account, &page, &query, history_denied)
+        .await;
+    assert_eq!(got.as_deref(), Ok("{}"));
+    reads.join().unwrap();
+    for (answer, expected) in [
+        (SIGNED_IN, Err(refusal())),
+        (SIGNED_OUT, Err(ApiError::AuthExpired)),
+    ] {
+        let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+        let (page, _) = renewal_page();
+        let (url, _) = read_twice(&asks, &asks);
+        let (check, _) = serve_once(reply(answer));
+        let got = api
+            .read_account(
+                &AccountSwitcherQuery(&url),
+                Need::Account,
+                &page,
+                &AccountSwitcherQuery(&check),
+                history_denied,
+            )
+            .await;
+        assert_eq!(got, expected, "{answer:.20}");
     }
 }
 

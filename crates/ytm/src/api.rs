@@ -123,6 +123,11 @@ fn refusal() -> ApiError {
     ApiError::Network("YouTube Music refused the request".into())
 }
 
+/// A refusal of the history: `http::denied`, or a page that only asks to sign in.
+fn history_denied(raw: &str) -> bool {
+    http::denied(raw) || convert::history_asks_to_sign_in(raw)
+}
+
 struct AccountState {
     route: u64,
     header: Arc<str>,
@@ -856,13 +861,23 @@ impl YtMusic {
     /// The listening history, newest day first: the first page (about 200 plays across
     /// devices). One request; signed out, `AuthExpired`; a guest's, `SignInRequired`.
     pub async fn history(&self) -> Result<Vec<HistoryDay>, ApiError> {
-        // History can also ask for sign-in with just a message and no tracking flag.
-        let query = Browse {
+        // History can also ask for sign-in with just a message and no tracking flag: a
+        // refusal too, renewed, retried and checked as one.
+        let browse = Browse {
             id: "FEmusic_history",
             params: None,
             country: None,
         };
-        convert::history(&self.account_read(&Post::of(&query)).await?)
+        let raw = self
+            .read_account(
+                &Post::of(&browse),
+                Need::Account,
+                page::PAGE_URL,
+                &query::SWITCHER,
+                history_denied,
+            )
+            .await?;
+        convert::history(&raw)
     }
 
     /// The signed-in account's name, handle and photo, from the account menu.
@@ -885,6 +900,7 @@ impl YtMusic {
                     Need::Account,
                     page::PAGE_URL,
                     &Post::of(&AccountMenuQuery),
+                    http::denied,
                 )
                 .await?;
             convert::accounts(&raw, &self.identity)
@@ -947,11 +963,18 @@ impl YtMusic {
 
     /// A signed-in read that YouTube Music can serve with the catalogue alone.
     async fn raw_account<Q: Query<BrowserToken>>(&self, query: &Q) -> Result<String, ApiError> {
-        self.read_account(query, Need::Catalogue, page::PAGE_URL, &query::SWITCHER)
-            .await
+        self.read_account(
+            query,
+            Need::Catalogue,
+            page::PAGE_URL,
+            &query::SWITCHER,
+            http::denied,
+        )
+        .await
     }
 
-    /// A signed-in read: sent, and on a refusal (`http::denied`) sent once more after the
+    /// A signed-in read: sent, and on a refusal (`denied`: `http::denied`, or a page the
+    /// read knows asks to sign in) sent once more after the
     /// music page renewed the session, or after a resumed session's version was refused
     /// (`refresh`). A second refusal is checked with `check`, another account request: a
     /// signed-out session is `AuthExpired`; a signed-in one makes an account read (`need`)
@@ -964,10 +987,11 @@ impl YtMusic {
         need: Need,
         page_url: &str,
         check: &C,
+        denied: fn(&str) -> bool,
     ) -> Result<String, ApiError> {
         let (client, token) = self.account()?;
         let raw = client.raw_json_query::<Q>(query).await.map_err(map_error)?;
-        if http::denied(&raw) {
+        if denied(&raw) {
             // A sign-out sent to a consent page can't renew; the check still tells.
             if let Err(e) = self.renew(page_url).await {
                 return Err(match self.check_account(check).await {
@@ -986,7 +1010,7 @@ impl YtMusic {
             .raw_json_query::<Q>(query)
             .await
             .map_err(map_error)?;
-        if !http::denied(&raw) {
+        if !denied(&raw) {
             return Ok(raw);
         }
         match (self.check_account(check).await, need) {
@@ -1064,7 +1088,13 @@ impl YtMusic {
     /// `AuthExpired`. Boxed (`raw_post`).
     #[inline(never)]
     fn account_read<'a>(&'a self, query: &'a Post<'_>) -> Boxed<'a, String> {
-        Box::pin(self.read_account(query, Need::Account, page::PAGE_URL, &query::SWITCHER))
+        Box::pin(self.read_account(
+            query,
+            Need::Account,
+            page::PAGE_URL,
+            &query::SWITCHER,
+            http::denied,
+        ))
     }
 
     /// `raw_account` for a `Post`, which most account requests are. Boxed (`raw_post`).

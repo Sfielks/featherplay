@@ -31,6 +31,7 @@ pub(crate) use discography::releases_page;
 pub use discography::{artist_releases, reload_target};
 pub use explore::{charts, mood_playlists, moods, new_releases};
 pub use history::history;
+pub(crate) use history::history_asks_to_sign_in;
 pub(crate) use home::feed_page;
 pub use home::{home, home_continuation, home_feed, home_more};
 pub use lyrics::{lyrics, lyrics_browse_id, timed_lyrics};
