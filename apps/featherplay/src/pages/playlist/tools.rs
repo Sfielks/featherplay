@@ -3,10 +3,11 @@
 //! (`TrackList`) show those Find keeps, in the sort's order (`visible_order`), and only that
 //! view's own order, whole, lets rows move (`shows_own_order`).
 //!
-//! Remove takes the picked rows out at once and holds the write for the Undo toast's 5 s
-//! (`PlaylistAction::Remove`, with this page's id for it); Undo, or a write that fails, puts
-//! them back where they were (`Removed::put_back`), or reads the playlist again when it
-//! can't. Leaving the page sends a held removal at once (`left`).
+//! Remove takes the picked rows out at once and holds the write while the Undo toast shows
+//! (`PlaylistAction::Remove`, with this page's id for it; a hover holds the toast, and the
+//! controller's cap, 30 s, is the backstop); Undo, or a write that fails, puts them back
+//! where they were (`Removed::put_back`), or reads the playlist again when it can't. The
+//! toast going, or leaving the page (`left`), sends a held removal at once.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -324,7 +325,7 @@ fn play_next_picked(ctx: &Rc<Ctx>) {
 }
 
 /// The selection bar's Remove: the rows go at once, the toast offers Undo, and the write
-/// waits its 5 s in the controller.
+/// waits in the controller until the toast goes.
 fn remove_picked(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<PlaylistData>();
@@ -348,6 +349,7 @@ fn remove_picked(ctx: &Rc<Ctx>) {
         n.get()
     });
     let n = removed.items.len();
+    let flush = Some(playlist.clone());
     ctx.send(Action::Playlist(PlaylistAction::Remove {
         id,
         playlist: playlist.clone(),
@@ -373,9 +375,18 @@ fn remove_picked(ctx: &Rc<Ctx>) {
         trn!("Removed {n} song from {title}" | "Removed {n} songs from {title}" % n)
             .replace("{title}", &title)
     };
-    crate::toast::show_with(ctx, &text, tr!("Undo"), move |c| {
-        c.send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id))));
-    });
+    crate::toast::show_until(
+        ctx,
+        &text,
+        tr!("Undo"),
+        move |c| c.send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id)))),
+        // Unless a later removal took its place (the controller sent this one then).
+        move |c| {
+            if HELD.with_borrow(|h| h.last().map(|h| h.id)) == Some(id) {
+                c.send(Action::Playlist(PlaylistAction::FlushRemoval(flush)));
+            }
+        },
+    );
 }
 
 /// The whole playlist changed (a removal, or its rows back): the rows and the header follow.

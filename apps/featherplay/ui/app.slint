@@ -1307,11 +1307,12 @@ export component AppWindow inherits Window {
         // Toasts: bottom centre, 16 px above the bar. On Sign in, centred under its block, in
         // the page's room (beside Up next while it's open).
         // While a playlist's rows are picked, its selection bar takes the toast's place, and a
-        // toast waits under it.
+        // toast waits under it, its time stopped until it shows.
         ToastView {
             x: root.no-top ? root.page-x + (root.page-width - self.width) / 2 : (root.width - self.width) / 2;
             y: root.bar-top - Theme.s4 - self.height;
-            visible: self.opacity > 0 && !(Nav.page == PageKind.playlist && PlaylistData.picking);
+            waiting: Nav.page == PageKind.playlist && PlaylistData.picking;
+            visible: self.opacity > 0 && !self.waiting;
             focus-released => { keys.focus(); }
         }
         // Made only on an own playlist's page: hidden elsewhere, its layout would still be

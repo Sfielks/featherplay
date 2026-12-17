@@ -20,6 +20,9 @@ export global Toast {
     callback action-clicked();
     // The pointer entered the toast or the keyboard focused its button (true), or neither.
     callback hover-changed(bool);
+    // The toast waits hidden (behind a playlist's selection bar), or shows again: its time
+    // runs only while it shows.
+    callback waiting-changed(bool);
 }
 
 // A pill on the toast surface: rises `rise` as it fades in, sinks 4 px as it fades out. A
@@ -29,6 +32,9 @@ export component ToastView inherits Rectangle {
     // The button had the keyboard focus and is going (the toast closed, or the next one has
     // no button): the window gives it back to its key handler.
     callback focus-released();
+    // Hidden behind something in its place (a playlist's selection bar): told to `Toast`.
+    in property <bool> waiting;
+    changed waiting => { Toast.waiting-changed(root.waiting); }
     property <bool> open: Toast.open;
     property <int> shown: Toast.shown;
     // For one tick while a toast starts, the start values apply without animation; then

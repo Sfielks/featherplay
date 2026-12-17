@@ -1,13 +1,16 @@
 //! One of the account's own playlists' tools, on the offscreen platform with fixture data (no
 //! window is shown, nothing goes out): Find keeps the rows holding what's typed and says how
 //! many; a sort orders the view only and turns dragging off; the selection bar's Remove takes
-//! the picked rows out at once and its toast's Undo puts them back; Up next's Save names the
-//! playlist from "Playing from" and sends the save.
+//! the picked rows out at once and its toast's Undo puts them back, for as long as the toast
+//! shows; a toast waiting behind the selection bar starts its time when it shows; Up next's
+//! Save names the playlist from "Playing from" and sends the save.
 
-use featherplay::app;
+use std::time::Duration;
+
 use featherplay::controller::{Action, PlaylistAction, PlaylistEvent, UiEvent};
 use featherplay::snapshot::Scene;
 use featherplay::ui::{ChoiceMenu, PlaylistData, PlaylistDialog, PlaylistMenu, Toast};
+use featherplay::{app, offscreen, toast};
 use featherplay_ytm::PlaylistPrivacy;
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model};
@@ -31,6 +34,30 @@ fn own_playlist() -> Scene {
 fn ids(scene: &Scene) -> Vec<String> {
     let tracks = scene.ui.global::<PlaylistData>().get_tracks();
     tracks.iter().map(|r| r.id.to_string()).collect()
+}
+
+/// Moves the frozen clock on by `ms`, the answers run as the event loop does.
+fn wait(scene: &Scene, ms: u64) {
+    for _ in 0..ms / 100 {
+        offscreen::advance(Duration::from_millis(100));
+        scene.run_queued();
+    }
+}
+
+/// The held removal the window sent since the last look: its id and songs.
+fn removal(scene: &Scene) -> (u64, Vec<featherplay_ytm::PlaylistRemove>) {
+    scene
+        .take_actions()
+        .into_iter()
+        .find_map(|a| match a {
+            Action::Playlist(PlaylistAction::Remove { id, items, .. }) => Some((id, items)),
+            _ => None,
+        })
+        .expect("a held removal")
+}
+
+fn flushed(actions: &[Action]) -> bool {
+    (actions.iter()).any(|a| matches!(a, Action::Playlist(PlaylistAction::FlushRemoval(_))))
 }
 
 /// Clicks row `i`, with Ctrl held when `ctrl`.
@@ -221,4 +248,83 @@ fn save_names_the_playlist_from_playing_from_and_sends_it() {
         ))
     );
     assert_eq!(menu.get_dialog(), PlaylistDialog::None);
+}
+
+#[test]
+fn undo_works_while_its_toast_shows_and_the_toast_going_sends_the_removal() {
+    let scene = own_playlist();
+    let data = scene.ui.global::<PlaylistData>();
+    let toast = scene.ui.global::<Toast>();
+    let all = ids(&scene);
+    offscreen::freeze_clock();
+    click_row(&scene, 1, false);
+    scene.take_actions();
+    label::press(&scene, "Remove");
+    let (id, items) = removal(&scene);
+
+    // Hovered, the toast stays past its 5 s, and the removal stays held.
+    support::point(&scene, label::centre(&scene, &toast.get_text()));
+    wait(&scene, 6_000);
+    assert!(toast.get_open(), "a hovered toast stays");
+    assert!(
+        !flushed(&scene.take_actions()),
+        "nothing sent while it shows"
+    );
+    toast.invoke_action_clicked();
+    let undo = scene.take_actions();
+    assert!(
+        undo.iter().any(|a| matches!(
+            a,
+            Action::Playlist(PlaylistAction::UndoRemoval(Some(u))) if *u == id
+        )),
+        "{undo:?}"
+    );
+    assert!(!flushed(&undo), "Undo sends nothing: {undo:?}");
+    let playlist = featherplay_core::model::PlaylistId(data.get_id().to_string());
+    app::on_event(UiEvent::Playlist(PlaylistEvent::RemovalUndone {
+        id,
+        playlist: playlist.clone(),
+        items,
+    }));
+    scene.settle();
+    assert_eq!(ids(&scene), all);
+
+    // Left alone, the toast goes after its 5 s and the removal goes out with it.
+    support::point(&scene, support::away(&scene));
+    click_row(&scene, 2, false);
+    label::press(&scene, "Remove");
+    removal(&scene);
+    support::point(&scene, support::away(&scene));
+    wait(&scene, 4_000);
+    assert!(toast.get_open());
+    assert!(!flushed(&scene.take_actions()));
+    wait(&scene, 1_500);
+    assert!(!toast.get_open(), "the toast went");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter().any(|a| matches!(
+            a,
+            Action::Playlist(PlaylistAction::FlushRemoval(Some(p))) if *p == playlist
+        )),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_toast_behind_the_selection_bar_starts_its_time_when_it_shows() {
+    let scene = own_playlist();
+    let toast = scene.ui.global::<Toast>();
+    offscreen::freeze_clock();
+    click_row(&scene, 1, false);
+    scene.settle();
+    assert!(scene.ui.global::<PlaylistData>().get_picking());
+    toast::show(&scene.ctx, "Added to queue: Da Funk");
+    wait(&scene, 5_000);
+    assert!(toast.get_open(), "its 3 s don't run behind the bar");
+
+    label::press(&scene, "Clear selection");
+    wait(&scene, 2_500);
+    assert!(toast.get_open(), "its 3 s start when it shows");
+    wait(&scene, 1_000);
+    assert!(!toast.get_open());
 }

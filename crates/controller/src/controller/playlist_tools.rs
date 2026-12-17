@@ -1,8 +1,8 @@
 //! Controller-side playlist tools:
-//! - Undoable playlist song removal: holds a removal for [`REMOVAL_HOLD`] (~5 s) so the UI
-//!   can show a toast with Undo. Undo cancels the pending removal; leaving the page
-//!   (`PlaylistAction::FlushRemoval`), starting another removal, signing out / switching
-//!   accounts, closing the app, or the timer expiring sends `ACTION_REMOVE_VIDEO` in one
+//! - Undoable playlist song removal: holds a removal while the UI's toast offers Undo, at
+//!   most [`REMOVAL_HOLD`] (30 s). Undo cancels the pending removal; the toast going or
+//!   leaving the page (`PlaylistAction::FlushRemoval`), starting another removal, signing
+//!   out / switching accounts, closing the app, or the cap expiring sends `ACTION_REMOVE_VIDEO` in one
 //!   request. While a removal is held or on its way, and after it went through, the
 //!   playlist read again shows without its rows (`Catalog::drop_removed`).
 //! - Save the play queue as a playlist (`Source::create_playlist`), with no request for an
@@ -17,8 +17,9 @@ use featherplay_ytm::{ApiError, PlaylistPrivacy, PlaylistRemove};
 
 use super::{Controller, Msg, PlayingFrom, UiEvent};
 
-/// How long a playlist removal waits before it is sent to YouTube Music.
-pub const REMOVAL_HOLD: Duration = Duration::from_secs(5);
+/// The longest a playlist removal waits before it is sent to YouTube Music: a backstop, as
+/// the window flushes it when its Undo toast goes (which a hover can hold open).
+pub const REMOVAL_HOLD: Duration = Duration::from_secs(30);
 
 /// Maximum wait when flushing a pending removal during app shutdown.
 const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
@@ -26,8 +27,8 @@ const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
 /// Playlist-tools actions sent from the window to the controller (`Action::Playlist`).
 #[derive(Debug)]
 pub enum PlaylistAction {
-    /// Hold a removal of `items` from `playlist` for [`REMOVAL_HOLD`] (~5 s) before sending
-    /// `browse/edit_playlist` (`ACTION_REMOVE_VIDEO`). If another removal is already pending,
+    /// Hold a removal of `items` from `playlist` until flushed, at most [`REMOVAL_HOLD`]
+    /// (30 s), before sending `browse/edit_playlist` (`ACTION_REMOVE_VIDEO`). If another removal is already pending,
     /// that earlier one is flushed immediately. `id` is the page's own for this removal
     /// (unique for the run): the pending, undo and result events carry it back.
     Remove {
@@ -38,7 +39,7 @@ pub enum PlaylistAction {
     /// Cancel the held removal (`id`: the pending removal's id, or `None` for whichever is
     /// currently held).
     UndoRemoval(Option<u64>),
-    /// Send the held removal immediately (e.g. when leaving the playlist page). If `playlist`
+    /// Send the held removal immediately (its Undo toast went, or the playlist page was left). If `playlist`
     /// is `Some`, only flushes when the held removal belongs to that playlist; `None` flushes
     /// any held removal.
     FlushRemoval(Option<PlaylistId>),
@@ -59,7 +60,7 @@ pub struct PendingRemovalState {
     pub playlist: PlaylistId,
     /// Number of songs waiting to be removed.
     pub count: usize,
-    /// Length of the Undo window (~5 s).
+    /// The longest the removal is held ([`REMOVAL_HOLD`]).
     pub hold: Duration,
 }
 
