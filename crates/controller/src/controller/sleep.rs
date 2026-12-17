@@ -101,6 +101,12 @@ pub fn fade_level(left: Duration, fade: Duration) -> Option<f32> {
         .then(|| (left.as_secs_f32() / fade.as_secs_f32()).clamp(0.0, 1.0))
 }
 
+/// What's left of a song `length` long at `position`; `None` while its length isn't known,
+/// which is no reason to fade it out at once.
+fn song_left(length: Option<Duration>, position: Duration) -> Option<Duration> {
+    Some(length?.saturating_sub(position))
+}
+
 /// What's left after "+15 min" with `left` to go: 15 minutes more, 12 hours at most.
 pub fn more(left: Duration) -> Duration {
     (left + MORE).min(MOST)
@@ -172,7 +178,9 @@ impl Controller {
             return;
         }
         let now = Instant::now();
-        let left = self.sleep_left(now).unwrap_or_default();
+        let known = self.sleep_left(now);
+        // Unknown, it's far from a fade.
+        let left = known.unwrap_or(Duration::MAX);
         match self.sleep.mode {
             Mode::At(end) if now >= end => {
                 if playing {
@@ -214,7 +222,7 @@ impl Controller {
                 self.audio.set_volume(self.engine_volume() * level);
             }
         }
-        self.push_sleep(left);
+        self.push_sleep(known.unwrap_or_default());
     }
 
     /// Stops the timer: the window's pill goes, and so does a pause at the song's end not
@@ -253,20 +261,20 @@ impl Controller {
         Duration::from_secs(u64::from(self.settings.sleep_fade))
     }
 
-    /// The time left in listening time (at the speed), or `None` while off. For a song or a
-    /// list, from the lengths known (a track without one counts as 0).
+    /// The time left in listening time (at the speed), or `None` while off, or for a song or
+    /// a list while the current song's length isn't known yet (a song's end still pauses
+    /// it, without a fade). For a list, from the later songs' lengths known (one without
+    /// counts as 0).
     fn sleep_left(&self, now: Instant) -> Option<Duration> {
         let song = || {
             let length = self.player.queue().current().and_then(|t| t.duration);
-            length
-                .unwrap_or_default()
-                .saturating_sub(self.player.position())
+            song_left(length, self.player.position())
         };
         let song_time = match self.sleep.mode {
             Mode::Off => return None,
             Mode::At(end) => return Some(end.saturating_duration_since(now)),
-            Mode::SongEnd => song(),
-            Mode::ListEnd => song() + self.list_left().1,
+            Mode::SongEnd => song()?,
+            Mode::ListEnd => song()? + self.list_left().1,
         };
         let speed = super::playback_speed(&self.settings).max(0.25);
         Some(song_time.div_f32(speed))
@@ -332,6 +340,17 @@ impl SleepTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_without_a_length_has_no_time_left_to_fade_by() {
+        let at = Duration::from_secs(30);
+        assert_eq!(song_left(None, at), None);
+        assert_eq!(
+            song_left(Some(Duration::from_secs(200)), at),
+            Some(Duration::from_secs(170))
+        );
+        assert_eq!(fade_level(Duration::MAX, Duration::from_secs(10)), None);
+    }
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)

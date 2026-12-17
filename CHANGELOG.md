@@ -266,6 +266,9 @@ Notable changes to featherplay, newest first. The format follows
   a helper left empty or cut short (a crash or power cut right after an install, or a stopped
   update) is now taken away and downloaded again, and new helpers are written to the disk
   before they're checked and put in place.
+- **The sleep timer's "End of song" no longer fades to silence at once** on a song whose
+  length isn't known yet: it waits for the length to fade, and pauses at the song's end
+  either way.
 
 ## [0.10.2] - 2026-12-14
 
