@@ -283,6 +283,10 @@ Notable changes to featherplay, newest first. The format follows
   times a second until it was first opened, and the media keys and the desktop's media widget
   didn't see it until then. It now waits for the first show, and the media controls are there
   at once.
+- **Signing in no longer goes around a proxy that needs a password**: with a custom proxy that
+  has a user name and password, Sign in with Google and the browser sign-in skipped the proxy
+  and went direct, without a word. They now say they can't use that proxy, and point to pasting
+  from any browser.
 
 ## [0.10.2] - 2026-12-14
 

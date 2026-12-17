@@ -758,3 +758,22 @@ fn a_toast_and_the_account_picker_centre_in_the_same_room() {
     ctrl_k(&scene);
     assert_eq!(scene.ctx.current_page(), Page::SignIn);
 }
+
+/// With a custom proxy that needs a user name and password, the sign-in window doesn't open
+/// around it: the page says why and points to pasting, with no Try again.
+#[test]
+fn a_proxy_with_a_password_keeps_the_sign_in_window_shut_and_says_why() {
+    featherplay_proxy::set_custom("http://someone:secret@127.0.0.1:9").expect("proxy");
+    let scene = sign_in_page(false);
+    let data = scene.ui.global::<SignInData>();
+    data.invoke_open_window();
+    scene.settle();
+    assert!(!data.get_busy(), "the sign-in started");
+    assert!(label::shows(
+        &scene,
+        "A sign-in window can't use this proxy"
+    ));
+    assert!(data.get_error().contains("Paste from any browser"));
+    assert!(!label::shows(&scene, "Try again"));
+    featherplay_proxy::clear_custom();
+}

@@ -54,8 +54,10 @@ updates the saved copy.
 **Sign out**, in Settings > Account or the account menu, removes it. yt-dlp never receives your
 session cookies: stream lookups run without an account, and only age-restricted songs or
 lookups that hit YouTube's bot check on a VPN or proxy are requested directly by featherplay
-using your session. If you set an unauthenticated custom **Proxy** in Settings > Playback,
-WebView2 and browser sign-in go through it too.
+using your session. If you set a custom **Proxy** in Settings > Playback,
+WebView2 and browser sign-in go through it too. A proxy with a user name and password is the
+exception: featherplay won't hand those to a browser, nor sign in around the proxy, so those
+two ways say so and you paste from any browser instead.
 
 ## Is my account safe with it?
 

@@ -259,10 +259,40 @@ pub fn didnt_open(why: &str) {
     }
 }
 
+/// Whether the custom proxy in Settings needs a user name and password. A sign-in window or
+/// browser can't be handed those without putting them where other programs can read them
+/// (its command line or profile), Chromium can't give them to a SOCKS proxy at all, and
+/// going around the proxy would show Google the PC's own address at sign-in. So those ways
+/// refuse, with the reason; pasting from any browser still works.
+fn proxy_has_password() -> bool {
+    featherplay_proxy::custom_username().is_some()
+}
+
+/// `proxy_has_password`: the page says why the sign-in window or browser doesn't open, and
+/// what to do instead. True when it did.
+fn proxy_refuses(ctx: &Rc<Ctx>) -> bool {
+    if !proxy_has_password() {
+        return false;
+    }
+    log!("sign-in: the custom proxy needs a password; not opening a window around it");
+    if ctx.current_page() != Page::SignIn {
+        ctx.navigate(Page::SignIn);
+    }
+    problem(
+        ctx,
+        tr!("A sign-in window can't use this proxy"),
+        tr!(
+            "The proxy in Settings needs a user name and password. featherplay won't hand those to a browser, or sign in around the proxy. Paste from any browser below, or use a proxy without a password."
+        ),
+        SignInWay::None,
+    );
+    true
+}
+
 fn open_window(ctx: &Rc<Ctx>, start: &'static str) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<SignInData>();
-    if data.get_busy() {
+    if data.get_busy() || proxy_refuses(ctx) {
         return;
     }
     LAST_WAY.set(SignInWay::Window);
@@ -450,7 +480,7 @@ fn pick_browser(ctx: &Rc<Ctx>, index: i32) {
 fn open_browser(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<SignInData>();
-    if data.get_busy() || RUNNING.with(|r| r.borrow().is_some()) {
+    if data.get_busy() || RUNNING.with(|r| r.borrow().is_some()) || proxy_refuses(ctx) {
         return;
     }
     let (browser, found) = OFFERS.with(|o| {

@@ -3012,93 +3012,104 @@ msgstr ""
 msgid "Try again, or use another way below."
 msgstr ""
 
-#: src/pages/sign_in.rs:273
+#: src/pages/sign_in.rs:283
+msgid "A sign-in window can't use this proxy"
+msgstr ""
+
+#: src/pages/sign_in.rs:284
+msgid ""
+"The proxy in Settings needs a user name and password. featherplay won't hand "
+"those to a browser, or sign in around the proxy. Paste from any browser "
+"below, or use a proxy without a password."
+msgstr ""
+
+#: src/pages/sign_in.rs:303
 msgid "Finish signing in in the other window. It closes by itself."
 msgstr ""
 
-#: src/pages/sign_in.rs:275
+#: src/pages/sign_in.rs:305
 msgid "Pick or add a Google account in the sign-in window"
 msgstr ""
 
-#: src/pages/sign_in.rs:303 src/pages/sign_in.rs:532 src/pages/sign_in.rs:606
+#: src/pages/sign_in.rs:333 src/pages/sign_in.rs:562 src/pages/sign_in.rs:636
 msgid "Checking the session…"
 msgstr ""
 
-#: src/pages/sign_in.rs:308
+#: src/pages/sign_in.rs:338
 msgid "The sign-in window closed"
 msgstr ""
 
-#: src/pages/sign_in.rs:309 src/pages/sign_in.rs:528
+#: src/pages/sign_in.rs:339 src/pages/sign_in.rs:558
 msgid "It closed before you finished signing in. Try again when you're ready."
 msgstr ""
 
-#: src/pages/sign_in.rs:320
+#: src/pages/sign_in.rs:350
 msgid "The sign-in window stopped"
 msgstr ""
 
-#: src/pages/sign_in.rs:321
+#: src/pages/sign_in.rs:351
 msgid "Something went wrong inside it. Try again, or use another way below."
 msgstr ""
 
-#: src/pages/sign_in.rs:486
+#: src/pages/sign_in.rs:516
 msgid ""
 "Sign in in {}, then close that window. featherplay picks up the session once "
 "it's closed."
 msgstr ""
 
-#: src/pages/sign_in.rs:515
+#: src/pages/sign_in.rs:545
 msgid "Closing {}…"
 msgstr ""
 
-#: src/pages/sign_in.rs:550
+#: src/pages/sign_in.rs:580
 msgid "{} closed"
 msgstr ""
 
-#: src/pages/sign_in.rs:553
+#: src/pages/sign_in.rs:583
 msgid "{} closed after 15 minutes"
 msgstr ""
 
-#: src/pages/sign_in.rs:554
+#: src/pages/sign_in.rs:584
 msgid ""
 "featherplay closes it when it stays open that long, and found no sign-in in "
 "it. Try again when you're ready."
 msgstr ""
 
-#: src/pages/sign_in.rs:563
+#: src/pages/sign_in.rs:593
 msgid "{} isn't on this PC"
 msgstr ""
 
-#: src/pages/sign_in.rs:570
+#: src/pages/sign_in.rs:600
 msgid "{} didn't start"
 msgstr ""
 
-#: src/pages/sign_in.rs:574
+#: src/pages/sign_in.rs:604
 msgid "{} didn't let featherplay in"
 msgstr ""
 
-#: src/pages/sign_in.rs:576
+#: src/pages/sign_in.rs:606
 msgid "A setting on this PC may block it. Sign in with Google works without it."
 msgstr ""
 
-#: src/pages/sign_in.rs:578
+#: src/pages/sign_in.rs:608
 msgid ""
 "A setting on this PC may block it. Pasting from any browser works without it."
 msgstr ""
 
-#: src/pages/sign_in.rs:585
+#: src/pages/sign_in.rs:615
 msgid "featherplay couldn't read the sign-in from {}"
 msgstr ""
 
-#: src/pages/sign_in.rs:640
+#: src/pages/sign_in.rs:670
 msgid "Paste what you copied first."
 msgstr ""
 
-#: src/pages/sign_in.rs:643
+#: src/pages/sign_in.rs:673
 msgid ""
 "featherplay can't read that. Right-click the request and pick Copy as cURL."
 msgstr ""
 
-#: src/pages/sign_in.rs:651
+#: src/pages/sign_in.rs:681
 msgid ""
 "That isn't from a signed-in tab. Copy it again from music.youtube.com while "
 "you're signed in."
