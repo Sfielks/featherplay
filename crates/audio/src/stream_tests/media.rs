@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::{env, env_with_read_timeout, fixture, local, serve};
+use super::{env, env_with_read_timeout, fixture, local, serve, src};
 use crate::decoder::Decoder;
 use crate::head;
 
@@ -281,6 +281,29 @@ fn batches_hold_the_same_samples_as_reads_one_at_a_time() {
             }
             assert!(!singly.is_empty(), "{name}");
             assert!(singly == all, "{name} from {seek:?}: the batches differ");
+        }
+    }
+}
+
+/// A decoder thread that panics fails its voice as an error does, so the app moves on
+/// instead of waiting on a voice loading for good.
+#[test]
+fn a_panicking_decoder_fails_the_track() {
+    let server = serve(fixture("tone-10s-frag.m4a"), 1 << 20, Duration::ZERO);
+    let engine = crate::AudioEngine::new_null(super::engine_tmp());
+    let events = engine.events();
+    engine.load(src(&format!("{}#panic", server.url)), Duration::ZERO);
+    engine.play();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match events.recv_timeout(left) {
+            Ok(crate::AudioEvent::Error(e)) => {
+                assert!(e.contains("panicked"), "{e}");
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => panic!("no error event: {e}"),
         }
     }
 }

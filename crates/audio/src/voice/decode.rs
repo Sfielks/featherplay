@@ -55,7 +55,15 @@ pub(crate) fn spawn(
         .name(format!("featherplay-decode-{id}"))
         .spawn(move || {
             featherplay_platform::thread::raise_priority();
-            if let Err(e) = decode(&v, &src, &fetch, &controls, &tx) {
+            // A panic in the decoder (a malformed stream the demuxer didn't expect) fails
+            // the voice as an error would, instead of leaving it loading for good.
+            let panicked = PanicGuard {
+                voice: &v,
+                tx: tx.clone(),
+            };
+            let result = decode(&v, &src, &fetch, &controls, &tx);
+            std::mem::forget(panicked);
+            if let Err(e) = result {
                 v.failed.store(true, Ordering::Relaxed);
                 let _ = tx.send(Msg::VoiceError {
                     voice: v.id,
@@ -73,6 +81,23 @@ pub(crate) fn spawn(
     shared
 }
 
+/// Dropped only while a decoder thread unwinds (`start` forgets it otherwise): marks the
+/// voice failed and tells the engine.
+struct PanicGuard<'a> {
+    voice: &'a VoiceShared,
+    tx: Sender<Msg>,
+}
+
+impl Drop for PanicGuard<'_> {
+    fn drop(&mut self) {
+        self.voice.failed.store(true, Ordering::Relaxed);
+        let _ = self.tx.send(Msg::VoiceError {
+            voice: self.voice.id,
+            msg: "decoder: the decoder thread panicked".into(),
+        });
+    }
+}
+
 fn decode(
     v: &Arc<VoiceShared>,
     src: &StreamSource,
@@ -80,6 +105,10 @@ fn decode(
     controls: &Controls,
     tx: &Sender<Msg>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    if src.url.ends_with("#panic") {
+        panic!("a decoder panic, for tests");
+    }
     let error = ErrorSlot::default();
     let Fetch {
         rt,
