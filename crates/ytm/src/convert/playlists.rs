@@ -446,6 +446,7 @@ pub(super) fn playlist_row(item: &Value) -> Option<Track> {
         thumbnail: best_raw(r.pointer(ROW_THUMBNAILS)),
         like: row_like(r),
         counterpart: None,
+        explicit: super::explicit::has_explicit_badge(r, "badges"),
         library: super::library::row_library(r),
     })
 }
@@ -495,6 +496,7 @@ pub(super) fn episode(r: &Value, artists: Vec<ArtistRef>) -> Option<Track> {
         thumbnail: best_raw(r.pointer(ROW_THUMBNAILS)),
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     })
 }

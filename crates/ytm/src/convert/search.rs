@@ -55,6 +55,7 @@ pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
                 thumbnail: best(&s.thumbnails),
                 like: LikeStatus::Indifferent,
                 counterpart: None,
+                explicit,
                 library: extra.rows.get(&id).and_then(|r| r.library.clone()),
                 title: s.title,
                 id: TrackId(id),
@@ -62,7 +63,10 @@ pub fn search_songs(raw: &str) -> Result<Vec<Track>, ApiError> {
             (track, explicit)
         })
         .collect();
-    let merged = merge_skipped("search songs", songs, skipped, search_song_row_explicit);
+    let mut merged = merge_skipped("search songs", songs, skipped, search_song_row_explicit);
+    for (track, explicit) in &mut merged {
+        track.explicit |= *explicit;
+    }
     Ok(prefer_explicit_songs(merged))
 }
 
