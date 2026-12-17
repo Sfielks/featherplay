@@ -1025,10 +1025,11 @@ export component NowPlayingPage inherits Rectangle {
     property <StageBox> stage-box: {
         w: root.width,
         h: root.height,
-        x: root.karaoke ? 0px : root.target-lines-x,
-        y: root.karaoke ? 0px : root.lines-y,
-        lw: root.karaoke ? root.layout-stage-w : root.lines-w,
-        lh: root.karaoke ? root.stage-h : root.stage-h - root.lines-y,
+        // Karaoke's whole stage comes through the lines' box.
+        x: root.target-lines-x,
+        y: root.lines-y,
+        lw: root.lines-w,
+        lh: root.stage-h - root.lines-y,
         edge: Theme.lyric-edge,
     };
     changed stage-box => { root.tell-backdrop(); }
