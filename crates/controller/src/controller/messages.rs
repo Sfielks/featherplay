@@ -17,6 +17,21 @@ use crate::updates;
 
 /// Results of background work.
 pub(super) enum Msg {
+    /// A listen-together socket's event, with its connection's number (`together.rs`).
+    Together(u64, Box<featherplay_integrations::together::socket::Event>),
+    /// Who hosts a room, asked before joining.
+    TogetherPeek(
+        Result<
+            featherplay_integrations::together::socket::Peek,
+            featherplay_integrations::together::socket::Refusal,
+        >,
+    ),
+    /// Other copies of a room's song a guest can't play: its counterpart, then search results.
+    TogetherCopies(
+        featherplay_integrations::together::RoomTrack,
+        Option<Track>,
+        Vec<Track>,
+    ),
     /// A resolve's answer, with its number (`Streams::resolve_of`; 0: not one started).
     Resolved(TrackId, u64, Result<ResolvedStream, ResolveError>),
     /// These tracks' streams were dropped among the player's effects (`check_health_later`,
@@ -68,6 +83,18 @@ impl Controller {
             }
         }
         let input = match msg {
+            Msg::Together(generation, event) => {
+                self.together_event(generation, *event);
+                return;
+            }
+            Msg::TogetherPeek(result) => {
+                self.together_peeked(result);
+                return;
+            }
+            Msg::TogetherCopies(song, counterpart, found) => {
+                self.together_copies(song, counterpart, found);
+                return;
+            }
             Msg::StreamsDropped(gone) => {
                 self.streams_dropped(gone);
                 return;
@@ -99,6 +126,13 @@ impl Controller {
                 if let Err(ResolveError::Unavailable(why)) = &result {
                     // Not asked again for a while (`streams.rs`).
                     self.streams.unavailable(&id, why);
+                }
+                if matches!(
+                    &result,
+                    Err(ResolveError::Unavailable(_) | ResolveError::AgeRestricted { .. })
+                ) {
+                    // A guest looks for another copy of the room's song.
+                    self.together_unplayable(&id);
                 }
                 match &result {
                     // Ahead or not: the queue passes it over, the lists grey it.

@@ -104,6 +104,8 @@ pub enum Action {
     /// Window hidden / idle memory trim: drops cached stats month rows, prunes expired
     /// radio lookups, and (when paused) clears the audio engine's prefetched stream heads.
     TrimMemory,
+    /// Listen together: start, look up, join or leave a room, and the room's settings.
+    Together(super::TogetherAction),
     /// Quit, as the tray's Quit does. It comes after the actions sent before it (a setting
     /// the close dialog saved), so it travels on this channel rather than as a `UiCommand`.
     Quit,
@@ -312,6 +314,10 @@ pub enum UiEvent {
     PastListens(PastListens),
     /// Playlist tools: pending removal (Undo toast), removal result, and saved queue.
     Playlist(PlaylistEvent),
+    /// The listen-together room changed (the pill, the details), `None`: not in one.
+    Together(Option<Box<super::TogetherView>>),
+    /// A room's news: a toast or the "Join Ana's room?" dialog.
+    TogetherNotice(super::TogetherNotice),
 }
 
 /// How bringing the ListenBrainz listens in goes.

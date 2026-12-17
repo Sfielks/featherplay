@@ -1,0 +1,1383 @@
+//! Listen together: rooms through the relay (`featherplay_integrations::together`).
+//!
+//! Host-led: the host's featherplay sends its state when it changes (another song, play or
+//! pause, a seek, its position drifting a second from what it last said, its Up next), never
+//! as a tick. A guest's featherplay plays the room's song itself, with the host's next songs
+//! queued behind it, and seeks when it drifts more than `DRIFT` from where the host is now
+//! (`catching_up` until it's back within `SETTLED`). A guest's Pause pauses only them, and
+//! Catch up follows the host again; Next, Previous and seeking go to the host when the room
+//! lets everyone control, and do nothing otherwise. Picking other music stops following too.
+//!
+//! In a room a guest's timing settings follow the room: speed, skip silence and crossfade
+//! are off, autoplay doesn't run past the host's queue, and SponsorBlock doesn't skip (the
+//! host's skips arrive as its position jumping). EQ, volume and the rest stay their own.
+//!
+//! A song a guest can't play (not available in their country) is looked for again: the
+//! video's song or music video, then a search by title and artists, each copy within a few
+//! seconds of its length. With none, the guest sits it out (the host hears of it, and skips
+//! it when its room says so) and rejoins at the next song.
+//!
+//! The connection: lost, it's tried again for `RECONNECT` (the music keeps playing), then
+//! the room is "lost" and Rejoin tries once more. When the host goes, the relay waits two
+//! minutes for it; when the room ends, guests keep playing with the room's queue.
+
+use std::time::{Duration, Instant};
+
+use featherplay_core::model::{ArtistRef, Track, TrackId, VideoType};
+use featherplay_core::player::{Input, Status};
+use featherplay_integrations::together::socket::{self, Event, Peek, Refusal, Target};
+use featherplay_integrations::together::{
+    ClientMsg, Command, Control, Member, PlayState, RelayMsg, RoomCode, RoomSettings, RoomTrack,
+    UP_NEXT, Welcome, clean_name, is_video_id,
+};
+use featherplay_ytm::SearchFilter;
+use tokio::sync::mpsc;
+
+use super::{Controller, Msg, UiEvent};
+
+/// A guest this far from the host seeks to it.
+pub const DRIFT: Duration = Duration::from_millis(1500);
+/// Back within this, a guest isn't catching up any more.
+const SETTLED: Duration = Duration::from_millis(500);
+/// After a seek, a guest waits this long before it measures again (the stream restarts).
+const SEEK_COOLDOWN: Duration = Duration::from_secs(3);
+/// The host's position this far from what it last said is sent again.
+const HOST_DRIFT: Duration = Duration::from_secs(1);
+/// The host sends at most one state this often (the relay takes four messages a second).
+const HOST_GAP: Duration = Duration::from_millis(300);
+/// How long a lost connection is tried again before the room counts as lost.
+pub const RECONNECT: Duration = Duration::from_secs(30);
+/// A copy of a song this close in length counts as the same recording.
+const SAME_LENGTH: Duration = Duration::from_secs(4);
+/// The relay's largest state message, in characters.
+const MAX_STATE: usize = 2000;
+
+/// What the window asks of rooms.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TogetherAction {
+    /// Start a room, this PC its host.
+    Start,
+    /// A code or a link typed, pasted or opened: ask the relay whose room it is, for the
+    /// window to ask "Join Ana's room?" (`TogetherNotice::Ask`). Never joins by itself.
+    Look(String),
+    /// Join after the window asked.
+    Join(String),
+    /// Leave; the host ends the room.
+    Leave,
+    /// A guest who paused or picked other music follows the host again.
+    CatchUp,
+    /// After "Lost the room": try the same room again.
+    Rejoin,
+    /// The host removes someone (by member id).
+    Remove(String),
+    /// The host's room settings: who controls, skipping songs someone can't hear, the lock.
+    Settings(RoomSettings),
+    /// The name for rooms (cleaned, saved in the settings).
+    Name(String),
+}
+
+/// Where a room's connection is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Connecting,
+    Open,
+    /// The connection dropped; tried again for `RECONNECT`.
+    Reconnecting,
+    /// Tried for `RECONNECT`: Rejoin tries again.
+    Lost,
+}
+
+/// A guest sitting a song out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SitOut {
+    /// Not available here: another copy is being looked for.
+    Looking,
+    /// No copy found: back at the next song.
+    NoCopy,
+}
+
+/// The room as the window shows it (the pill, the details, the share sheet).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TogetherView {
+    pub phase: Phase,
+    pub code: Option<String>,
+    /// The link to send (`JOIN_LINK` plus the code).
+    pub link: Option<String>,
+    pub host: bool,
+    /// This person's member id.
+    pub you: Option<String>,
+    pub members: Vec<Member>,
+    pub settings: RoomSettings,
+    /// The host's connection dropped: "Waiting for Alex to come back…".
+    pub host_away: bool,
+    /// A guest: follows the host (false after their own Pause or picking other music: Catch
+    /// up).
+    pub following: bool,
+    /// A guest seeking to where the host is.
+    pub catching_up: bool,
+    pub sitting_out: Option<SitOut>,
+    /// A guest playing another copy of the room's song.
+    pub other_copy: bool,
+    /// The host: who can't hear the current song (member ids).
+    pub cant_hear: Vec<String>,
+}
+
+/// A room's news, for toasts and dialogs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TogetherNotice {
+    /// "Join Ana's room?": the answer to `Look`.
+    Ask(Peek),
+    /// "Listen together isn't available right now": the relay is down, out of its quota, or
+    /// rooms are off (no relay set).
+    Unavailable,
+    NoRoom,
+    Full,
+    Locked,
+    Removed,
+    RateLimited,
+    /// The relay or this featherplay needs an update.
+    Update,
+    Joined(String),
+    /// The host's press: "Alex skipped to …" comes from the state itself; this is the pause.
+    HostPaused(String),
+    /// A guest's own Pause: "Paused for you. The room plays on." + Catch up.
+    PausedForYou,
+    /// Playing another copy of the room's song.
+    OtherCopy,
+    /// The room ended (`host_left`, `host_gone`, `idle`), by this host's name.
+    Ended {
+        reason: String,
+        host: String,
+    },
+    /// "Lost the room. Your music keeps playing." + Rejoin.
+    Lost,
+    /// A guest's press while only the host controls.
+    HostControls,
+}
+
+/// The host's state as a guest last heard it, and when.
+#[derive(Clone, Debug)]
+pub(super) struct Follow {
+    pub state: PlayState,
+    pub at: Instant,
+}
+
+impl Follow {
+    /// Where the host is at `now`.
+    pub fn expected(&self, now: Instant) -> Duration {
+        let at = Duration::from_millis(self.state.position_ms);
+        if !self.state.playing {
+            return at;
+        }
+        let p = at + now.saturating_duration_since(self.at);
+        match self.state.track.as_ref().and_then(|t| t.duration_ms) {
+            Some(len) => p.min(Duration::from_millis(len)),
+            None => p,
+        }
+    }
+}
+
+/// A guest's player, as the plan needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Local {
+    pub current: Option<TrackId>,
+    pub playing: bool,
+    pub loading: bool,
+    pub position: Duration,
+}
+
+/// What a guest does to follow.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Plan {
+    Nothing,
+    /// Load the room's song (`id`: it, or another copy) at `at`, playing or paused.
+    Load {
+        id: TrackId,
+        at: Duration,
+        playing: bool,
+    },
+    Seek(Duration),
+    Play(bool),
+}
+
+/// How a guest follows `follow`, playing `wanted` for its song, at `now`.
+pub(super) fn guest_plan(
+    follow: &Follow,
+    wanted: Option<&TrackId>,
+    local: &Local,
+    now: Instant,
+    cooled: bool,
+) -> Plan {
+    let Some(wanted) = wanted else {
+        return if local.playing {
+            Plan::Play(false)
+        } else {
+            Plan::Nothing
+        };
+    };
+    let expected = follow.expected(now);
+    if local.current.as_ref() != Some(wanted) {
+        return Plan::Load {
+            id: wanted.clone(),
+            at: expected,
+            playing: follow.state.playing,
+        };
+    }
+    if local.playing != follow.state.playing {
+        return Plan::Play(follow.state.playing);
+    }
+    if local.loading || !cooled {
+        return Plan::Nothing;
+    }
+    if local.position.abs_diff(expected) > DRIFT {
+        return Plan::Seek(expected);
+    }
+    Plan::Nothing
+}
+
+/// What the host last sent.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Sent {
+    pub track: Option<String>,
+    pub playing: bool,
+    pub position: Duration,
+    pub up_next: Vec<String>,
+    pub at: Instant,
+}
+
+/// Whether the host's state now (`now_state`) needs sending after `sent`.
+pub(super) fn host_should_send(sent: Option<&Sent>, now_state: &Sent) -> bool {
+    let Some(sent) = sent else {
+        return true;
+    };
+    if sent.track != now_state.track
+        || sent.playing != now_state.playing
+        || sent.up_next != now_state.up_next
+    {
+        return true;
+    }
+    let projected = if sent.playing {
+        sent.position + now_state.at.saturating_duration_since(sent.at)
+    } else {
+        sent.position
+    };
+    now_state.position.abs_diff(projected) > HOST_DRIFT
+}
+
+/// The room's song from a track: long text cut, covers only from YouTube's image hosts.
+pub(super) fn room_track(t: &Track, full: bool) -> RoomTrack {
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    RoomTrack {
+        id: t.id.0.clone(),
+        title: cut(&t.title, if full { 200 } else { 100 }),
+        artists: t
+            .artists
+            .iter()
+            .take(if full { 4 } else { 2 })
+            .map(|a| cut(&a.name, 100))
+            .collect(),
+        album: full
+            .then(|| t.album.as_ref().map(|a| cut(&a.title, 200)))
+            .flatten(),
+        duration_ms: t.duration.map(|d| d.as_millis() as u64),
+        thumbnail: t
+            .thumbnail
+            .clone()
+            .filter(|u| full && u.len() <= 400 && is_cover(u)),
+    }
+}
+
+fn is_cover(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|host| host.ends_with("ytimg.com") || host.ends_with("googleusercontent.com"))
+}
+
+/// A track to play from the room's song. Typed a song, so no song-version swap moves it
+/// off the room's id.
+pub(super) fn track_of(r: &RoomTrack) -> Track {
+    Track {
+        id: TrackId(r.id.clone()),
+        title: r.title.clone(),
+        artists: r
+            .artists
+            .iter()
+            .map(|a| ArtistRef {
+                id: None,
+                name: a.clone(),
+            })
+            .collect(),
+        album: None,
+        duration: r.duration_ms.map(Duration::from_millis),
+        video_type: VideoType::Song,
+        thumbnail: r.thumbnail.clone(),
+        like: featherplay_core::model::LikeStatus::Indifferent,
+        counterpart: None,
+        library: None,
+    }
+}
+
+/// The state message, its Up next cut until it fits the relay's limit.
+pub(super) fn state_message(mut state: PlayState) -> ClientMsg {
+    loop {
+        let msg = ClientMsg::State(state.clone());
+        let len = serde_json::to_string(&msg).map_or(0, |s| s.chars().count());
+        if len <= MAX_STATE || state.up_next.is_empty() {
+            return msg;
+        }
+        state.up_next.pop();
+    }
+}
+
+/// Copies of `song` other than those tried, in order: its counterpart first, then search
+/// results within `SAME_LENGTH` of its length.
+pub(super) fn copies(
+    song: &RoomTrack,
+    counterpart: Option<Track>,
+    found: Vec<Track>,
+    tried: &[TrackId],
+) -> Vec<Track> {
+    let len = song.duration_ms.map(Duration::from_millis);
+    let close = |t: &Track| match (len, t.duration) {
+        (Some(a), Some(b)) => a.abs_diff(b) <= SAME_LENGTH,
+        _ => true,
+    };
+    let mut out: Vec<Track> = Vec::new();
+    for t in counterpart.into_iter().chain(found) {
+        if t.id.0 != song.id
+            && !tried.contains(&t.id)
+            && is_video_id(&t.id.0)
+            && close(&t)
+            && !out.iter().any(|o| o.id == t.id)
+        {
+            out.push(t);
+        }
+    }
+    out.truncate(4);
+    out
+}
+
+/// A room this featherplay is in.
+pub(super) struct Room {
+    code: Option<RoomCode>,
+    host_token: Option<String>,
+    out: mpsc::UnboundedSender<ClientMsg>,
+    view: TogetherView,
+    /// The host's last state sent.
+    sent: Option<Sent>,
+    /// A guest: the host's state.
+    follow: Option<Follow>,
+    /// A guest: the up next last queued, by id.
+    queued: Vec<String>,
+    /// A guest: the copy played for the room's song (`None`: the song itself).
+    copy: Option<(String, Track)>,
+    /// A guest: the copies tried for the room's song, and those left to try.
+    tried: Vec<TrackId>,
+    left: Vec<Track>,
+    seeked: Option<Instant>,
+    /// When the connection dropped, and how many tries since.
+    lost: Option<(Instant, u32)>,
+}
+
+impl Room {
+    /// The host's new state: a new song clears what was tried for the last.
+    fn follow(&mut self, state: PlayState, age_ms: u64) {
+        let song = |f: &Option<Follow>| {
+            f.as_ref()
+                .and_then(|f| f.state.track.as_ref().map(|t| t.id.clone()))
+        };
+        let before = song(&self.follow);
+        let at = Instant::now()
+            .checked_sub(Duration::from_millis(age_ms.min(60_000)))
+            .unwrap_or_else(Instant::now);
+        self.follow = Some(Follow { state, at });
+        if song(&self.follow) != before {
+            self.copy = None;
+            self.tried.clear();
+            self.left.clear();
+            self.view.sitting_out = None;
+            self.view.other_copy = false;
+        }
+    }
+
+    /// What a guest plays for the room's song: a copy, or the song.
+    fn wanted(&self) -> Option<TrackId> {
+        let song = self.follow.as_ref()?.state.track.as_ref()?;
+        Some(
+            self.copy
+                .as_ref()
+                .map_or_else(|| TrackId(song.id.clone()), |(_, c)| c.id.clone()),
+        )
+    }
+}
+
+/// The controller's rooms: at most one, and a number for each connection so a closed one's
+/// late events are ignored.
+#[derive(Default)]
+pub(super) struct Together {
+    room: Option<Room>,
+    generation: u64,
+}
+
+impl Together {
+    pub fn is_guest(&self) -> bool {
+        self.room.as_ref().is_some_and(|r| !r.view.host)
+    }
+
+}
+
+/// A transport press, from the window or the integrations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Press {
+    Toggle,
+    Next,
+    Previous,
+    Seek(Duration),
+    /// Other music picked (a list, a radio).
+    Other,
+}
+
+impl Controller {
+    pub(super) fn together_action(&mut self, action: TogetherAction) {
+        log!("listen together: {}", action_name(&action));
+        match action {
+            TogetherAction::Start => {
+                self.together_leave(false);
+                self.together_connect(Target::Create, Duration::ZERO, true);
+            }
+            TogetherAction::Look(input) => self.together_look(&input),
+            TogetherAction::Join(input) => match RoomCode::parse(&input) {
+                Some(code) => {
+                    self.together_leave(false);
+                    let target = Target::Join {
+                        code,
+                        host_token: None,
+                    };
+                    self.together_connect(target, Duration::ZERO, false);
+                }
+                None => self.together_notice(TogetherNotice::NoRoom),
+            },
+            TogetherAction::Leave => self.together_leave(true),
+            TogetherAction::CatchUp => {
+                if let Some(room) = self.together.room.as_mut() {
+                    room.view.following = true;
+                }
+                self.together_follow(true);
+                self.together_show();
+            }
+            TogetherAction::Rejoin => {
+                let Some(room) = self.together.room.as_ref() else {
+                    return;
+                };
+                let Some(code) = room.code.clone() else {
+                    return;
+                };
+                let host = room.view.host;
+                let target = Target::Join {
+                    code,
+                    host_token: room.host_token.clone(),
+                };
+                self.together_connect(target, Duration::ZERO, host);
+            }
+            TogetherAction::Remove(id) => self.together_send(ClientMsg::Remove { id }),
+            TogetherAction::Settings(s) => {
+                self.settings.listen_together_everyone = s.control == Control::Everyone;
+                self.settings.listen_together_skip_unplayable = s.skip_unplayable;
+                self.save_settings();
+                if self.together.room.as_ref().is_some_and(|r| r.view.host) {
+                    self.together_send(ClientMsg::Settings(s));
+                }
+            }
+            TogetherAction::Name(name) => {
+                self.settings.listen_together_name = clean_name(&name);
+                self.save_settings();
+            }
+        }
+    }
+
+    fn relay(&self) -> Option<String> {
+        let relay = self.settings.listen_together_relay.trim();
+        (!relay.is_empty()).then(|| relay.to_string())
+    }
+
+    fn together_look(&mut self, input: &str) {
+        let (Some(relay), Some(code)) = (self.relay(), RoomCode::parse(input)) else {
+            let notice = if self.relay().is_none() {
+                TogetherNotice::Unavailable
+            } else {
+                TogetherNotice::NoRoom
+            };
+            return self.together_notice(notice);
+        };
+        let tx = self.tx.clone();
+        crate::task::spawn_detached(async move {
+            let result = socket::peek(&relay, &code).await;
+            let _ = tx.send(Msg::TogetherPeek(result));
+        });
+    }
+
+    /// Opens a socket for `target` after `delay` (a reconnect waits a little).
+    fn together_connect(&mut self, target: Target, delay: Duration, host: bool) {
+        let Some(relay) = self.relay() else {
+            return self.together_notice(TogetherNotice::Unavailable);
+        };
+        self.together.generation += 1;
+        let generation = self.together.generation;
+        let (out, outbox) = mpsc::unbounded_channel();
+        let code = match &target {
+            Target::Join { code, .. } => Some(code.clone()),
+            Target::Create => None,
+        };
+        match self.together.room.as_mut() {
+            Some(room) => {
+                room.out = out;
+                if room.view.phase == Phase::Lost {
+                    room.view.phase = Phase::Reconnecting;
+                }
+            }
+            None => {
+                self.together.room = Some(Room {
+                    code: code.clone(),
+                    host_token: None,
+                    out,
+                    view: TogetherView {
+                        phase: Phase::Connecting,
+                        code: code.as_ref().map(|c| c.to_string()),
+                        link: code.as_ref().map(RoomCode::link),
+                        host,
+                        you: None,
+                        members: Vec::new(),
+                        settings: RoomSettings::default(),
+                        host_away: false,
+                        following: true,
+                        catching_up: false,
+                        sitting_out: None,
+                        other_copy: false,
+                        cant_hear: Vec::new(),
+                    },
+                    sent: None,
+                    follow: None,
+                    queued: Vec::new(),
+                    copy: None,
+                    tried: Vec::new(),
+                    left: Vec::new(),
+                    seeked: None,
+                    lost: None,
+                });
+            }
+        }
+        self.together_show();
+        let name = self.settings.listen_together_name.clone();
+        let tx = self.tx.clone();
+        crate::task::spawn_detached(async move {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            socket::run(relay, target, name, outbox, move |e| {
+                let _ = tx.send(Msg::Together(generation, Box::new(e)));
+            })
+            .await;
+        });
+    }
+
+    fn together_send(&self, msg: ClientMsg) {
+        if let Some(room) = &self.together.room {
+            let _ = room.out.send(msg);
+        }
+    }
+
+    /// Leaves the room (`told`: on purpose, so the relay hears it; the host's room ends).
+    /// The music keeps playing, the room's queue staying the guest's.
+    pub(super) fn together_leave(&mut self, told: bool) {
+        let Some(room) = self.together.room.take() else {
+            return;
+        };
+        if told {
+            let _ = room.out.send(ClientMsg::Leave);
+        }
+        self.together.generation += 1;
+        drop(room);
+        self.together_timing();
+        (self.ui.events)(UiEvent::Together(None));
+    }
+
+    pub(super) fn together_peeked(&mut self, result: Result<Peek, Refusal>) {
+        match result {
+            Ok(peek) => self.together_notice(TogetherNotice::Ask(peek)),
+            Err(r) => self.together_notice(refusal_notice(&r)),
+        }
+    }
+
+    pub(super) fn together_event(&mut self, generation: u64, event: Event) {
+        if generation != self.together.generation || self.together.room.is_none() {
+            return;
+        }
+        match event {
+            Event::Opened => {}
+            Event::Message(msg) => self.together_message(*msg),
+            Event::Refused(r) => {
+                log!("listen together: refused ({r:?})");
+                let reconnecting = self
+                    .together
+                    .room
+                    .as_ref()
+                    .is_some_and(|room| room.lost.is_some());
+                if reconnecting && r == Refusal::Unavailable {
+                    return self.together_lost("relay unavailable");
+                }
+                self.together_leave(false);
+                self.together_notice(refusal_notice(&r));
+            }
+            Event::Lost(why) => self.together_lost(&why),
+            Event::Closed => {}
+        }
+    }
+
+    /// The connection dropped: try again for `RECONNECT`, then say the room is lost.
+    fn together_lost(&mut self, why: &str) {
+        log!("listen together: connection lost ({why})");
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        let Some(code) = room.code.clone() else {
+            // Never opened: nothing to go back to.
+            self.together_leave(false);
+            return self.together_notice(TogetherNotice::Unavailable);
+        };
+        let now = Instant::now();
+        let (since, tries) = room.lost.unwrap_or((now, 0));
+        if now.saturating_duration_since(since) >= RECONNECT {
+            room.view.phase = Phase::Lost;
+            room.lost = None;
+            self.together_show();
+            return self.together_notice(TogetherNotice::Lost);
+        }
+        room.lost = Some((since, tries + 1));
+        room.view.phase = Phase::Reconnecting;
+        let host = room.view.host;
+        let target = Target::Join {
+            code,
+            host_token: room.host_token.clone(),
+        };
+        let delay = Duration::from_secs(1 << tries.min(3));
+        self.together_connect(target, delay, host);
+    }
+
+    fn together_message(&mut self, msg: RelayMsg) {
+        match msg {
+            RelayMsg::Welcome(w) => self.together_welcome(w),
+            RelayMsg::Members { members } => {
+                let Some(room) = self.together.room.as_mut() else {
+                    return;
+                };
+                let joined: Vec<String> = members
+                    .iter()
+                    .filter(|m| !room.view.members.iter().any(|o| o.id == m.id))
+                    .map(|m| m.name.clone())
+                    .collect();
+                room.view.host_away = room.view.host_away && !members.iter().any(|m| m.host);
+                room.view.members = members;
+                self.together_show();
+                for name in joined {
+                    self.together_notice(TogetherNotice::Joined(name));
+                }
+            }
+            RelayMsg::State(s) => {
+                let Some(room) = self.together.room.as_mut() else {
+                    return;
+                };
+                if room.view.host {
+                    return;
+                }
+                let was_playing = room.follow.as_ref().is_some_and(|f| f.state.playing);
+                room.follow(s.play, s.age_ms);
+                let paused = was_playing && room.follow.as_ref().is_some_and(|f| !f.state.playing);
+                let host = room
+                    .view
+                    .members
+                    .iter()
+                    .find(|m| m.host)
+                    .map(|m| m.name.clone());
+                self.together_follow(false);
+                if paused && let Some(host) = host {
+                    self.together_notice(TogetherNotice::HostPaused(host));
+                }
+            }
+            RelayMsg::Settings(s) => {
+                if let Some(room) = self.together.room.as_mut() {
+                    room.view.settings = s;
+                }
+                self.together_show();
+            }
+            RelayMsg::Control {
+                action,
+                position_ms,
+                ..
+            } => {
+                if !self.together.room.as_ref().is_some_and(|r| r.view.host) {
+                    return;
+                }
+                let length = self.player.queue().current().and_then(|t| t.duration);
+                match action {
+                    Command::Toggle => self.input(Input::Toggle),
+                    Command::Next => self.input(Input::Next),
+                    Command::Previous => self.input(Input::Previous),
+                    Command::Seek => {
+                        let to = Duration::from_millis(position_ms.unwrap_or(0));
+                        self.input(Input::SeekTo(length.map_or(to, |l| to.min(l))));
+                    }
+                }
+            }
+            RelayMsg::CantPlay { from, track } => {
+                let current = self.player.queue().current().map(|t| t.id.0.clone());
+                let Some(room) = self.together.room.as_mut() else {
+                    return;
+                };
+                if !room.view.host || current.as_deref() != Some(track.as_str()) {
+                    return;
+                }
+                if !room.view.cant_hear.contains(&from) {
+                    room.view.cant_hear.push(from);
+                }
+                let skip = room.view.settings.skip_unplayable;
+                self.together_show();
+                if skip {
+                    log!("listen together: skipping a song a guest can't hear");
+                    self.input(Input::Next);
+                }
+            }
+            RelayMsg::HostAway => {
+                if let Some(room) = self.together.room.as_mut() {
+                    room.view.host_away = true;
+                }
+                self.together_show();
+            }
+            RelayMsg::Ended { reason } => {
+                let host = self
+                    .together
+                    .room
+                    .as_ref()
+                    .and_then(|r| r.view.members.iter().find(|m| m.host))
+                    .map_or_else(String::new, |m| m.name.clone());
+                let notice = if reason == "removed" {
+                    TogetherNotice::Removed
+                } else {
+                    TogetherNotice::Ended { reason, host }
+                };
+                self.together_leave(false);
+                self.together_notice(notice);
+            }
+            RelayMsg::Error { code } => log!("listen together: the relay said {code}"),
+            RelayMsg::Unknown => {}
+        }
+    }
+
+    fn together_welcome(&mut self, w: Welcome) {
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        let was_host = room.view.host;
+        let host = w.members.iter().any(|m| m.id == w.you && m.host);
+        let code = RoomCode::parse(&w.code);
+        room.view.link = code.as_ref().map(RoomCode::link);
+        room.view.code = code.as_ref().map(|c| c.to_string());
+        room.code = code;
+        if w.host_token.is_some() {
+            room.host_token = w.host_token;
+        }
+        room.view.phase = Phase::Open;
+        room.view.host = host;
+        room.view.you = Some(w.you);
+        room.view.host_away = !w.members.iter().any(|m| m.host);
+        room.view.members = w.members;
+        room.view.settings = w.settings;
+        room.lost = None;
+        if host {
+            room.follow = None;
+            // Sent again in full: the relay may have restarted.
+            room.sent = None;
+            if !was_host || room.view.settings == RoomSettings::default() {
+                let settings = RoomSettings {
+                    control: if self.settings.listen_together_everyone {
+                        Control::Everyone
+                    } else {
+                        Control::Host
+                    },
+                    skip_unplayable: self.settings.listen_together_skip_unplayable,
+                    locked: false,
+                };
+                let _ = room.out.send(ClientMsg::Settings(settings));
+            }
+        } else if let Some(s) = w.state {
+            room.follow(s.play, s.age_ms);
+        }
+        self.together_timing();
+        self.together_show();
+        if host {
+            self.together_host_check();
+        } else {
+            self.together_follow(true);
+        }
+    }
+
+    /// The host: sends its state when it changed (`host_should_send`). Called after every
+    /// change the window is shown and on each tick.
+    pub(super) fn together_host_check(&mut self) {
+        let Some(room) = self.together.room.as_ref() else {
+            return;
+        };
+        if !room.view.host || room.view.phase != Phase::Open {
+            return;
+        }
+        let now = Instant::now();
+        if room
+            .sent
+            .as_ref()
+            .is_some_and(|s| now.saturating_duration_since(s.at) < HOST_GAP)
+        {
+            return;
+        }
+        let queue = self.player.queue();
+        let current = queue.current();
+        let up_next: Vec<&Track> = queue.upcoming().iter().take(UP_NEXT).collect();
+        let snapshot = Sent {
+            track: current.map(|t| t.id.0.clone()),
+            playing: self.player.wants_play(),
+            position: self.player.position(),
+            up_next: up_next.iter().map(|t| t.id.0.clone()).collect(),
+            at: now,
+        };
+        if !host_should_send(room.sent.as_ref(), &snapshot) {
+            return;
+        }
+        let new_song = room.sent.as_ref().is_none_or(|s| s.track != snapshot.track);
+        let state = PlayState {
+            track: current.map(|t| room_track(t, true)),
+            position_ms: snapshot.position.as_millis() as u64,
+            playing: snapshot.playing,
+            up_next: up_next.iter().map(|t| room_track(t, false)).collect(),
+        };
+        let _ = room.out.send(state_message(state));
+        if let Some(room) = self.together.room.as_mut() {
+            room.sent = Some(snapshot);
+            if new_song && !room.view.cant_hear.is_empty() {
+                room.view.cant_hear.clear();
+                self.together_show();
+            }
+        }
+    }
+
+    /// A guest: does what following the host needs now (`now`: also when not following,
+    /// e.g. Catch up).
+    pub(super) fn together_follow(&mut self, now_too: bool) {
+        let local = Local {
+            current: self.player.queue().current().map(|t| t.id.clone()),
+            playing: self.player.wants_play(),
+            loading: *self.player.status() == Status::Loading,
+            position: self.player.position(),
+        };
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        let Some(follow) = room.follow.clone() else {
+            return;
+        };
+        if room.view.host || !(room.view.following || now_too) {
+            return;
+        }
+        let song = follow.state.track.clone();
+        if room.view.sitting_out.is_some() {
+            return;
+        }
+        let wanted = room.wanted();
+        let copy = room.copy.as_ref().map(|(_, t)| t.clone());
+        let now = Instant::now();
+        let cooled = room
+            .seeked
+            .is_none_or(|t| now.saturating_duration_since(t) >= SEEK_COOLDOWN);
+        let plan = guest_plan(&follow, wanted.as_ref(), &local, now, cooled);
+        let expected = follow.expected(now);
+        room.view.catching_up = match plan {
+            Plan::Seek(_) | Plan::Load { .. } => true,
+            _ if local.position.abs_diff(expected) <= SETTLED => false,
+            _ => room.view.catching_up,
+        };
+        let up_next: Vec<String> = follow.state.up_next.iter().map(|t| t.id.clone()).collect();
+        let requeue = room.queued != up_next;
+        room.view.following = true;
+        match plan {
+            Plan::Nothing | Plan::Play(_) => {}
+            Plan::Seek(_) | Plan::Load { .. } => room.seeked = Some(now),
+        }
+        if matches!(plan, Plan::Load { .. }) || requeue {
+            room.queued = up_next;
+        }
+        let queue: Vec<Track> = follow.state.up_next.iter().map(track_of).collect();
+        match plan {
+            Plan::Nothing => {}
+            Plan::Play(on) => {
+                if on != self.player.wants_play() {
+                    self.input(Input::Toggle);
+                }
+            }
+            Plan::Seek(to) => self.input(Input::SeekTo(to)),
+            Plan::Load { at, playing, .. } => {
+                let Some(first) = copy.or_else(|| song.as_ref().map(track_of)) else {
+                    return;
+                };
+                let mut tracks = vec![first];
+                tracks.extend(queue);
+                let mut inputs = vec![Input::PlayTracks {
+                    tracks,
+                    start: 0,
+                    radio: false,
+                }];
+                if at > Duration::from_secs(1) {
+                    inputs.push(Input::SeekTo(at));
+                }
+                if !playing {
+                    inputs.push(Input::Toggle);
+                }
+                self.inputs(inputs);
+                self.together_show();
+                return;
+            }
+        }
+        if requeue && !queue.is_empty() {
+            self.inputs(vec![Input::ClearUpcoming, Input::Enqueue(queue)]);
+        }
+        self.together_show();
+    }
+
+    /// A guest's tick: corrects drift while following.
+    pub(super) fn together_tick(&mut self) {
+        if self.together.is_guest() {
+            self.together_follow(false);
+        } else {
+            self.together_host_check();
+        }
+    }
+
+    /// A transport press while in a room: `true` when the room took it (a guest's).
+    pub(super) fn together_press(&mut self, press: Press) -> bool {
+        if !self.together.is_guest() {
+            return false;
+        }
+        let Some(room) = self.together.room.as_mut() else {
+            return false;
+        };
+        match press {
+            Press::Toggle if room.view.following && self.player.wants_play() => {
+                // Pauses only this guest.
+                room.view.following = false;
+                self.input(Input::Toggle);
+                self.together_show();
+                self.together_notice(TogetherNotice::PausedForYou);
+                true
+            }
+            Press::Toggle if !room.view.following => {
+                room.view.following = true;
+                self.together_follow(true);
+                if !self.player.wants_play() {
+                    self.input(Input::Toggle);
+                }
+                true
+            }
+            Press::Toggle => {
+                // Playing while the room is paused: their own music now.
+                room.view.following = false;
+                self.together_show();
+                false
+            }
+            Press::Other => {
+                room.view.following = false;
+                self.together_show();
+                false
+            }
+            Press::Next | Press::Previous | Press::Seek(_) => {
+                if room.view.settings.control != Control::Everyone {
+                    self.together_notice(TogetherNotice::HostControls);
+                    return true;
+                }
+                let (action, position_ms) = match press {
+                    Press::Next => (Command::Next, None),
+                    Press::Previous => (Command::Previous, None),
+                    Press::Seek(to) => (Command::Seek, Some(to.as_millis() as u64)),
+                    _ => return true,
+                };
+                let _ = room.out.send(ClientMsg::Control {
+                    action,
+                    position_ms,
+                });
+                true
+            }
+        }
+    }
+
+    /// A guest's song didn't resolve: not available here. Looks for another copy, or sits it
+    /// out.
+    pub(super) fn together_unplayable(&mut self, id: &TrackId) {
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        let Some(song) = room.follow.as_ref().and_then(|f| f.state.track.clone()) else {
+            return;
+        };
+        if room.view.host || room.wanted().as_ref() != Some(id) {
+            return;
+        }
+        if room.tried.is_empty() {
+            room.tried.push(TrackId(song.id.clone()));
+        }
+        if !room.tried.contains(id) {
+            room.tried.push(id.clone());
+        }
+        if let Some(next) = (!room.left.is_empty()).then(|| room.left.remove(0)) {
+            log!("listen together: trying another copy, {}", next.id.0);
+            room.tried.push(next.id.clone());
+            room.copy = Some((song.id.clone(), next));
+            room.view.sitting_out = None;
+            room.view.other_copy = true;
+            self.together_follow(true);
+            self.together_notice(TogetherNotice::OtherCopy);
+            return;
+        }
+        // Every copy failed too, or the search is still on its way.
+        if room.copy.is_some() || room.view.sitting_out == Some(SitOut::Looking) {
+            return self.together_sit_out(&song.id);
+        }
+        room.view.sitting_out = Some(SitOut::Looking);
+        self.together_show();
+        let source = self.ui.catalog.source();
+        let tx = self.tx.clone();
+        let query = format!("{} {}", song.title, song.artists.join(" "));
+        crate::task::spawn_detached(async move {
+            let id = TrackId(song.id.clone());
+            let counterpart = source
+                .radio(&id)
+                .await
+                .ok()
+                .and_then(|tracks| tracks.into_iter().next())
+                .and_then(|t| t.counterpart.map(|c| *c));
+            let found = source
+                .search(&query, SearchFilter::Songs)
+                .await
+                .map(|r| r.songs)
+                .unwrap_or_default();
+            let _ = tx.send(Msg::TogetherCopies(song, counterpart, found));
+        });
+    }
+
+    pub(super) fn together_copies(
+        &mut self,
+        song: RoomTrack,
+        counterpart: Option<Track>,
+        found: Vec<Track>,
+    ) {
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        let current = room.follow.as_ref().and_then(|f| f.state.track.as_ref());
+        if current.map(|t| &t.id) != Some(&song.id) {
+            return;
+        }
+        let mut left = copies(&song, counterpart, found, &room.tried);
+        log!("listen together: {} other copies", left.len());
+        if left.is_empty() {
+            return self.together_sit_out(&song.id);
+        }
+        let first = left.remove(0);
+        room.left = left;
+        room.tried.push(first.id.clone());
+        room.copy = Some((song.id.clone(), first));
+        room.view.sitting_out = None;
+        room.view.other_copy = true;
+        self.together_follow(true);
+        self.together_notice(TogetherNotice::OtherCopy);
+    }
+
+    fn together_sit_out(&mut self, song: &str) {
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
+        room.view.sitting_out = Some(SitOut::NoCopy);
+        room.view.other_copy = false;
+        room.copy = None;
+        let _ = room.out.send(ClientMsg::CantPlay {
+            track: song.to_string(),
+        });
+        if self.player.wants_play() {
+            self.input(Input::Toggle);
+        }
+        self.together_show();
+    }
+
+    /// A guest's timing settings follow the room (speed, skip silence and crossfade off,
+    /// no autoplay past the host's queue); back to their own after.
+    fn together_timing(&mut self) {
+        let guest = self.together.is_guest();
+        self.audio.set_speed(if guest {
+            1.0
+        } else {
+            super::playback_speed(&self.settings)
+        });
+        self.audio.set_skip_silences(if guest {
+            super::skip_silences(featherplay_store::SkipSilence::Off)
+        } else {
+            super::skip_silences(self.settings.skip_silence)
+        });
+        self.audio
+            .set_crossfade(!guest && self.settings.crossfade > 0);
+        self.input(Input::SetPrefs(self.playback_prefs()));
+    }
+
+    /// The playback preferences: the settings', with a guest's timing following the room.
+    pub(super) fn playback_prefs(&self) -> featherplay_core::player::PlaybackPrefs {
+        let mut p = super::prefs(&self.settings);
+        if self.together.is_guest() {
+            p.list_end = featherplay_core::model::ListEnd::Stop;
+            p.crossfade = None;
+            p.speed_percent = 100;
+        }
+        p
+    }
+
+    fn together_show(&self) {
+        let view = self
+            .together
+            .room
+            .as_ref()
+            .map(|r| Box::new(r.view.clone()));
+        (self.ui.events)(UiEvent::Together(view));
+    }
+
+    fn together_notice(&self, notice: TogetherNotice) {
+        (self.ui.events)(UiEvent::TogetherNotice(notice));
+    }
+}
+
+fn refusal_notice(r: &Refusal) -> TogetherNotice {
+    match r {
+        Refusal::NoRoom => TogetherNotice::NoRoom,
+        Refusal::Full => TogetherNotice::Full,
+        Refusal::Locked => TogetherNotice::Locked,
+        Refusal::Removed => TogetherNotice::Removed,
+        Refusal::RateLimited => TogetherNotice::RateLimited,
+        Refusal::Version => TogetherNotice::Update,
+        Refusal::Unavailable | Refusal::Other(_) => TogetherNotice::Unavailable,
+    }
+}
+
+/// For the log: no codes, no names.
+fn action_name(a: &TogetherAction) -> &'static str {
+    match a {
+        TogetherAction::Start => "start",
+        TogetherAction::Look(_) => "look up a room",
+        TogetherAction::Join(_) => "join",
+        TogetherAction::Leave => "leave",
+        TogetherAction::CatchUp => "catch up",
+        TogetherAction::Rejoin => "rejoin",
+        TogetherAction::Remove(_) => "remove someone",
+        TogetherAction::Settings(_) => "room settings",
+        TogetherAction::Name(_) => "name",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(id: &str, len: Option<u64>) -> RoomTrack {
+        RoomTrack {
+            id: id.into(),
+            title: "Song".into(),
+            artists: vec!["Band".into()],
+            album: None,
+            duration_ms: len,
+            thumbnail: None,
+        }
+    }
+
+    fn follow(pos: u64, playing: bool, at: Instant) -> Follow {
+        Follow {
+            state: PlayState {
+                track: Some(song("aaaaaaaaaaa", Some(200_000))),
+                position_ms: pos,
+                playing,
+                up_next: Vec::new(),
+            },
+            at,
+        }
+    }
+
+    fn local(id: Option<&str>, playing: bool, pos: u64) -> Local {
+        Local {
+            current: id.map(|i| TrackId(i.into())),
+            playing,
+            loading: false,
+            position: Duration::from_millis(pos),
+        }
+    }
+
+    const ID: &str = "aaaaaaaaaaa";
+
+    #[test]
+    fn the_host_is_projected_on_a_frozen_clock() {
+        let t0 = Instant::now();
+        let f = follow(10_000, true, t0);
+        assert_eq!(
+            f.expected(t0 + Duration::from_secs(5)),
+            Duration::from_secs(15)
+        );
+        // Never past the song's end.
+        assert_eq!(
+            f.expected(t0 + Duration::from_secs(900)),
+            Duration::from_secs(200)
+        );
+        let paused = follow(10_000, false, t0);
+        assert_eq!(
+            paused.expected(t0 + Duration::from_secs(5)),
+            Duration::from_secs(10)
+        );
+    }
+
+    #[test]
+    fn a_guest_loads_seeks_and_matches_play() {
+        let t0 = Instant::now();
+        let now = t0 + Duration::from_secs(2);
+        let f = follow(10_000, true, t0);
+        let wanted = TrackId(ID.into());
+        assert_eq!(
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some("bbbbbbbbbbb"), true, 0),
+                now,
+                true
+            ),
+            Plan::Load {
+                id: wanted.clone(),
+                at: Duration::from_secs(12),
+                playing: true
+            }
+        );
+        assert_eq!(
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some(ID), false, 12_000),
+                now,
+                true
+            ),
+            Plan::Play(true)
+        );
+        // Within DRIFT: nothing; past it: a seek, unless a seek is cooling down.
+        assert_eq!(
+            guest_plan(&f, Some(&wanted), &local(Some(ID), true, 11_000), now, true),
+            Plan::Nothing
+        );
+        assert_eq!(
+            guest_plan(&f, Some(&wanted), &local(Some(ID), true, 9_000), now, true),
+            Plan::Seek(Duration::from_secs(12))
+        );
+        assert_eq!(
+            guest_plan(&f, Some(&wanted), &local(Some(ID), true, 9_000), now, false),
+            Plan::Nothing
+        );
+        // Nothing playing in the room: the guest stops.
+        assert_eq!(
+            guest_plan(&f, None, &local(Some(ID), true, 0), now, true),
+            Plan::Play(false)
+        );
+    }
+
+    #[test]
+    fn the_host_sends_changes_not_ticks() {
+        let t0 = Instant::now();
+        let sent = Sent {
+            track: Some(ID.into()),
+            playing: true,
+            position: Duration::from_secs(10),
+            up_next: vec![],
+            at: t0,
+        };
+        let later = |pos: u64, secs: u64| Sent {
+            position: Duration::from_millis(pos),
+            at: t0 + Duration::from_secs(secs),
+            ..sent.clone()
+        };
+        assert!(host_should_send(None, &sent));
+        // Playing on as projected: nothing to send, however long.
+        assert!(!host_should_send(Some(&sent), &later(70_000, 60)));
+        // A seek or a stall: sent.
+        assert!(host_should_send(Some(&sent), &later(40_000, 5)));
+        assert!(host_should_send(Some(&sent), &later(12_000, 5)));
+        let paused = Sent {
+            playing: false,
+            ..later(15_000, 5)
+        };
+        assert!(host_should_send(Some(&sent), &paused));
+        let next = Sent {
+            track: Some("bbbbbbbbbbb".into()),
+            ..later(15_000, 5)
+        };
+        assert!(host_should_send(Some(&sent), &next));
+    }
+
+    #[test]
+    fn copies_are_other_songs_of_about_the_same_length() {
+        let s = song(ID, Some(200_000));
+        let t = |id: &str, secs: u64| Track {
+            duration: Some(Duration::from_secs(secs)),
+            ..track_of(&song(id, None))
+        };
+        let tried = vec![TrackId("ccccccccccc".into())];
+        let got = copies(
+            &s,
+            Some(t("bbbbbbbbbbb", 201)),
+            vec![
+                t(ID, 200),
+                t("ccccccccccc", 200),
+                t("ddddddddddd", 260),
+                t("eeeeeeeeeee", 198),
+                t("bad", 200),
+            ],
+            &tried,
+        );
+        let ids: Vec<&str> = got.iter().map(|t| t.id.0.as_str()).collect();
+        assert_eq!(ids, ["bbbbbbbbbbb", "eeeeeeeeeee"]);
+    }
+
+    #[test]
+    fn a_long_up_next_is_cut_to_fit_the_relay() {
+        let long = RoomTrack {
+            title: "名".repeat(300),
+            ..song(ID, Some(1))
+        };
+        let state = PlayState {
+            track: Some(long.clone()),
+            position_ms: 0,
+            playing: true,
+            up_next: vec![long; UP_NEXT],
+        };
+        let ClientMsg::State(cut) = state_message(state) else {
+            panic!("a state");
+        };
+        assert!(cut.up_next.len() < UP_NEXT);
+        let text = serde_json::to_string(&ClientMsg::State(cut)).unwrap();
+        assert!(text.chars().count() <= MAX_STATE);
+    }
+
+    #[test]
+    fn room_tracks_cut_text_and_keep_only_youtube_covers() {
+        let mut t = track_of(&song(ID, Some(1000)));
+        t.title = "x".repeat(500);
+        t.thumbnail = Some("https://lh3.googleusercontent.com/abc=w120".into());
+        let r = room_track(&t, true);
+        assert_eq!(r.title.chars().count(), 200);
+        assert!(r.thumbnail.is_some());
+        t.thumbnail = Some("https://evil.example/ytimg.com/x".into());
+        assert_eq!(room_track(&t, true).thumbnail, None);
+        assert_eq!(room_track(&t, false).title.chars().count(), 100);
+    }
+}

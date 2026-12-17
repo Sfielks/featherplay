@@ -168,6 +168,23 @@ pub struct Settings {
     /// The endpoint of Pear's Amuse plugin, for the Amuse widget (Settings > Local API), off
     /// by default. It has no token and its own port, 9863, as Pear's.
     pub amuse: bool,
+    /// Listen together's relay (`relay/` in the repository): `wss://` or `https://`, or
+    /// `http://` for a local one. Empty turns rooms off. Nothing connects until a room is
+    /// started or joined.
+    #[serde(deserialize_with = "lenient")]
+    pub listen_together_relay: String,
+    /// The name typed for rooms, remembered on this PC; empty is "Host" or "Guest 2"...
+    /// Nothing comes from the account.
+    #[serde(deserialize_with = "lenient")]
+    pub listen_together_name: String,
+    /// In the rooms this PC hosts, everyone may pause and skip for the room (off: only the
+    /// host; anyone may still pause for themselves).
+    #[serde(deserialize_with = "lenient")]
+    pub listen_together_everyone: bool,
+    /// In the rooms this PC hosts, a song a guest can't hear in their country is skipped
+    /// for everyone (off: they sit it out and rejoin at the next).
+    #[serde(deserialize_with = "lenient")]
+    pub listen_together_skip_unplayable: bool,
     /// The language picked in Settings > Window: `"system"` (the default) for the system's
     /// language when featherplay has it and English otherwise, `"en"` for English, or a
     /// bundled language's code (`"de"`). Anything else, such as the "" older versions wrote
@@ -659,6 +676,10 @@ impl Default for Settings {
             local_api: false,
             local_api_port: Settings::LOCAL_API_PORT,
             amuse: false,
+            listen_together_relay: Settings::LISTEN_TOGETHER_RELAY.into(),
+            listen_together_name: String::new(),
+            listen_together_everyone: false,
+            listen_together_skip_unplayable: false,
             language: "system".into(),
             volume_step: Settings::VOLUME_STEP,
             skip_disliked: true,
@@ -1027,6 +1048,10 @@ fn keep_missing(ours: &mut toml::Table, theirs: toml::Table) {
 }
 
 impl Settings {
+    /// Listen together's relay until the owner picks the final address (proposed; not
+    /// deployed yet).
+    pub const LISTEN_TOGETHER_RELAY: &str = "wss://together.featherplay.candygoogy.dev";
+
     /// The local API's default port: Pear Desktop's API Server's, so tools made for it find
     /// featherplay.
     pub const LOCAL_API_PORT: u16 = 26538;

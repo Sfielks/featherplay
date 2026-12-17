@@ -34,6 +34,7 @@ mod sleep;
 mod song_versions;
 mod startup;
 mod streams;
+mod together;
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -70,6 +71,7 @@ pub use queue::{
 pub use resolver::{ResolveFuture, TestResolver};
 pub use silences::Mark;
 pub use sleep::{SleepAction, SleepKind, SleepState};
+pub use together::{Phase as TogetherPhase, SitOut, TogetherAction, TogetherNotice, TogetherView};
 
 use messages::Msg;
 use queue::{liked, shown_upcoming};
@@ -174,6 +176,8 @@ pub struct Controller {
     settings_file: session_file::SettingsFile,
     /// The play record (`plays.rs`).
     play_log: plays::PlayLog,
+    /// Listen together's room (`together.rs`).
+    together: together::Together,
 }
 
 /// A future boxed in this crate.
@@ -302,7 +306,11 @@ impl Controller {
                 }
                 _ = tick.tick(), if ticking => {
                     let position = self.tick();
-                    self.skip_segment(position);
+                    // A guest's skips come as the host's position jumping.
+                    if !self.together.is_guest() {
+                        self.skip_segment(position);
+                    }
+                    self.together_tick();
                 }
                 _ = flush.tick(), if flushing => self.scrobblers.flush(),
                 _ = tokio::time::sleep_until(reconnect_at), if reconnect_due.is_some() => {
@@ -318,6 +326,15 @@ impl Controller {
                     // `None`: every sender is gone, so the UI has shut down.
                     let cmd = cmd.unwrap_or(UiCommand::Quit);
                     log!("ui command {cmd:?}");
+                    let press = match cmd {
+                        UiCommand::PlayPause => Some(together::Press::Toggle),
+                        UiCommand::Next => Some(together::Press::Next),
+                        UiCommand::Previous => Some(together::Press::Previous),
+                        _ => None,
+                    };
+                    if press.is_some_and(|p| self.together_press(p)) {
+                        continue;
+                    }
                     match cmd {
                         UiCommand::PlayPause => self.input(Input::Toggle),
                         UiCommand::Next => self.input(Input::Next),
@@ -337,6 +354,8 @@ impl Controller {
             }
             self.sleep_check();
         }
+        // Quitting leaves the room (a host's ends).
+        self.together_leave(true);
         self.audio.pause();
         if let Some(listen) = self.player.leave() {
             self.listened(listen, true);
@@ -359,6 +378,17 @@ impl Controller {
             // Moves where a stream being resolved starts: a reload at 0.0 s after a refusal
             // (2026-12-14) had no other trace.
             log!("{action:?} while loading ({})", self.time_left());
+        }
+        let press = match &action {
+            Action::Toggle => Some(together::Press::Toggle),
+            Action::Next => Some(together::Press::Next),
+            Action::Previous => Some(together::Press::Previous),
+            Action::SeekTo(to) => Some(together::Press::Seek(*to)),
+            Action::Play { .. } | Action::Radio(_) => Some(together::Press::Other),
+            _ => None,
+        };
+        if press.is_some_and(|p| self.together_press(p)) {
+            return;
         }
         match action {
             Action::Toggle => self.input(Input::Toggle),
@@ -436,6 +466,7 @@ impl Controller {
             Action::Queue(a) => self.queue_action(a),
             Action::Account(a) => self.account_action(a),
             Action::Reconnect => self.reconnect(),
+            Action::Together(a) => self.together_action(a),
             Action::Prefetch { id, track } => match track {
                 Some(t) => {
                     self.look_up_song_version(&t);
@@ -769,6 +800,7 @@ impl Controller {
         }
         // A new track's clear the last one's.
         self.push_marks();
+        self.together_host_check();
     }
 
     /// "at 180.2s of 200s" for the current track, for the log.

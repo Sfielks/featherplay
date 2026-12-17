@@ -870,6 +870,8 @@ pub fn on_event(ev: UiEvent) {
         } => sidebar::played(&place, &label, &track),
         UiEvent::LocalApi(notice) => pages::settings::local_api_changed(&ctx, notice),
         UiEvent::Playlist(e) => pages::playlist::tools::event(&ctx, e),
+        // Listen together has no window part yet: the board waits for the owner's OK.
+        UiEvent::Together(_) | UiEvent::TogetherNotice(_) => {}
     }
     // The first page is up once the session is known and its loads have landed.
     updates::page_settled(&ctx);

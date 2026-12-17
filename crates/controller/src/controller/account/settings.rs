@@ -13,7 +13,7 @@ use featherplay_store::{
 
 use super::start_presence;
 use crate::controller::{
-    Controller, UiEvent, compressor, equalizer_bands, prefs, skip_silences, stream_quality,
+    Controller, UiEvent, compressor, equalizer_bands, skip_silences, stream_quality,
 };
 use crate::presence;
 
@@ -310,25 +310,25 @@ impl Controller {
             Change::PreferSongVersions(_)
             | Change::SkipNonMusicInRadio(_)
             | Change::ScrobbleOtherMedia(_) => {
-                self.input(Input::SetPrefs(prefs(&self.settings)));
+                self.input(Input::SetPrefs(self.playback_prefs()));
                 self.scrobblers.set_options(&self.settings);
             }
             // The autoplay tracks not played yet go when it's turned off.
-            Change::Autoplay(_) => self.input(Input::SetPrefs(prefs(&self.settings))),
+            Change::Autoplay(_) => self.input(Input::SetPrefs(self.playback_prefs())),
             Change::SkipDisliked(_) | Change::FadeOnSkip(_) => {
-                self.input(Input::SetPrefs(prefs(&self.settings)))
+                self.input(Input::SetPrefs(self.playback_prefs()))
             }
             // From the next song's end; the decoders start finding where songs end.
             Change::Crossfade(n) => {
                 self.audio.set_crossfade(n > 0);
-                self.input(Input::SetPrefs(prefs(&self.settings)));
+                self.input(Input::SetPrefs(self.playback_prefs()));
             }
             // Heard within ~30 ms. Scrobbling counts the song's time from the next tick;
             // the bar, Discord and the media card follow the new rate.
             Change::PlaybackSpeed(_) => {
                 self.audio
                     .set_speed(crate::controller::playback_speed(&self.settings));
-                self.input(Input::SetPrefs(prefs(&self.settings)));
+                self.input(Input::SetPrefs(self.playback_prefs()));
                 self.push_now_playing();
             }
             // At once, without a fade, and the volume comes back.
@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn the_playback_settings_reach_the_player_and_the_audio_bus() {
         let mut s = Settings::default();
-        let p = prefs(&s);
+        let p = crate::controller::prefs(&s);
         assert_eq!(p.list_end, ListEnd::Autoplay, "autoplay on");
         assert_eq!((p.crossfade, p.fade_on_skip), (None, false), "no crossfade");
         assert_eq!(p.speed_percent, 100);
@@ -696,7 +696,7 @@ mod tests {
         s.playback_speed = 75;
         s.equalizer = Equalizer::Bass;
         s.equalizer_bands = [1, 1, 1, 1, 1];
-        let p = prefs(&s);
+        let p = crate::controller::prefs(&s);
         assert_eq!(p.list_end, ListEnd::Restart, "autoplay off");
         assert_eq!(
             (p.crossfade, p.fade_on_skip),
