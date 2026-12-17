@@ -1210,10 +1210,12 @@ export component BottomBar inherits Rectangle {
     // inset), so a short title still makes a target that's easy to hit and lines up with
     // the page. A narrow bar keeps 12 px of it, and the transport's room.
     Rectangle {
-        property <length> text-w: max(min(root.title-w, title-text.preferred-width), min(root.left-w, artist-text.preferred-width));
+        // The button keeps to `left-w` beside the time row (a wider one would light up over the
+        // elapsed time); only the title's text runs on past it, to `title-w`.
+        property <length> text-w: min(root.left-w, max(title-text.preferred-width, artist-text.preferred-width));
         x: 8px;
         y: 8px;
-        width: root.titled ? min(76px + root.title-w + 12px, max(Theme.sidebar-w - Theme.bar-inset - 8px, 76px + self.text-w + 24px)) : 64px;
+        width: root.titled ? min(76px + root.left-w + 12px, max(Theme.sidebar-w - Theme.bar-inset - 8px, 76px + self.text-w + 24px)) : 64px;
         height: root.height - (root.show-times ? 16px : 28px);
         border-radius: Theme.bar-layer ? Theme.r-s : Theme.r-l - 4px;
         background: Player.has-track ? Theme.state(ota.pressed, ota.has-hover) : transparent;

@@ -100,8 +100,8 @@ fn span(scene: &Scene, name: &str) -> Option<(f32, f32)> {
 
 /// The bar at 1000 px (the narrowest that keeps every group) on Windows (a tray, so no mini
 /// player button) with the sleep timer running for `minutes`: (Repeat's right edge, where the
-/// right-hand side starts (the sleep timer's pill), the title's right edge, the time row's
-/// left edge).
+/// right-hand side starts (the sleep timer's pill), the title's right edge, and where the title
+/// must stop: 16 px before Shuffle, as the title's line sits beside the transport row).
 fn narrow_bar(minutes: u32) -> (Scene, [f32; 4]) {
     const NARROW: u32 = 1000;
     let scene = Scene::new(NARROW, H, true, false).expect("scene");
@@ -122,16 +122,15 @@ fn narrow_bar(minutes: u32) -> (Scene, [f32; 4]) {
     let right_start = edge("Sleep timer").0;
     let title = scene.ui.global::<Player>().get_title();
     let title_end = edge(&title).1;
-    // The elapsed time (44 px) and its gap (12 px) before the seek line.
-    let time_start = edge("Seek").0 - 44.0 - 12.0;
-    (scene, [repeat_end, right_start, title_end, time_start])
+    let title_room = edge("Shuffle off").0 - 16.0;
+    (scene, [repeat_end, right_start, title_end, title_room])
 }
 
 /// On Windows at 1000 px, a three-digit time left still shows on the pill (the
 /// shorter form), and the bar keeps its spacing.
 #[test]
 fn at_the_narrowest_window_a_three_digit_sleep_timer_shows_its_minutes() {
-    let (scene, [repeat_end, right_start, title_end, time_start]) = narrow_bar(135);
+    let (scene, [repeat_end, right_start, title_end, title_room]) = narrow_bar(135);
     assert!(
         span(&scene, "135 min").is_some(),
         "the pill doesn't read 135 min"
@@ -144,5 +143,5 @@ fn at_the_narrowest_window_a_three_digit_sleep_timer_shows_its_minutes() {
         right_start - repeat_end >= 8.0,
         "{repeat_end} / {right_start}"
     );
-    assert!(title_end <= time_start, "{title_end} / {time_start}");
+    assert!(title_end <= title_room, "{title_end} / {title_room}");
 }

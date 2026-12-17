@@ -303,13 +303,14 @@ fn the_bar_gives_up_its_groups_in_order_and_nothing_overlaps() {
         let title_end = edge(&title).1;
         let shuffle_start = edge("Shuffle off").0;
         let repeat_end = edge("Repeat off").1;
-        // The times (44 px) and their gaps (12 px) either side of the seek line.
+        // The end time (44 px) and its gap (12 px) after the seek line.
         let seek = edge("Seek");
-        let (time_start, time_end) = (seek.0 - 56.0, seek.1 + 56.0);
+        let time_end = seek.1 + 56.0;
+        // The title's line sits beside the transport row: it may run past the time row's
+        // start, to 16 px before Shuffle.
         assert!(
-            title_end <= time_start && title_end < shuffle_start,
-            "{case}: the title ends at {title_end}, the time row starts at {time_start}, \
-             Shuffle at {shuffle_start}"
+            title_end <= shuffle_start - 16.0,
+            "{case}: the title ends at {title_end}, Shuffle starts at {shuffle_start}"
         );
         assert!(
             right_start - repeat_end >= 8.0 && right_start - time_end >= 8.0,
