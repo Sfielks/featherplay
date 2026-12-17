@@ -163,8 +163,8 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
       <img src=".github/readme/tile-lyrics.png" width="100%" alt="Now playing with synced lyrics beside the cover: the line being sung glows, the lines around it fade.">
       <h3>Lyrics, up close</h3>
       Synced lyrics from LRCLIB or YouTube Music, in the cover's colour. Click a line to jump
-      there. Word-by-word timing, a translation, Latin letters for other scripts, karaoke one
-      line at a time, and a strip over other apps when you want them.
+      there. Word-by-word timing, a translation, Latin letters for other scripts, big-screen
+      karaoke, and a strip over other apps when you want them.
     </td>
     <td width="50%" valign="top">
       <img src=".github/readme/tile-library.png" width="100%" alt="Library's Albums as a grid of covers, with the sidebar and its playlists beside it.">

@@ -119,9 +119,11 @@ Every feature, with its keys and where its setting is. The
 - Immersive mode, the button beside Translate and Romanize (or the same ⋯ menu), fills the
   screen with the song and its lyrics: the controls fade away and the pointer hides, and both
   come back for a few seconds when you move the mouse. The button opens its modes: Regular
-  full screen, with the cover and every line, or Karaoke, one synced line at a time centred on
-  the stage without the cover (its translation or romanization under it, short instrumental
-  gaps shown by the same quiet cue, the text larger in big windows). The stage fades between
+  full screen, with the cover and every line, or Karaoke, the synced line being sung large and
+  centred on the stage without the cover, sized to the screen (up to 84 px at Medium, 81 px on
+  a 4K screen at 150 %), with the next line waiting dimmed below it and gliding up into place
+  (its translation or romanization under it, short instrumental gaps shown by the same quiet
+  cue). The stage fades between
   the two. Switching modes stays full screen, and the mode chosen is kept for the session; the
   menu's exit row, `Esc`, or leaving the lyrics or Now playing ends it.
 - Desktop lyrics (Settings > Lyrics, the tray menu or `Ctrl+Shift+L`; off by default) show
@@ -265,16 +267,18 @@ All off until you turn them on, except Match song volumes.
   beside the title and the visualizer gets a lane of its own, a quiet well between them and the
   right-hand buttons; in a window under about 1050 px the bar keeps its usual layout and the
   visualizer runs as a thin strip along the bar's foot. Both fade out at their ends. Bars show
-  the spectrum from bass on the left to treble on the right, fitted to the lane, lit at the top,
-  each with its peak as a faint column joined to it; Line draws the phase-locked waveform as a
-  crisp core over a soft halo and a mirrored echo, gently fading out on pause or silence. Both
+  the spectrum from bass on the left to treble on the right, fitted to the lane 12 px apart,
+  lit at the top, each with its peak as a faint column joined to it, and resting as a floor of
+  short stubs when paused; Line draws the phase-locked waveform, smoothed, as a crisp core over
+  a soft halo and a faint echo, gently fading out on pause or silence to a quiet midline. Both
   carry a gentle hue sweep from the cover's or chosen accent (gold and orange sweep toward red,
   never olive; with black-and-white art, the theme's own accent softened), and follow the
   sound after the equalizer but not the volume. With Windows' animation effects
   off it draws nothing (the choice is kept). In immersive mode it runs along the window's foot
-  while the controls are away (in karaoke as a horizon under the line, mirrored from the
-  centre with bass in the middle and fading out well before the corners), and gives way to the
-  bar's own when they come back.
+  while the controls are away (in karaoke as the stage's floor under the line: mirrored from
+  the centre with bass in the middle, at full height across the middle and fading out well
+  before the corners, taller on big screens, in the cover's colour lifted to read on its
+  field), and gives way to the bar's own when they come back.
   It reads the sound only while it draws: a song plays and the window shows.
 - **Accessibility** (Settings > Window): **Zoom** scales everything in featherplay from 80% to
   150% in steps of 10 (also `Ctrl+Shift+=`, `Ctrl+Shift+-` and `Ctrl+Shift+0`, with a toast

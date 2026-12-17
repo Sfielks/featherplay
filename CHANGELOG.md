@@ -125,12 +125,14 @@ Notable changes to featherplay, newest first. The format follows
 - **Karaoke mode, and a menu of immersive modes** (by [ios7jbpro](https://github.com/ios7jbpro),
   [#39](https://github.com/candygoogy/featherplay/pull/39)): the full-screen button in the lyrics header
   now opens a menu with **Regular full screen** (as before: the cover and every line) and
-  **Karaoke** (one synced line at a time, centred on the stage without the cover, its
-  translation or romanization under it, word timing, glow and instrumental breaks kept, short
-  gaps with the same quiet cue as the regular view). Its text grows with large windows, the
-  stage fades into and out of it instead of cutting, and a line gives way to the next a little
-  sooner. With the player bar visualizer on, karaoke draws it as a horizon under the line:
-  mirrored from the centre, bass in the middle, fading out well before the corners.
+  **Karaoke** (the synced line being sung, large and centred on the stage without the cover,
+  with the next line waiting dimmed below it and gliding up into place; its translation or
+  romanization under it, word timing, glow and instrumental breaks kept, short gaps with the
+  same quiet cue as the regular view). Its text is sized to the screen (81 px on a 4K screen at
+  150 %), the stage fades into and out of it instead of cutting, and a line gives way to the
+  next a little sooner. With the player bar visualizer on, karaoke draws it as the stage's
+  floor under the line: mirrored from the centre, bass in the middle, taller on big screens, in
+  the cover's colour, fading out well before the corners.
   Switching modes stays in full screen, Up/Down/Home/End/Enter work in the menu, Escape closes
   it before leaving immersive mode, and the ⋯ menu's row follows the same mode for the rest of
   the session. Karaoke is offered only for synced lyrics; a song that loses them falls back to
@@ -161,7 +163,8 @@ Notable changes to featherplay, newest first. The format follows
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport
   moves beside the title and the bars or line get a lane of their own (a thin strip along the
   bar's foot in narrow windows), lit at the top, without the dashed peak caps, and coloured
-  from the theme's accent instead of grey with black-and-white art.
+  from the theme's accent instead of grey with black-and-white art. Bars are chunkier and rest
+  as a low floor when paused; Line is smoother, with a quiet midline at rest.
 - **A paused track leaves your Discord status after 1 minute instead of 10**, and Clear after a
   pause can now be set to Right away. A timeout you picked yourself stays as it was.
 - **Menus open faster and motion is calmer**: menus unfold in 160 ms with their items standing
