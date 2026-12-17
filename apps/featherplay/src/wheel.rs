@@ -480,10 +480,11 @@ pub fn install(ui: &AppWindow) {
                 crate::window_place::changed();
                 EventResult::Propagate
             }
-            // Moved to a screen of another scale: covers come at it.
+            // Moved to a screen of another scale: covers come at it, zoomed as the window
+            // draws (winit's factor is the system's alone).
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(ctx) = crate::app::Ctx::get() {
-                    ctx.set_scale(*scale_factor as f32);
+                    ctx.set_scale(crate::window_place::zoomed(*scale_factor as f32));
                 }
                 EventResult::Propagate
             }

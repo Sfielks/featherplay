@@ -53,12 +53,19 @@ fn the_card_zooms_reduces_motion_and_sets_contrast_mono_and_balance() {
     scene.settle();
     assert_eq!(data.get_zoom(), 110);
     assert_eq!(i_slint_backend_winit::zoom(), 1.1);
+    // Covers are decoded at the zoomed scale, as the window draws them.
+    let covers_scale = || featherplay::app::Ctx::get().expect("ctx").covers.scale();
+    assert_eq!(covers_scale(), 1.1, "covers at the zoom");
+    // A move to a 150 % screen (winit says the system's 1.5) takes the zoom along too.
+    assert_eq!(featherplay::window_place::zoomed(1.5), 1.5 * 1.1_f32);
     let (ctrl, shift): (SharedString, SharedString) = (Key::Control.into(), Key::Shift.into());
     chord(&scene, &[ctrl.clone(), shift.clone(), "=".into()]);
     assert_eq!(data.get_zoom(), 120, "Ctrl+Shift+= zooms in");
+    assert_eq!(covers_scale(), 1.2, "covers at the zoom");
     chord(&scene, &[ctrl.clone(), shift.clone(), "0".into()]);
     assert_eq!(data.get_zoom(), 100, "Ctrl+Shift+0 resets");
     assert_eq!(i_slint_backend_winit::zoom(), 1.0);
+    assert_eq!(covers_scale(), 1.0, "covers back at the screen's scale");
 
     theme.set_motion(true);
     data.invoke_pick_reduce_motion(1);

@@ -118,7 +118,21 @@ pub fn opening_scale(
     monitors: &[Monitor],
 ) -> Option<f32> {
     let (min, _) = layout(ui);
-    rules::opening_scale(saved, monitors, min, frame()).map(|s| s * zoom() as f32)
+    rules::opening_scale(saved, monitors, min, frame()).map(zoomed)
+}
+
+/// A screen's scale (the system's) as the window draws at it, the zoom's included: Slint's own
+/// scale factor (`i_slint_backend_winit`'s change 8). Covers are decoded at it, whatever set
+/// it: the start (`opening_scale`), a move to another screen (`wheel`) or a zoom step.
+pub fn zoomed(system: f32) -> f32 {
+    system * zoom() as f32
+}
+
+/// The system's scale of the screen `w` is on, without the zoom: winit's, or offscreen (where
+/// the zoom doesn't move the window, `apply_zoom`) the window's own.
+pub fn screen_scale(w: &slint::Window) -> f32 {
+    w.with_winit_window(|w| w.scale_factor() as f32)
+        .unwrap_or_else(|| w.scale_factor())
 }
 
 /// The main window has been made (its handle is known), hidden: one to open maximised is

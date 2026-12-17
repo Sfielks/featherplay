@@ -735,6 +735,11 @@ impl Covers {
         true
     }
 
+    /// The scale covers are decoded at (`set_scale`).
+    pub fn scale(&self) -> f32 {
+        self.0.scale.get()
+    }
+
     /// Calls `done` with the cover, square (centre-cropped) at `px` logical pixels: at once
     /// from memory, or later on the UI thread. Nothing is called if it can't be loaded.
     pub fn load(&self, url: &str, px: u32, done: impl FnOnce(Image) + 'static) {

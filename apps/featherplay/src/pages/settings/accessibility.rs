@@ -4,7 +4,8 @@
 //! The zoom is Slint's scale factor times the zoom, set in the vendored winit backend
 //! (`i_slint_backend_winit::set_zoom`, its change 8): every window made after it opens zoomed,
 //! and a change moves the windows already open (`apply_zoom`), which keep their size on screen
-//! while their content lays out again. Ctrl+Shift+= and - step it, Ctrl+Shift+0 resets it
+//! while their content lays out again, and the covers are decoded again at the new scale
+//! (`Ctx::set_scale`, `window_place::zoomed`). Ctrl+Shift+= and - step it, Ctrl+Shift+0 resets it
 //! (`app.slint`'s keys, through `SettingsData.step-zoom`).
 
 use std::rc::Rc;
@@ -62,8 +63,11 @@ pub fn step_zoom(ctx: &Ctx, step: i32, toast: bool) {
     }
     if let Some(ui) = ctx.window() {
         ui.global::<SettingsData>().set_zoom(i32::from(zoom));
+        // Covers come at the new zoom, as the window draws.
+        let system = crate::window_place::screen_scale(ui.window());
         zoom_at_start(zoom);
         i_slint_backend_winit::apply_zoom(ui.window());
+        ctx.set_scale(crate::window_place::zoomed(system));
         crate::mini::zoom_changed();
         crate::desktop_lyrics::zoom_changed();
         crate::quick_search::zoom_changed();
