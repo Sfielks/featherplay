@@ -328,3 +328,47 @@ fn a_toast_behind_the_selection_bar_starts_its_time_when_it_shows() {
     wait(&scene, 1_000);
     assert!(!toast.get_open());
 }
+
+#[test]
+fn removed_rows_close_their_gap_and_undo_opens_it_again() {
+    let scene = own_playlist();
+    // Motion on, as the app runs (the scene starts still, for renders).
+    let theme = scene.ui.global::<featherplay::ui::Theme>();
+    theme.set_still(false);
+    theme.set_motion(true);
+    let data = scene.ui.global::<PlaylistData>();
+    let row_y = |i: usize| {
+        let row = data.get_tracks().row_data(i).expect("row");
+        label::rect(&label::find(&scene, &format!("{}, {}", row.title, row.artist)).expect("row"))
+            .origin
+            .y
+    };
+    let place = row_y(1);
+    let below = row_y(2);
+    offscreen::freeze_clock();
+    click_row(&scene, 1, false);
+    support::run_for(scene.ui.window(), 300);
+    scene.take_actions();
+    label::press(&scene, "Remove");
+    let (id, items) = removal(&scene);
+    // The row under the one removed starts where it was, then glides up into its place.
+    support::run_for(scene.ui.window(), 16);
+    let mid = row_y(1);
+    assert!(mid > place && mid < below, "{place} < {mid} < {below}");
+    support::run_for(scene.ui.window(), 300);
+    assert_eq!(row_y(1), place);
+
+    // Undo: it starts at the place it took, and glides down to make room.
+    let playlist = featherplay_core::model::PlaylistId(data.get_id().to_string());
+    app::on_event(UiEvent::Playlist(PlaylistEvent::RemovalUndone {
+        id,
+        playlist,
+        items,
+    }));
+    scene.run_queued();
+    support::run_for(scene.ui.window(), 16);
+    let mid = row_y(2);
+    assert!(mid > place && mid < below, "{place} < {mid} < {below}");
+    support::run_for(scene.ui.window(), 300);
+    assert_eq!(row_y(2), below);
+}

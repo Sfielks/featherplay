@@ -11,6 +11,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use featherplay_controller::playlist_edit::{Removed, remove_rows};
 use featherplay_controller::playlist_tools::{
@@ -22,7 +23,7 @@ use featherplay_core::{tr, trn};
 use featherplay_ytm::EntryId;
 use featherplay_ytm::PlaylistPrivacy;
 use featherplay_ytm::convert::bare_playlist_id;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::{OPENED, reorder, with_list};
 use crate::app::Ctx;
@@ -56,6 +57,7 @@ thread_local! {
     static WHOLE: RefCell<Whole> = RefCell::default();
     static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
+    static GLIDE: Timer = Timer::default();
 }
 
 /// Once at startup: connect Find, the sort and the selection bar.
@@ -389,13 +391,53 @@ fn remove_picked(ctx: &Rc<Ctx>) {
     );
 }
 
-/// The whole playlist changed (a removal, or its rows back): the rows and the header follow.
+/// The whole playlist changed (a removal, or its rows back): the rows and the header follow,
+/// the rows that moved gliding from where they were.
 fn rows_changed(ctx: &Rc<Ctx>) {
-    with_list(|l| show_view(ctx, l));
+    let before: Vec<*const Track> =
+        with_list(|l| l.tracks().iter().map(Rc::as_ptr).collect()).unwrap_or_default();
+    let moved = with_list(|l| {
+        show_view(ctx, l);
+        moved_rows(&before, &l.tracks())
+    });
     if let Some(ui) = ctx.window() {
         WHOLE.with_borrow(|w| super::set_meta(&ui, &w.tracks));
+        glide(&ui.global::<PlaylistData>(), moved.unwrap_or_default());
     }
 }
+
+/// How many places up each row in `now` moved from where it was in `before` (a row new to
+/// the list, 0).
+fn moved_rows(before: &[*const Track], now: &[Rc<Track>]) -> Vec<i32> {
+    let was: std::collections::HashMap<*const Track, usize> =
+        before.iter().enumerate().map(|(i, &t)| (t, i)).collect();
+    let place = |i: usize| i32::try_from(i).unwrap_or(i32::MAX);
+    (now.iter().enumerate())
+        .map(|(j, t)| was.get(&Rc::as_ptr(t)).map_or(0, |&i| place(i) - place(j)))
+        .collect()
+}
+
+/// The rows start where they were (`moved`) and glide to their places, from now on the
+/// animation clock (`Theme.t-rows`); one timer ends it.
+fn glide(data: &PlaylistData, moved: Vec<i32>) {
+    if moved.iter().all(|&m| m == 0) {
+        return;
+    }
+    let now = i_slint_core::animations::current_tick().as_millis();
+    data.set_moved(ModelRc::new(VecModel::from(moved)));
+    data.set_glide_from(i64::try_from(now).unwrap_or(i64::MAX));
+    data.set_gliding(true);
+    GLIDE.with(|t| {
+        t.start(TimerMode::SingleShot, GLIDE_FOR, || {
+            if let Some(ui) = Ctx::get().and_then(|c| c.window()) {
+                ui.global::<PlaylistData>().set_gliding(false);
+            }
+        });
+    });
+}
+
+/// Past the rows' glide (`Theme.t-rows`, 150 ms), with a frame to spare.
+const GLIDE_FOR: Duration = Duration::from_millis(170);
 
 /// Leaving the playlist page: a removal held for it goes out now.
 pub fn left(ctx: &Ctx) {

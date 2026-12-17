@@ -586,6 +586,7 @@ export global Theme {
     out property <duration> t-page: fading ? (motion ? 200ms : 120ms) : 0ms;  // page enter
     out property <duration> t-panel: moving ? 240ms : 0ms;                    // Up next slide
     out property <duration> t-expand: moving ? 220ms : 0ms;                   // unfolding in place: a row's detail, Settings' expanders
+    out property <duration> t-rows: moving ? 150ms : 0ms;                     // a list's rows closing or opening a gap (a playlist's Remove and Undo)
     out property <duration> t-unfold: moving ? 160ms : 0ms;                   // every menu opening (`MenuPanel`), with `Curves.ease-out`
     out property <duration> t-cover: fading ? 240ms : 0ms;                    // cover crossfade
     out property <duration> t-toast: fading ? (motion ? 220ms : 120ms) : 0ms;

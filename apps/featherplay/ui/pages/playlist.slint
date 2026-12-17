@@ -110,6 +110,11 @@ export global PlaylistData {
     in property <[string]> dates;
     // Ctrl+F: counted up, the list scrolls to Find and it takes the keys.
     in-out property <int> find-asked;
+    // A removal or its Undo: how many places each row shown moved (up is positive); while
+    // `gliding`, they glide from there to their own from `glide-from` (`animation-tick()`).
+    in property <[int]> moved;
+    in property <bool> gliding;
+    in property <duration> glide-from;
     // Rows are picked, not dragged: the selection bar shows.
     out property <bool> picking: self.tools && self.picked-count > 0 && !self.dragging;
     // The selection bar's actions on the rows picked.
@@ -389,6 +394,11 @@ export component PlaylistPage inherits Rectangle {
             for t[i] in PlaylistData.tracks: Rectangle {
                 height: (i == 0 ? root.rows-top : 0px) + Theme.row-h + (i == PlaylistData.tracks.length - 1 ? Theme.page-end : 0px);
                 init => { PlaylistData.cover-needed(i); }
+                // A removal or Undo: the row starts where it was and glides to its place (cubic
+                // ease-out), the rows closing the gap or opening it. Timed from the change
+                // rather than from a first frame, which may come later.
+                property <float> left: PlaylistData.gliding && Theme.t-rows > 0ms ? pow(1 - clamp((animation-tick() - PlaylistData.glide-from) / Theme.t-rows, 0, 1), 3) : 0;
+                property <length> shift: self.left * PlaylistData.moved[i] * Theme.row-h;
                 if i == 0: Header {
                     x: 0;
                     y: 0;
@@ -396,7 +406,7 @@ export component PlaylistPage inherits Rectangle {
                 }
                 SongListRow {
                     x: root.pad - 8px;
-                    y: i == 0 ? root.rows-top : 0px;
+                    y: (i == 0 ? root.rows-top : 0px) + parent.shift;
                     width: parent.width - 2 * root.pad + 16px;
                     track: t;
                     added: PlaylistData.dates[i];
