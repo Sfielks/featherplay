@@ -1573,7 +1573,8 @@ fn signed_out_history() -> String {
         "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
             "content": { "sectionListRenderer": { "contents": [{ "itemSectionRenderer": {
                 "contents": [{ "messageRenderer": {
-                    "text": { "runs": [{ "text": "Sign in to view your history" }] }
+                    "text": { "runs": [{ "text": "Sign in to view your history" }] },
+                    "button": { "buttonRenderer": { "navigationEndpoint": { "signInEndpoint": {} } } }
                 } }]
             } }] } }
         } }] } }
@@ -1587,6 +1588,22 @@ fn a_signed_out_history_is_auth_expired() {
         convert::history(&signed_out_history()),
         Err(ApiError::AuthExpired)
     );
+}
+
+/// A signed-in account's empty or paused history can show a message too, with no sign-in
+/// button: no days, not a refusal.
+#[test]
+fn an_empty_history_with_a_message_has_no_days() {
+    let page = json!({
+        "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
+            "content": { "sectionListRenderer": { "contents": [{ "itemSectionRenderer": {
+                "contents": [{ "messageRenderer": {
+                    "text": { "runs": [{ "text": "Your history is empty" }] }
+                } }]
+            } }] } }
+        } }] } }
+    });
+    assert_eq!(convert::history(&page.to_string()), Ok(Vec::new()));
 }
 
 #[test]

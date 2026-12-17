@@ -9,7 +9,7 @@ use super::{check_error, json, layout, logged_in_of, no_contents, non_empty, tex
 use crate::{ApiError, HistoryDay};
 
 /// The listening history (`FEmusic_history`): one shelf of song rows per day, newest first.
-/// Signed out, the page only asks to sign in: `AuthExpired`.
+/// Signed out, the page only asks to sign in (a message with a sign-in button): `AuthExpired`.
 pub fn history(raw: &str) -> Result<Vec<HistoryDay>, ApiError> {
     let v = json(raw)?;
     if logged_in_of(&v) == Some(false) {
@@ -45,9 +45,11 @@ pub fn history(raw: &str) -> Result<Vec<HistoryDay>, ApiError> {
             (!tracks.is_empty()).then_some(HistoryDay { title, tracks })
         })
         .collect();
+    // Only a message with a sign-in button asks to sign in: an empty or paused history can
+    // show a message too, and is no days, not a refusal.
     let asks_to_sign_in = sections.iter().any(|s| {
         s.pointer("/itemSectionRenderer/contents/0/messageRenderer")
-            .is_some()
+            .is_some_and(|m| m.to_string().contains(r#""signInEndpoint""#))
     });
     if days.is_empty() && asks_to_sign_in {
         return Err(ApiError::AuthExpired);
@@ -55,8 +57,8 @@ pub fn history(raw: &str) -> Result<Vec<HistoryDay>, ApiError> {
     Ok(days)
 }
 
-/// A history page that only asks to sign in (`history`'s `AuthExpired`), even with no
-/// signed-out flag: a refusal to renew and check, as a 401/403 is. A page without a message
+/// A history page that only asks to sign in (`history`'s `AuthExpired`: a message with a
+/// sign-in button), even with no signed-out flag: a refusal to renew and check, as a 401/403 is. A page without a message
 /// isn't parsed for it.
 pub(crate) fn history_asks_to_sign_in(raw: &str) -> bool {
     raw.contains(r#""messageRenderer""#) && matches!(history(raw), Err(ApiError::AuthExpired))

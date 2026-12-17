@@ -667,7 +667,9 @@ fn history_asking_to_sign_in() -> String {
     serde_json::json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{
         "tabRenderer": { "content": { "sectionListRenderer": { "contents": [{
             "itemSectionRenderer": { "contents": [{ "messageRenderer": {
-                "text": { "runs": [{ "text": "Sign in to view your history" }] } } }] } }] } } }
+                "text": { "runs": [{ "text": "Sign in to view your history" }] },
+                "button": { "buttonRenderer": { "navigationEndpoint": { "signInEndpoint": {} } } }
+            } }] } }] } } }
     }] } } })
     .to_string()
 }
