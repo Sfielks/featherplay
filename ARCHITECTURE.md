@@ -524,7 +524,7 @@ after another on `featherplay-writes`, so the newer copy lands last.
 | `{cache}/resolver/` | The native resolver's `state.json`, preprocessed players (`players/`), and `health.json` (the clients off for SABR-only answers, until when) | `crates/streams/src/native.rs`, `crates/streams/src/health.rs` |
 | `{cache}/yt-dlp-cache/`, `{cache}/deno-dir/` | The helpers' own caches | `crates/streams/src/ytdlp.rs`, `crates/streams/src/sidecars.rs` |
 | `{cache}/tmp/` | Audio being downloaded; stale files cleared at start | `crates/audio/src/tmp.rs` |
-| `{cache}/updates/`, `{cache}/update-check.json` | A downloaded setup and the last update check | `crates/controller/src/updates.rs`, `crates/controller/src/updates/install.rs` |
+| `{cache}/updates/`, `{cache}/update-check.json` | A downloaded setup (AppImage, package) and the last update check | `crates/controller/src/updates.rs`, `crates/controller/src/updates/install.rs` |
 | `{cache}/webview2/`, `{cache}/signin-*` | The WebView2 sign-in profile; a browser sign-in's temporary profile (on Linux, a Snap's or a Flatpak's is `featherplay-signin-*` in `~/snap/<name>/common` or `~/.var/app/<app id>/cache`, which its sandbox reaches) | `apps/featherplay/src/pages/sign_in.rs`, `apps/featherplay/src/pages/sign_in/browser/profile.rs`, `crates/platform/src/linux/browsers.rs` (`Sandbox::profiles`) |
 
 Outside these folders, **Start when you sign in** keeps one entry the system runs at
@@ -713,11 +713,20 @@ the release's `featherplay-<arch>.AppImage` and checks it the same way. "Restart
 writes it beside the running AppImage, flushes it, gives it the old file's permissions and
 renames it over the old one (`platform::installer::replace_file`), then starts it once
 featherplay has quit. A copy from the `.tar.gz` only announces a new version, with the
-release's page. So does a copy the `.deb` or `.rpm` installed, which a package manager owns
-and the app can't replace, but its "Get it" downloads the newer package of its own format
-(`Release::get_url`): `updates::Kind::Package` is detected by the marker the package puts
-beside its binary, `<prefix>/share/featherplay/package` saying `deb` or `rpm`
-(`install::package_at`). `packaging/linux/build-linux.sh` makes the Linux files, and
+release's page. A copy the `.deb` or `.rpm` installed, which a package manager owns and the
+app can't replace, downloads the newer package of its own format and architecture
+(`install::package_name`) the same way, into `{cache}/updates/`, and offers "Install update"
+(About's banner B10, the toast). That hands the file to the desktop's installer
+(`install::open_package`): the default app for its MIME type (`xdg-mime query default`, or
+`gio mime`; an archive manager doesn't count, `install::pick_handler`), opened with `gio
+open` (`xdg-open` without gio), as arguments, never through a shell and never with sudo or
+pkexec. featherplay keeps running; the installer replaces it, and the next start (no longer
+older than the release) deletes the package as it deletes a used setup. With no installer, or
+one that fails, the app's sheet (`ui/package_sheet.slint`) shows `install::install_command`
+(`sudo apt install` / `sudo dnf install` and the path, quoted for a shell) with Copy. With
+automatic installs off, "Get it" downloads the package in the browser (`Release::get_url`).
+`updates::Kind::Package` is detected by the marker the package puts beside its binary,
+`<prefix>/share/featherplay/package` saying `deb` or `rpm` (`install::package_at`). `packaging/linux/build-linux.sh` makes the Linux files, and
 `build-packages.sh` the two packages from the same staged files with `dpkg-deb` and
 `rpmbuild` (no maintainer scripts: the distributions' triggers refresh the desktop database
 and the icon cache). The AppImage also

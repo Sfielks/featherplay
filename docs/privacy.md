@@ -17,8 +17,11 @@ the rest is a static website. It connects to:
   first run (on Linux, yt-dlp comes from GitHub only);
 - **GitHub, for featherplay's own updates**, with Check for updates on (the default): once a
   day, and when songs keep failing to play, it asks whether a newer featherplay is out or a
-  known playback problem is open, and sends nothing but the app's version. The installed copy
-  and the AppImage then download the new version from the release;
+  known playback problem is open, and sends nothing but the app's version. The installed copy,
+  the AppImage and the `.deb` or `.rpm` copy then download the new version from the release
+  (the setup, the AppImage, or the package of the same kind) into featherplay's cache, only
+  from the project's release files on GitHub, and only after the release's signed checksums
+  match. A package goes to your desktop's installer when you click Install update;
 - **Lyrictified** (api.lyrictified.xyz, a lyrics service run by an independent developer) and
   **Unison** (Better Lyrics' community lyrics, unison.betterlyrics.org), for lyrics timed by
   the word, only with **Lyrics timed by the word** on (Settings > Lyrics or the lyrics' ⋯

@@ -51,8 +51,15 @@ sudo dnf install ./featherplay-*.x86_64.rpm     # Fedora
 
 It puts `featherplay` in `/usr/bin` and its desktop entry, icons and `featherplay://` links
 in the system's folders, and recommends the Noto fonts for other scripts and emoji. A package
-can't replace itself: featherplay tells you when a new version is out, and **Get it**
-downloads the newer package, which you install the same way. To remove it, turn off **Start
+can't replace itself, and featherplay never asks for your password. When a new version is
+out, it downloads the newer package of the same kind into its cache (checked against the
+release's signed checksums, like the AppImage), then offers **Install update**: your
+desktop's installer (GNOME Software, Discover and the like) opens it, asks for your password
+and puts it in place, while featherplay keeps playing. The next start is the new version, and
+the downloaded package is deleted. If nothing on your desktop installs packages, a sheet shows
+the command to type instead (`sudo apt install /…/featherplay_X_amd64.deb`, or `sudo dnf
+install` for the .rpm), with Copy. With **Install updates automatically** off (Settings >
+Account), **Get it** downloads the newer package in your browser. To remove it, turn off **Start
 when you log in** (Settings > Window) if it's on, then `sudo apt remove featherplay` or
 `sudo dnf remove featherplay`; your settings, cache and keyring items stay until you delete
 them (see the AppImage's steps). These are plain files on the release, not a package

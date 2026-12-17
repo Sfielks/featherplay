@@ -134,8 +134,12 @@ Notable changes to featherplay, newest first. The format follows
   aarch64, beside the AppImage and the `.tar.gz` (`sudo apt install ./featherplay_*_amd64.deb`,
   `sudo dnf install ./featherplay-*.x86_64.rpm`). They install featherplay in `/usr/bin` with
   its desktop entry, icons and `featherplay://` links, ask for the libraries it needs and
-  recommend the Noto fonts. A package can't replace itself, so its copy tells you of a new
-  version and **Get it** downloads the newer package of the same kind. Signed with the other
+  recommend the Noto fonts. A package can't replace itself, so its copy downloads the newer
+  package of the same kind in the background, checked like the AppImage (signed checksums,
+  sha256), then offers **Install update**, which hands it to your desktop's installer (GNOME
+  Software, Discover, …); featherplay keeps playing, and the next start is the new version.
+  With no installer for packages, a sheet gives the `apt` or `dnf` command to copy. With
+  **Install updates automatically** off, **Get it** downloads the package. Signed with the other
   files in `SHA256SUMS.txt`, and installed, started and removed on Ubuntu, Debian and Fedora by
   the Linux rigs. `featherplay --version` prints the version.
 

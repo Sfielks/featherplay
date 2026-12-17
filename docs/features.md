@@ -206,6 +206,11 @@ All off until you turn them on, except Match song volumes.
   the entry follows the AppImage if you move it. If AppImageLauncher or Gear Lever already
   added it, the switch says so and leaves their entry alone. On Linux, a first start follows
   the desktop's light or dark style (**Appearance**: System).
+- Updates come signed from the project's releases: the installed copy and the Linux AppImage
+  download the new version and offer **Restart to update**; a copy from the Linux `.deb` or
+  `.rpm` downloads the newer package and offers **Install update**, which opens it in your
+  desktop's installer while featherplay keeps playing (with no installer, it shows the `apt`
+  or `dnf` command to copy).
 - **Draw with** (Settings > Window > Performance, Windows only) switches the main window live
   between your graphics card (Direct3D 12, the default, for smoother scrolling and animation)
   and the processor (less memory); if the graphics card can't be used, it falls back to the
