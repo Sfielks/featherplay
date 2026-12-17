@@ -87,8 +87,8 @@ every day and leaves the rest out.
   </tr>
 </table>
 
-Pear does much more. If you rely on Music Together, picture-in-picture or a full-window
-visualizer, Pear is the better choice, and if you watch the videos, use YouTube Music itself.
+Pear does much more. If you rely on picture-in-picture or a full-window visualizer, Pear is
+the better choice, and if you watch the videos, use YouTube Music itself.
 
 ## How light?
 
@@ -217,6 +217,8 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
   or a list. Pin anything to the top of the sidebar, or fold it to its icons (`Ctrl+B`).
 - Make, rename and delete playlists, and drag their songs into a new order. Save albums and
   playlists to your library, subscribe to artists, go from a song to its artist or album, and copy any song's or page's link.
+- In a playlist, find a song (`Ctrl+F`), sort by title, artist or date added, and pick several
+  songs to play next, add to a playlist or remove together, with Undo. Up next saves as a playlist.
 - Search filters by songs, videos, albums, artists and playlists. Quick search, once you turn
   it on, opens a small search box over whatever app you're in.
 
@@ -229,6 +231,12 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
 - Only the audio, from YouTube Music's Opus stream. It opens paused, with your queue, song and
   position, and never starts on its own.
 - A sleep timer, and "Not for me" to skip a song and dislike it.
+- Block an artist, or skip explicit songs (Settings > Playback): radio, autoplay and playlists
+  pass over them, and a song you pick still plays.
+- **Play on** sends the music to a speaker on your network (TVs, AV receivers and network
+  speakers that speak DLNA), with the equalizer still on it, or to another output of this PC.
+- **Sync by tapping**, in the lyrics menu, fixes lyrics that drift, such as a sped-up version's:
+  click the lines as you hear them start.
 
 ### Shape the sound
 
@@ -249,6 +257,8 @@ seconds; songs of one album play with no gap.
 - Discord status and the local API are off until you turn them on; the local API is
   compatible with Pear's, with [Amuse](docs/local-api.md#amuse) support.
 - Switch between your Google accounts and their brand channels.
+- **Listen together**: start a room, send its link or code, and friends hear the same song at
+  the same moment, each in their own featherplay.
 
 ### Make it yours
 
@@ -258,6 +268,8 @@ seconds; songs of one album play with no gap.
   graphics card; **Mica** on Windows 11.
 - A **player bar visualizer**, Bars or Line in a lane beside the controls, off by default.
 - featherplay's own title bar or Windows', and Compact, Standard or Large cards.
+- **Accessibility**, in Settings > Window: zoom from 80% to 150%, Reduce motion, a High
+  contrast theme, and Mono and Balance.
 - English or Português (Brasil), following your system's language unless you pick one.
 
 </details>
