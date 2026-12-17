@@ -12,7 +12,7 @@ featherplay. Plugin by plugin, as of today:
 | Discord Rich Presence | **Built in**, off by default, with Pear's options: status text, time display, links, the Play song button, clear after a pause (after a minute by default, or right away), reconnect automatically, and an optional custom app ID. |
 | Synced Lyrics | **Built in.** LRCLIB and YouTube Music's own timed lyrics, plus optional word-timed lyrics (Lyrictified and Unison), with plain lyrics as the fallback; click a line to jump to it. Three text sizes, glow and depth on Windows with the graphics card, a full-screen mode and a karaoke mode of one line at a time, the timing moved per song, other lyrics chosen from LRCLIB, desktop lyrics in a strip above other apps, and lyrics in the tray's mini player; translation into the app's language (or another of its languages) and romanization of lyrics in another script, both off by default. A setting turns lyrics off completely. |
 | Notifications | **Built in.** Track-change notifications, off by default (Settings > Window). |
-| Custom Output Device | **Built in.** Pick the device in Settings > Sound; if it disappears, playback pauses and moves to the default one, or plays on there with Keep playing when the output device changes. |
+| Custom Output Device | **Built in.** Pick the device in Settings > Sound; if it disappears, playback pauses and moves to the default one, or plays on there with Keep playing when the output device changes. Speakers on your network (DLNA) are there too, and in the player bar's Play on menu. |
 | Exponential Volume | **Built in.** The volume slider follows a perceptual curve. |
 | Precise Volume | **Built in**, as Volume step (Settings > Playback): 1, 2, 5 or 10 % for each turn of the mouse wheel over the player bar or press of Up or Down. The volume shows above the slider, or above the bar in a narrow window, while it changes. |
 | Disable Autoplay | **Built in.** featherplay restores your last session paused and never starts playing by itself. |
@@ -36,4 +36,4 @@ featherplay. Plugin by plugin, as of today:
 | Video Quality Changer, Captions Selector | Not needed: there is no video. |
 | Visualizer | **Partly**, off by default: Settings > Window > Player bar visualizer draws Bars (the spectrum) or Line (the waveform) in a lane of its own in the player bar, and as a horizon under the line in karaoke. No full-window visualizer. |
 | Picture-in-picture, Clock | Later. |
-| Music Together | No. |
+| Music Together | **Built in**, as Listen together: start a room from the song menu and send its link or code. Everyone in it hears the same song at the same moment, each featherplay playing it from its own account; only the host pauses and skips, unless the host lets everyone. Only the room's state goes through featherplay's relay ([Privacy](privacy.md#listen-together)). |

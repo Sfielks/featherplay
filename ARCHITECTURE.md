@@ -585,7 +585,11 @@ featherplay. Three parts:
   (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out; the
   host skips one only when its room says so and more than half of the guests can't play it
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
-  (`suggest_lock`).
+  (`suggest_lock`). When the host's connection drops, the relay says how long it waits
+  (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment
+  (`host_due`). The test `tests/it/together.rs` runs two controllers in one room on a
+  stand-in relay (hyper's upgrade and the socket's own frames, `relay_side`, feature
+  `test-support`).
 - **Join links** (`apps/featherplay/src/instance.rs`): the Windows installer registers
   `featherplay://` for the user (`[Registry]` in `packaging/windows/featherplay.iss`) and the
   Linux desktop file declares `x-scheme-handler/featherplay`, so a link starts featherplay
@@ -605,7 +609,9 @@ featherplay. Three parts:
   box's error or the confirm; the confirm drops further `Ask`s while it's open, so a page
   opening links in a loop can't stack questions. A guest of a room only the host controls
   loses the bar's Shuffle, Previous, Next and Repeat (`Together.controls-hidden`) and sees
-  why it sits a song out under Now playing's title. The defaults live in Settings ›
+  why it sits a song out under Now playing's title. While the host is away, the details count
+  its wait down ("Waiting for Alex to come back… 1:52"), once a second only while they're
+  open. The pill presses as the Lyrics pill does (0.96, then the release spring). The defaults live in Settings ›
   Playback › Listen together (the relay's address shows there only when a settings file
   names another). Snapshots: `listen-*`, `now-playing-listen-guest`.
 
