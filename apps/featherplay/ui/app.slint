@@ -519,6 +519,29 @@ export component AppWindow inherits Window {
     // A menu, a popup or a dialog is open over the window: the transport keys and Ctrl+/ wait.
     property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || PlayOn.open || Together.details-open || Together.share-open || Together.join != 0 || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
 
+    // A zoom change closes the menus and popups: they were placed for the old zoom (a menu
+    // keeps the window coordinates it opened at), and reopened they sit at their button again.
+    // Dialogs stay, centred in the window at any zoom.
+    property <int> zoom: SettingsData.zoom;
+    changed zoom => {
+        if SongMenu.open || ItemMenu.open || PlaylistMenu.open || AlbumMenu.open || AccountMenu.open || LyricsMenu.open || ImmersiveMenu.open || ChoiceMenu.open || PlayOn.open || Sleep.open || Player.speed-open || Frame.volume-open || Together.details-open {
+            SongMenu.close();
+            ItemMenu.close();
+            PlaylistMenu.close();
+            AlbumMenu.close();
+            AccountMenu.close();
+            LyricsMenu.close();
+            ImmersiveMenu.close();
+            ChoiceMenu.close(false);
+            PlayOn.open = false;
+            Sleep.open = false;
+            Player.speed-open = false;
+            Frame.volume-open = false;
+            Together.details-open = false;
+            keys.focus();
+        }
+    }
+
     // Full-screen controls behave like a video player's: entering and every real pointer move
     // gives them three seconds. A popup pauses the countdown, so it never loses its opener.
     property <int> immersive-revealed: Immersive.revealed;

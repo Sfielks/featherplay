@@ -273,7 +273,8 @@ All off until you turn them on, except Match song volumes.
   150% in steps of 10 (also `Ctrl+Shift+=`, `Ctrl+Shift+-` and `Ctrl+Shift+0`, with a toast
   saying the zoom): text, sidebar, rows and the player bar together, the mini player, the
   desktop lyrics and the quick search with them. The window keeps its size on screen and lays
-  out again, so a large zoom on a small screen brings the narrow layouts. **Reduce motion**
+  out again, so a large zoom on a small screen brings the narrow layouts; a menu or popup open
+  then closes, to open again at its button. **Reduce motion**
   (System, On, Off) overrides Windows' animation effects for featherplay: On keeps short fades
   and drops movement and scaling, as the window does with them off. **High contrast** picks the
   High contrast theme for the appearance shown (black and white, every text level 7:1 or more,

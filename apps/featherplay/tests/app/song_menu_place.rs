@@ -3,10 +3,12 @@
 use featherplay::controller::Action;
 use featherplay::offscreen;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{AppWindow, Nav, PageKind, Player, QueueData, SongMenu, Theme, TrackRow};
+use featherplay::ui::{
+    AppWindow, Nav, PageKind, PlayOn, Player, QueueData, SettingsData, SongMenu, Theme, TrackRow,
+};
 use slint::{ComponentHandle, LogicalPosition, Model};
 
-use crate::support::{click, label};
+use crate::support::{self, click, label};
 
 /// The panel swallows clicks on its padding; a click anywhere else closes the menu. So a
 /// click 3 px inside the panel's left edge, at `y`, tells whether the panel covers `y`.
@@ -191,4 +193,38 @@ fn song_links_open_the_selected_queue_rows_pages_without_playing_it() {
             | Action::AddToQueue(_)
             | Action::Radio(_)
     )));
+}
+
+/// A zoom change closes the menus and popups open then: they were placed for the old zoom
+/// (the song menu keeps the window coordinates it opened at), and reopened they sit at their
+/// button again. The zoom set as Rust sets it (Settings, or the keys).
+#[test]
+fn a_zoom_change_closes_the_menus_and_popups() {
+    let _pump = offscreen::install().expect("platform");
+    let ui = AppWindow::new().expect("window");
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 900.0));
+    ui.global::<Theme>().set_still(true);
+    ui.show().expect("show");
+    let w = ui.window();
+    let menu = ui.global::<SongMenu>();
+    let settings = ui.global::<SettingsData>();
+    let play_on = ui.global::<PlayOn>();
+    settings.set_zoom(100);
+    support::run_for(w, 100);
+    let row = TrackRow {
+        id: "a".into(),
+        title: "Title".into(),
+        ..Default::default()
+    };
+    menu.invoke_show(row, 400.0, 300.0, 300.0);
+    play_on.set_open(true);
+    support::run_for(w, 100);
+    assert!(menu.get_open() && play_on.get_open());
+    settings.set_zoom(110);
+    support::run_for(w, 100);
+    assert!(
+        !menu.get_open(),
+        "the song menu stayed open through the zoom"
+    );
+    assert!(!play_on.get_open(), "Play on stayed open through the zoom");
 }
