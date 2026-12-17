@@ -158,6 +158,11 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Changed
 
+- **Animations on a 144 or 240 Hz screen draw at most 120 frames a second**: a menu unfolding,
+  a lyric line changing or a page sliding did as many frames as the screen refreshes, four times
+  a 60 Hz screen's work at 240 Hz, and at 4K some came out unevenly. They take as long as before
+  and a click answers as fast; screens at 120 Hz and below are unchanged.
+
 - **On Linux, a first start follows your desktop's light or dark style** (Appearance: System)
   instead of opening dark; an existing setting stays as it is.
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport

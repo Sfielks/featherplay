@@ -29,6 +29,23 @@ pub fn create_frame_throttle(
     }
 }
 
+// featherplay patch (change 9): animation frames come at most 120 times a second. On a 144 or
+// 240 Hz screen every animation otherwise draws its frames at the display's rate, two to four
+// times the work of a 60 Hz one, and a 4K frame that can't finish in the 4.2 ms of a 240 Hz tick
+// comes out unevenly. In microseconds, so 120 Hz is 8.333 ms, not a truncated 8 ms that drifts
+// against the screen's ticks.
+const MAX_FRAME_MILLIHERTZ: u64 = 120_000;
+
+/// The time between animation frames on a screen refreshing `millihertz` times a second (60 Hz
+/// when unknown), no shorter than `MAX_FRAME_MILLIHERTZ` allows.
+fn frame_interval(millihertz: Option<u32>) -> std::time::Duration {
+    let millihertz = millihertz
+        .filter(|&millihertz| millihertz != 0)
+        .map_or(60_000, u64::from)
+        .min(MAX_FRAME_MILLIHERTZ);
+    std::time::Duration::from_micros(1_000_000_000 / millihertz)
+}
+
 pub trait FrameThrottle {
     fn request_throttled_redraw(&self, winit_window: &winit::window::Window);
 }
@@ -50,15 +67,11 @@ impl FrameThrottle for TimerBasedFrameThrottle {
             return;
         }
         winit_window.request_redraw();
-        let refresh_interval_millihertz = winit_window
-            .current_monitor()
-            .and_then(|monitor| monitor.refresh_rate_millihertz())
-            .filter(|&millihertz| millihertz != 0)
-            .unwrap_or(60000) as u64;
+        let interval = frame_interval(
+            winit_window.current_monitor().and_then(|monitor| monitor.refresh_rate_millihertz()),
+        );
         let window_adapter = self.window_adapter.clone();
         let timer = Rc::downgrade(&self.timer);
-        let interval =
-            std::time::Duration::from_millis((1000 * 1000) / refresh_interval_millihertz);
         self.timer.start(TimerMode::Repeated, interval, move || {
             let Some(adapter) = window_adapter.upgrade() else { return };
             if adapter.pending_redraw()
@@ -92,3 +105,4 @@ impl FrameThrottle for WinitBasedFrameThrottle {
         winit_window.request_redraw();
     }
 }
+
