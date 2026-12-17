@@ -1388,3 +1388,22 @@ fn writes_of_one_file_at_once_all_succeed() {
         .collect();
     assert_eq!(names, ["lyrics.json"]);
 }
+
+/// A hand edit that broke the TOML (a duplicate key) isn't overwritten by the defaults that
+/// load instead: it's kept aside, byte for byte, through the next save.
+#[test]
+fn a_settings_file_that_isnt_toml_is_kept_aside_before_the_defaults_save() {
+    let home = TestHome::new("settings-broken");
+    let p = home.paths();
+    fs::create_dir_all(&p.config).unwrap();
+    let broken = "volume = 0.5\nvolume = 0.6\nrelay = \"wss://relay.example\"\n";
+    fs::write(p.config.join("settings.toml"), broken).unwrap();
+
+    let s = Settings::load(&p);
+    assert_eq!(s, Settings::default());
+    s.save(&p).unwrap();
+    let kept = home::named(&p.config, "settings.toml.broken-");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(fs::read_to_string(&kept[0]).unwrap(), broken);
+    assert_eq!(Settings::load(&p), s, "the new file loads");
+}

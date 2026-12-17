@@ -15,6 +15,11 @@ pub mod stats;
 pub mod window_place;
 
 pub use atomic::write as write_atomic;
+
+/// Where a JSON file stops parsing, without its contents, for the log.
+pub(crate) fn json_where(e: &serde_json::Error) -> String {
+    format!("not valid JSON at line {}, column {}", e.line(), e.column())
+}
 pub use desktop_lyrics::{DesktopLyrics, StripPlace, StripSize};
 pub use filters::BlockedArtists;
 pub use library_cache::{LibraryCache, LibraryList};

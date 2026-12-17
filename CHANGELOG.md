@@ -216,6 +216,11 @@ Notable changes to featherplay, newest first. The format follows
 - **No double scrobbles after changing a Last.fm key or ListenBrainz token mid-send**: queued
   scrobbles on their way stay in the queue file until the service answers, and the new
   connection neither sends them again nor queues them twice.
+- **A settings file that can't be read is kept, not overwritten**: when `settings.toml`,
+  `lyrics.json` or `filters.json` doesn't parse (a hand edit with a duplicate key, say),
+  featherplay starts on the defaults as before, but first renames the file to
+  `<name>.broken-<date>-<time>` next to it and says so in the log, so your settings, lyrics
+  choices and blocked artists can be put back.
 
 ## [0.10.2] - 2026-12-14
 

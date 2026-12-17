@@ -1169,12 +1169,23 @@ impl Settings {
     /// uses no Ctrl+Alt+K.
     pub const QUICK_SEARCH_KEY: &str = "Ctrl+Alt+K";
 
-    /// Loads the settings. A missing or unreadable file, or one that isn't TOML, gives the
-    /// defaults; in a file that is, a value of the wrong type takes its default and the
+    /// Loads the settings. A missing file gives the defaults; so does an unreadable one or
+    /// one that isn't TOML, after it's put aside as `settings.toml.broken-<date>-<time>` (the
+    /// log says so), so the next save doesn't overwrite what the user had. In a file that is, a value of the wrong type takes its default and the
     /// other keys count (`salvage`). An older file is migrated first; a newer one keeps its
     /// schema number.
     pub fn load(p: &Paths) -> Settings {
-        let Some(mut table) = read_table(p) else {
+        let parse = |bytes: &[u8]| {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|e| format!("not UTF-8 after byte {}", e.valid_up_to()))?;
+            toml::from_str::<toml::Table>(text).map_err(|e| {
+                // Where, not what: the message quotes the line, values and all.
+                let at = e.span().map_or(0, |s| s.start);
+                let line = text[..at.min(text.len())].matches('\n').count() + 1;
+                format!("not valid TOML at line {line}")
+            })
+        };
+        let Some(mut table) = atomic::read_or_set_aside(&file(p), parse) else {
             return Settings::default();
         };
         let from = schema_of(&table);

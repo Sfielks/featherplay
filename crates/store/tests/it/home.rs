@@ -43,3 +43,19 @@ impl Drop for TestHome {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+/// The files in `dir` whose names start with `prefix`.
+pub fn named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(prefix))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}

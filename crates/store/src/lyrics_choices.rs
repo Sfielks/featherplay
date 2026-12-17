@@ -169,19 +169,21 @@ pub struct LyricsChoices {
 }
 
 impl LyricsChoices {
-    /// The choices saved last; none if there's no file or it can't be read.
+    /// The choices saved last; none if there's no file, or if it can't be read, which is
+    /// put aside first (`lyrics.json.broken-<date>-<time>`) so the next save doesn't
+    /// overwrite it. A song's entry that can't be read is skipped.
     pub fn load(paths: &Paths) -> LyricsChoices {
         let path = paths.config.join("lyrics.json");
-        let songs = fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<RawFile>(&b).ok())
-            .map(|f| {
-                f.songs
-                    .into_iter()
-                    .filter_map(|e| serde_json::from_value::<Entry>(e).ok())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let songs = atomic::read_or_set_aside(&path, |b| {
+            serde_json::from_slice::<RawFile>(b).map_err(|e| crate::json_where(&e))
+        })
+        .map(|f| {
+            f.songs
+                .into_iter()
+                .filter_map(|e| serde_json::from_value::<Entry>(e).ok())
+                .collect()
+        })
+        .unwrap_or_default();
         LyricsChoices { path, songs }
     }
 

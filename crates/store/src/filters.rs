@@ -46,10 +46,17 @@ pub struct BlockedArtists {
 }
 
 impl BlockedArtists {
-    /// The list saved last; empty if there's no file or it can't be read.
+    /// The list saved last; empty if there's no file, or if it can't be read, which is put
+    /// aside first (`filters.json.broken-<date>-<time>`) so the next block doesn't overwrite
+    /// it. An entry that can't be read is skipped.
     pub fn load(paths: &Paths) -> BlockedArtists {
         let path = paths.config.join("filters.json");
-        let artists = fs::read(&path).ok().map(|b| read(&b)).unwrap_or_default();
+        let artists = atomic::read_or_set_aside(&path, |b| {
+            serde_json::from_slice::<RawFile>(b)
+                .map(|_| read(b))
+                .map_err(|e| crate::json_where(&e))
+        })
+        .unwrap_or_default();
         BlockedArtists { path, artists }
     }
 

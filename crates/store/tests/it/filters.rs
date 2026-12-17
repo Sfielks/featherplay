@@ -79,3 +79,19 @@ proptest! {
         let _ = read(&bytes);
     }
 }
+
+#[test]
+fn a_file_that_isnt_json_is_kept_aside_before_the_next_block() {
+    let home = TestHome::new("filters-broken");
+    let paths = home.paths();
+    std::fs::create_dir_all(&paths.config).unwrap();
+    std::fs::write(paths.config.join("filters.json"), b"\xff\xfe garbage").unwrap();
+
+    let mut blocked = BlockedArtists::load(&paths);
+    assert!(blocked.artists.is_empty());
+    blocked.artists.push(artist(Some("UC1"), "One"));
+    blocked.save().unwrap();
+    let kept = crate::home::named(&paths.config, "filters.json.broken-");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"\xff\xfe garbage");
+}

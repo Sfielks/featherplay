@@ -175,3 +175,19 @@ proptest! {
         prop_assert!((MIN_SPEED..=MAX_SPEED).contains(&got.speed));
     }
 }
+
+#[test]
+fn a_damaged_choices_file_is_kept_aside_before_the_next_save() {
+    let home = TestHome::new("lyrics-broken");
+    let paths = home.paths();
+    std::fs::create_dir_all(&paths.config).unwrap();
+    std::fs::write(paths.config.join("lyrics.json"), b"{\"songs\": [").unwrap();
+
+    let mut choices = LyricsChoices::load(&paths);
+    assert!(choices.is_empty());
+    choices.set("a", nudge(200));
+    choices.save().unwrap();
+    let kept = crate::home::named(&paths.config, "lyrics.json.broken-");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"{\"songs\": [");
+}
