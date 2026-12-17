@@ -129,6 +129,8 @@ mod muda;
 pub use self::muda::set_other_menu_events;
 #[cfg(xdg_desktop_settings)]
 mod xdg_desktop_settings;
+// featherplay patch (change 8): the whole-window zoom.
+pub use winitwindowadapter::{apply_zoom, set_zoom, zoom};
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm_input_helper;

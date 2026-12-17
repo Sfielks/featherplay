@@ -51,6 +51,9 @@ featherplay-ytm = { path = "../../crates/ytm" }
 i-slint-renderer-skia = { workspace = true }
 # The dirty region type in that renderer's `RenderBuffer` trait.
 i-slint-core = { workspace = true }
+# The whole-window zoom (`apply_zoom`), and on Windows and macOS the tray's menu events, which
+# go to the one muda handler Slint's native menus share (vendor/i-slint-backend-winit/VENDORED.md).
+i-slint-backend-winit = { workspace = true }
 # Covers: decoded and resized off the UI thread; `--snapshot` writes PNGs.
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
 # Reads the HWND out of `slint::WindowHandle`; slint doesn't re-export the trait.
@@ -77,10 +80,6 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 # The user's colour themes, a TOML file each (`palettes::custom`); the store's own.
 toml = { workspace = true }
 
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-# The tray's menu events go to the one muda handler that Slint's native menus (the search
-# field's Cut, Copy, Paste, Select all) share (vendor/i-slint-backend-winit/VENDORED.md).
-i-slint-backend-winit = { workspace = true }
 
 [dev-dependencies]
 # The text layout cache's counters (`testing`), for `tests/app/list_text_measure.rs`.

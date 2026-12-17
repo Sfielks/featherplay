@@ -91,14 +91,74 @@ fn overriding_scale_factor() -> Option<f32> {
     })
 }
 
+// featherplay patch (change 8): a whole-window zoom on top of the system's scale factor.
+// Slint's factor is the system's times the zoom (unless `SLINT_SCALE_FACTOR` overrides it), so
+// a Slint logical pixel is `zoom` of winit's logical pixels.
+static ZOOM_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// The zoom every window of the process draws at (1.0 = the system's scale factor).
+pub fn zoom() -> f32 {
+    f32::from_bits(ZOOM_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Sets the zoom for windows created from now on; [`apply_zoom`] moves a window that exists.
+pub fn set_zoom(zoom: f32) {
+    let zoom = if zoom.is_finite() && zoom > 0. { zoom } else { 1. };
+    ZOOM_BITS.store(zoom.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Re-applies the zoom to a window that is already shown: Slint's scale factor changes and the
+/// window keeps its physical size, so its content lays out again in more or fewer logical pixels.
+pub fn apply_zoom(window: &i_slint_core::api::Window) {
+    if overriding_scale_factor().is_some() {
+        return;
+    }
+    let inner = WindowInner::from_pub(window);
+    let adapter = inner.window_adapter();
+    let Some(adapter) = adapter
+        .internal(i_slint_core::InternalToken)
+        .and_then(|wa| (wa as &dyn core::any::Any).downcast_ref::<WinitWindowAdapter>())
+    else {
+        return;
+    };
+    let Some(winit_window) = adapter.winit_window() else { return };
+    let scale_factor = winit_window.scale_factor() as f32 * zoom();
+    if window.dispatch_event_with_result(WindowEvent::ScaleFactorChanged { scale_factor }).is_ok() {
+        let _ = adapter.resize_event(winit_window.surface_size());
+        window.request_redraw();
+    }
+}
+
+/// Scales a winit logical size or position by the zoom (a Slint logical pixel to winit's).
+fn zoomed_size(size: winit::dpi::Size) -> winit::dpi::Size {
+    match size {
+        winit::dpi::Size::Logical(l) => {
+            let z = zoom() as f64;
+            winit::dpi::LogicalSize::new(l.width * z, l.height * z).into()
+        }
+        physical => physical,
+    }
+}
+
+/// See [`zoomed_size`].
+fn zoomed_position(position: winit::dpi::Position) -> winit::dpi::Position {
+    match position {
+        winit::dpi::Position::Logical(l) => {
+            let z = zoom() as f64;
+            winit::dpi::LogicalPosition::new(l.x * z, l.y * z).into()
+        }
+        physical => physical,
+    }
+}
+
 /// A logical size is in Slint's logical pixels, which are winit's unless `SLINT_SCALE_FACTOR`
 /// overrides the factor: then it is converted here, at Slint's factor, so winit does not
 /// convert it at the system's. Without the override the logical size is left to winit, which
-/// knows the monitor the window lands on before Slint does.
+/// knows the monitor the window lands on before Slint does (scaled by the zoom, change 8).
 fn size_for_winit(size: winit::dpi::Size) -> winit::dpi::Size {
     match overriding_scale_factor() {
         Some(sf) => size.to_physical::<u32>(sf as f64).into(),
-        None => size,
+        None => zoomed_size(size),
     }
 }
 
@@ -106,7 +166,7 @@ fn size_for_winit(size: winit::dpi::Size) -> winit::dpi::Size {
 fn position_for_winit(position: winit::dpi::Position) -> winit::dpi::Position {
     match overriding_scale_factor() {
         Some(sf) => position.to_physical::<i32>(sf as f64).into(),
-        None => position,
+        None => zoomed_position(position),
     }
 }
 
@@ -771,6 +831,18 @@ impl WinitWindowAdapter {
             window_attributes.inner_size = Some(preferred_size.into());
         }
 
+        // featherplay patch (change 8): Slint's logical sizes are `zoom` of winit's.
+        if overriding_scale_factor.is_none() && zoom() != 1. {
+            for size in [
+                &mut window_attributes.inner_size,
+                &mut window_attributes.min_inner_size,
+                &mut window_attributes.max_inner_size,
+            ] {
+                *size = size.map(zoomed_size);
+            }
+            window_attributes.position = window_attributes.position.map(zoomed_position);
+        }
+
         let winit_window =
             self.renderer.resume(active_event_loop, window_attributes, self.self_weak.clone())?;
         self.has_presentable_frame.set(false);
@@ -806,8 +878,9 @@ impl WinitWindowAdapter {
             }
         }
 
+        // featherplay patch (change 8): times the zoom.
         let scale_factor =
-            overriding_scale_factor.unwrap_or_else(|| winit_window.scale_factor() as f32);
+            overriding_scale_factor.unwrap_or_else(|| winit_window.scale_factor() as f32 * zoom());
         self.window()
             .dispatch_event_with_result(WindowEvent::ScaleFactorChanged { scale_factor })?;
 
@@ -1788,8 +1861,9 @@ impl WinitWindowAdapter {
             WinitWindowEvent::ScaleFactorChanged { scale_factor, inner_size_writer } => {
                 if std::env::var("SLINT_SCALE_FACTOR").is_err() {
                     self.window().dispatch_event_with_result(
+                        // featherplay patch (change 8): times the zoom.
                         corelib::platform::WindowEvent::ScaleFactorChanged {
-                            scale_factor: *scale_factor as f32,
+                            scale_factor: *scale_factor as f32 * zoom(),
                         },
                     )?;
                     if let Some(physical) = self.physical_size_before_scale_factor.take() {
