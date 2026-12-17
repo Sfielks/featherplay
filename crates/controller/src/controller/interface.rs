@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 
 use super::{
     AccountAction, LocalApiNotice, Mark, PlaylistAction, PlaylistEvent, QueueAction, QueueInfo,
-    SleepAction, SleepState, account,
+    SleepAction, SleepState, SpeakerAction, SpeakersState, account,
 };
 use crate::catalog::Catalog;
 use crate::place::Place;
@@ -96,6 +96,8 @@ pub enum Action {
     Sleep(SleepAction),
     /// Playlist tools: undoable song removal and saving the queue as a playlist.
     Playlist(PlaylistAction),
+    /// The Play on menu: find speakers while it's open, play on one, back to This PC.
+    Speakers(SpeakerAction),
     /// Settings › Stats: bring the ListenBrainz listens in, or stop bringing them in.
     PastListens(bool),
     /// A page's Try again while the stored session can't connect (`Source::Unreachable`):
@@ -299,6 +301,8 @@ pub enum UiEvent {
     Silences(Vec<Mark>),
     /// The sleep timer started, changed its minutes or fade, or stopped (`None`).
     Sleep(Option<SleepState>),
+    /// Play on speakers: the speakers found, the search, where playback goes.
+    Speakers(SpeakersState),
     /// A song played long enough to count (`scrobble::play_threshold`) from an album, a
     /// playlist or an artist (`place`, which Up next calls `label`): Home's Shortcuts
     /// suggest what's played.

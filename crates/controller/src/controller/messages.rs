@@ -62,6 +62,8 @@ pub(super) enum Msg {
     Help(Option<updates::Help>, Option<updates::Release>),
     /// Bringing the ListenBrainz listens in (`plays.rs`).
     PastListens(super::PastListens),
+    /// Play on speakers' answers (`speakers.rs`).
+    Speakers(super::speakers::SpeakerMsg),
     /// The Amuse endpoint started, or why not; the number is the start's (`start_amuse`).
     Amuse(
         u32,
@@ -101,6 +103,10 @@ impl Controller {
             }
             Msg::PastListens(p) => {
                 self.past_listens_news(p);
+                return;
+            }
+            Msg::Speakers(m) => {
+                self.speakers_message(m);
                 return;
             }
             Msg::HelpersWait(id) => {

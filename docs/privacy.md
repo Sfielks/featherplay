@@ -43,7 +43,12 @@ the rest is a static website. It connects to:
 - **Last.fm and ListenBrainz**, only if you connect them;
 - **Discord**, only if you turn on the status, through the Discord app on your own PC;
 - **featherplay's relay** for Listen together, only while you're in a room you started or
-  joined.
+  joined;
+- **Speakers on your own network** (DLNA), for Play on speakers: a search for them on the
+  local network (an SSDP multicast) only while the Play on menu is open, and while playing on
+  one, its control requests and the stream it fetches from featherplay. The stream is your
+  music as featherplay plays it, served on your local network only, at an address with a
+  random part, and only while that speaker plays. Nothing about it leaves your network.
 
 The DNS check in Copy diagnostics asks only your system's own resolver, and the
 [local API](local-api.md), off by default, sends nothing anywhere: it listens on 127.0.0.1 for

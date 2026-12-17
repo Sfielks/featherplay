@@ -211,7 +211,7 @@ impl Controller {
                 let level = fade_level(left, self.sleep.fade_span).unwrap_or(1.0);
                 self.sleep.quiet = true;
                 // The slider's value scaled: the engine's curve makes it an even fade.
-                self.audio.set_volume(self.slider_volume() * level);
+                self.audio.set_volume(self.engine_volume() * level);
             }
         }
         self.push_sleep(left);
@@ -245,7 +245,7 @@ impl Controller {
 
     fn sleep_volume_back(&mut self) {
         self.sleep.quiet = false;
-        self.audio.set_volume(self.slider_volume());
+        self.audio.set_volume(self.engine_volume());
     }
 
     /// The Fade out setting.

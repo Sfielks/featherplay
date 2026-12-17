@@ -71,6 +71,17 @@ it.
   (`crates/integrations/src/local_api/amuse.rs`). Reaching either from another PC, reading
   the Amuse endpoint from any other web page, controlling playback through it, or using the
   local API without its token is in scope.
+- Play on speakers (`crates/speakers`), featherplay's one listener off loopback. While a
+  DLNA speaker plays, an HTTP listener on the address that reaches it (not every interface)
+  serves the music as a WAV stream at one path with a 128-bit random token, `GET` and `HEAD`
+  only, four connections at most; it closes when playback leaves the speaker. The SSDP search
+  runs only while the Play on menu is open, from a port of its own (nothing binds port
+  1900). A speaker's description is fetched only from the address that answered the search,
+  and its control URLs must stay on that host (`crates/speakers/src/description.rs`); SOAP
+  requests go straight to the speaker, never through a proxy. Reading the stream without the
+  token, getting featherplay to fetch from or send requests to another host through a
+  search answer, or the listener outliving the session is in scope. Windows shows its
+  firewall prompt the first time the listener opens; featherplay changes no firewall rule.
 - The helpers. featherplay downloads yt-dlp and Deno on the first run and checks each file
   against a SHA256 hash pinned in its code (`crates/streams/src/sidecars.rs`), then lets
   yt-dlp update itself. A way to get featherplay to run a file that wasn't checked is in scope.

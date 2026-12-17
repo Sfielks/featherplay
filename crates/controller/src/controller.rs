@@ -32,6 +32,7 @@ mod session_file;
 mod silences;
 mod sleep;
 mod song_versions;
+mod speakers;
 mod startup;
 mod streams;
 mod together;
@@ -71,6 +72,7 @@ pub use queue::{
 pub use resolver::{ResolveFuture, TestResolver};
 pub use silences::Mark;
 pub use sleep::{SleepAction, SleepKind, SleepState};
+pub use speakers::{LostWhy, Speaker, SpeakerAction, SpeakerKind, SpeakerOutput, SpeakersState};
 pub use together::{Phase as TogetherPhase, SitOut, TogetherAction, TogetherNotice, TogetherView};
 
 use messages::Msg;
@@ -178,6 +180,8 @@ pub struct Controller {
     play_log: plays::PlayLog,
     /// Listen together's room (`together.rs`).
     together: together::Together,
+    /// Play on speakers (`speakers.rs`).
+    speakers: speakers::Speakers,
 }
 
 /// A future boxed in this crate.
@@ -217,7 +221,7 @@ impl Controller {
     }
 
     async fn run_here(mut self) {
-        self.audio.set_volume(self.slider_volume());
+        self.audio.set_volume(self.engine_volume());
         self.audio.set_equalizer(equalizer_bands(&self.settings));
         self.audio
             .set_compressor(compressor(self.settings.loudness));
@@ -294,6 +298,9 @@ impl Controller {
             // A held playlist removal's Undo deadline; no timer otherwise.
             let removal_due = self.playlist_removal_due();
             let removal_at = removal_due.map_or_else(tokio::time::Instant::now, Into::into);
+            // A search while the Play on menu is open, a speaker's state while on one.
+            let speakers_due = self.speakers.due();
+            let speakers_at = speakers_due.map_or_else(tokio::time::Instant::now, Into::into);
             tokio::select! {
                 pressed = &mut ctrl_c, if ctrl_c_live => {
                     if let Err(e) = pressed {
@@ -320,6 +327,9 @@ impl Controller {
                 _ = tokio::time::sleep_until(sleep_at), if sleep_due.is_some() => {}
                 _ = tokio::time::sleep_until(removal_at), if removal_due.is_some() => {
                     self.flush_due_playlist_removal();
+                }
+                _ = tokio::time::sleep_until(speakers_at), if speakers_due.is_some() => {
+                    self.speakers_due();
                 }
                 Some(msg) = self.rx.recv() => self.message(msg),
                 cmd = self.ui.commands.recv() => {
@@ -357,6 +367,7 @@ impl Controller {
         // Quitting leaves the room (a host's ends).
         self.together_leave(true);
         self.audio.pause();
+        self.speakers_quit().await;
         if let Some(listen) = self.player.leave() {
             self.listened(listen, true);
         }
@@ -480,6 +491,7 @@ impl Controller {
             Action::WakeOutput => self.audio.wake(),
             Action::Sleep(a) => self.sleep_action(a),
             Action::Playlist(a) => self.playlist_action(a),
+            Action::Speakers(a) => self.speaker_action(a),
             Action::PastListens(go) => self.past_listens(go),
             Action::TrimMemory => {
                 self.song_versions.prune_expired(Instant::now());
@@ -501,6 +513,14 @@ impl Controller {
         } else {
             0.0
         };
+        // On a speaker the slider is the speaker's own volume (`speakers.rs`).
+        if self.speakers.active() {
+            self.set_speaker_volume(value);
+            if save {
+                self.push_state();
+            }
+            return;
+        }
         self.audio.set_volume(value);
         self.volume = Some(value);
         if save {
@@ -542,6 +562,16 @@ impl Controller {
     /// The volume slider's value for this run.
     fn slider_volume(&self) -> f32 {
         self.volume.unwrap_or(self.settings.volume)
+    }
+
+    /// The volume the engine plays at: the slider's, or full on a speaker, whose own volume
+    /// the slider is then (each output keeps its own).
+    fn engine_volume(&self) -> f32 {
+        if self.speakers.active() {
+            1.0
+        } else {
+            self.slider_volume()
+        }
     }
 
     /// Feeds `first` to the player and runs the effects, including any inputs they produce.
@@ -782,7 +812,10 @@ impl Controller {
             shuffle: self.player.shuffle(),
             repeat: self.player.repeat(),
             radio: queue.is_radio(),
-            volume: self.slider_volume(),
+            volume: self
+                .speakers
+                .slider()
+                .unwrap_or_else(|| self.slider_volume()),
             queue: self.queue_info(),
             speed: playback_speed(&self.settings),
             crossfade: self

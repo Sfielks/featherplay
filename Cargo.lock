@@ -1549,6 +1549,7 @@ dependencies = [
  "featherplay-lyrics",
  "featherplay-platform",
  "featherplay-proxy",
+ "featherplay-speakers",
  "featherplay-store",
  "featherplay-streams",
  "featherplay-ytm",

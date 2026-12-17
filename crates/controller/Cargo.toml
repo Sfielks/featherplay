@@ -39,6 +39,8 @@ featherplay-platform = { path = "../platform" }
 # The proxy in use, for Copy diagnostics.
 featherplay-proxy = { path = "../proxy" }
 featherplay-store = { path = "../store" }
+# Play on speakers: DLNA renderers on the network (`controller/speakers.rs`).
+featherplay-speakers = { path = "../speakers" }
 # The stream resolver (`controller`), and the helpers' failures and the JavaScript engine
 # for Copy diagnostics.
 featherplay-streams = { path = "../streams" }

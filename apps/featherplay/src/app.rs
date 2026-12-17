@@ -872,6 +872,8 @@ pub fn on_event(ev: UiEvent) {
         UiEvent::Playlist(e) => pages::playlist::tools::event(&ctx, e),
         // Listen together has no window part yet: the board waits for the owner's OK.
         UiEvent::Together(_) | UiEvent::TogetherNotice(_) => {}
+        // Play on speakers has no window part yet: its menu comes with the design's build.
+        UiEvent::Speakers(_) => {}
     }
     // The first page is up once the session is known and its loads have landed.
     updates::page_settled(&ctx);

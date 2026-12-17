@@ -38,6 +38,14 @@ Notable changes to featherplay, newest first. The format follows
   up and asks before joining. Anything that isn't a join link is ignored. Uninstalling removes
   the registration. The portable copies (the exe, Scoop) don't register; paste the link into
   the Join box instead.
+
+- **Play on speakers, the engine** (its Play on menu comes in a later version): featherplay
+  finds DLNA speakers on the network (TVs, AV receivers, network speakers) and plays on one.
+  The speaker gets featherplay's own sound as an uncompressed stream, so the equalizer, Even
+  out loudness, Skip silence and SponsorBlock's skips all reach it, a few seconds late. The PC
+  goes quiet meanwhile, the speaker keeps its own volume, and if it goes away playback pauses
+  and comes back to this PC. Speakers are searched for only while the menu is open.
+
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,
   goes to the song's first artist or its album without touching what plays. Each shows only

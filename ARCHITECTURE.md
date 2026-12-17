@@ -14,7 +14,7 @@ this file does; when the two disagree, the code is right and this file needs fix
 | Folder | What's in it |
 |---|---|
 | `apps/featherplay` | The app: startup, the window and its pages (Rust in `src/`, Slint in `ui/`), the controller, and the app's own tests (`tests/app/`). |
-| `crates/*` | Twelve library crates: the music logic, the network clients, the audio engine, the stream resolver, saved state, the integrations, the platform layer and the app's logic that needs no window (the controller crate). None of them uses Slint. |
+| `crates/*` | Thirteen library crates: the music logic, the network clients, the audio engine, the stream resolver, saved state, the integrations, Play on speakers, the platform layer and the app's logic that needs no window (the controller crate). None of them uses Slint. |
 | `vendor/` | Four patched third-party crates, swapped in through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
 | `packaging/` | The Inno Setup installer, the Linux AppImage and archive (`packaging/linux/`), the winget and Scoop manifests, the third-party licence list, and the release signing scripts. |
 | `site/` | The website. |
@@ -352,6 +352,7 @@ has no palette. Settings' row and gallery are `apps/featherplay/src/pages/settin
 | The shared tokio runtime (multi-thread, at most 4 workers, `featherplay-tokio`) | Every async task: the controller (run with `block_on` on its thread), resolves, audio stream downloads, API calls, the UI's page loads (`Ctx::load`), cover fetches, the local API server. Cover decoding and audio chunk writes run on its blocking pool. | `app::run` |
 | `featherplay-audio` | The engine: voices, the output device, `AudioEvent`s (invoking the controller's sink directly and sharing `featherplay-tokio` for downloads) | `crates/audio/src/engine.rs` |
 | `featherplay-decode-<n>`, `featherplay-scan-<n>` | One decoder per loaded track; one silence scan per track | `crates/audio/src/voice.rs`, `crates/audio/src/scan.rs` |
+| `featherplay-remote` | While playing on a speaker, in place of the output device: pulls the mix through the master bus in real time for the speaker's stream, only while it listens | `crates/audio/src/remote.rs` |
 | cpal's output thread | The audio callback: ring to mixer to bus to device | `crates/audio/src/devices.rs` |
 | `player-js` | One QuickJS run: a player loaded for the resolves waiting on it, or a load | `crates/streams/src/js.rs` |
 | `featherplay-discord` | Discord's blocking IPC | `crates/controller/src/presence.rs` |
@@ -408,7 +409,8 @@ They talk like this:
 | `crates/listenbrainz` | `featherplay-listenbrainz` | ListenBrainz: now playing, listens, token checks | proxy |
 | `crates/lyrics` | `featherplay-lyrics` | LRC parsing, LRCLIB lookups and its text search ("Choose other lyrics"), lyrics timed by the word from Unison and Lyrictified (TTML and enhanced LRC; off by default), the check that two sources' lines agree (`agree.rs`), and optional batched translation and romanization | proxy |
 | `crates/integrations` | `featherplay-integrations` | Hotkeys (the three of Settings and the quick search's), SponsorBlock, Discord, the local API, and Listen together's room protocol and relay socket (`together.rs`, `together/socket.rs`); `UiCommand` and `NowPlaying`, which the platform's tray, media controls and thumb buttons map to and from; the tray's hover text and the track's toast | core, proxy, store, platform |
-| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and row picking (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, Listen together's rooms (`controller/together.rs`), the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics |
+| `crates/speakers` | `featherplay-speakers` | Play on speakers: DLNA renderers found by an SSDP search, their device descriptions, SOAP control (AVTransport, RenderingControl, ConnectionManager) and the HTTP stream of the app's mix | nothing of ours |
+| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and row picking (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, Listen together's rooms (`controller/together.rs`), the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics, speakers |
 | `apps/featherplay` | `featherplay` | Everything else: startup, the window, pages (including Listening Stats in `src/pages/stats.rs` and `ui/pages/stats.slint`, and a playlist's Find, sort and selection bar, and an own playlist's Remove with Undo, in `src/pages/playlist/tools.rs`), the window backdrop (`src/backdrop.rs`), cover colour and Now playing's field (`src/follow/`), the UI bridge, the update check's triggers and toasts, sign-in, the perf harness | all of the above, Slint |
 
 The rules: library crates never depend on Slint or on the app; the controller crate not on
@@ -419,8 +421,8 @@ exact pins and lints (`Cargo.toml`).
 ```
 featherplay (app) ─┬─ controller ─┬─ lastfm ────── proxy, core
                    │              ├─ listenbrainz ─ proxy
-                   │              └─ audio, integrations, lyrics, streams, ytm, store, proxy,
-                   │                 platform, core
+                   │              └─ audio, integrations, lyrics, speakers, streams, ytm, store,
+                   │                 proxy, platform, core
                    ├─ integrations ─┬─ store ── platform, core
                    │                ├─ proxy
                    │                ├─ platform
@@ -674,6 +676,44 @@ Both are off by default and listen on this PC only. `docs/local-api.md` is the u
 The controller drives both (`crates/controller/src/controller/local_api.rs`). The API's
 controls come in as `UiCommand`s, like the media keys, and what's playing goes out from
 the controller's state.
+
+## Play on speakers
+
+featherplay plays on DLNA (UPnP AV) renderers on the local network. The window has no part
+of it yet: the controller takes `Action::Speakers` (`SpeakerAction`: start and stop the
+search, connect, disconnect) and sends `UiEvent::Speakers` (`SpeakersState`: the speakers
+found, whether a search runs, where playback goes, `SpeakerOutput`).
+
+- **Finding them** (`crates/speakers/src/ssdp.rs`, `description.rs`): an SSDP `M-SEARCH`
+  for `MediaRenderer:1` from a port of its own, answers read for 2.5 s, then each device
+  description, fetched only from the address that answered and parsed for its name and its
+  AVTransport, RenderingControl and ConnectionManager control URLs (on that host only). The
+  controller searches while the Play on menu is open (again every 10 s), never otherwise.
+- **The sound** (`crates/audio/src/remote.rs`, `crates/speakers/src/serve.rs`): the
+  speaker plays the app's own mix, so the whole sound chain applies (equalizer, compressor,
+  Skip silence, crossfade, the controller's seeks and SponsorBlock skips). `AudioEngine::play_to`
+  swaps the engine's output for a `RemoteOut`: the `featherplay-remote` thread runs the
+  master bus at 44.1 kHz stereo in real time, but only while the speaker's connection
+  listens, and hands 16-bit chunks to it through a bounded channel (a slow reader holds the
+  mix back rather than losing samples). Paused, it sends silence, which keeps the speaker's
+  connection open. `StreamServer` serves them as an endless WAV (DLNA's `audio/L16` when the
+  speaker's `GetProtocolInfo` lists only that) on the address that routes to the speaker,
+  at a path with a random token, while the session lasts. PCM, not FLAC: no encoder in the
+  exe and no CPU spent, at 1.4 Mbit/s. The speaker's own buffer makes it a few seconds late.
+- **Control** (`crates/speakers/src/soap.rs`, `Renderer` in `lib.rs`): `SetAVTransportURI`
+  with DIDL-Lite metadata, `Play`, `Stop`, `GetTransportInfo`, `GetVolume`/`SetVolume`,
+  straight to the speaker (never through a proxy).
+- **The controller** (`crates/controller/src/controller/speakers.rs`): each output keeps
+  its own volume. On a speaker the engine plays at full level and the volume slider sets the
+  speaker's volume (one request at a time; not saved). While on one it asks the transport's
+  state every 5 s; two unanswered asks, or a stop it didn't send, and playback pauses and
+  comes back to the PC (`play_to(None, true)`, which sends `AudioEvent::DeviceLost`), with
+  `SpeakerOutput::Lost` for the window's toast with Resume.
+- **Windows Firewall:** the stream's listener is featherplay's only one off loopback, so
+  Windows asks the first time it opens. featherplay changes no rule. Declined, a speaker can
+  say it plays and never fetch the stream (gmediarender does): 10 s after it took the URL
+  with no fetch, playback comes back to the PC (`LostWhy::Unfetched`).
+- `speakers::Kind` has one value, `Dlna`; a second kind (Google Cast) would join it there.
 
 ## Target structure
 
