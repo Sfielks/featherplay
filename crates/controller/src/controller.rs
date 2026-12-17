@@ -226,6 +226,8 @@ impl Controller {
         self.audio
             .set_compressor(compressor(self.settings.loudness));
         self.audio.set_match_volumes(self.settings.match_volumes);
+        self.audio
+            .set_stereo(self.settings.mono, balance(&self.settings));
         self.audio.set_keep_playing_on_output_device_change(
             self.settings.keep_playing_on_output_device_change,
         );
@@ -971,6 +973,11 @@ fn equalizer_bands(s: &Settings) -> Option<[f32; 5]> {
 }
 
 /// What the audio engine drops for the "Skip silence" setting.
+/// The balance setting (tenths) as the bus's -1.0..=1.0.
+pub(crate) fn balance(s: &Settings) -> f32 {
+    f32::from(s.balance) / f32::from(Settings::BALANCE_MAX)
+}
+
 fn skip_silences(s: SkipSilence) -> featherplay_audio::SkipSilence {
     match s {
         SkipSilence::Off => featherplay_audio::SkipSilence::Off,

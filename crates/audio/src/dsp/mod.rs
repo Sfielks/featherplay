@@ -1,6 +1,7 @@
 //! The master bus: what every output callback does to the mix before converting it to the
 //! device's format. In order: the equalizer, the compressor ("Even out loudness"), the
-//! volume, and a safety limiter while either of the first two is on. One state serves every
+//! volume, a safety limiter while either of the first two is on, then Mono and the
+//! left/right balance (Settings > Accessibility), which only mix or lower the channels. One state serves every
 //! voice, so a later crossfade gets one equalizer and one compressor, as a master bus should.
 //!
 //! The settings reach the audio thread as atomics in `BusControls`, with a generation
@@ -32,6 +33,10 @@ pub(crate) struct BusControls {
     eq_on: AtomicBool,
     bands: [AtomicU32; 5],
     compressor: AtomicU8,
+    /// Mono: both channels in each ear.
+    mono: AtomicBool,
+    /// The balance, -1.0 (left only) to 1.0 (right only), as `f32` bits.
+    balance: AtomicU32,
     /// Bumped after each change of the equalizer or the compressor.
     generation: AtomicU32,
 }
@@ -43,6 +48,8 @@ impl Default for BusControls {
             eq_on: AtomicBool::new(false),
             bands: Default::default(),
             compressor: AtomicU8::new(0),
+            mono: AtomicBool::new(false),
+            balance: AtomicU32::new(0.0f32.to_bits()),
             generation: AtomicU32::new(0),
         }
     }
@@ -64,6 +71,29 @@ impl BusControls {
             a.store(b.to_bits(), Ordering::Relaxed);
         }
         self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Mono and the balance (-1.0 left only, 1.0 right only; clamped, NaN centred). Each
+    /// output glides to them within `FADE_FRAMES`.
+    pub fn set_stereo(&self, mono: bool, balance: f32) {
+        let balance = if balance.is_nan() {
+            0.0
+        } else {
+            balance.clamp(-1.0, 1.0)
+        };
+        self.mono.store(mono, Ordering::Relaxed);
+        self.balance.store(balance.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The channel gains and mono amount the balance and Mono ask for: `[left, right, mono]`.
+    fn stereo(&self) -> [f32; 3] {
+        let b = f32::from_bits(self.balance.load(Ordering::Relaxed));
+        let mono = if self.mono.load(Ordering::Relaxed) {
+            1.0
+        } else {
+            0.0
+        };
+        [(1.0 - b).min(1.0), (1.0 + b).min(1.0), mono]
     }
 
     pub fn set_compressor(&self, c: Compressor) {
@@ -174,6 +204,9 @@ pub(crate) struct Bus {
     rate: u32,
     scratch: Vec<f32>,
     old_scratch: Vec<f32>,
+    /// Where Mono and the balance are now (`BusControls::stereo`'s order), gliding to the
+    /// controls' values a step a frame.
+    stereo: [f32; 3],
 }
 
 /// The crossfade after a change: about 5 ms.
@@ -186,6 +219,7 @@ impl Bus {
         let mut chain = Chain::new(channels, rate);
         let (seen, bands, c) = controls.bus.read();
         chain.set(bands, c);
+        let stereo = controls.bus.stereo();
         Bus {
             controls,
             channels,
@@ -196,6 +230,7 @@ impl Bus {
             rate,
             scratch: vec![0.0; STEP_FRAMES * channels],
             old_scratch: vec![0.0; STEP_FRAMES * channels],
+            stereo,
         }
     }
 
@@ -208,6 +243,7 @@ impl Bus {
         );
         self.update();
         let gain = self.controls.bus.gain();
+        let stereo = self.controls.bus.stereo();
         for chunk in out.chunks_mut(self.scratch.len()) {
             let buf = &mut self.scratch[..chunk.len()];
             mix(buf);
@@ -218,6 +254,7 @@ impl Bus {
                 }
             }
             self.step(chunk.len(), gain);
+            self.stereo_step(chunk.len(), stereo);
             crate::scope::feed(&self.scratch[..chunk.len()], self.channels, gain, self.rate);
             for (d, &s) in chunk.iter_mut().zip(self.scratch.iter()) {
                 *d = T::from_sample_(s);
@@ -235,6 +272,33 @@ impl Bus {
         self.chain.set(bands, c);
         self.seen = seen;
         self.fading = FADE_FRAMES;
+    }
+
+    /// Mono and the balance on the first `len` samples of `scratch` (the first two channels),
+    /// gliding from where they were to `target` by `1 / FADE_FRAMES` a frame. Centred and
+    /// not mono, the samples stay bit-identical.
+    #[inline(never)]
+    fn stereo_step(&mut self, len: usize, target: [f32; 3]) {
+        if self.channels < 2 || (self.stereo == [1.0, 1.0, 0.0] && target == self.stereo) {
+            return;
+        }
+        let step = 1.0 / FADE_FRAMES as f32;
+        let mut now = self.stereo;
+        for frame in self.scratch[..len].chunks_exact_mut(self.channels) {
+            for (n, t) in now.iter_mut().zip(target) {
+                *n = if (t - *n).abs() <= step {
+                    t
+                } else {
+                    *n + step.copysign(t - *n)
+                };
+            }
+            let [lg, rg, mono] = now;
+            let (l, r) = (frame[0], frame[1]);
+            let mid = 0.5 * (l + r);
+            frame[0] = (l * (1.0 - mono) + mid * mono) * lg;
+            frame[1] = (r * (1.0 - mono) + mid * mono) * rg;
+        }
+        self.stereo = now;
     }
 
     /// Runs the first `len` samples of `scratch` through the chain, crossfading from the old
@@ -337,6 +401,47 @@ mod tests {
         bus.fill(from(input.clone().into_iter()), &mut out);
         let want: Vec<f32> = input.iter().map(|s| s * perceptual_gain(0.6)).collect();
         assert_eq!(out, want);
+    }
+
+    #[test]
+    fn mono_puts_both_channels_in_each_ear_and_balance_lowers_one_side() {
+        let controls = Arc::new(Controls::new());
+        controls.bus.set_stereo(true, 0.0);
+        let input = signal(2000, 0.8);
+        let mut bus = Bus::new(controls.clone(), 2, RATE);
+        let mut out = vec![0f32; input.len()];
+        bus.fill(from(input.clone().into_iter()), &mut out);
+        for (o, i) in out.chunks_exact(2).zip(input.chunks_exact(2)) {
+            let mid = 0.5 * (i[0] + i[1]);
+            assert_eq!((o[0], o[1]), (mid, mid));
+        }
+        // Balance 0.5 right: the left at half, the right as it was; the change glides in.
+        controls.bus.set_stereo(false, 0.5);
+        let mut source = from(std::iter::repeat(0.4f32));
+        bus.fill(&mut source, &mut out);
+        let first = (out[0], out[1]);
+        assert!(
+            first.0 > 0.39 && first.1 > 0.39,
+            "glides from mono, no jump: {first:?}"
+        );
+        let last = &out[out.len() - 2..];
+        assert_eq!(last, [0.4 * 0.5, 0.4]);
+        // Left only.
+        controls.bus.set_stereo(false, -1.0);
+        bus.fill(&mut source, &mut out);
+        assert_eq!(&out[out.len() - 2..], [0.4, 0.0]);
+    }
+
+    #[test]
+    fn a_centred_balance_without_mono_leaves_the_samples_bit_identical() {
+        let controls = Arc::new(Controls::new());
+        controls.bus.set_stereo(true, 0.3);
+        controls.bus.set_stereo(false, f32::NAN);
+        let input = signal(1500, 0.7);
+        let mut bus = Bus::new(controls, 2, RATE);
+        let mut out = vec![0f32; input.len()];
+        bus.fill(from(input.clone().into_iter()), &mut out);
+        assert_eq!(out, input);
     }
 
     #[test]

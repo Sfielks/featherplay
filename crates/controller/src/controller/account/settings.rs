@@ -6,9 +6,9 @@ use featherplay_core::tr;
 use featherplay_proxy::ProxyAuth;
 use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
-    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, Renderer, SecretKey,
-    Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace, delete_secret, get_secret,
-    set_secret,
+    DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, ReduceMotion,
+    Renderer, SecretKey, Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace,
+    delete_secret, get_secret, set_secret,
 };
 
 use super::start_presence;
@@ -158,6 +158,14 @@ pub enum Change {
     LyricsSize(LyricsSize),
     /// How large cards are in grids (the window applies it).
     CardSize(CardSize),
+    /// The whole window's zoom in percent (the window applies it).
+    Zoom(u8),
+    /// Reduce motion (the window applies it).
+    ReduceMotion(ReduceMotion),
+    /// Mono on the master bus.
+    Mono(bool),
+    /// The left/right balance in tenths, -10..=10.
+    Balance(i8),
     /// Where the main window was left (the window saves it as it settles and at quit).
     MainWindow(WindowPlace),
     /// The sidebar folded to its icon rail, or unfolded (the window applies it).
@@ -264,6 +272,12 @@ impl Change {
             Change::ProxyAuth(_) => {}
             Change::LyricsSize(v) => s.lyrics_size = v,
             Change::CardSize(v) => s.card_size = v,
+            Change::Zoom(v) => s.zoom = v,
+            Change::ReduceMotion(v) => s.reduce_motion = v,
+            Change::Mono(v) => s.mono = v,
+            Change::Balance(v) => {
+                s.balance = v.clamp(-Settings::BALANCE_MAX, Settings::BALANCE_MAX)
+            }
             Change::MainWindow(v) => s.main_window = Some(v),
             Change::SidebarCollapsed(v) => s.sidebar_collapsed = v,
             Change::BarVisualizer(v) => s.bar_visualizer = v,
@@ -346,6 +360,11 @@ impl Controller {
             Change::Loudness(l) => self.audio.set_compressor(compressor(l)),
             // The playing songs move to their new level within ~150 ms.
             Change::MatchVolumes(on) => self.audio.set_match_volumes(on),
+            // Heard within a device buffer, on speakers too.
+            Change::Mono(_) | Change::Balance(_) => self.audio.set_stereo(
+                self.settings.mono,
+                crate::controller::balance(&self.settings),
+            ),
             // From the next silence the decoder reaches.
             // The bar's marks follow at once.
             Change::SkipSilence(m) => {

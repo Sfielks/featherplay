@@ -516,6 +516,12 @@ impl AudioEngine {
         self.send(Msg::SilencesKnown(url.to_owned(), music_end));
     }
 
+    /// Mono and the left/right balance (-1.0 left only to 1.0 right only), on every output,
+    /// speakers included. Heard within one device buffer, gliding over ~5 ms.
+    pub fn set_stereo(&self, mono: bool, balance: f32) {
+        self.controls.bus.set_stereo(mono, balance);
+    }
+
     /// "Even out loudness". Heard within one device buffer (~50 ms).
     pub fn set_compressor(&self, c: Compressor) {
         self.controls.bus.set_compressor(c);
