@@ -333,18 +333,6 @@ impl Covers {
         self.cards_indices_sized(page, model, items, px, px);
     }
 
-    /// As `cards`, 16:9 at `width` logical pixels wide (centre-cropped, so a 4:3 video
-    /// thumbnail loses its letterbox): video tiles.
-    pub fn cards_wide(
-        &self,
-        page: PageKind,
-        model: &Rc<VecModel<CardItem>>,
-        urls: Vec<Option<String>>,
-        width: u32,
-    ) {
-        self.cards_sized(page, model, urls, width, wide_height(width));
-    }
-
     fn cards_sized(
         &self,
         page: PageKind,
