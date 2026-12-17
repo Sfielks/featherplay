@@ -139,20 +139,20 @@ impl Service {
 
     /// The addresses of type `kind` the service gives for `host`, and the shortest TTL
     /// among them.
-    async fn ask(&self, host: &str, kind: u64) -> Result<(Vec<IpAddr>, u64), String> {
-        let client = self.client().ok_or("no client")?;
+    async fn ask(&self, host: &str, kind: u64) -> Result<(Vec<IpAddr>, u64), Miss> {
+        let client = self.client().ok_or(Miss::Failed("no client".into()))?;
         let mut url = self.url.clone();
         url.query_pairs_mut()
             .append_pair("name", host)
             .append_pair("type", if kind == A { "A" } else { "AAAA" });
         let failed = |e: reqwest::Error| {
-            if e.is_timeout() {
+            Miss::Failed(if e.is_timeout() {
                 "timed out".to_string()
             } else if e.is_connect() {
                 "couldn't connect".to_string()
             } else {
                 e.without_url().to_string()
-            }
+            })
         };
         let answer = client
             .get(url)
@@ -161,16 +161,25 @@ impl Service {
             .await
             .map_err(failed)?;
         if !answer.status().is_success() {
-            return Err(format!("HTTP {}", answer.status().as_u16()));
+            return Err(Miss::Failed(format!("HTTP {}", answer.status().as_u16())));
         }
         let body = answer.bytes().await.map_err(failed)?;
-        let json: Value = serde_json::from_slice(&body).map_err(|e| format!("not JSON: {e}"))?;
-        records(&json, kind)
+        let json: Value =
+            serde_json::from_slice(&body).map_err(|e| Miss::Failed(format!("not JSON: {e}")))?;
+        // NXDOMAIN is an answer; SERVFAIL, REFUSED and the like say the service is unwell.
+        let no_such_name = json["Status"].as_u64() == Some(3);
+        records(&json, kind).map_err(|e| {
+            if no_such_name {
+                Miss::Answered(e)
+            } else {
+                Miss::Failed(e)
+            }
+        })
     }
 
     /// `host`'s IPv4 addresses, then its IPv6 ones (asked at once), and the shortest TTL.
     /// The IPv6 question may fail alone; the IPv4 one may not.
-    async fn lookup(&self, host: &str) -> Result<(Vec<IpAddr>, u64), String> {
+    async fn lookup(&self, host: &str) -> Result<(Vec<IpAddr>, u64), Miss> {
         let (v4, v6) = tokio::join!(self.ask(host, A), self.ask(host, AAAA));
         let (mut ips, mut ttl) = v4?;
         if let Ok((more, t)) = v6
@@ -180,9 +189,28 @@ impl Service {
             ttl = ttl.min(t);
         }
         if ips.is_empty() {
-            return Err("no addresses".into());
+            return Err(Miss::Answered("no addresses".into()));
         }
         Ok((ips, ttl))
+    }
+}
+
+/// Why a service gave no addresses.
+#[derive(Debug)]
+enum Miss {
+    /// It answered: the name has none (NXDOMAIN, NODATA). The service works; this host
+    /// alone goes to the system.
+    Answered(String),
+    /// No usable answer came (a timeout, no connection, an HTTP error, a body that isn't
+    /// its JSON): the service may be blocked.
+    Failed(String),
+}
+
+impl std::fmt::Display for Miss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Miss::Answered(m) | Miss::Failed(m) => f.write_str(m),
+        }
     }
 }
 
@@ -324,6 +352,7 @@ impl Doh {
             return self.by_system(host).await;
         }
         let mut errors = Vec::new();
+        let mut answered = false;
         for service in &self.services {
             match service.lookup(&lower).await {
                 Ok((ips, ttl)) => {
@@ -337,8 +366,17 @@ impl Doh {
                     self.keep(&lower, ips.clone(), ttl, now);
                     return Ok(addresses(ips));
                 }
-                Err(e) => errors.push(format!("{}: {e}", service.name)),
+                Err(e) => {
+                    answered |= matches!(e, Miss::Answered(_));
+                    errors.push(format!("{}: {e}", service.name));
+                }
             }
+        }
+        if answered {
+            // A name without addresses there says nothing about the services: only this
+            // lookup goes to the system.
+            log::info!("dns: {lower} over HTTPS: {}", errors.join("; "));
+            return self.by_system(host).await;
         }
         *locked(&self.resting) = Some(now + REST);
         if !self.told.swap(true, Ordering::Relaxed) {
@@ -635,6 +673,28 @@ mod tests {
         assert_eq!(ips(&doh, "www.youtube.com").await, [SYSTEM]);
         assert_eq!(refused.load(Ordering::SeqCst), before, "resting");
         assert_eq!(system.load(Ordering::SeqCst), 2);
+    }
+
+    /// A name the services say doesn't exist (or has no addresses) goes to the system for
+    /// that lookup only: the services keep being asked for the other hosts.
+    #[tokio::test]
+    async fn a_name_without_addresses_doesnt_rest_the_services() {
+        let (nxdomain, asked) = stand_in(|name, kind| {
+            if name == "nothing.youtube.com" {
+                (200, r#"{"Status":3}"#.into())
+            } else {
+                answer(name, kind, "142.250.180.14", 300)
+            }
+        });
+        let (doh, system) = with(vec![service(nxdomain)]);
+        assert_eq!(ips(&doh, "nothing.youtube.com").await, [SYSTEM]);
+        assert_eq!(system.load(Ordering::SeqCst), 1);
+        let before = asked.load(Ordering::SeqCst);
+        assert_eq!(ips(&doh, "www.youtube.com").await, ["142.250.180.14"]);
+        assert!(
+            asked.load(Ordering::SeqCst) > before,
+            "rested after an answer"
+        );
     }
 
     #[tokio::test]
