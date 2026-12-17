@@ -47,25 +47,29 @@ impl RoomCode {
                 .unwrap_or_default(),
             None => s,
         };
-        let chars: Vec<char> = s
-            .chars()
-            .filter(|c| !matches!(c, '-' | ' ' | '\u{2010}'..='\u{2015}'))
-            .map(|c| c.to_ascii_uppercase())
-            .collect();
-        if chars.len() != 8 {
-            return None;
-        }
-        let mut code = String::with_capacity(9);
-        for (i, c) in chars.into_iter().enumerate() {
-            let set = if i < 4 { CODE_LETTERS } else { CODE_DIGITS };
-            if !c.is_ascii() || !set.contains(&(c as u8)) {
+        let mut raw = [0u8; 9];
+        let mut count = 0usize;
+        for c in s.chars() {
+            if matches!(c, '-' | ' ' | '\u{2010}'..='\u{2015}') {
+                continue;
+            }
+            if count == 8 || !c.is_ascii() {
                 return None;
             }
-            code.push(c);
-            if i == 3 {
-                code.push('-');
+            let b = (c as u8).to_ascii_uppercase();
+            let set = if count < 4 { CODE_LETTERS } else { CODE_DIGITS };
+            if !set.contains(&b) {
+                return None;
             }
+            let at = if count < 4 { count } else { count + 1 };
+            raw[at] = b;
+            count += 1;
         }
+        if count != 8 {
+            return None;
+        }
+        raw[4] = b'-';
+        let code = std::str::from_utf8(&raw).ok()?.to_owned();
         Some(RoomCode(code))
     }
 
@@ -99,18 +103,15 @@ impl RoomCode {
             return None;
         }
         let mut rest = n;
-        let mut chars = [0u8; 8];
+        let mut buf = [b'-'; 9];
         for i in (0..8).rev() {
             let set = if i < 4 { CODE_LETTERS } else { CODE_DIGITS };
-            chars[i] = set[(rest % set.len() as u32) as usize];
+            let at = if i < 4 { i } else { i + 1 };
+            buf[at] = set[(rest % set.len() as u32) as usize];
             rest /= set.len() as u32;
         }
-        let (letters, digits) = chars.split_at(4);
-        Some(RoomCode(format!(
-            "{}-{}",
-            String::from_utf8_lossy(letters),
-            String::from_utf8_lossy(digits)
-        )))
+        let code = std::str::from_utf8(&buf).ok()?.to_owned();
+        Some(RoomCode(code))
     }
 
     pub fn as_str(&self) -> &str {
@@ -170,14 +171,32 @@ pub const NAME_MAX: usize = 24;
 /// overrides, zero-width), private-use characters and soft hyphens dropped, spaces folded,
 /// trimmed, `NAME_MAX` characters at most. Shown as plain text only.
 pub fn clean_name(raw: &str) -> String {
-    let kept: String = raw.chars().filter(|&c| !hidden(c)).collect();
-    let folded = kept.split_whitespace().collect::<Vec<_>>().join(" ");
-    folded
-        .chars()
-        .take(NAME_MAX)
-        .collect::<String>()
-        .trim()
-        .to_string()
+    let mut out = String::with_capacity(raw.len().min(NAME_MAX * 4));
+    let mut chars = 0usize;
+    let mut pending_space = false;
+    for c in raw.chars() {
+        if hidden(c) {
+            continue;
+        }
+        if c.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            if chars + 1 >= NAME_MAX {
+                break;
+            }
+            out.push(' ');
+            chars += 1;
+            pending_space = false;
+        }
+        if chars >= NAME_MAX {
+            break;
+        }
+        out.push(c);
+        chars += 1;
+    }
+    out
 }
 
 /// Unicode's control, format and private-use characters (categories Cc, Cf, Co).
@@ -225,12 +244,64 @@ pub fn is_cover(url: &str) -> bool {
 
 /// A `PlayState` from the relay: `age_ms` is how long the relay has held it (0 when the host
 /// just sent it), so a guest who joins later starts where the host is now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "WireRoomState")]
 pub struct RoomState {
-    #[serde(flatten)]
     pub play: PlayState,
-    #[serde(default)]
     pub age_ms: u64,
+}
+
+/// Flat wire layout of [`RoomState`]: avoids `#[serde(flatten)]`'s dynamic `Content`
+/// buffering and `FlatMapDeserializer` machinery.
+#[derive(Deserialize)]
+struct WireRoomState {
+    #[serde(default)]
+    track: Option<RoomTrack>,
+    #[serde(default)]
+    position_ms: u64,
+    #[serde(default)]
+    playing: bool,
+    #[serde(default)]
+    up_next: Vec<RoomTrack>,
+    #[serde(default)]
+    age_ms: u64,
+}
+
+impl From<WireRoomState> for RoomState {
+    fn from(w: WireRoomState) -> Self {
+        RoomState {
+            play: PlayState {
+                track: w.track,
+                position_ms: w.position_ms,
+                playing: w.playing,
+                up_next: w.up_next,
+            },
+            age_ms: w.age_ms,
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Serialize for RoomState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct WireRef<'a> {
+            track: &'a Option<RoomTrack>,
+            position_ms: u64,
+            playing: bool,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            up_next: &'a Vec<RoomTrack>,
+            age_ms: u64,
+        }
+        WireRef {
+            track: &self.play.track,
+            position_ms: self.play.position_ms,
+            playing: self.play.playing,
+            up_next: &self.play.up_next,
+            age_ms: self.age_ms,
+        }
+        .serialize(serializer)
+    }
 }
 
 /// Who may play, pause, skip and seek for the room.
@@ -269,7 +340,8 @@ pub enum Command {
 }
 
 /// Someone in the room, by the display name they gave; ids are the relay's, per room.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Serialize))]
 pub struct Member {
     pub id: String,
     pub name: String,
@@ -278,7 +350,8 @@ pub struct Member {
 }
 
 /// What featherplay sends the relay.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Deserialize))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
     /// The host's playback (the relay refuses it from a guest).
@@ -302,7 +375,8 @@ pub enum ClientMsg {
 }
 
 /// The first message on a socket: the room as it is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Serialize))]
 pub struct Welcome {
     pub protocol: u32,
     pub code: String,
@@ -327,7 +401,8 @@ pub struct Welcome {
 }
 
 /// What the relay sends.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(any(test, feature = "test-support"), derive(Serialize))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RelayMsg {
     Welcome(Welcome),

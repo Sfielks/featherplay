@@ -140,15 +140,20 @@ pub async fn run(
     tokio::pin!(reader);
     let mut keep_alive = tokio::time::interval_at(Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
     let mut heard = Instant::now();
+    let mut json_buf = Vec::new();
+    let mut frame_buf = Vec::new();
     let end = loop {
         tokio::select! {
             msg = outbox.recv() => {
                 let Some(msg) = msg else {
-                    let _ = wr.write_all(&client_frame(CLOSE, &NORMAL.to_be_bytes())).await;
+                    write_client_frame(&mut frame_buf, CLOSE, &NORMAL.to_be_bytes());
+                    let _ = wr.write_all(&frame_buf).await;
                     break Event::Closed;
                 };
-                let text = serde_json::to_string(&msg).unwrap_or_default();
-                if let Err(e) = wr.write_all(&client_frame(TEXT, text.as_bytes())).await {
+                json_buf.clear();
+                let _ = serde_json::to_writer(&mut json_buf, &msg);
+                write_client_frame(&mut frame_buf, TEXT, &json_buf);
+                if let Err(e) = wr.write_all(&frame_buf).await {
                     break Event::Lost(format!("write: {e}"));
                 }
             }
@@ -161,12 +166,14 @@ pub async fn run(
                         }
                     }
                     Some(In::Ping(payload)) => {
-                        if wr.write_all(&client_frame(PONG, &payload)).await.is_err() {
+                        write_client_frame(&mut frame_buf, PONG, &payload);
+                        if wr.write_all(&frame_buf).await.is_err() {
                             break Event::Lost("write failed".into());
                         }
                     }
                     Some(In::Close(code)) => {
-                        let _ = wr.write_all(&client_frame(CLOSE, &code.to_be_bytes())).await;
+                        write_client_frame(&mut frame_buf, CLOSE, &code.to_be_bytes());
+                        let _ = wr.write_all(&frame_buf).await;
                         break Event::Lost(format!("closed by the relay ({code})"));
                     }
                     None => break Event::Lost("connection ended".into()),
@@ -188,7 +195,8 @@ pub async fn run(
                 if heard.elapsed() > SILENCE {
                     break Event::Lost("no answer".into());
                 }
-                if wr.write_all(&client_frame(TEXT, b"ping")).await.is_err() {
+                write_client_frame(&mut frame_buf, TEXT, b"ping");
+                if wr.write_all(&frame_buf).await.is_err() {
                     break Event::Lost("write failed".into());
                 }
             }
@@ -314,16 +322,17 @@ pub fn refusal(status: u16, body: &str) -> Refusal {
     }
 }
 
-/// A client frame: final, masked with a fresh mask.
-fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+/// Encodes a client frame (final, masked with a fresh mask) into `out`, reusing its buffer.
+fn write_client_frame(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
     let mut mask = [0u8; 4];
     // A mask only has to be unpredictable to the page of a browser; zeros still frame.
     let _ = getrandom::fill(&mut mask);
-    masked_frame(opcode, payload, mask)
+    write_masked_frame(out, opcode, payload, mask);
 }
 
-fn masked_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(payload.len() + 14);
+fn write_masked_frame(out: &mut Vec<u8>, opcode: u8, payload: &[u8], mask: [u8; 4]) {
+    out.clear();
+    out.reserve(payload.len() + 14);
     out.push(0x80 | opcode);
     match payload.len() {
         n @ 0..=125 => out.push(0x80 | n as u8),
@@ -338,6 +347,12 @@ fn masked_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
     }
     out.extend_from_slice(&mask);
     out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+}
+
+#[cfg(test)]
+fn masked_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_masked_frame(&mut out, opcode, payload, mask);
     out
 }
 
@@ -471,16 +486,19 @@ async fn read_loop<R: AsyncRead + Unpin>(mut rd: R, out: mpsc::Sender<In>) -> St
                 Some(In::Close(code))
             }
             op => {
-                let (kind, mut data) = match (op, parts.take()) {
-                    (CONTINUATION, Some(started)) => started,
+                let (kind, data) = match (op, parts.take()) {
+                    (CONTINUATION, Some((kind, mut started))) => {
+                        if started.len() + frame.payload.len() > MAX_MESSAGE {
+                            return "a message too large".into();
+                        }
+                        started.extend_from_slice(&frame.payload);
+                        (kind, started)
+                    }
                     (CONTINUATION, None) => return "a stray continuation".into(),
                     (_, Some(_)) => return "a new message inside another".into(),
-                    (op, None) => (op, Vec::new()),
+                    // Unfragmented (the common case): reuse `frame.payload` without copying.
+                    (op, None) => (op, frame.payload),
                 };
-                if data.len() + frame.payload.len() > MAX_MESSAGE {
-                    return "a message too large".into();
-                }
-                data.extend_from_slice(&frame.payload);
                 if !frame.fin {
                     parts = Some((kind, data));
                     None
