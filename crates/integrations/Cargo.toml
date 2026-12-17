@@ -8,6 +8,11 @@ homepage.workspace = true
 description = "featherplay's integrations: hotkeys, SponsorBlock, Discord, the local API, and the commands the OS integrations send"
 publish = false
 
+[features]
+# `together::socket::relay_side`: the relay's frames, for tests that stand in for the relay
+# (the controller's `tests/it/together.rs`). Never on in a build.
+test-support = []
+
 [dependencies]
 # The HTTP client follows the proxy settings (`featherplay_proxy::client`).
 featherplay-proxy = { path = "../proxy" }

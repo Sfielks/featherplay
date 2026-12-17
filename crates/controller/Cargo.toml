@@ -19,8 +19,9 @@ dev-cookies-file = []
 # AppImage update test (`scripts/rig/appimage/`). The app's feature of the same name. Never
 # on in a published build.
 update-test-server = []
-# Null audio output and a fake resolver hook for offline integration tests (`tests/it/`).
-test-support = ["featherplay-audio/test-support"]
+# Null audio output, a fake resolver hook and the relay's frames (a stand-in relay) for
+# offline integration tests (`tests/it/`).
+test-support = ["featherplay-audio/test-support", "featherplay-integrations/test-support"]
 
 [dependencies]
 # The controller's sound (`controller`).
@@ -73,8 +74,11 @@ featherplay-audio = { path = "../audio", features = ["test-support"] }
 # Enables `Controller::start_with_test_resolver` for offline playback tests (`tests/it/`).
 featherplay-controller = { path = ".", features = ["test-support"] }
 # Multi-threaded runtime for the live probe / timing tests (`tests/it/{live,play_probe,resolve_steps,timing}.rs`).
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
 proptest = { workspace = true }
+# The stand-in relay of `tests/it/together.rs`: hyper's HTTP/1.1 upgrade on a local port.
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 
 [lints]
 workspace = true

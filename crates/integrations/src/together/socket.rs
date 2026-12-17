@@ -351,6 +351,11 @@ pub(crate) struct Frame {
 /// Reads one relay frame: unmasked, as RFC 6455 requires of a server, with a payload of
 /// `MAX_MESSAGE` at most.
 pub(crate) async fn read_frame<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<Frame> {
+    read_any_frame(rd, false).await
+}
+
+/// Reads one frame, `masked` as a client's must be or unmasked as a server's.
+async fn read_any_frame<R: AsyncRead + Unpin>(rd: &mut R, masked: bool) -> io::Result<Frame> {
     let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
     let mut head = [0u8; 2];
     rd.read_exact(&mut head).await?;
@@ -358,8 +363,12 @@ pub(crate) async fn read_frame<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<F
     if head[0] & 0x70 != 0 {
         return Err(bad("reserved bits"));
     }
-    if head[1] & 0x80 != 0 {
-        return Err(bad("a masked server frame"));
+    if (head[1] & 0x80 != 0) != masked {
+        return Err(bad(if masked {
+            "an unmasked client frame"
+        } else {
+            "a masked server frame"
+        }));
     }
     let len = match head[1] & 0x7F {
         126 => {
@@ -379,13 +388,58 @@ pub(crate) async fn read_frame<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<F
         CLOSE | PING | PONG if len <= 125 && fin => {}
         _ => return Err(bad("a frame featherplay doesn't take")),
     }
+    let mut mask = [0u8; 4];
+    if masked {
+        rd.read_exact(&mut mask).await?;
+    }
     let mut payload = vec![0u8; len as usize];
     rd.read_exact(&mut payload).await?;
+    if masked {
+        payload
+            .iter_mut()
+            .enumerate()
+            .for_each(|(i, b)| *b ^= mask[i % 4]);
+    }
     Ok(Frame {
         fin,
         opcode,
         payload,
     })
+}
+
+/// The relay's side of a socket, for tests that stand in for the relay (feature
+/// `test-support`): the accept key, its unmasked frames, and a client's masked frames read.
+#[cfg(feature = "test-support")]
+pub mod relay_side {
+    use super::*;
+
+    /// `Sec-WebSocket-Accept` for a client's `Sec-WebSocket-Key`.
+    pub fn accept(key: &str) -> String {
+        accept_key(key)
+    }
+
+    /// A text frame, as the relay sends one.
+    pub fn text(msg: &str) -> Vec<u8> {
+        crate::local_api::ws::frame(TEXT, msg.as_bytes())
+    }
+
+    /// A normal close, as the relay sends one.
+    pub fn close() -> Vec<u8> {
+        crate::local_api::ws::frame(CLOSE, &NORMAL.to_be_bytes())
+    }
+
+    /// A client's next text (its own `ping` included); `None` once it closes. Its pings and
+    /// pongs are skipped.
+    pub async fn read_text<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<Option<String>> {
+        loop {
+            let f = read_any_frame(rd, true).await?;
+            match f.opcode {
+                TEXT => return Ok(Some(String::from_utf8_lossy(&f.payload).into_owned())),
+                CLOSE => return Ok(None),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A whole message or a control frame from the relay.
@@ -549,6 +603,18 @@ mod tests {
             ]
         );
         assert_eq!(why, "closed by the relay");
+    }
+
+    #[test]
+    fn a_clients_masked_frame_is_unmasked() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let bytes = masked_frame(TEXT, b"hello", [9, 8, 7, 6]);
+        let f = rt.block_on(read_any_frame(&mut &bytes[..], true)).unwrap();
+        assert_eq!((f.opcode, f.payload), (TEXT, b"hello".to_vec()));
+        let plain = frame(TEXT, b"x");
+        assert!(rt.block_on(read_any_frame(&mut &plain[..], true)).is_err());
     }
 
     #[test]

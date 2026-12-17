@@ -1,0 +1,606 @@
+//! Listen together end to end: two controllers in one room on a stand-in relay on a local
+//! port (hyper's HTTP/1.1 upgrade and the socket's own frames, `relay_side`), playing the
+//! local stream server's tone (`midstream_refusal`'s). The stand-in keeps the relay's rules a
+//! room needs here: the host's states and settings go to the guests, a guest's press to the
+//! host, the host's leaving ends the room, and a host whose connection drops is waited for.
+//! Zero requests to Google or to the deployed relay.
+
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use featherplay_controller::catalog::Catalog;
+use featherplay_controller::controller::{
+    Action, Controller, PlayerState, TogetherAction, TogetherNotice, TogetherPhase, TogetherView,
+    UiEvent, UiLink,
+};
+use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId, VideoType};
+use featherplay_integrations::together::socket::relay_side;
+use featherplay_integrations::together::{
+    ClientMsg, Member, PROTOCOL, PlayState, RelayMsg, RoomSettings, RoomState, Welcome,
+};
+use featherplay_store::Paths;
+use hyper::body::Incoming;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+use crate::midstream_refusal::{FakeResolver, StreamServer, quiet_settings};
+use crate::test_home;
+
+const CODE: &str = "ABCD-2345";
+const HOST_TOKEN: &str = "0123456789abcdef0123456789abcdef";
+/// How long the stand-in waits for a host whose connection dropped (the relay's two minutes).
+const GRACE_MS: u64 = 120_000;
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What a socket's writer sends next.
+enum Out {
+    Text(String),
+    Close,
+}
+
+struct Peer {
+    member: Member,
+    out: mpsc::UnboundedSender<Out>,
+}
+
+/// The stand-in's one room.
+#[derive(Default)]
+struct Room {
+    peers: Vec<Peer>,
+    state: Option<PlayState>,
+    settings: RoomSettings,
+    next: u32,
+}
+
+impl Room {
+    fn members(&self) -> Vec<Member> {
+        self.peers.iter().map(|p| p.member.clone()).collect()
+    }
+
+    /// `msg` to everyone but `except` (a member id).
+    fn send(&self, msg: &RelayMsg, except: Option<&str>) {
+        let text = serde_json::to_string(msg).expect("a relay message");
+        for p in self
+            .peers
+            .iter()
+            .filter(|p| Some(p.member.id.as_str()) != except)
+        {
+            let _ = p.out.send(Out::Text(text.clone()));
+        }
+    }
+}
+
+type Shared = Arc<Mutex<Room>>;
+
+struct FakeRelay {
+    url: String,
+    room: Shared,
+}
+
+impl FakeRelay {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the stand-in relay");
+        let url = format!("http://{}", listener.local_addr().expect("its address"));
+        let room = Shared::default();
+        let shared = room.clone();
+        tokio::spawn(async move {
+            while let Ok((conn, _)) = listener.accept().await {
+                let room = shared.clone();
+                tokio::spawn(async move {
+                    let service = hyper::service::service_fn(move |req| {
+                        let room = room.clone();
+                        async move { Ok::<_, Infallible>(answer(req, room)) }
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(conn), service)
+                        .with_upgrades()
+                        .await;
+                });
+            }
+        });
+        Self { url, room }
+    }
+
+    /// The host's connection drops (the relay closes it), as after a network change.
+    fn drop_host(&self) {
+        let room = self.room.lock().unwrap();
+        let host = room.peers.iter().find(|p| p.member.host).expect("a host");
+        let _ = host.out.send(Out::Close);
+    }
+}
+
+fn json(status: StatusCode, body: String) -> Response<String> {
+    let mut reply = Response::new(body);
+    *reply.status_mut() = status;
+    reply
+}
+
+/// A query parameter, as the socket's URL writes simple names.
+fn param(query: &str, key: &str) -> Option<String> {
+    query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+        .map(str::to_string)
+}
+
+/// The relay's routes: a peek, a new room, or joining (the host's token brings it back).
+fn answer(mut req: Request<Incoming>, room: Shared) -> Response<String> {
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().unwrap_or_default().to_string();
+    if path == format!("/v1/rooms/{CODE}/peek") {
+        let r = room.lock().unwrap();
+        let host = r.peers.iter().find(|p| p.member.host);
+        let body = serde_json::json!({
+            "code": CODE,
+            "host": host.map(|p| p.member.name.clone()),
+            "members": r.peers.len(),
+            "locked": r.settings.locked,
+        });
+        return json(StatusCode::OK, body.to_string());
+    }
+    let host = match path.as_str() {
+        "/v1/rooms/new" => true,
+        p if p == format!("/v1/rooms/{CODE}") => {
+            param(&query, "token").as_deref() == Some(HOST_TOKEN)
+        }
+        _ => return json(StatusCode::NOT_FOUND, r#"{"error":"no_room"}"#.into()),
+    };
+    let Some(key) = req
+        .headers()
+        .get("sec-websocket-key")
+        .and_then(|v| v.to_str().ok())
+    else {
+        return json(StatusCode::BAD_REQUEST, String::new());
+    };
+    let accept = relay_side::accept(key);
+    let name = param(&query, "name").unwrap_or_default();
+    let on_upgrade = hyper::upgrade::on(&mut req);
+    tokio::spawn(async move {
+        if let Ok(upgraded) = on_upgrade.await {
+            session(TokioIo::new(upgraded), room, name, host).await;
+        }
+    });
+    let mut reply = json(StatusCode::SWITCHING_PROTOCOLS, String::new());
+    let headers = reply.headers_mut();
+    headers.insert("upgrade", "websocket".parse().unwrap());
+    headers.insert("connection", "Upgrade".parse().unwrap());
+    headers.insert("sec-websocket-accept", accept.parse().unwrap());
+    reply
+}
+
+/// One member's socket: the welcome, then its messages, until it closes or is closed.
+async fn session(
+    io: impl AsyncRead + AsyncWrite + Send + 'static,
+    room: Shared,
+    name: String,
+    host: bool,
+) {
+    let (mut rd, mut wr) = tokio::io::split(io);
+    let (out, mut outbox) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Some(o) = outbox.recv().await {
+            let bytes = match &o {
+                Out::Text(t) => relay_side::text(t),
+                Out::Close => relay_side::close(),
+            };
+            if wr.write_all(&bytes).await.is_err() || matches!(o, Out::Close) {
+                break;
+            }
+        }
+        let _ = wr.shutdown().await;
+    });
+    let id = {
+        let mut r = room.lock().unwrap();
+        r.next += 1;
+        let id = format!("m{}", r.next);
+        let member = Member {
+            id: id.clone(),
+            name: if name.is_empty() {
+                format!("Guest {}", r.next)
+            } else {
+                name
+            },
+            host,
+        };
+        r.peers.push(Peer {
+            member,
+            out: out.clone(),
+        });
+        let welcome = RelayMsg::Welcome(Welcome {
+            protocol: PROTOCOL,
+            code: CODE.into(),
+            you: id.clone(),
+            host_token: host.then(|| HOST_TOKEN.into()),
+            member_token: (!host).then(|| format!("{id:0>32}")),
+            members: r.members(),
+            settings: r.settings,
+            state: r.state.clone().map(|play| RoomState { play, age_ms: 0 }),
+            host_grace_ms: None,
+        });
+        let _ = out.send(Out::Text(serde_json::to_string(&welcome).unwrap()));
+        r.send(
+            &RelayMsg::Members {
+                members: r.members(),
+            },
+            Some(&id),
+        );
+        id
+    };
+    let mut left = false;
+    while let Ok(Some(text)) = relay_side::read_text(&mut rd).await {
+        if text == "ping" {
+            let _ = out.send(Out::Text("pong".into()));
+            continue;
+        }
+        let Ok(msg) = serde_json::from_str::<ClientMsg>(&text) else {
+            continue;
+        };
+        let mut r = room.lock().unwrap();
+        match msg {
+            ClientMsg::State(play) if host => {
+                r.state = Some(play.clone());
+                r.send(&RelayMsg::State(RoomState { play, age_ms: 0 }), Some(&id));
+            }
+            ClientMsg::Settings(s) if host => {
+                r.settings = s;
+                r.send(&RelayMsg::Settings(s), None);
+            }
+            ClientMsg::Control {
+                action,
+                position_ms,
+            } => {
+                let msg = RelayMsg::Control {
+                    from: id.clone(),
+                    action,
+                    position_ms,
+                };
+                let text = serde_json::to_string(&msg).unwrap();
+                if let Some(h) = r.peers.iter().find(|p| p.member.host) {
+                    let _ = h.out.send(Out::Text(text));
+                }
+            }
+            ClientMsg::Leave => {
+                left = true;
+                if host {
+                    let ended = RelayMsg::Ended {
+                        reason: "host_left".into(),
+                    };
+                    r.send(&ended, Some(&id));
+                    for p in r.peers.drain(..) {
+                        let _ = p.out.send(Out::Close);
+                    }
+                    r.state = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut r = room.lock().unwrap();
+    r.peers.retain(|p| p.member.id != id);
+    if r.peers.is_empty() {
+        return;
+    }
+    r.send(
+        &RelayMsg::Members {
+            members: r.members(),
+        },
+        None,
+    );
+    if host && !left {
+        r.send(
+            &RelayMsg::HostAway {
+                grace_ms: Some(GRACE_MS),
+            },
+            None,
+        );
+    }
+}
+
+/// One featherplay: a controller on its own thread, and what it told the window.
+struct Side {
+    actions: mpsc::UnboundedSender<Action>,
+    _commands: mpsc::UnboundedSender<featherplay_integrations::UiCommand>,
+    states: Arc<Mutex<Vec<(Instant, PlayerState)>>>,
+    views: Arc<Mutex<Vec<Option<TogetherView>>>>,
+    notices: Arc<Mutex<Vec<TogetherNotice>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    _home: crate::TestHome,
+}
+
+impl Side {
+    async fn start(name: &str, relay: &str, resolver: Arc<FakeResolver>) -> Self {
+        let home = test_home(&format!("together-{name}"));
+        let paths = Paths {
+            config: home.join("config"),
+            cache: home.join("cache"),
+            state: home.join("cache"),
+        };
+        let (actions, actions_rx) = mpsc::unbounded_channel();
+        let (commands, commands_rx) = mpsc::unbounded_channel();
+        let controls = commands.downgrade();
+        let states: Arc<Mutex<Vec<(Instant, PlayerState)>>> = Arc::default();
+        let views: Arc<Mutex<Vec<Option<TogetherView>>>> = Arc::default();
+        let notices: Arc<Mutex<Vec<TogetherNotice>>> = Arc::default();
+        let (s, v, n) = (states.clone(), views.clone(), notices.clone());
+        let rt = tokio::runtime::Handle::current();
+        let ui = UiLink {
+            actions: actions_rx,
+            commands: commands_rx,
+            controls,
+            catalog: Catalog::new(rt.clone()).expect("catalog"),
+            events: Box::new(move |ev| match ev {
+                UiEvent::Player(state) => s.lock().unwrap().push((Instant::now(), *state)),
+                UiEvent::Together(view) => v.lock().unwrap().push(view.map(|b| *b)),
+                UiEvent::TogetherNotice(notice) => n.lock().unwrap().push(notice),
+                _ => {}
+            }),
+        };
+        let mut settings = quiet_settings();
+        settings.listen_together_relay = relay.into();
+        settings.listen_together_name = name.into();
+        let controller = Controller::start_with_test_resolver(paths, ui, settings, resolver)
+            .await
+            .expect("start controller");
+        let thread = std::thread::Builder::new()
+            .name(format!("test-ctrl-{name}"))
+            .spawn(move || rt.block_on(controller.run()))
+            .expect("spawn controller thread");
+        let side = Self {
+            actions,
+            _commands: commands,
+            states,
+            views,
+            notices,
+            thread: Some(thread),
+            _home: home,
+        };
+        side.send(Action::SetRepeat(RepeatMode::Off));
+        side
+    }
+
+    fn send(&self, action: Action) {
+        self.actions.send(action).expect("the controller runs");
+    }
+
+    /// The player as last told, its position where it is now (the window counts it on
+    /// between states, as here).
+    fn state(&self) -> Option<PlayerState> {
+        let (at, mut s) = self.states.lock().unwrap().last().cloned()?;
+        if s.audible {
+            s.position += at.elapsed();
+        }
+        Some(s)
+    }
+
+    /// The room as the window last heard it (`None`: none, or nothing heard yet).
+    fn view(&self) -> Option<TogetherView> {
+        self.views.lock().unwrap().last().cloned().flatten()
+    }
+
+    fn heard(&self, pick: impl Fn(&TogetherNotice) -> bool) -> Option<TogetherNotice> {
+        self.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|n| pick(n))
+            .cloned()
+    }
+
+    fn playing_id(&self) -> Option<String> {
+        let s = self.state()?;
+        s.current.filter(|_| s.audible).map(|t| t.id.0)
+    }
+
+    async fn quit(mut self) {
+        let _ = self.actions.send(Action::Quit);
+        if let Some(t) = self.thread.take() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = t.join();
+            })
+            .await;
+        }
+    }
+}
+
+async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for: {what}");
+}
+
+/// A 10 s song with a video id's shape (the relay's rule).
+fn song(n: u32) -> Track {
+    Track {
+        id: TrackId(format!("songAAAA00{n}")),
+        title: format!("Song {n}"),
+        artists: Vec::new(),
+        album: None,
+        duration: Some(Duration::from_secs(10)),
+        video_type: VideoType::Song,
+        thumbnail: None,
+        like: LikeStatus::Indifferent,
+        counterpart: None,
+        library: None,
+    }
+}
+
+/// The guest plays the host's song within the drift a guest corrects (`DRIFT`).
+fn in_step(host: &Side, guest: &Side) -> bool {
+    let (Some(h), Some(g)) = (host.state(), guest.state()) else {
+        return false;
+    };
+    let same = h.current.as_ref().map(|t| &t.id) == g.current.as_ref().map(|t| &t.id);
+    same && h.audible && g.audible && h.position.abs_diff(g.position) <= Duration::from_millis(1500)
+}
+
+/// Start, join with the confirm, the host playing, skipping and seeking with the guest
+/// following, the guest's own pause then Catch up, the host's connection dropping (the
+/// guest's wait counted from what the relay said) and coming back, and the host leaving
+/// with the guest playing on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_follows_the_host_through_a_room() {
+    let data = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/tests/fixtures/tone-10s-frag.m4a"),
+    )
+    .expect("the tone fixture");
+    let len = data.len() as u64;
+    let server = StreamServer::start(data, true, None);
+    let relay = FakeRelay::start().await;
+    let host = Side::start(
+        "Ana",
+        &relay.url,
+        Arc::new(FakeResolver::new(server.base.clone(), len)),
+    )
+    .await;
+    let guest = Side::start(
+        "Bo",
+        &relay.url,
+        Arc::new(FakeResolver::new(server.base.clone(), len)),
+    )
+    .await;
+
+    // Start, then join: a code is only looked up until the confirm's Join.
+    host.send(Action::Together(TogetherAction::Start));
+    wait_until("the host's room open", || {
+        host.view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
+    })
+    .await;
+    guest.send(Action::Together(TogetherAction::Look(format!(
+        "https://featherplay.candygoogy.dev/join/{CODE}"
+    ))));
+    wait_until("the confirm's question", || {
+        guest
+            .heard(|n| matches!(n, TogetherNotice::Ask(_)))
+            .is_some()
+    })
+    .await;
+    let Some(TogetherNotice::Ask(peek)) = guest.heard(|n| matches!(n, TogetherNotice::Ask(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!((peek.host.as_deref(), peek.members), (Some("Ana"), 1));
+    assert!(guest.view().is_none(), "looking a code up never joins");
+    guest.send(Action::Together(TogetherAction::Join(peek.code)));
+    wait_until("the guest in the room", || {
+        guest
+            .view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && !v.host && v.members.len() == 2)
+    })
+    .await;
+    wait_until("the host told", || {
+        host.heard(|n| *n == TogetherNotice::Joined("Bo".into()))
+            .is_some()
+    })
+    .await;
+
+    // The host plays: the guest plays the same song, the host's next songs queued.
+    host.send(Action::Play {
+        tracks: vec![song(1), song(2), song(3)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest playing the host's song", || {
+        guest.playing_id().as_deref() == Some("songAAAA001")
+    })
+    .await;
+    let upcoming: Vec<String> = guest
+        .state()
+        .unwrap()
+        .upcoming
+        .iter()
+        .map(|t| t.id.0.clone())
+        .collect();
+    assert_eq!(upcoming, ["songAAAA002", "songAAAA003"]);
+
+    // The host skips: the guest moves on with it.
+    host.send(Action::Next);
+    wait_until("the guest on the next song", || {
+        guest.playing_id().as_deref() == Some("songAAAA002")
+    })
+    .await;
+
+    // The host seeks back, once the guest's stream has settled after its load: the guest
+    // seeks after it.
+    wait_until("the guest settled into the song", || {
+        guest
+            .state()
+            .is_some_and(|s| s.audible && s.position >= Duration::from_millis(3500))
+    })
+    .await;
+    host.send(Action::SeekTo(Duration::from_secs(1)));
+    wait_until("the guest back with the host", || {
+        guest
+            .state()
+            .is_some_and(|s| s.position < Duration::from_secs(3))
+            && in_step(&host, &guest)
+    })
+    .await;
+
+    // The guest's own pause pauses only them; Catch up follows the host again.
+    guest.send(Action::Toggle);
+    wait_until("the guest paused, the room playing on", || {
+        guest
+            .heard(|n| *n == TogetherNotice::PausedForYou)
+            .is_some()
+            && guest.state().is_some_and(|s| !s.playing)
+            && guest.view().is_some_and(|v| !v.following)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(host.state().unwrap().playing, "the host plays on");
+    guest.send(Action::Together(TogetherAction::CatchUp));
+    wait_until("the guest caught up", || {
+        guest.view().is_some_and(|v| v.following && !v.catching_up) && in_step(&host, &guest)
+    })
+    .await;
+
+    // The host's connection drops: the guest waits as long as the relay said; the host's
+    // featherplay comes back with its token.
+    relay.drop_host();
+    wait_until("the guest waiting for the host", || {
+        guest.view().is_some_and(|v| v.host_away)
+    })
+    .await;
+    let due = guest.view().unwrap().host_due.expect("the relay's wait");
+    let left = due.saturating_duration_since(Instant::now());
+    assert!(
+        left > Duration::from_secs(100) && left <= Duration::from_millis(GRACE_MS),
+        "{left:?}"
+    );
+    wait_until("the host back", || {
+        guest
+            .view()
+            .is_some_and(|v| !v.host_away && v.host_due.is_none() && v.members.len() == 2)
+            && host.view().is_some_and(|v| v.phase == TogetherPhase::Open)
+    })
+    .await;
+
+    // The host leaves: the room ends, and the guest's music plays on.
+    host.send(Action::Together(TogetherAction::Leave));
+    wait_until("the guest told the room ended", || {
+        guest
+            .heard(|n| matches!(n, TogetherNotice::Ended { reason, host } if reason == "host_left" && host == "Ana"))
+            .is_some()
+            && guest.views.lock().unwrap().last() == Some(&None)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let s = guest.state().unwrap();
+    assert!(s.playing, "the guest plays on");
+    assert!(s.current.is_some_and(|t| t.id.0.starts_with("songAAAA")));
+
+    host.quit().await;
+    guest.quit().await;
+}

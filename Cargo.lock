@@ -1553,6 +1553,8 @@ dependencies = [
  "featherplay-store",
  "featherplay-streams",
  "featherplay-ytm",
+ "hyper",
+ "hyper-util",
  "log",
  "minisign-verify",
  "proptest",

@@ -16,6 +16,7 @@ mod playlist_tools;
 mod resolve_steps;
 mod song_menu_queue;
 mod timing;
+mod together;
 mod updates;
 
 /// A fresh, empty folder for a test, `test-{name}-{pid}-{seq}` under `FEATHERPLAY_HOME` or

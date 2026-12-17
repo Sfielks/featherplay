@@ -132,8 +132,8 @@ impl Gate {
     }
 }
 
-struct StreamServer {
-    base: String,
+pub(crate) struct StreamServer {
+    pub(crate) base: String,
     requests: Arc<Mutex<Vec<HttpReq>>>,
     gate: Arc<Gate>,
     stop: Arc<AtomicBool>,
@@ -143,7 +143,7 @@ impl StreamServer {
     /// Serves `data` over HTTP/1.1 with `Range` support. Any `c=VISIONOS` request for
     /// `refuse_track` (or any track when `None`) answers up to `REFUSE_AT - 1` and returns
     /// HTTP 403 for `range_start >= REFUSE_AT` once `gate` is open.
-    fn start(data: Vec<u8>, gate_open: bool, refuse_track: Option<&str>) -> Self {
+    pub(crate) fn start(data: Vec<u8>, gate_open: bool, refuse_track: Option<&str>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind local stream server");
         listener
             .set_nonblocking(true)
@@ -298,7 +298,7 @@ struct ResolveRecord {
     client: String,
 }
 
-struct FakeResolver {
+pub(crate) struct FakeResolver {
     server_base: String,
     content_length: u64,
     /// Per-track starting client override; defaults to `VISIONOS` while on, else `TVHTML5`.
@@ -310,7 +310,7 @@ struct FakeResolver {
 }
 
 impl FakeResolver {
-    fn new(server_base: String, content_length: u64) -> Self {
+    pub(crate) fn new(server_base: String, content_length: u64) -> Self {
         Self {
             server_base,
             content_length,
@@ -422,7 +422,7 @@ fn track(id: &str) -> Track {
     }
 }
 
-fn quiet_settings() -> Settings {
+pub(crate) fn quiet_settings() -> Settings {
     Settings {
         notifications: false,
         sponsorblock: false,
