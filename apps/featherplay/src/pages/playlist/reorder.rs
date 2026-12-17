@@ -53,6 +53,16 @@ pub fn opened() {
     ANCHOR.set(None);
 }
 
+/// The rows shown changed (Find, the sort, a removal): `now` are the ones still picked, and
+/// a Shift+click's range starts again.
+pub fn repicked(ctx: &Ctx, now: &[bool]) {
+    ANCHOR.set(None);
+    let count = now.iter().filter(|&&p| p).count();
+    let first = now.iter().position(|&p| p);
+    let last = now.iter().rposition(|&p| p);
+    tell(ctx, count, first.zip(last));
+}
+
 /// Where a key moves the rows at `picked` (sorted, not empty) to: `move_rows`'s `before`. A
 /// place up is before the row above the first; a place down is after the row below the
 /// last. Rows picked apart gather there.
@@ -197,10 +207,12 @@ pub fn move_rows(ctx: &Rc<Ctx>, picked: &[usize], before: Option<usize>) -> Opti
         // there yet.
         let n = l.rows.len();
         let to_end = before.is_none_or(|b| (b..n).all(|k| picked.binary_search(&k).is_ok()));
-        if !l.editable || (l.arriving.is_some() && to_end) {
+        // Sorted or found, the rows shown aren't the playlist's order.
+        if !l.editable || (l.arriving.is_some() && to_end) || !super::tools::own_order(ctx) {
             return None;
         }
         let moved = l.move_rows(picked, before)?;
+        super::tools::synced(l);
         let now = picked_rows(l);
         ANCHOR.set(now.first().copied());
         Some((moved, now))
@@ -255,8 +267,16 @@ fn failed(ctx: &Rc<Ctx>, write: &Write, later: bool, e: &ApiError) {
     let shown = matches!(ctx.current_page(), Page::Playlist { id }
         if bare_playlist_id(&id.0) == bare_playlist_id(&write.id.0));
     if shown && OPENED.with(Cell::get) == write.opened {
-        let back = (!later)
-            .then(|| with_list(|l| l.put_back(&write.moved).then(|| picked_rows(l))))
+        let back = (!later && super::tools::own_order(ctx))
+            .then(|| {
+                with_list(|l| {
+                    let back = l.put_back(&write.moved);
+                    if back {
+                        super::tools::synced(l);
+                    }
+                    back.then(|| picked_rows(l))
+                })
+            })
             .flatten()
             .flatten();
         if let Some(picked) = back {

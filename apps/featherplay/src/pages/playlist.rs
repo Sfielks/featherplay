@@ -33,6 +33,7 @@ use crate::router::FromArtist;
 use crate::ui::{AppWindow, PageKind, PlaylistData};
 
 pub mod reorder;
+pub mod tools;
 
 const COVER_SLOT: &str = "playlist cover";
 
@@ -183,6 +184,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_move_picked(move |key| reorder::key_move(&c, key));
     data.on_is_own(|id| crate::playlist_menu::owned(&id));
+    tools::init(ctx);
     let c = ctx.clone();
     data.on_save(move || {
         if let Some(p) = SHOWN.with_borrow(Clone::clone) {
@@ -241,6 +243,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
     data.set_picked_first(-1);
     data.set_picked_last(-1);
     reorder::opened();
+    tools::opened(&data);
     data.set_artist_id("".into());
     data.set_round(false);
     if let Some((artist, videos)) = from {
@@ -328,11 +331,8 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                     tracks += more.len();
                     let joined = arriving.join(ctx, &more);
                     if here {
-                        with_list(|l| {
-                            l.append(more);
-                            l.entries.extend(entries);
-                            set_meta(ui, &l.tracks());
-                        });
+                        with_list(|l| tools::appended(ctx, l, more, entries, added));
+                        tools::with_whole(|tracks| set_meta(ui, tracks));
                     }
                     if here || joined {
                         ControlFlow::Continue(())
@@ -351,12 +351,14 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                             );
                             if here && let Some(summary) = summary.take() {
                                 with_list(|l| {
+                                    // The whole playlist, whatever Find and the sort show.
+                                    let (tracks, entries, added) = tools::whole();
                                     let whole = Playlist {
                                         summary,
-                                        tracks: l.to_vec(),
+                                        tracks,
                                         pages,
-                                        entries: l.entries.clone(),
-                                        added: Vec::new(),
+                                        entries,
+                                        added,
                                         editable: l.editable,
                                         saved,
                                     };
@@ -423,6 +425,12 @@ fn show(
     let (mut list, model) = TrackList::new(playlist.tracks, ctx);
     list.entries = playlist.entries;
     list.editable = playlist.editable;
+    tools::shown(
+        ctx,
+        &mut list,
+        playlist.added,
+        playlist.editable && from.is_none(),
+    );
     data.set_editable(playlist.editable);
     // Someone else's: neither the account's own nor Liked songs, nor an artist's list. Signed
     // out the page has no toggle, and the bookmark asks to sign in.

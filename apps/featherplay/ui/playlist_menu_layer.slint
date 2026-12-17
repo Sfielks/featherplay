@@ -282,6 +282,43 @@ export component PlaylistMenuLayer inherits Rectangle {
     }
 }
 
+// Who can see a saved playlist: three choices in one tonal track, the one picked raised.
+component Privacy inherits Rectangle {
+    in property <[string]> labels;
+    width: lay.preferred-width;
+    height: 36px;
+    border-radius: self.height / 2;
+    background: Theme.tonal(false, false);
+    accessible-role: tab-list;
+    lay := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for label[i] in root.labels: Rectangle {
+            property <bool> on: PlaylistMenu.privacy == i;
+            width: t.preferred-width + 2 * Theme.s3;
+            border-radius: self.height / 2;
+            background: self.on ? Theme.panel : Theme.state(pta.pressed, pta.has-hover);
+            animate background { duration: Theme.t-hover; }
+            accessible-role: tab;
+            accessible-label: label;
+            accessible-item-selected: self.on;
+            accessible-action-default => { PlaylistMenu.privacy = i; }
+            pta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { PlaylistMenu.privacy = i; }
+            }
+            t := Body {
+                text: label;
+                font-size: Theme.t-meta;
+                font-weight: 600;
+                color: parent.on ? Theme.text1 : Theme.text2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 // Rename, Delete and New playlist, over the whole window like Settings' dialogs.
 export component PlaylistDialogLayer inherits Rectangle {
     callback closed();
@@ -341,6 +378,43 @@ export component PlaylistDialogLayer inherits Rectangle {
         field-label: @tr("Name");
         field-placeholder: @tr("Playlist name");
         field-text <=> PlaylistMenu.draft;
+    }
+
+    // Up next's Save: the name from "Playing from", who can see it (Private first).
+    if PlaylistMenu.dialog == PlaylistDialog.save-queue: Dialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("Save Up next as a playlist");
+        detail: @tr("{n} song, from the one playing to the end of the queue." | "{n} songs, from the one playing to the end of the queue." % PlaylistMenu.queue-songs);
+        ok-label: @tr("Save");
+        ok-enabled: root.named;
+        ok => {
+            if root.named {
+                PlaylistMenu.save-queue(PlaylistMenu.draft, PlaylistMenu.privacy);
+                root.closed();
+            }
+        }
+        cancel => {
+            PlaylistMenu.close-dialog();
+            root.closed();
+        }
+        field-label: @tr("Name");
+        field-placeholder: @tr("Playlist name");
+        field-select-all: true;
+        field-text <=> PlaylistMenu.draft;
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Body {
+                text: @tr("Who can see it");
+                font-size: Theme.t-meta;
+                color: Theme.text2;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Privacy {
+                labels: [@tr("Private"), @tr("Unlisted"), @tr("Public")];
+            }
+        }
     }
 
     if PlaylistMenu.dialog == PlaylistDialog.delete: Dialog {

@@ -632,6 +632,7 @@ pub fn update(ctx: &Rc<Ctx>, state: &PlayerState) {
     if label_changed {
         data.set_playing_from(shown(&from.label));
     }
+    data.set_savable(state.queue_savable());
     SOURCE.with(|s| *s.borrow_mut() = from.page.clone().map(Page::from));
     let autoplay_at = state
         .queue

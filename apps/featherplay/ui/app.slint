@@ -17,7 +17,7 @@ import { ExplorePage, MoodPage } from "pages/explore.slint";
 import { HistoryPage } from "pages/history.slint";
 import { StatsPage } from "pages/stats.slint";
 import { AlbumPage } from "pages/album.slint";
-import { PlaylistPage, PlaylistData, ReorderKey } from "pages/playlist.slint";
+import { PlaylistPage, PlaylistData, ReorderKey, SelectionBar } from "pages/playlist.slint";
 import { ArtistPage } from "pages/artist.slint";
 import { DiscographyPage } from "pages/discography.slint";
 import { SearchPage } from "pages/search.slint";
@@ -550,10 +550,13 @@ export component AppWindow inherits Window {
             }
             // Settings' search (on Settings only, not under a menu or a dialog): the top bar's
             // field, which searches the settings there, takes the keys, its text selected.
+            // On one of the account's own playlists, its Find.
             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == "f" || e.text == "F") {
                 Shortcuts.used(ShortcutKind.search-settings);
                 if Nav.page == PageKind.settings && !root.overlay-open {
                     top-bar.focus-search();
+                } else if Nav.page == PageKind.playlist && PlaylistData.tools && !root.overlay-open {
+                    PlaylistData.find-asked += 1;
                 }
                 return accept;
             }
@@ -1303,10 +1306,18 @@ export component AppWindow inherits Window {
 
         // Toasts: bottom centre, 16 px above the bar. On Sign in, centred under its block, in
         // the page's room (beside Up next while it's open).
+        // While a playlist's rows are picked, its selection bar takes the toast's place, and a
+        // toast waits under it.
         ToastView {
             x: root.no-top ? root.page-x + (root.page-width - self.width) / 2 : (root.width - self.width) / 2;
             y: root.bar-top - Theme.s4 - self.height;
+            visible: self.opacity > 0 && !selection-bar.showing;
             focus-released => { keys.focus(); }
+        }
+        selection-bar := SelectionBar {
+            x: (root.width - self.width) / 2;
+            y: root.bar-top - Theme.s4 - self.height;
+            narrow: root.width < 640px;
         }
 
         // The bar's speed popup, from its speed pill.

@@ -267,6 +267,9 @@ export component AccountGate inherits Rectangle {
 export component SongListRow inherits Rectangle {
     in property <TrackRow> track;
     in property <bool> show-album: true;
+    // When the song was added ("Nov 30"), shown in the album's place: a playlist sorted by
+    // Date added. "" shows the album.
+    in property <string> added;
     // Keeps the heart of liked rows shown; lists of liked songs show it on hover only.
     in property <bool> show-liked: true;
     // One of the account's own playlists: a click picks the row (`picked`, with Ctrl or
@@ -444,7 +447,7 @@ export component SongListRow inherits Rectangle {
                 x: 0;
                 width: parent.width;
                 height: parent.height;
-                text: root.track.album;
+                text: root.added != "" ? root.added : root.track.album;
                 color: (album-ta.has-hover ? Theme.text1 : Theme.text2).transparentize(1 - root.alpha);
                 vertical-alignment: center;
             }
@@ -453,7 +456,7 @@ export component SongListRow inherits Rectangle {
                 x: 0;
                 width: parent.link-w;
                 height: 24px;
-                enabled: parent.link-w > 0 && root.track.album-id != "";
+                enabled: parent.link-w > 0 && root.track.album-id != "" && root.added == "";
                 mouse-cursor: self.enabled ? pointer : default;
                 clicked => { Nav.open-album(root.track.album-id); }
             }

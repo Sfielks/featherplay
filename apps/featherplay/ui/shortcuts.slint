@@ -50,7 +50,7 @@ export global Shortcuts {
     // always has one).
     out property <[ShortcutRow]> moving: SettingsData.has-tray ? [
         { kind: ShortcutKind.search, label: @tr("Search (on Settings: search settings)"), keys: [@tr("Ctrl"), "K"] },
-        { kind: ShortcutKind.search-settings, label: @tr("Search settings (on Settings)"), keys: [@tr("Ctrl"), "F"] },
+        { kind: ShortcutKind.search-settings, label: @tr("Search settings, or find in your own playlist"), keys: [@tr("Ctrl"), "F"] },
         { kind: ShortcutKind.lyrics, label: @tr("Lyrics on or off"), keys: [@tr("Ctrl"), "L"] },
         { kind: ShortcutKind.desktop-lyrics, label: @tr("Desktop lyrics on or off"), keys: [@tr("Ctrl"), @tr("Shift"), "L"] },
         { kind: ShortcutKind.lyrics-size, label: @tr("Lyrics text larger or smaller"), keys: [@tr("Ctrl"), "=", "", @tr("Ctrl"), "-"] },
@@ -63,7 +63,7 @@ export global Shortcuts {
         { kind: ShortcutKind.shortcuts, label: @tr("Keyboard shortcuts"), keys: [@tr("Ctrl"), "/"] },
     ] : [
         { kind: ShortcutKind.search, label: @tr("Search (on Settings: search settings)"), keys: [@tr("Ctrl"), "K"] },
-        { kind: ShortcutKind.search-settings, label: @tr("Search settings (on Settings)"), keys: [@tr("Ctrl"), "F"] },
+        { kind: ShortcutKind.search-settings, label: @tr("Search settings, or find in your own playlist"), keys: [@tr("Ctrl"), "F"] },
         { kind: ShortcutKind.lyrics, label: @tr("Lyrics on or off"), keys: [@tr("Ctrl"), "L"] },
         { kind: ShortcutKind.desktop-lyrics, label: @tr("Desktop lyrics on or off"), keys: [@tr("Ctrl"), @tr("Shift"), "L"] },
         { kind: ShortcutKind.lyrics-size, label: @tr("Lyrics text larger or smaller"), keys: [@tr("Ctrl"), "=", "", @tr("Ctrl"), "-"] },

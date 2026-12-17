@@ -359,36 +359,24 @@ fn create(ctx: &Rc<Ctx>, name: &str, song: &str) {
         return;
     }
     menu.invoke_close_dialog();
-    let tracks: Vec<TrackId> = (!song.is_empty())
-        .then(|| TrackId(song.to_string()))
-        .into_iter()
-        .collect();
+    // From a playlist page's selection bar: the songs picked there.
+    let tracks: Vec<TrackId> = if menu.get_new_picked() {
+        crate::pages::playlist::tools::picked_ids()
+    } else {
+        (!song.is_empty())
+            .then(|| TrackId(song.to_string()))
+            .into_iter()
+            .collect()
+    };
     let from_song = !tracks.is_empty();
-    let count = u32::from(from_song);
+    let count = tracks.len();
     let sent = name.clone();
     let private = featherplay_ytm::PlaylistPrivacy::Private;
     ctx.load(
         move |source| async move { source.create_playlist(&sent, &tracks, private).await },
         move |ctx, _, result| match result {
             Ok(id) => {
-                MADE.with_borrow_mut(|m| m.insert(id.0.clone()));
-                // The account's own: its menu has Rename and Delete before the list is back.
-                OWNED.with_borrow_mut(|o| o.insert(id.0.clone(), name.clone()));
-                sidebar::created(
-                    ctx,
-                    &PlaylistSummary {
-                        id: id.clone(),
-                        title: name.clone(),
-                        author: None,
-                        count: Some(count),
-                        views: None,
-                        avatar: None,
-                        thumbnail: None,
-                        owned: true,
-                    },
-                );
-                sidebar::load_playlists(ctx);
-                sidebar::load_playlists_after(ctx, MADE_SETTLES);
+                made(ctx, &id, &name, count);
                 if from_song {
                     let view = id.clone();
                     crate::toast::show_with(
@@ -406,6 +394,29 @@ fn create(ctx: &Rc<Ctx>, name: &str, song: &str) {
             Err(e) => ctx.toast_error(&failure_text(tr!("Couldn't create the playlist."), &e)),
         },
     );
+}
+
+/// Playlist `id` was made here, `name` with `count` songs (New playlist, or Up next saved):
+/// the sidebar lists it at once, with Rename and Delete in its menu, then reads the list.
+pub fn made(ctx: &Rc<Ctx>, id: &PlaylistId, name: &str, count: usize) {
+    MADE.with_borrow_mut(|m| m.insert(id.0.clone()));
+    // The account's own: its menu has Rename and Delete before the list is back.
+    OWNED.with_borrow_mut(|o| o.insert(id.0.clone(), name.to_string()));
+    sidebar::created(
+        ctx,
+        &PlaylistSummary {
+            id: id.clone(),
+            title: name.to_string(),
+            author: None,
+            count: Some(u32::try_from(count).unwrap_or(u32::MAX)),
+            views: None,
+            avatar: None,
+            thumbnail: None,
+            owned: true,
+        },
+    );
+    sidebar::load_playlists(ctx);
+    sidebar::load_playlists_after(ctx, MADE_SETTLES);
 }
 
 /// Delete's confirmation went through: one write, then the list again.

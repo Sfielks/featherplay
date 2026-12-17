@@ -88,16 +88,23 @@ component CardView inherits Rectangle {
     }
 }
 
-// The tab's filter, in the top bar's search field's look: the search glyph, the tab's
-// placeholder, × to clear. As there, Escape clears it, then leaves it (the window's key
-// handler). What's typed goes to `LibraryData.filter` as it's typed.
-component FilterField inherits Rectangle {
+// The tab's filter (and a playlist's Find), in the top bar's search field's look: the search
+// glyph, the placeholder, × to clear. As there, Escape clears it, then leaves it (the
+// window's key handler). What's typed goes to `value` as it's typed, told by `edited`;
+// `count` ("2 of 24") shows before the ×.
+export component FilterField inherits Rectangle {
     in property <string> placeholder;
-    function set(text: string) {
-        LibraryData.filter = text;
-        LibraryData.filter-changed();
+    in-out property <string> value;
+    in property <string> count;
+    callback edited();
+    public function grab-focus() {
+        input.focus();
     }
-    property <bool> has-text: LibraryData.filter != "";
+    function set(text: string) {
+        root.value = text;
+        root.edited();
+    }
+    property <bool> has-text: root.value != "";
     property <bool> hovered: ta.has-hover && !input.has-focus;
     height: 36px;
     border-radius: self.height / 2;
@@ -140,9 +147,9 @@ component FilterField inherits Rectangle {
         }
         input := TextInput {
             x: Theme.s3 + 16px + Theme.s2;
-            width: max(0px, parent.width - self.x - 36px);
+            width: max(0px, parent.width - self.x - 36px - (root.has-text ? count.preferred-width + Theme.s1 : 0px));
             height: parent.height;
-            text <=> LibraryData.filter;
+            text <=> root.value;
             single-line: true;
             vertical-alignment: center;
             text-cursor-width: 1.5px;
@@ -160,7 +167,17 @@ component FilterField inherits Rectangle {
                 }
                 reject
             }
-            edited => { LibraryData.filter-changed(); }
+            edited => { root.edited(); }
+        }
+        count := Body {
+            visible: root.has-text && root.count != "";
+            x: parent.width - 36px - self.width;
+            width: self.preferred-width;
+            height: parent.height;
+            text: root.count;
+            font-size: Theme.t-meta;
+            color: Theme.text3;
+            vertical-alignment: center;
         }
         // Clears the field and keeps the cursor in it. Hidden rather than an `if`, as the top
         // bar's is: each `if` is code of its own.
@@ -273,6 +290,8 @@ export component LibraryPage inherits Rectangle {
         selected(i) => { Nav.open-library(i); }
     }
     FilterField {
+        value <=> LibraryData.filter;
+        edited => { LibraryData.filter-changed(); }
         visible: root.account;
         x: root.pad;
         y: root.tools-y;

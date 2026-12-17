@@ -11,6 +11,7 @@ import { TrackRow, Body, SongRow, Cover, IconButton, RowsShown, ShownRows, SongL
 import { Frame } from "nav.slint";
 import { Player, Repeat } from "player.slint";
 import { SongMenu } from "song_menu.slint";
+import { PlaylistMenu } from "playlist_menu.slint";
 
 export global QueueData {
     in property <TrackRow> current;
@@ -20,6 +21,8 @@ export global QueueData {
     in property <string> playing-from;
     // The first upcoming track a radio continuation added, or -1.
     in property <int> autoplay-at: -1;
+    // Something is queued, so Save has songs to save (`PlayerState::queue_savable`).
+    in property <bool> savable;
 
     // Indices are into `upcoming`.
     callback move(int, int);
@@ -266,7 +269,7 @@ export component UpNext inherits Rectangle {
     Body {
         x: Theme.s5;
         y: Theme.s2;
-        width: parent.width - 2 * Theme.s5 - clear.width - root.order-w;
+        width: parent.width - 2 * Theme.s5 - clear.width - save.width - root.order-w;
         height: 16px;
         visible: root.labelled;
         text: @tr("Playing from");
@@ -277,7 +280,7 @@ export component UpNext inherits Rectangle {
     Body {
         x: Theme.s5;
         y: 26px;
-        width: parent.width - 2 * Theme.s5 - clear.width - Theme.s2 - root.order-w;
+        width: parent.width - 2 * Theme.s5 - clear.width - save.width - Theme.s2 - root.order-w;
         height: 20px;
         visible: root.labelled;
         text: QueueData.playing-from;
@@ -287,7 +290,7 @@ export component UpNext inherits Rectangle {
     // Lit as the bar's are; Ctrl+S and Ctrl+R work as ever. Hidden, not made and unmade: each
     // `if` costs the exe a component of its own.
     order-row := Rectangle {
-        x: clear.x - Theme.s2 - self.width;
+        x: save.x - Theme.s2 - self.width;
         y: clear.y + (clear.height - self.height) / 2;
         width: 2 * 36px + Theme.s1;
         height: 36px;
@@ -319,6 +322,15 @@ export component UpNext inherits Rectangle {
             font-weight: 700;
             color: Theme.text1;
         }
+    }
+    // The one playing to the end of the queue, as a new playlist: its dialog names it from
+    // "Playing from" (`PlaylistMenu.ask-save-queue`).
+    save := TextButton {
+        x: clear.x - self.width;
+        y: clear.y;
+        label: @tr("Save");
+        enabled: QueueData.savable;
+        clicked => { PlaylistMenu.ask-save-queue(); }
     }
     clear := TextButton {
         x: parent.width - self.width - Theme.s3;

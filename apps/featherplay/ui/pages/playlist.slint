@@ -5,12 +5,19 @@
 //
 // The list is a ListView; the header rides in its first row so it scrolls away with it.
 // Covers are asked for as rows appear (`cover-needed`), so long playlists load only what's seen.
+//
+// One of the account's own playlists has Find and the sort under its header (`Tools`,
+// following the scroll over the first row's room for them), and a bar in the toast's place
+// while rows are picked (`SelectionBar`, drawn by app.slint): `src/pages/playlist/tools.rs`.
 import { ListView } from "../list_view.slint";
-import { Theme, Icons } from "../theme.slint";
-import { TrackRow, CardItem, ItemKind, RowsShown, ShownRows, SongList, Body } from "../parts.slint";
+import { Theme, Icons, Curves } from "../theme.slint";
+import { TrackRow, CardItem, ItemKind, RowsShown, ShownRows, SongList, Body, Icon } from "../parts.slint";
+import { BarTip } from "../bar_tip.slint";
 import { ItemMenu } from "../item_menu.slint";
 import { PlaylistMenu } from "../playlist_menu.slint";
-import { SongMenu } from "../song_menu.slint";
+import { SongMenu, MenuIcons } from "../song_menu.slint";
+import { SortPill } from "../choice_menu.slint";
+import { FilterField } from "library.slint";
 import { Nav, PageKind } from "../nav.slint";
 import { SidebarData } from "../sidebar.slint";
 import { CollectionHeader, SongListRow, SkeletonCollection, HeaderSizes, HeaderTitle, SkeletonList, ErrorState, EmptyState, AccountGate, FadeIn, TopScrim } from "content.slint";
@@ -85,6 +92,180 @@ export global PlaylistData {
     in property <int> reveal-first;
     in property <int> reveal-last;
     in property <int> revealed;
+    // Find, the sort and the selection bar: one of the account's own playlists.
+    in property <bool> tools;
+    // Find's text, as typed: the rows holding every word of it in their title, an artist or
+    // the album show, told by `find-changed`.
+    in-out property <string> find;
+    callback find-changed();
+    // "2 of 24" while Find has text.
+    in property <string> found;
+    // The sort's orders (Custom order, Title, Artist, and Date added when the playlist has
+    // the dates) and the one picked (`ChoiceMenu.playlist-sort-picked`).
+    in property <[string]> sorts;
+    in property <int> sort;
+    // The rows show the playlist's own order, whole: only then can they be dragged.
+    in property <bool> own-order: true;
+    // Sorted by Date added: when each row shown was added, in the album's place.
+    in property <[string]> dates;
+    // Ctrl+F: counted up, the list scrolls to Find and it takes the keys.
+    in-out property <int> find-asked;
+    // The selection bar's actions on the rows picked.
+    callback play-next-picked();
+    callback remove-picked();
+}
+
+// Find and the sort under the header (Library's filter field and sort pill). The pill keeps
+// its glyph alone where the field would be left short.
+component Tools inherits Rectangle {
+    public function find() {
+        field.grab-focus();
+    }
+    height: 36px;
+    field := FilterField {
+        x: 0;
+        width: sort.x - Theme.s2;
+        placeholder: @tr("Find in playlist");
+        value <=> PlaylistData.find;
+        count: PlaylistData.found;
+        edited => { PlaylistData.find-changed(); }
+    }
+    sort := SortPill {
+        x: parent.width - self.width;
+        playlist: true;
+        compact: root.width - self.whole-width - Theme.s2 < 320px;
+        sorts: PlaylistData.sorts;
+        sort: PlaylistData.sort;
+    }
+}
+
+// One of the selection bar's actions: a 32 px pill with its glyph and label, or narrow a
+// 40 px glyph with a tip.
+component BarAction inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> narrow;
+    callback clicked();
+    width: root.narrow ? 40px : lay.preferred-width;
+    height: root.narrow ? 40px : 32px;
+    border-radius: self.height / 2;
+    property <brush> ground: Theme.state(ta.pressed, ta.has-hover);
+    animate ground { duration: Theme.t-hover; }
+    background: root.ground;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Icon {
+        x: root.narrow ? (parent.width - self.width) / 2 : 10px;
+        width: root.narrow ? 18px : 16px;
+        height: self.width;
+        commands: root.icon;
+        stroke: ta.has-hover ? Theme.text1 : Theme.text2;
+    }
+    lay := HorizontalLayout {
+        visible: !root.narrow;
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 6px;
+        Rectangle { width: 16px; }
+        Body {
+            text: root.label;
+            font-size: Theme.t-meta;
+            font-weight: 600;
+            color: Theme.text1;
+            vertical-alignment: center;
+            accessible-role: none;
+        }
+    }
+    BarTip {
+        over: root.narrow && ta.has-hover;
+        name: root.label;
+    }
+}
+
+// While rows are picked: "3 selected", Play next, Add to playlist, Remove and ×, in the
+// toast's shape and place (app.slint hides a toast behind it), coming and going as a toast.
+export component SelectionBar inherits Rectangle {
+    in property <bool> narrow;
+    property <bool> open: Nav.page == PageKind.playlist && PlaylistData.tools && PlaylistData.picked-count > 0 && !PlaylistData.dragging;
+    out property <bool> showing: self.opacity > 0;
+    width: lay.preferred-width;
+    height: 48px;
+    opacity: root.open ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: root.open ? Theme.t-toast : Theme.t-fast; easing: Curves.ease-out; }
+    Rectangle {
+        property <length> dy: root.open ? 0px : Theme.rise;
+        y: self.dy;
+        animate dy { duration: root.open ? Theme.t-toast : Theme.t-fast; easing: Curves.ease-out; }
+        border-radius: self.height / 2;
+        backdrop-blur: Theme.glass-blur;
+        background: Theme.frosted ? Theme.glass-toast : Theme.toast;
+        border-width: 1px;
+        border-color: Theme.frosted ? Theme.glass-edge : Theme.toast-edge;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.toast-shadow;
+        accessible-role: groupbox;
+        accessible-label: @tr("Selected songs");
+        TouchArea { enabled: root.open; }
+        lay := HorizontalLayout {
+            padding-left: 20px;
+            padding-right: Theme.s2;
+            spacing: 2px;
+            alignment: start;
+            Body {
+                text: @tr("{n} selected" | "{n} selected" % PlaylistData.picked-count);
+                font-weight: 600;
+                color: Theme.text1;
+                vertical-alignment: center;
+            }
+            Rectangle { width: Theme.s3 - 2px; }
+            for a[k] in [
+                { icon: MenuIcons.play-next, label: @tr("Play next") },
+                { icon: MenuIcons.playlist-add, label: @tr("Add to playlist") },
+                { icon: MenuIcons.trash, label: @tr("Remove") },
+            ]: BarAction {
+                y: (parent.height - self.height) / 2;
+                icon: a.icon;
+                label: a.label;
+                narrow: root.narrow;
+                clicked => {
+                    if k == 0 {
+                        PlaylistData.play-next-picked();
+                    } else if k == 1 {
+                        SongMenu.choose-for-picked(PlaylistData.tracks[max(0, PlaylistData.picked-first)], PlaylistData.picked-count, self.absolute-position.x, self.absolute-position.y + self.height, self.absolute-position.y - Theme.s2);
+                    } else {
+                        PlaylistData.remove-picked();
+                    }
+                }
+            }
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: self.height / 2;
+                background: Theme.state(cta.pressed, cta.has-hover);
+                accessible-role: button;
+                accessible-label: @tr("Clear selection");
+                accessible-action-default => { PlaylistData.unpick(); }
+                cta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { PlaylistData.unpick(); }
+                }
+                Icon {
+                    width: 14px;
+                    height: 14px;
+                    commands: Icons.close;
+                    stroke: cta.has-hover ? Theme.text1 : Theme.text2;
+                }
+            }
+        }
+    }
 }
 
 // `CollectionHeader` filled from the page's data, held rather than inherited: a component that
@@ -144,6 +325,9 @@ export component PlaylistPage inherits Rectangle {
     }
     property <length> header-h: HeaderSizes.height(root.width, title-probe.preferred-height, PlaylistData.kind != "", PlaylistData.byline != "", PlaylistData.meta != "", !(PlaylistData.liked-songs && SidebarData.signed-out));
     property <bool> sign-in: PlaylistData.liked-songs && SidebarData.signed-out;
+    // Find and the sort's row under the header, and where the rows start.
+    property <length> tools-h: PlaylistData.tools ? 36px + Theme.s4 : 0px;
+    property <length> rows-top: root.header-h + root.tools-h;
     // Loading: the shape of the header and the rows. Liked songs knows its header already.
     if PlaylistData.loading && PlaylistData.title == "": SkeletonCollection { }
     if PlaylistData.loading && PlaylistData.title != "" && !root.sign-in: Rectangle {
@@ -159,7 +343,7 @@ export component PlaylistPage inherits Rectangle {
         }
     }
     // No tracks (an error, an empty playlist): the header, if any, stands alone.
-    if root.sign-in || (!PlaylistData.loading && PlaylistData.tracks.length == 0): FadeIn {
+    if root.sign-in || (!PlaylistData.loading && PlaylistData.tracks.length == 0 && PlaylistData.find == ""): FadeIn {
         if PlaylistData.title != "": Header {
             x: 0;
             y: 0;
@@ -193,7 +377,8 @@ export component PlaylistPage inherits Rectangle {
             action-clicked => { Nav.go(PageKind.home); }
         }
     }
-    if PlaylistData.tracks.length > 0 && !root.sign-in: FadeIn {
+    // Find holding text keeps the list, and Find with it, though no row matches.
+    if (PlaylistData.tracks.length > 0 || PlaylistData.find != "") && !root.sign-in: FadeIn {
         // Under the rows and the header: a click on empty space lets the picked rows go.
         TouchArea {
             enabled: PlaylistData.editable;
@@ -201,7 +386,7 @@ export component PlaylistPage inherits Rectangle {
         }
         list := ListView {
             for t[i] in PlaylistData.tracks: Rectangle {
-                height: (i == 0 ? root.header-h : 0px) + Theme.row-h + (i == PlaylistData.tracks.length - 1 ? Theme.page-end : 0px);
+                height: (i == 0 ? root.rows-top : 0px) + Theme.row-h + (i == PlaylistData.tracks.length - 1 ? Theme.page-end : 0px);
                 init => { PlaylistData.cover-needed(i); }
                 if i == 0: Header {
                     x: 0;
@@ -210,9 +395,10 @@ export component PlaylistPage inherits Rectangle {
                 }
                 SongListRow {
                     x: root.pad - 8px;
-                    y: i == 0 ? root.header-h : 0px;
+                    y: i == 0 ? root.rows-top : 0px;
                     width: parent.width - 2 * root.pad + 16px;
                     track: t;
+                    added: PlaylistData.dates[i];
                     show-liked: !PlaylistData.liked-songs;
                     pickable: PlaylistData.editable;
                     drag-active: drags.active;
@@ -220,6 +406,10 @@ export component PlaylistPage inherits Rectangle {
                     activated => { PlaylistData.play(i); }
                     picked(ctrl, shift) => { PlaylistData.pick(i, ctrl, shift); }
                     drag(y, grab) => {
+                        // Sorted or found, the rows aren't in the playlist's order: no drag.
+                        if !PlaylistData.own-order {
+                            return;
+                        }
                         if drags.from < 0 {
                             drags.from = i;
                             drags.grab-y = grab;
@@ -240,11 +430,39 @@ export component PlaylistPage inherits Rectangle {
                 }
             }
         }
+        // No row holds what Find has: the header stays, and a line says so under Find.
+        if PlaylistData.tracks.length == 0: Header {
+            x: 0;
+            y: 0;
+            width: root.width;
+        }
+        if PlaylistData.tracks.length == 0: Body {
+            x: root.pad;
+            y: root.rows-top + Theme.s2;
+            width: root.width - 2 * root.pad;
+            text: @tr("No songs in this playlist hold “{}”.", PlaylistData.find);
+            color: Theme.text2;
+        }
+        // Over the room the first row leaves under the header, moving with the scroll.
+        tools := Tools {
+            visible: PlaylistData.tools;
+            x: root.pad;
+            y: list.y + list.content-y + root.header-h;
+            width: list.width - 2 * root.pad;
+        }
+        // Ctrl+F: Find comes into view under the top bar, and takes the keys.
+        property <int> find-asked: PlaylistData.find-asked;
+        changed find-asked => {
+            if list.content-y < Theme.top-bar-h - root.header-h {
+                list.content-y = min(0px, Theme.top-bar-h - root.header-h);
+            }
+            tools.find();
+        }
         // Rows moved by key stay in view: between the top bar and the floating bar.
         property <int> revealed: PlaylistData.revealed;
         changed revealed => {
-            let top = root.header-h + PlaylistData.reveal-first * Theme.row-h;
-            let bottom = root.header-h + (PlaylistData.reveal-last + 1) * Theme.row-h;
+            let top = root.rows-top + PlaylistData.reveal-first * Theme.row-h;
+            let bottom = root.rows-top + (PlaylistData.reveal-last + 1) * Theme.row-h;
             let from = Theme.top-bar-h;
             let to = list.visible-height - Theme.bar-clear;
             if bottom - top > to - from || top + list.content-y < from {
@@ -258,8 +476,8 @@ export component PlaylistPage inherits Rectangle {
         }
         RowsShown {
             list: SongList.playlist;
-            first: ShownRows.first(-list.content-y, root.header-h, Theme.row-h);
-            last: ShownRows.last(-list.content-y, root.header-h, Theme.row-h, list.visible-height - Theme.bar-clear, PlaylistData.tracks.length);
+            first: ShownRows.first(-list.content-y, root.rows-top, Theme.row-h);
+            last: ShownRows.last(-list.content-y, root.rows-top, Theme.row-h, list.visible-height - Theme.bar-clear, PlaylistData.tracks.length);
         }
 
         // Dragging the picked rows, as Up next drags one (`UpNext`): they stay in place,
@@ -276,7 +494,7 @@ export component PlaylistPage inherits Rectangle {
             property <int> n: PlaylistData.tracks.length;
             // As in Up next: the rows land above the row under the pointer, or below it when it's
             // below the row pressed; before row `slot`, at the end when it's `n`.
-            property <int> under: clamp(floor((self.view-y - list.content-y - root.header-h) / Theme.row-h), 0, self.n - 1);
+            property <int> under: clamp(floor((self.view-y - list.content-y - root.rows-top) / Theme.row-h), 0, self.n - 1);
             out property <int> slot: self.under > self.from ? self.under + 1 : self.under;
             // Rows picked in one run don't move into a gap at or inside it; nothing goes to
             // the end while later songs still arrive (`reorder::move_rows`).
@@ -314,7 +532,7 @@ export component PlaylistPage inherits Rectangle {
         Rectangle {
             visible: drags.lands;
             x: root.pad;
-            y: list.y + list.content-y + root.header-h + drags.slot * Theme.row-h - 1px;
+            y: list.y + list.content-y + root.rows-top + drags.slot * Theme.row-h - 1px;
             width: list.width - 2 * root.pad;
             height: 2px;
             border-radius: 1px;

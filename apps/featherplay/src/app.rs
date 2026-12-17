@@ -482,6 +482,10 @@ impl Ctx {
         nav.set_can_back(can_back);
         nav.set_can_forward(can_forward);
         let before = self.shown.replace(Some(page.clone()));
+        // A removal held for the playlist left goes out now.
+        if matches!(before, Some(Page::Playlist { .. })) && before.as_ref() != Some(&page) {
+            pages::playlist::tools::left(self);
+        }
         top_bar::page_shown(&ui, &page, before.as_ref());
         // The page left behind lets its covers go; this one gets back any it let go.
         if !memory::is_hidden() {
@@ -865,8 +869,7 @@ pub fn on_event(ev: UiEvent) {
             track,
         } => sidebar::played(&place, &label, &track),
         UiEvent::LocalApi(notice) => pages::settings::local_api_changed(&ctx, notice),
-        // Playlist tools UI binds once the design board lands.
-        UiEvent::Playlist(_) => {}
+        UiEvent::Playlist(e) => pages::playlist::tools::event(&ctx, e),
     }
     // The first page is up once the session is known and its loads have landed.
     updates::page_settled(&ctx);

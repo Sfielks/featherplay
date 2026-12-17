@@ -34,8 +34,8 @@ pub enum SortDirection {
 /// in their title (as shown or as written), an artist or the album, as Library's filter
 /// compares (`text::folded`: styled letters as they show, any case), in `sort`'s order.
 /// Rows alike keep the playlist's order. `added` is `Playlist::added` (may be empty).
-pub fn visible_order(
-    tracks: &[Track],
+pub fn visible_order<T: std::borrow::Borrow<Track>>(
+    tracks: &[T],
     added: &[Option<u64>],
     query: &str,
     sort: PlaylistSort,
@@ -46,7 +46,7 @@ pub fn visible_order(
         .map(|w| folded(w).collect())
         .collect();
     let mut shown: Vec<usize> = (0..tracks.len())
-        .filter(|&i| words.iter().all(|w| holds_word(&tracks[i], w)))
+        .filter(|&i| words.iter().all(|w| holds_word(tracks[i].borrow(), w)))
         .collect();
     let by_dir = |o: Ordering| match dir {
         SortDirection::Ascending => o,
@@ -54,7 +54,7 @@ pub fn visible_order(
     };
     let titles: Vec<_> = match sort {
         PlaylistSort::Title | PlaylistSort::Artist => {
-            tracks.iter().map(Track::display_title).collect()
+            tracks.iter().map(|t| t.borrow().display_title()).collect()
         }
         _ => Vec::new(),
     };
@@ -67,7 +67,7 @@ pub fn visible_order(
             let artists: Vec<String> = tracks
                 .iter()
                 .map(|t| {
-                    let names: Vec<&str> = (t.artists.iter().map(|a| a.name.trim()))
+                    let names: Vec<&str> = (t.borrow().artists.iter().map(|a| a.name.trim()))
                         .filter(|n| !n.is_empty())
                         .collect();
                     folded(&names.join(", ")).collect()

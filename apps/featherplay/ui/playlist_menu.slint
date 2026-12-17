@@ -19,7 +19,7 @@ import { CardItem } from "parts.slint";
 // Whose playlist it is, which decides the last rows; or an album or artist.
 export enum PlaylistKind { own, saved, liked, album, artist }
 
-export enum PlaylistDialog { none, rename, delete, create }
+export enum PlaylistDialog { none, rename, delete, create, save-queue }
 
 export global PlaylistMenu {
     out property <bool> open;
@@ -46,6 +46,12 @@ export global PlaylistMenu {
     // the sidebar or the Library).
     out property <string> new-song;
     out property <string> new-song-title;
+    // New playlist from a playlist page's picked rows (`ask-new-picked`): Rust puts them in.
+    out property <bool> new-picked;
+    // Save Up next as a playlist: how many songs go in (the one playing to the end of the
+    // queue), and who can see it: 0 Private, 1 Unlisted, 2 Public.
+    in property <int> queue-songs;
+    in-out property <int> privacy;
 
     callback opened(string);
     callback play(string);
@@ -66,6 +72,10 @@ export global PlaylistMenu {
     // New playlist's Create: the name as typed, and `new-song`. Rust checks the name, closes
     // the dialog and sends the write.
     callback create(string, string);
+    // Up next's Save: Rust fills the name from "Playing from" and opens the dialog.
+    callback ask-save-queue();
+    // The dialog's Save: the name as typed and `privacy`.
+    callback save-queue(string, int);
     callback delete(string);
     callback remove(string);
 
@@ -91,9 +101,15 @@ export global PlaylistMenu {
     public function ask-new(song: string, song-title: string) {
         self.new-song = song;
         self.new-song-title = song-title;
+        self.new-picked = false;
         self.draft = "";
         self.open = false;
         self.dialog = PlaylistDialog.create;
+    }
+    // New playlist's dialog for the rows picked on a playlist page.
+    public function ask-new-picked() {
+        self.ask-new("", "");
+        self.new-picked = true;
     }
     public function close-dialog() {
         self.dialog = PlaylistDialog.none;

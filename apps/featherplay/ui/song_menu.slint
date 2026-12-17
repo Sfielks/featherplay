@@ -26,6 +26,10 @@ export global SongMenu {
     out property <int> queue-index: -1;
     // The playlist list replaces the actions ("Add to playlist").
     in-out property <bool> choosing;
+    // The list was opened for the rows picked on a playlist page (its selection bar), not
+    // for `track` alone: Rust adds them all (`playlist::tools::picked_ids`).
+    out property <bool> picked;
+    out property <int> picked-count;
     // The user's playlists, set by Rust when the menu opens.
     in property <[CardItem]> playlists;
     // Signed out, Add to playlist asks to sign in (`add-signed-out`) instead of listing.
@@ -65,8 +69,16 @@ export global SongMenu {
         self.anchor-y = y;
         self.anchor-top = top;
         self.choosing = false;
+        self.picked = false;
         self.open = true;
         self.opened(t.id);
+    }
+    // The playlist list at once, for the rows picked on a playlist page; `t` is the first.
+    public function choose-for-picked(t: TrackRow, count: int, x: length, y: length, top: length) {
+        self.show(t, x, y, top);
+        self.picked-count = count;
+        self.choosing = true;
+        self.picked = true;
     }
     public function show-queue-item(t: TrackRow, index: int, x: length, y: length, top: length) {
         self.show(t, x, y, top);
@@ -83,6 +95,8 @@ export global MenuIcons {
     out property <string> play-next: "M10.5 7.5 H20 M4 12.5 H20 M4 17.5 H20 M4 4.5 V10.5 L8.5 7.5 Z";
     out property <string> add-to-queue: "M4 6.5 H20 M4 11.5 H20 M4 16.5 H11.5 M17 13.5 V20 M13.8 16.8 H20.2";
     out property <string> playlist-add: "M4 6.5 H16 M4 11.5 H16 M4 16.5 H11 M17.5 13 V20 M14 16.5 H21";
+    // A bin: Remove from a playlist (its selection bar).
+    out property <string> trash: "M4.5 7 H19.5 M9.5 7 V5 H14.5 V7 M6.5 7 L7.5 19.5 H16.5 L17.5 7 M10.5 10.5 V16 M13.5 10.5 V16";
     // A pushpin, as the sidebar marks a pinned entry; and struck through.
     out property <string> pin: "M9 4.5 H15 M10.2 4.5 V10 L7.5 13.5 H16.5 L13.8 10 V4.5 M12 13.5 V19.5";
     out property <string> unpin: MenuIcons.pin + " M4.5 4.5 L19.5 19.5";
@@ -191,8 +205,13 @@ export component SongMenuLayer inherits Rectangle {
     function new-playlist() {
         let id = SongMenu.track.id;
         let title = SongMenu.track.title;
+        let picked = SongMenu.picked;
         SongMenu.close();
-        PlaylistMenu.ask-new(id, title);
+        if picked {
+            PlaylistMenu.ask-new-picked();
+        } else {
+            PlaylistMenu.ask-new(id, title);
+        }
     }
 
     TouchArea {
@@ -227,7 +246,7 @@ export component SongMenuLayer inherits Rectangle {
             enabled: root.open;
             key-pressed(e) => {
                 if e.text == Key.Escape {
-                    if SongMenu.choosing {
+                    if SongMenu.choosing && !SongMenu.picked {
                         SongMenu.choosing = false;
                     } else {
                         root.close();
@@ -258,10 +277,11 @@ export component SongMenuLayer inherits Rectangle {
             alignment: center;
             spacing: 1px;
             Body {
-                text: SongMenu.track.title;
+                text: SongMenu.picked ? @tr("{n} song" | "{n} songs" % SongMenu.picked-count) : SongMenu.track.title;
                 font-weight: 600;
             }
             Body {
+                visible: !SongMenu.picked;
                 text: SongMenu.track.artist;
                 font-size: Theme.t-meta;
                 color: Theme.text2;
@@ -452,7 +472,13 @@ export component SongMenuLayer inherits Rectangle {
                 width: parent.width;
                 icon: Icons.chevron-left;
                 label: @tr("Add to playlist");
-                clicked => { SongMenu.choosing = false; }
+                clicked => {
+                    if SongMenu.picked {
+                        root.close();
+                    } else {
+                        SongMenu.choosing = false;
+                    }
+                }
             }
             // A new playlist with this song in it: the menu closes for New playlist's dialog.
             Rectangle {

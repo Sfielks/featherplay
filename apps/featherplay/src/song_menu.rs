@@ -273,9 +273,18 @@ pub fn init(ctx: &Rc<Ctx>) {
         });
         let id = PlaylistId(playlist.to_string());
         crate::pages::ahead::forget_playlist(&id);
+        // From a playlist page's selection bar: every song picked there.
+        let picked = c
+            .window()
+            .is_some_and(|ui| ui.global::<SongMenu>().get_picked());
+        let tracks = if picked {
+            crate::pages::playlist::tools::picked_ids()
+        } else {
+            vec![TrackId(track.into())]
+        };
         c.send(Action::AddToPlaylist {
             playlist: id.clone(),
-            tracks: vec![TrackId(track.into())],
+            tracks,
         });
         if let Some(name) = name {
             toast::show_with(&c, &tr!("Saved to {}", name), tr!("View"), move |c| {

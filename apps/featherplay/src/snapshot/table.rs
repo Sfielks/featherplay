@@ -37,6 +37,14 @@ pub const PAGES: &[&str] = &[
     "album-actions",
     "album-actions-confirm",
     "playlist",
+    // One of the account's own playlists' tools: Find holding text; sorted by Date added;
+    // three rows picked (the selection bar); two removed (the
+    // Undo toast); Up next's Save dialog.
+    "tools-find",
+    "tools-sorted",
+    "tools-picked",
+    "tools-removed",
+    "tools-save",
     // Someone else's playlist (the recording under its own id): the header's bookmark; and
     // saved.
     "playlist-other",
@@ -489,7 +497,8 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "album-stopped-updating" => Page::Album {
             id: f.library_albums().map_err(e)?.remove(0).id,
         },
-        "playlist" => Page::Playlist {
+        "playlist" | "tools-find" | "tools-sorted" | "tools-picked" | "tools-removed"
+        | "tools-save" => Page::Playlist {
             id: f.library_playlists().map_err(e)?.remove(0).id,
         },
         "playlist-other" | "playlist-other-saved" => Page::Playlist {

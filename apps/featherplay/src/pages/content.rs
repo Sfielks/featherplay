@@ -67,6 +67,9 @@ pub struct TrackList {
     /// A playlist's: each song's entry in it, in the order of `tracks`, what a move names
     /// (`playlist_edit::move_rows`); empty elsewhere, or where they weren't read.
     pub entries: Vec<Option<EntryId>>,
+    /// A playlist's: when each song was added (`Playlist::added`), in the order of `tracks`,
+    /// moved with them; empty where they weren't read.
+    pub added: Vec<Option<u64>>,
     /// A playlist the account may edit (`Playlist::editable`): its songs can be moved.
     pub editable: bool,
 }
@@ -170,6 +173,7 @@ impl TrackList {
             playing: None,
             arriving: None,
             entries: Vec::new(),
+            added: Vec::new(),
             editable: false,
         };
         ctx.with_player(|s| list.follow(s));
@@ -219,6 +223,7 @@ impl TrackList {
         let made = std::mem::replace(&mut self.asked, asked);
         self.released_for_hide.clear();
         self.entries.clear();
+        self.added.clear();
         self.playing = None;
         self.follow(state);
         crate::prepare::marks_soon();
@@ -278,6 +283,9 @@ impl TrackList {
                 .unwrap_or(0);
         let window: Vec<usize> = order[lo..hi].iter().map(|&was| was - lo).collect();
         permute(&mut self.asked[lo..hi], &window);
+        if self.added.len() == order.len() {
+            permute(&mut self.added[lo..hi], &window);
+        }
         self.released_for_hide.clear();
         self.rows.permute(lo, &window);
     }
@@ -1013,6 +1021,7 @@ mod tests {
             playing: None,
             arriving: None,
             entries: Vec::new(),
+            added: Vec::new(),
             editable: false,
         };
         let cover = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(2, 2));
@@ -1070,6 +1079,7 @@ mod tests {
             playing: None,
             arriving: None,
             entries: Vec::new(),
+            added: Vec::new(),
             editable: false,
         };
         let cover = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(2, 2));
@@ -1116,6 +1126,7 @@ mod tests {
             playing: None,
             arriving: None,
             entries: Vec::new(),
+            added: Vec::new(),
             editable: false,
         };
         let state = |current: Option<Track>| PlayerState {
@@ -1205,6 +1216,7 @@ mod tests {
             playing: None,
             arriving: None,
             entries: Vec::new(),
+            added: Vec::new(),
             editable: false,
         };
         let cover = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(2, 2));
@@ -1236,6 +1248,7 @@ mod tests {
             playing: None,
             arriving: None,
             entries: Vec::new(),
+            added: Vec::new(),
             editable: false,
         };
         let cover = slint::Image::from_rgba8(slint::SharedPixelBuffer::new(2, 2));

@@ -734,6 +734,10 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         crate::not_for_me::start(ctx);
         settle();
     }
+    if let Some(which) = o.page.strip_prefix("tools-") {
+        crate::pages::playlist::tools::show_for_snapshot(ctx, which);
+        settle();
+    }
     if o.page == "album-toast" {
         crate::toast::show_with(ctx, "Saved to Homework", "View", |_| {});
         settle();
