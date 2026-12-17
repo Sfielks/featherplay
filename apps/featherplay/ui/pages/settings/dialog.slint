@@ -108,6 +108,7 @@ component DialogFoot inherits VerticalLayout {
     in property <string> ok-label;
     in property <string> cancel-label;
     in property <bool> ok-enabled;
+    in property <bool> ok-solid;
     callback ok();
     callback cancel();
     callback extra-clicked();
@@ -138,7 +139,7 @@ component DialogFoot inherits VerticalLayout {
         Pill {
             height: 32px;
             label: root.ok-label;
-            solid: true;
+            solid: root.ok-solid;
             enabled: root.ok-enabled;
             clicked => { root.ok(); }
         }
@@ -162,6 +163,9 @@ export component Dialog inherits Rectangle {
     in property <string> cancel-label: @tr("Cancel");
     // Off, the confirming button is dimmed and does nothing (a field still empty).
     in property <bool> ok-enabled: true;
+    // Off, the confirming button is the tonal pill: the dialog's primary is one of its own
+    // (the share sheet's Copy link, so Done is tonal).
+    in property <bool> ok-solid: true;
     // Up to two fields of its own, each shown while it has a label: the first takes the keys
     // as the dialog opens, and Enter in either is OK. Fields given as children work too, but
     // a dialog with children is copied whole into each place it's used.
@@ -267,6 +271,7 @@ export component Dialog inherits Rectangle {
                         ok-label: root.ok-label;
                         cancel-label: root.cancel-label;
                         ok-enabled: root.ok-enabled;
+                        ok-solid: root.ok-solid;
                         ok => { root.ok(); }
                         cancel => { root.cancel(); }
                         extra-clicked => { root.extra-clicked(); }

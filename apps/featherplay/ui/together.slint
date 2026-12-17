@@ -151,8 +151,11 @@ export component RoomPill inherits Rectangle {
     property <bool> busy: Together.phase == 0 || Together.phase == 2;
     property <bool> lost: Together.phase == 3;
     property <length> faces-w: root.busy || root.lost ? 16px : (root.shown == 0 ? 0px : 22px + (root.shown - 1) * 14px);
+    // Where the words start: after the faces, or 3 px further after the spinner or the lost
+    // glyph (drawn at x 10); the pill's width counts it, so short words never elide.
+    property <length> label-x: 7px + root.faces-w + 8px + (root.busy || root.lost ? 3px : 0px);
     height: Theme.top-control;
-    width: root.compact ? root.faces-w + 14px : min(220px, 7px + root.faces-w + 8px + label.preferred-width + 16px);
+    width: root.compact ? root.faces-w + 14px : min(220px, root.label-x + label.preferred-width + 16px);
     property <color> ground: Theme.tonal(ta.pressed, ta.has-hover || Together.details-open);
     animate ground { duration: Theme.t-hover; }
     accessible-role: button;
@@ -196,7 +199,7 @@ export component RoomPill inherits Rectangle {
         }
         label := Body {
             visible: !root.compact;
-            x: 7px + root.faces-w + 8px + (root.busy || root.lost ? 3px : 0px);
+            x: root.label-x;
             width: max(0px, parent.width - self.x - 16px);
             text: Together.pill-label;
             font-weight: 600;
@@ -285,16 +288,18 @@ component SwitchRow inherits HorizontalLayout {
 }
 
 // A person: the face, the name and its tag, the line under it; the host's Remove at the end.
+// The face is centred on the rows' 18 px glyphs (x 10) and the name starts at their labels'
+// x 40, so the details read as one column.
 component PersonRow inherits Rectangle {
     in property <RoomPerson> person;
     in property <bool> can-remove;
     height: max(36px, lay.preferred-height);
     lay := HorizontalLayout {
-        padding-left: 8px;
+        padding-left: 7px;
         padding-right: 4px;
         padding-top: 6px;
         padding-bottom: 6px;
-        spacing: 10px;
+        spacing: 9px;
         VerticalLayout {
             alignment: start;
             padding-top: root.person.line != "" ? 2px : 0px;
@@ -560,6 +565,8 @@ export component RoomDialogs inherits Rectangle {
         title: @tr("Listen together");
         detail: @tr("Send this to friends. They hear what you play, at the same moment, each from their own app.");
         ok-label: @tr("Done");
+        // One primary: Copy link (house style rule 4); Done is tonal.
+        ok-solid: false;
         cancel-label: "";
         ok => {
             Together.name-committed(Together.name-text);
