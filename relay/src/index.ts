@@ -29,6 +29,7 @@ import {
   PER_SOCKET,
   PER_ROOM,
   STRIKES,
+  STRIKE_SPAN_MS,
   FLOOD,
   BLOCK_S,
   DAY_MS,
@@ -195,8 +196,9 @@ interface Member {
   host: boolean;
   /** The guest's member token (the host's is the room's host token). */
   token?: string;
-  /** Windows overrun (kept across hibernation). */
+  /** Windows this socket overran itself, since `strikesAt` (kept across hibernation). */
   strikes: number;
+  strikesAt?: number;
   /** No longer in the room: removed, left, or taken over by a new connection. */
   gone?: boolean;
 }
@@ -387,20 +389,29 @@ export class Room extends DurableObject<Env> {
     if (w.count > FLOOD) {
       return ws.close(1008, "rate_limited");
     }
-    if (now - this.roomWin >= WINDOW_MS) {
-      this.roomWin = now;
-      this.roomCount = 0;
-    }
-    this.roomCount++;
-    if (w.count > PER_SOCKET || this.roomCount > PER_ROOM) {
-      // Told once per window; closed after `STRIKES` windows.
-      if (w.count === PER_SOCKET + 1 || this.roomCount === PER_ROOM + 1) {
+    if (w.count > PER_SOCKET) {
+      // A socket over its own limit is told once per window, and closed after `STRIKES`
+      // such windows within `STRIKE_SPAN_MS`.
+      if (w.count === PER_SOCKET + 1) {
+        if (!me.strikesAt || now - me.strikesAt >= STRIKE_SPAN_MS) {
+          me.strikes = 0;
+          me.strikesAt = now;
+        }
         me.strikes++;
         ws.serializeAttachment(me);
         this.send(ws, { type: "error", code: "rate_limited" });
       }
       if (me.strikes >= STRIKES) ws.close(1008, "rate_limited");
       return;
+    }
+    if (!me.host) {
+      // The guests together: past the room's limit their messages are dropped, held against
+      // no one (whoever sends next isn't to blame). The host is held only by its own limit.
+      if (now - this.roomWin >= WINDOW_MS) {
+        this.roomWin = now;
+        this.roomCount = 0;
+      }
+      if (++this.roomCount > PER_ROOM) return;
     }
     if (typeof raw !== "string" || raw.length > MAX_STATE) {
       return this.send(ws, { type: "error", code: "bad_message" });

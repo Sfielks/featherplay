@@ -8,6 +8,10 @@ import {
   MAX_LENGTH_MS,
   MAX_MEMBERS,
   NAME_MAX,
+  PER_ROOM,
+  PER_SOCKET,
+  STRIKE_SPAN_MS,
+  STRIKES,
   addressKey,
   clampPosition,
   cleanName,
@@ -450,6 +454,39 @@ describe("in a room", () => {
     const { host } = await room();
     for (let i = 0; i < 6; i++) host.send({ type: "settings", control: "host" });
     expect((await host.next("error")).code).toBe("rate_limited");
+  });
+
+  it("holds a busy room to its limit without blaming the host or the guest who sent last", async () => {
+    const { host, code } = await room();
+    const guests: Client[] = [];
+    for (let i = 0; i <= PER_ROOM / PER_SOCKET; i++) {
+      guests.push(await connect(code));
+      await guests[i].next("welcome");
+    }
+    await nextWindow();
+    const late = guests.pop()!;
+    // The other guests fill the room's second, each within its own limit.
+    for (const g of guests) for (let i = 0; i < PER_SOCKET; i++) g.ws.send('{"type":"x"}');
+    await settle();
+    late.ws.send('{"type":"x"}');
+    host.send({ type: "settings", control: "everyone" });
+    expect((await late.next("settings")).control).toBe("everyone");
+    expect(host.has("error")).toBe(false);
+    expect(late.has("error")).toBe(false);
+  });
+
+  it("forgets a socket's overruns after a while, so a long room doesn't add them up", async () => {
+    const { host, code } = await room();
+    await runInDurableObject(stub(code), (_, state) => {
+      for (const ws of state.getWebSockets()) {
+        const m = ws.deserializeAttachment();
+        ws.serializeAttachment({ ...m, strikes: STRIKES - 1, strikesAt: Date.now() - STRIKE_SPAN_MS - 1 });
+      }
+    });
+    for (let i = 0; i <= PER_SOCKET; i++) host.send({ type: "settings", control: "host" });
+    expect((await host.next("error")).code).toBe("rate_limited");
+    await settle();
+    expect(host.closed).toBe(false);
   });
 
   it("closes a flooding socket in its first second", async () => {

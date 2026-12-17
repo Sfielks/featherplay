@@ -15,8 +15,10 @@ npm run dev       # a local relay on http://127.0.0.1:8787 for two featherplays 
 ```
 
 Limits (constants in `src/rules.ts`): 10 people a room; messages of 1 KiB (a
-`state` 2 KiB); 4 messages a second per connection and 20 per room, the connection closed
-after 5 overrun seconds, or at once past 16 in one second; per IP address (an IPv6 address's
+`state` 2 KiB); 4 messages a second per connection, and 20 a second for a room's guests
+together (past that a guest's message is dropped and held against no one; the host has only
+its own limit); a connection is closed when it overran its own limit in 5 seconds within a
+minute, or at once past 16 in one second; per IP address (an IPv6 address's
 /64): 20 rooms made, joined or looked at a minute, and after 10 wrong codes in a minute the
 address is turned away for 10 minutes; the host gets 2 minutes to come back (`host_away` says how long, as `grace_ms`, and a
 welcome while the host is away as `host_grace_ms`), an empty room lasts 2 minutes, and a

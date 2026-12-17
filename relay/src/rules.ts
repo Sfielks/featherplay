@@ -15,12 +15,15 @@ export const HOST_GRACE_MS = 120_000;
 export const EMPTY_GRACE_MS = 120_000;
 /** A room whose host sent nothing for this long ends. */
 export const IDLE_MS = 3 * 3600_000;
-/** Messages per socket and per room each second; past them they're dropped. */
+/** Messages per socket and per room each second; past them they're dropped. The room's
+ *  limit holds the guests together; the host is held only by its own. */
 export const WINDOW_MS = 1000;
 export const PER_SOCKET = 4;
 export const PER_ROOM = 20;
-/** Windows overrun before a socket is closed. */
+/** Windows a socket overran itself before it's closed, counted within `STRIKE_SPAN_MS` of
+ *  the first. */
 export const STRIKES = 5;
+export const STRIKE_SPAN_MS = 60_000;
 /** Messages in one window past which a socket is closed at once: each still wakes the room
  *  and counts toward the day's requests, so a flood mustn't last its `STRIKES` windows. */
 export const FLOOD = 4 * PER_SOCKET;
