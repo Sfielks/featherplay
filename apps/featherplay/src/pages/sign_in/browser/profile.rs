@@ -23,7 +23,7 @@ pub fn create(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
     for _ in 0..8 {
         let path = dir.join(format!("{}{:016x}", ours(prefix), random()));
         // `create_dir`, not `_all`: a folder that's already there is never reused.
-        match std::fs::create_dir(&path) {
+        match private_dir().create(&path) {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some(e),
             Err(e) => return Err(e),
@@ -32,11 +32,22 @@ pub fn create(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
     Err(last.unwrap_or_else(|| io::Error::other("no free profile name")))
 }
 
+/// A folder only its owner can open (0700 on Linux), as a browser makes its own profile:
+/// featherplay makes it first, and a home other users can walk through mustn't let them read
+/// a sign-in in progress. Windows' folders in the local app data are the user's already.
+fn private_dir() -> std::fs::DirBuilder {
+    #[allow(unused_mut)]
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+}
+
 /// Writes `preferences` as the new `profile`'s `Default/Preferences`, which the browser reads
 /// as it starts (`Browser::preferences`).
 pub fn seed(profile: &Path, preferences: &str) -> io::Result<()> {
     let default = profile.join("Default");
-    std::fs::create_dir_all(&default)?;
+    private_dir().recursive(true).create(&default)?;
     std::fs::write(default.join("Preferences"), preferences)
 }
 
@@ -109,6 +120,22 @@ fn random() -> u64 {
 mod tests {
     use super::*;
     use crate::testing::scratch;
+
+    /// The profile and the folder its preferences go in are the owner's alone.
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_and_its_default_folder_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(dir) = scratch("profile-private") else {
+            return;
+        };
+        let profile = create(&dir, PREFIX).unwrap();
+        seed(&profile, "{}").unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&profile), 0o700);
+        assert_eq!(mode(&profile.join("Default")), 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_profile_is_a_new_folder_under_the_cache_dir() {

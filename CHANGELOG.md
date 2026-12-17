@@ -290,6 +290,9 @@ Notable changes to featherplay, newest first. The format follows
 - **Quitting during a browser sign-in closes that browser and deletes its temporary profile**:
   quitting from the tray while the sign-in browser was open left it running, and on Linux a
   Snap browser kept the session in its profile until the next start deleted the folder.
+- **On Linux, the browser sign-in's temporary profile is yours alone**: featherplay made its
+  folder readable by other users of the PC (0755) before the browser started; it's now 0700, as
+  browsers make their own.
 
 ## [0.10.2] - 2026-12-14
 
