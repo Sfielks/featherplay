@@ -4,9 +4,11 @@
 // silently (the clock, the bar and the lyrics move). The covers are the releases' own artwork,
 // from Apple's public iTunes Search API, shrunk to 480 px AVIF; titles, artists and lengths
 // from the same source. The six songs are on three releases (the film's fourth, its score,
-// holds none of them), so there are three covers. Three songs carry a short excerpt of their
-// synced lyrics from LRCLIB's public API, with a Hepburn romanization under each line, typed
-// for the site (the app's own romanization may differ in detail).
+// holds none of them), so there are three covers. The first song (where every player starts)
+// is ray, its cover's lantern red sitting best by the brand red; the order after it keeps
+// neighbours on different covers. Four songs carry a short excerpt of their synced lyrics from
+// LRCLIB's public API, with a Hepburn romanization under each line, typed for the site (the
+// app's own romanization may differ in detail).
 
 export type LyricLine = {
   atMs: number;
@@ -49,27 +51,26 @@ const kaguya = { title: "Cosmic Princess Kaguya!", year: "2026" };
 
 export const songs: Song[] = [
   {
-    id: "world-is-mine",
-    title: "World is Mine (CPK! Remix)",
-    artist: "ryo (supercell), Hatsune Miku",
-    album: remix,
-    cover: "/covers/cpk-remix.avif",
-    colour: "#39A2AD",
-    durationMs: 226_000,
+    id: "ray",
+    title: "ray (CPK! Version)",
+    artist: "Kaguya, Yachiyo Runami",
+    album: kaguya,
+    cover: "/covers/cosmic-princess-kaguya.avif",
+    colour: "#AE6D6A",
+    durationMs: 301_617,
     lyrics: lines([
-      [690, "世界で一番おひめさま", "Sekai de ichiban ohimesama"],
-      [4_490, "そういう扱い 心得てよね", "Sō iu atsukai kokoroete yo ne"],
-      [29_090, "その一、いつもと違う髪形に気が付くこと", "Sono ichi, itsumo to chigau kamigata ni ki ga tsuku koto"],
-      [33_820, "その二、ちゃんと靴まで見ること いいね？", "Sono ni, chanto kutsu made miru koto, ii ne?"],
-      [37_530, "その三、わたしの一言には三つの言葉で返事すること", "Sono san, watashi no hitokoto ni wa mittsu no kotoba de henji suru koto"],
-      [42_180, "わかったら 右手がお留守なのをなんとかして！", "Wakattara migite ga orusu na no o nantoka shite!"],
-      [46_450, "別に わがままなんて言ってないんだから", "Betsu ni wagamama nante itte nai n da kara"],
-      [50_540, "キミに心から思って欲しいの かわいいって", "Kimi ni kokoro kara omotte hoshii no, kawaii tte"],
-      [61_600, "世界で一番おひめさま", "Sekai de ichiban ohimesama"],
-      [65_590, "気が付いて ねえねえ 待たせるなんて論外よ", "Ki ga tsuite, nē nē, mataseru nante rongai yo"],
-      [69_930, "わたしを誰だと思ってるの？", "Watashi o dare da to omotteru no?"],
-      [73_780, "もう何だか あまいものが食べたい！", "Mō nandaka amai mono ga tabetai!"],
-      [81_650, "いますぐによ", "Ima sugu ni yo"],
+      [57_870, "寂しくなんかなかったよ", "Sabishiku nanka nakatta yo"],
+      [61_310, "ちゃんと寂しくなれたから yeah", "Chanto sabishiku nareta kara yeah"],
+      [65_680, "いつまでどこまでなんて", "Itsu made doko made nante"],
+      [68_950, "正常か異常かなんて", "Seijō ka ijō ka nante"],
+      [72_710, "考える暇も無い程", "Kangaeru hima mo nai hodo"],
+      [76_330, "歩くのは大変だ", "Aruku no wa taihen da"],
+      [79_910, "楽しい方がずっといいよ", "Tanoshii hō ga zutto ii yo"],
+      [83_670, "ごまかして笑っていくよ", "Gomakashite waratte iku yo"],
+      [87_290, "大丈夫だ あの痛みは", "Daijōbu da, ano itami wa"],
+      [90_790, "忘れたって消えやしない", "Wasureta tte kie ya shinai"],
+      [94_990, "理想で作った道を", "Risō de tsukutta michi o"],
+      [98_320, "現実が塗り替えていくよ", "Genjitsu ga nurikaete iku yo"],
     ]),
   },
   {
@@ -97,6 +98,40 @@ export const songs: Song[] = [
     ]),
   },
   {
+    id: "world-is-mine",
+    title: "World is Mine (CPK! Remix)",
+    artist: "ryo (supercell), Hatsune Miku",
+    album: remix,
+    cover: "/covers/cpk-remix.avif",
+    colour: "#39A2AD",
+    durationMs: 226_000,
+    lyrics: lines([
+      [690, "世界で一番おひめさま", "Sekai de ichiban ohimesama"],
+      [4_490, "そういう扱い 心得てよね", "Sō iu atsukai kokoroete yo ne"],
+      [29_090, "その一、いつもと違う髪形に気が付くこと", "Sono ichi, itsumo to chigau kamigata ni ki ga tsuku koto"],
+      [33_820, "その二、ちゃんと靴まで見ること いいね？", "Sono ni, chanto kutsu made miru koto, ii ne?"],
+      [37_530, "その三、わたしの一言には三つの言葉で返事すること", "Sono san, watashi no hitokoto ni wa mittsu no kotoba de henji suru koto"],
+      [42_180, "わかったら 右手がお留守なのをなんとかして！", "Wakattara migite ga orusu na no o nantoka shite!"],
+      [46_450, "別に わがままなんて言ってないんだから", "Betsu ni wagamama nante itte nai n da kara"],
+      [50_540, "キミに心から思って欲しいの かわいいって", "Kimi ni kokoro kara omotte hoshii no, kawaii tte"],
+      [61_600, "世界で一番おひめさま", "Sekai de ichiban ohimesama"],
+      [65_590, "気が付いて ねえねえ 待たせるなんて論外よ", "Ki ga tsuite, nē nē, mataseru nante rongai yo"],
+      [69_930, "わたしを誰だと思ってるの？", "Watashi o dare da to omotteru no?"],
+      [73_780, "もう何だか あまいものが食べたい！", "Mō nandaka amai mono ga tabetai!"],
+      [81_650, "いますぐによ", "Ima sugu ni yo"],
+    ]),
+  },
+  {
+    id: "reply",
+    title: "Reply",
+    artist: "KZ, Kaguya",
+    album: kaguya,
+    cover: "/covers/cosmic-princess-kaguya.avif",
+    colour: "#AE6D6A",
+    durationMs: 269_343,
+    lyrics: [],
+  },
+  {
     id: "melt",
     title: "Melt (CPK! Remix)",
     artist: "ryo (supercell), Hatsune Miku",
@@ -120,26 +155,6 @@ export const songs: Song[] = [
     ]),
   },
   {
-    id: "ray",
-    title: "ray (CPK! Version)",
-    artist: "Kaguya, Yachiyo Runami",
-    album: kaguya,
-    cover: "/covers/cosmic-princess-kaguya.avif",
-    colour: "#AE6D6A",
-    durationMs: 301_617,
-    lyrics: [],
-  },
-  {
-    id: "reply",
-    title: "Reply",
-    artist: "KZ, Kaguya",
-    album: kaguya,
-    cover: "/covers/cosmic-princess-kaguya.avif",
-    colour: "#AE6D6A",
-    durationMs: 269_343,
-    lyrics: [],
-  },
-  {
     id: "hoshifuru-umi",
     title: "Hoshifuru Umi",
     artist: "Aqu3ra, Yachiyo Runami",
@@ -152,7 +167,7 @@ export const songs: Song[] = [
 ];
 
 /** Where every player on the page starts: paused in the first song's chorus, on the lyrics. */
-export const demoStart = { songId: songs[0].id, positionMs: 63_000 };
+export const demoStart = { songId: songs[0].id, positionMs: 81_000 };
 
 /** The line wherever the songs show: whose they are. */
 export const ownership = "Songs and covers belong to their owners; featherplay isn’t connected with them.";

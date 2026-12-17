@@ -196,8 +196,10 @@ describe("helpers", () => {
     expect(p.state.playing).toBe(false);
     p.play(instrumental.id);
     expect(lineNow({ ...p.state, song: withLyrics })).toBe(currentLineIndex(withLyrics, p.state.positionMs + 10_000));
-    // The clock steps at the moved line, not the old one.
-    expect(nextEventDelay(withLyrics, l[2].atMs + 300, 500)).toBe(200);
+    // The clock steps at the moved line, not the old one (moved to 400 ms past a whole
+    // second, so the second's own step comes later).
+    const nudge = 1400 - (l[2].atMs % 1000);
+    expect(nextEventDelay(withLyrics, l[2].atMs + nudge - 200, nudge)).toBe(200);
   });
 
   it("formats times like the app", () => {

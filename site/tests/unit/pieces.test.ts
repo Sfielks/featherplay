@@ -2,17 +2,17 @@ import { describe, expect, it } from "vitest";
 import { createListen, mediaMetadataFor, scrobbleAfterMs, sponsorPlayhead, trayLines } from "../../src/demo/pieces";
 import { songs } from "../../src/data/songs";
 
-const song = songs[0]; // World is Mine (CPK! Remix), 3:46
+const song = songs[0]; // ray (CPK! Version), 5:01
 
 describe("the tray's tooltip", () => {
   it("names the app and nothing playing before a song is loaded", () => {
     expect(trayLines({ song: null, playing: false, positionMs: 0 })).toEqual(["featherplay", "Nothing playing"]);
   });
   it("gives the title, then the artist and where the song is", () => {
-    expect(trayLines({ song, playing: true, positionMs: 20_600 })).toEqual(["World is Mine (CPK! Remix)", "ryo (supercell), Hatsune Miku, 0:20 of 3:46"]);
+    expect(trayLines({ song, playing: true, positionMs: 20_600 })).toEqual(["ray (CPK! Version)", "Kaguya, Yachiyo Runami, 0:20 of 5:01"]);
   });
   it("says where a paused song waits", () => {
-    expect(trayLines({ song, playing: false, positionMs: 20_600 })).toEqual(["World is Mine (CPK! Remix)", "ryo (supercell), Hatsune Miku, paused at 0:20"]);
+    expect(trayLines({ song, playing: false, positionMs: 20_600 })).toEqual(["ray (CPK! Version)", "Kaguya, Yachiyo Runami, paused at 0:20"]);
   });
 });
 
@@ -77,10 +77,10 @@ describe("the media session", () => {
   it("gives the song's title, artist, album and its cover from the site", () => {
     const m = mediaMetadataFor(song, "https://featherplay.candygoogy.dev");
     expect(m).toEqual({
-      title: "World is Mine (CPK! Remix)",
-      artist: "ryo (supercell), Hatsune Miku",
-      album: "CPK! Remix",
-      artwork: [{ src: "https://featherplay.candygoogy.dev/covers/cpk-remix.avif", sizes: "480x480", type: "image/avif" }],
+      title: "ray (CPK! Version)",
+      artist: "Kaguya, Yachiyo Runami",
+      album: "Cosmic Princess Kaguya!",
+      artwork: [{ src: "https://featherplay.candygoogy.dev/covers/cosmic-princess-kaguya.avif", sizes: "480x480", type: "image/avif" }],
     });
   });
   it("leaves the album empty for a track without one", () => {

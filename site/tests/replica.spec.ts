@@ -73,10 +73,10 @@ test("the lyrics view highlights the current line and clicking a line seeks to i
   await expect(lyrics).toBeVisible();
   const current = lyrics.locator('[aria-current="true"]');
   await expect(current).toHaveCount(1);
-  const target = lyrics.getByRole("button", { name: "気が付いて ねえねえ 待たせるなんて論外よ" });
+  const target = lyrics.getByRole("button", { name: "ごまかして笑っていくよ" });
   await target.click();
   await expect(target).toHaveAttribute("aria-current", "true");
-  await expect(r.locator("[data-bar-time]")).toHaveText("1:05");
+  await expect(r.locator("[data-bar-time]")).toHaveText("1:23");
 });
 
 test('a song without lyrics keeps the cover view, and the pill says "No lyrics"', async ({ page }) => {
@@ -104,11 +104,11 @@ test('a song without lyrics keeps the cover view, and the pill says "No lyrics"'
   // A song with lyrics (Next, from the list's last song, goes back to its first): the note
   // goes, and the lines show (the view stayed on lyrics).
   await r.locator('.bar [data-act="next"]').click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("World is Mine (CPK! Remix)");
+  await expect(r.locator("[data-bar-title]")).toHaveText("ray (CPK! Version)");
   await expect(note).toBeHidden();
   await expect(r.locator("[data-lyrics]")).toBeVisible();
   // Its album, with the year, under the artist ("album · year").
-  await expect(r.locator("[data-np-album]")).toHaveText("CPK! Remix · 2026");
+  await expect(r.locator("[data-np-album]")).toHaveText("Cosmic Princess Kaguya! · 2026");
 });
 
 test("the side panel's Lyrics tab follows the song beside the cover, and steps aside for the full view", async ({ page }) => {
@@ -124,13 +124,13 @@ test("the side panel's Lyrics tab follows the song beside the cover, and steps a
   await expect(tab).toHaveAttribute("aria-selected", "true");
   const side = r.locator("[data-side-lyrics]");
   await expect(side).toBeVisible();
-  await expect(side.locator('.line[aria-current="true"]')).toHaveText("世界で一番おひめさま Sekai de ichiban ohimesama");
+  await expect(side.locator('.line[aria-current="true"]')).toHaveText("楽しい方がずっといいよ Tanoshii hō ga zutto ii yo");
   // A line there seeks too.
-  await side.getByRole("button", { name: "気が付いて ねえねえ 待たせるなんて論外よ" }).click();
-  await expect(r.locator("[data-bar-time]")).toHaveText("1:05");
+  await side.getByRole("button", { name: "ごまかして笑っていくよ" }).click();
+  await expect(r.locator("[data-bar-time]")).toHaveText("1:23");
   // The lines follow: the song's last line, sung, is moved up into the card.
   await r.locator("[data-seek]").evaluate((el: HTMLInputElement) => {
-    el.value = "90000";
+    el.value = "100000";
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const lastLine = side.locator(".line").last();
@@ -167,7 +167,7 @@ test("Up next pins the song playing over the songs after it, and Clear leaves no
   const rows = next.locator("[data-row]");
   await r.locator('.bar [data-act="next"]').click();
   await expect(r.locator("[data-bar-title]")).toHaveText("Ex-Otogibanashi");
-  // World is Mine (CPK! Remix) is behind it now.
+  // ray (CPK! Version) is behind it now.
   await expect(rows.filter({ visible: true })).toHaveCount(5);
   await expect(rows.filter({ visible: true }).first()).toHaveAttribute("aria-current", "true");
   const clear = next.getByRole("button", { name: "Clear" });
@@ -177,7 +177,7 @@ test("Up next pins the song playing over the songs after it, and Clear leaves no
   await expect(clear).toHaveAttribute("aria-disabled", "true");
   // A song from the demo's list queues all of it again.
   await r.getByRole("button", { name: "Back", exact: true }).click();
-  await r.locator(".cards").getByRole("button", { name: "Play Reply" }).first().click();
+  await r.locator(".cards").getByRole("button", { name: "Play Melt (CPK! Remix)" }).first().click();
   await r.locator('.bar [data-act="queue"]').click();
   await expect(rows.filter({ visible: true })).toHaveCount(2);
   await expect(clear).toHaveAttribute("aria-disabled", "false");
@@ -273,7 +273,7 @@ test.describe("without JavaScript", () => {
     await page.goto("/");
     const r = replica(page);
     await expect(r).toBeVisible();
-    await expect(r.locator("[data-bar-title]")).toHaveText("World is Mine (CPK! Remix)");
+    await expect(r.locator("[data-bar-title]")).toHaveText("ray (CPK! Version)");
     await expect(r.locator("[data-lyrics]")).toBeVisible();
   });
 });
@@ -490,8 +490,8 @@ for (const scheme of ["dark", "light"] as const) {
     const wash = replica(page).locator(".stage-wash").first();
     const image = await wash.evaluate((el) => getComputedStyle(el).backgroundImage);
     expect(image).toContain("linear-gradient");
-    // World is Mine (CPK! Remix)'s top band (fields.css): deep in dark, near white in light.
-    expect(image).toContain(scheme === "dark" ? "color(srgb 0.105882 0.282353 0.27451)" : "color(srgb 0.823529 0.929412 0.921569)");
+    // ray (CPK! Version)'s top band (fields.css): deep in dark, near white in light.
+    expect(image).toContain(scheme === "dark" ? "color(srgb 0.25098 0.2 0.207843)" : "color(srgb 0.909804 0.870588 0.878431)");
   });
 }
 
@@ -511,12 +511,12 @@ function contrast(a: string, b: string) {
 
 test.describe("light", () => {
   test.use({ colorScheme: "light" });
-  for (const song of ["world-is-mine", "melt", "ex-otogibanashi"]) {
+  for (const song of ["ray", "melt", "ex-otogibanashi"]) {
     test(`the focus ring shows on the cover's field (${song})`, async ({ page }) => {
       await page.goto("/");
       await wake(page);
       const r = replica(page);
-      if (song !== "world-is-mine") {
+      if (song !== "ray") {
         await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), song);
         await expect(r).toHaveAttribute("data-song", song);
       }

@@ -307,9 +307,9 @@ test("the footer: its link columns, the unofficial line, the version and what it
 
 test("the first screen's credit line links to the full credits, at the song playing", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("[data-stage] [data-credit] [data-credit-all]")).toHaveAttribute("href", "/credits#world-is-mine");
-  await page.goto("/credits#world-is-mine");
-  await expect(page.locator("#world-is-mine")).toContainText("World is Mine (CPK! Remix)");
+  await expect(page.locator("[data-stage] [data-credit] [data-credit-all]")).toHaveAttribute("href", "/credits#ray");
+  await page.goto("/credits#ray");
+  await expect(page.locator("#ray")).toContainText("ray (CPK! Version)");
 });
 
 test('the page never says "Ads" or offers to download music', async ({ page }) => {

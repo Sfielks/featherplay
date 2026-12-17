@@ -278,7 +278,7 @@ test.describe("the desk", () => {
     await page.goto("/");
     await shown(page);
     const front = () => page.locator("[data-desk] [data-slot].front").getAttribute("data-key");
-    expect(await front()).toBe("dark:#39A2AD");
+    expect(await front()).toBe("dark:#AE6D6A");
     await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="ex-otogibanashi"]')!.click());
     // The new tones are painted out of sight first, then the fade starts.
     await expect(page.locator("[data-desk] [data-slot].fading.in")).toHaveCount(1);
@@ -326,10 +326,10 @@ test.describe("the desk", () => {
       const slots = [...document.querySelectorAll<HTMLElement>("[data-desk] [data-slot]")];
       const bad: string[] = [];
       let last = -1;
-      document.querySelector<HTMLElement>('#fly-song [data-song="reply"]')!.click();
+      document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click();
       for (let i = 0; i < 120; i++) {
         await new Promise((r) => requestAnimationFrame(r));
-        const s = slots.find((x) => x.dataset.key?.endsWith("#AE6D6A"));
+        const s = slots.find((x) => x.dataset.key?.endsWith("#39A2AD"));
         if (!s) continue;
         const o = Number(getComputedStyle(s).opacity);
         if (last < 0 ? o > 0.05 : o - last > 0.15) bad.push(`frame ${i}: ${last.toFixed(3)} to ${o.toFixed(3)}`);
@@ -339,7 +339,7 @@ test.describe("the desk", () => {
     });
     expect(cut).toEqual([]);
     // And it ends on the second song's tones.
-    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe("dark:#AE6D6A");
+    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe("dark:#39A2AD");
   });
   test("a warm song's dark desk falls nearer to black away from its lit corner than the study's did", async ({ page }) => {
     await page.goto("/");

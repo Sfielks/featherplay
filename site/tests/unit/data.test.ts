@@ -10,9 +10,10 @@ const publicDir = new URL("../../public/", import.meta.url);
 const banned = /youtube|ytm|google/i;
 
 describe("songs", () => {
-  it("has the six songs from the film, in order, with unique ids", () => {
-    expect(songs.map((s) => s.id)).toEqual(["world-is-mine", "ex-otogibanashi", "melt", "ray", "reply", "hoshifuru-umi"]);
+  it("has the six songs from the film, in order, with unique ids: ray first, no two neighbours on one cover", () => {
+    expect(songs.map((s) => s.id)).toEqual(["ray", "ex-otogibanashi", "world-is-mine", "reply", "melt", "hoshifuru-umi"]);
     expect(new Set(songs.map((s) => s.id)).size).toBe(6);
+    expect(spaced(songs)).toEqual(songs);
   });
 
   it("every song has ascending lyric times inside its duration", () => {
@@ -27,9 +28,9 @@ describe("songs", () => {
     }
   });
 
-  it("three songs carry a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized; the rest show the no-lyrics layout", () => {
+  it("four songs carry a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized; the rest show the no-lyrics layout", () => {
     const withLyrics = songs.filter((s) => s.lyrics.length > 0).map((s) => s.id);
-    expect(withLyrics).toEqual(["world-is-mine", "ex-otogibanashi", "melt"]);
+    expect(withLyrics).toEqual(["ray", "ex-otogibanashi", "world-is-mine", "melt"]);
     for (const s of songs.filter((s) => s.lyrics.length > 0)) {
       expect(s.lyrics.length, s.title).toBeGreaterThanOrEqual(7);
       expect(s.lyrics.length, s.title).toBeLessThanOrEqual(16);
@@ -44,7 +45,7 @@ describe("songs", () => {
   });
 
   it("each cover shows once where covers stand side by side: three releases, by their first songs", () => {
-    expect(releases.map((s) => s.id)).toEqual(["world-is-mine", "ex-otogibanashi", "ray"]);
+    expect(releases.map((s) => s.id)).toEqual(["ray", "ex-otogibanashi", "world-is-mine"]);
     expect(new Set(releases.map((s) => s.cover)).size).toBe(releases.length);
   });
 

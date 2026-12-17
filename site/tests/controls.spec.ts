@@ -70,7 +70,7 @@ test("the sidebar opens its pages, and History lists what was played", async ({ 
     await expect(replica(page).getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(replica(page).locator(`[data-pane="${name.toLowerCase()}"]`)).toBeVisible();
   }
-  await expect(replica(page).locator("[data-history-list] [data-row]").first()).toContainText("World is Mine (CPK! Remix)");
+  await expect(replica(page).locator("[data-history-list] [data-row]").first()).toContainText("ray (CPK! Version)");
 });
 
 test("the sidebar's toggle folds the sidebar to its icon rail and back", async ({ page }) => {
@@ -204,5 +204,5 @@ test("rows built for History say Pause only for the song that's playing", async 
   await replica(page).getByRole("button", { name: "History", exact: true }).click();
   const rows = replica(page).locator("[data-history-list] [data-row]");
   await expect(rows.nth(0)).toHaveAccessibleName(/^Pause Ex-Otogibanashi/);
-  await expect(rows.nth(1)).toHaveAccessibleName(/^Play World is Mine \(CPK! Remix\)/);
+  await expect(rows.nth(1)).toHaveAccessibleName(/^Play ray \(CPK! Version\)/);
 });

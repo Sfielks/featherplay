@@ -107,7 +107,7 @@ test.describe("reduced motion", () => {
     await page.goto("/");
     const wash = () => page.evaluate(() => getComputedStyle(document.querySelector("[data-stage] .col .t-lede")!, "::selection").backgroundColor);
     const before = await wash();
-    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="ray"]')!.click());
+    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click());
     await expect.poll(wash).not.toBe(before);
   });
 });
@@ -133,13 +133,13 @@ test("the pieces wear the playing song's colour, and ease to the next song's on 
   const layer = page.locator(".sel-layer").filter({ has: page.locator("span") });
   await expect(page.locator(".sel-layer > span").first()).toBeVisible();
   const song = () => layer.evaluate((el) => getComputedStyle(el).getPropertyValue("--song").trim());
-  // World is Mine (CPK! Remix)'s colour, #39A2AD.
-  expect(await song()).toBe("rgb(57, 162, 173)");
-  await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="reply"]')!.click());
+  // ray (CPK! Version)'s colour, #AE6D6A.
+  expect(await song()).toBe("rgb(174, 109, 106)");
+  await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click());
   // On its way, by the one colour clock (900 ms), not at once.
   const fading = await layer.evaluate((el) => el.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "--song"));
   expect(fading).toBe(true);
-  await expect.poll(song, { timeout: 3000 }).toBe("rgb(174, 109, 106)");
+  await expect.poll(song, { timeout: 3000 }).toBe("rgb(57, 162, 173)");
   // The pieces themselves are a wash of it.
   const bg = await page.locator(".sel-layer > span").first().evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(bg).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);

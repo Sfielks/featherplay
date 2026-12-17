@@ -35,19 +35,19 @@ test("the card shows the song playing on the page, its line marked", async ({ pa
 
 test("a click on a line seeks there and plays, here and in the window", async ({ page }) => {
   await open(page);
-  const line = lines(page).getByRole("button", { name: "気が付いて ねえねえ 待たせるなんて論外よ" }).first();
+  const line = lines(page).getByRole("button", { name: "大丈夫だ あの痛みは" }).first();
   await line.click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await expect(line).toHaveAttribute("aria-current", "true");
   // The window, out of view, holds its lines still; back in view, it shows the same line.
   await page.evaluate(() => scrollTo(0, 0));
-  await expect(page.locator('[data-window] .line[data-state="current"]').first()).toHaveText(/気が付いて|わたしを誰だと/);
+  await expect(page.locator('[data-window] .line[data-state="current"]').first()).toHaveText(/大丈夫だ あの痛みは|忘れたって消えやしない/);
 });
 
 test("the lines follow the song: the line sung a third of the way down", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
-  await lines(page).getByRole("button", { name: "もう何だか あまいものが食べたい！" }).first().click();
+  await lines(page).getByRole("button", { name: "理想で作った道を" }).first().click();
   const target = await current(page).evaluate((b) => {
     const li = b.parentElement!;
     const list = li.parentElement!;
