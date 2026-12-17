@@ -4325,8 +4325,8 @@ msgid "Ctrl+→"
 msgstr ""
 
 #: ui/bottom_bar.slint:1580 ui/bottom_bar.slint:1601
-#: ui/bottom_bar.slint:1580 ui/bottom_bar.slint:1601 ui/play_on.slint:430
-#: ui/bottom_bar.slint:1580 ui/bottom_bar.slint:1601 ui/play_on.slint:430 ui/together.slint:660
+#: ui/bottom_bar.slint:1580 ui/bottom_bar.slint:1601 ui/play_on.slint:462
+#: ui/bottom_bar.slint:1580 ui/bottom_bar.slint:1601 ui/play_on.slint:462 ui/together.slint:660
 msgid "Listen together"
 msgstr ""
 
@@ -6510,49 +6510,53 @@ msgstr ""
 msgid "Playing"
 msgstr ""
 
-#: ui/play_on.slint:82 ui/play_on.slint:122 ui/play_on.slint:319
+#: ui/play_on.slint:82 ui/play_on.slint:122 ui/play_on.slint:371
 msgid "Play on"
 msgstr ""
 
-#: ui/play_on.slint:351
+#: ui/play_on.slint:251
+msgid "No speakers found"
+msgstr ""
+
+#: ui/play_on.slint:256
+msgid "They need to be on the same network as this PC."
+msgstr ""
+
+#: ui/play_on.slint:403
 msgid "This PC"
 msgstr ""
 
-#: ui/play_on.slint:373
+#: ui/play_on.slint:425
 msgid "On your network"
 msgstr ""
 
-#: ui/play_on.slint:379
+#: ui/play_on.slint:431
 msgid "A few seconds behind"
 msgstr ""
 
-#: ui/play_on.slint:396
+#: ui/play_on.slint:448
 msgid "Looking for speakers…"
 msgstr ""
 
-#: ui/play_on.slint:411
-msgid "No speakers found. They need to be on the same network as this PC."
-msgstr ""
-
-#: ui/play_on.slint:436
+#: ui/play_on.slint:468
 msgid "Room {}"
 msgstr ""
 
-#: ui/play_on.slint:437
+#: ui/play_on.slint:469
 msgid "In a room with {n} person"
 msgid_plural "In a room with {n} people"
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/play_on.slint:448
+#: ui/play_on.slint:480
 msgid "Start a room"
 msgstr ""
 
-#: ui/play_on.slint:449
+#: ui/play_on.slint:481
 msgid "Friends hear what you play, as you play it"
 msgstr ""
 
-#: ui/play_on.slint:459 ui/together.slint:778
+#: ui/play_on.slint:491 ui/together.slint:778
 msgid "Join a room"
 msgstr ""
 

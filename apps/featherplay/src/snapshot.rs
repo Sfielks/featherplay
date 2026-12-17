@@ -603,9 +603,9 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         crate::sleep::show_for_snapshot(ctx, state, open);
         settle();
     }
-    // Play on: the popup searching, with two speakers found, connecting to one; playing on
-    // it with the bar's chip and the delay's toast, and with the popup open; back on This PC
-    // because the firewall kept the speaker off (the popup on its hint), or because the
+    // Play on: the popup searching, finding none, with two speakers found, connecting to one;
+    // playing on it with the bar's chip and the delay's toast, and with the popup open; back on
+    // This PC because the firewall kept the speaker off (the popup on its hint), or because the
     // speaker went away (the toast with Resume).
     if let Some(which) = o.page.strip_prefix("play-on-") {
         use crate::controller::{LostWhy, Speaker, SpeakerOutput, SpeakersState};
@@ -657,7 +657,7 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
             ),
             _ => (false, SpeakerOutput::ThisPc, true),
         };
-        let found = if which == "menu" {
+        let found = if which == "menu" || which == "none" {
             Vec::new()
         } else {
             speakers

@@ -205,10 +205,11 @@ pub const PAGES: &[&str] = &[
     // left) and the popup open; Home running with 135 min left, beside the speed pill at
     // 1.25x too (at `--size 960x800`, the narrowest bar that keeps every group); Home fading
     // out. Settings with its switch on, and found by searching "sleep timer".
-    // Play on (`play_on.rs`): its popup searching ("Looking for speakers…"), with two
-    // speakers found, connecting to one; playing on it (the bar's chip, the delay's toast),
+    // Play on (`play_on.rs`): its popup searching ("Looking for speakers…"), finding none,
+    // with two speakers found, connecting to one; playing on it (the bar's chip, the delay's toast),
     // and with the popup open; the firewall's hint; the speaker gone (Resume).
     "play-on-menu",
+    "play-on-none",
     "play-on-found",
     "play-on-connecting",
     "play-on-casting",
@@ -551,6 +552,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "tools-removed"
         | "tools-save"
         | "play-on-menu"
+        | "play-on-none"
         | "play-on-found"
         | "play-on-connecting"
         | "play-on-casting"

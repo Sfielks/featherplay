@@ -221,6 +221,58 @@ component Heading inherits Rectangle {
     }
 }
 
+// What the network group says in place of its speakers, in a row's columns: a glyph at the
+// rows' 10 px where Looking for speakers… has its spinner, the words at their 40 px, wrapping.
+// Nothing found: a muted speaker, "No speakers found" and why. `lost`: a speaker went back to
+// This PC, the alert and the reason, then the link to the system page that fixes it.
+component NetworkNote inherits HorizontalLayout {
+    in property <bool> lost;
+    // The link was followed: the popup closes.
+    callback help();
+    padding-left: 10px;
+    padding-right: 8px;
+    padding-top: 9px;
+    padding-bottom: 10px;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        Icon {
+            width: 18px;
+            height: 18px;
+            commands: root.lost ? Icons.alert : PlayOn.speaker-icon;
+            stroke: root.lost ? Theme.text2 : Theme.text3;
+            stroke-width: 1.6px;
+        }
+    }
+    VerticalLayout {
+        spacing: 1px;
+        if !root.lost: Body {
+            height: 18px;
+            text: @tr("No speakers found");
+            color: Theme.text2;
+            vertical-alignment: center;
+        }
+        Body {
+            text: root.lost ? PlayOn.hint : @tr("They need to be on the same network as this PC.");
+            font-size: Theme.t-meta;
+            color: root.lost ? Theme.text2 : Theme.text3;
+            wrap: word-wrap;
+        }
+        if root.lost && PlayOn.hint-action != "": HorizontalLayout {
+            padding-top: 3px;
+            alignment: start;
+            TextLink {
+                text: PlayOn.hint-action;
+                font-size: Theme.t-meta;
+                clicked => {
+                    PlayOn.help();
+                    root.help();
+                }
+            }
+        }
+    }
+}
+
 // The popup: in a panel `s2` above the bar, centred on the button and kept 8 px from the
 // window's edges. A pick, Escape or a click outside closes it. app.slint draws it over
 // everything while `PlayOn.open`.
@@ -401,29 +453,9 @@ export component PlayOnLayer inherits Rectangle {
                         // through the searches the open popup runs (Why? in the toast opens it on the
                         // reason). With Find speakers on the network off (Settings › Sound), no network
                         // group at all.
-                        if SettingsData.find-speakers && (PlayOn.hint != "" || (!PlayOn.searching && PlayOn.speakers.length == 0)): VerticalLayout {
-                            padding-left: 40px;
-                            padding-right: 8px;
-                            padding-top: 4px;
-                            padding-bottom: 8px;
-                            spacing: 2px;
-                            Body {
-                                text: PlayOn.hint != "" ? PlayOn.hint : @tr("No speakers found. They need to be on the same network as this PC.");
-                                font-size: Theme.t-meta;
-                                color: Theme.text2;
-                                wrap: word-wrap;
-                            }
-                            if PlayOn.hint-action != "": HorizontalLayout {
-                                alignment: start;
-                                TextLink {
-                                    text: PlayOn.hint-action;
-                                    font-size: Theme.t-meta;
-                                    clicked => {
-                                        PlayOn.help();
-                                        pop.close();
-                                    }
-                                }
-                            }
+                        if SettingsData.find-speakers && (PlayOn.hint != "" || (!PlayOn.searching && PlayOn.speakers.length == 0)): NetworkNote {
+                            lost: PlayOn.hint != "";
+                            help => { pop.close(); }
                         }
                         Divider { }
                         Heading {

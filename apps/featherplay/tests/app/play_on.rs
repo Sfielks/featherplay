@@ -255,8 +255,24 @@ fn re_searches_keep_the_last_result() {
     app::on_event(none(true));
     scene.settle();
     assert!(centre(&scene, "Looking for speakers…").is_some());
+    // Where the words start, not the row they name.
+    let left = |name: &str| {
+        label::shown_where(&scene, |item, l| {
+            l == name && item.accessible_role() == i_slint_core::items::AccessibleRole::Text
+        })
+        .first()
+        .map(|item| label::rect(item).origin.x)
+    };
+    let words = left("Looking for speakers…");
     app::on_event(none(false));
     scene.settle();
+    // Nothing found says so where the search row's words were, why under it, in the rows'
+    // columns.
+    assert_eq!(left("No speakers found"), words);
+    assert_eq!(
+        left("They need to be on the same network as this PC."),
+        words
+    );
     // The next search (every 10 s while open) leaves "No speakers found" in place.
     app::on_event(none(true));
     scene.settle();
