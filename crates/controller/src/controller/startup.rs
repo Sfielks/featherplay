@@ -342,6 +342,7 @@ impl Controller {
             blocked: None,
             shown_marks: None,
             network_told: false,
+            plays_asked: 0,
             sleep: Default::default(),
             playlist_removals: Default::default(),
         })
@@ -422,6 +423,7 @@ impl Controller {
             blocked: None,
             shown_marks: None,
             network_told: false,
+            plays_asked: 0,
             sleep: Default::default(),
             playlist_removals: Default::default(),
         })

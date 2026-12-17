@@ -50,7 +50,8 @@ pub(super) enum Msg {
     Audio(AudioEvent),
     Scrobbled(Sent),
     Segments(TrackId, Result<Vec<Segment>, String>),
-    Radio(TrackId, Result<Vec<Track>, ApiError>),
+    /// A radio's answer, with `Controller::plays_asked` when it was asked for.
+    Radio(TrackId, u64, Result<Vec<Track>, ApiError>),
     /// A music video's watch playlist, asked for its song version (`song_versions.rs`).
     SongVersion(TrackId, Result<Vec<Track>, ApiError>),
     /// The catalog's details of a song a Listen together room sent bare (`together_fill`).
@@ -346,7 +347,12 @@ impl Controller {
                 }
                 return;
             }
-            Msg::Radio(seed, result) => match result {
+            Msg::Radio(seed, asked, _) if asked != self.plays_asked => {
+                // Something else was played meanwhile: it stays.
+                log!("radio for {}: answered after a later play, dropped", seed.0);
+                return;
+            }
+            Msg::Radio(seed, _, result) => match result {
                 Ok(tracks) if !tracks.is_empty() => {
                     self.learn_song_versions(&tracks);
                     let start = tracks.iter().position(|t| t.id == seed).unwrap_or(0);

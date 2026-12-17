@@ -269,6 +269,8 @@ Notable changes to featherplay, newest first. The format follows
 - **The sleep timer's "End of song" no longer fades to silence at once** on a song whose
   length isn't known yet: it waits for the length to fade, and pauses at the song's end
   either way.
+- **A slow "Start radio" no longer replaces what you played after asking for it**: its
+  answer is dropped when another song, list or radio was started meanwhile.
 
 ## [0.10.2] - 2026-12-14
 

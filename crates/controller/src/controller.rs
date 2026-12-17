@@ -173,6 +173,9 @@ pub struct Controller {
     shown_marks: Option<Vec<Mark>>,
     /// The refused songs' toast has said the network's DNS is why (`refused_toast`).
     network_told: bool,
+    /// Raised by each play that replaces the queue (`Action::PlayTracks`, `Action::Radio`): a
+    /// radio's answer from before a later one is dropped (`Msg::Radio`).
+    plays_asked: u64,
     /// The sleep timer (`sleep.rs`).
     sleep: sleep::SleepTimer,
     /// Pending playlist removal waiting for its Undo window (`playlist_tools.rs`).
@@ -432,6 +435,7 @@ impl Controller {
                 radio,
             } => {
                 log!("play {} tracks from {start}", tracks.len());
+                self.plays_asked += 1;
                 self.playing_from = playing_from(&tracks, start, radio);
                 self.input(Input::PlayTracks {
                     tracks,
@@ -444,9 +448,11 @@ impl Controller {
                 // The catalog's source: the account's, or signed out the visitor's.
                 let source = self.ui.catalog.source();
                 let tx = self.tx.clone();
+                self.plays_asked += 1;
+                let asked = self.plays_asked;
                 crate::task::spawn_detached(async move {
                     let result = source.radio(&seed).await;
-                    let _ = tx.send(Msg::Radio(seed, result));
+                    let _ = tx.send(Msg::Radio(seed, asked, result));
                 });
             }
             Action::SeekTo(to) => self.input(Input::SeekTo(to)),
