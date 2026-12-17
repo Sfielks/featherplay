@@ -145,7 +145,7 @@ Every feature, with its keys and where its setting is. The
   playlists; lists show them dimmed, and a song you pick still plays. Skip explicit songs
   does the same for songs YouTube Music marks explicit. Both are in Settings > Playback >
   What plays, where Blocked artists lists them to unblock. Nothing is sent to YouTube. In a
-  Listen together room, a guest sits out the host's song by an artist they blocked.
+  Listen together room a guest hears the host's songs anyway: they're the host's pick.
 - Songs YouTube won't play right now show dimmed, say why when you point at them, and are
   skipped, with one notice for the queue.
 - If the output device you picked goes away, playback pauses and moves to the default one;

@@ -41,7 +41,7 @@ Notable changes to featherplay, newest first. The format follows
   disliked songs; lists show them dimmed, saying why on hover, and a song you pick still
   plays. A radio whose next batch is all filtered stops rather than fetching more. Blocked
   artists lists them to unblock; they're kept in `filters.json`, on this PC only. A guest in
-  a Listen together room sits out the host's song by an artist they blocked. Songs now carry
+  a Listen together room hears the host's songs anyway, as the host's pick. Songs now carry
   YouTube Music's explicit badge from lists, search, albums and the radio panel.
 
 - **Playlist tools** on every playlist: Find (Ctrl+F; title, artist and album, the match lit,

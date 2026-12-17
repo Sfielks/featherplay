@@ -610,59 +610,47 @@ async fn a_guest_follows_the_host_through_a_room() {
     guest.quit().await;
 }
 
-/// A guest who blocked the host's song's main artist sits it out, as a song they can't play,
-/// while the host plays on.
+/// A guest who blocked the host's song's main artist hears it anyway, and the next one by
+/// them when the room moves on: the room's songs are the host's pick, as a song one picks
+/// still plays. Nothing is reported to the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_guest_sits_out_a_song_by_an_artist_they_blocked() {
-    let data = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../audio/tests/fixtures/tone-10s-frag.m4a"),
-    )
-    .expect("the tone fixture");
-    let len = data.len() as u64;
-    let server = StreamServer::start(data, true, None);
+async fn a_guest_hears_the_hosts_songs_by_an_artist_they_blocked() {
+    let (server, len) = tone();
     let relay = FakeRelay::start().await;
-    let resolver = || Arc::new(FakeResolver::new(server.base.clone(), len));
-    let host = Side::start("Cy", &relay.url, resolver()).await;
-    let guest = Side::start("Di", &relay.url, resolver()).await;
+    let (host, guest) = room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
     let blocked = featherplay_core::model::ArtistRef {
         id: None,
         name: "Blocked Band".into(),
     };
     guest.send(Action::BlockArtist(blocked.clone(), true));
-
-    host.send(Action::Together(TogetherAction::Start));
-    wait_until("the host's room open", || {
-        host.view()
-            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
-    })
-    .await;
-    guest.send(Action::Together(TogetherAction::Join(CODE.into())));
-    wait_until("the guest in the room", || {
-        guest
-            .view()
-            .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
-    })
-    .await;
-
-    let mut by_blocked = song(1);
-    by_blocked.artists = vec![blocked];
+    let by_blocked = |n| {
+        let mut t = song(n);
+        t.artists = vec![blocked.clone()];
+        t
+    };
     host.send(Action::Play {
-        tracks: vec![by_blocked],
+        tracks: vec![by_blocked(1), by_blocked(2)],
         start: 0,
         radio: false,
     });
-    wait_until("the guest sitting the song out", || {
-        guest.view().is_some_and(|v| {
-            v.sitting_out == Some(featherplay_controller::controller::SitOut::NoCopy)
-        })
+    wait_until("the guest playing the host's song", || {
+        in_step(&host, &guest)
     })
     .await;
-    wait_until("the host playing on", || {
-        host.playing_id().as_deref() == Some("songAAAA001")
+    host.send(Action::Next);
+    wait_until("the guest on the host's next song", || {
+        in_step(&host, &guest) && guest.playing_id().as_deref() == Some("songAAAA002")
     })
     .await;
-    assert_ne!(guest.playing_id().as_deref(), Some("songAAAA001"));
+    let view = guest.view().unwrap();
+    assert_eq!(view.sitting_out, None);
+    assert!(
+        host.view().unwrap().cant_hear.is_empty(),
+        "nothing reported"
+    );
     host.quit().await;
     guest.quit().await;
 }

@@ -1,7 +1,8 @@
 //! Listening filters: the artists the user blocked (`{config}/filters.json`) and "Skip
 //! explicit songs" (a setting). The player passes over what they pick when moving on, the
-//! window dims those rows and lists the blocked artists in Settings, and a guest in a
-//! listen-together room sits out a song they filter (`together.rs`).
+//! window dims those rows and lists the blocked artists in Settings. A guest in a
+//! listen-together room hears the host's songs whatever their filters: the room's songs are
+//! the host's pick, as a song one picks still plays (`together.rs`).
 
 use featherplay_core::filters::ListenFilters;
 use featherplay_core::model::ArtistRef;
@@ -33,11 +34,19 @@ impl Controller {
         }
     }
 
+    /// The filters the player moves on with: none for a guest in a room (`together.rs`).
+    pub(super) fn player_filters(&self) -> ListenFilters {
+        if self.together.is_guest() {
+            ListenFilters::default()
+        } else {
+            self.listen_filters()
+        }
+    }
+
     /// Tells the player and the window the filters (after a change or at the start).
     pub(super) fn apply_filters(&mut self) {
-        let filters = self.listen_filters();
-        self.input(Input::SetFilters(filters.clone()));
-        (self.ui.events)(UiEvent::Filters(filters));
+        self.input(Input::SetFilters(self.player_filters()));
+        (self.ui.events)(UiEvent::Filters(self.listen_filters()));
     }
 
     /// Blocks `artist` (`on`) or unblocks it, and saves the list off this thread.
@@ -67,6 +76,5 @@ impl Controller {
             }
         });
         self.apply_filters();
-        self.together_check_filters();
     }
 }

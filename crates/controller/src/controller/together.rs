@@ -10,7 +10,10 @@
 //!
 //! In a room a guest's timing settings follow the room: speed, skip silence and crossfade
 //! are off, autoplay doesn't run past the host's queue, and SponsorBlock doesn't skip (the
-//! host's skips arrive as its position jumping). EQ, volume and the rest stay their own.
+//! host's skips arrive as its position jumping). EQ, volume and the rest stay their own. The
+//! room's songs are the host's pick, so a guest's listening filters (blocked artists, Skip
+//! explicit songs, Skip songs I've disliked) don't pass over them, as a song they pick
+//! themselves still plays.
 //!
 //! A song a guest can't play (not available in their country) is looked for again: the
 //! video's song or music video, then a search by title and artists, each copy within a few
@@ -894,7 +897,6 @@ impl Controller {
                     .iter()
                     .find(|m| m.host)
                     .map(|m| m.name.clone());
-                self.together_check_filters();
                 self.together_follow(false, true);
                 if sitting_out {
                     self.together_show();
@@ -1459,35 +1461,6 @@ impl Controller {
         self.together_notice(TogetherNotice::OtherCopy);
     }
 
-    /// A guest whose listening filters skip the room's song (its main artist is blocked
-    /// here) sits it out as they would a song they can't play; the room plays on. The room
-    /// tells artists by name only, and not whether a song is explicit.
-    pub(super) fn together_check_filters(&mut self) {
-        let Some(room) = self.together.room.as_ref() else {
-            return;
-        };
-        if room.view.host || room.view.sitting_out.is_some() {
-            return;
-        }
-        let Some(blocked) = self.blocked.as_ref().filter(|b| !b.artists.is_empty()) else {
-            return;
-        };
-        let Some(song) = room.follow.as_ref().and_then(|f| f.state.track.as_ref()) else {
-            return;
-        };
-        let skip = song.artists.first().is_some_and(|name| {
-            blocked
-                .artists
-                .iter()
-                .any(|b| featherplay_core::filters::same_artist_parts(b, None, name))
-        });
-        if skip {
-            log!("listen together: sitting out a song by an artist blocked here");
-            let id = song.id.clone();
-            self.together_sit_out(&id);
-        }
-    }
-
     fn together_sit_out(&mut self, song: &str) {
         let Some(room) = self.together.room.as_mut() else {
             return;
@@ -1505,7 +1478,8 @@ impl Controller {
     }
 
     /// A guest's timing settings follow the room (speed, skip silence and crossfade off,
-    /// no autoplay past the host's queue); back to their own after.
+    /// no autoplay past the host's queue), and their filters skip none of its songs; back to
+    /// their own after.
     fn together_timing(&mut self) {
         let guest = self.together.is_guest();
         self.audio.set_speed(if guest {
@@ -1521,6 +1495,7 @@ impl Controller {
         self.audio
             .set_crossfade(!guest && self.settings.crossfade > 0);
         self.input(Input::SetPrefs(self.playback_prefs()));
+        self.input(Input::SetFilters(self.player_filters()));
     }
 
     /// The playback preferences: the settings', with a guest's timing following the room.
@@ -1530,6 +1505,7 @@ impl Controller {
             p.list_end = featherplay_core::model::ListEnd::Stop;
             p.crossfade = None;
             p.speed_percent = 100;
+            p.skip_disliked = false;
         }
         p
     }

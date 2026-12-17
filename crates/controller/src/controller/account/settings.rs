@@ -341,10 +341,7 @@ impl Controller {
             Change::SkipDisliked(_) | Change::FadeOnSkip(_) => {
                 self.input(Input::SetPrefs(self.playback_prefs()))
             }
-            Change::SkipExplicit(_) => {
-                self.apply_filters();
-                self.together_check_filters();
-            }
+            Change::SkipExplicit(_) => self.apply_filters(),
             // From the next song's end; the decoders start finding where songs end.
             Change::Crossfade(n) => {
                 self.audio.set_crossfade(n > 0);
