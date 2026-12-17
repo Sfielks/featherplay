@@ -112,7 +112,7 @@ pub fn request(service: &str, action: &str, args: &[(&str, &str)]) -> Request {
     body.push_str(PREFIX);
     body.push_str(action);
     body.push_str(" xmlns:u=\"");
-    body.push_str(service);
+    push_escaped(&mut body, service);
     body.push_str("\">");
     for (name, value) in args {
         body.push('<');
@@ -390,17 +390,43 @@ mod tests {
         assert_eq!(Format::pick(Some("")), Format::Wav);
     }
 
+    #[test]
+    fn service_is_escaped_in_soap_xml() {
+        let evil = "urn:x\" injected=\"1\"><evil/>&'";
+        let r = request(evil, "Play", &[("InstanceID", "0")]);
+        let doc = Document::parse(&r.body).expect("escaped service stays valid XML");
+        let play = doc
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "Play")
+            .expect("Play element");
+        assert_eq!(play.tag_name().namespace(), Some(evil));
+        assert_eq!(play.attribute("injected"), None);
+        assert!(
+            !doc.descendants().any(|n| n.tag_name().name() == "evil"),
+            "no injected element"
+        );
+    }
+
     proptest::proptest! {
         #[test]
         fn any_text_reads_without_panicking(xml in ".{0,300}") {
             let _ = parse_answer(&xml);
         }
 
-        /// Any value survives the envelope: escaped going in, the same coming out.
+        /// Any service URI and argument value survive the envelope escaped: valid XML going
+        /// out, the same namespace and text coming back.
         #[test]
-        fn any_value_round_trips(value in "\\PC{0,60}") {
-            let r = request(AVT, "SetAVTransportURI", &[("CurrentURI", &value)]);
+        fn any_value_round_trips(
+            service in "[\\PC&&[^ \t\r\n]]{1,60}",
+            value in "\\PC{0,60}",
+        ) {
+            let r = request(&service, "SetAVTransportURI", &[("CurrentURI", &value)]);
             let doc = Document::parse(&r.body).expect("XML");
+            let action = doc
+                .descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == "SetAVTransportURI")
+                .expect("action element");
+            proptest::prop_assert_eq!(action.tag_name().namespace(), Some(service.as_str()));
             let got = doc
                 .descendants()
                 .find(|n| n.tag_name().name() == "CurrentURI")

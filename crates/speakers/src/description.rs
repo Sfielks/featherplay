@@ -74,7 +74,8 @@ fn read_device(device: Node, base: &Url, location: &Url) -> Option<Description> 
                 s.kind
                     .strip_prefix("urn:schemas-upnp-org:service:")
                     .and_then(|rest| rest.strip_prefix(name))
-                    .is_some_and(|rest| rest.starts_with(':'))
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
             })
             .cloned()
     };
@@ -95,18 +96,22 @@ fn read_device(device: Node, base: &Url, location: &Url) -> Option<Description> 
     })
 }
 
-/// A name as the list shows it: no control characters, spaces joined, `MAX_NAME` at most.
+/// A name as the list shows it: no control, bidi/format or private-use characters, spaces
+/// joined, `MAX_NAME` at most.
 fn clean_name(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(MAX_NAME * 4));
     let mut chars = 0usize;
     let mut pending_space = false;
     for c in raw.chars() {
-        if c.is_whitespace() || c.is_control() {
+        if c.is_whitespace() {
             pending_space = !out.is_empty();
             continue;
         }
+        if hidden(c) {
+            continue;
+        }
         if pending_space {
-            if chars >= MAX_NAME {
+            if chars + 1 >= MAX_NAME {
                 break;
             }
             out.push(' ');
@@ -120,6 +125,38 @@ fn clean_name(raw: &str) -> String {
         chars += 1;
     }
     out
+}
+
+/// Unicode's control, format (including bidi overrides/isolates and zero-width) and
+/// private-use characters (categories Cc, Cf, Co).
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{AD}'
+                | '\u{600}'..='\u{605}'
+                | '\u{61C}'
+                | '\u{6DD}'
+                | '\u{70F}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8E2}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+                | '\u{E000}'..='\u{F8FF}'
+                | '\u{F0000}'..='\u{10FFFF}'
+        )
 }
 
 fn same_host(a: &Url, b: &Url) -> bool {
@@ -259,9 +296,34 @@ mod tests {
     }
 
     #[test]
+    fn service_types_with_non_numeric_versions_are_refused() {
+        for bad in [
+            "AVTransport:",
+            "AVTransport:1\" xmlns:x=\"y",
+            "AVTransport:1><evil/>",
+            "AVTransport:one",
+        ] {
+            let xml = GMEDIARENDER.replace("AVTransport:1", bad);
+            assert_eq!(
+                parse(&xml, LOCATION),
+                None,
+                "accepted bad serviceType {bad}"
+            );
+        }
+    }
+
+    #[test]
     fn names_are_cleaned_and_cut() {
         assert_eq!(clean_name("  a\u{7}\tb  "), "a b");
+        assert_eq!(
+            clean_name("\u{202E}Living\u{200B} \u{2066}room\u{2069}\u{200F}"),
+            "Living room"
+        );
+        assert_eq!(clean_name("\u{202E}\u{2066}\u{200E}"), "");
         assert_eq!(clean_name(&"x".repeat(200)).len(), MAX_NAME);
+        // Truncating right before a space leaves no trailing space.
+        let at_edge = format!("{} y", "x".repeat(MAX_NAME - 1));
+        assert_eq!(clean_name(&at_edge), "x".repeat(MAX_NAME - 1));
     }
 
     proptest::proptest! {
@@ -285,9 +347,22 @@ mod tests {
             );
             if let Some(d) = parse(&xml, LOCATION) {
                 proptest::prop_assert!(d.name.chars().count() <= MAX_NAME);
-                proptest::prop_assert!(!d.name.chars().any(char::is_control));
+                proptest::prop_assert!(!d.name.chars().any(hidden));
                 proptest::prop_assert!(d.transport.control.starts_with("http://192.168.1.20"));
             }
+        }
+
+        /// Cleaning any name is idempotent and strips every control, bidi and format character.
+        #[test]
+        fn clean_name_is_idempotent_and_strips_hidden(
+            raw in "(\\PC|[\u{0}-\u{1F}\u{AD}\u{61C}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{FEFF}\u{E000} \t\n]){0,100}"
+        ) {
+            let cleaned = clean_name(&raw);
+            proptest::prop_assert!(cleaned.chars().count() <= MAX_NAME);
+            proptest::prop_assert!(!cleaned.chars().any(hidden));
+            proptest::prop_assert_eq!(cleaned.trim(), cleaned.as_str());
+            proptest::prop_assert!(!cleaned.contains("  "));
+            proptest::prop_assert_eq!(clean_name(&cleaned), cleaned);
         }
     }
 }
