@@ -364,7 +364,10 @@ fn remove_picked(ctx: &Rc<Ctx>) {
     });
     reorder::unpick(ctx);
     rows_changed(ctx);
-    let text = if title.is_empty() {
+    // A narrow window's toast leaves the playlist's name out, as the selection bar its labels.
+    let w = ui.window();
+    let narrow = w.size().width as f32 / w.scale_factor() < 640.0;
+    let text = if title.is_empty() || narrow {
         trn!("Removed {n} song" | "Removed {n} songs" % n)
     } else {
         trn!("Removed {n} song from {title}" | "Removed {n} songs from {title}" % n)
