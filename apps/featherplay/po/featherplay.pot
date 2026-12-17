@@ -227,7 +227,7 @@ msgstr ""
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1252 ui/mini_player.slint:467
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1252 ui/mini_player.slint:467 ui/pages/now_playing.slint:1291
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1252 ui/mini_player.slint:467 ui/pages/now_playing.slint:1291 ui/queue_panel.slint:360
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1252 ui/mini_player.slint:467 ui/pages/now_playing.slint:1291 ui/queue_panel.slint:365
 msgid "Nothing playing"
 msgstr ""
 
@@ -987,8 +987,8 @@ msgstr ""
 msgid "Couldn't save the queue."
 msgstr ""
 
-#: src/pages/playlist/tools.rs:588 ui/bottom_bar.slint:1631
-#: src/pages/playlist/tools.rs:588 ui/bottom_bar.slint:1631 ui/pages/now_playing.slint:197
+#: src/pages/playlist/tools.rs:588 ui/bottom_bar.slint:1641
+#: src/pages/playlist/tools.rs:588 ui/bottom_bar.slint:1641 ui/pages/now_playing.slint:197
 msgid "Up next"
 msgstr ""
 
@@ -1253,7 +1253,7 @@ msgid "Listen together, room, host, control, pause, skip"
 msgstr ""
 
 #: src/pages/settings/search.rs:286 ui/pages/settings/playback.slint:302
-#: src/pages/settings/search.rs:286 ui/pages/settings/playback.slint:302 ui/together.slint:495
+#: src/pages/settings/search.rs:286 ui/pages/settings/playback.slint:302 ui/together.slint:503
 msgid "Skip songs someone can't hear"
 msgstr ""
 
@@ -3342,53 +3342,53 @@ msgctxt "weekday initial"
 msgid "S"
 msgstr ""
 
-#: src/play_on.rs:139
+#: src/play_on.rs:132
 msgid "Network speaker"
 msgstr ""
 
-#: src/play_on.rs:185
+#: src/play_on.rs:189
 msgid "Playing on {}. It's a few seconds behind."
 msgstr ""
 
-#: src/play_on.rs:192
+#: src/play_on.rs:196
 msgid "{} stopped answering. Paused on this PC."
 msgstr ""
 
-#: src/play_on.rs:193 ui/pages/home/hero.slint:535
-#: src/play_on.rs:193 ui/pages/home/hero.slint:535 ui/pages/home/hero.slint:1011
+#: src/play_on.rs:197 ui/pages/home/hero.slint:535
+#: src/play_on.rs:197 ui/pages/home/hero.slint:535 ui/pages/home/hero.slint:1011
 msgid "Resume"
 msgstr ""
 
-#: src/play_on.rs:198
+#: src/play_on.rs:202
 msgid "Couldn't reach {}. Still playing here."
 msgstr ""
 
 #. "Change" opens the list of browsers, to sign in with another one.
-#: src/play_on.rs:199 ui/pages/settings/lyrics.slint:119
-#: src/play_on.rs:199 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:700
-#: src/play_on.rs:199 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:700 ui/pages/sign_in.slint:225
-#: src/play_on.rs:199 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:700 ui/pages/sign_in.slint:225
+#: src/play_on.rs:203 ui/pages/settings/lyrics.slint:119
+#: src/play_on.rs:203 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:700
+#: src/play_on.rs:203 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:700 ui/pages/sign_in.slint:225
+#: src/play_on.rs:203 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:700 ui/pages/sign_in.slint:225 ui/together.slint:777
 msgid "Why?"
 msgstr ""
 
-#: src/play_on.rs:207
+#: src/play_on.rs:211
 msgid "Playing on this PC"
 msgstr ""
 
-#: src/play_on.rs:266
+#: src/play_on.rs:275
 msgid "Open firewall settings"
 msgstr ""
 
-#: src/play_on.rs:286
+#: src/play_on.rs:301
 msgid "The speaker wouldn't play featherplay."
 msgstr ""
 
-#: src/play_on.rs:289
+#: src/play_on.rs:304
 msgid ""
 "The speaker couldn't reach featherplay. Windows Firewall may be blocking it."
 msgstr ""
 
-#: src/play_on.rs:293
+#: src/play_on.rs:308
 msgid ""
 "The speaker couldn't reach featherplay. A firewall on this PC may be "
 "blocking it."
@@ -3619,168 +3619,180 @@ msgstr ""
 msgid "Removed from Liked songs"
 msgstr ""
 
-#: src/together.rs:123 src/together.rs:138 src/together.rs:505
-#: src/together.rs:123 src/together.rs:138 src/together.rs:505
+#: src/together.rs:112
+msgid "Not available in your country, and no other copy found."
+msgstr ""
+
+#: src/together.rs:136 src/together.rs:151 src/together.rs:540
+#: src/together.rs:136 src/together.rs:151 src/together.rs:540
 msgid "Listen together isn't available right now"
 msgstr ""
 
-#: src/together.rs:285 src/together.rs:423
+#: src/together.rs:302 src/together.rs:457
 msgid "Waiting for {} to come back…"
 msgstr ""
 
-#: src/together.rs:326
+#: src/together.rs:345
 msgid "You, host"
 msgstr ""
 
-#: src/together.rs:327 src/together.rs:363 src/together.rs:539
-#: src/together.rs:327 src/together.rs:363 src/together.rs:539 ui/together.slint:647
+#: src/together.rs:346 src/together.rs:396 src/together.rs:574
+#: src/together.rs:346 src/together.rs:396 src/together.rs:574 ui/together.slint:655
 msgid "Host"
 msgstr ""
 
-#: src/together.rs:328 ui/pages/settings/discord_card.slint:226
+#: src/together.rs:347 ui/pages/settings/discord_card.slint:226
 msgid "You"
 msgstr ""
 
-#: src/together.rs:333
+#: src/together.rs:352
 msgid "Can't hear this song in their country. Back at the next one."
 msgstr ""
 
-#: src/together.rs:399 ui/pages/settings/scrobbling.slint:77
-#: src/together.rs:399 ui/pages/settings/scrobbling.slint:77
+#: src/together.rs:433 ui/pages/settings/scrobbling.slint:77
+#: src/together.rs:433 ui/pages/settings/scrobbling.slint:77
 msgid "Connecting…"
 msgstr ""
 
-#: src/together.rs:400
+#: src/together.rs:434
 msgid "Reconnecting…"
 msgstr ""
 
-#: src/together.rs:401
+#: src/together.rs:435
 msgid "Lost the room"
 msgstr ""
 
-#: src/together.rs:402
+#: src/together.rs:436
 msgid "Room open"
 msgstr ""
 
-#: src/together.rs:403
-msgid "{} listening"
-msgstr ""
+#: src/together.rs:437
+msgid "{n} listening"
+msgid_plural "{n} listening"
+msgstr[0] ""
+msgstr[1] ""
 
-#: src/together.rs:404
+#: src/together.rs:438
 msgid "Catching up…"
 msgstr ""
 
-#: src/together.rs:405
+#: src/together.rs:439
 msgid "With {}"
 msgstr ""
 
-#: src/together.rs:408
+#: src/together.rs:442
 msgid "Your room"
 msgstr ""
 
-#: src/together.rs:410
+#: src/together.rs:444
 msgid "{}'s room"
 msgstr ""
 
-#: src/together.rs:413
+#: src/together.rs:447
 msgid "Everyone can pause and skip"
 msgstr ""
 
-#: src/together.rs:414
+#: src/together.rs:448
 msgid "Only you can pause and skip"
 msgstr ""
 
-#: src/together.rs:415 src/together.rs:540
+#: src/together.rs:449 src/together.rs:575
 msgid "Only {} can pause and skip"
 msgstr ""
 
-#: src/together.rs:418
+#: src/together.rs:452
 msgid "Waiting for {} to come back… {}"
 msgstr ""
 
-#: src/together.rs:424
-msgid "{} listening · {}"
-msgstr ""
+#: src/together.rs:458
+msgid "{n} listening · {}"
+msgid_plural "{n} listening · {}"
+msgstr[0] ""
+msgstr[1] ""
 
-#: src/together.rs:428
+#: src/together.rs:462
 msgid "Not available in your country. Looking for another copy…"
 msgstr ""
 
-#: src/together.rs:430
-msgid ""
-"Not available in your country, and no other copy found. You'll rejoin at the "
-"next song."
+#: src/together.rs:464
+msgid "You'll rejoin at the next song, in {}."
 msgstr ""
 
-#: src/together.rs:486 src/together.rs:510
+#: src/together.rs:468
+msgid "You'll rejoin at the next song."
+msgstr ""
+
+#: src/together.rs:521 src/together.rs:545
 msgid "That room is locked."
 msgstr ""
 
-#: src/together.rs:489
+#: src/together.rs:524
 msgid "Join {}'s room?"
 msgstr ""
 
-#: src/together.rs:490
+#: src/together.rs:525
 msgid "Join room {}?"
 msgstr ""
 
-#: src/together.rs:493
+#: src/together.rs:528
 msgid "You'll hear what they play, at the same moment."
 msgstr ""
 
-#: src/together.rs:494
-msgid "{} listening. You'll hear what they play, at the same moment."
-msgstr ""
+#: src/together.rs:529
+msgid "{n} listening. You'll hear what they play, at the same moment."
+msgid_plural "{n} listening. You'll hear what they play, at the same moment."
+msgstr[0] ""
+msgstr[1] ""
 
-#: src/together.rs:506
+#: src/together.rs:541
 msgid "No room with that code. Check it with your friend, or ask for the link."
 msgstr ""
 
-#: src/together.rs:509
+#: src/together.rs:544
 msgid "That room is full."
 msgstr ""
 
-#: src/together.rs:511 src/together.rs:525
+#: src/together.rs:546 src/together.rs:560
 msgid "The host removed you from this room."
 msgstr ""
 
-#: src/together.rs:512
+#: src/together.rs:547
 msgid "Too many tries. Wait a minute and try again."
 msgstr ""
 
-#: src/together.rs:513
+#: src/together.rs:548
 msgid "Listen together needs a newer featherplay."
 msgstr ""
 
-#: src/together.rs:514
+#: src/together.rs:549
 msgid "{} joined"
 msgstr ""
 
-#: src/together.rs:518
+#: src/together.rs:553
 msgid "Paused for you. The room plays on."
 msgstr ""
 
-#: src/together.rs:519 ui/together.slint:482
+#: src/together.rs:554 ui/together.slint:490
 msgid "Catch up"
 msgstr ""
 
-#: src/together.rs:522
+#: src/together.rs:557
 msgid "Playing another copy of this song"
 msgstr ""
 
-#: src/together.rs:526
+#: src/together.rs:561
 msgid "The room ended. The music keeps playing here."
 msgstr ""
 
-#: src/together.rs:527
+#: src/together.rs:562
 msgid "{} ended the room. The music keeps playing here."
 msgstr ""
 
-#: src/together.rs:533
+#: src/together.rs:568
 msgid "Lost the room. Your music keeps playing."
 msgstr ""
 
-#: src/together.rs:534 ui/together.slint:474
+#: src/together.rs:569 ui/together.slint:482
 msgid "Rejoin"
 msgstr ""
 
@@ -3900,7 +3912,7 @@ msgstr ""
 
 #: ui/album_menu.slint:170 ui/item_menu_layer.slint:199
 #: ui/album_menu.slint:170 ui/item_menu_layer.slint:199 ui/song_menu.slint:459
-#: ui/album_menu.slint:170 ui/item_menu_layer.slint:199 ui/song_menu.slint:459 ui/together.slint:609
+#: ui/album_menu.slint:170 ui/item_menu_layer.slint:199 ui/song_menu.slint:459 ui/together.slint:617
 msgid "Copy link"
 msgstr ""
 
@@ -3974,11 +3986,11 @@ msgstr ""
 msgid "Playback speed, {}"
 msgstr ""
 
-#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1602
+#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1612
 msgid "Mute"
 msgstr ""
 
-#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1602
+#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1612
 msgid "Unmute"
 msgstr ""
 
@@ -3990,11 +4002,11 @@ msgstr ""
 msgid "Now playing: {}"
 msgstr ""
 
-#: ui/bottom_bar.slint:1302 ui/queue_panel.slint:301
+#: ui/bottom_bar.slint:1302 ui/queue_panel.slint:302
 msgid "Shuffle on"
 msgstr ""
 
-#: ui/bottom_bar.slint:1302 ui/queue_panel.slint:301
+#: ui/bottom_bar.slint:1302 ui/queue_panel.slint:302
 msgid "Shuffle off"
 msgstr ""
 
@@ -4002,15 +4014,15 @@ msgstr ""
 msgid "Ctrl+S"
 msgstr ""
 
-#: ui/bottom_bar.slint:1318 ui/queue_panel.slint:309
+#: ui/bottom_bar.slint:1318 ui/queue_panel.slint:310
 msgid "Repeat one"
 msgstr ""
 
-#: ui/bottom_bar.slint:1318 ui/queue_panel.slint:309
+#: ui/bottom_bar.slint:1318 ui/queue_panel.slint:310
 msgid "Repeat all"
 msgstr ""
 
-#: ui/bottom_bar.slint:1318 ui/queue_panel.slint:309
+#: ui/bottom_bar.slint:1318 ui/queue_panel.slint:310
 msgid "Repeat off"
 msgstr ""
 
@@ -4026,12 +4038,13 @@ msgstr ""
 msgid "Ctrl+→"
 msgstr ""
 
-#: ui/bottom_bar.slint:1571 ui/pages/settings/playback.slint:273
-#: ui/bottom_bar.slint:1571 ui/pages/settings/playback.slint:273 ui/together.slint:162 ui/together.slint:565
+#: ui/bottom_bar.slint:1571 ui/bottom_bar.slint:1592
+#: ui/bottom_bar.slint:1571 ui/bottom_bar.slint:1592 ui/play_on.slint:390
+#: ui/bottom_bar.slint:1571 ui/bottom_bar.slint:1592 ui/play_on.slint:390 ui/together.slint:573
 msgid "Listen together"
 msgstr ""
 
-#: ui/bottom_bar.slint:1636
+#: ui/bottom_bar.slint:1646
 msgid "Shuffle or repeat is on"
 msgstr ""
 
@@ -4953,7 +4966,7 @@ msgstr ""
 msgid "Playing from {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:688 ui/queue_panel.slint:275
+#: ui/pages/now_playing.slint:688 ui/queue_panel.slint:276
 msgid "Playing from"
 msgstr ""
 
@@ -5034,7 +5047,7 @@ msgid "Songs added to it show up here."
 msgstr ""
 
 #: ui/pages/playlist.slint:468
-msgid "No songs in this playlist hold “{}”."
+msgid "No songs match “{}”"
 msgstr ""
 
 #. A link isn't repeated as the title: the field above shows it.
@@ -5505,15 +5518,15 @@ msgstr ""
 msgid "Remove proxy credentials"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:296 ui/together.slint:638
+#: ui/pages/settings/playback.slint:296 ui/together.slint:646
 msgid "Only me"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:296 ui/together.slint:638
+#: ui/pages/settings/playback.slint:296 ui/together.slint:646
 msgid "Everyone"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:316 ui/together.slint:672
+#: ui/pages/settings/playback.slint:316 ui/together.slint:680
 msgid "How it works"
 msgstr ""
 
@@ -6113,47 +6126,49 @@ msgstr ""
 msgid "Playing"
 msgstr ""
 
-#: ui/play_on.slint:75 ui/play_on.slint:109 ui/play_on.slint:282
+#: ui/play_on.slint:76 ui/play_on.slint:110 ui/play_on.slint:288
 msgid "Play on"
 msgstr ""
 
-#: ui/play_on.slint:308
+#: ui/play_on.slint:326
 msgid "This PC"
 msgstr ""
 
-#: ui/play_on.slint:322
+#: ui/play_on.slint:340
 msgid "On your network"
 msgstr ""
 
-#: ui/play_on.slint:327
+#: ui/play_on.slint:345
 msgid "A few seconds behind"
 msgstr ""
 
-#: ui/play_on.slint:338
+#: ui/play_on.slint:356
 msgid "Looking for speakers…"
 msgstr ""
 
-#: ui/play_on.slint:353
+#: ui/play_on.slint:371
 msgid "No speakers found. They need to be on the same network as this PC."
 msgstr ""
 
-#: ui/play_on.slint:378
+#: ui/play_on.slint:396
 msgid "Room {}"
 msgstr ""
 
-#: ui/play_on.slint:379
-msgid "In a room with {} people"
-msgstr ""
+#: ui/play_on.slint:397
+msgid "In a room with {n} person"
+msgid_plural "In a room with {n} people"
+msgstr[0] ""
+msgstr[1] ""
 
-#: ui/play_on.slint:387
+#: ui/play_on.slint:405
 msgid "Start a room"
 msgstr ""
 
-#: ui/play_on.slint:388
+#: ui/play_on.slint:406
 msgid "Friends hear what you play, as you play it"
 msgstr ""
 
-#: ui/play_on.slint:397 ui/together.slint:683
+#: ui/play_on.slint:415 ui/together.slint:691
 msgid "Join a room"
 msgstr ""
 
@@ -6229,39 +6244,39 @@ msgstr[1] ""
 msgid "Who can see it"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:415
+#: ui/playlist_menu_layer.slint:416
 msgid "Private"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:415
+#: ui/playlist_menu_layer.slint:416
 msgid "Unlisted"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:415
+#: ui/playlist_menu_layer.slint:416
 msgid "Public"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:424
+#: ui/playlist_menu_layer.slint:425
 msgid "Delete “{}”?"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:425
+#: ui/playlist_menu_layer.slint:426
 msgid "It's removed from your library on every device. This can't be undone."
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:426
+#: ui/playlist_menu_layer.slint:427
 msgid "Delete"
 msgstr ""
 
-#: ui/queue_panel.slint:119
+#: ui/queue_panel.slint:120
 msgid "Autoplay: similar tracks"
 msgstr ""
 
-#: ui/queue_panel.slint:222
+#: ui/queue_panel.slint:223
 msgid "Remove from queue"
 msgstr ""
 
-#: ui/queue_panel.slint:369
+#: ui/queue_panel.slint:374
 msgid "Nothing up next"
 msgstr ""
 
@@ -6486,108 +6501,112 @@ msgstr ""
 msgid "New playlist…"
 msgstr ""
 
-#: ui/together.slint:346
+#: ui/together.slint:354
 msgid "Remove {}"
 msgstr ""
 
-#: ui/together.slint:490 ui/together.slint:608
+#: ui/together.slint:498 ui/together.slint:616
 msgid "Copied"
 msgstr ""
 
-#: ui/together.slint:490
+#: ui/together.slint:498
 msgid "Copy invite link"
 msgstr ""
 
-#: ui/together.slint:496
+#: ui/together.slint:504
 msgid "On: skipped when most can't hear it"
 msgstr ""
 
-#: ui/together.slint:496
+#: ui/together.slint:504
 msgid "Off: they sit it out and rejoin"
 msgstr ""
 
-#: ui/together.slint:501
+#: ui/together.slint:509
 msgid "Lock the room"
 msgstr ""
 
-#: ui/together.slint:502
+#: ui/together.slint:510
 msgid "Lock the room to keep them out"
 msgstr ""
 
-#: ui/together.slint:502
+#: ui/together.slint:510
 msgid "No one new can join"
 msgstr ""
 
-#: ui/together.slint:509
+#: ui/together.slint:517
 msgid "End the room"
 msgstr ""
 
-#: ui/together.slint:509
+#: ui/together.slint:517
 msgid "Leave the room"
 msgstr ""
 
-#: ui/together.slint:553 ui/together.slint:644 ui/together.slint:702
+#: ui/together.slint:561 ui/together.slint:652 ui/together.slint:710
 msgid "Your name in the room"
 msgstr ""
 
-#: ui/together.slint:566
+#: ui/together.slint:574
 msgid ""
 "Send this to friends. They hear what you play, at the same moment, each from "
 "their own app."
 msgstr ""
 
-#: ui/together.slint:598
+#: ui/together.slint:606
 msgid "Opening the room…"
 msgstr ""
 
-#: ui/together.slint:618
+#: ui/together.slint:626
 msgid "Or read out the code"
 msgstr ""
 
-#: ui/together.slint:635
+#: ui/together.slint:643
 msgid "Who can pause and skip"
 msgstr ""
 
-#: ui/together.slint:636
+#: ui/together.slint:644
 msgid "Anyone can pause for themselves."
 msgstr ""
 
-#: ui/together.slint:645
+#: ui/together.slint:653
 msgid "Left empty, friends see “Host”."
 msgstr ""
 
-#: ui/together.slint:664
+#: ui/together.slint:672
 msgid ""
 "Only the song, the position, play or pause and this name pass through "
 "featherplay's relay."
 msgstr ""
 
-#: ui/together.slint:684
+#: ui/together.slint:692
 msgid "Paste the link a friend sent, or type their code."
 msgstr ""
 
-#: ui/together.slint:685
+#: ui/together.slint:693
 msgid "Link or code"
 msgstr ""
 
-#: ui/together.slint:686
+#: ui/together.slint:694
 msgid "ABCD-1234 or a featherplay.candygoogy.dev/join link"
 msgstr ""
 
-#: ui/together.slint:689
+#: ui/together.slint:697
 msgid "Joining…"
 msgstr ""
 
-#: ui/together.slint:689 ui/together.slint:715
+#: ui/together.slint:697 ui/together.slint:723
 msgid "Join"
 msgstr ""
 
-#: ui/together.slint:703
+#: ui/together.slint:711
 msgid "Optional. Left empty, you're “Guest 2”."
 msgstr ""
 
-#: ui/together.slint:705
+#: ui/together.slint:713
 msgid "Guest"
+msgstr ""
+
+#: ui/together.slint:761
+msgid "Sitting this one out"
 msgstr ""
 
 #: ui/top_bar.slint:209
