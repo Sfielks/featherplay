@@ -197,6 +197,7 @@ pub(super) fn set_devices(ctx: &Ctx, names: Vec<String>) {
     data.set_devices(ModelRc::new(VecModel::from(labels)));
     data.set_device_details(ModelRc::new(VecModel::from(details)));
     data.set_device_index(index as i32);
+    crate::play_on::outputs_changed(ctx);
 }
 
 /// A device's name and its adapter, as Windows names an endpoint: "Speakers (Realtek(R)

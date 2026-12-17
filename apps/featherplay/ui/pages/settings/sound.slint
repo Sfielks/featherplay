@@ -9,7 +9,7 @@ export component SoundSection inherits Group {
     section: 1;
     Topic {
         heading: @tr("How it sounds");
-        topic: 5;
+        topic: 6;
         SettingRow {
             divider: false;
             label: @tr("Equalizer");
@@ -41,7 +41,7 @@ export component SoundSection inherits Group {
     }
     Topic {
         heading: @tr("Where it plays");
-        topic: 6;
+        topic: 7;
         SettingRow {
             divider: false;
             label: @tr("Streaming quality");
@@ -57,9 +57,9 @@ export component SoundSection inherits Group {
             label: @tr("Output device");
             search: SettingId.output-device;
             detail: @tr("If the device goes away, playback moves to the system default.");
-            choices: SettingsData.devices;
-            details: SettingsData.device-details;
-            selected: SettingsData.device-index;
+            choices: SettingsData.outputs;
+            details: SettingsData.output-details;
+            selected: SettingsData.output-index;
         }
         ToggleRow {
             label: @tr("Find speakers on the network");

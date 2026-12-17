@@ -5,21 +5,20 @@
 //! with `UiEvent::Speakers`, from which this module fills the popup and the bar and says
 //! in a toast what changed: playing on a speaker (with its delay, the first time), the
 //! speaker gone (with Resume), one that couldn't be reached (with Why?, which opens the popup
-//! on the reason), and back on This PC when asked.
+//! on the reason), and back on This PC when asked. Settings › Sound › Output device's menu
+//! lists the speakers found too, after this PC's devices (`outputs_changed`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use featherplay_core::tr;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::Ctx;
-use crate::controller::{
-    Action, LostWhy, SpeakerAction, SpeakerOutput, SpeakersState, TogetherAction,
-};
+use crate::controller::{Action, LostWhy, SpeakerAction, SpeakerOutput, SpeakersState};
 use crate::pages::settings;
 use crate::toast;
-use crate::ui::{PlayOn, PlayOnSpeaker};
+use crate::ui::{PlayOn, PlayOnSpeaker, SettingsData};
 
 #[derive(Default)]
 struct Shown {
@@ -51,31 +50,9 @@ pub fn init(ctx: &Rc<Ctx>) {
         }
     });
     let c = ctx.clone();
-    play_on.on_pick_device(move |i| {
-        if casting() {
-            SHOWN.with(|s| s.borrow_mut().asked_back = true);
-            c.send(Action::Speakers(SpeakerAction::Disconnect));
-        }
-        settings::pick_output_device(&c, i);
-    });
+    play_on.on_pick_device(move |i| pick_device(&c, i));
     let c = ctx.clone();
-    play_on.on_pick_speaker(move |i| {
-        let pick = SHOWN.with(|s| {
-            let s = s.borrow();
-            let state = s.state.as_ref()?;
-            let speaker = state.speakers.get(usize::try_from(i).ok()?)?;
-            let on_it = match &state.output {
-                SpeakerOutput::Connecting { name } | SpeakerOutput::Playing { name, .. } => {
-                    *name == speaker.name
-                }
-                _ => false,
-            };
-            (!on_it).then(|| speaker.id.clone())
-        });
-        if let Some(id) = pick {
-            c.send(Action::Speakers(SpeakerAction::Connect(id)));
-        }
-    });
+    play_on.on_pick_speaker(move |i| pick_speaker(&c, i));
     play_on.on_help(|| {
         let page = SHOWN.with(|s| match s.borrow().state.as_ref().map(|s| &s.output) {
             Some(SpeakerOutput::Lost { why, .. }) => why.help_page(),
@@ -93,15 +70,89 @@ pub fn init(ctx: &Rc<Ctx>) {
     play_on.on_join_room(move || join_room(&c));
 }
 
-/// Start a room. Stand-in until Listen together's share sheet: the room starts at once.
-fn start_room(ctx: &Ctx) {
-    ctx.send(Action::Together(TogetherAction::Start));
+/// This PC's device `i` picked, in the popup or Output device's menu: back from a speaker
+/// first.
+fn pick_device(ctx: &Ctx, i: i32) {
+    if casting() {
+        SHOWN.with(|s| s.borrow_mut().asked_back = true);
+        ctx.send(Action::Speakers(SpeakerAction::Disconnect));
+    }
+    settings::pick_output_device(ctx, i);
 }
 
-/// Join a room. Stand-in until Listen together's Join dialog, which replaces this: nothing
-/// to type a code in yet, so nothing is sent.
-fn join_room(_ctx: &Ctx) {
-    log!("play on: Join a room has no dialog yet");
+/// Speaker `i` (of the speakers found) picked: played on, unless it already is.
+fn pick_speaker(ctx: &Ctx, i: i32) {
+    let pick = SHOWN.with(|s| {
+        let s = s.borrow();
+        let state = s.state.as_ref()?;
+        let speaker = state.speakers.get(usize::try_from(i).ok()?)?;
+        let on_it = match &state.output {
+            SpeakerOutput::Connecting { name } | SpeakerOutput::Playing { name, .. } => {
+                *name == speaker.name
+            }
+            _ => false,
+        };
+        (!on_it).then(|| speaker.id.clone())
+    });
+    if let Some(id) = pick {
+        ctx.send(Action::Speakers(SpeakerAction::Connect(id)));
+    }
+}
+
+/// Settings › Sound › Output device's choice `i`: one of this PC's devices, then the speakers
+/// (`outputs_changed`).
+pub fn pick_output(ctx: &Ctx, i: i32) {
+    let Some(ui) = ctx.window() else { return };
+    let devices = i32::try_from(ui.global::<SettingsData>().get_devices().row_count()).unwrap_or(0);
+    if i < devices {
+        pick_device(ctx, i);
+    } else {
+        pick_speaker(ctx, i - devices);
+    }
+}
+
+/// Output device's menu: this PC's devices and, with Find speakers on the network on, the
+/// speakers Play on found this run, each "Network speaker"; the one in use picked.
+pub fn outputs_changed(ctx: &Ctx) {
+    let Some(ui) = ctx.window() else { return };
+    let data = ui.global::<SettingsData>();
+    let mut labels: Vec<SharedString> = data.get_devices().iter().collect();
+    let mut details: Vec<SharedString> = data.get_device_details().iter().collect();
+    let mut index = data.get_device_index();
+    if settings::find_speakers() {
+        SHOWN.with(|s| {
+            let s = s.borrow();
+            let Some(state) = s.state.as_ref() else {
+                return;
+            };
+            let using = match &state.output {
+                SpeakerOutput::Connecting { name } | SpeakerOutput::Playing { name, .. } => {
+                    Some(name.as_str())
+                }
+                _ => None,
+            };
+            for speaker in &state.speakers {
+                if using == Some(speaker.name.as_str()) {
+                    index = labels.len() as i32;
+                }
+                labels.push(speaker.name.as_str().into());
+                details.push(tr!("Network speaker").into());
+            }
+        });
+    }
+    data.set_outputs(ModelRc::new(VecModel::from(labels)));
+    data.set_output_details(ModelRc::new(VecModel::from(details)));
+    data.set_output_index(index);
+}
+
+/// Start a room: it starts at once, the share sheet over it (`together.rs`).
+fn start_room(ctx: &Ctx) {
+    crate::together::start(ctx);
+}
+
+/// Join a room: its box, for a link or a code (`together.rs`).
+fn join_room(ctx: &Ctx) {
+    crate::together::open_join(ctx);
 }
 
 /// Playing on a speaker, or being handed to one.
@@ -166,9 +217,11 @@ pub fn apply(ctx: &Ctx, state: SpeakersState) {
 }
 
 /// Settings › Sound's Play on switches changed (the popup's network group follows
-/// `SettingsData.find-speakers` by itself): the PC is kept awake or not.
-pub fn setting_changed(_ctx: &Ctx) {
+/// `SettingsData.find-speakers` by itself): the PC is kept awake or not, and Output device's
+/// menu lists the speakers or not.
+pub fn setting_changed(ctx: &Ctx) {
     keep_awake();
+    outputs_changed(ctx);
 }
 
 /// Asks the system to keep the PC awake while a speaker plays with the setting on, and lets
@@ -223,6 +276,7 @@ fn show(ctx: &Ctx, state: &SpeakersState) {
     play_on.set_speakers(ModelRc::new(VecModel::from(rows)));
     play_on.set_hint(hint.into());
     play_on.set_hint_action(action.into());
+    outputs_changed(ctx);
 }
 
 /// Why a speaker went back to This PC, under the network's list.

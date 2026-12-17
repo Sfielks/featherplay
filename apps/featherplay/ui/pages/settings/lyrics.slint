@@ -14,7 +14,7 @@ export component LyricsSection inherits Group {
     if root.made >= 1: VerticalLayout {
         Topic {
             heading: @tr("Finding lyrics");
-            topic: 7;
+            topic: 8;
             ToggleRow {
                 divider: false;
                 label: @tr("Show lyrics");
@@ -44,7 +44,7 @@ export component LyricsSection inherits Group {
         // say where they go.
         Topic {
             heading: @tr("Translation");
-            topic: 8;
+            topic: 9;
             ToggleRow {
                 divider: false;
                 label: @tr("Translate");
@@ -76,7 +76,7 @@ export component LyricsSection inherits Group {
         // menu (Now playing's ⋯).
         if SettingsData.lyrics: Topic {
             heading: @tr("On screen");
-            topic: 9;
+            topic: 10;
             SettingRow {
                 divider: false;
                 label: @tr("Text size");

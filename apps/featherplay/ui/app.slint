@@ -11,6 +11,7 @@ import { TopBar, TopBarData, CaptionButtons } from "top_bar.slint";
 import { BottomBar, SpeedLayer, VolumeLayer, VolumeRow } from "bottom_bar.slint";
 import { Sleep, SleepLayer } from "sleep_timer.slint";
 import { PlayOn, PlayOnLayer } from "play_on.slint";
+import { Together, RoomLayer, RoomDialogs } from "together.slint";
 import { QueuePanel } from "queue_panel.slint";
 import { HomePage, ShortcutMoreLayer, HomeData } from "pages/home.slint";
 import { LibraryPage } from "pages/library.slint";
@@ -56,6 +57,7 @@ export { Tooltips } from "bar_tip.slint";
 export { ChoiceMenu } from "choice_menu.slint";
 export { Sleep } from "sleep_timer.slint";
 export { PlayOn, PlayOnSpeaker } from "play_on.slint";
+export { Together, RoomPerson } from "together.slint";
 export { BarScope, BarScopeMode, BarScopePlace } from "bar_scope.slint";
 export { Shortcuts, ShortcutKind, ShortcutRow } from "shortcuts.slint";
 
@@ -495,7 +497,7 @@ export component AppWindow inherits Window {
     }
 
     // A menu, a popup or a dialog is open over the window: the transport keys and Ctrl+/ wait.
-    property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || PlayOn.open || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
+    property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || PlayOn.open || Together.details-open || Together.share-open || Together.join != 0 || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
 
     // Full-screen controls behave like a video player's: entering and every real pointer move
     // gives them three seconds. A popup pauses the countdown, so it never loses its opener.
@@ -1361,6 +1363,18 @@ export component AppWindow inherits Window {
             closed => { keys.focus(); }
         }
 
+        // Listen together's room details, from the title bar's pill.
+        RoomLayer {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            visible: Together.details-open;
+            right: top-bar.x + top-bar.room-right;
+            top: top-bar.y + top-bar.room-bottom;
+            closed => { keys.focus(); }
+        }
+
         // The bar's volume popup, from its volume button where the slider doesn't fit.
         VolumeLayer {
             x: 0;
@@ -1489,6 +1503,15 @@ export component AppWindow inherits Window {
             closed => { keys.focus(); }
         }
         if AlbumMenu.dialog: AlbumDialogLayer {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            closed => { keys.focus(); }
+        }
+
+        // Listen together's share sheet, Join a room and "Join Alex's room?" (src/together.rs).
+        if Together.share-open || Together.join != 0: RoomDialogs {
             x: 0;
             y: 0;
             width: root.width;

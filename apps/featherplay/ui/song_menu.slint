@@ -1,6 +1,6 @@
 // The song menu: Play next, Add to queue, Like or Dislike, Go to artist and Go to album (each
-// when the row has its id), Add to playlist, Start radio, then Save to library (or Remove from
-// library) and Copy link. Any track row opens it with `SongMenu.show(row, x, y, top)` (window
+// when the row has its id), Add to playlist, Start radio, Play on… and Listen together… (the
+// narrow window's only way to them), then Save to library (or Remove from library) and Copy link. Any track row opens it with `SongMenu.show(row, x, y, top)` (window
 // coordinates); `SongMenuLayer` in app.slint draws it over everything. `src/song_menu.rs`
 // connects the actions.
 import { ListView } from "list_view.slint";
@@ -57,6 +57,9 @@ export global SongMenu {
     // Save to library (true) or Remove from library (false).
     callback save(string, bool);
     callback copy-link(string);
+    // Play on's popup, and Listen together: the room's details, or a room started.
+    callback play-on();
+    callback listen-together();
 
     // Opens down from (`x`, `y`), or up ending at `top` when there's no room below, so it
     // doesn't cover its own row. For a right-click, `top` is `y`.
@@ -101,6 +104,10 @@ export global MenuIcons {
     out property <string> pin: "M9 4.5 H15 M10.2 4.5 V10 L7.5 13.5 H16.5 L13.8 10 V4.5 M12 13.5 V19.5";
     out property <string> unpin: MenuIcons.pin + " M4.5 4.5 L19.5 19.5";
     // A chain link: Copy link.
+    // Play on's glyph: a screen with a speaker in front of it (`PlayOn.icon`).
+    out property <string> play-on: "M12.5 15 H5 A1.5 1.5 0 0 1 3.5 13.5 V6.5 A1.5 1.5 0 0 1 5 5 H16 A1.5 1.5 0 0 1 17.5 6.5 V7.5 M7 19 H12 M15.5 9.5 H19 A1.5 1.5 0 0 1 20.5 11 V18 A1.5 1.5 0 0 1 19 19.5 H15.5 A1.5 1.5 0 0 1 14 18 V11 A1.5 1.5 0 0 1 15.5 9.5 Z M17.25 14.3 a1.6 1.6 0 1 0 0.01 0 Z M17.25 12 V12.01";
+    // Two people: Listen together (`PlayOn.people-icon`).
+    out property <string> people: "M9.5 5 a3.3 3.3 0 1 0 0.01 0 Z M3.5 19.5 C4.2 16.4 6.5 14.5 9.5 14.5 C12.5 14.5 14.8 16.4 15.5 19.5 M16 5.4 a2.8 2.8 0 1 1 0 5.6 M17.4 14.6 C19.1 15.3 20.2 17 20.5 19.5";
     out property <string> link: "M10.2 13.8 a3.6 3.6 0 0 0 5.1 0 L18.4 10.7 a3.6 3.6 0 0 0 -5.1 -5.1 L11.8 7.1 M13.8 10.2 a3.6 3.6 0 0 0 -5.1 0 L5.6 13.3 a3.6 3.6 0 0 0 5.1 5.1 L12.2 16.9";
 }
 
@@ -173,8 +180,8 @@ export component SongMenuLayer inherits Rectangle {
     property <length> head-h: 56px;
     property <bool> has-artist: SongMenu.show-artist;
     property <bool> has-album: SongMenu.show-album;
-    property <int> rows: 7 + (root.has-artist ? 1 : 0) + (root.has-album ? 1 : 0) + (SongMenu.library > 0 ? 1 : 0);
-    property <length> dividers-h: (root.has-artist || root.has-album ? 4 : 3) * 9px;
+    property <int> rows: 9 + (root.has-artist ? 1 : 0) + (root.has-album ? 1 : 0) + (SongMenu.library > 0 ? 1 : 0);
+    property <length> dividers-h: (root.has-artist || root.has-album ? 5 : 4) * 9px;
     // At minimum height the full menu with play counts needs shorter rows. Keep the
     // header, footer, padding and the gap at each edge of the window intact.
     property <length> rows-room: root.bottom-limit - 4 * Theme.s2 - root.head-h - 9px - root.foot-h - root.dividers-h;
@@ -409,6 +416,27 @@ export component SongMenuLayer inherits Rectangle {
                 clicked => {
                     SongMenu.start-radio(SongMenu.track.id);
                     root.close();
+                }
+            }
+            Divider { }
+            MenuItem {
+                height: root.row-h;
+                enabled: root.open;
+                icon: MenuIcons.play-on;
+                label: @tr("Play on…");
+                clicked => {
+                    root.close();
+                    SongMenu.play-on();
+                }
+            }
+            MenuItem {
+                height: root.row-h;
+                enabled: root.open;
+                icon: MenuIcons.people;
+                label: @tr("Listen together…");
+                clicked => {
+                    root.close();
+                    SongMenu.listen-together();
                 }
             }
             Divider { }

@@ -21,6 +21,7 @@
 import { Theme, Icons, Curves } from "theme.slint";
 import { Body, Cover, IconButton, Icon, PlayButton } from "parts.slint";
 import { Player, Repeat } from "player.slint";
+import { Together } from "together.slint";
 import { Nav, PageKind, Frame } from "nav.slint";
 import { NotForMeButton, LikeButton } from "not_for_me.slint";
 import { BarTip } from "bar_tip.slint";
@@ -1037,7 +1038,10 @@ export component BottomBar inherits Rectangle {
     property <bool> titled: root.left-w >= 32px;
     // The transport: Previous, play and Next (`transport`), with Shuffle and Repeat 12 px
     // either side while they show; its left edge, centred over the time row.
-    property <length> transport-w: transport.preferred-width + (root.show-order ? 2 * (36px + 12px) : 0px);
+    // A guest in a room only the host controls: Shuffle, Previous, Next and Repeat hide, their
+    // Pause being for themselves (`Together.controls-hidden`); the play button stays centred.
+    property <bool> order-shown: root.show-order && !Together.controls-hidden;
+    property <length> transport-w: transport.preferred-width + (root.order-shown ? 2 * (36px + 12px) : 0px);
     property <length> transport-x: root.middle-x + (root.middle-w - root.transport-w) / 2;
     // The transport row, and the time row under it. Without the times, Previous, play and Next
     // (`row-y`) and the right-hand group (`actions-y`) come down onto the cover's middle, one
@@ -1288,7 +1292,7 @@ export component BottomBar inherits Rectangle {
         y: root.transport-y + (Theme.play-size - self.height) / 2;
         width: 36px;
         height: 36px;
-        visible: root.show-order;
+        visible: root.order-shown;
         TransportButton {
             above: root.transport-y + (Theme.play-size - 36px) / 2 + Theme.s2;
             icon: Icons.shuffle;
@@ -1304,7 +1308,7 @@ export component BottomBar inherits Rectangle {
         y: root.transport-y + (Theme.play-size - self.height) / 2;
         width: 36px;
         height: 36px;
-        visible: root.show-order;
+        visible: root.order-shown;
         TransportButton {
             above: root.transport-y + (Theme.play-size - 36px) / 2 + Theme.s2;
             icon: Icons.repeat;
@@ -1326,12 +1330,12 @@ export component BottomBar inherits Rectangle {
         }
     }
     transport := HorizontalLayout {
-        x: root.transport-x + (root.show-order ? 36px + 12px : 0px);
+        x: root.transport-x + (root.order-shown ? 36px + 12px : 0px);
         y: root.row-y;
         height: Theme.play-size;
         width: self.preferred-width;
         spacing: 12px;
-        TransportButton {
+        if !Together.controls-hidden: TransportButton {
             y: (Theme.play-size - self.height) / 2;
             above: root.row-y + self.y + Theme.s2;
             icon: Icons.prev;
@@ -1345,7 +1349,7 @@ export component BottomBar inherits Rectangle {
         BarPlayButton {
             above: root.row-y + Theme.s2;
         }
-        TransportButton {
+        if !Together.controls-hidden: TransportButton {
             y: (Theme.play-size - self.height) / 2;
             above: root.row-y + self.y + Theme.s2;
             icon: Icons.next;

@@ -40,10 +40,11 @@ pub const MAX_SUGGESTED: usize = 3;
 /// The sections, in the index's order.
 const SECTIONS: usize = 8;
 /// The cards by topic, in the page's order (`Topic.topic` in the .slint files), and the first
-/// card of each group, Home's included: Playback 0–4, Sound 5–6, Lyrics 7–9, Scrobbling
-/// 10–12 (Stats its last), Discord 13–15, Local API 16, Window 17–21, Home 22, Account 23.
-const TOPICS: usize = 24;
-const GROUP_LEADS: [usize; 9] = [0, 5, 7, 10, 13, 16, 17, 22, 23];
+/// card of each group, Home's included: Playback 0–5 (Listen together its last), Sound 6–7,
+/// Lyrics 8–10, Scrobbling 11–13 (Stats its last), Discord 14–16, Local API 17, Window 18–22,
+/// Home 23, Account 24.
+const TOPICS: usize = 25;
+const GROUP_LEADS: [usize; 9] = [0, 6, 8, 11, 14, 17, 18, 23, 24];
 
 /// The card row `id` is on.
 fn topic(id: SettingId) -> usize {
@@ -59,27 +60,28 @@ fn topic(id: SettingId) -> usize {
         S::SleepTimer | S::SleepFade => 2,
         S::PlaybackSpeed | S::VolumeStep => 3,
         S::Proxy | S::ProxyCredentials | S::DnsOverHttps => 4,
-        S::Equalizer | S::Loudness | S::MatchVolumes => 5,
+        S::ListenName | S::ListenControl | S::ListenSkip => 5,
+        S::Equalizer | S::Loudness | S::MatchVolumes => 6,
         S::StreamingQuality
         | S::OutputDevice
         | S::FindSpeakers
         | S::KeepAwakeOnSpeaker
-        | S::KeepPlayingOnDeviceChange => 6,
-        S::Lyrics | S::LyricsLrclib | S::LyricsWordTimed => 7,
-        S::LyricsTranslation | S::LyricsTranslationTarget | S::LyricsRomanization => 8,
-        S::LyricsSize | S::LyricsEffects | S::DesktopLyrics => 9,
-        S::Scrobbling | S::ScrobbleOtherMedia | S::AlternativeTitles | S::AlternativeArtists => 10,
-        S::Lastfm | S::ScrobbleLastfm | S::Listenbrainz | S::ScrobbleListenbrainz => 11,
-        S::KeepListeningStats | S::PastListens | S::ClearStats => 12,
-        S::Discord | S::DiscordAutoReconnect | S::DiscordCustomAppId => 13,
-        S::DiscordPlayButton | S::DiscordLinks | S::DiscordTime | S::DiscordStatusText => 14,
-        S::DiscordClear | S::DiscordClearOnPause => 15,
-        S::LocalApi | S::LocalApiPort | S::LocalApiToken | S::Amuse => 16,
+        | S::KeepPlayingOnDeviceChange => 7,
+        S::Lyrics | S::LyricsLrclib | S::LyricsWordTimed => 8,
+        S::LyricsTranslation | S::LyricsTranslationTarget | S::LyricsRomanization => 9,
+        S::LyricsSize | S::LyricsEffects | S::DesktopLyrics => 10,
+        S::Scrobbling | S::ScrobbleOtherMedia | S::AlternativeTitles | S::AlternativeArtists => 11,
+        S::Lastfm | S::ScrobbleLastfm | S::Listenbrainz | S::ScrobbleListenbrainz => 12,
+        S::KeepListeningStats | S::PastListens | S::ClearStats => 13,
+        S::Discord | S::DiscordAutoReconnect | S::DiscordCustomAppId => 14,
+        S::DiscordPlayButton | S::DiscordLinks | S::DiscordTime | S::DiscordStatusText => 15,
+        S::DiscordClear | S::DiscordClearOnPause => 16,
+        S::LocalApi | S::LocalApiPort | S::LocalApiToken | S::Amuse => 17,
         S::StartWithSystem
         | S::StartInTray
         | S::StartMinimised
         | S::CloseAction
-        | S::TrayClickOpensWindow => 17,
+        | S::TrayClickOpensWindow => 18,
         S::ColourTheme
         | S::Appearance
         | S::TitleBar
@@ -88,12 +90,12 @@ fn topic(id: SettingId) -> usize {
         | S::BarVisualizer
         | S::CardSize
         | S::Language
-        | S::Accent => 18,
-        S::DrawWith => 19,
-        S::Notifications | S::Tooltips | S::SettingsInSuggestions => 20,
-        S::Shortcuts | S::Hotkeys | S::QuickSearch => 21,
-        S::HomeShortcuts | S::ShortcutSuggestions | S::ForgetSuggestions => 22,
-        S::Account | S::PlayHistory | S::CheckForUpdates | S::InstallUpdates | S::About => 23,
+        | S::Accent => 19,
+        S::DrawWith => 20,
+        S::Notifications | S::Tooltips | S::SettingsInSuggestions => 21,
+        S::Shortcuts | S::Hotkeys | S::QuickSearch => 22,
+        S::HomeShortcuts | S::ShortcutSuggestions | S::ForgetSuggestions => 23,
+        S::Account | S::PlayHistory | S::CheckForUpdates | S::InstallUpdates | S::About => 24,
     }
 }
 
@@ -263,6 +265,27 @@ fn table() -> Vec<Row> {
             tr!("Look up YouTube directly"),
             &[],
             tr!("search keywords" => "DNS, network, unavailable, region, DNS over HTTPS"),
+        ),
+        row(
+            SettingId::ListenName,
+            0,
+            tr!("Your name in rooms"),
+            &[],
+            tr!("search keywords" => "Listen together, room, name, friends"),
+        ),
+        row(
+            SettingId::ListenControl,
+            0,
+            tr!("Who can pause and skip in your rooms"),
+            &[],
+            tr!("search keywords" => "Listen together, room, host, control, pause, skip"),
+        ),
+        row(
+            SettingId::ListenSkip,
+            0,
+            tr!("Skip songs someone can't hear"),
+            &[],
+            tr!("search keywords" => "Listen together, room, unavailable, country, region"),
         ),
         // Sound.
         row(
@@ -1005,6 +1028,13 @@ impl View {
             }
             S::DnsOverHttps => tr!(
                 "Asks a secure DNS service (Google's, or else Cloudflare's) where YouTube's servers are, instead of your network's DNS. Turn on if songs can't play because a DNS service routes YouTube abroad."
+            ),
+            S::ListenName => tr!(
+                "What friends see next to your picture. Left empty, you're “Host” or “Guest” and a number."
+            ),
+            S::ListenControl => tr!("Anyone can still pause for themselves."),
+            S::ListenSkip => tr!(
+                "When a song isn't available in a friend's country, skip it for everyone. Off, they sit it out and rejoin."
             ),
             S::Equalizer => tr!("Shapes the sound of every song. Custom… lets you set each band."),
             S::Loudness => tr!(

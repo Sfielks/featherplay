@@ -1,9 +1,10 @@
 // Settings' Playback section: What plays, Between songs, the Sleep timer (an expander holding
-// its Fade out), Speed and volume, Connection.
-import { Pill } from "../../parts.slint";
+// its Fade out), Speed and volume, Connection, and Listen together's defaults.
+import { Pill, TextLink } from "../../parts.slint";
 import { Player } from "../../player.slint";
+import { Together } from "../../together.slint";
 import { SettingId, SettingKey, SettingsData } from "data.slint";
-import { ExpanderBody, ExpandSwitch, Field, Group, Segmented, SettingRow, Topic, ToggleRow } from "rows.slint";
+import { ExpanderBody, ExpandSwitch, Field, Group, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
 
 export component PlaybackSection inherits Group {
     title: @tr("Playback");
@@ -264,6 +265,66 @@ export component PlaybackSection inherits Group {
             key: SettingKey.dns-over-https;
             checked: SettingsData.dns-over-https;
             enabled: !SettingsData.youtube-proxied;
+        }
+    }
+    // Listen together's defaults: the name for rooms, and the rooms this PC hosts. Rooms go
+    // through featherplay's relay; a settings file can name another (shown when it does).
+    Topic {
+        heading: @tr("Listen together");
+        topic: 5;
+        SettingRow {
+            divider: false;
+            label: @tr("Your name in rooms");
+            search: SettingId.listen-name;
+            detail: @tr("What friends see next to your picture. Left empty, you're “Host” or “Guest” and a number.");
+            Field {
+                min-width: 140px;
+                preferred-width: 200px;
+                max-width: 200px;
+                horizontal-stretch: 1;
+                label: @tr("Your name in rooms");
+                placeholder: @tr("Host");
+                text <=> Together.name-text;
+                committed(t) => { Together.name-committed(t); }
+            }
+        }
+        SettingRow {
+            label: @tr("Who can pause and skip in your rooms");
+            search: SettingId.listen-control;
+            detail: @tr("Anyone can still pause for themselves.");
+            Segmented {
+                labels: [@tr("Only me"), @tr("Everyone")];
+                active: Together.saved-everyone ? 1 : 0;
+                selected(i) => { Together.pick-saved-control(i); }
+            }
+        }
+        SettingRow {
+            label: @tr("Skip songs someone can't hear");
+            search: SettingId.listen-skip;
+            detail: @tr("When a song isn't available in a friend's country, skip it for everyone. Off, they sit it out and rejoin.");
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    label: @tr("Skip songs someone can't hear");
+                    setting: SettingId.listen-skip;
+                    checked: Together.saved-skip;
+                    toggled(on) => { Together.set-saved-skip(on); }
+                }
+            }
+        }
+        SettingRow {
+            label: @tr("How it works");
+            detail: Together.relay == ""
+                ? @tr("Rooms go through a small relay on featherplay's server. It passes only the song, the position, play or pause and the names typed here. Nothing about your account. Nothing connects until you start or join a room.")
+                : @tr("Rooms go through the relay at {}, set in the settings file. It passes only the song, the position, play or pause and the names typed here. Nothing connects until you start or join a room.", Together.relay);
+            VerticalLayout {
+                alignment: center;
+                TextLink {
+                    text: @tr("Privacy");
+                    reveal: true;
+                    clicked => { Together.how-it-works(); }
+                }
+            }
         }
     }
 }

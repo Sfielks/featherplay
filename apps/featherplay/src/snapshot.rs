@@ -665,6 +665,34 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         );
         settle();
     }
+    if let Some(which) = o.page.strip_prefix("listen-") {
+        crate::together::snapshot(ctx, which);
+        settle();
+    }
+    if o.page == "now-playing-listen-guest" {
+        crate::together::snapshot(ctx, "guest");
+        settle();
+    }
+    if o.page == "settings-sound-speakers" {
+        use crate::controller::{Speaker, SpeakerOutput, SpeakersState};
+        let speaker = |id: &str, name: &str| Speaker {
+            id: id.into(),
+            name: name.into(),
+        };
+        crate::play_on::show_for_snapshot(
+            ctx,
+            SpeakersState {
+                searching: false,
+                speakers: vec![
+                    speaker("uuid:living", "Living room"),
+                    speaker("uuid:bedroom", "Bedroom TV"),
+                ],
+                output: SpeakerOutput::ThisPc,
+            },
+            false,
+        );
+        settle();
+    }
     if let Some(text) = o.page.strip_prefix("settings-search-") {
         let text = match text {
             "none" => "weather",
@@ -1177,6 +1205,7 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     }
     if o.page.starts_with("settings-discord")
         || o.page == "settings-sound-menu"
+        || o.page == "settings-sound-speakers"
         || o.page.starts_with("settings-window")
         || o.page == "settings-home"
         || o.page.starts_with("settings-scrobbling")
@@ -1200,8 +1229,12 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         scroll_to_group(window, "Discord")?;
         settle();
     }
-    if o.page == "settings-sound-menu" {
+    if o.page == "settings-sound-menu" || o.page == "settings-sound-speakers" {
         scroll_to_group(window, "Sound")?;
+        settle();
+    }
+    if o.page == "settings-sound-speakers" {
+        open_dropdown(window, "Output device")?;
         settle();
     }
     if o.page.starts_with("settings-window") {

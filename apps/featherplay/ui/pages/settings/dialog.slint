@@ -129,7 +129,8 @@ component DialogFoot inherits VerticalLayout {
         Rectangle {
             horizontal-stretch: 1;
         }
-        Pill {
+        // A dialog that only tells (the share sheet) has no Cancel.
+        if root.cancel-label != "": Pill {
             height: 32px;
             label: root.cancel-label;
             clicked => { root.cancel(); }

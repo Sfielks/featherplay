@@ -538,7 +538,7 @@ export component WindowSection inherits Group {
         // What happens when the app starts, then what happens when it's closed.
         Topic {
             heading: @tr("Start and close");
-            topic: 17;
+            topic: 18;
             SettingRow {
                 divider: false;
                 label: SettingsData.on-windows ? @tr("Start when you sign in to Windows") : @tr("Start when you log in");
@@ -592,7 +592,7 @@ export component WindowSection inherits Group {
         // Appearance: the desktop draws the title bar elsewhere.
         Topic {
             heading: @tr("Look and language");
-            topic: 18;
+            topic: 19;
             // Under a colour theme, Appearance says what it applies to instead of showing a
             // control that does nothing; its choice is kept for the Default theme.
             SettingRow {
@@ -816,7 +816,7 @@ export component WindowSection inherits Group {
         // live. Windows only: the Linux build draws with the processor.
         if SettingsData.on-windows: Topic {
             heading: @tr("Performance");
-            topic: 19;
+            topic: 20;
             Rectangle {
                 min-height: draw-with.min-height;
                 preferred-height: draw-with.preferred-height;
@@ -892,7 +892,7 @@ export component WindowSection inherits Group {
         }
         Topic {
             heading: @tr("Notifications and hints");
-            topic: 20;
+            topic: 21;
             if SettingsData.has-notifications: ToggleRow {
                 divider: false;
                 label: @tr("Track notifications");
@@ -919,7 +919,7 @@ export component WindowSection inherits Group {
         }
         Topic {
             heading: @tr("Keyboard");
-            topic: 21;
+            topic: 22;
             SettingRow {
                 divider: false;
                 label: @tr("Keyboard shortcuts");
@@ -994,7 +994,7 @@ export component HomeSection inherits Group {
     section: 6;
     found: !SettingsSearch.active || HomeRows.found > 0;
     if root.made >= 4: Topic {
-        topic: 22;
+        topic: 23;
         ToggleRow {
             divider: false;
             label: @tr("Shortcuts");

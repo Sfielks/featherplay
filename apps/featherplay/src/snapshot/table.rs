@@ -205,6 +205,20 @@ pub const PAGES: &[&str] = &[
     "play-on-casting-menu",
     "play-on-firewall",
     "play-on-gone",
+    // Listen together (`together.rs`): the share sheet of a room just opened, Join a room
+    // with a code typed, "Join Alex's room?", the host's room details (a guest who can't hear
+    // the song), a guest sitting a song out on Now playing (Shuffle, Previous, Next and Repeat
+    // hidden), the room lost (Rejoin), a guest of a host with a 24-character name (details
+    // open). Settings found by "listen", and Sound's Output device menu with two speakers.
+    "listen-share",
+    "listen-join",
+    "listen-confirm",
+    "listen-details",
+    "now-playing-listen-guest",
+    "listen-lost",
+    "listen-long",
+    "settings-search-listen",
+    "settings-sound-speakers",
     "sleep-popup",
     "sleep-running",
     "sleep-long",
@@ -522,7 +536,13 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "play-on-casting"
         | "play-on-casting-menu"
         | "play-on-firewall"
-        | "play-on-gone" => Page::Playlist {
+        | "play-on-gone"
+        | "listen-share"
+        | "listen-join"
+        | "listen-confirm"
+        | "listen-details"
+        | "listen-lost"
+        | "listen-long" => Page::Playlist {
             id: f.library_playlists().map_err(e)?.remove(0).id,
         },
         "playlist-other" | "playlist-other-saved" | "tools-readonly" => Page::Playlist {
@@ -571,6 +591,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         // A song link the fixtures don't know: no song at this link.
         "search-link-missing" => crate::link::search_page("https://youtu.be/zzzzzzzzzzz"),
         "now-playing"
+        | "now-playing-listen-guest"
         | "now-playing-side-hidden"
         | "now-playing-lyrics-full-side-hidden"
         | "now-playing-scripts"
@@ -635,6 +656,8 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "settings-sound"
         | "settings-discord-menu"
         | "settings-sound-menu"
+        | "settings-sound-speakers"
+        | "settings-search-listen"
         | "settings-window-menu"
         | "settings-equalizer"
         | "settings-speed"

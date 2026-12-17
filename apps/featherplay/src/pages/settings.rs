@@ -437,6 +437,42 @@ pub fn sleep_timer() -> bool {
     SETTINGS.with(|s| s.borrow().sleep_timer)
 }
 
+/// The relay rooms go through unless a settings file names another.
+pub const LISTEN_TOGETHER_RELAY: &str = Settings::LISTEN_TOGETHER_RELAY;
+
+/// Listen together's saved settings, as `together.rs` shows them.
+pub struct ListenTogether {
+    pub relay: String,
+    pub name: String,
+    pub everyone: bool,
+    pub skip_unplayable: bool,
+}
+
+pub fn listen_together() -> ListenTogether {
+    SETTINGS.with(|s| {
+        let s = s.borrow();
+        ListenTogether {
+            relay: s.listen_together_relay.clone(),
+            name: s.listen_together_name.clone(),
+            everyone: s.listen_together_everyone,
+            skip_unplayable: s.listen_together_skip_unplayable,
+        }
+    })
+}
+
+/// The controller saves these (`TogetherAction`); this window's copy follows.
+pub fn set_listen_together_name(name: &str) {
+    SETTINGS.with(|s| s.borrow_mut().listen_together_name = name.to_string());
+}
+
+pub fn set_listen_together_defaults(everyone: bool, skip_unplayable: bool) {
+    SETTINGS.with(|s| {
+        let mut s = s.borrow_mut();
+        s.listen_together_everyone = everyone;
+        s.listen_together_skip_unplayable = skip_unplayable;
+    });
+}
+
 /// Play on lists the speakers on the network ("Find speakers on the network", Sound).
 pub fn find_speakers() -> bool {
     SETTINGS.with(|s| s.borrow().find_speakers)
@@ -575,7 +611,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_past_take_out(move || crate::pages::stats::take_out(&c));
     let c = ctx.clone();
-    data.on_pick_device(move |i| pick_device(&c, i));
+    data.on_pick_device(move |i| crate::play_on::pick_output(&c, i));
     let c = ctx.clone();
     data.on_pick_appearance(move |a| pick_theme(&c, theme_mode(a)));
     let c = ctx.clone();

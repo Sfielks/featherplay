@@ -723,6 +723,7 @@ pub fn wire(ctx: &Rc<Ctx>, ui: &AppWindow) {
     bar::init(ctx);
     crate::sleep::init(ctx);
     crate::play_on::init(ctx);
+    crate::together::init(ctx);
     queue_panel::init(ctx);
     song_menu::init(ctx);
     prepare::init(ctx);
@@ -871,8 +872,8 @@ pub fn on_event(ev: UiEvent) {
         } => sidebar::played(&place, &label, &track),
         UiEvent::LocalApi(notice) => pages::settings::local_api_changed(&ctx, notice),
         UiEvent::Playlist(e) => pages::playlist::tools::event(&ctx, e),
-        // Listen together has no window part yet: the board waits for the owner's OK.
-        UiEvent::Together(_) | UiEvent::TogetherNotice(_) => {}
+        UiEvent::Together(view) => crate::together::apply(&ctx, view.map(|v| *v)),
+        UiEvent::TogetherNotice(n) => crate::together::notice(&ctx, n),
         UiEvent::Speakers(state) => crate::play_on::apply(&ctx, state),
     }
     // The first page is up once the session is known and its loads have landed.

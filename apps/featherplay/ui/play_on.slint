@@ -8,9 +8,10 @@
 import { Theme, Icons, Curves } from "theme.slint";
 import { Body, Icon, TextLink } from "parts.slint";
 import { BarTip } from "bar_tip.slint";
-import { Divider } from "song_menu.slint";
+import { Divider, MenuIcons } from "song_menu.slint";
 import { Player } from "player.slint";
 import { SettingsData } from "pages/settings/data.slint";
+import { Together } from "together.slint";
 
 // A speaker the popup lists. `state`: 0 not in use, 1 connecting, 2 playing on it.
 export struct PlayOnSpeaker {
@@ -43,12 +44,12 @@ export global PlayOn {
     callback start-room();
     callback join-room();
     // A screen with a speaker in front of it.
-    out property <string> icon: "M12.5 15 H5 A1.5 1.5 0 0 1 3.5 13.5 V6.5 A1.5 1.5 0 0 1 5 5 H16 A1.5 1.5 0 0 1 17.5 6.5 V7.5 M7 19 H12 M15.5 9.5 H19 A1.5 1.5 0 0 1 20.5 11 V18 A1.5 1.5 0 0 1 19 19.5 H15.5 A1.5 1.5 0 0 1 14 18 V11 A1.5 1.5 0 0 1 15.5 9.5 Z M17.25 14.3 a1.6 1.6 0 1 0 0.01 0 Z M17.25 12 V12.01";
+    out property <string> icon: MenuIcons.play-on;
     out property <string> speaker-icon: "M7.5 3.5 H16.5 A1.5 1.5 0 0 1 18 5 V19 A1.5 1.5 0 0 1 16.5 20.5 H7.5 A1.5 1.5 0 0 1 6 19 V5 A1.5 1.5 0 0 1 7.5 3.5 Z M12 11.2 a3 3 0 1 0 0.01 0 Z M12 7.3 V7.31";
     out property <string> tv-icon: "M5 5.5 H19 A1.5 1.5 0 0 1 20.5 7 V15.5 A1.5 1.5 0 0 1 19 17 H5 A1.5 1.5 0 0 1 3.5 15.5 V7 A1.5 1.5 0 0 1 5 5.5 Z M8.5 20 H15.5";
     out property <string> pc-icon: "M5.5 6 H18.5 A1 1 0 0 1 19.5 7 V15.5 H4.5 V7 A1 1 0 0 1 5.5 6 Z M2.5 18.5 H21.5";
     out property <string> headphones-icon: "M4.5 17 V12.5 A7.5 7.5 0 0 1 19.5 12.5 V17 M4.5 14.5 H6.5 A1 1 0 0 1 7.5 15.5 V18.5 A1 1 0 0 1 6.5 19.5 H5.5 A1 1 0 0 1 4.5 18.5 Z M19.5 14.5 H17.5 A1 1 0 0 0 16.5 15.5 V18.5 A1 1 0 0 0 17.5 19.5 H18.5 A1 1 0 0 0 19.5 18.5 Z";
-    out property <string> people-icon: "M9.5 5 a3.3 3.3 0 1 0 0.01 0 Z M3.5 19.5 C4.2 16.4 6.5 14.5 9.5 14.5 C12.5 14.5 14.8 16.4 15.5 19.5 M16 5.4 a2.8 2.8 0 1 1 0 5.6 M17.4 14.6 C19.1 15.3 20.2 17 20.5 19.5";
+    out property <string> people-icon: MenuIcons.people;
     out property <string> join-icon: "M10 4.5 a3.5 3.5 0 1 0 0.01 0 Z M3.5 19.5 C4.3 16.2 6.9 14.2 10 14.2 C11.4 14.2 12.7 14.6 13.8 15.3 M18 13.5 V20 M14.8 16.8 H21.2";
     // The chip's room besides the name: 10 px, the 15 px glyph, 6 px, the name, 12 px.
     out property <length> pill-pad: 43px;
@@ -363,18 +364,31 @@ export component PlayOnLayer inherits Rectangle {
             Heading {
                 text: @tr("Listen together");
             }
-            PlayOnRow {
+            // In a room: the room, which opens its details; else Start and Join, dimmed with
+            // the reason when rooms can't be reached (no relay set).
+            if Together.in-room: PlayOnRow {
+                icon: PlayOn.people-icon;
+                label: @tr("Room {}", Together.code);
+                detail: Together.people.length > 1 ? @tr("In a room with {} people", Together.people.length) : Together.pill-label;
+                clicked => {
+                    Together.details-open = true;
+                    root.close();
+                }
+            }
+            if !Together.in-room: PlayOnRow {
                 icon: PlayOn.people-icon;
                 label: @tr("Start a room");
-                detail: @tr("Friends hear what you play, as you play it");
+                detail: Together.available ? @tr("Friends hear what you play, as you play it") : @tr("Listen together isn't available right now");
+                enabled: Together.available;
                 clicked => {
                     PlayOn.start-room();
                     root.close();
                 }
             }
-            PlayOnRow {
+            if !Together.in-room: PlayOnRow {
                 icon: PlayOn.join-icon;
                 label: @tr("Join a room");
+                enabled: Together.available;
                 clicked => {
                     PlayOn.join-room();
                     root.close();

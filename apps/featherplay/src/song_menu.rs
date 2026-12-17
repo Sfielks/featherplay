@@ -302,6 +302,10 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     menu.on_copy_link(move |id| crate::share::copy(&c, &crate::share::song(&id)));
     let c = ctx.clone();
+    menu.on_play_on(move || crate::together::play_on_from_song_menu(&c));
+    let c = ctx.clone();
+    menu.on_listen_together(move || crate::together::from_song_menu(&c));
+    let c = ctx.clone();
     menu.on_search_named(move |id| {
         if let Some(t) = find(&id) {
             c.navigate(Page::Search {

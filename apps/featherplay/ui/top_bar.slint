@@ -11,6 +11,7 @@
 // In a window without a sidebar (below `Theme.drawer-below`) a menu button at the row's start
 // opens the sidebar as a drawer (app.slint); it takes Tab's focus, and Enter or Space opens it.
 // From 560 px a quiet button before Back folds and unfolds the sidebar (`SidebarToggle`).
+import { RoomPill, Together } from "together.slint";
 import { Theme, Icons, Curves } from "theme.slint";
 import { Icon, Body, Cover } from "parts.slint";
 import { Nav, Frame } from "nav.slint";
@@ -886,7 +887,18 @@ export component TopBar inherits Rectangle {
     // content; beside the rail after Forward, without a sidebar after Back.
     property <length> pad: Theme.pad-for(root.page-w);
     property <length> field-x: root.wide ? max(root.forward-x + Theme.top-control + Theme.s3, root.side-w + root.pad) : (root.drawer ? root.back-x + Theme.top-control + Theme.s2 : root.forward-x + Theme.top-control + Theme.s3);
-    property <length> field-end: min(root.panel-edge - root.pad, root.room-end);
+    property <length> field-end: min(root.panel-edge - root.pad, Together.in-room ? room-pill.x - Theme.s3 : root.room-end);
+    // In a room, its pill, left of the window buttons on every page (Now playing too); the
+    // faces alone where the window is narrow. The field narrows to make room.
+    room-pill := RoomPill {
+        visible: Together.in-room;
+        compact: root.drawer || root.forced;
+        x: (root.own ? root.width - 3 * Theme.caption-w - Theme.s2 : root.width - Theme.s4) - self.width;
+        y: root.y-in;
+    }
+    // The pill's right edge and foot, for its details (`RoomLayer`).
+    out property <length> room-right: room-pill.x + room-pill.width;
+    out property <length> room-bottom: room-pill.y + room-pill.height;
     field := SearchField {
         settings: root.settings;
         clear: root.clear;
@@ -916,12 +928,14 @@ export component TopBar inherits Rectangle {
     out property <[length]> hits: root.stage ? [
         root.back-x, Theme.top-control,
         Frame.np-controls-x, Frame.np-controls-w,
-        Frame.np-source-x, Frame.np-source-w] : [
+        Frame.np-source-x, Frame.np-source-w,
+        room-pill.visible ? room-pill.x : 0px, room-pill.visible ? room-pill.width : 0px] : [
         menu-button.visible ? menu-button.x : 0px, menu-button.visible ? menu-button.width : 0px,
         toggle.visible ? toggle.x : 0px, toggle.visible ? toggle.width : 0px,
         root.back-shown ? root.back-x : 0px, root.back-shown ? Theme.top-control : 0px,
         root.forward-shown ? root.forward-x : 0px, root.forward-shown ? Theme.top-control : 0px,
-        field.visible ? field.x : 0px, field.visible ? field.width : 0px];
+        field.visible ? field.x : 0px, field.visible ? field.width : 0px,
+        room-pill.visible ? room-pill.x : 0px, room-pill.visible ? room-pill.width : 0px];
     SuggestionsPanel {
         x: field.x;
         y: field.y + field.height + Theme.s2;

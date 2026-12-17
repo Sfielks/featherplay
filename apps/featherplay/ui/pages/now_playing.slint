@@ -32,6 +32,7 @@ import { SettingsData } from "settings/data.slint";
 import { NotForMeButton, LikeButton } from "../not_for_me.slint";
 import { Immersive, ImmersiveMenu, ImmersiveMode, LyricsIcons, LyricsMenu, LyricsMoreButton } from "../lyrics_menu.slint";
 import { BarTip } from "../bar_tip.slint";
+import { Together, SitOutLine } from "../together.slint";
 
 // The bands of Now playing's page down its height: the cover's field at the top, 55 % down
 // and at the bottom (`follow::backdrop::Field::stops`).
@@ -1408,6 +1409,13 @@ export component NowPlayingPage inherits Rectangle {
                 color: stage.album-ink;
                 vertical-alignment: center;
             }
+        }
+        // A guest of a room sitting this song out (not available in their country): why, under
+        // "album · year", in the room the block leaves below it (`together.slint`).
+        if Together.sit-out-line != "" && !root.full && !root.karaoke: SitOutLine {
+            x: root.text-x;
+            y: stage.album-y + root.album-h + Theme.s3;
+            width: stage.text-w;
         }
         // The lyrics, in the main area under the back button's row. Once made (`warm`) the
         // view stays, hidden while the cover view shows, so opening it makes no lines in its

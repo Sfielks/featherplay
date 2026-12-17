@@ -20,7 +20,7 @@ export component ScrobblingSection inherits Group {
     if root.made >= 2: VerticalLayout {
         Topic {
             heading: @tr("What's sent");
-            topic: 10;
+            topic: 11;
             ToggleRow {
                 divider: false;
                 label: @tr("Scrobble");
@@ -56,7 +56,7 @@ export component ScrobblingSection inherits Group {
         }
         Topic {
             heading: @tr("Services");
-            topic: 11;
+            topic: 12;
             // Connected with a key Last.fm refused (featherplay's or the user's own), nothing
             // is sent: the status line under the detail counts what waits.
             Rectangle {
@@ -190,7 +190,7 @@ export component ScrobblingSection inherits Group {
         // The play record on this PC, for the Stats page: nothing in it is sent.
         Topic {
             heading: @tr("Stats");
-            topic: 12;
+            topic: 13;
             ToggleRow {
                 divider: false;
                 label: @tr("Listening stats");

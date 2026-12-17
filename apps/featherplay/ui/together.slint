@@ -1,0 +1,722 @@
+// Listen together's window part: the title bar's room pill (`RoomPill`, on every page, left of
+// the window buttons), its room details (`RoomLayer`, people, Copy invite link, the host's
+// switches, End or Leave), and the dialogs (`RoomDialogs`): the share sheet after Start a room,
+// Join a room's box, and the "Join Alex's room?" confirm every join goes through. The room
+// itself is the controller's (`controller/together.rs`); `src/together.rs` fills `Together`
+// and listens to it.
+import { Theme, Icons, Curves } from "theme.slint";
+import { Body, Display, Icon, Pill, TextLink } from "parts.slint";
+import { Divider, MenuIcons } from "song_menu.slint";
+import { Dialog } from "pages/settings/dialog.slint";
+import { Field, Segmented, Switch } from "pages/settings/rows.slint";
+
+// A person in the room, as the pill and the details show them.
+export struct RoomPerson {
+    id: string,
+    name: string,
+    // The name's first letter, on the avatar.
+    initial: string,
+    // The avatar's colour, from `Together.tones`.
+    tone: int,
+    // After the name: "You, host", "Host", "You" or "".
+    tag: string,
+    // Under the name, the host's view: "Can't hear this song in their country…" or "".
+    line: string,
+    // The host may remove them (everyone but the host).
+    removable: bool,
+}
+
+export global Together {
+    // A relay is set: rooms can be started and joined.
+    in property <bool> available: true;
+    in property <bool> in-room;
+    // 0 connecting, 1 open, 2 reconnecting, 3 lost.
+    in property <int> phase;
+    in property <bool> host;
+    in property <string> code;
+    in property <string> link;
+    // The pill's words: "Room open", "3 listening", "With Alex", "Reconnecting…".
+    in property <string> pill-label;
+    in property <[RoomPerson]> people;
+    // The details' head: "Your room" or "Alex's room", and "3 listening · Only you can pause
+    // and skip" (or "Waiting for Alex to come back…").
+    in property <string> title;
+    in property <string> summary;
+    // The room's settings (the host's).
+    in property <bool> everyone;
+    in property <bool> skip-unplayable;
+    in property <bool> locked;
+    // The host removed someone from an open room: "Lock the room to keep them out".
+    in property <bool> suggest-lock;
+    // A guest follows the host (off after their own Pause: Catch up).
+    in property <bool> following: true;
+    // A guest sitting the song out: the line under Now playing's title ("" for none), and
+    // whether another copy is still being looked for (a spinner beside it).
+    in property <string> sit-out-line;
+    in property <bool> looking;
+    // The saved defaults, for Settings: who controls, skipping, the relay when a config file
+    // set another one ("" for the built-in one).
+    in property <bool> saved-everyone;
+    in property <bool> saved-skip;
+    in property <string> relay;
+    in-out property <bool> details-open;
+    in-out property <bool> share-open;
+    // 0 none, 1 Join a room's box, 2 "Join Alex's room?".
+    in-out property <int> join;
+    in-out property <string> join-text;
+    // The name typed for rooms (remembered on this PC).
+    in-out property <string> name-text;
+    in property <string> join-error;
+    in property <bool> joining;
+    in property <string> ask-title;
+    in property <string> ask-detail;
+    // The link was just copied.
+    in property <bool> copied;
+    // A guest in a room only the host controls: Shuffle, Previous, Next and Repeat hide.
+    out property <bool> controls-hidden: root.in-room && !root.host && !root.everyone;
+    callback copy-link();
+    // Who can pause and skip: 0 only the host, 1 everyone (in the room, and the default).
+    callback pick-control(int);
+    callback set-skip(bool);
+    callback set-lock(bool);
+    callback remove(string);
+    callback leave();
+    callback catch-up();
+    callback rejoin();
+    // Join's box: look the code or link up (the confirm follows), or the confirm's Join.
+    callback look(string);
+    callback join-confirmed();
+    callback cancel-join();
+    callback name-committed(string);
+    callback how-it-works();
+    // Settings' defaults (no room needed).
+    callback pick-saved-control(int);
+    callback set-saved-skip(bool);
+    out property <[color]> tones: [#7C5CFF, #1F9D74, #B07D12, #D2491E, #2F7CF6, #C2255C];
+    // A ring with a slash: the connection lost.
+    out property <string> lost-icon: "M4.5 9.5 A11 11 0 0 1 9 7 M12 6.6 A11 11 0 0 1 19.5 9.5 M7.3 12.6 A6.5 6.5 0 0 1 10.3 11.2 M14.2 11.5 A6.5 6.5 0 0 1 16.7 12.6 M12 17 V17.01 M4.5 4.5 L19.5 19.5";
+    // Two sheets: copy.
+    out property <string> copy-icon: "M9 8.5 H18 A1.5 1.5 0 0 1 19.5 10 V18 A1.5 1.5 0 0 1 18 19.5 H10 A1.5 1.5 0 0 1 8.5 18 V9 Z M15.5 8.5 V6 A1.5 1.5 0 0 0 14 4.5 H6 A1.5 1.5 0 0 0 4.5 6 V14 A1.5 1.5 0 0 0 6 15.5 H8.5";
+    // A door with an arrow out: leave.
+    out property <string> leave-icon: "M14.5 4.5 H18 A1.5 1.5 0 0 1 19.5 6 V18 A1.5 1.5 0 0 1 18 19.5 H14.5 M10 8 L6 12 L10 16 M6 12 H15";
+}
+
+// An avatar: the initial on the person's colour.
+component Face inherits Rectangle {
+    in property <string> initial;
+    in property <int> tone;
+    in property <color> ring: transparent;
+    width: 22px;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: Together.tones[mod(root.tone, 6)];
+    border-width: root.ring == transparent ? 0px : 1.5px;
+    border-color: root.ring;
+    Text {
+        text: root.initial;
+        font-family: Theme.body-font;
+        font-size: root.width * 0.5;
+        font-weight: 700;
+        color: #FFFFFF;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// The turning ring of a connection under way, still without motion.
+component Spinner inherits Rectangle {
+    width: 16px;
+    height: 16px;
+    property <float> t: Theme.moving ? mod(animation-tick() / 1ms, 900) / 900 : 0;
+    Icon {
+        width: parent.width;
+        height: parent.height;
+        commands: "M12 4.5 A7.5 7.5 0 1 1 4.5 12";
+        stroke: Theme.text2;
+        transform-rotation: root.t * 360deg;
+    }
+}
+
+// The title bar's pill: the Lyrics pill's shape (36 px, tonal, 14/600), up to three faces
+// and the room's words, capped at 220 px with an ellipsis; `compact`, the faces alone. While
+// connecting or reconnecting a spinner stands in for the faces, and a lost room shows the
+// lost glyph. A click opens the details.
+export component RoomPill inherits Rectangle {
+    in property <bool> compact;
+    property <int> shown: min(3, Together.people.length);
+    property <bool> busy: Together.phase == 0 || Together.phase == 2;
+    property <bool> lost: Together.phase == 3;
+    property <length> faces-w: root.busy || root.lost ? 16px : (root.shown == 0 ? 0px : 22px + (root.shown - 1) * 14px);
+    height: Theme.top-control;
+    width: root.compact ? root.faces-w + 14px : min(220px, 7px + root.faces-w + 8px + label.preferred-width + 16px);
+    border-radius: self.height / 2;
+    property <color> ground: Theme.tonal(ta.pressed, ta.has-hover || Together.details-open);
+    background: root.ground;
+    animate ground { duration: Theme.t-hover; }
+    accessible-role: button;
+    accessible-label: @tr("Listen together");
+    accessible-description: Together.pill-label;
+    accessible-action-default => { Together.details-open = !Together.details-open; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Together.details-open = !Together.details-open; }
+    }
+    if root.busy: Spinner {
+        x: root.compact ? (parent.width - self.width) / 2 : 10px;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.lost: Icon {
+        x: root.compact ? (parent.width - self.width) / 2 : 10px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        commands: Together.lost-icon;
+        stroke: Theme.text2;
+    }
+    for p[i] in !root.busy && !root.lost ? Together.people : []: Face {
+        visible: i < 3;
+        x: 7px + i * 14px;
+        y: (parent.height - self.height) / 2;
+        initial: p.initial;
+        tone: p.tone;
+        ring: root.ground;
+    }
+    label := Body {
+        visible: !root.compact;
+        x: 7px + root.faces-w + 8px + (root.busy || root.lost ? 3px : 0px);
+        width: max(0px, parent.width - self.x - 16px);
+        text: Together.pill-label;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A row of the details: MenuPanel's (36 px, the 18 px glyph at x 10, the label at x 40), and
+// the code or a hint at its end.
+component DetailRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> end;
+    callback clicked();
+    height: 36px;
+    border-radius: Theme.r-s;
+    property <brush> ground: Theme.state(ta.pressed, ta.has-hover);
+    animate ground { duration: Theme.t-hover; }
+    background: root.ground;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Icon {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        commands: root.icon;
+        stroke: Theme.text2;
+    }
+    Body {
+        x: 40px;
+        width: parent.width - 40px - end.width - 16px;
+        text: root.label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    end := Body {
+        x: parent.width - self.width - 8px;
+        width: self.preferred-width;
+        text: root.end;
+        font-size: Theme.t-meta;
+        color: Theme.text2;
+        vertical-alignment: center;
+    }
+}
+
+// A switch row of the host's: the label over its quiet line, the switch at the end.
+component SwitchRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> detail;
+    in property <bool> checked;
+    callback toggled(bool);
+    padding-left: 40px;
+    padding-right: 8px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    spacing: Theme.s3;
+    VerticalLayout {
+        alignment: center;
+        Body {
+            text: root.label;
+            wrap: word-wrap;
+        }
+        Body {
+            text: root.detail;
+            font-size: Theme.t-meta;
+            color: Theme.text2;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        Switch {
+            label: root.label;
+            checked: root.checked;
+            toggled(on) => { root.toggled(on); }
+        }
+    }
+}
+
+// A person: the face, the name and its tag, the line under it; the host's Remove at the end.
+component PersonRow inherits Rectangle {
+    in property <RoomPerson> person;
+    in property <bool> can-remove;
+    height: max(36px, lay.preferred-height);
+    lay := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: root.person.line != "" ? 2px : 0px;
+            Face {
+                width: 24px;
+                initial: root.person.initial;
+                tone: root.person.tone;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 6px;
+                Body {
+                    text: root.person.name;
+                    font-weight: 600;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                    min-width: 0px;
+                }
+                Body {
+                    text: root.person.tag;
+                    font-size: Theme.t-meta;
+                    color: Theme.text2;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            if root.person.line != "": Body {
+                text: root.person.line;
+                font-size: Theme.t-meta;
+                color: Theme.text2;
+                wrap: word-wrap;
+            }
+        }
+        if root.can-remove && root.person.removable: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.state(rta.pressed, rta.has-hover);
+                accessible-role: button;
+                accessible-label: @tr("Remove {}", root.person.name);
+                accessible-action-default => { Together.remove(root.person.id); }
+                rta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Together.remove(root.person.id); }
+                }
+                Icon {
+                    x: 6px;
+                    y: 6px;
+                    width: 16px;
+                    height: 16px;
+                    commands: Icons.close;
+                    stroke: Theme.text3;
+                }
+            }
+        }
+    }
+}
+
+// The room details, under the pill (`right`: the pill's right edge, `top`: its foot), kept
+// 8 px from the window's edges. Escape or a click outside closes them; app.slint draws them
+// over everything while `Together.details-open`.
+export component RoomLayer inherits Rectangle {
+    in property <length> right;
+    in property <length> top;
+    callback closed();
+    property <bool> open: Together.details-open;
+    property <bool> entered: false;
+    changed open => {
+        if self.open {
+            root.entered = false;
+            keys.focus();
+            if Theme.fading {
+                enter.running = true;
+            } else {
+                root.entered = true;
+            }
+        } else {
+            enter.running = false;
+            root.entered = false;
+        }
+    }
+    enter := Timer {
+        interval: 1ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.entered = true;
+        }
+    }
+    function close() {
+        Together.details-open = false;
+        root.closed();
+    }
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.close();
+            }
+        }
+        scroll-event(e) => {
+            root.close();
+            accept
+        }
+    }
+    Rectangle {
+        property <length> dy: root.entered ? 0px : -Theme.nudge;
+        width: min(300px, root.width - 16px);
+        height: min(lay.preferred-height, root.height - self.y - 8px);
+        x: max(8px, min(root.right - self.width, root.width - self.width - 8px));
+        y: root.top + Theme.s2 + self.dy;
+        border-radius: Theme.r-l;
+        backdrop-blur: Theme.glass-blur;
+        background: Theme.frosted ? Theme.glass-menu : Theme.menu;
+        border-width: 1px;
+        border-color: Theme.frosted ? Theme.glass-edge : Theme.card-edge;
+        opacity: root.entered ? 1 : 0;
+        transform-scale: root.entered ? 1 : (Theme.moving ? 0.98 : 1);
+        animate opacity, transform-scale, dy { duration: root.entered ? Theme.t-menu : 0ms; easing: Curves.ease-out; }
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.cover-shadow;
+        accessible-role: groupbox;
+        accessible-label: Together.title;
+        clip: true;
+        TouchArea { }
+        keys := FocusScope {
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    root.close();
+                    return accept;
+                }
+                reject
+            }
+        }
+        lay := VerticalLayout {
+            padding: 8px;
+            spacing: 0px;
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 2px;
+                Body {
+                    text: Together.title;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Body {
+                    text: Together.summary;
+                    font-size: Theme.t-meta;
+                    color: Theme.text2;
+                    wrap: word-wrap;
+                }
+            }
+            for p in Together.people: PersonRow {
+                person: p;
+                can-remove: Together.host;
+            }
+            Divider { }
+            if Together.phase == 3: DetailRow {
+                icon: Together.lost-icon;
+                label: @tr("Rejoin");
+                clicked => {
+                    Together.rejoin();
+                    root.close();
+                }
+            }
+            if !Together.host && !Together.following && Together.phase != 3: DetailRow {
+                icon: "M8 5.5 V18.5 L18.5 12 Z";
+                label: @tr("Catch up");
+                clicked => {
+                    Together.catch-up();
+                    root.close();
+                }
+            }
+            DetailRow {
+                icon: MenuIcons.link;
+                label: Together.copied ? @tr("Copied") : @tr("Copy invite link");
+                end: Together.code;
+                clicked => { Together.copy-link(); }
+            }
+            if Together.host: SwitchRow {
+                label: @tr("Skip songs someone can't hear");
+                detail: Together.skip-unplayable ? @tr("On: skipped when most can't hear it") : @tr("Off: they sit it out and rejoin");
+                checked: Together.skip-unplayable;
+                toggled(on) => { Together.set-skip(on); }
+            }
+            if Together.host: SwitchRow {
+                label: @tr("Lock the room");
+                detail: Together.suggest-lock ? @tr("Lock the room to keep them out") : @tr("No one new can join");
+                checked: Together.locked;
+                toggled(on) => { Together.set-lock(on); }
+            }
+            Divider { }
+            DetailRow {
+                icon: Together.leave-icon;
+                label: Together.host ? @tr("End the room") : @tr("Leave the room");
+                clicked => {
+                    Together.leave();
+                    root.close();
+                }
+            }
+        }
+    }
+}
+
+// A line of the share sheet and Join's box: the label over its quiet line, the control at the
+// end.
+component OptionRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> detail;
+    spacing: Theme.s3;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Body {
+            text: root.label;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Body {
+            text: root.detail;
+            font-size: Theme.t-meta;
+            color: Theme.text2;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+// The name for rooms, committed as it loses the keys or on Enter (`together.rs` keeps 24
+// characters of it, as the relay does).
+component NameField inherits Field {
+    min-width: 120px;
+    preferred-width: 150px;
+    max-width: 150px;
+    horizontal-stretch: 0;
+    label: @tr("Your name in the room");
+    text <=> Together.name-text;
+    committed(t) => { Together.name-committed(t); }
+}
+
+// The share sheet, Join a room's box and the confirm, over the whole window like Settings'
+// dialogs.
+export component RoomDialogs inherits Rectangle {
+    callback closed();
+    if Together.share-open: Dialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("Listen together");
+        detail: @tr("Send this to friends. They hear what you play, at the same moment, each from their own app.");
+        ok-label: @tr("Done");
+        cancel-label: "";
+        ok => {
+            Together.name-committed(Together.name-text);
+            Together.share-open = false;
+            root.closed();
+        }
+        cancel => {
+            Together.name-committed(Together.name-text);
+            Together.share-open = false;
+            root.closed();
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Rectangle {
+                height: 40px;
+                border-radius: Theme.r-m;
+                background: Theme.field;
+                Icon {
+                    x: 12px;
+                    y: (parent.height - self.height) / 2;
+                    width: 16px;
+                    height: 16px;
+                    commands: MenuIcons.link;
+                    stroke: Theme.text2;
+                }
+                Body {
+                    x: 36px;
+                    width: parent.width - 48px;
+                    text: Together.link == "" ? @tr("Opening the room…") : Together.link;
+                    color: Together.link == "" ? Theme.text3 : Theme.text1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Pill {
+                solid: true;
+                icon: Together.copy-icon;
+                icon-filled: false;
+                label: Together.copied ? @tr("Copied") : @tr("Copy link");
+                alt-label: @tr("Copy link");
+                enabled: Together.link != "";
+                clicked => { Together.copy-link(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.s3;
+            alignment: start;
+            Body {
+                text: @tr("Or read out the code");
+                color: Theme.text2;
+                vertical-alignment: center;
+            }
+            Display {
+                text: Together.code;
+                font-size: 28px;
+                letter-spacing: 1px;
+                accessible-role: text;
+                accessible-label: Together.code;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.hairline;
+        }
+        OptionRow {
+            label: @tr("Who can pause and skip");
+            detail: @tr("Anyone can pause for themselves.");
+            Segmented {
+                labels: [@tr("Only me"), @tr("Everyone")];
+                active: Together.everyone ? 1 : 0;
+                selected(i) => { Together.pick-control(i); }
+            }
+        }
+        OptionRow {
+            label: @tr("Your name in the room");
+            detail: @tr("Left empty, friends see “Host”.");
+            NameField {
+                placeholder: @tr("Host");
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Icon {
+                    width: 14px;
+                    height: 14px;
+                    commands: Icons.lock;
+                    stroke: Theme.text2;
+                }
+            }
+            VerticalLayout {
+                Body {
+                    text: @tr("Only the song, the position, play or pause and this name pass through featherplay's relay.");
+                    font-size: Theme.t-meta;
+                    color: Theme.text2;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    TextLink {
+                        text: @tr("How it works");
+                        font-size: Theme.t-meta;
+                        clicked => { Together.how-it-works(); }
+                    }
+                }
+            }
+        }
+    }
+    if Together.join == 1: Dialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("Join a room");
+        detail: @tr("Paste the link a friend sent, or type their code.");
+        field-label: @tr("Link or code");
+        field-placeholder: @tr("ABCD-1234 or a featherplay.candygoogy.dev/join link");
+        field-text <=> Together.join-text;
+        error: Together.join-error;
+        ok-label: Together.joining ? @tr("Joining…") : @tr("Join");
+        ok-enabled: Together.join-text != "" && !Together.joining;
+        ok => {
+            if Together.join-text != "" && !Together.joining {
+                Together.name-committed(Together.name-text);
+                Together.look(Together.join-text);
+            }
+        }
+        cancel => {
+            Together.cancel-join();
+            root.closed();
+        }
+        OptionRow {
+            label: @tr("Your name in the room");
+            detail: @tr("Optional. Left empty, you're “Guest 2”.");
+            NameField {
+                placeholder: @tr("Guest");
+            }
+        }
+    }
+    if Together.join == 2: Dialog {
+        init => { self.focus-keys(); }
+        width: root.width;
+        height: root.height;
+        title: Together.ask-title;
+        detail: Together.ask-detail;
+        ok-label: @tr("Join");
+        ok => {
+            Together.join-confirmed();
+            root.closed();
+        }
+        cancel => {
+            Together.cancel-join();
+            root.closed();
+        }
+    }
+}
+
+// Under Now playing's title, a guest sitting a song out: the line, with a spinner while another
+// copy is looked for.
+export component SitOutLine inherits HorizontalLayout {
+    spacing: Theme.s2;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 1px;
+        if Together.looking: Spinner { }
+        if !Together.looking: Icon {
+            width: 16px;
+            height: 16px;
+            commands: Together.lost-icon;
+            stroke: Theme.text2;
+        }
+    }
+    Body {
+        text: Together.sit-out-line;
+        font-size: Theme.t-meta;
+        color: Theme.text2;
+        wrap: word-wrap;
+    }
+}
