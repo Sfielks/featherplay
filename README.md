@@ -134,8 +134,8 @@ which also lists every file's SHA256. Uninstalling removes everything featherpla
      `winget install candygoogy.featherplay` and `scoop bucket add extras` +
      `scoop install featherplay` here. -->
 
-**Linux (experimental):** an AppImage and a `.tar.gz` for x86_64 and aarch64, glibc 2.35 or
-newer. See [Linux (experimental)](#linux-experimental).
+**Linux (experimental):** an AppImage, a `.deb` (Ubuntu, Debian), an `.rpm` (Fedora) and a
+`.tar.gz` for x86_64 and aarch64, glibc 2.35 or newer. See [Linux (experimental)](#linux-experimental).
 
 **macOS (experimental):** no download yet; [build it from source](docs/macos.md).
 
@@ -314,8 +314,18 @@ chmod +x featherplay-x86_64.AppImage
 ```
 
 It needs FUSE's `fusermount`; without it, add `--appimage-extract-and-run`. In a folder you can
-write to, it updates itself. [featherplay on Linux](docs/linux.md) has the `.tar.gz` steps, the
-packages a minimal system needs and every [known limit](docs/linux.md#known-limits).
+write to, it updates itself.
+
+Or install the package for your system, which brings what it needs; it tells you of new
+versions and links to the newer package:
+
+```sh
+sudo apt install ./featherplay_*_amd64.deb      # Ubuntu, Debian
+sudo dnf install ./featherplay-*.x86_64.rpm     # Fedora
+```
+
+[featherplay on Linux](docs/linux.md) has the ARM files, the `.tar.gz` steps, the packages a
+minimal system needs and every [known limit](docs/linux.md#known-limits).
 
 ## Troubleshooting
 

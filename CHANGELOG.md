@@ -108,6 +108,15 @@ Notable changes to featherplay, newest first. The format follows
   the session. Karaoke is offered only for synced lyrics; a song that loses them falls back to
   Regular full screen without leaving full screen.
 
+- **Linux packages**: a `.deb` for Ubuntu and Debian and an `.rpm` for Fedora, for x86_64 and
+  aarch64, beside the AppImage and the `.tar.gz` (`sudo apt install ./featherplay_*_amd64.deb`,
+  `sudo dnf install ./featherplay-*.x86_64.rpm`). They install featherplay in `/usr/bin` with
+  its desktop entry, icons and `featherplay://` links, ask for the libraries it needs and
+  recommend the Noto fonts. A package can't replace itself, so its copy tells you of a new
+  version and **Get it** downloads the newer package of the same kind. Signed with the other
+  files in `SHA256SUMS.txt`, and installed, started and removed on Ubuntu, Debian and Fedora by
+  the Linux rigs. `featherplay --version` prints the version.
+
 ### Changed
 
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport

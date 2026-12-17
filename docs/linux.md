@@ -2,7 +2,8 @@
 
 The Linux build is new. Automatic tests start the AppImage, play a song and let it update
 itself on Ubuntu 22.04 and 24.04, Debian stable, the latest Fedora and Arch (x86_64), and the
-aarch64 build on Ubuntu 22.04 and 24.04, Debian and Fedora. Few people have used it on a real
+aarch64 build on Ubuntu 22.04 and 24.04, Debian and Fedora; they also install, start and
+remove the `.deb` on Ubuntu and Debian and the `.rpm` on Fedora. Few people have used it on a real
 desktop yet, so reports help, good or bad
 ([open an issue](https://github.com/candygoogy/featherplay/issues)). It's the same app as on
 Windows, except that there's no sign-in window (you sign in in your browser and close it
@@ -29,6 +30,25 @@ parts that changed. To remove it, turn off **Start when you log in** (Settings >
 it's on, delete the file and the three folders listed under [Privacy](privacy.md#where-it-keeps-things), then remove the
 items whose names end in `@featherplay` from your keyring (in Seahorse, for example).
 
+**The .deb and the .rpm.** For Ubuntu, Debian and their kin, and for Fedora. Download the
+one for your system from the [latest release](https://github.com/candygoogy/featherplay/releases/latest)
+(`amd64` and `x86_64` for most PCs, `arm64` and `aarch64` for 64-bit ARM), then install it
+with your package manager, which brings the libraries it needs:
+
+```sh
+sudo apt install ./featherplay_*_amd64.deb      # Ubuntu, Debian
+sudo dnf install ./featherplay-*.x86_64.rpm     # Fedora
+```
+
+It puts `featherplay` in `/usr/bin` and its desktop entry, icons and `featherplay://` links
+in the system's folders, and recommends the Noto fonts for other scripts and emoji. A package
+can't replace itself: featherplay tells you when a new version is out, and **Get it**
+downloads the newer package, which you install the same way. To remove it, turn off **Start
+when you log in** (Settings > Window) if it's on, then `sudo apt remove featherplay` or
+`sudo dnf remove featherplay`; your settings, cache and keyring items stay until you delete
+them (see the AppImage's steps). These are plain files on the release, not a package
+repository: your system's updates don't include featherplay.
+
 **The .tar.gz.** Unpack it and run `./featherplay` in the `featherplay` folder, or install it
 for your user, so it shows in your desktop's app list:
 
@@ -44,7 +64,8 @@ delete `~/.local/bin/featherplay` and the `dev.candygoogy.featherplay.*` files u
 
 ## What it needs
 
-A desktop install has everything already. A minimal one needs glibc 2.35 or newer, a Wayland
+A desktop install has everything already, and the `.deb` and `.rpm` ask for these packages
+themselves (the fonts as recommended ones). A minimal one needs glibc 2.35 or newer, a Wayland
 or X11 session, PipeWire or PulseAudio behind ALSA, and these packages, plus the Noto fonts
 for song titles in other scripts and for emoji. The AppImage brings its own libxkbcommon,
 libxkbcommon-x11, libXcursor and libXi (and the few libraries they use), so it doesn't need
