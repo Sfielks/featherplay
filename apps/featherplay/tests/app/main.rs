@@ -149,6 +149,7 @@ mod lyrics_unavailable;
 mod lyrics_view;
 mod memory;
 mod menu_frames;
+mod menu_keys;
 mod menu_motion_off;
 mod menu_unfold;
 mod mini_follow;
