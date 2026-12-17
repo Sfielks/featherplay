@@ -645,36 +645,56 @@ pub fn track(r: &PlayRecord) -> Track {
 struct Cache {
     dir: PathBuf,
     index: Index,
-    /// Bumped on every `save` or `remove`, so an unlocked read never caches a stale snapshot.
-    rev: u64,
     /// The current month's lines, already filtered to local days `[from, to)`.
     month: Option<((i64, i64), Vec<PlayRecord>)>,
 }
 
-static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+struct Shared {
+    cache: Option<Cache>,
+    /// Bumped on every `save` or `remove`, so a read done without the lock never caches a
+    /// stale snapshot.
+    rev: u64,
+}
+
+static CACHE: Mutex<Shared> = Mutex::new(Shared {
+    cache: None,
+    rev: 0,
+});
+/// Held by `with_cache` callers, so only one reads the files to build the index; `CACHE`
+/// stays free meanwhile, and a play's `save` doesn't wait for the build.
+static BUILD: Mutex<()> = Mutex::new(());
 
 /// Drops the cached current-month rows so an idle/hidden app releases their memory.
 /// The all-time index stays (compact, serves `counts_now`), and the month cache rebuilds
 /// on the next Stats page open.
 pub fn trim_cache() {
-    let mut cache = CACHE.lock_or_recover();
-    if let Some(c) = cache.as_mut() {
+    if let Some(c) = CACHE.lock_or_recover().cache.as_mut() {
         c.month = None;
     }
 }
 
-/// `f` with the cache for `dir`, the index built first if it isn't.
-fn with_cache<R>(dir: &Path, f: impl FnOnce(&mut Cache) -> R) -> R {
-    let mut cache = CACHE.lock_or_recover();
-    if cache.as_ref().is_none_or(|c| c.dir != dir) {
-        *cache = Some(Cache {
-            dir: dir.to_path_buf(),
-            index: Index::from_dir(dir),
-            rev: 0,
-            month: None,
-        });
+/// `f` with the cache for `dir` and the write count, the index built first if it isn't.
+fn with_cache<R>(dir: &Path, f: impl FnOnce(&mut Cache, u64) -> R) -> R {
+    let _build = BUILD.lock_or_recover();
+    let rev = {
+        let shared = &mut *CACHE.lock_or_recover();
+        match shared.cache.as_mut() {
+            Some(c) if c.dir == dir => return f(c, shared.rev),
+            _ => shared.rev,
+        }
+    };
+    let mut index = Index::from_dir(dir);
+    let shared = &mut *CACHE.lock_or_recover();
+    if shared.rev != rev {
+        // A save or remove landed during the read: read again, under the lock this time.
+        index = Index::from_dir(dir);
     }
-    f(cache.as_mut().expect("just set"))
+    let c = shared.cache.insert(Cache {
+        dir: dir.to_path_buf(),
+        index,
+        month: None,
+    });
+    f(c, shared.rev)
 }
 
 /// The page's view of `ask` from the record in `dir`. Blocking: call it off the UI thread.
@@ -685,14 +705,14 @@ pub fn view(dir: &Path, ask: Ask, now: Now) -> View {
             back: 0,
         })
     {
-        let miss = with_cache(dir, |c| {
+        let miss = with_cache(dir, |c, rev| {
             let (from, to) = range(ask, now, c.index.first_day);
             if let Some((r, rows)) = c.month.as_ref()
                 && *r == (from, to)
             {
                 return Ok(compute(rows, &c.index, ask, now));
             }
-            Err((from, to, c.rev))
+            Err((from, to, rev))
         });
         let (from, to, rev) = match miss {
             Ok(v) => return v,
@@ -704,8 +724,8 @@ pub fn view(dir: &Path, ask: Ask, now: Now) -> View {
                 rows.push(r);
             }
         });
-        return with_cache(dir, |c| {
-            if c.rev == rev {
+        return with_cache(dir, |c, now_rev| {
+            if now_rev == rev {
                 c.month = Some(((from, to), rows));
                 let cached = c.month.as_ref().map_or(&[][..], |m| m.1.as_slice());
                 compute(cached, &c.index, ask, now)
@@ -715,14 +735,14 @@ pub fn view(dir: &Path, ask: Ask, now: Now) -> View {
         });
     }
 
-    let (from, to) = with_cache(dir, |c| range(ask, now, c.index.first_day));
+    let (from, to) = with_cache(dir, |c, _| range(ask, now, c.index.first_day));
     let mut acc = Acc::default();
     stats::visit_range(dir, (from - 1) * DAY, (to + 1) * DAY, |r| {
         if (from * DAY..to * DAY).contains(&local(&r)) {
             acc.push(r);
         }
     });
-    with_cache(dir, |c| acc.finish(&c.index, ask, now, from, to))
+    with_cache(dir, |c, _| acc.finish(&c.index, ask, now, from, to))
 }
 
 /// The view of `ask` over `all` the lines there are (the demo set's).
@@ -741,32 +761,32 @@ pub fn view_of(all: &[PlayRecord], ask: Ask, now: Now) -> View {
 /// All-time plays and first play of a song, artist or album. Blocking (the first call reads
 /// the whole record).
 pub fn counts(dir: &Path, of: CountOf, key: &str) -> Option<Seen> {
-    with_cache(dir, |c| c.index.get(of, key))
+    with_cache(dir, |c, _| c.index.get(of, key))
 }
 
 /// Builds the index for `dir` if it isn't, so `counts_now` answers at once (the song menu's
 /// plays line is there on its opening frame). Blocking: call it off the UI thread.
 pub fn warm(dir: &Path) {
-    with_cache(dir, |_| ());
+    with_cache(dir, |_, _| ());
 }
 
 /// `counts`, if the index is built already; never blocks on the files.
 pub fn counts_now(of: CountOf, key: &str) -> Option<Option<Seen>> {
-    let cache = CACHE.try_lock().ok()?;
-    cache.as_ref().map(|c| c.index.get(of, key))
+    let shared = CACHE.try_lock().ok()?;
+    shared.cache.as_ref().map(|c| c.index.get(of, key))
 }
 
 /// The lines brought in from ListenBrainz, and the newest one's local time.
 pub fn brought_in(dir: &Path) -> (u32, Option<i64>) {
-    with_cache(dir, |c| (c.index.brought_in, c.index.brought_in_last))
+    with_cache(dir, |c, _| (c.index.brought_in, c.index.brought_in_last))
 }
 
 /// Appends `rows` to the record, and to the cache when it's built.
 pub fn save(dir: &Path, rows: &[PlayRecord]) -> std::io::Result<()> {
-    let mut cache = CACHE.lock_or_recover();
+    let shared = &mut *CACHE.lock_or_recover();
     stats::append_all(dir, rows)?;
-    if let Some(c) = cache.as_mut().filter(|c| c.dir == dir) {
-        c.rev = c.rev.wrapping_add(1);
+    shared.rev = shared.rev.wrapping_add(1);
+    if let Some(c) = shared.cache.as_mut().filter(|c| c.dir == dir) {
         let mut scratch = Vec::new();
         for r in rows {
             let at = local(r);
@@ -791,8 +811,9 @@ pub fn save(dir: &Path, rows: &[PlayRecord]) -> std::io::Result<()> {
 
 /// Removes the lines `drop` picks (all of them: `stats::clear`), and forgets the cache.
 pub fn remove(dir: &Path, drop: Option<&dyn Fn(&PlayRecord) -> bool>) -> std::io::Result<()> {
-    let mut cache = CACHE.lock_or_recover();
-    *cache = None;
+    let mut shared = CACHE.lock_or_recover();
+    shared.cache = None;
+    shared.rev = shared.rev.wrapping_add(1);
     match drop {
         None => stats::clear(dir),
         Some(f) => stats::retain(dir, f),
@@ -1012,9 +1033,30 @@ mod tests {
             &[row("a", day, 9, 200, "X"), row("a", day + 1, 9, 200, "X")],
         )
         .expect("save");
-        *CACHE.lock_or_recover() = None;
+        CACHE.lock_or_recover().cache = None;
         assert_eq!(counts_now(CountOf::Song, "a"), None);
         warm(&dir);
+        assert_eq!(
+            counts_now(CountOf::Song, "a").flatten().map(|s| s.plays),
+            Some(2)
+        );
+    }
+
+    /// A play's `save` goes through while the index is being built, and the build counts it.
+    #[test]
+    fn save_does_not_wait_for_the_index_build() {
+        let dir = crate::test_home("stats-build");
+        let day = days_from_civil(2026, 11, 1);
+        save(&dir, &[row("a", day, 9, 200, "X")]).expect("save");
+        CACHE.lock_or_recover().cache = None;
+        let build = BUILD.lock_or_recover();
+        let warming = std::thread::spawn({
+            let dir = dir.to_path_buf();
+            move || warm(&dir)
+        });
+        save(&dir, &[row("a", day + 1, 9, 200, "X")]).expect("save");
+        drop(build);
+        warming.join().expect("warm");
         assert_eq!(
             counts_now(CountOf::Song, "a").flatten().map(|s| s.plays),
             Some(2)
