@@ -330,11 +330,12 @@ export component BarScopeView inherits Rectangle {
         return BarScope.ink(root.mark, (i + 0.5) / root.line-last);
     }
 
+    // Each layer's last point starts no segment: 0 px wide, it draws nothing. No `visible` for
+    // it, whose wrapper would be one more item for every point.
     // Layer 1: the lagged mirrored echo (1.1 px rotated round-ended Rectangles), behind the rest.
     for p[i] in root.line-shown && !root.strip ? BarScope.points : []: Rectangle {
         property <bool> seg: i + 1 < BarScope.points.length;
         property <LineSeg> s: root.echo-seg(i);
-        visible: self.seg;
         x: (root.pad-px + (i + 0.5) * root.line-step - (self.s.len + 0.46) / 2) * 1px;
         y: (self.s.cy - 0.55) * 1px;
         width: self.seg ? (self.s.len + 0.46) * 1px : 0px;
@@ -349,7 +350,6 @@ export component BarScopeView inherits Rectangle {
         property <bool> seg: i + 1 < BarScope.points.length;
         property <LineSeg> s: root.main-seg(i, p);
         property <float> len: self.s.len + root.halo-th * 0.42;
-        visible: self.seg;
         x: (root.pad-px + (i + 0.5) * root.line-step - self.len / 2) * 1px;
         y: (self.s.cy - root.halo-th / 2) * 1px;
         width: self.seg ? self.len * 1px : 0px;
@@ -365,7 +365,6 @@ export component BarScopeView inherits Rectangle {
         property <LineSeg> s: root.main-seg(i, p);
         property <float> len: self.s.len + root.core-th * 0.42;
         property <color> tint: root.line-tint(i);
-        visible: self.seg;
         x: (root.pad-px + (i + 0.5) * root.line-step - self.len / 2) * 1px;
         y: (self.s.cy - root.core-th / 2) * 1px;
         width: self.seg ? self.len * 1px : 0px;
