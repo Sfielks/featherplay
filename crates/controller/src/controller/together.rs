@@ -246,6 +246,14 @@ pub(super) fn guest_plan(
     Plan::Nothing
 }
 
+/// Whether a guest requeues the host's changed Up next now (`changed`), and whether it waits
+/// for `LOAD_GAP` to: a queue edit resolves the next song again, so it's paced as loads are.
+/// A load (`plan`) queues it anyway.
+pub(super) fn requeue_plan(changed: bool, load_ok: bool, plan: &Plan) -> (bool, bool) {
+    let now = changed && load_ok;
+    (now, changed && !now && !matches!(plan, Plan::Load { .. }))
+}
+
 /// What the host last sent.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sent {
@@ -924,7 +932,9 @@ impl Controller {
             _ => room.view.catching_up,
         };
         let up_next: Vec<String> = follow.state.up_next.iter().map(|t| t.id.clone()).collect();
-        let requeue = room.queued != up_next;
+        // A new Up next re-resolves the guest's next song too: it waits for `LOAD_GAP` as well.
+        let (requeue, waiting) = requeue_plan(room.queued != up_next, load_ok, &plan);
+        room.load_waiting = waiting;
         room.view.following = true;
         match plan {
             Plan::Nothing | Plan::Play(_) | Plan::Wait => {}
@@ -933,6 +943,9 @@ impl Controller {
                 room.seeked = Some(now);
                 room.loaded = Some(now);
             }
+        }
+        if requeue {
+            room.loaded = Some(now);
         }
         if matches!(plan, Plan::Load { .. }) || requeue {
             room.queued = up_next;
@@ -1372,6 +1385,23 @@ mod tests {
             guest_plan(&f, None, &local(Some(ID), true, 0), now, true, true),
             Plan::Play(false)
         );
+    }
+
+    #[test]
+    fn a_changed_up_next_waits_for_the_load_gap() {
+        assert_eq!(requeue_plan(true, true, &Plan::Nothing), (true, false));
+        assert_eq!(requeue_plan(true, false, &Plan::Nothing), (false, true));
+        assert_eq!(
+            requeue_plan(true, false, &Plan::Seek(Duration::ZERO)),
+            (false, true)
+        );
+        assert_eq!(requeue_plan(false, false, &Plan::Nothing), (false, false));
+        let load = Plan::Load {
+            id: TrackId(ID.into()),
+            at: Duration::ZERO,
+            playing: true,
+        };
+        assert_eq!(requeue_plan(true, true, &load), (true, false));
     }
 
     #[test]
