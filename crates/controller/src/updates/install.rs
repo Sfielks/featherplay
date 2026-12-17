@@ -372,7 +372,7 @@ impl std::fmt::Display for OpenError {
 pub fn open_package(cache: &Path, ready: &Ready, package: Package) -> Result<(), OpenError> {
     use featherplay_platform::open;
 
-    let path = checked(cache, ready).map_err(OpenError::Gone)?;
+    let (path, _held) = checked(cache, ready).map_err(OpenError::Gone)?;
     let defaults: Vec<String> = package_mime_types(package)
         .iter()
         .filter_map(|mime| open::default_app(mime))
@@ -827,7 +827,25 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
+    sha256_of(&mut open_held(path)?)
+}
+
+/// Opens a downloaded file to read it. On Windows it's shared for reading only: while the
+/// handle is open, no other program can write, rename or delete the file, so what was
+/// checked through it is what starts.
+fn open_held(path: &Path) -> io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    options.open(path)
+}
+
+fn sha256_of(file: &mut std::fs::File) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
@@ -875,18 +893,18 @@ pub fn install_log_tail(cache: &Path, n: usize) -> Vec<String> {
         .collect()
 }
 
-/// The downloaded file's path, once it's checked again.
-fn checked(cache: &Path, ready: &Ready) -> Result<PathBuf, String> {
+/// The downloaded file's path, once it's checked again, and the handle it was checked
+/// through: held until the file has started, it keeps the file as checked (`open_held`).
+fn checked(cache: &Path, ready: &Ready) -> Result<(PathBuf, std::fs::File), String> {
     let path = ready
         .path(cache)
         .ok_or_else(|| format!("not a setup's name: {}", ready.file))?;
-    if !ready.verified(cache) {
-        return Err(format!(
-            "{} is gone or no longer matches its sha256",
-            ready.file
-        ));
+    let gone = || format!("{} is gone or no longer matches its sha256", ready.file);
+    let mut file = open_held(&path).map_err(|_| gone())?;
+    if sha256_of(&mut file).ok().as_deref() != Some(ready.sha256.as_str()) {
+        return Err(gone());
     }
-    Ok(path)
+    Ok((path, file))
 }
 
 /// Starts the downloaded setup (checked again first) with `SETUP_ARGS`, logging to
@@ -895,7 +913,8 @@ fn checked(cache: &Path, ready: &Ready) -> Result<PathBuf, String> {
 pub fn launch(cache: &Path, ready: &Ready) -> Result<(), String> {
     use std::process::Command;
 
-    let path = checked(cache, ready)?;
+    // Held until the setup has started.
+    let (path, _held) = checked(cache, ready)?;
     let command = || {
         let mut c = Command::new(&path);
         c.args(SETUP_ARGS)
@@ -930,7 +949,8 @@ pub fn launch(_cache: &Path, _ready: &Ready) -> Result<(), String> {
 /// gave, or `image` stays as it was.
 #[cfg(target_os = "linux")]
 pub fn replace_appimage(cache: &Path, ready: &Ready, image: &Path) -> Result<(), String> {
-    let path = checked(cache, ready)?;
+    // The copy is hashed again as it's made, so the handle needn't be held.
+    let (path, _) = checked(cache, ready)?;
     featherplay_platform::installer::replace_file(image, |out| {
         let mut file = std::fs::File::open(&path)?;
         let mut hasher = Sha256::new();
@@ -961,6 +981,24 @@ pub(super) mod tests {
     use std::net::TcpListener;
 
     use super::*;
+
+    /// While the checked setup's handle is held, another program can't swap the file.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_setup_cant_be_changed_renamed_or_deleted() {
+        let home = crate::test_home("update-held");
+        std::fs::create_dir_all(&*home).unwrap();
+        let path = home.join("featherplay-setup.exe");
+        std::fs::write(&path, b"setup").unwrap();
+        let mut held = open_held(&path).unwrap();
+        assert!(sha256_of(&mut held).is_ok());
+        assert!(std::fs::write(&path, b"other").is_err());
+        assert!(std::fs::rename(&path, home.join("moved.exe")).is_err());
+        assert!(std::fs::remove_file(&path).is_err());
+        assert!(std::fs::read(&path).is_ok(), "others still read it");
+        drop(held);
+        assert!(std::fs::write(&path, b"other").is_ok());
+    }
 
     pub(crate) const SETUP: &[u8] = b"not really a setup, but bytes to check";
 
