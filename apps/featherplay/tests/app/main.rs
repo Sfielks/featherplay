@@ -117,6 +117,7 @@ mod home_shelves_dropped;
 mod home_video_covers;
 mod hover_play;
 mod immersive;
+mod karaoke_frames;
 mod key_motion;
 mod lastfm_note;
 mod layer_fade;
