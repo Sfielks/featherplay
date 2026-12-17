@@ -170,11 +170,12 @@ The keys are handled in `app.slint`'s `keys` scope, and each one is also listed 
   then); Ctrl+/ opens the list of shortcuts.
 
 Pages start below the 48 px row at the window's top (`Theme.top-bar-h`, `top_bar.slint`):
-Back, Forward and the search field, and on Windows the window's own title bar with them (the
-icon and name, the window buttons; `src/title_bar.rs`, Settings > Window > Title bar). Over the
+Back, Forward and the search field, and on Windows and Linux the window's own title bar with
+them (the icon and name, the window buttons, round on Linux where the window is frameless,
+`Frame.bare`; `src/title_bar.rs`, Settings > Window > Title bar). Over the
 sidebar the row is the sidebar's first row; beside the rail Back and Forward move in front of the
 field; below 560 px the menu button, Back and the field. Its free space drags the window
-(`AppWindow.caption-hits` lists the controls Windows leaves to the app). On Now playing the
+(`AppWindow.caption-hits` lists the controls the hit test leaves to the app). On Now playing the
 row has only Back, over the stage: with the window's own title bar the page's header row is the
 rest of it (its controls 36 px, reported through `Frame.np-*`), and Sign in has no field (Ctrl+K leaves Now playing
 first, and goes Home from Sign in). Sign in centres its block, its

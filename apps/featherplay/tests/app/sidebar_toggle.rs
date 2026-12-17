@@ -66,7 +66,7 @@ fn the_toggle_folds_and_unfolds_the_sidebar_and_the_choice_is_saved() {
     // in from its start).
     let x = |name: &str| label::rects(&scene, name)[0].min_x();
     let folded = (x("Sidebar"), x("Back"), x("Forward"));
-    if cfg!(windows) {
+    if crate::support::OWN_BAR {
         assert_eq!(folded, (toggle, back, forward));
     } else {
         // Under the system's title bar the row leads the window (12, 52, 92), and on the

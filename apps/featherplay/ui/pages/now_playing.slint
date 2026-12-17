@@ -829,7 +829,7 @@ export component NowPlayingPage inherits Rectangle {
     property <bool> in-bar: Frame.own-bar && !root.immersive;
     property <length> head-y: root.in-bar ? (Theme.top-bar-h - Theme.top-control) / 2 : Theme.s4;
     property <length> head-control: root.in-bar ? Theme.top-control : 40px;
-    property <length> head-end: !root.in-bar ? root.stage-w - Theme.s5 : min(root.stage-w - Theme.s4, root.width - 3 * Theme.caption-w - Theme.s3);
+    property <length> head-end: !root.in-bar ? root.stage-w - Theme.s5 : min(root.stage-w - Theme.s4, root.width - Theme.caption-strip - Theme.s3);
     // Small gaps under the header and under the cover, so a 1280 x 800 window has the
     // full-size cover; a wider one above the bar, so the block never crowds it.
     property <length> room-top: root.head-h + Theme.s2;

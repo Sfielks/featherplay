@@ -42,7 +42,9 @@
 //!
 //! The same filter, the only one a window can have, sends the mouse's side buttons to
 //! `Nav.back` and `Nav.forward` (`mouse_nav`), tells `window_place` when the window moves
-//! or changes size, and the covers when it moves to a screen of another scale.
+//! or changes size, and the covers when it moves to a screen of another scale. On Linux it
+//! hands every event to the window's own title bar first (`title_bar::Pointer`), which moves
+//! and sizes the frameless window.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -311,8 +313,18 @@ pub fn install(ui: &AppWindow) {
             });
         }
     };
-    ui.window()
-        .on_winit_window_event(move |window, event| match event {
+    // Linux, with the window's own title bar: the row's free space, the window buttons and the
+    // edges are the title bar's (`title_bar::Pointer`), before anything else here sees them.
+    #[cfg(target_os = "linux")]
+    let title_bar = crate::title_bar::Pointer::default();
+    ui.window().on_winit_window_event(move |window, event| {
+        #[cfg(target_os = "linux")]
+        if let Some(ui) = weak.upgrade()
+            && let Some(done) = title_bar.event(&ui, window, event)
+        {
+            return done;
+        }
+        match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = f64::from(window.scale_factor());
                 let at =
@@ -475,7 +487,8 @@ pub fn install(ui: &AppWindow) {
                 EventResult::Propagate
             }
             _ => EventResult::Propagate,
-        });
+        }
+    });
 }
 
 #[cfg(test)]

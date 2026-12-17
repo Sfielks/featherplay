@@ -771,9 +771,12 @@ pub fn panel(ui: &AppWindow, width: f32) -> (f32, f32) {
     (width - side, side)
 }
 
-/// The side panel's pill tabs (`SideTabs`): their row's top and height, logical px. On
-/// Windows they clear the window's own title bar's buttons (`Theme.panel-top`).
-pub const TABS_Y: f32 = if cfg!(windows) { 56.0 } else { 12.0 };
+/// The window's own title bar is the default here (Windows and Linux; not macOS).
+pub const OWN_BAR: bool = cfg!(any(windows, target_os = "linux"));
+
+/// The side panel's pill tabs (`SideTabs`): their row's top and height, logical px. With
+/// the window's own title bar they clear its buttons (`Theme.panel-top`).
+pub const TABS_Y: f32 = if OWN_BAR { 56.0 } else { 12.0 };
 
 /// How much lower (negative: higher) what's under Now playing's header row starts with the
 /// header row in the window's own title bar (now_playing.slint's `in-bar`): the lyrics and the

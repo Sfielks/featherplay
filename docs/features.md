@@ -228,8 +228,12 @@ All off until you turn them on, except Match song volumes.
 
 - Dark, light, or System to follow Windows (on Linux your desktop's style, where it's the
   first start's choice); the whole window crossfades as it changes.
-- **Title bar** (Settings > Window, Windows only) switches live between Integrated (search,
-  Back and the window buttons in one row) and System (Windows' own plain title bar).
+- **Title bar** (Settings > Window, Windows and Linux) switches live between Integrated (search,
+  Back and the window buttons in one row) and System (Windows' own plain title bar, or the
+  frame your Linux desktop draws). On Linux, Integrated is featherplay's own frame: drag the
+  row to move the window, double-click it to maximise, right-click it for the desktop's window
+  menu (Wayland, and GNOME on X11), resize from the window's edges and corners; the window
+  buttons are round, at the right.
 - **Background** (Settings > Window, Windows 11 22H2 and later) switches live between Solid,
   Mica (tints the window with your wallpaper) and Mica Alt (more strongly), falling back to
   Solid while Windows' Transparency effects are off, a contrast theme is on, or a colour theme

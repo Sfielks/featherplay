@@ -14,6 +14,14 @@ Notable changes to featherplay, newest first. The format follows
   the song, and followed everywhere the lines show. A version's words shown untimed because
   their timing was the original's can be synced too.
 
+- **featherplay's own title bar on Linux**, as on Windows: the window has no frame from the
+  desktop, and the row at its top is the title bar. Drag it to move the window, double-click
+  to maximise or restore, right-click for the desktop's window menu (Wayland, and GNOME on
+  X11); the edges and corners resize it, and round Minimise, Maximise and Close buttons sit at
+  the right. Settings > Window > Title bar > System brings the desktop's frame back, live. An
+  X11 window manager that frames the window anyway keeps its frame, without a second set of
+  buttons.
+
 - **Accessibility** in Settings > Window: whole-window **Zoom** from 80% to 150%
   (`Ctrl+Shift+=`, `Ctrl+Shift+-`, `Ctrl+Shift+0`; the mini player, desktop lyrics and quick
   search follow, and the window keeps its size on screen), a **Reduce motion** switch (System,

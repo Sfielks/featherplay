@@ -873,8 +873,7 @@ fn show_shell(ctx: &Ctx) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<SettingsData>();
     let s = SETTINGS.with(|s| s.borrow().clone());
-    ui.global::<Frame>()
-        .set_own_bar(crate::title_bar::wanted(s.system_title_bar));
+    crate::title_bar::show(&ui, crate::title_bar::wanted(s.system_title_bar));
     ui.global::<Tooltips>().set_on(s.tooltips);
     ui.global::<SidebarData>()
         .set_show_stats(s.keep_listening_stats);
@@ -899,6 +898,7 @@ fn show_shell(ctx: &Ctx) {
     data.set_has_tray(supports(Feature::Tray));
     data.set_has_hotkeys(supports(Feature::GlobalHotkeys));
     data.set_on_windows(cfg!(windows));
+    data.set_offer_title_bar(supports(Feature::OwnTitleBar));
     data.set_offer_languages(language::offered());
     data.set_frosted_glass(s.frosted_glass);
     data.set_settings_in_suggestions(s.settings_in_suggestions);
@@ -962,6 +962,7 @@ fn show(ctx: &Ctx) {
     data.set_has_tray(supports(Feature::Tray));
     data.set_has_hotkeys(supports(Feature::GlobalHotkeys));
     data.set_on_windows(cfg!(windows));
+    data.set_offer_title_bar(supports(Feature::OwnTitleBar));
     data.set_tooltips(s.tooltips);
     ui.global::<Tooltips>().set_on(s.tooltips);
     data.set_system_title_bar(s.system_title_bar);
@@ -974,8 +975,7 @@ fn show(ctx: &Ctx) {
     data.set_processor_draws(s.renderer == Renderer::Software);
     data.set_drawing_fallback(crate::app::gpu_unavailable());
     crate::app::show_drawing(&data);
-    ui.global::<Frame>()
-        .set_own_bar(crate::title_bar::wanted(s.system_title_bar));
+    crate::title_bar::show(&ui, crate::title_bar::wanted(s.system_title_bar));
     data.set_settings_in_suggestions(s.settings_in_suggestions);
     data.set_home_shortcuts(s.shortcuts);
     data.set_shortcut_suggestions(s.shortcut_suggestions);

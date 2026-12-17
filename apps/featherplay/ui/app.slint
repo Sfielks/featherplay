@@ -127,6 +127,8 @@ export component AppWindow inherits Window {
         clip.clear-selection();
     }
     title: "featherplay";
+    // Linux, with the window's own title bar: no frame from the desktop (`Frame.bare`).
+    no-frame: Frame.bare;
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 480px;

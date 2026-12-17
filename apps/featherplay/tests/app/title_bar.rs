@@ -1,8 +1,9 @@
 //! The row at the window's top (`ui/top_bar.slint`), on the offscreen platform: Back and Forward
 //! work by their labels, and the keys reach Back, Forward and the search field in that order; on Windows
-//! the window's own title bar is the default (Settings › Window › Title bar), with the window
-//! buttons at the top right and the row's controls left out of the drag area, and Windows' own
-//! title bar takes the window buttons away.
+//! and Linux the window's own title bar is the default (Settings › Window › Title bar), with the
+//! window buttons at the top right and the row's controls left out of the drag area, and the
+//! system's title bar takes the window buttons away (and on Linux gives the window its frame
+//! back).
 
 use featherplay::snapshot::Scene;
 use featherplay::ui::{Frame, Nav, PageKind, SettingKey, SettingsData};
@@ -68,31 +69,39 @@ fn back_forward_and_search_in_the_row_work_by_pointer_and_keys() {
 }
 
 #[test]
-fn the_own_title_bar_is_the_default_on_windows_and_windows_one_takes_its_buttons_away() {
+fn the_own_title_bar_is_the_default_and_the_systems_takes_its_buttons_away() {
     let scene = Scene::new(1280, 800, true, false).expect("scene");
     scene.open("settings").expect("settings");
     scene.settle();
     let frame = scene.ui.global::<Frame>();
     let data = scene.ui.global::<SettingsData>();
     assert!(!data.get_system_title_bar());
-    assert_eq!(frame.get_own_bar(), cfg!(windows));
+    assert_eq!(frame.get_own_bar(), support::OWN_BAR);
+    // Only Linux's window goes without the desktop's frame.
+    assert_eq!(frame.get_bare(), cfg!(target_os = "linux"));
     // The Window section's rows are made a tick each after the page's first frame.
     support::settle_settings(&scene);
     let row = !label::any_where(&scene, |_, l| l == "Title bar").is_empty();
-    assert_eq!(row, cfg!(windows), "the Title bar row");
-    if !cfg!(windows) {
+    assert_eq!(row, support::OWN_BAR, "the Title bar row");
+    if !support::OWN_BAR {
         assert!(!label::shows(&scene, "Close"));
         return;
     }
 
-    // The window buttons at the top right, the row's height, Windows' width each.
+    // The window buttons at the top right, the row's height: Windows' width each, flush with
+    // the edge; on Linux round ones in 36 px slots, 8 px in.
     let close = label::rects(&scene, "Close")
         .into_iter()
         .find(|r| r.min_y() == 0.0)
         .expect("a Close button at the top");
+    let (right, w) = if cfg!(windows) {
+        (1280.0, 46.0)
+    } else {
+        (1272.0, 36.0)
+    };
     assert_eq!(
         (close.max_x(), close.height(), close.width()),
-        (1280.0, 48.0, 46.0)
+        (right, 48.0, w)
     );
     assert!(label::shows(&scene, "Minimise") && label::shows(&scene, "Maximise"));
     // The hit test leaves the sidebar's toggle, Back, Forward and the field to the app, and
@@ -103,7 +112,7 @@ fn the_own_title_bar_is_the_default_on_windows_and_windows_one_takes_its_buttons
     // Windows' own title bar: no window buttons in the window; back again.
     data.invoke_toggled(SettingKey::SystemTitleBar, true);
     scene.settle();
-    assert!(data.get_system_title_bar() && !frame.get_own_bar());
+    assert!(data.get_system_title_bar() && !frame.get_own_bar() && !frame.get_bare());
     assert!(!label::shows(&scene, "Minimise"));
     data.invoke_toggled(SettingKey::SystemTitleBar, false);
     scene.settle();

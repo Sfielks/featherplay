@@ -2018,6 +2018,10 @@ msgstr "Sistema segue o modo claro ou escuro do seu ambiente de trabalho."
 msgid "Integrated puts search, Back and the window buttons in one row. System is the plain bar Windows draws."
 msgstr "Integrada coloca a pesquisa, Voltar e os botões da janela na mesma linha. Sistema usa a barra padrão desenhada pelo Windows."
 
+#: src/pages/settings/search.rs:1240 ui/pages/settings/window.slint:720
+msgid "Integrated puts search, Back and the window buttons in one row. System is the frame your desktop draws."
+msgstr ""
+
 #: src/pages/settings/search.rs:1133 ui/pages/settings/window.slint:805
 msgid "System follows Windows' display language when featherplay has it, and English otherwise."
 msgstr "Sistema segue o idioma de exibição do Windows quando disponível no featherplay, ou inglês caso contrário."

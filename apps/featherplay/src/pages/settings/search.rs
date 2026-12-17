@@ -940,6 +940,7 @@ struct View {
     has_hotkeys: bool,
     languages: bool,
     on_windows: bool,
+    offer_title_bar: bool,
     backdrop: bool,
     lyrics: bool,
     desktop_lyrics_here: bool,
@@ -979,6 +980,7 @@ impl View {
             has_hotkeys: data.get_has_hotkeys(),
             languages: data.get_offer_languages(),
             on_windows: data.get_on_windows(),
+            offer_title_bar: data.get_offer_title_bar(),
             themed: data.get_colour_theme() != 0,
             backdrop: data.get_offer_backdrop(),
             lyrics: data.get_lyrics(),
@@ -1031,7 +1033,8 @@ impl View {
             S::Notifications => self.has_notifications,
             S::Hotkeys => self.has_hotkeys,
             S::Language => self.languages,
-            S::TitleBar | S::DrawWith | S::FrostedGlass => self.on_windows,
+            S::TitleBar => self.offer_title_bar,
+            S::DrawWith | S::FrostedGlass => self.on_windows,
             S::Backdrop => self.backdrop,
             S::DesktopLyrics => self.lyrics,
             _ => true,
@@ -1274,8 +1277,11 @@ impl View {
             S::ColourTheme => tr!(
                 "Every colour in the window. Default follows Appearance; the others bring their own light or dark."
             ),
-            S::TitleBar => tr!(
+            S::TitleBar if win => tr!(
                 "Integrated puts search, Back and the window buttons in one row. System is the plain bar Windows draws."
+            ),
+            S::TitleBar => tr!(
+                "Integrated puts search, Back and the window buttons in one row. System is the frame your desktop draws."
             ),
             S::Backdrop => {
                 tr!("Mica tints the window with your wallpaper, Mica Alt more strongly.")
@@ -2029,6 +2035,7 @@ mod tests {
             has_hotkeys: false,
             languages: false,
             on_windows: true,
+            offer_title_bar: true,
             backdrop: false,
             lyrics: false,
             desktop_lyrics_here: true,

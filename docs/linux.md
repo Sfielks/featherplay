@@ -109,6 +109,13 @@ uses the Mozilla roots it carries.
   `socks4a://`, `socks5://`, `socks5h://`), else `HTTPS_PROXY` or `ALL_PROXY`, not the
   desktop's proxy settings.
 - **In WSL**, set `WINIT_X11_SCALE_FACTOR` to Windows' display scale (`2` for 200 %).
+- **The title bar** is featherplay's own by default: the row at the top moves the window
+  (double-click maximises, right-click opens the desktop's window menu on Wayland and on GNOME
+  under X11), the window's edges and corners resize it, and the window buttons are at the
+  right, whatever side your desktop puts its own on. The window has square corners and no
+  shadow of its own. Settings > Window > Title bar > System brings the desktop's frame back.
+  An X11 window manager that frames every window anyway keeps its own, and featherplay draws
+  no second set of buttons.
 
 **Light or dark.** Appearance (Settings > Window) starts at **System** on Linux, which follows
 your desktop's style through the freedesktop portal (`org.freedesktop.appearance
@@ -118,9 +125,10 @@ gets the light look; pick Dark or Light to choose for yourself.
 **Not yet checked on a real desktop**, only in automatic tests or in WSL: the tray on KDE and
 on GNOME with the AppIndicator extension; notifications; media keys and the desktop's media
 widgets (MPRIS); global hotkeys, quick search and desktop lyrics on X11; starting at login;
-title bars and scaling on GNOME under Wayland; signing in with the desktop's own browser; the
-AppImage updating itself; the app-menu entry and its icon in GNOME's and KDE's launchers. If
-you try one, say how it went.
+the own title bar on GNOME and KDE (under WSL, Slint always runs on X11, and WSLg's window
+manager frames every window, so there featherplay keeps the desktop's frame); scaling on GNOME
+under Wayland; signing in with the desktop's own browser; the AppImage updating itself; the
+app-menu entry and its icon in GNOME's and KDE's launchers. If you try one, say how it went.
 
 ## How light, on Linux
 

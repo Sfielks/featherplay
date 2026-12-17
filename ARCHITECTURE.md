@@ -321,6 +321,24 @@ messages arrive as non-client ones; the subclass turns them into the hover and p
 draws, and the click into the system command. Settings > Window > Title bar switches to Windows'
 caption and back, live.
 
+On Linux the same row is the title bar, but the window has no frame at all: `Frame.bare` sets
+the window's `no-frame`, which Slint's winit backend turns into winit's decorations (off before
+the window is first made, so it never shows the desktop's frame). The platform crate has no
+winit, so the app does the frame's work from the window's winit events:
+`apps/featherplay/src/title_bar/linux.rs` (`Pointer`, which the window's one event filter in
+`wheel.rs` asks first) reads the same `title_hit` and the pure `resize_edge` (a 6 px band
+inside the edges, 16 px corners; `crates/platform/src/common/window.rs`). The free space moves
+the window (`drag_window`), a double-click there maximises or restores it, a right-click opens
+the window menu (`show_window_menu` on Wayland, `_GTK_SHOW_WINDOW_MENU` on X11 through
+`platform::window::window_menu`), the band resizes (`drag_resize_window`, with the resize
+pointer shapes), and the window buttons' hover, press and click are set there (round ones,
+`Theme.caption-w` 36 px slots, 8 px in: `caption-pad`). An X11 window manager that puts a
+title bar above the bare window anyway (its frame more than 4 px taller above the window than
+below it, so an even shadow or border doesn't count; WSLg's Weston does this) turns the row's
+window buttons off for the session (`title_bar::wanted`). The desktop's button
+layout (GNOME's `button-layout`) isn't read: the buttons are always at the right. No rounded
+corners or shadow: those need a transparent window and an input region winit doesn't give.
+
 On Windows 11 (22H2 and later), `apps/featherplay/src/backdrop.rs` sets DWM's Mica or Mica Alt
 backdrop under the main window (`platform::window::backdrop`), falling back to Solid while
 Transparency effects are off or a contrast theme is on. The sign-in window follows that same

@@ -1,9 +1,10 @@
-//! The window's own title bar (Windows): the row at the window's top (`ui/top_bar.slint`)
-//! takes the caption's place, and the window procedure (`featherplay_platform::window::
-//! own_title_bar`) leaves the frame, the hit test and the window buttons' clicks to it. This is
-//! the glue: the row's controls go to the hit test, the buttons' hover and press and the
-//! window's active and maximised states come back to the row, and Settings › Window › Title
-//! bar switches to Windows' own title bar and back, live.
+//! The window's own title bar (Windows and Linux): the row at the window's top
+//! (`ui/top_bar.slint`) takes the caption's place. On Windows the window procedure
+//! (`featherplay_platform::window::own_title_bar`) leaves the frame, the hit test and the window
+//! buttons' clicks to it; on Linux the window has no frame at all and the app moves and sizes it
+//! from its winit events (`linux`). This is the glue: the row's controls go to the hit test, the
+//! buttons' hover and press and the window's active and maximised states come back to the row,
+//! and Settings › Window › Title bar switches to the system's title bar and back, live.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,24 +16,52 @@ use slint::{ComponentHandle, Model};
 use crate::app::{Ctx, NativeWindow};
 use crate::ui::{AppWindow, Frame, Theme};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::Pointer;
+
 /// Whether the window draws its own title bar: where the system lets it, unless Settings ›
-/// Window › Title bar says System.
+/// Window › Title bar says System, or (Linux) an X11 window manager framed the window anyway.
 pub fn wanted(system_title_bar: bool) -> bool {
+    #[cfg(target_os = "linux")]
+    if linux::framed() {
+        return false;
+    }
     supports(Feature::OwnTitleBar) && !system_title_bar
+}
+
+/// The row is the title bar (`own`) or not. On Linux the window then has no frame of the
+/// desktop's either (`Frame.bare`, the window's `no-frame`).
+pub fn show(ui: &AppWindow, own: bool) {
+    let frame = ui.global::<Frame>();
+    frame.set_own_bar(own);
+    frame.set_bare(own && cfg!(target_os = "linux"));
+    if !own {
+        frame.set_caption_hover(-1);
+        frame.set_caption_down(-1);
+    }
 }
 
 /// A screen reader's press on a window button does what a click does.
 pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let c = Rc::downgrade(ctx);
+    #[cfg(target_os = "linux")]
+    let weak = ui.as_weak();
     ui.global::<Frame>().on_caption(move |i| {
-        let Some(h) = c.upgrade().and_then(|c| c.handle()) else {
-            return;
-        };
         let button = match i {
             0 => CaptionButton::Minimise,
             1 => CaptionButton::Maximise,
             _ => CaptionButton::Close,
+        };
+        #[cfg(target_os = "linux")]
+        if let Some(ui) = weak.upgrade() {
+            linux::act(ui.window(), button);
+            return;
+        }
+        let Some(h) = c.upgrade().and_then(|c| c.handle()) else {
+            return;
         };
         window::caption_button(h, button);
     });
@@ -42,13 +71,15 @@ pub fn init(ctx: &Rc<Ctx>) {
 /// the window is first shown, and the hit test and the buttons' states follow the row from now
 /// on.
 pub fn install(ui: &AppWindow, h: Handle) {
-    if !supports(Feature::OwnTitleBar) {
+    // Linux: the window was made bare (`no-frame`), and `wheel.rs` hands its events to
+    // `linux::Pointer`.
+    if !supports(Feature::OwnTitleBar) || cfg!(target_os = "linux") {
         return;
     }
     let on = ui.global::<Frame>().get_own_bar();
     let height = ui.global::<Theme>().get_top_bar_h();
     let read = ui.as_weak();
-    let show = ui.as_weak();
+    let report = ui.as_weak();
     let installed = window::own_title_bar(
         h,
         on,
@@ -56,9 +87,9 @@ pub fn install(ui: &AppWindow, h: Handle) {
         move || read.upgrade().map(|ui| bar(&ui)).unwrap_or_default(),
         // From the window procedure: the row hears of it on the event loop's next turn.
         move |state| {
-            let show = show.clone();
+            let report = report.clone();
             slint::Timer::single_shot(Duration::ZERO, move || {
-                if let Some(ui) = show.upgrade() {
+                if let Some(ui) = report.upgrade() {
                     shown(&ui, state);
                 }
             });
@@ -66,16 +97,21 @@ pub fn install(ui: &AppWindow, h: Handle) {
     );
     if let Err(e) = installed {
         log!("title bar: {e}");
-        ui.global::<Frame>().set_own_bar(false);
+        show(ui, false);
     }
 }
 
-/// Settings › Window › Title bar: Integrated (`own`, featherplay's) or System (Windows'). The window keeps its
-/// place and outer size; the caption's colours follow.
+/// Settings › Window › Title bar: Integrated (`own`, featherplay's) or System (Windows', or
+/// the desktop's frame on Linux). On Windows the window keeps its place and outer size and
+/// the caption's colours follow; on Linux the frame comes or goes with `no-frame`.
 pub fn switch(ctx: &Ctx, own: bool) {
     let Some(ui) = ctx.window() else { return };
-    let own = own && supports(Feature::OwnTitleBar);
-    ui.global::<Frame>().set_own_bar(own);
+    let own = own && wanted(false);
+    show(&ui, own);
+    if cfg!(target_os = "linux") {
+        log!("title bar: {}", if own { "integrated" } else { "system" });
+        return;
+    }
     let Some(h) = ctx.handle() else { return };
     if let Err(e) = window::set_own_title_bar(h, own) {
         log!("title bar: {e}");
@@ -102,9 +138,11 @@ pub fn colours(ui: &AppWindow, window: &dyn NativeWindow) {
 }
 
 /// The row as the hit test reads it, physical pixels: its controls (`caption-hits`) and the
-/// window buttons at the right. Asked on pointer moves inside the bar (points below `top-bar-h`
-/// return `HTCLIENT` in the window procedure without calling this): the controls go into one
-/// allocation of the size they need, rather than a list grown as they come.
+/// window buttons at the right (on Linux 8 px in from the edge, `caption-pad`, which counts as
+/// Close's). Asked on pointer moves inside the bar (points below `top-bar-h` return
+/// `HTCLIENT` in the window procedure without calling this; Linux's filter asks on every
+/// move): the controls go into one allocation of the size they need, rather than a list grown
+/// as they come.
 fn bar(ui: &AppWindow) -> TitleBar {
     let window = ui.window();
     let scale = window.scale_factor();
@@ -124,7 +162,7 @@ fn bar(ui: &AppWindow) -> TitleBar {
     let button = theme.get_caption_w();
     TitleBar {
         height: px(theme.get_top_bar_h()),
-        buttons_x: px(width - 3.0 * button),
+        buttons_x: px(width - theme.get_caption_pad() - 3.0 * button),
         button_w: px(button),
         controls,
     }

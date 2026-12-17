@@ -742,7 +742,7 @@ export component TopBar inherits Rectangle {
     property <bool> own: Frame.own-bar;
     property <length> y-in: (root.height - Theme.top-control) / 2;
     // Where the window buttons leave off: 48 px free to drag before them.
-    property <length> room-end: root.own ? root.width - 3 * Theme.caption-w - Theme.s8 : root.width;
+    property <length> room-end: root.own ? root.width - Theme.caption-strip - Theme.s8 : root.width;
     property <bool> drawer: root.menu && !root.stage;
     property <bool> wide: !root.stage && !root.drawer && !root.narrow;
     // The page's part.
@@ -893,7 +893,7 @@ export component TopBar inherits Rectangle {
     room-pill := RoomPill {
         visible: Together.in-room;
         compact: root.drawer || root.forced;
-        x: (root.own ? root.width - 3 * Theme.caption-w - Theme.s2 : root.width - Theme.s4) - self.width;
+        x: (root.own ? root.width - Theme.caption-strip - Theme.s2 : root.width - Theme.s4) - self.width;
         y: root.y-in;
     }
     // The pill's right edge and foot, for its details (`RoomLayer`).
@@ -950,7 +950,9 @@ export component TopBar inherits Rectangle {
 }
 
 // One window button: Windows' size and glyph, hovered and held as Windows reports them
-// (`Frame.caption-*`). Close turns red under the pointer, its glyph white.
+// (`Frame.caption-*`). Close turns red under the pointer, its glyph white. On Linux
+// (`Frame.bare`) the hover and the press fill a circle in the slot instead, as the row's round
+// buttons do.
 component CaptionButton inherits Rectangle {
     in property <int> index;
     in property <string> glyph;
@@ -961,12 +963,19 @@ component CaptionButton inherits Rectangle {
     // A contrast theme: the highlight under the pointer, close's too.
     property <bool> lit: Frame.contrast && root.over;
     property <bool> red: root.close && root.over && !Frame.contrast;
+    property <brush> fill: root.lit ? Frame.hc-highlight : (root.red ? (root.down ? Theme.close-down : Theme.close-hover) : (root.down ? (Frame.bare ? Theme.tonal-hover : Theme.caption-down) : (root.over ? (Frame.bare ? Theme.hover : Theme.caption-hover) : transparent)));
     width: Theme.caption-w;
     height: Theme.top-bar-h;
-    background: root.lit ? Frame.hc-highlight : (root.red ? (root.down ? Theme.close-down : Theme.close-hover) : (root.down ? Theme.caption-down : (root.over ? Theme.caption-hover : transparent)));
+    background: Frame.bare ? transparent : root.fill;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { Frame.caption(root.index); }
+    if Frame.bare: Rectangle {
+        width: Theme.caption-dot;
+        height: Theme.caption-dot;
+        border-radius: self.width / 2;
+        background: root.fill;
+    }
     Path {
         width: 10px;
         height: 10px;
@@ -981,9 +990,10 @@ component CaptionButton inherits Rectangle {
 
 // The window buttons at the top right, with the window's own title bar: Minimise, Maximise
 // (Restore while maximised) and Close. Out of Tab, as Windows' own are; Windows hands their
-// pointer events to `src/title_bar.rs`, which reports them here.
+// pointer events to `src/title_bar.rs`, which reports them here (on Linux the window's pointer
+// filter does, `src/title_bar/linux.rs`).
 export component CaptionButtons inherits Rectangle {
-    width: 3 * Theme.caption-w;
+    width: Theme.caption-strip;
     height: Theme.top-bar-h;
     CaptionButton {
         x: 0;

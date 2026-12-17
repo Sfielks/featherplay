@@ -477,8 +477,11 @@ export global SettingsData {
     // Windows names itself in the texts about the system (its theme, its language, its
     // Win key); elsewhere they speak of the system.
     in property <bool> on-windows: true;
-    // Settings › Window › Title bar: System (Windows' own) instead of Integrated (Windows only).
+    // Settings › Window › Title bar: System (Windows' own, or the desktop's frame on Linux)
+    // instead of Integrated. Offered where the app can draw its own (`offer-title-bar`:
+    // Windows and Linux).
     in property <bool> system-title-bar: false;
+    in property <bool> offer-title-bar: true;
     // Settings › Window › Background: 0 Solid, 1 Mica, 2 Mica Alt. Offered only on
     // Windows 11 22H2 and later, with a window of its own (`backdrop::install`); with Windows'
     // Transparency effects off, a backdrop picked shows Solid and says so (`transparency-off`).

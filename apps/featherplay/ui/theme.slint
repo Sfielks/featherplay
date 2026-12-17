@@ -524,8 +524,14 @@ export global Theme {
     out property <length> top-bar-h: 48px;
     out property <length> top-control: 36px;
     // The window buttons: Windows' sizes (46 px wide, 10 px glyphs), the app's colours on its
-    // ground; close turns Windows' red under the pointer. Inactive, the glyphs fade.
-    out property <length> caption-w: 46px;
+    // ground; close turns Windows' red under the pointer. Inactive, the glyphs fade. On Linux
+    // (`Frame.bare`) round, as the row's own buttons: 36 px slots with a 28 px circle under
+    // the pointer, 8 px in from the window's right edge (`caption-pad`), so the last circle
+    // sits 12 px in. `caption-strip` is the whole strip.
+    out property <length> caption-w: Frame.bare ? 36px : 46px;
+    out property <length> caption-pad: Frame.bare ? 8px : 0px;
+    out property <length> caption-strip: 3 * caption-w + caption-pad;
+    out property <length> caption-dot: 28px;
     out property <color> caption-hover: over(0.059, 0.035);
     out property <color> caption-down: over(0.039, 0.024);
     out property <color> caption-off: over(0.365, 0.361);
