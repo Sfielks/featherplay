@@ -275,6 +275,9 @@ Notable changes to featherplay, newest first. The format follows
   power loss while it was written showed no cover on every start until the covers folder was
   deleted by hand. featherplay now deletes a saved cover that won't decode and downloads it
   again, once a run.
+- **Hiding the window no longer waits for the cover cache to trim itself**: when the covers
+  folder passed its 200 MB and featherplay deleted the oldest covers, sending the window to the
+  tray at that moment held the tray menu and media keys until the deleting ended.
 
 ## [0.10.2] - 2026-12-14
 

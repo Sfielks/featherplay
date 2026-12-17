@@ -1499,6 +1499,30 @@ struct Index {
     total: u64,
 }
 
+impl Index {
+    /// Drops the least recently used files until the total is at most `target`, and returns
+    /// their names for the caller to delete once it has let go of the index.
+    fn evict(&mut self, target: u64) -> Vec<String> {
+        let mut files: Vec<(&String, u64, SystemTime)> =
+            self.files.iter().map(|(n, (s, t))| (n, *s, *t)).collect();
+        files.sort_by_key(|(_, _, t)| *t);
+        let mut total = self.total;
+        let mut victims = Vec::new();
+        for (name, size, _) in files {
+            if total <= target {
+                break;
+            }
+            total -= size;
+            victims.push(name.clone());
+        }
+        for name in &victims {
+            self.files.remove(name);
+        }
+        self.total = total;
+        victims
+    }
+}
+
 impl DiskCache {
     fn new(dir: PathBuf) -> DiskCache {
         DiskCache {
@@ -1745,52 +1769,43 @@ impl DiskCache {
             let _ = std::fs::remove_file(&tmp);
             return;
         }
-        if self.index().is_none() {
-            let scanned = self.scan();
-            let mut index = self.index();
-            if index.is_none() {
-                *index = Some(scanned);
+        // Scan with the index unlocked, and delete evicted files only after letting go of it:
+        // the UI thread takes the lock when the window hides (`clear_index`), so it must never
+        // be held across disk work.
+        let unscanned = self.index().is_none();
+        let scanned = unscanned.then(|| self.scan());
+        let victims = {
+            let mut guard = self.index();
+            if guard.is_none() {
+                // Dropped by `clear_index` after the check above: the next write scans again,
+                // and the file just written is on disk for it.
+                let Some(scanned) = scanned else { return };
+                *guard = Some(scanned);
             }
-        }
-        let mut index = self.index();
-        let index = index.get_or_insert_with(|| self.scan());
-        let size = bytes.len() as u64;
-        if let Some((old, _)) = index
-            .files
-            .insert(name.to_string(), (size, SystemTime::now()))
-        {
-            index.total -= old;
-        }
-        index.total += size;
-        if index.total > DISK_CAP {
-            self.evict(index);
-        }
-    }
-
-    /// Deletes the least recently used files down to 90 % of the cap.
-    fn evict(&self, index: &mut Index) {
-        let mut files: Vec<(String, u64, SystemTime)> = index
-            .files
-            .iter()
-            .map(|(n, (s, t))| (n.clone(), *s, *t))
-            .collect();
-        files.sort_by_key(|(_, _, t)| *t);
-        let target = DISK_CAP / 10 * 9;
-        let mut removed = 0;
-        for (name, size, _) in files {
-            if index.total <= target {
-                break;
+            let Some(index) = guard.as_mut() else { return };
+            let size = bytes.len() as u64;
+            if let Some((old, _)) = index
+                .files
+                .insert(name.to_string(), (size, SystemTime::now()))
+            {
+                index.total -= old;
             }
-            if std::fs::remove_file(self.dir.join(&name)).is_ok() {
-                index.files.remove(&name);
-                index.total -= size;
-                removed += 1;
+            index.total += size;
+            if index.total <= DISK_CAP {
+                return;
             }
+            let victims = index.evict(DISK_CAP / 10 * 9);
+            log!(
+                "covers: evicting {} files, {} MB left",
+                victims.len(),
+                index.total / 1024 / 1024
+            );
+            victims
+        };
+        // A file that won't delete stays on disk out of the index until the next scan finds it.
+        for victim in victims {
+            let _ = std::fs::remove_file(self.dir.join(victim));
         }
-        log!(
-            "covers: evicted {removed} files, {} MB left",
-            index.total / 1024 / 1024
-        );
     }
 
     fn scan(&self) -> Index {
@@ -2133,6 +2148,24 @@ mod disk_tests {
             Ok(None)
         ));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Eviction picks the oldest files down to the target and hands back their names, leaving
+    /// the deleting to the caller.
+    #[test]
+    fn evict_drops_oldest_down_to_the_target() {
+        let at = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
+        let mut index = Index::default();
+        for (name, size, used) in [("c", 30, 3), ("a", 50, 1), ("d", 10, 4), ("b", 20, 2)] {
+            index.files.insert(name.into(), (size, at(used)));
+            index.total += size;
+        }
+        assert_eq!(index.evict(45), ["a", "b"]);
+        assert_eq!(index.total, 40);
+        let mut left: Vec<_> = index.files.keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, ["c", "d"]);
+        assert!(index.evict(45).is_empty());
     }
 
     #[test]
