@@ -243,7 +243,7 @@ msgstr ""
 msgid "paused at {}"
 msgstr ""
 
-#: ../../crates/platform/src/common/tray.rs:69 ui/lyrics_menu.slint:514
+#: ../../crates/platform/src/common/tray.rs:69 ui/lyrics_menu.slint:530
 msgid "Unlock desktop lyrics"
 msgstr ""
 
@@ -370,8 +370,8 @@ msgstr ""
 #: ../../crates/platform/src/linux/tray.rs:211
 #: ../../crates/platform/src/linux/tray.rs:211
 #: ../../crates/platform/src/linux/tray.rs:211
-#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:501
-#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:501 ui/pages/settings/lyrics.slint:114
+#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:517
+#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:517 ui/pages/settings/lyrics.slint:114
 msgid "Desktop lyrics"
 msgstr ""
 
@@ -584,7 +584,7 @@ msgstr ""
 msgid "Lines aren't synced for this song"
 msgstr ""
 
-#: src/desktop_lyrics.rs:659 ui/pages/lyrics.slint:299
+#: src/desktop_lyrics.rs:659 ui/pages/lyrics.slint:313
 msgid "No lyrics for this song"
 msgstr ""
 
@@ -678,32 +678,60 @@ msgstr ""
 msgid "Playlist · {}"
 msgstr ""
 
-#. whether the lines were moved (Reset shows).
-#: src/lyrics.rs:1178 ui/pages/lyrics.slint:256
-msgid "On time"
-msgstr ""
-
-#: src/lyrics.rs:1179
+#: src/lyrics.rs:1234
 msgid "{} s later"
 msgstr ""
 
-#: src/lyrics.rs:1180
+#: src/lyrics.rs:1235
 msgid "{} s sooner"
 msgstr ""
 
-#: src/lyrics.rs:1199
+#: src/lyrics.rs:1239
+msgid "{} % slower"
+msgstr ""
+
+#: src/lyrics.rs:1240
+msgid "{} % faster"
+msgstr ""
+
+#. whether the lines were moved (Reset shows).
+#: src/lyrics.rs:1243 ui/pages/lyrics.slint:256
+msgid "On time"
+msgstr ""
+
+#: src/lyrics.rs:1282
+msgid "Synced by tapping for this song"
+msgstr ""
+
+#: src/lyrics.rs:1284
+msgid "synced by tapping for this song"
+msgstr ""
+
+#: src/lyrics.rs:1289
 msgid "{} s later for this song"
 msgstr ""
 
-#: src/lyrics.rs:1200
+#: src/lyrics.rs:1290
 msgid "{} s sooner for this song"
 msgstr ""
 
-#: src/lyrics.rs:1454 src/lyrics/lookup.rs:32
+#: src/lyrics.rs:1347
+msgid "Two lines far apart fix lyrics that drift"
+msgstr ""
+
+#: src/lyrics.rs:1348
+msgid "On time · on speed"
+msgstr ""
+
+#: src/lyrics.rs:1349
+msgid "{} · on speed"
+msgstr ""
+
+#: src/lyrics.rs:1787 src/lyrics/lookup.rs:32
 msgid "Lyrics from LRCLIB"
 msgstr ""
 
-#: src/lyrics/choose.rs:334
+#: src/lyrics/choose.rs:351
 msgid "From YouTube Music"
 msgstr ""
 
@@ -719,7 +747,7 @@ msgstr ""
 msgid ", timed by {}"
 msgstr ""
 
-#: src/lyrics/lookup.rs:1015
+#: src/lyrics/lookup.rs:1037
 msgid "Source: LyricFind"
 msgstr ""
 
@@ -1434,8 +1462,8 @@ msgctxt "search keywords"
 msgid "karaoke, timed"
 msgstr ""
 
-#: src/pages/settings/search.rs:389 ui/lyrics_menu.slint:479
-#: src/pages/settings/search.rs:389 ui/lyrics_menu.slint:479
+#: src/pages/settings/search.rs:389 ui/lyrics_menu.slint:495
+#: src/pages/settings/search.rs:389 ui/lyrics_menu.slint:495
 msgid "Lyrics timed by the word"
 msgstr ""
 
@@ -1462,8 +1490,8 @@ msgctxt "search keywords"
 msgid "lyrics, translation, language, target"
 msgstr ""
 
-#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1489
-#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1489
+#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1499
+#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1499
 msgid "Romanize"
 msgstr ""
 
@@ -1472,23 +1500,23 @@ msgctxt "search keywords"
 msgid "romanization, romaji, pinyin, transliteration, Latin, lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:417 ui/lyrics_menu.slint:387
-#: src/pages/settings/search.rs:417 ui/lyrics_menu.slint:387
+#: src/pages/settings/search.rs:417 ui/lyrics_menu.slint:390
+#: src/pages/settings/search.rs:417 ui/lyrics_menu.slint:390
 msgid "Text size"
 msgstr ""
 
-#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:396
-#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:396
+#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:399
+#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:399
 msgid "Small"
 msgstr ""
 
-#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:396
-#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:396
+#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:399
+#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:399
 msgid "Medium"
 msgstr ""
 
-#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:396
-#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:396
+#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:399
+#: src/pages/settings/search.rs:418 ui/lyrics_menu.slint:399
 msgid "Large"
 msgstr ""
 
@@ -1497,8 +1525,8 @@ msgctxt "search keywords"
 msgid "font, bigger, smaller, lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:424 ui/lyrics_menu.slint:490
-#: src/pages/settings/search.rs:424 ui/lyrics_menu.slint:490
+#: src/pages/settings/search.rs:424 ui/lyrics_menu.slint:506
+#: src/pages/settings/search.rs:424 ui/lyrics_menu.slint:506
 msgid "Lyrics glow and depth"
 msgstr ""
 
@@ -4353,161 +4381,174 @@ msgstr ""
 msgid "Use ListenBrainz"
 msgstr ""
 
-#: ui/lyrics_menu.slint:358 ui/lyrics_menu.slint:1078
-#: ui/lyrics_menu.slint:358 ui/lyrics_menu.slint:1078
+#: ui/lyrics_menu.slint:361 ui/lyrics_menu.slint:1094
+#: ui/lyrics_menu.slint:361 ui/lyrics_menu.slint:1094
 msgid "Lyrics menu"
 msgstr ""
 
-#: ui/lyrics_menu.slint:413
+#: ui/lyrics_menu.slint:416
 msgid "Timing"
 msgstr ""
 
-#: ui/lyrics_menu.slint:416
+#: ui/lyrics_menu.slint:419
 msgid "Lines early or late? Move them."
 msgstr ""
 
-#: ui/lyrics_menu.slint:425
+#: ui/lyrics_menu.slint:428
 msgid "For this song ·"
 msgstr ""
 
-#: ui/lyrics_menu.slint:431 ui/lyrics_menu.slint:1123
-#: ui/lyrics_menu.slint:431 ui/lyrics_menu.slint:1123
-#: ui/lyrics_menu.slint:431 ui/lyrics_menu.slint:1123 ui/pages/settings/quick_key.slint:257
+#: ui/lyrics_menu.slint:434 ui/lyrics_menu.slint:1139
+#: ui/lyrics_menu.slint:434 ui/lyrics_menu.slint:1139 ui/pages/lyrics.slint:580
+#: ui/lyrics_menu.slint:434 ui/lyrics_menu.slint:1139 ui/pages/lyrics.slint:580
+#: ui/lyrics_menu.slint:434 ui/lyrics_menu.slint:1139 ui/pages/lyrics.slint:580 ui/pages/settings/quick_key.slint:257
 msgid "Reset"
 msgstr ""
 
-#: ui/lyrics_menu.slint:443
+#: ui/lyrics_menu.slint:446
 msgid "Lines half a second sooner"
 msgstr ""
 
-#: ui/lyrics_menu.slint:456
+#: ui/lyrics_menu.slint:459
 msgid "Lines half a second later"
 msgstr ""
 
-#: ui/lyrics_menu.slint:468 ui/lyrics_menu.slint:695
-msgid "Exit immersive mode"
-msgstr ""
-
-#: ui/lyrics_menu.slint:468 ui/pages/now_playing.slint:1510
-msgid "Immersive mode"
+#: ui/lyrics_menu.slint:469 ui/pages/lyrics.slint:505
+msgid "Sync by tapping"
 msgstr ""
 
 #: ui/lyrics_menu.slint:470
+msgid "Click lines as you hear them start"
+msgstr ""
+
+#: ui/lyrics_menu.slint:470
+msgid "These lines were timed for another version"
+msgstr ""
+
+#: ui/lyrics_menu.slint:484 ui/lyrics_menu.slint:711
+msgid "Exit immersive mode"
+msgstr ""
+
+#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1520
+msgid "Immersive mode"
+msgstr ""
+
+#: ui/lyrics_menu.slint:486
 msgid "Karaoke: one line at a time, no cover"
 msgstr ""
 
-#: ui/lyrics_menu.slint:471
+#: ui/lyrics_menu.slint:487
 msgid "Regular full screen: the cover and all the lines"
 msgstr ""
 
-#: ui/lyrics_menu.slint:480
+#: ui/lyrics_menu.slint:496
 msgid "Each word lights up as it's sung"
 msgstr ""
 
-#: ui/lyrics_menu.slint:491
+#: ui/lyrics_menu.slint:507
 msgid "Soft glow on sung words and blurred background lines"
 msgstr ""
 
-#: ui/lyrics_menu.slint:502
+#: ui/lyrics_menu.slint:518
 msgid "The line being sung, over other apps"
 msgstr ""
 
-#: ui/lyrics_menu.slint:527 ui/pages/lyrics.slint:1276
-#: ui/lyrics_menu.slint:527 ui/pages/lyrics.slint:1276
+#: ui/lyrics_menu.slint:543 ui/pages/lyrics.slint:1407
+#: ui/lyrics_menu.slint:543 ui/pages/lyrics.slint:1407
 msgid "Choose other lyrics…"
 msgstr ""
 
-#: ui/lyrics_menu.slint:528
+#: ui/lyrics_menu.slint:544
 msgid "If these are for another song"
 msgstr ""
 
-#: ui/lyrics_menu.slint:625
+#: ui/lyrics_menu.slint:641
 msgid "Immersive mode menu"
 msgstr ""
 
-#: ui/lyrics_menu.slint:667
+#: ui/lyrics_menu.slint:683
 msgid "Regular full screen"
 msgstr ""
 
-#: ui/lyrics_menu.slint:668
+#: ui/lyrics_menu.slint:684
 msgid "The cover, and all the lines"
 msgstr ""
 
-#: ui/lyrics_menu.slint:678
+#: ui/lyrics_menu.slint:694
 msgid "Karaoke"
 msgstr ""
 
-#: ui/lyrics_menu.slint:680
+#: ui/lyrics_menu.slint:696
 msgid "One line at a time, centred, no cover"
 msgstr ""
 
-#: ui/lyrics_menu.slint:681
+#: ui/lyrics_menu.slint:697
 msgid "Needs synced lyrics"
 msgstr ""
 
-#: ui/lyrics_menu.slint:696
+#: ui/lyrics_menu.slint:712
 msgid "Back to the window"
 msgstr ""
 
-#: ui/lyrics_menu.slint:755 ui/lyrics_menu.slint:838
+#: ui/lyrics_menu.slint:771 ui/lyrics_menu.slint:854
 msgid "In use"
 msgstr ""
 
-#: ui/lyrics_menu.slint:806
+#: ui/lyrics_menu.slint:822
 msgid "Synced"
 msgstr ""
 
-#: ui/lyrics_menu.slint:806
+#: ui/lyrics_menu.slint:822
 msgid "Plain"
 msgstr ""
 
-#: ui/lyrics_menu.slint:886
+#: ui/lyrics_menu.slint:902
 msgid "Search LRCLIB"
 msgstr ""
 
-#: ui/lyrics_menu.slint:942 ui/lyrics_menu.slint:959
+#: ui/lyrics_menu.slint:958 ui/lyrics_menu.slint:975
 msgid "Choose other lyrics"
 msgstr ""
 
-#: ui/lyrics_menu.slint:964
+#: ui/lyrics_menu.slint:980
 msgid ""
 "Matches from LRCLIB. This song is {} long. What you pick is kept for this "
 "song."
 msgstr ""
 
-#: ui/lyrics_menu.slint:965
+#: ui/lyrics_menu.slint:981
 msgid "Matches from LRCLIB. What you pick is kept for this song."
 msgstr ""
 
-#: ui/lyrics_menu.slint:1026
+#: ui/lyrics_menu.slint:1042
 msgid "LRCLIB isn't answering. Try again later."
 msgstr ""
 
-#: ui/lyrics_menu.slint:1026
+#: ui/lyrics_menu.slint:1042
 msgid "No matches on LRCLIB. Try other words."
 msgstr ""
 
-#: ui/lyrics_menu.slint:1038
+#: ui/lyrics_menu.slint:1054
 msgid "Back to the automatic match"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1038
+#: ui/lyrics_menu.slint:1054
 msgid "None of these: no lyrics for this song"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1051 ui/mini_player.slint:615 ui/top_bar.slint:1004
+#: ui/lyrics_menu.slint:1067 ui/mini_player.slint:615 ui/top_bar.slint:1004
 msgid "Close"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1108
+#: ui/lyrics_menu.slint:1124
 msgid "· Text size, timing, other lyrics"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1121
+#: ui/lyrics_menu.slint:1137
 msgid "Reset lyrics settings?"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1122
+#: ui/lyrics_menu.slint:1138
 msgid ""
 "Text size, the desktop lyrics' size and place, and the timing and lyrics you "
 "chose for songs go back to how they were."
@@ -4521,8 +4562,8 @@ msgstr ""
 msgid "Not synced"
 msgstr ""
 
-#: ui/mini_player.slint:195 ui/pages/lyrics.slint:759
-#: ui/mini_player.slint:195 ui/pages/lyrics.slint:759
+#: ui/mini_player.slint:195 ui/pages/lyrics.slint:890
+#: ui/mini_player.slint:195 ui/pages/lyrics.slint:890
 msgid "Instrumental"
 msgstr ""
 
@@ -5080,60 +5121,74 @@ msgid ""
 "light up whole."
 msgstr ""
 
-#: ui/pages/lyrics.slint:298
+#: ui/pages/lyrics.slint:312
 msgid "Lyrics are unavailable right now"
 msgstr ""
 
-#: ui/pages/lyrics.slint:298
+#: ui/pages/lyrics.slint:312
 msgid "Couldn't load lyrics"
 msgstr ""
 
-#: ui/pages/lyrics.slint:302
+#: ui/pages/lyrics.slint:316
 msgid "LRCLIB isn't answering. featherplay asks again in a minute."
 msgstr ""
 
-#: ui/pages/lyrics.slint:302
+#: ui/pages/lyrics.slint:316
 msgid "Check your connection and try again."
 msgstr ""
 
-#: ui/pages/lyrics.slint:303
+#: ui/pages/lyrics.slint:317
 msgid "Play a song to see its lyrics here."
 msgstr ""
 
-#: ui/pages/lyrics.slint:304
+#: ui/pages/lyrics.slint:318
 msgid "You chose no lyrics for this song."
 msgstr ""
 
-#: ui/pages/lyrics.slint:306
+#: ui/pages/lyrics.slint:320
 msgid "Searched Lyrictified, Unison, LRCLIB and YouTube Music."
 msgstr ""
 
-#: ui/pages/lyrics.slint:306
+#: ui/pages/lyrics.slint:320
 msgid ""
 "Searched Lyrictified, Unison and YouTube Music. LRCLIB is off in Settings."
 msgstr ""
 
-#: ui/pages/lyrics.slint:307
+#: ui/pages/lyrics.slint:321
 msgid "Searched LRCLIB and YouTube Music."
 msgstr ""
 
-#: ui/pages/lyrics.slint:307
+#: ui/pages/lyrics.slint:321
 msgid "Searched YouTube Music. LRCLIB is off in Settings."
 msgstr ""
 
-#: ui/pages/lyrics.slint:717
+#: ui/pages/lyrics.slint:545
+msgid "Click each line as you hear it start"
+msgstr ""
+
+#: ui/pages/lyrics.slint:569 ui/pages/lyrics.slint:587
+#: ui/pages/lyrics.slint:569 ui/pages/lyrics.slint:587 ui/pages/settings/shortcuts.slint:283
+#: ui/pages/lyrics.slint:569 ui/pages/lyrics.slint:587 ui/pages/settings/shortcuts.slint:283
+msgid "Done"
+msgstr ""
+
+#: ui/pages/lyrics.slint:840
+msgid "Marks this line as starting now"
+msgstr ""
+
+#: ui/pages/lyrics.slint:840
 msgid "Plays from this line"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1281 ui/pages/lyrics.slint:1298
+#: ui/pages/lyrics.slint:1412 ui/pages/lyrics.slint:1429
 msgid "Use the automatic match"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1308
+#: ui/pages/lyrics.slint:1439
 msgid "Search LRCLIB yourself"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1811 ui/pages/lyrics.slint:1831
+#: ui/pages/lyrics.slint:1943 ui/pages/lyrics.slint:1963
 msgid "Next: {}"
 msgstr ""
 
@@ -5162,35 +5217,35 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1489
+#: ui/pages/now_playing.slint:1499
 msgid "Translate to {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1490
+#: ui/pages/now_playing.slint:1500
 msgid "· This song is already in {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1490
+#: ui/pages/now_playing.slint:1500
 msgid "· A line in {} under each line"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1490
+#: ui/pages/now_playing.slint:1500
 msgid "· The lines in Latin letters"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1511
+#: ui/pages/now_playing.slint:1521
 msgid "Immersive: Karaoke"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1511
+#: ui/pages/now_playing.slint:1521
 msgid "Immersive: Regular full screen"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1512
+#: ui/pages/now_playing.slint:1522
 msgid "· Choose a mode, or exit"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1512
+#: ui/pages/now_playing.slint:1522
 msgid "· Choose a full screen mode"
 msgstr ""
 
@@ -5611,11 +5666,6 @@ msgstr ""
 msgid ""
 "Drag a band to change it. Boosts turn the overall level down a little, so "
 "nothing distorts."
-msgstr ""
-
-#: ui/pages/settings/equalizer.slint:268 ui/pages/settings/shortcuts.slint:283
-#: ui/pages/settings/equalizer.slint:268 ui/pages/settings/shortcuts.slint:283
-msgid "Done"
 msgstr ""
 
 #: ui/pages/settings/local_api.slint:19
