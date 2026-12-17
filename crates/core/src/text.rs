@@ -75,12 +75,12 @@ pub fn holds(title: &str, query: &[char]) -> bool {
 pub fn found(title: &str, query: &[char]) -> Option<std::ops::Range<usize>> {
     let (&first, _) = query.split_first()?;
     title.char_indices().find_map(|(at, c)| {
-        if folded(&title[at..at + c.len_utf8()]).next() != Some(first) {
+        if plain_char(c).to_lowercase().next() != Some(first) {
             return None;
         }
         let mut want = query.iter();
         for (i, c) in title[at..].char_indices() {
-            for f in folded(&title[at + i..at + i + c.len_utf8()]) {
+            for f in plain_char(c).to_lowercase() {
                 match want.as_slice().first() {
                     Some(&w) if w == f => {
                         want.next();

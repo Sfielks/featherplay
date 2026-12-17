@@ -534,11 +534,14 @@ impl Catalog {
     ) {
         let bare = bare_playlist_id(&playlist.0);
         let removed = self.removed.read_or_recover();
+        if entries.len() != tracks.len() || !removed.iter().any(|(_, p, _)| p == bare) {
+            return;
+        }
         let gone = |e: &Option<EntryId>| {
             e.as_ref()
                 .is_some_and(|e| (removed.iter()).any(|(_, p, es)| p == bare && es.contains(e)))
         };
-        if entries.len() != tracks.len() || !entries.iter().any(gone) {
+        if !entries.iter().any(gone) {
             return;
         }
         let keep: Vec<bool> = entries.iter().map(|e| !gone(e)).collect();

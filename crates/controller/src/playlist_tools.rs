@@ -52,31 +52,32 @@ pub fn visible_order<T: std::borrow::Borrow<Track>>(
         SortDirection::Ascending => o,
         SortDirection::Descending => o.reverse(),
     };
-    let titles: Vec<_> = match sort {
-        PlaylistSort::Title | PlaylistSort::Artist => {
-            tracks.iter().map(|t| t.borrow().display_title()).collect()
-        }
-        _ => Vec::new(),
-    };
-    let title = |i: usize| folded(&titles[i]);
     match sort {
         PlaylistSort::Custom if dir == SortDirection::Descending => shown.reverse(),
         PlaylistSort::Custom => {}
-        PlaylistSort::Title => shown.sort_by(|&a, &b| by_dir(title(a).cmp(title(b)))),
+        PlaylistSort::Title => {
+            let mut keyed: Vec<(usize, String)> = shown
+                .into_iter()
+                .map(|i| (i, folded(&tracks[i].borrow().display_title()).collect()))
+                .collect();
+            keyed.sort_by(|a, b| by_dir(a.1.cmp(&b.1)));
+            return keyed.into_iter().map(|(i, _)| i).collect();
+        }
         PlaylistSort::Artist => {
-            let artists: Vec<String> = tracks
-                .iter()
-                .map(|t| {
-                    let names: Vec<&str> = (t.borrow().artists.iter().map(|a| a.name.trim()))
-                        .filter(|n| !n.is_empty())
-                        .collect();
-                    folded(&names.join(", ")).collect()
+            let mut keyed: Vec<(usize, String, String)> = shown
+                .into_iter()
+                .map(|i| {
+                    let t = tracks[i].borrow();
+                    (i, folded_artists(t), folded(&t.display_title()).collect())
                 })
                 .collect();
-            let artist = |i: usize| Some(&artists[i]).filter(|a| !a.is_empty());
-            shown.sort_by(|&a, &b| {
-                last_if_none(artist(a), artist(b), by_dir).then_with(|| title(a).cmp(title(b)))
+            fn artist(a: &str) -> Option<&str> {
+                (!a.is_empty()).then_some(a)
+            }
+            keyed.sort_by(|a, b| {
+                last_if_none(artist(&a.1), artist(&b.1), by_dir).then_with(|| a.2.cmp(&b.2))
             });
+            return keyed.into_iter().map(|(i, ..)| i).collect();
         }
         PlaylistSort::DateAdded => {
             let when = |i: usize| added.get(i).copied().flatten();
@@ -84,6 +85,21 @@ pub fn visible_order<T: std::borrow::Borrow<Track>>(
         }
     }
     shown
+}
+
+fn folded_artists(t: &Track) -> String {
+    let mut out = String::new();
+    for a in &t.artists {
+        let name = a.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.extend(folded(name));
+    }
+    out
 }
 
 /// Whether the page shows the playlist's own order, whole: only then can its rows be moved.
@@ -125,6 +141,9 @@ pub fn clicked(
 /// `after`: a sort keeps the same songs picked, and a filter drops the ones it hides, so
 /// bulk actions never reach a row that doesn't show.
 pub fn repick(before: &[usize], picked: &[bool], after: &[usize]) -> Vec<bool> {
+    if !picked.iter().any(|&p| p) {
+        return vec![false; after.len()];
+    }
     let was: std::collections::HashSet<usize> = before
         .iter()
         .zip(picked)
