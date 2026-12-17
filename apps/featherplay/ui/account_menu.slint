@@ -8,6 +8,7 @@ import { Theme, Icons, Curves } from "theme.slint";
 import { MenuPanel } from "menu_panel.slint";
 import { Divider } from "song_menu.slint";
 import { Icon, Body, Cover, Display } from "parts.slint";
+import { MenuKeys, ItemKeys } from "menu_keys.slint";
 
 export struct AccountItem {
     // The identity's key (`Identity::key`), handed back by `pick`.
@@ -83,6 +84,8 @@ component ActionItem inherits Rectangle {
     in property <string> label;
     // Off while the menu fades out, so a click then does nothing.
     in property <bool> enabled: true;
+    // The keyboard's row (`MenuKeys`).
+    in property <bool> keyed;
     callback clicked();
     height: 36px;
     border-radius: Theme.r-s;
@@ -93,6 +96,11 @@ component ActionItem inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+    ItemKeys {
+        keyed: root.keyed;
+        enabled: root.enabled;
+        pick => { root.clicked(); }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
@@ -121,6 +129,8 @@ component IdentityRow inherits Rectangle {
     in property <bool> enabled: true;
     // The keyboard is on it (the picker).
     in property <bool> selected;
+    // The keyboard's row in the account menu (`MenuKeys`).
+    in property <bool> keyed;
     in property <string> badge;
     callback clicked();
     height: 52px;
@@ -135,6 +145,11 @@ component IdentityRow inherits Rectangle {
         : root.item.active ? @tr("{}, current account", root.who) : root.who;
     property <length> trail: root.badge != "" ? 84px : 36px;
     accessible-action-default => { root.clicked(); }
+    ItemKeys {
+        keyed: root.keyed;
+        enabled: root.enabled;
+        pick => { root.clicked(); }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
@@ -227,13 +242,24 @@ export component AccountMenuLayer inherits Rectangle {
     property <bool> open: AccountMenu.open;
     changed open => {
         if root.open {
-            keys.focus();
+            keys.start();
         }
     }
+    // The keyboard's places: the accounts listed, then Switch Google account and Sign out.
+    property <int> accounts: root.listing ? AccountMenu.accounts.length : 0;
 
-    function close() {
+    // `back`: the keys go back to what opened it; not for Switch or Sign out, which open
+    // something else.
+    function close-to(back: bool, by-key: bool) {
         AccountMenu.close();
+        keys.finish(back, by-key);
         root.closed();
+    }
+    function close() {
+        root.close-to(true, keys.at >= 0);
+    }
+    function leave() {
+        root.close-to(false, false);
     }
 
     TouchArea {
@@ -242,11 +268,11 @@ export component AccountMenuLayer inherits Rectangle {
         height: root.height;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.close();
+                root.close-to(true, false);
             }
         }
         scroll-event(e) => {
-            root.close();
+            root.close-to(true, false);
             accept
         }
     }
@@ -262,80 +288,89 @@ export component AccountMenuLayer inherits Rectangle {
 
         // Swallows clicks on the panel's padding.
         TouchArea { enabled: root.open; }
-        keys := FocusScope {
-            enabled: root.open;
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    root.close();
-                    return accept;
-                }
-                reject
+        keys := MenuKeys {
+            rows: root.accounts + 2;
+            escape => { root.close-to(true, true); }
+
+            Body {
+                x: Theme.s2 + 10px;
+                y: Theme.s2;
+                width: parent.width - 2 * Theme.s2 - 20px;
+                height: root.title-h;
+                text: @tr("Accounts");
+                font-size: Theme.t-meta;
+                font-weight: 600;
+                color: Theme.text3;
+                vertical-alignment: center;
             }
-        }
 
-        Body {
-            x: Theme.s2 + 10px;
-            y: Theme.s2;
-            width: parent.width - 2 * Theme.s2 - 20px;
-            height: root.title-h;
-            text: @tr("Accounts");
-            font-size: Theme.t-meta;
-            font-weight: 600;
-            color: Theme.text3;
-            vertical-alignment: center;
-        }
-
-        Body {
-            visible: !root.listing;
-            x: Theme.s2 + 10px;
-            y: Theme.s2 + root.title-h;
-            width: parent.width - 2 * Theme.s2 - 20px;
-            height: root.row-h;
-            text: AccountMenu.loading ? @tr("Loading your accounts…")
-                : AccountMenu.error != "" ? AccountMenu.error : @tr("No accounts to show");
-            color: Theme.text3;
-            vertical-alignment: center;
-            wrap: word-wrap;
-        }
-        if root.listing: ListView {
-            x: Theme.s2;
-            y: Theme.s2 + root.title-h;
-            width: parent.width - 2 * Theme.s2;
-            height: root.list-h;
-            for a in AccountMenu.accounts: IdentityRow {
-                item: a;
-                enabled: root.open;
-                clicked => {
-                    if !a.active {
-                        AccountMenu.pick(a.key);
+            Body {
+                visible: !root.listing;
+                x: Theme.s2 + 10px;
+                y: Theme.s2 + root.title-h;
+                width: parent.width - 2 * Theme.s2 - 20px;
+                height: root.row-h;
+                text: AccountMenu.loading ? @tr("Loading your accounts…")
+                    : AccountMenu.error != "" ? AccountMenu.error : @tr("No accounts to show");
+                color: Theme.text3;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.listing: ListView {
+                x: Theme.s2;
+                y: Theme.s2 + root.title-h;
+                width: parent.width - 2 * Theme.s2;
+                height: root.list-h;
+                // An account the keys reach scrolls into view first: its row is made only there.
+                property <int> keyed-row: keys.at < root.accounts ? keys.at : -1;
+                changed keyed-row => {
+                    if self.keyed-row >= 0 {
+                        let top = self.keyed-row * root.row-h;
+                        if top + self.content-y < 0 {
+                            self.content-y = -top;
+                        } else if top + root.row-h + self.content-y > root.list-h {
+                            self.content-y = root.list-h - top - root.row-h;
+                        }
                     }
-                    root.close();
+                }
+                for a[i] in AccountMenu.accounts: IdentityRow {
+                    item: a;
+                    enabled: root.open;
+                    keyed: keys.at == i;
+                    clicked => {
+                        if !a.active {
+                            AccountMenu.pick(a.key);
+                        }
+                        root.close();
+                    }
                 }
             }
-        }
 
-        VerticalLayout {
-            x: Theme.s2;
-            y: Theme.s2 + root.title-h + root.list-h;
-            width: parent.width - 2 * Theme.s2;
-            height: 9px + 2 * 36px;
-            Divider { }
-            ActionItem {
-                enabled: root.open;
-                icon: AccountIcons.switch;
-                label: @tr("Switch Google account");
-                clicked => {
-                    AccountMenu.switch-google();
-                    root.close();
+            VerticalLayout {
+                x: Theme.s2;
+                y: Theme.s2 + root.title-h + root.list-h;
+                width: parent.width - 2 * Theme.s2;
+                height: 9px + 2 * 36px;
+                Divider { }
+                ActionItem {
+                    enabled: root.open;
+                    icon: AccountIcons.switch;
+                    label: @tr("Switch Google account");
+                    keyed: keys.at == root.accounts;
+                    clicked => {
+                        AccountMenu.switch-google();
+                        root.leave();
+                    }
                 }
-            }
-            ActionItem {
-                enabled: root.open;
-                icon: AccountIcons.sign-out;
-                label: @tr("Sign out");
-                clicked => {
-                    AccountMenu.sign-out();
-                    root.close();
+                ActionItem {
+                    enabled: root.open;
+                    icon: AccountIcons.sign-out;
+                    label: @tr("Sign out");
+                    keyed: keys.at == root.accounts + 1;
+                    clicked => {
+                        AccountMenu.sign-out();
+                        root.leave();
+                    }
                 }
             }
         }

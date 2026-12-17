@@ -9,6 +9,7 @@ import { Nav, PageKind } from "nav.slint";
 import { MenuPanel } from "menu_panel.slint";
 import { TrackRow, CardItem, Icon, Body, Cover } from "parts.slint";
 import { PlaylistMenu } from "playlist_menu.slint";
+import { MenuKeys, ItemKeys } from "menu_keys.slint";
 
 export global SongMenu {
     out property <bool> open;
@@ -125,6 +126,9 @@ export component MenuItem inherits Rectangle {
     in property <bool> more: false;
     // Off while the menu fades out, so a click then does nothing.
     in property <bool> enabled: true;
+    // The keyboard's row (`MenuKeys`): it has the keys and its ring. A hidden row never
+    // does, though it shares its place with a shown one.
+    in property <bool> keyed;
     callback clicked();
     height: 36px;
     border-radius: Theme.r-s;
@@ -135,6 +139,11 @@ export component MenuItem inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+    ItemKeys {
+        keyed: root.keyed && root.visible;
+        enabled: root.enabled;
+        pick => { root.clicked(); }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
@@ -186,7 +195,8 @@ export component SongMenuLayer inherits Rectangle {
     property <length> head-h: 56px;
     property <bool> has-artist: SongMenu.show-artist;
     property <bool> has-album: SongMenu.show-album;
-    property <int> rows: 9 + (root.has-artist ? 1 : 0) + (root.has-album ? 1 : 0) + (SongMenu.library > 0 ? 1 : 0) + (SongMenu.block-name != "" ? 1 : 0);
+    property <bool> has-block: SongMenu.block-name != "";
+    property <int> rows: 9 + (root.has-artist ? 1 : 0) + (root.has-album ? 1 : 0) + (SongMenu.library > 0 ? 1 : 0) + (root.has-block ? 1 : 0);
     property <length> dividers-h: (root.has-artist || root.has-album ? 5 : 4) * 9px;
     // At minimum height the full menu with play counts needs shorter rows. Keep the
     // header, footer, padding and the gap at each edge of the window intact.
@@ -206,20 +216,52 @@ export component SongMenuLayer inherits Rectangle {
     property <bool> up: SongMenu.anchor-y + root.h + 8px > root.bottom-limit;
     changed open => {
         if root.open {
-            keys.focus();
+            root.back-from = -1;
+            keys.start();
         }
     }
+    // The keyboard's places: the actions' (`a` is Add to playlist's), or in the playlist
+    // list Back, New playlist… and the playlists.
+    property <int> a: 4 + (root.has-artist ? 1 : 0) + (root.has-block ? 1 : 0) + (root.has-album ? 1 : 0);
+    property <int> key-rows: SongMenu.named ? 1 : (SongMenu.choosing ? 2 + SongMenu.playlists.length : root.a + 5 + (SongMenu.library > 0 ? 1 : 0));
+    // The keyboard's row in the actions, or in the playlist list: never in the one going away,
+    // whose row would take the keys as it goes.
+    property <int> act-at: SongMenu.choosing ? -1 : keys.at;
+    property <int> list-at: SongMenu.choosing ? keys.at : -1;
 
-    function close() {
+    // `back`: the keys go back to what opened it (Escape, a click outside, a pick that stays
+    // here); not for a pick that opens something else or another page.
+    function close-to(back: bool, by-key: bool) {
         SongMenu.close();
+        keys.finish(back, by-key);
         root.closed();
     }
+    function close() {
+        root.close-to(true, keys.at >= 0);
+    }
+    function leave() {
+        root.close-to(false, false);
+    }
+    // Into the playlist list, the keys on its first row; back from it, they wait on the menu
+    // and the next key steps from Add to playlist (the actions are made anew).
+    function choose(on: bool) {
+        let by-key = keys.at >= 0;
+        keys.focus();
+        keys.at = -1;
+        SongMenu.choosing = on;
+        if by-key && on {
+            keys.at = 0;
+        }
+        back-from = on ? -1 : root.a;
+    }
+    property <int> back-from: -1;
     // New playlist's dialog takes the keys from the menu (its field), so the window doesn't.
     function new-playlist() {
         let id = SongMenu.track.id;
         let title = SongMenu.track.title;
         let picked = SongMenu.picked;
         SongMenu.close();
+        keys.finish(false, false);
         if picked {
             PlaylistMenu.ask-new-picked();
         } else {
@@ -233,11 +275,11 @@ export component SongMenuLayer inherits Rectangle {
         height: root.height;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.close();
+                root.close-to(true, false);
             }
         }
         scroll-event(e) => {
-            root.close();
+            root.close-to(true, false);
             accept
         }
     }
@@ -255,363 +297,401 @@ export component SongMenuLayer inherits Rectangle {
 
         // Swallows clicks on the panel's padding.
         TouchArea { enabled: root.open; }
-        keys := FocusScope {
-            enabled: root.open;
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    if SongMenu.choosing && !SongMenu.picked {
-                        SongMenu.choosing = false;
-                    } else {
+        keys := MenuKeys {
+            rows: root.key-rows;
+            from: root.back-from;
+            escape => {
+                if SongMenu.choosing && !SongMenu.picked {
+                    root.choose(false);
+                } else {
+                    root.close-to(true, true);
+                }
+            }
+
+            // The song the menu is for.
+            Cover {
+                x: Theme.s2 + 8px;
+                y: Theme.s2 + 8px;
+                width: Theme.row-cover;
+                height: Theme.row-cover;
+                radius: Theme.r-s;
+                source: SongMenu.track.cover;
+                // Its own song's art from the opening frame: a crossfade would show the last
+                // song's for a moment.
+                crossfade: false;
+            }
+            VerticalLayout {
+                x: Theme.s2 + 8px + Theme.row-cover + 12px;
+                y: Theme.s2;
+                width: parent.width - self.x - Theme.s4;
+                height: root.head-h;
+                alignment: center;
+                spacing: 1px;
+                Body {
+                    text: SongMenu.picked ? @tr("{n} song" | "{n} songs" % SongMenu.picked-count) : SongMenu.track.title;
+                    font-weight: 600;
+                }
+                Body {
+                    visible: !SongMenu.picked;
+                    text: SongMenu.track.artist;
+                    font-size: Theme.t-meta;
+                    color: Theme.text2;
+                }
+            }
+            Divider {
+                x: 0;
+                y: Theme.s2 + root.head-h;
+                width: parent.width;
+            }
+
+            // A listen known by name only: the one action in the others' place.
+            MenuItem {
+                keyed: SongMenu.named && root.act-at == 0;
+                visible: SongMenu.named && !SongMenu.choosing;
+                enabled: root.open;
+                x: Theme.s2;
+                y: Theme.s2 + root.head-h + 9px;
+                width: parent.width - 2 * Theme.s2;
+                icon: Icons.search;
+                label: @tr("Search for this song");
+                clicked => {
+                    SongMenu.search-named(SongMenu.track.id);
+                    root.leave();
+                }
+            }
+            if !SongMenu.named && !SongMenu.choosing: VerticalLayout {
+                // Back from the playlist list: slides in from the left.
+                property <bool> in: false;
+                init => { self.in = true; }
+                x: Theme.s2 - (self.in || !panel.unfolded || !Theme.moving ? 0px : 12px);
+                opacity: self.in || !panel.unfolded ? 1 : 0;
+                animate x, opacity { duration: Theme.t-menu; easing: Curves.ease-out; }
+                y: Theme.s2 + root.head-h + 9px;
+                width: parent.width - 2 * Theme.s2;
+                height: root.actions-h;
+                MenuItem {
+                    keyed: root.act-at == 0;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: MenuIcons.play-next;
+                    label: @tr("Play next");
+                    clicked => {
+                        SongMenu.play-next(SongMenu.track.id);
                         root.close();
                     }
-                    return accept;
                 }
-                reject
+                MenuItem {
+                    keyed: root.act-at == 1;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: MenuIcons.add-to-queue;
+                    label: @tr("Add to queue");
+                    clicked => {
+                        SongMenu.add-to-queue(SongMenu.track.id);
+                        root.close();
+                    }
+                }
+                Divider { }
+                MenuItem {
+                    keyed: root.act-at == 2;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: Icons.heart;
+                    icon-filled: SongMenu.track.liked;
+                    label: SongMenu.track.liked ? @tr("Remove like") : @tr("Like");
+                    clicked => {
+                        SongMenu.like(SongMenu.track.id, !SongMenu.track.liked);
+                        root.close();
+                    }
+                }
+                MenuItem {
+                    keyed: root.act-at == 3;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: Icons.dislike;
+                    label: @tr("Dislike");
+                    clicked => {
+                        SongMenu.dislike(SongMenu.track.id);
+                        root.close();
+                    }
+                }
+                Divider { }
+                MenuItem {
+                    keyed: root.act-at == 4;
+                    visible: root.has-artist;
+                    height: self.visible ? root.row-h : 0px;
+                    enabled: root.open;
+                    icon: Icons.person;
+                    label: @tr("Go to artist");
+                    clicked => {
+                        Nav.open-artist(SongMenu.track.artist-id);
+                        root.leave();
+                    }
+                }
+                MenuItem {
+                    keyed: root.act-at == 4 + (root.has-artist ? 1 : 0);
+                    visible: root.has-block;
+                    height: self.visible ? root.row-h : 0px;
+                    enabled: root.open;
+                    icon: Icons.block;
+                    label: SongMenu.artist-blocked ? @tr("Unblock artist") : @tr("Block artist");
+                    clicked => {
+                        SongMenu.block-artist(SongMenu.track.id, !SongMenu.artist-blocked);
+                        root.close();
+                    }
+                }
+                MenuItem {
+                    keyed: root.act-at == 4 + (root.has-artist ? 1 : 0) + (root.has-block ? 1 : 0);
+                    visible: root.has-album;
+                    height: self.visible ? root.row-h : 0px;
+                    enabled: root.open;
+                    icon: Icons.album;
+                    label: @tr("Go to album");
+                    clicked => {
+                        Nav.open-album(SongMenu.track.album-id);
+                        root.leave();
+                    }
+                }
+                Divider {
+                    visible: root.has-artist || root.has-album;
+                    height: self.visible ? 9px : 0px;
+                }
+                MenuItem {
+                    height: root.row-h;
+                    enabled: root.open;
+                    keyed: root.act-at == root.a;
+                    icon: MenuIcons.playlist-add;
+                    label: @tr("Add to playlist");
+                    more: SongMenu.signed-in;
+                    clicked => {
+                        if SongMenu.signed-in {
+                            root.choose(true);
+                        } else {
+                            SongMenu.add-signed-out();
+                            root.leave();
+                        }
+                    }
+                }
+                MenuItem {
+                    keyed: root.act-at == root.a + 1;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: Icons.radio;
+                    label: @tr("Start radio");
+                    clicked => {
+                        SongMenu.start-radio(SongMenu.track.id);
+                        root.close();
+                    }
+                }
+                Divider { }
+                MenuItem {
+                    keyed: root.act-at == root.a + 2;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: MenuIcons.play-on;
+                    label: @tr("Play on…");
+                    clicked => {
+                        root.leave();
+                        SongMenu.play-on();
+                    }
+                }
+                MenuItem {
+                    keyed: root.act-at == root.a + 3;
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: MenuIcons.people;
+                    label: @tr("Listen together…");
+                    clicked => {
+                        root.leave();
+                        SongMenu.listen-together();
+                    }
+                }
+                Divider { }
+                MenuItem {
+                    visible: SongMenu.library > 0;
+                    height: self.visible ? root.row-h : 0px;
+                    enabled: root.open;
+                    keyed: root.act-at == root.a + 4;
+                    icon: SongMenu.library == 2 ? Icons.bookmark-filled : Icons.bookmark;
+                    icon-filled: SongMenu.library == 2;
+                    label: SongMenu.library == 2 ? @tr("Remove from library") : @tr("Save to library");
+                    clicked => {
+                        SongMenu.save(SongMenu.track.id, SongMenu.library != 2);
+                        root.close();
+                    }
+                }
+                MenuItem {
+                    keyed: root.act-at == root.a + 4 + (SongMenu.library > 0 ? 1 : 0);
+                    height: root.row-h;
+                    enabled: root.open;
+                    icon: MenuIcons.link;
+                    label: @tr("Copy link");
+                    clicked => {
+                        SongMenu.copy-link(SongMenu.track.id);
+                        root.close();
+                    }
+                }
             }
-        }
 
-        // The song the menu is for.
-        Cover {
-            x: Theme.s2 + 8px;
-            y: Theme.s2 + 8px;
-            width: Theme.row-cover;
-            height: Theme.row-cover;
-            radius: Theme.r-s;
-            source: SongMenu.track.cover;
-            // Its own song's art from the opening frame: a crossfade would show the last
-            // song's for a moment.
-            crossfade: false;
-        }
-        VerticalLayout {
-            x: Theme.s2 + 8px + Theme.row-cover + 12px;
-            y: Theme.s2;
-            width: parent.width - self.x - Theme.s4;
-            height: root.head-h;
-            alignment: center;
-            spacing: 1px;
-            Body {
-                text: SongMenu.picked ? @tr("{n} song" | "{n} songs" % SongMenu.picked-count) : SongMenu.track.title;
-                font-weight: 600;
+            // The song's plays on this PC, under the actions.
+            Divider {
+                visible: root.foot-h > 0;
+                x: 0;
+                y: Theme.s2 + root.head-h + 9px + root.actions-h;
+                width: parent.width;
             }
             Body {
-                visible: !SongMenu.picked;
-                text: SongMenu.track.artist;
+                visible: root.foot-h > 0;
+                x: Theme.s2 + 8px;
+                y: Theme.s2 + root.head-h + 9px + root.actions-h + 9px;
+                width: parent.width - 2 * Theme.s2 - 16px;
+                height: 28px;
+                vertical-alignment: center;
+                text: SongMenu.stats-line;
                 font-size: Theme.t-meta;
                 color: Theme.text2;
             }
-        }
-        Divider {
-            x: 0;
-            y: Theme.s2 + root.head-h;
-            width: parent.width;
-        }
 
-        // A listen known by name only: the one action in the others' place.
-        MenuItem {
-            visible: SongMenu.named && !SongMenu.choosing;
-            enabled: root.open;
-            x: Theme.s2;
-            y: Theme.s2 + root.head-h + 9px;
-            width: parent.width - 2 * Theme.s2;
-            icon: Icons.search;
-            label: @tr("Search for this song");
-            clicked => {
-                SongMenu.search-named(SongMenu.track.id);
-                root.close();
-            }
-        }
-        if !SongMenu.named && !SongMenu.choosing: VerticalLayout {
-            // Back from the playlist list: slides in from the left.
-            property <bool> in: false;
-            init => { self.in = true; }
-            x: Theme.s2 - (self.in || !panel.unfolded || !Theme.moving ? 0px : 12px);
-            opacity: self.in || !panel.unfolded ? 1 : 0;
-            animate x, opacity { duration: Theme.t-menu; easing: Curves.ease-out; }
-            y: Theme.s2 + root.head-h + 9px;
-            width: parent.width - 2 * Theme.s2;
-            height: root.actions-h;
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: MenuIcons.play-next;
-                label: @tr("Play next");
-                clicked => {
-                    SongMenu.play-next(SongMenu.track.id);
-                    root.close();
-                }
-            }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: MenuIcons.add-to-queue;
-                label: @tr("Add to queue");
-                clicked => {
-                    SongMenu.add-to-queue(SongMenu.track.id);
-                    root.close();
-                }
-            }
-            Divider { }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: Icons.heart;
-                icon-filled: SongMenu.track.liked;
-                label: SongMenu.track.liked ? @tr("Remove like") : @tr("Like");
-                clicked => {
-                    SongMenu.like(SongMenu.track.id, !SongMenu.track.liked);
-                    root.close();
-                }
-            }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: Icons.dislike;
-                label: @tr("Dislike");
-                clicked => {
-                    SongMenu.dislike(SongMenu.track.id);
-                    root.close();
-                }
-            }
-            Divider { }
-            MenuItem {
-                visible: root.has-artist;
-                height: self.visible ? root.row-h : 0px;
-                enabled: root.open;
-                icon: Icons.person;
-                label: @tr("Go to artist");
-                clicked => {
-                    Nav.open-artist(SongMenu.track.artist-id);
-                    root.close();
-                }
-            }
-            MenuItem {
-                visible: SongMenu.block-name != "";
-                height: self.visible ? root.row-h : 0px;
-                enabled: root.open;
-                icon: Icons.block;
-                label: SongMenu.artist-blocked ? @tr("Unblock artist") : @tr("Block artist");
-                clicked => {
-                    SongMenu.block-artist(SongMenu.track.id, !SongMenu.artist-blocked);
-                    root.close();
-                }
-            }
-            MenuItem {
-                visible: root.has-album;
-                height: self.visible ? root.row-h : 0px;
-                enabled: root.open;
-                icon: Icons.album;
-                label: @tr("Go to album");
-                clicked => {
-                    Nav.open-album(SongMenu.track.album-id);
-                    root.close();
-                }
-            }
-            Divider {
-                visible: root.has-artist || root.has-album;
-                height: self.visible ? 9px : 0px;
-            }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: MenuIcons.playlist-add;
-                label: @tr("Add to playlist");
-                more: SongMenu.signed-in;
-                clicked => {
-                    if SongMenu.signed-in {
-                        SongMenu.choosing = true;
-                    } else {
-                        SongMenu.add-signed-out();
-                        root.close();
-                    }
-                }
-            }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: Icons.radio;
-                label: @tr("Start radio");
-                clicked => {
-                    SongMenu.start-radio(SongMenu.track.id);
-                    root.close();
-                }
-            }
-            Divider { }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: MenuIcons.play-on;
-                label: @tr("Play on…");
-                clicked => {
-                    root.close();
-                    SongMenu.play-on();
-                }
-            }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: MenuIcons.people;
-                label: @tr("Listen together…");
-                clicked => {
-                    root.close();
-                    SongMenu.listen-together();
-                }
-            }
-            Divider { }
-            MenuItem {
-                visible: SongMenu.library > 0;
-                height: self.visible ? root.row-h : 0px;
-                enabled: root.open;
-                icon: SongMenu.library == 2 ? Icons.bookmark-filled : Icons.bookmark;
-                icon-filled: SongMenu.library == 2;
-                label: SongMenu.library == 2 ? @tr("Remove from library") : @tr("Save to library");
-                clicked => {
-                    SongMenu.save(SongMenu.track.id, SongMenu.library != 2);
-                    root.close();
-                }
-            }
-            MenuItem {
-                height: root.row-h;
-                enabled: root.open;
-                icon: MenuIcons.link;
-                label: @tr("Copy link");
-                clicked => {
-                    SongMenu.copy-link(SongMenu.track.id);
-                    root.close();
-                }
-            }
-        }
-
-        // The song's plays on this PC, under the actions.
-        Divider {
-            visible: root.foot-h > 0;
-            x: 0;
-            y: Theme.s2 + root.head-h + 9px + root.actions-h;
-            width: parent.width;
-        }
-        Body {
-            visible: root.foot-h > 0;
-            x: Theme.s2 + 8px;
-            y: Theme.s2 + root.head-h + 9px + root.actions-h + 9px;
-            width: parent.width - 2 * Theme.s2 - 16px;
-            height: 28px;
-            vertical-alignment: center;
-            text: SongMenu.stats-line;
-            font-size: Theme.t-meta;
-            color: Theme.text2;
-        }
-
-        if SongMenu.choosing: Rectangle {
-            // The playlist list slides in from the right.
-            property <bool> in: false;
-            init => { self.in = true; }
-            x: Theme.s2 + (self.in || !Theme.moving ? 0px : 12px);
-            opacity: self.in ? 1 : 0;
-            animate x, opacity { duration: Theme.t-menu; easing: Curves.ease-out; }
-            y: Theme.s2 + root.head-h + 9px;
-            width: parent.width - 2 * Theme.s2;
-            height: root.list-head + root.list-h;
-            MenuItem {
-                enabled: root.open;
-                x: 0;
-                y: 0;
-                width: parent.width;
-                icon: Icons.chevron-left;
-                label: @tr("Add to playlist");
-                clicked => {
-                    if SongMenu.picked {
-                        root.close();
-                    } else {
-                        SongMenu.choosing = false;
-                    }
-                }
-            }
-            // A new playlist with this song in it: the menu closes for New playlist's dialog.
-            Rectangle {
-                y: 36px;
-                height: 40px;
-                border-radius: Theme.r-s;
-                background: Theme.state(nta.pressed, nta.has-hover);
-                animate background { duration: Theme.t-hover; }
-                accessible-role: button;
-                accessible-label: @tr("New playlist…");
-                accessible-action-default => { root.new-playlist(); }
-                nta := TouchArea {
-                    enabled: root.open;
-                    mouse-cursor: pointer;
-                    clicked => { root.new-playlist(); }
-                }
-                Rectangle {
-                    x: 7px;
-                    width: 24px;
-                    height: 24px;
-                    border-radius: Theme.r-s;
-                    background: Theme.cover-empty;
-                    Icon {
-                        width: 16px;
-                        height: 16px;
-                        commands: Icons.plus;
-                        stroke: Theme.text2;
-                    }
-                }
-                Body {
-                    x: 40px;
-                    width: parent.width - 48px;
-                    height: parent.height;
-                    text: @tr("New playlist…");
-                    vertical-alignment: center;
-                }
-            }
-            Divider {
-                y: 76px;
-                width: parent.width;
-            }
-            Body {
-                visible: SongMenu.playlists.length == 0;
-                x: 40px;
-                y: root.list-head;
-                width: parent.width - 48px;
-                height: 40px;
-                text: @tr("No playlists yet");
-                color: Theme.text3;
-                vertical-alignment: center;
-            }
-            ListView {
-                x: 0;
-                y: root.list-head;
-                width: parent.width;
-                height: root.list-h;
-                for p in SongMenu.playlists: Rectangle {
-                    height: 40px;
-                    border-radius: Theme.r-s;
-                    background: Theme.state(pta.pressed, pta.has-hover);
-                    animate background { duration: Theme.t-hover; }
-                    accessible-role: button;
-                    accessible-label: p.title;
-                    accessible-action-default => {
-                        SongMenu.add-to-playlist(SongMenu.track.id, p.id);
-                        root.close();
-                    }
-                    pta := TouchArea {
-                        enabled: root.open;
-                        mouse-cursor: pointer;
-                        clicked => {
-                            SongMenu.add-to-playlist(SongMenu.track.id, p.id);
-                            root.close();
+            if SongMenu.choosing: Rectangle {
+                // The playlist list slides in from the right.
+                property <bool> in: false;
+                init => { self.in = true; }
+                // A playlist the keys reach scrolls into the list's view first: its row is
+                // made only there.
+                property <int> keyed-list: root.list-at - 2;
+                changed keyed-list => {
+                    if self.keyed-list >= 0 {
+                        let top = self.keyed-list * 40px;
+                        if top + plist.content-y < 0 {
+                            plist.content-y = -top;
+                        } else if top + 40px + plist.content-y > root.list-h {
+                            plist.content-y = root.list-h - top - 40px;
                         }
                     }
-                    Cover {
+                }
+                x: Theme.s2 + (self.in || !Theme.moving ? 0px : 12px);
+                opacity: self.in ? 1 : 0;
+                animate x, opacity { duration: Theme.t-menu; easing: Curves.ease-out; }
+                y: Theme.s2 + root.head-h + 9px;
+                width: parent.width - 2 * Theme.s2;
+                height: root.list-head + root.list-h;
+                MenuItem {
+                    enabled: root.open;
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    keyed: root.list-at == 0;
+                    icon: Icons.chevron-left;
+                    label: @tr("Add to playlist");
+                    clicked => {
+                        if SongMenu.picked {
+                            root.close();
+                        } else {
+                            root.choose(false);
+                        }
+                    }
+                }
+                // A new playlist with this song in it: the menu closes for New playlist's dialog.
+                Rectangle {
+                    y: 36px;
+                    height: 40px;
+                    border-radius: Theme.r-s;
+                    background: Theme.state(nta.pressed, nta.has-hover);
+                    animate background { duration: Theme.t-hover; }
+                    accessible-role: button;
+                    accessible-label: @tr("New playlist…");
+                    accessible-action-default => { root.new-playlist(); }
+                    ItemKeys {
+                        keyed: root.list-at == 1;
+                        enabled: root.open;
+                        pick => { root.new-playlist(); }
+                    }
+                    nta := TouchArea {
+                        enabled: root.open;
+                        mouse-cursor: pointer;
+                        clicked => { root.new-playlist(); }
+                    }
+                    Rectangle {
                         x: 7px;
                         width: 24px;
                         height: 24px;
-                        radius: Theme.r-s;
-                        source: p.cover;
+                        border-radius: Theme.r-s;
+                        background: Theme.cover-empty;
+                        Icon {
+                            width: 16px;
+                            height: 16px;
+                            commands: Icons.plus;
+                            stroke: Theme.text2;
+                        }
                     }
                     Body {
                         x: 40px;
                         width: parent.width - 48px;
                         height: parent.height;
-                        text: p.title;
+                        text: @tr("New playlist…");
                         vertical-alignment: center;
+                    }
+                }
+                Divider {
+                    y: 76px;
+                    width: parent.width;
+                }
+                Body {
+                    visible: SongMenu.playlists.length == 0;
+                    x: 40px;
+                    y: root.list-head;
+                    width: parent.width - 48px;
+                    height: 40px;
+                    text: @tr("No playlists yet");
+                    color: Theme.text3;
+                    vertical-alignment: center;
+                }
+                plist := ListView {
+                    x: 0;
+                    y: root.list-head;
+                    width: parent.width;
+                    height: root.list-h;
+                    for p[i] in SongMenu.playlists: Rectangle {
+                        height: 40px;
+                        border-radius: Theme.r-s;
+                        background: Theme.state(pta.pressed, pta.has-hover);
+                        animate background { duration: Theme.t-hover; }
+                        accessible-role: button;
+                        accessible-label: p.title;
+                        accessible-action-default => {
+                            SongMenu.add-to-playlist(SongMenu.track.id, p.id);
+                            root.close();
+                        }
+                        ItemKeys {
+                            keyed: root.list-at == i + 2;
+                            enabled: root.open;
+                            pick => {
+                                SongMenu.add-to-playlist(SongMenu.track.id, p.id);
+                                root.close();
+                            }
+                        }
+                        pta := TouchArea {
+                            enabled: root.open;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                SongMenu.add-to-playlist(SongMenu.track.id, p.id);
+                                root.close();
+                            }
+                        }
+                        Cover {
+                            x: 7px;
+                            width: 24px;
+                            height: 24px;
+                            radius: Theme.r-s;
+                            source: p.cover;
+                        }
+                        Body {
+                            x: 40px;
+                            width: parent.width - 48px;
+                            height: parent.height;
+                            text: p.title;
+                            vertical-alignment: center;
+                        }
                     }
                 }
             }

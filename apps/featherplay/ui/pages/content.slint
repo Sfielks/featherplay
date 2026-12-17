@@ -984,6 +984,7 @@ export component CollectionHeader inherits Rectangle {
             height: 40px;
             icon: Icons.more;
             label: @tr("More");
+            opens-menu: true;
             tint: Theme.text1;
             enabled: (root.enabled || !root.plays) && root.more-enabled;
             clicked => { root.open-more(); }

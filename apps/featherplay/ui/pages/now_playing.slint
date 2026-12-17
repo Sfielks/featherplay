@@ -1333,6 +1333,7 @@ export component NowPlayingPage inherits Rectangle {
                     tint: root.ink2;
                     icon: Icons.more;
                     label: @tr("More");
+                    opens-menu: true;
                     filled: true;
                     clicked => {
                         NowPlayingData.more(self.absolute-position.x + self.width - 4px, self.absolute-position.y + self.height, self.absolute-position.y);

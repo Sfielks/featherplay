@@ -258,22 +258,22 @@ msgstr ""
 #: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524
 #: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524 ui/pages/artist.slint:178
 #: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:23
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:23
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:24
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:524 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:24
 msgid "Play"
 msgstr ""
 
 #: ../../crates/platform/src/common/tray.rs:198
 #: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289
 #: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:447
-#: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:447 ui/parts/rows.slint:235 ui/song_menu.slint:359
+#: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:447 ui/parts/rows.slint:235 ui/song_menu.slint:401
 msgid "Like"
 msgstr ""
 
 #: ../../crates/platform/src/common/tray.rs:206
 #: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524
 #: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524 ui/pages/home/hero.slint:600
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524 ui/pages/home/hero.slint:600 ui/parts/buttons.slint:23
+#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524 ui/pages/home/hero.slint:600 ui/parts/buttons.slint:24
 msgid "Pause"
 msgstr ""
 
@@ -444,15 +444,15 @@ msgid_plural "Remove dislikes from {n} songs on {}?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/album_actions.rs:290 ui/album_menu.slint:141
+#: src/album_actions.rs:290 ui/album_menu.slint:146
 msgid "Remove likes"
 msgstr ""
 
-#: src/album_actions.rs:291 ui/song_menu.slint:369
+#: src/album_actions.rs:291 ui/song_menu.slint:412
 msgid "Dislike"
 msgstr ""
 
-#: src/album_actions.rs:292 ui/album_menu.slint:154
+#: src/album_actions.rs:292 ui/album_menu.slint:161
 msgid "Remove dislikes"
 msgstr ""
 
@@ -639,7 +639,7 @@ msgid "Artist"
 msgstr ""
 
 #: src/library_list.rs:306 src/pages/discography.rs:243
-#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1397
+#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1398
 msgid "Single"
 msgstr ""
 
@@ -861,7 +861,7 @@ msgid "Podcast"
 msgstr ""
 
 #. Two or more say how many.
-#: src/pages/content.rs:697 ui/pages/playlist.slint:614 ui/song_menu.slint:293
+#: src/pages/content.rs:697 ui/pages/playlist.slint:640 ui/song_menu.slint:331
 msgid "{n} song"
 msgid_plural "{n} songs"
 msgstr[0] ""
@@ -899,12 +899,12 @@ msgstr ""
 msgid "The music service sent something unexpected."
 msgstr ""
 
-#: src/pages/discography.rs:129 ui/pages/artist.slint:363
-#: src/pages/discography.rs:129 ui/pages/artist.slint:363 ui/pages/search.slint:61 ui/sidebar.slint:500
+#: src/pages/discography.rs:129 ui/pages/artist.slint:364
+#: src/pages/discography.rs:129 ui/pages/artist.slint:364 ui/pages/search.slint:61 ui/sidebar.slint:500
 msgid "Albums"
 msgstr ""
 
-#: src/pages/discography.rs:131 ui/pages/artist.slint:387
+#: src/pages/discography.rs:131 ui/pages/artist.slint:388
 msgid "Singles & EPs"
 msgstr ""
 
@@ -949,8 +949,8 @@ msgstr ""
 msgid "Couldn't load related tracks"
 msgstr ""
 
-#: src/pages/playlist.rs:252 ui/pages/artist.slint:411
-#: src/pages/playlist.rs:252 ui/pages/artist.slint:411
+#: src/pages/playlist.rs:252 ui/pages/artist.slint:412
+#: src/pages/playlist.rs:252 ui/pages/artist.slint:412
 msgid "Videos"
 msgstr ""
 
@@ -1328,7 +1328,7 @@ msgid "Listen together, room, host, control, pause, skip"
 msgstr ""
 
 #: src/pages/settings/search.rs:304 ui/pages/settings/playback.slint:342
-#: src/pages/settings/search.rs:304 ui/pages/settings/playback.slint:342 ui/together.slint:517
+#: src/pages/settings/search.rs:304 ui/pages/settings/playback.slint:342 ui/together.slint:551
 msgid "Skip songs someone can't hear"
 msgstr ""
 
@@ -1490,8 +1490,8 @@ msgctxt "search keywords"
 msgid "lyrics, translation, language, target"
 msgstr ""
 
-#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1499
-#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1499
+#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1500
+#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1500
 msgid "Romanize"
 msgstr ""
 
@@ -3575,7 +3575,7 @@ msgstr ""
 #: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119
 #: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:714
 #: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:714 ui/pages/sign_in.slint:225
-#: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:714 ui/pages/sign_in.slint:225 ui/together.slint:793
+#: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:714 ui/pages/sign_in.slint:225 ui/together.slint:831
 msgid "Why?"
 msgstr ""
 
@@ -3845,7 +3845,7 @@ msgid "You, host"
 msgstr ""
 
 #: src/together.rs:363 src/together.rs:413 src/together.rs:600
-#: src/together.rs:363 src/together.rs:413 src/together.rs:600 ui/together.slint:671
+#: src/together.rs:363 src/together.rs:413 src/together.rs:600 ui/together.slint:709
 msgid "Host"
 msgstr ""
 
@@ -3980,7 +3980,7 @@ msgstr ""
 msgid "Paused for you. The room plays on."
 msgstr ""
 
-#: src/together.rs:580 ui/together.slint:502
+#: src/together.rs:580 ui/together.slint:534
 msgid "Catch up"
 msgstr ""
 
@@ -4000,7 +4000,7 @@ msgstr ""
 msgid "Lost the room. Your music keeps playing."
 msgstr ""
 
-#: src/together.rs:595 ui/together.slint:492
+#: src/together.rs:595 ui/together.slint:523
 msgid "Rejoin"
 msgstr ""
 
@@ -4024,46 +4024,46 @@ msgstr ""
 msgid "The update couldn't start"
 msgstr ""
 
-#: ui/account_menu.slint:135
+#: ui/account_menu.slint:145
 msgid "{}, current account"
 msgstr ""
 
-#: ui/account_menu.slint:261
+#: ui/account_menu.slint:287
 msgid "Account menu"
 msgstr ""
 
-#: ui/account_menu.slint:281
+#: ui/account_menu.slint:300
 msgid "Accounts"
 msgstr ""
 
-#: ui/account_menu.slint:294
+#: ui/account_menu.slint:313
 msgid "Loading your accounts…"
 msgstr ""
 
-#: ui/account_menu.slint:295
+#: ui/account_menu.slint:314
 msgid "No accounts to show"
 msgstr ""
 
-#: ui/account_menu.slint:326
+#: ui/account_menu.slint:358
 msgid "Switch Google account"
 msgstr ""
 
-#: ui/account_menu.slint:335 ui/pages/settings/account.slint:35
-#: ui/account_menu.slint:335 ui/pages/settings/account.slint:35
+#: ui/account_menu.slint:368 ui/pages/settings/account.slint:35
+#: ui/account_menu.slint:368 ui/pages/settings/account.slint:35
 msgid "Sign out"
 msgstr ""
 
-#: ui/account_menu.slint:449 ui/account_menu.slint:472
+#: ui/account_menu.slint:484 ui/account_menu.slint:507
 msgid "Choose an account"
 msgstr ""
 
-#: ui/account_menu.slint:476
+#: ui/account_menu.slint:511
 msgid ""
 "Your Google sign-in has more than one account. Pick the one featherplay "
 "uses; you can switch later from the account menu."
 msgstr ""
 
-#: ui/account_menu.slint:486
+#: ui/account_menu.slint:521
 msgctxt "Account"
 msgid "Default"
 msgstr ""
@@ -4095,32 +4095,32 @@ msgstr ""
 msgid "Not now"
 msgstr ""
 
-#: ui/album_menu.slint:112 ui/item_menu_layer.slint:67
-#: ui/album_menu.slint:112 ui/item_menu_layer.slint:67
+#: ui/album_menu.slint:122 ui/item_menu_layer.slint:75
+#: ui/album_menu.slint:122 ui/item_menu_layer.slint:75
 msgid "Album menu"
 msgstr ""
 
-#: ui/album_menu.slint:135
+#: ui/album_menu.slint:139
 msgid "Like all songs"
 msgstr ""
 
-#: ui/album_menu.slint:148
+#: ui/album_menu.slint:154
 msgid "Dislike all songs"
 msgstr ""
 
-#: ui/album_menu.slint:161 ui/item_menu_layer.slint:189
-#: ui/album_menu.slint:161 ui/item_menu_layer.slint:189 ui/playlist_menu_layer.slint:244
+#: ui/album_menu.slint:169 ui/item_menu_layer.slint:195
+#: ui/album_menu.slint:169 ui/item_menu_layer.slint:195 ui/playlist_menu_layer.slint:256
 msgid "Unpin"
 msgstr ""
 
-#: ui/album_menu.slint:161 ui/item_menu_layer.slint:189
-#: ui/album_menu.slint:161 ui/item_menu_layer.slint:189
+#: ui/album_menu.slint:169 ui/item_menu_layer.slint:195
+#: ui/album_menu.slint:169 ui/item_menu_layer.slint:195
 msgid "Pin"
 msgstr ""
 
-#: ui/album_menu.slint:170 ui/item_menu_layer.slint:200
-#: ui/album_menu.slint:170 ui/item_menu_layer.slint:200 ui/song_menu.slint:476
-#: ui/album_menu.slint:170 ui/item_menu_layer.slint:200 ui/song_menu.slint:476 ui/together.slint:633
+#: ui/album_menu.slint:179 ui/item_menu_layer.slint:207
+#: ui/album_menu.slint:179 ui/item_menu_layer.slint:207 ui/song_menu.slint:528
+#: ui/album_menu.slint:179 ui/item_menu_layer.slint:207 ui/song_menu.slint:528 ui/together.slint:671
 msgid "Copy link"
 msgstr ""
 
@@ -4186,7 +4186,7 @@ msgid "Ctrl+M"
 msgstr ""
 
 #. Its shortcut, in both windows.
-#: ui/bottom_bar.slint:525 ui/parts/buttons.slint:25 ui/shortcuts.slint:44
+#: ui/bottom_bar.slint:525 ui/parts/buttons.slint:26 ui/shortcuts.slint:44
 msgid "Space"
 msgstr ""
 
@@ -4247,8 +4247,8 @@ msgid "Ctrl+→"
 msgstr ""
 
 #: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594
-#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594 ui/play_on.slint:383
-#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594 ui/play_on.slint:383 ui/together.slint:589
+#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594 ui/play_on.slint:430
+#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594 ui/play_on.slint:430 ui/together.slint:627
 msgid "Listen together"
 msgstr ""
 
@@ -4256,7 +4256,7 @@ msgstr ""
 msgid "Shuffle or repeat is on"
 msgstr ""
 
-#: ui/choice_menu.slint:66 ui/choice_menu.slint:323
+#: ui/choice_menu.slint:68 ui/choice_menu.slint:320
 msgid "Sort by"
 msgstr ""
 
@@ -4312,47 +4312,47 @@ msgstr ""
 msgid "Turn off desktop lyrics"
 msgstr ""
 
-#: ui/item_menu_layer.slint:67 ui/playlist_menu_layer.slint:93
+#: ui/item_menu_layer.slint:75 ui/playlist_menu_layer.slint:104
 msgid "Artist menu"
 msgstr ""
 
-#: ui/item_menu_layer.slint:67 ui/playlist_menu_layer.slint:93
+#: ui/item_menu_layer.slint:75 ui/playlist_menu_layer.slint:104
 msgid "Playlist menu"
 msgstr ""
 
-#: ui/item_menu_layer.slint:152 ui/pages/content.slint:774
-#: ui/item_menu_layer.slint:152 ui/pages/content.slint:774
+#: ui/item_menu_layer.slint:155 ui/pages/content.slint:774
+#: ui/item_menu_layer.slint:155 ui/pages/content.slint:774
 msgid "Shuffle"
 msgstr ""
 
-#: ui/item_menu_layer.slint:163 ui/pages/playlist.slint:241
-#: ui/item_menu_layer.slint:163 ui/pages/playlist.slint:241 ui/playlist_menu_layer.slint:213
-#: ui/item_menu_layer.slint:163 ui/pages/playlist.slint:241 ui/playlist_menu_layer.slint:213 ui/quick_search.slint:699 ui/song_menu.slint:337
+#: ui/item_menu_layer.slint:167 ui/pages/playlist.slint:258
+#: ui/item_menu_layer.slint:167 ui/pages/playlist.slint:258 ui/playlist_menu_layer.slint:222
+#: ui/item_menu_layer.slint:167 ui/pages/playlist.slint:258 ui/playlist_menu_layer.slint:222 ui/quick_search.slint:699 ui/song_menu.slint:377
 msgid "Play next"
 msgstr ""
 
-#: ui/item_menu_layer.slint:174 ui/pages/playlist.slint:246
-#: ui/item_menu_layer.slint:174 ui/pages/playlist.slint:246 ui/song_menu.slint:347
+#: ui/item_menu_layer.slint:179 ui/pages/playlist.slint:263
+#: ui/item_menu_layer.slint:179 ui/pages/playlist.slint:263 ui/song_menu.slint:388
 msgid "Add to queue"
 msgstr ""
 
-#: ui/item_menu_layer.slint:211 ui/song_menu.slint:392
+#: ui/item_menu_layer.slint:219 ui/song_menu.slint:437
 msgid "Unblock artist"
 msgstr ""
 
-#: ui/item_menu_layer.slint:211 ui/song_menu.slint:392
+#: ui/item_menu_layer.slint:219 ui/song_menu.slint:437
 msgid "Block artist"
 msgstr ""
 
-#: ui/item_menu_layer.slint:222
+#: ui/item_menu_layer.slint:231
 msgid "Move left"
 msgstr ""
 
-#: ui/item_menu_layer.slint:233
+#: ui/item_menu_layer.slint:243
 msgid "Move right"
 msgstr ""
 
-#: ui/item_menu_layer.slint:244
+#: ui/item_menu_layer.slint:255
 msgid "Remove from Shortcuts"
 msgstr ""
 
@@ -4429,7 +4429,7 @@ msgstr ""
 msgid "Exit immersive mode"
 msgstr ""
 
-#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1520
+#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1521
 msgid "Immersive mode"
 msgstr ""
 
@@ -4592,7 +4592,7 @@ msgid "Collapse to compact"
 msgstr ""
 
 #: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:447
-#: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:447 ui/parts/rows.slint:235 ui/song_menu.slint:359
+#: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:447 ui/parts/rows.slint:235 ui/song_menu.slint:401
 msgid "Remove like"
 msgstr ""
 
@@ -4749,7 +4749,7 @@ msgstr ""
 msgid "Show all"
 msgstr ""
 
-#: ui/pages/artist.slint:186 ui/pages/artist.slint:320
+#: ui/pages/artist.slint:186 ui/pages/artist.slint:321
 msgid "Radio"
 msgstr ""
 
@@ -4759,23 +4759,23 @@ msgstr ""
 msgid "More"
 msgstr ""
 
-#: ui/pages/artist.slint:336
+#: ui/pages/artist.slint:337
 msgid "Episodes"
 msgstr ""
 
-#: ui/pages/artist.slint:336 ui/pages/stats.slint:736
+#: ui/pages/artist.slint:337 ui/pages/stats.slint:736
 msgid "Top songs"
 msgstr ""
 
-#: ui/pages/artist.slint:432
+#: ui/pages/artist.slint:433
 msgid "Podcasts"
 msgstr ""
 
-#: ui/pages/artist.slint:432
+#: ui/pages/artist.slint:433
 msgid "Featured on"
 msgstr ""
 
-#: ui/pages/artist.slint:454
+#: ui/pages/artist.slint:455
 msgid "Fans might also like"
 msgstr ""
 
@@ -4795,12 +4795,12 @@ msgstr ""
 msgid "YouTube won't play this song in featherplay right now"
 msgstr ""
 
-#: ui/pages/content.slint:706 ui/playlist_menu_layer.slint:275
-#: ui/pages/content.slint:706 ui/playlist_menu_layer.slint:275
+#: ui/pages/content.slint:706 ui/playlist_menu_layer.slint:290
+#: ui/pages/content.slint:706 ui/playlist_menu_layer.slint:290
 msgid "Remove from library"
 msgstr ""
 
-#: ui/pages/content.slint:706 ui/song_menu.slint:466
+#: ui/pages/content.slint:706 ui/song_menu.slint:517
 msgid "Save to library"
 msgstr ""
 
@@ -4970,12 +4970,12 @@ msgid "From"
 msgstr ""
 
 #: ui/pages/home/hero.slint:992 ui/pages/home/hero.slint:1091
-#: ui/pages/home/hero.slint:992 ui/pages/home/hero.slint:1091 ui/song_menu.slint:381
+#: ui/pages/home/hero.slint:992 ui/pages/home/hero.slint:1091 ui/song_menu.slint:425
 msgid "Go to artist"
 msgstr ""
 
-#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:198
-#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:198
+#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:206
+#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:206
 msgid "Go to album"
 msgstr ""
 
@@ -4983,13 +4983,13 @@ msgstr ""
 msgid "Open playlist"
 msgstr ""
 
-#: ui/pages/home/hero.slint:1069 ui/pages/playlist.slint:242
-#: ui/pages/home/hero.slint:1069 ui/pages/playlist.slint:242 ui/song_menu.slint:417 ui/song_menu.slint:519
+#: ui/pages/home/hero.slint:1069 ui/pages/playlist.slint:259
+#: ui/pages/home/hero.slint:1069 ui/pages/playlist.slint:259 ui/song_menu.slint:464 ui/song_menu.slint:585
 msgid "Add to playlist"
 msgstr ""
 
-#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:187
-#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:187
+#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:194
+#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:194
 msgid "Start radio"
 msgstr ""
 
@@ -5019,8 +5019,8 @@ msgid "Library"
 msgstr ""
 
 #: ui/pages/library.slint:278 ui/pages/library.slint:320
-#: ui/pages/library.slint:278 ui/pages/library.slint:320 ui/playlist_menu_layer.slint:369
-#: ui/pages/library.slint:278 ui/pages/library.slint:320 ui/playlist_menu_layer.slint:369 ui/sidebar.slint:542
+#: ui/pages/library.slint:278 ui/pages/library.slint:320 ui/playlist_menu_layer.slint:385
+#: ui/pages/library.slint:278 ui/pages/library.slint:320 ui/playlist_menu_layer.slint:385 ui/sidebar.slint:542
 msgid "New playlist"
 msgstr ""
 
@@ -5066,7 +5066,7 @@ msgstr ""
 msgid "No matches"
 msgstr ""
 
-#: ui/pages/library.slint:376 ui/pages/playlist.slint:395
+#: ui/pages/library.slint:376 ui/pages/playlist.slint:421
 msgid "Songs you like show up here"
 msgstr ""
 
@@ -5074,7 +5074,7 @@ msgstr ""
 msgid "Songs you save show up here"
 msgstr ""
 
-#: ui/pages/library.slint:376 ui/song_menu.slint:574
+#: ui/pages/library.slint:376 ui/song_menu.slint:645
 msgid "No playlists yet"
 msgstr ""
 
@@ -5090,7 +5090,7 @@ msgstr ""
 msgid "Nothing here has that in its title."
 msgstr ""
 
-#: ui/pages/library.slint:377 ui/pages/playlist.slint:396
+#: ui/pages/library.slint:377 ui/pages/playlist.slint:422
 msgid "Like a song with its heart to keep it here."
 msgstr ""
 
@@ -5102,8 +5102,8 @@ msgstr ""
 msgid "Find music on Home or with Search."
 msgstr ""
 
-#: ui/pages/library.slint:378 ui/pages/playlist.slint:397
-#: ui/pages/library.slint:378 ui/pages/playlist.slint:397
+#: ui/pages/library.slint:378 ui/pages/playlist.slint:423
+#: ui/pages/library.slint:378 ui/pages/playlist.slint:423
 msgid "Go to Home"
 msgstr ""
 
@@ -5217,78 +5217,78 @@ msgstr ""
 msgid "Back"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1499
+#: ui/pages/now_playing.slint:1500
 msgid "Translate to {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1500
+#: ui/pages/now_playing.slint:1501
 msgid "· This song is already in {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1500
+#: ui/pages/now_playing.slint:1501
 msgid "· A line in {} under each line"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1500
+#: ui/pages/now_playing.slint:1501
 msgid "· The lines in Latin letters"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1521
+#: ui/pages/now_playing.slint:1522
 msgid "Immersive: Karaoke"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1521
+#: ui/pages/now_playing.slint:1522
 msgid "Immersive: Regular full screen"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1522
+#: ui/pages/now_playing.slint:1523
 msgid "· Choose a mode, or exit"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1522
+#: ui/pages/now_playing.slint:1523
 msgid "· Choose a full screen mode"
 msgstr ""
 
-#: ui/pages/playlist.slint:139
+#: ui/pages/playlist.slint:140
 msgid "Find in playlist"
 msgstr ""
 
-#: ui/pages/playlist.slint:225
+#: ui/pages/playlist.slint:237
 msgid "Selected songs"
 msgstr ""
 
-#: ui/pages/playlist.slint:233
+#: ui/pages/playlist.slint:250
 msgid "{n} selected"
 msgid_plural "{n} selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/pages/playlist.slint:243 ui/pages/settings/playback.slint:291
-#: ui/pages/playlist.slint:243 ui/pages/settings/playback.slint:291
+#: ui/pages/playlist.slint:260 ui/pages/settings/playback.slint:291
+#: ui/pages/playlist.slint:260 ui/pages/settings/playback.slint:291
 msgid "Remove"
 msgstr ""
 
-#: ui/pages/playlist.slint:272
+#: ui/pages/playlist.slint:291
 msgid "Clear selection"
 msgstr ""
 
-#: ui/pages/playlist.slint:380
+#: ui/pages/playlist.slint:406
 msgid "Sign in to see your liked songs"
 msgstr ""
 
-#: ui/pages/playlist.slint:381
+#: ui/pages/playlist.slint:407
 msgid "Your account keeps the songs you like, on every device."
 msgstr ""
 
-#: ui/pages/playlist.slint:395
+#: ui/pages/playlist.slint:421
 msgid "This playlist is empty"
 msgstr ""
 
-#: ui/pages/playlist.slint:396
+#: ui/pages/playlist.slint:422
 msgid "Songs added to it show up here."
 msgstr ""
 
-#: ui/pages/playlist.slint:470
+#: ui/pages/playlist.slint:496
 msgid "No songs match “{}”"
 msgstr ""
 
@@ -5794,8 +5794,8 @@ msgstr ""
 msgid "Password"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:274 ui/playlist_menu_layer.slint:389
-#: ui/pages/settings/playback.slint:274 ui/playlist_menu_layer.slint:389
+#: ui/pages/settings/playback.slint:274 ui/playlist_menu_layer.slint:405
+#: ui/pages/settings/playback.slint:274 ui/playlist_menu_layer.slint:405
 msgid "Save"
 msgstr ""
 
@@ -5807,15 +5807,15 @@ msgstr ""
 msgid "Remove proxy credentials"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:336 ui/together.slint:662
+#: ui/pages/settings/playback.slint:336 ui/together.slint:700
 msgid "Only me"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:336 ui/together.slint:662
+#: ui/pages/settings/playback.slint:336 ui/together.slint:700
 msgid "Everyone"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:356 ui/together.slint:696
+#: ui/pages/settings/playback.slint:356 ui/together.slint:734
 msgid "How it works"
 msgstr ""
 
@@ -6406,11 +6406,11 @@ msgstr ""
 msgid "Moments"
 msgstr ""
 
-#: ui/parts/buttons.slint:284
+#: ui/parts/buttons.slint:305
 msgid "Scroll left"
 msgstr ""
 
-#: ui/parts/buttons.slint:311
+#: ui/parts/buttons.slint:332
 msgid "Scroll right"
 msgstr ""
 
@@ -6418,49 +6418,49 @@ msgstr ""
 msgid "Playing"
 msgstr ""
 
-#: ui/play_on.slint:76 ui/play_on.slint:110 ui/play_on.slint:278
+#: ui/play_on.slint:82 ui/play_on.slint:122 ui/play_on.slint:319
 msgid "Play on"
 msgstr ""
 
-#: ui/play_on.slint:316
+#: ui/play_on.slint:351
 msgid "This PC"
 msgstr ""
 
-#: ui/play_on.slint:332
+#: ui/play_on.slint:373
 msgid "On your network"
 msgstr ""
 
-#: ui/play_on.slint:338
+#: ui/play_on.slint:379
 msgid "A few seconds behind"
 msgstr ""
 
-#: ui/play_on.slint:349
+#: ui/play_on.slint:396
 msgid "Looking for speakers…"
 msgstr ""
 
-#: ui/play_on.slint:364
+#: ui/play_on.slint:411
 msgid "No speakers found. They need to be on the same network as this PC."
 msgstr ""
 
-#: ui/play_on.slint:389
+#: ui/play_on.slint:436
 msgid "Room {}"
 msgstr ""
 
-#: ui/play_on.slint:390
+#: ui/play_on.slint:437
 msgid "In a room with {n} person"
 msgid_plural "In a room with {n} people"
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/play_on.slint:400
+#: ui/play_on.slint:448
 msgid "Start a room"
 msgstr ""
 
-#: ui/play_on.slint:401
+#: ui/play_on.slint:449
 msgid "Friends hear what you play, as you play it"
 msgstr ""
 
-#: ui/play_on.slint:410 ui/together.slint:707
+#: ui/play_on.slint:459 ui/together.slint:745
 msgid "Join a room"
 msgstr ""
 
@@ -6488,75 +6488,75 @@ msgstr ""
 msgid "2×"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:259
+#: ui/playlist_menu_layer.slint:272
 msgid "Rename…"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:267
+#: ui/playlist_menu_layer.slint:281
 msgid "Delete…"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:350
+#: ui/playlist_menu_layer.slint:366
 msgid "Rename playlist"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:351
+#: ui/playlist_menu_layer.slint:367
 msgid "Rename"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:358 ui/playlist_menu_layer.slint:378
-#: ui/playlist_menu_layer.slint:358 ui/playlist_menu_layer.slint:378
+#: ui/playlist_menu_layer.slint:374 ui/playlist_menu_layer.slint:394
+#: ui/playlist_menu_layer.slint:374 ui/playlist_menu_layer.slint:394
 msgid "Name"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:359 ui/playlist_menu_layer.slint:379
-#: ui/playlist_menu_layer.slint:359 ui/playlist_menu_layer.slint:379
+#: ui/playlist_menu_layer.slint:375 ui/playlist_menu_layer.slint:395
+#: ui/playlist_menu_layer.slint:375 ui/playlist_menu_layer.slint:395
 msgid "Playlist name"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:370
+#: ui/playlist_menu_layer.slint:386
 msgid "“{}” goes in first."
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:371
+#: ui/playlist_menu_layer.slint:387
 msgid "Create"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:387
+#: ui/playlist_menu_layer.slint:403
 msgid "Save Up next as a playlist"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:388
+#: ui/playlist_menu_layer.slint:404
 msgid "{n} song, from the one playing to the end of the queue."
 msgid_plural "{n} songs, from the one playing to the end of the queue."
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/playlist_menu_layer.slint:408
+#: ui/playlist_menu_layer.slint:424
 msgid "Who can see it"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:416
+#: ui/playlist_menu_layer.slint:432
 msgid "Private"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:416
+#: ui/playlist_menu_layer.slint:432
 msgid "Unlisted"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:416
+#: ui/playlist_menu_layer.slint:432
 msgid "Public"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:425
+#: ui/playlist_menu_layer.slint:441
 msgid "Delete “{}”?"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:426
+#: ui/playlist_menu_layer.slint:442
 msgid "It's removed from your library on every device. This can't be undone."
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:427
+#: ui/playlist_menu_layer.slint:443
 msgid "Delete"
 msgstr ""
 
@@ -6781,131 +6781,131 @@ msgstr ""
 msgid "+15 min"
 msgstr ""
 
-#: ui/song_menu.slint:254
+#: ui/song_menu.slint:296
 msgid "Song menu"
 msgstr ""
 
-#: ui/song_menu.slint:317
+#: ui/song_menu.slint:356
 msgid "Search for this song"
 msgstr ""
 
-#: ui/song_menu.slint:443
+#: ui/song_menu.slint:492
 msgid "Play on…"
 msgstr ""
 
-#: ui/song_menu.slint:453
+#: ui/song_menu.slint:503
 msgid "Listen together…"
 msgstr ""
 
-#: ui/song_menu.slint:536 ui/song_menu.slint:560
+#: ui/song_menu.slint:602 ui/song_menu.slint:631
 msgid "New playlist…"
 msgstr ""
 
-#: ui/together.slint:359
+#: ui/together.slint:386
 msgid "Remove {}"
 msgstr ""
 
-#: ui/together.slint:510 ui/together.slint:632
+#: ui/together.slint:543 ui/together.slint:670
 msgid "Copied"
 msgstr ""
 
-#: ui/together.slint:510
+#: ui/together.slint:543
 msgid "Copy invite link"
 msgstr ""
 
-#: ui/together.slint:518
+#: ui/together.slint:552
 msgid "On: skipped when most can't hear it"
 msgstr ""
 
-#: ui/together.slint:518
+#: ui/together.slint:552
 msgid "Off: they sit it out and rejoin"
 msgstr ""
 
-#: ui/together.slint:523
+#: ui/together.slint:558
 msgid "Lock the room"
 msgstr ""
 
-#: ui/together.slint:524
+#: ui/together.slint:559
 msgid "Lock the room to keep them out"
 msgstr ""
 
-#: ui/together.slint:524
+#: ui/together.slint:559
 msgid "No one new can join"
 msgstr ""
 
-#: ui/together.slint:532
+#: ui/together.slint:568
 msgid "End the room"
 msgstr ""
 
-#: ui/together.slint:532
+#: ui/together.slint:568
 msgid "Leave the room"
 msgstr ""
 
-#: ui/together.slint:577 ui/together.slint:668 ui/together.slint:726
+#: ui/together.slint:615 ui/together.slint:706 ui/together.slint:764
 msgid "Your name in the room"
 msgstr ""
 
-#: ui/together.slint:590
+#: ui/together.slint:628
 msgid ""
 "Send this to friends. They hear what you play, at the same moment, each from "
 "their own app."
 msgstr ""
 
-#: ui/together.slint:622
+#: ui/together.slint:660
 msgid "Opening the room…"
 msgstr ""
 
-#: ui/together.slint:642
+#: ui/together.slint:680
 msgid "Or read out the code"
 msgstr ""
 
-#: ui/together.slint:659
+#: ui/together.slint:697
 msgid "Who can pause and skip"
 msgstr ""
 
-#: ui/together.slint:660
+#: ui/together.slint:698
 msgid "Anyone can pause for themselves."
 msgstr ""
 
-#: ui/together.slint:669
+#: ui/together.slint:707
 msgid "Left empty, friends see “Host”."
 msgstr ""
 
-#: ui/together.slint:688
+#: ui/together.slint:726
 msgid ""
 "Only the song, the position, play or pause and this name pass through "
 "featherplay's relay."
 msgstr ""
 
-#: ui/together.slint:708
+#: ui/together.slint:746
 msgid "Paste the link a friend sent, or type their code."
 msgstr ""
 
-#: ui/together.slint:709
+#: ui/together.slint:747
 msgid "Link or code"
 msgstr ""
 
-#: ui/together.slint:710
+#: ui/together.slint:748
 msgid "ABCD-1234 or a featherplay.candygoogy.dev/join link"
 msgstr ""
 
-#: ui/together.slint:713
+#: ui/together.slint:751
 msgid "Joining…"
 msgstr ""
 
-#: ui/together.slint:713 ui/together.slint:739
+#: ui/together.slint:751 ui/together.slint:777
 msgid "Join"
 msgstr ""
 
-#: ui/together.slint:727
+#: ui/together.slint:765
 msgid "Optional. Left empty, you're “Guest 2”."
 msgstr ""
 
-#: ui/together.slint:729
+#: ui/together.slint:767
 msgid "Guest"
 msgstr ""
 
-#: ui/together.slint:777
+#: ui/together.slint:815
 msgid "Sitting this one out"
 msgstr ""
 

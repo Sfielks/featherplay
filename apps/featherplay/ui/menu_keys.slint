@@ -1,0 +1,223 @@
+// The keyboard in every in-window menu and popup: one piece for all of them. Slint 1.19 has
+// no focus-next, so a menu counts its live rows (`MenuKeys.rows`) and keeps the keyboard's
+// row (`at`); each row knows its place (`ItemKeys.keyed`) and takes the keys itself when it's
+// the one, so a screen reader follows the real focus and reads the row's own role and label.
+// Hidden and disabled rows take no place: Up, Down, Tab and Shift+Tab step over them, wrapping
+// at the ends; Home and End go to the first and last; Enter or Space picks; Escape closes
+// (`escape`). Opened from the keyboard, the first live row has the keys; opened with the
+// mouse, none does and no ring shows until a key is pressed. What opened the menu
+// (`MenuOpener`) gets the keys back when it closes (`MenuFocus`), its ring showing if a key
+// closed it.
+import { Theme } from "theme.slint";
+
+// Which opener a menu came from, and the keys going back to it.
+export global MenuFocus {
+    // Set by an opener just before it opens its menu (`claim`), taken by the menu as it opens
+    // (`MenuKeys.start`): an opener's id, 0 for none.
+    out property <int> pending;
+    out property <bool> pending-key;
+    property <int> last-id;
+    // Where the keys go back (an opener's id), counted so the same opener can take them
+    // twice in a row, and whether a key closed the menu (its ring shows).
+    out property <int> back-to;
+    out property <int> backs;
+    out property <bool> back-key;
+    // A new opener's id.
+    public function new-id() -> int {
+        self.last-id += 1;
+        return self.last-id;
+    }
+    public function claim(id: int, by-key: bool) {
+        self.pending = id;
+        self.pending-key = by-key;
+    }
+    public function give-back(id: int, by-key: bool) {
+        if id > 0 {
+            self.back-to = id;
+            self.back-key = by-key;
+            self.backs += 1;
+        }
+    }
+}
+
+// Where a key moves the keyboard's row among `rows` live rows, from `at` (-1: none yet, so
+// Down and Tab go to the first, Up and Shift+Tab to the last); -1 for a key that doesn't move.
+export global MenuSteps {
+    public pure function step(key: string, shift: bool, at: int, rows: int) -> int {
+        if rows <= 0 {
+            return -1;
+        }
+        if key == Key.DownArrow || (key == Key.Tab && !shift) {
+            return at < 0 ? 0 : mod(at + 1, rows);
+        }
+        if key == Key.UpArrow || key == Key.Backtab || (key == Key.Tab && shift) {
+            return at < 0 ? rows - 1 : mod(at - 1 + rows, rows);
+        }
+        if key == Key.Home {
+            return 0;
+        }
+        if key == Key.End {
+            return rows - 1;
+        }
+        return -1;
+    }
+}
+
+// A menu's keys: put round its rows, so what a row doesn't take comes here. Open it with
+// `start` and close it with `finish`. A `toolbar` (the playlist's selection bar) isn't opened:
+// Tab gives it the keys, on its first action, Left and Right move along it, and Tab and Shift+Tab
+// go on out of it.
+export component MenuKeys inherits FocusScope {
+    in property <bool> toolbar;
+    // The live rows, each an `ItemKeys` with its place `0..rows`.
+    in property <int> rows;
+    // The keyboard's row; -1 for none.
+    in-out property <int> at: -1;
+    // Where the first key steps from while no row has the keys (-1: the ends).
+    in property <int> from: -1;
+    // What opened it (an opener's id, 0 for none), and whether it was a key.
+    out property <int> opener;
+    out property <bool> by-key;
+    callback escape();
+    focus-on-click: false;
+    focus-on-tab-navigation: root.toolbar;
+    focus-gained(reason) => {
+        if root.toolbar && reason == FocusReason.tab-navigation {
+            root.at = 0;
+        }
+    }
+    // Opening: the keys come here, and from the keyboard on to row `first` (the first live
+    // row by default).
+    public function start() {
+        root.start-at(MenuFocus.pending-key, 0);
+    }
+    public function start-at(by-key: bool, first: int) {
+        root.opener = MenuFocus.pending;
+        root.by-key = by-key;
+        MenuFocus.claim(0, false);
+        root.at = -1;
+        root.focus();
+        if by-key && root.rows > 0 {
+            root.at = max(0, min(root.rows - 1, first));
+        }
+    }
+    // Closing: the keys leave the rows; back to the opener with `back`, else they wait here
+    // for what the pick opens to take them.
+    public function finish(back: bool, by-key: bool) {
+        root.at = -1;
+        root.focus();
+        if back {
+            MenuFocus.give-back(root.opener, by-key);
+        }
+        root.opener = 0;
+    }
+    key-pressed(e) => {
+        if e.text == Key.Escape {
+            root.escape();
+            return accept;
+        }
+        if root.toolbar && (e.text == Key.Tab || e.text == Key.Backtab || e.text == Key.UpArrow || e.text == Key.DownArrow) {
+            return reject;
+        }
+        let key = !root.toolbar ? e.text : (e.text == Key.LeftArrow ? Key.UpArrow : (e.text == Key.RightArrow ? Key.DownArrow : e.text));
+        let to = MenuSteps.step(key, e.modifiers.shift, root.at < 0 ? root.from : root.at, root.rows);
+        if to >= 0 {
+            root.at = to;
+            return accept;
+        }
+        // Enter with no row yet: nothing to pick. Space still plays and pauses.
+        if e.text == Key.Return {
+            return accept;
+        }
+        reject
+    }
+}
+
+// A row's keys, inside the row: it takes them while it's the keyboard's row (`keyed`), shows
+// Settings' ring (inside the row, so a menu's clip keeps it), and Enter or Space picks it.
+// Off (`enabled`), it never picks, as a row folding away with its menu.
+export component ItemKeys inherits FocusScope {
+    in property <bool> keyed;
+    in property <length> radius: Theme.r-s;
+    callback pick();
+    // The keys went elsewhere than another row (a toolbar's, as Tab takes them out of it).
+    callback left();
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    changed keyed => {
+        if root.keyed {
+            root.focus();
+        }
+    }
+    init => {
+        if root.keyed {
+            root.focus();
+        }
+    }
+    focus-lost(reason) => {
+        if reason != FocusReason.programmatic {
+            root.left();
+        }
+    }
+    key-pressed(e) => {
+        if e.text == Key.Return || e.text == " " {
+            if root.enabled {
+                root.pick();
+            }
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        visible: root.has-focus && root.keyed;
+        border-radius: root.radius;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+}
+
+// What opens a menu, as a tab stop: Settings' ring round it once the keyboard gives it the
+// keys (not after a click); Enter or Alt+Down open the menu (`open`). Space stays the
+// window's play key, as on Settings' switches. The owner gives it an id (`MenuFocus.new-id`)
+// and claims the menu with it on a click too (`MenuFocus.claim(id, false)`), so the keys
+// come back here however the menu was opened.
+export component MenuOpener inherits FocusScope {
+    // Its id (`MenuFocus.new-id`).
+    in property <int> opener;
+    // The ring's corner (it stands 3 px out of the owner).
+    in property <length> radius: (self.height + 6px) / 2;
+    callback open();
+    property <bool> ring;
+    property <int> backs: MenuFocus.backs;
+    changed backs => {
+        if MenuFocus.back-to == root.opener {
+            root.focus();
+            root.ring = MenuFocus.back-key;
+        }
+    }
+    focus-on-click: false;
+    focus-gained(reason) => {
+        root.ring = reason == FocusReason.tab-navigation;
+    }
+    focus-lost => {
+        root.ring = false;
+    }
+    key-pressed(e) => {
+        if e.text == Key.Return || (e.modifiers.alt && e.text == Key.DownArrow) {
+            MenuFocus.claim(root.opener, true);
+            root.open();
+            return accept;
+        }
+        reject
+    }
+    Rectangle {
+        visible: root.has-focus && root.ring;
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        border-radius: root.radius;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+}

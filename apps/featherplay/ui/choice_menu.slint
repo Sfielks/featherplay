@@ -2,13 +2,14 @@
 // with `ChoiceMenu.show`, and `ChoiceMenuLayer` in app.slint draws it over everything, in the
 // song menu's style (`MenuPanel`, which unfolds it from the dropdown, and its dismissal),
 // under the dropdown and lined up with it, or above it where the player bar is in the way. A check marks the choice picked;
-// a click or Enter picks one, which goes to the setting's own callback (`pick`). Up, Down, Home
-// and End move the keyboard's row; Escape, Tab and a click outside close it, and the keys go
-// back to the dropdown. The sort pill that opens it with sort orders (`SortPill`) is here too.
+// a click, Enter or Space picks one, which goes to the setting's own callback (`pick`). The
+// keys are every menu's (`MenuKeys`): opened from the keyboard, the pick has them; Up, Down,
+// Tab, Home and End move from it; Escape and a click outside close it, and the keys go back
+// to the dropdown. The sort pill that opens it with sort orders (`SortPill`) is here too.
 import { Theme, Icons } from "theme.slint";
 import { Body, Icon } from "parts.slint";
 import { MenuPanel } from "menu_panel.slint";
-import { ListKeys } from "account_menu.slint";
+import { MenuKeys, ItemKeys } from "menu_keys.slint";
 import { Nav, PageKind } from "nav.slint";
 import { SettingId, SettingsData } from "pages/settings/data.slint";
 import { DiscographyData } from "pages/discography/data.slint";
@@ -52,7 +53,8 @@ export global ChoiceMenu {
         self.choices = choices;
         self.details = details;
         self.selected = selected;
-        self.focused = by-key ? selected : -1;
+        // The layer puts the keys on the pick as it opens (`MenuKeys.start-at`).
+        self.focused = -1;
         self.anchor-x = x;
         self.anchor-y = y;
         self.anchor-w = w;
@@ -112,6 +114,7 @@ component ChoiceItem inherits Rectangle {
     // Off while the menu fades out, so a click then does nothing.
     in property <bool> enabled;
     callback clicked();
+    callback key-picked();
     min-height: root.detail == "" ? 40px : 52px;
     border-radius: 8px;
     // Animated as a private property: a root animating a public one is copied into each use.
@@ -125,6 +128,12 @@ component ChoiceItem inherits Rectangle {
     accessible-item-index: root.index;
     accessible-item-count: root.count;
     accessible-action-default => { root.clicked(); }
+    ItemKeys {
+        keyed: root.keyed;
+        enabled: root.enabled;
+        radius: 8px;
+        pick => { root.key-picked(); }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
@@ -182,7 +191,9 @@ export component ChoiceMenuLayer inherits Rectangle {
     changed open => {
         if root.open {
             scroller.content-y = 0;
-            keys.focus();
+            keys.start-at(ChoiceMenu.by-key, ChoiceMenu.selected);
+        } else {
+            ChoiceMenu.focused = -1;
         }
     }
     // Its page left by a key (Alt+Left) while it was open.
@@ -229,56 +240,42 @@ export component ChoiceMenuLayer inherits Rectangle {
 
         // Swallows clicks on the panel's padding.
         TouchArea { enabled: root.open; }
-        keys := FocusScope {
-            enabled: root.open;
-            key-pressed(e) => {
-                if e.text == Key.Escape || e.text == Key.Tab || e.text == Key.Backtab {
-                    root.close-by-key();
-                    return accept;
-                }
-                if e.text == Key.Return {
-                    // A pick folds it as a click's does.
-                    if ChoiceMenu.focused >= 0 {
-                        ChoiceMenu.pick(ChoiceMenu.focused, true);
-                    } else {
-                        root.close-by-key();
-                    }
-                    return accept;
-                }
-                // From the pick, after a click opened it.
-                let to = ListKeys.step(e.text, ChoiceMenu.focused >= 0 ? ChoiceMenu.focused : ChoiceMenu.selected, ChoiceMenu.choices.length);
-                if to >= 0 {
-                    ChoiceMenu.focused = to;
-                    return accept;
-                }
-                reject
-            }
-        }
-        // A long list (many output devices) scrolls in the room there is.
-        scroller := Flickable {
-            x: root.pad;
-            y: root.pad;
-            width: parent.width - 2 * root.pad;
-            height: parent.height - 2 * root.pad;
-            content-height: items.preferred-height;
-            items := VerticalLayout {
-                width: scroller.width;
-                height: self.preferred-height;
-                for c[i] in ChoiceMenu.choices: ChoiceItem {
-                    label: c;
-                    detail: i < ChoiceMenu.details.length ? ChoiceMenu.details[i] : "";
-                    on: i == ChoiceMenu.selected;
-                    keyed: i == ChoiceMenu.focused;
-                    index: i;
-                    count: ChoiceMenu.choices.length;
-                    enabled: root.open;
-                    changed keyed => {
-                        if self.keyed {
-                            root.reveal(self.y, self.height);
+        // A key after a click opened it moves from the pick.
+        keys := MenuKeys {
+            rows: ChoiceMenu.choices.length;
+            at <=> ChoiceMenu.focused;
+            from: ChoiceMenu.selected;
+            escape => { root.close-by-key(); }
+            // A long list (many output devices) scrolls in the room there is.
+            scroller := Flickable {
+                x: root.pad;
+                y: root.pad;
+                width: parent.width - 2 * root.pad;
+                height: parent.height - 2 * root.pad;
+                content-height: items.preferred-height;
+                items := VerticalLayout {
+                    width: scroller.width;
+                    height: self.preferred-height;
+                    for c[i] in ChoiceMenu.choices: ChoiceItem {
+                        label: c;
+                        detail: i < ChoiceMenu.details.length ? ChoiceMenu.details[i] : "";
+                        on: i == ChoiceMenu.selected;
+                        keyed: i == ChoiceMenu.focused;
+                        index: i;
+                        count: ChoiceMenu.choices.length;
+                        enabled: root.open;
+                        changed keyed => {
+                            if self.keyed {
+                                root.reveal(self.y, self.height);
+                            }
                         }
-                    }
-                    clicked => {
-                        ChoiceMenu.pick(i, false);
+                        clicked => {
+                            ChoiceMenu.pick(i, false);
+                        }
+                        // A pick folds it as a click's does.
+                        key-picked => {
+                            ChoiceMenu.pick(i, true);
+                        }
                     }
                 }
             }

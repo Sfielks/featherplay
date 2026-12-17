@@ -8,6 +8,7 @@ import { Theme, Icons } from "theme.slint";
 import { MenuPanel } from "menu_panel.slint";
 import { MenuItem, Divider, MenuIcons } from "song_menu.slint";
 import { Dialog } from "pages/settings.slint";
+import { MenuKeys } from "menu_keys.slint";
 
 export enum AlbumAction { like-all, remove-likes, dislike-all, remove-dislikes }
 
@@ -70,18 +71,27 @@ export component AlbumMenuLayer inherits Rectangle {
     property <bool> live: root.open && !AlbumMenu.busy;
     changed open => {
         if root.open {
-            keys.focus();
+            keys.start();
         }
     }
+    // The keyboard's rows: the four for the songs only while they can be asked (not `busy`).
+    property <int> songs: AlbumMenu.busy ? 0 : 4;
 
-    function close() {
+    // The keys go back to what opened it (`MenuKeys.finish`).
+    function close-to(by-key: bool) {
         AlbumMenu.close();
+        keys.finish(true, by-key);
         root.closed();
     }
+    function close() {
+        root.close-to(keys.at >= 0);
+    }
     function pick(a: AlbumAction) {
+        let by-key = keys.at >= 0;
         AlbumMenu.close();
         // The dialog takes the keys; the window's get them back when it closes.
         AlbumMenu.pick(a);
+        keys.finish(!AlbumMenu.dialog, by-key);
         if !AlbumMenu.dialog {
             root.closed();
         }
@@ -93,11 +103,11 @@ export component AlbumMenuLayer inherits Rectangle {
         height: root.height;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.close();
+                root.close-to(false);
             }
         }
         scroll-event(e) => {
-            root.close();
+            root.close-to(false);
             accept
         }
     }
@@ -113,64 +123,64 @@ export component AlbumMenuLayer inherits Rectangle {
 
         // Swallows clicks on the panel's padding.
         TouchArea { enabled: root.open; }
-        keys := FocusScope {
-            enabled: root.open;
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    root.close();
-                    return accept;
-                }
-                reject
-            }
-        }
+        keys := MenuKeys {
+            rows: root.songs + 2;
+            escape => { root.close-to(true); }
 
-        VerticalLayout {
-            x: Theme.s2;
-            y: Theme.s2;
-            width: parent.width - 2 * Theme.s2;
-            height: root.h - 2 * Theme.s2;
-            MenuItem {
-                enabled: root.live;
-                icon: Icons.heart;
-                label: @tr("Like all songs");
-                clicked => { root.pick(AlbumAction.like-all); }
-            }
-            MenuItem {
-                enabled: root.live;
-                icon: AlbumIcons.unlike;
-                label: @tr("Remove likes");
-                clicked => { root.pick(AlbumAction.remove-likes); }
-            }
-            Divider { }
-            MenuItem {
-                enabled: root.live;
-                icon: Icons.dislike;
-                label: @tr("Dislike all songs");
-                clicked => { root.pick(AlbumAction.dislike-all); }
-            }
-            MenuItem {
-                enabled: root.live;
-                icon: AlbumIcons.undislike;
-                label: @tr("Remove dislikes");
-                clicked => { root.pick(AlbumAction.remove-dislikes); }
-            }
-            Divider { }
-            MenuItem {
-                enabled: root.open;
-                icon: AlbumMenu.pinned ? MenuIcons.unpin : MenuIcons.pin;
-                label: AlbumMenu.pinned ? @tr("Unpin") : @tr("Pin");
-                clicked => {
-                    AlbumMenu.pin();
-                    root.close();
+            VerticalLayout {
+                x: Theme.s2;
+                y: Theme.s2;
+                width: parent.width - 2 * Theme.s2;
+                height: root.h - 2 * Theme.s2;
+                MenuItem {
+                    enabled: root.live;
+                    keyed: root.live && keys.at == 0;
+                    icon: Icons.heart;
+                    label: @tr("Like all songs");
+                    clicked => { root.pick(AlbumAction.like-all); }
                 }
-            }
-            MenuItem {
-                enabled: root.open;
-                icon: MenuIcons.link;
-                label: @tr("Copy link");
-                clicked => {
-                    AlbumMenu.copy-link();
-                    root.close();
+                MenuItem {
+                    enabled: root.live;
+                    keyed: root.live && keys.at == 1;
+                    icon: AlbumIcons.unlike;
+                    label: @tr("Remove likes");
+                    clicked => { root.pick(AlbumAction.remove-likes); }
+                }
+                Divider { }
+                MenuItem {
+                    enabled: root.live;
+                    keyed: root.live && keys.at == 2;
+                    icon: Icons.dislike;
+                    label: @tr("Dislike all songs");
+                    clicked => { root.pick(AlbumAction.dislike-all); }
+                }
+                MenuItem {
+                    enabled: root.live;
+                    keyed: root.live && keys.at == 3;
+                    icon: AlbumIcons.undislike;
+                    label: @tr("Remove dislikes");
+                    clicked => { root.pick(AlbumAction.remove-dislikes); }
+                }
+                Divider { }
+                MenuItem {
+                    enabled: root.open;
+                    keyed: keys.at == root.songs;
+                    icon: AlbumMenu.pinned ? MenuIcons.unpin : MenuIcons.pin;
+                    label: AlbumMenu.pinned ? @tr("Unpin") : @tr("Pin");
+                    clicked => {
+                        AlbumMenu.pin();
+                        root.close();
+                    }
+                }
+                MenuItem {
+                    enabled: root.open;
+                    keyed: keys.at == root.songs + 1;
+                    icon: MenuIcons.link;
+                    label: @tr("Copy link");
+                    clicked => {
+                        AlbumMenu.copy-link();
+                        root.close();
+                    }
                 }
             }
         }

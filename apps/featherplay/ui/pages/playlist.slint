@@ -19,6 +19,7 @@ import { PlaylistMenu } from "../playlist_menu.slint";
 import { SongMenu, MenuIcons } from "../song_menu.slint";
 import { SortPill } from "../choice_menu.slint";
 import { FilterField } from "library.slint";
+import { MenuKeys, ItemKeys } from "../menu_keys.slint";
 import { Nav, PageKind } from "../nav.slint";
 import { SidebarData } from "../sidebar.slint";
 import { CollectionHeader, SongListRow, LitRow, SkeletonCollection, HeaderSizes, HeaderTitle, SkeletonList, ErrorState, EmptyState, AccountGate, FadeIn, TopScrim } from "content.slint";
@@ -156,7 +157,10 @@ component BarAction inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> narrow;
+    // The keyboard's action (`MenuKeys`).
+    in property <bool> keyed;
     callback clicked();
+    callback left();
     width: root.narrow ? 40px : lay.preferred-width;
     height: root.narrow ? 40px : 32px;
     border-radius: self.height / 2;
@@ -166,6 +170,12 @@ component BarAction inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
+    ItemKeys {
+        keyed: root.keyed;
+        radius: root.height / 2;
+        pick => { root.clicked(); }
+        left => { root.left(); }
+    }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
@@ -200,7 +210,9 @@ component BarAction inherits Rectangle {
 
 // While rows are picked: "3 selected", Play next, Add to playlist, Remove and × (someone
 // else's playlist: Play next, Add to queue, Add to playlist and ×), in the toast's shape and
-// place (app.slint hides a toast behind it), coming and going as a toast.
+// place (app.slint hides a toast behind it), coming and going as a toast. A tab stop
+// (`MenuKeys.toolbar`): Left and Right move along its actions, Enter or Space presses one,
+// Escape clears the selection.
 export component SelectionBar inherits Rectangle {
     in property <bool> narrow;
     property <bool> open: PlaylistData.picking;
@@ -224,62 +236,76 @@ export component SelectionBar inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: @tr("Selected songs");
         TouchArea { enabled: root.open; }
-        lay := HorizontalLayout {
-            padding-left: 20px;
-            padding-right: Theme.s2;
-            spacing: 2px;
-            alignment: start;
-            Body {
-                text: @tr("{n} selected" | "{n} selected" % PlaylistData.picked-count);
-                font-weight: 600;
-                color: Theme.text1;
-                vertical-alignment: center;
-            }
-            Rectangle { width: Theme.s3 - 2px; }
-            // `act`: 0 Play next, 1 Add to playlist, 2 Remove, 3 Add to queue.
-            for a in PlaylistData.editable ? [
-                { icon: MenuIcons.play-next, label: @tr("Play next"), act: 0 },
-                { icon: MenuIcons.playlist-add, label: @tr("Add to playlist"), act: 1 },
-                { icon: MenuIcons.trash, label: @tr("Remove"), act: 2 },
-            ] : [
-                { icon: MenuIcons.play-next, label: @tr("Play next"), act: 0 },
-                { icon: MenuIcons.add-to-queue, label: @tr("Add to queue"), act: 3 },
-                { icon: MenuIcons.playlist-add, label: @tr("Add to playlist"), act: 1 },
-            ]: BarAction {
-                y: (parent.height - self.height) / 2;
-                icon: a.icon;
-                label: a.label;
-                narrow: root.narrow;
-                clicked => {
-                    if a.act == 0 {
-                        PlaylistData.play-next-picked();
-                    } else if a.act == 1 {
-                        SongMenu.choose-for-picked(PlaylistData.tracks[max(0, PlaylistData.picked-first)], PlaylistData.picked-count, self.absolute-position.x, self.absolute-position.y + self.height, self.absolute-position.y - Theme.s2);
-                    } else if a.act == 2 {
-                        PlaylistData.remove-picked();
-                    } else {
-                        PlaylistData.queue-picked();
+        keys := MenuKeys {
+            toolbar: true;
+            enabled: root.open;
+            rows: 4;
+            escape => { PlaylistData.unpick(); }
+            lay := HorizontalLayout {
+                padding-left: 20px;
+                padding-right: Theme.s2;
+                spacing: 2px;
+                alignment: start;
+                Body {
+                    text: @tr("{n} selected" | "{n} selected" % PlaylistData.picked-count);
+                    font-weight: 600;
+                    color: Theme.text1;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: Theme.s3 - 2px; }
+                // `act`: 0 Play next, 1 Add to playlist, 2 Remove, 3 Add to queue.
+                for a[i] in PlaylistData.editable ? [
+                    { icon: MenuIcons.play-next, label: @tr("Play next"), act: 0 },
+                    { icon: MenuIcons.playlist-add, label: @tr("Add to playlist"), act: 1 },
+                    { icon: MenuIcons.trash, label: @tr("Remove"), act: 2 },
+                ] : [
+                    { icon: MenuIcons.play-next, label: @tr("Play next"), act: 0 },
+                    { icon: MenuIcons.add-to-queue, label: @tr("Add to queue"), act: 3 },
+                    { icon: MenuIcons.playlist-add, label: @tr("Add to playlist"), act: 1 },
+                ]: BarAction {
+                    y: (parent.height - self.height) / 2;
+                    icon: a.icon;
+                    label: a.label;
+                    narrow: root.narrow;
+                    keyed: keys.at == i;
+                    left => { keys.at = -1; }
+                    clicked => {
+                        if a.act == 0 {
+                            PlaylistData.play-next-picked();
+                        } else if a.act == 1 {
+                            SongMenu.choose-for-picked(PlaylistData.tracks[max(0, PlaylistData.picked-first)], PlaylistData.picked-count, self.absolute-position.x, self.absolute-position.y + self.height, self.absolute-position.y - Theme.s2);
+                        } else if a.act == 2 {
+                            PlaylistData.remove-picked();
+                        } else {
+                            PlaylistData.queue-picked();
+                        }
                     }
                 }
-            }
-            Rectangle {
-                y: (parent.height - self.height) / 2;
-                width: 32px;
-                height: 32px;
-                border-radius: self.height / 2;
-                background: Theme.state(cta.pressed, cta.has-hover);
-                accessible-role: button;
-                accessible-label: @tr("Clear selection");
-                accessible-action-default => { PlaylistData.unpick(); }
-                cta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { PlaylistData.unpick(); }
-                }
-                Icon {
-                    width: 14px;
-                    height: 14px;
-                    commands: Icons.close;
-                    stroke: cta.has-hover ? Theme.text1 : Theme.text2;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 32px;
+                    height: 32px;
+                    border-radius: self.height / 2;
+                    background: Theme.state(cta.pressed, cta.has-hover);
+                    accessible-role: button;
+                    accessible-label: @tr("Clear selection");
+                    accessible-action-default => { PlaylistData.unpick(); }
+                    ItemKeys {
+                        keyed: keys.at == 3;
+                        radius: 16px;
+                        pick => { PlaylistData.unpick(); }
+                        left => { keys.at = -1; }
+                    }
+                    cta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { PlaylistData.unpick(); }
+                    }
+                    Icon {
+                        width: 14px;
+                        height: 14px;
+                        commands: Icons.close;
+                        stroke: cta.has-hover ? Theme.text1 : Theme.text2;
+                    }
                 }
             }
         }

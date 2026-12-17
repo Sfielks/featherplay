@@ -2,6 +2,7 @@
 import { Theme, Icons, Curves } from "../theme.slint";
 import { Player } from "../player.slint";
 import { Icon, Body } from "text.slint";
+import { MenuFocus, MenuOpener } from "../menu_keys.slint";
 
 // The play button (the bar, and the tray's mini player): the solid disc (white with a dark
 // glyph on dark, black with a white glyph on light; never the accent) that morphs with the
@@ -96,6 +97,15 @@ export component IconButton inherits Rectangle {
     in property <float> fade: 1.0;
     property <float> alpha: (root.enabled ? 1.0 : 0.4) * root.fade;
     out property <bool> hovered: ta.has-hover;
+    // It opens a menu (a page header's ⋯): a tab stop whose menu gives it the keys back
+    // (`MenuOpener`). Not to be changed once shown.
+    in property <bool> opens-menu: false;
+    property <int> opener-id;
+    init => {
+        if root.opens-menu {
+            root.opener-id = MenuFocus.new-id();
+        }
+    }
     callback clicked();
     width: 36px;
     height: 36px;
@@ -104,6 +114,12 @@ export component IconButton inherits Rectangle {
     accessible-label: root.label;
     accessible-description: root.description;
     accessible-action-default => { root.clicked(); }
+    // Under the face, so a click is the touch area's.
+    if root.opens-menu: MenuOpener {
+        opener: root.opener-id;
+        enabled: root.enabled && root.fade > 0;
+        open => { root.clicked(); }
+    }
     // The button's face, the root's size: its ground and its press animate here rather than
     // on the root. Slint copies a component whose root animates a public property into every
     // place it's used, and ignores a `transform-scale` on the root of one it doesn't copy;
@@ -129,7 +145,12 @@ export component IconButton inherits Rectangle {
         ta := TouchArea {
             enabled: root.enabled;
             mouse-cursor: pointer;
-            clicked => { root.clicked(); }
+            clicked => {
+                if root.opens-menu {
+                    MenuFocus.claim(root.opener-id, false);
+                }
+                root.clicked();
+            }
         }
         Icon {
             width: root.glyph;

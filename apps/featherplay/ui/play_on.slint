@@ -12,6 +12,7 @@ import { Divider, MenuIcons } from "song_menu.slint";
 import { Player } from "player.slint";
 import { SettingsData } from "pages/settings/data.slint";
 import { Together, Spinner } from "together.slint";
+import { MenuFocus, MenuKeys, MenuOpener, ItemKeys } from "menu_keys.slint";
 
 // A speaker the popup lists. `state`: 0 not in use, 1 connecting, 2 playing on it.
 export struct PlayOnSpeaker {
@@ -66,6 +67,11 @@ export component PlayOnButton inherits Rectangle {
     in property <color> ink: Theme.text1;
     // The chip's width the bar gives it (the name elided past 140 px).
     property <bool> pill: PlayOn.playing && root.chip;
+    // A tab stop; the popup gives it the keys back (`MenuOpener`).
+    property <int> opener-id;
+    init => {
+        root.opener-id = MenuFocus.new-id();
+    }
     height: 36px;
     face := Rectangle {
         y: root.pill ? 4px : 0px;
@@ -77,10 +83,16 @@ export component PlayOnButton inherits Rectangle {
         accessible-description: PlayOn.state != 0 ? PlayOn.name : "";
         accessible-action-default => { root.open(); }
         animate background { duration: Theme.t-hover; }
+        // Under the touch area, so a click is its.
+        MenuOpener {
+            opener: root.opener-id;
+            open => { root.open(); }
+        }
         ta := TouchArea {
             mouse-cursor: pointer;
             clicked => {
                 tip.dismiss();
+                MenuFocus.claim(root.opener-id, false);
                 root.open();
             }
         }
@@ -125,6 +137,8 @@ component PlayOnRow inherits Rectangle {
     in property <bool> checked;
     in property <bool> busy;
     in property <bool> enabled: true;
+    // The keyboard's row (`MenuKeys`).
+    in property <bool> keyed;
     callback clicked();
     height: root.detail != "" ? 52px : 36px;
     border-radius: Theme.r-s;
@@ -140,6 +154,11 @@ component PlayOnRow inherits Rectangle {
         if root.enabled {
             root.clicked();
         }
+    }
+    ItemKeys {
+        keyed: root.keyed && root.enabled;
+        enabled: root.enabled;
+        pick => { root.clicked(); }
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -236,22 +255,44 @@ export component PlayOnLayer inherits Rectangle {
             root.entered = true;
         }
     }
-    function close() {
-        PlayOn.open = false;
-        root.closed();
-    }
-    if root.open: Rectangle {
+    // The keyboard's places: This PC's devices, the speakers, then Listen together's room,
+    // or Start a room and Join a room while rooms can be reached.
+    property <int> speakers-at: SettingsData.devices.length;
+    property <int> room-at: root.speakers-at + (SettingsData.find-speakers ? PlayOn.speakers.length : 0);
+    property <int> key-rows: root.room-at + (Together.in-room ? 1 : (Together.available ? 2 : 0));
+    // Only while open; the keys start here once the popup's rows exist.
+    if root.open: pop := Rectangle {
         width: root.width;
         height: root.height;
-        init => { keys.focus(); }
+        init => { keys.start(); }
+        // A row the keys reach scrolls into view, its top `y` and height `h` in the list.
+        function reveal(y: length, h: length) {
+            if y + scroller.content-y < 0 {
+                scroller.content-y = -y;
+            } else if y + h + scroller.content-y > scroller.height {
+                scroller.content-y = scroller.height - y - h;
+            }
+        }
+        // `back`: the keys go back to the button; not for a pick that opens something else.
+        function close-to(back: bool, by-key: bool) {
+            keys.finish(back, by-key);
+            PlayOn.open = false;
+            root.closed();
+        }
+        function close() {
+            pop.close-to(true, keys.at >= 0);
+        }
+        function leave() {
+            pop.close-to(false, false);
+        }
         TouchArea {
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down {
-                    root.close();
+                    pop.close-to(true, false);
                 }
             }
             scroll-event(e) => {
-                root.close();
+                pop.close-to(true, false);
                 accept
             }
         }
@@ -293,125 +334,135 @@ export component PlayOnLayer inherits Rectangle {
                     accept
                 }
             }
-            keys := FocusScope {
-                key-pressed(e) => {
-                    if e.text == Key.Escape {
-                        root.close();
-                        return accept;
-                    }
-                    reject
-                }
-            }
-            scroller := Flickable {
-                x: root.pad;
-                y: root.pad;
-                width: parent.width - 2 * root.pad;
-                height: parent.height - 2 * root.pad;
-                content-height: lay.preferred-height;
-                lay := VerticalLayout {
-                    width: scroller.width;
-                    height: self.preferred-height;
-                    spacing: 0px;
-                    Heading {
-                        text: @tr("This PC");
-                    }
-                    for device[i] in SettingsData.devices: PlayOnRow {
-                        icon: PlayOn.headphones[i] ? PlayOn.headphones-icon : PlayOn.pc-icon;
-                        label: device;
-                        detail: SettingsData.device-details[i];
-                        checked: PlayOn.state == 0 && i == SettingsData.device-index;
-                        clicked => {
-                            PlayOn.pick-device(i);
-                            root.close();
-                        }
-                    }
-                    if SettingsData.find-speakers: VerticalLayout {
+            keys := MenuKeys {
+                rows: root.key-rows;
+                escape => { pop.close-to(true, true); }
+                scroller := Flickable {
+                    x: root.pad;
+                    y: root.pad;
+                    width: parent.width - 2 * root.pad;
+                    height: parent.height - 2 * root.pad;
+                    content-height: lay.preferred-height;
+                    lay := VerticalLayout {
+                        width: scroller.width;
+                        height: self.preferred-height;
                         spacing: 0px;
-                        Divider { }
                         Heading {
-                            text: @tr("On your network");
+                            text: @tr("This PC");
                         }
-                    }
-                    for speaker[i] in SettingsData.find-speakers ? PlayOn.speakers : []: PlayOnRow {
-                        icon: speaker.tv ? PlayOn.tv-icon : PlayOn.speaker-icon;
-                        label: speaker.name;
-                        detail: speaker.state == 1 ? @tr("Connecting…") : (speaker.state == 2 ? @tr("A few seconds behind") : "");
-                        checked: speaker.state == 2;
-                        busy: speaker.state == 1;
-                        clicked => {
-                            PlayOn.pick-speaker(i);
-                            if speaker.state != 1 {
-                                root.close();
+                        for device[i] in SettingsData.devices: PlayOnRow {
+                            icon: PlayOn.headphones[i] ? PlayOn.headphones-icon : PlayOn.pc-icon;
+                            label: device;
+                            detail: SettingsData.device-details[i];
+                            checked: PlayOn.state == 0 && i == SettingsData.device-index;
+                            keyed: keys.at == i;
+                            changed keyed => {
+                                if self.keyed {
+                                    pop.reveal(self.y, self.height);
+                                }
+                            }
+                            clicked => {
+                                PlayOn.pick-device(i);
+                                pop.close();
                             }
                         }
-                    }
-                    if SettingsData.find-speakers && PlayOn.searching && PlayOn.speakers.length == 0: PlayOnRow {
-                        label: @tr("Looking for speakers…");
-                        busy: true;
-                        enabled: false;
-                    }
-                    // Nothing found, or why the last speaker went back to This PC: the reason stays
-                    // through the searches the open popup runs (Why? in the toast opens it on the
-                    // reason). With Find speakers on the network off (Settings › Sound), no network
-                    // group at all.
-                    if SettingsData.find-speakers && (PlayOn.hint != "" || (!PlayOn.searching && PlayOn.speakers.length == 0)): VerticalLayout {
-                        padding-left: 40px;
-                        padding-right: 8px;
-                        padding-top: 4px;
-                        padding-bottom: 8px;
-                        spacing: 2px;
-                        Body {
-                            text: PlayOn.hint != "" ? PlayOn.hint : @tr("No speakers found. They need to be on the same network as this PC.");
-                            font-size: Theme.t-meta;
-                            color: Theme.text2;
-                            wrap: word-wrap;
+                        if SettingsData.find-speakers: VerticalLayout {
+                            spacing: 0px;
+                            Divider { }
+                            Heading {
+                                text: @tr("On your network");
+                            }
                         }
-                        if PlayOn.hint-action != "": HorizontalLayout {
-                            alignment: start;
-                            TextLink {
-                                text: PlayOn.hint-action;
-                                font-size: Theme.t-meta;
-                                clicked => {
-                                    PlayOn.help();
-                                    root.close();
+                        for speaker[i] in SettingsData.find-speakers ? PlayOn.speakers : []: PlayOnRow {
+                            icon: speaker.tv ? PlayOn.tv-icon : PlayOn.speaker-icon;
+                            label: speaker.name;
+                            detail: speaker.state == 1 ? @tr("Connecting…") : (speaker.state == 2 ? @tr("A few seconds behind") : "");
+                            checked: speaker.state == 2;
+                            busy: speaker.state == 1;
+                            keyed: keys.at == root.speakers-at + i;
+                            changed keyed => {
+                                if self.keyed {
+                                    pop.reveal(self.y, self.height);
+                                }
+                            }
+                            clicked => {
+                                PlayOn.pick-speaker(i);
+                                if speaker.state != 1 {
+                                    pop.close();
                                 }
                             }
                         }
-                    }
-                    Divider { }
-                    Heading {
-                        text: @tr("Listen together");
-                    }
-                    // In a room: the room, which opens its details; else Start and Join, dimmed with
-                    // the reason when rooms can't be reached (no relay set).
-                    if Together.in-room: PlayOnRow {
-                        icon: PlayOn.people-icon;
-                        label: @tr("Room {}", Together.code);
-                        detail: Together.people.length > 1 ? @tr("In a room with {n} person" | "In a room with {n} people" % Together.people.length) : Together.pill-label;
-                        clicked => {
-                            Together.details-open = true;
-                            root.close();
+                        if SettingsData.find-speakers && PlayOn.searching && PlayOn.speakers.length == 0: PlayOnRow {
+                            label: @tr("Looking for speakers…");
+                            busy: true;
+                            enabled: false;
                         }
-                    }
-                    if !Together.in-room: VerticalLayout {
-                        spacing: 0px;
-                        PlayOnRow {
-                            icon: PlayOn.people-icon;
-                            label: @tr("Start a room");
-                            detail: Together.available ? @tr("Friends hear what you play, as you play it") : @tr("Listen together isn't available right now");
-                            enabled: Together.available;
-                            clicked => {
-                                PlayOn.start-room();
-                                root.close();
+                        // Nothing found, or why the last speaker went back to This PC: the reason stays
+                        // through the searches the open popup runs (Why? in the toast opens it on the
+                        // reason). With Find speakers on the network off (Settings › Sound), no network
+                        // group at all.
+                        if SettingsData.find-speakers && (PlayOn.hint != "" || (!PlayOn.searching && PlayOn.speakers.length == 0)): VerticalLayout {
+                            padding-left: 40px;
+                            padding-right: 8px;
+                            padding-top: 4px;
+                            padding-bottom: 8px;
+                            spacing: 2px;
+                            Body {
+                                text: PlayOn.hint != "" ? PlayOn.hint : @tr("No speakers found. They need to be on the same network as this PC.");
+                                font-size: Theme.t-meta;
+                                color: Theme.text2;
+                                wrap: word-wrap;
+                            }
+                            if PlayOn.hint-action != "": HorizontalLayout {
+                                alignment: start;
+                                TextLink {
+                                    text: PlayOn.hint-action;
+                                    font-size: Theme.t-meta;
+                                    clicked => {
+                                        PlayOn.help();
+                                        pop.close();
+                                    }
+                                }
                             }
                         }
-                        PlayOnRow {
-                            icon: PlayOn.join-icon;
-                            label: @tr("Join a room");
-                            enabled: Together.available;
+                        Divider { }
+                        Heading {
+                            text: @tr("Listen together");
+                        }
+                        // In a room: the room, which opens its details; else Start and Join, dimmed with
+                        // the reason when rooms can't be reached (no relay set).
+                        if Together.in-room: PlayOnRow {
+                            icon: PlayOn.people-icon;
+                            label: @tr("Room {}", Together.code);
+                            detail: Together.people.length > 1 ? @tr("In a room with {n} person" | "In a room with {n} people" % Together.people.length) : Together.pill-label;
+                            keyed: keys.at == root.room-at;
                             clicked => {
-                                PlayOn.join-room();
-                                root.close();
+                                Together.details-open = true;
+                                pop.leave();
+                            }
+                        }
+                        if !Together.in-room: VerticalLayout {
+                            spacing: 0px;
+                            PlayOnRow {
+                                icon: PlayOn.people-icon;
+                                label: @tr("Start a room");
+                                detail: Together.available ? @tr("Friends hear what you play, as you play it") : @tr("Listen together isn't available right now");
+                                enabled: Together.available;
+                                keyed: keys.at == root.room-at;
+                                clicked => {
+                                    PlayOn.start-room();
+                                    pop.leave();
+                                }
+                            }
+                            PlayOnRow {
+                                icon: PlayOn.join-icon;
+                                label: @tr("Join a room");
+                                enabled: Together.available;
+                                keyed: keys.at == root.room-at + 1;
+                                clicked => {
+                                    PlayOn.join-room();
+                                    pop.leave();
+                                }
                             }
                         }
                     }

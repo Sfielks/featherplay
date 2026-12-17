@@ -198,6 +198,7 @@ component Banner inherits Rectangle {
             height: 40px;
             icon: Icons.more;
             label: @tr("More");
+            opens-menu: true;
             tint: Theme.text1;
             clicked => { root.more-clicked(self.absolute-position.x, self.absolute-position.y + self.height + 4px, self.absolute-position.y - 4px); }
         }
