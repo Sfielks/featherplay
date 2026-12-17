@@ -120,10 +120,12 @@ Do this on a clean VM if you have one: featherplay's data on your own PC makes t
 fail.
 
 1. Run `featherplay-setup-X.Y.Z.exe`. featherplay should start from the Start menu, sign in
-   and play.
+   and play. Win+R `featherplay://join/ABCD-2345` should bring its window up (the link
+   handler).
 2. Uninstall it from Settings > Apps.
 3. Run `powershell -File packaging/windows/check-uninstalled.ps1`. It lists everything
-   featherplay keeps and exits with 0 only when all of it is gone.
+   featherplay keeps (the link handler's `HKCU\Software\Classes\featherplay` key too) and
+   exits with 0 only when all of it is gone.
 
 Run the portable `featherplay.exe` once too. On an ARM64 PC, if you have one, do the same
 with `featherplay-setup-X.Y.Z-arm64.exe` and `featherplay-arm64.exe`; Task Manager's

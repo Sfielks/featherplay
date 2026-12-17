@@ -32,6 +32,12 @@ Notable changes to featherplay, newest first. The format follows
   Cloudflare Worker, not deployed yet); guests follow, pause for themselves, and look for
   another copy of a song they can't play in their country. Nothing connects until a room is
   started or joined. The rooms' window part follows the design board.
+- **Join links open featherplay**: the Windows installer registers `featherplay://` for your
+  user, and the Linux desktop entry declares it, so a `featherplay://join/<code>` link a friend
+  sends starts featherplay, or hands the room to the one already running, which looks the room
+  up and asks before joining. Anything that isn't a join link is ignored. Uninstalling removes
+  the registration. The portable copies (the exe, Scoop) don't register; paste the link into
+  the Join box instead.
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,
   goes to the song's first artist or its album without touching what plays. Each shows only

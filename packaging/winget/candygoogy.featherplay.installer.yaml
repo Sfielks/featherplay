@@ -17,6 +17,10 @@ InstallModes:
   - silent
   - silentWithProgress
 UpgradeBehavior: install
+# The installer registers featherplay:// for this user (listen together's join links).
+# winget only lists it; the [Registry] entries in featherplay.iss do the work.
+Protocols:
+  - featherplay
 ReleaseDate: 2026-12-14
 AppsAndFeaturesEntries:
   - DisplayName: featherplay

@@ -17,6 +17,7 @@
         }
     },
     "bin": "featherplay.exe",
+    "notes": "Portable: featherplay://join links don't open this copy; paste the link or code into Listen together's Join box.",
     "shortcuts": [
         [
             "featherplay.exe",

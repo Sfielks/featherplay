@@ -19,9 +19,11 @@ Or install it for your user, so it shows in your desktop's app list:
   cp -r share/. ~/.local/share/
 
 The desktop entry starts `featherplay` from your PATH; ~/.local/bin is on it in most
-distributions. To remove it, turn off "Start when you log in" (Settings > Window) if it's
-on, then delete ~/.local/bin/featherplay and the files named dev.candygoogy.featherplay.*
-under ~/.local/share.
+distributions. It also opens featherplay://join links (listen together) once your desktop
+has read it; if a link doesn't open featherplay, run
+`update-desktop-database ~/.local/share/applications`. To remove it, turn off "Start when
+you log in" (Settings > Window) if it's on, then delete ~/.local/bin/featherplay and the
+files named dev.candygoogy.featherplay.* under ~/.local/share.
 
 Updates: this copy tells you when a new version is out, but doesn't install it. The AppImage
 updates itself.

@@ -9,7 +9,8 @@ featherplay data is there already. Reads only: it never deletes anything.
 
 The list matches packaging/windows/featherplay.iss: the program folder, the settings and
 cache folders, the shortcuts, the Apps entry, the registry keys of featherplay's
-AppUserModelID, its sign-in start entry, and featherplay's secrets in Credential Manager (by exact name).
+AppUserModelID, its sign-in start entry, its featherplay:// link handler, and featherplay's
+secrets in Credential Manager (by exact name).
 
 .PARAMETER CredService
 The service part of the credential names, "featherplay" unless the installer was built
@@ -36,7 +37,9 @@ $paths = @(
 $keys = @(
     "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$appId",
     "HKCU:\Software\Classes\AppUserModelId\$aumid",
-    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$aumid"
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\$aumid",
+    # The featherplay:// link handler ([Registry] in featherplay.iss).
+    'HKCU:\Software\Classes\featherplay'
 )
 
 # crates/store/src/secrets.rs: SecretKey::name, chunks <name>#1, <name>#2, ...

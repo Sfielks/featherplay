@@ -10,8 +10,12 @@
 ; - Uninstalling removes everything featherplay keeps: the program folder, its settings
 ;   (%APPDATA%\featherplay), its cache, sidecars and sign-in browser profile
 ;   (%LOCALAPPDATA%\featherplay), its secrets in Windows Credential Manager, the registry
-;   keys of its AppUserModelID, its sign-in start entry, and the shortcuts. Only exact names that are featherplay's
-;   own; nothing is matched by wildcard outside those folders.
+;   keys of its AppUserModelID, its sign-in start entry, its featherplay:// link handler, and
+;   the shortcuts. Only exact names that are featherplay's own; nothing is matched by
+;   wildcard outside those folders.
+; - featherplay://join/<code> links (listen together) open featherplay, per user
+;   (HKCU\Software\Classes\featherplay). The app takes the link alone and looks the room up;
+;   anything but a strict join link is ignored (apps/featherplay/src/instance.rs).
 
 #ifndef AppVersion
   #error Pass /DAppVersion=x.y.z (build-installer.sh reads it from Cargo).
@@ -138,6 +142,14 @@ Source: "..\..\THIRD_PARTY.md"; DestDir: "{app}"; DestName: "THIRD_PARTY.txt"; F
 ; (identity.rs: SHORTCUT_FILE), so it doesn't make a second one.
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\featherplay.exe"; WorkingDir: "{app}"; Comment: "featherplay music player"; AppUserModelID: "{#AppUserModelId}"
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\featherplay.exe"; WorkingDir: "{app}"; Comment: "featherplay music player"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
+
+[Registry]
+; The featherplay:// link handler, for this user: a join link a friend sent opens featherplay,
+; which asks "Join <host>'s room?" first. uninsdeletekey removes the whole key on uninstall.
+Root: HKCU; Subkey: "Software\Classes\featherplay"; ValueType: string; ValueName: ""; ValueData: "URL:featherplay link"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\featherplay"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\featherplay\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\featherplay.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\featherplay\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\featherplay.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\featherplay.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
