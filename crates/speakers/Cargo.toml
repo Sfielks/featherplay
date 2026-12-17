@@ -1,0 +1,33 @@
+[package]
+name = "featherplay-speakers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "featherplay's Play on speakers: UPnP/DLNA renderers found over SSDP, controlled over SOAP, fed the app's own mix over HTTP"
+publish = false
+
+[dependencies]
+# Device descriptions and SOAP answers are fetched and sent straight to the speaker on the
+# LAN, never through a proxy (`Client::builder().no_proxy()`). Plain HTTP: no TLS is used.
+reqwest = { workspace = true }
+# SSDP's search over UDP, the stream's listener (`net`), the descriptions' timeouts (`time`),
+# the mix's channel (`sync`).
+tokio = { workspace = true, features = ["net", "time", "sync", "rt", "macros"] }
+# The stream: an HTTP/1.1 server, as the local API's (already in the exe through it).
+hyper = { workspace = true, features = ["http1", "server"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+bytes = { workspace = true }
+# Device descriptions and SOAP answers are XML; in the tree already (usvg, the lyrics' TTML).
+roxmltree = { workspace = true }
+# The stream's path token, from the system's CSPRNG.
+getrandom = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

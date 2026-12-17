@@ -1689,6 +1689,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "featherplay-speakers"
+version = "0.10.2"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "hyper",
+ "hyper-util",
+ "log",
+ "proptest",
+ "reqwest",
+ "roxmltree",
+ "tokio",
+]
+
+[[package]]
 name = "featherplay-store"
 version = "0.10.2"
 dependencies = [
