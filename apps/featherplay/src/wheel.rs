@@ -326,6 +326,15 @@ pub fn install(ui: &AppWindow) {
             return done;
         }
         match event {
+            // X11 and macOS say when the window is wholly covered (Windows doesn't: `cover`
+            // works it out there).
+            #[cfg(not(windows))]
+            WindowEvent::Occluded(covered) => {
+                if let Some(ctx) = crate::app::Ctx::get() {
+                    crate::cover::set(&ctx, *covered);
+                }
+                EventResult::Propagate
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = f64::from(window.scale_factor());
                 let at =

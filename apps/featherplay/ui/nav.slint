@@ -87,6 +87,9 @@ export global Frame {
     in-out property <bool> full-page: false;
     // The window is hidden in the tray (set by Rust): nothing animates then.
     in-out property <bool> hidden: false;
+    // The window is wholly covered by other windows (set by Rust, `src/cover.rs`): the clocks
+    // that only move what it shows rest then.
+    in-out property <bool> covered: false;
     // Now playing opened or closed, or its full lyrics view or immersive mode (`AppWindow`'s
     // `view-weight`): Rust has the GPU's memory compacted once the switch settles.
     callback view-changed();

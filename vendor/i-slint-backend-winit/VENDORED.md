@@ -1,8 +1,9 @@
 # Vendored: i-slint-backend-winit 1.19.1
 
-This is the crate as published on crates.io, with five active changes (3, 5, 6, 8 and 9), numbered as
+This is the crate as published on crates.io, with six active changes (3, 5, 6, 8, 9 and 10), numbered as
 they were on 1.18.1 (1, 2 and 4 went with 1.19; 6 is new with 1.19; 7 came after and was
-withdrawn, see below; 8 is the whole-window zoom; 9 caps animation frames at 120 a second). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
+withdrawn, see below; 8 is the whole-window zoom; 9 caps animation frames at 120 a second; 10
+holds a covered window's redraws). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
 **3. No SVG renderer** (2026-11-10): `Cargo.toml` leaves `svg` out of the `i-slint-core`
    features, as the vendored `i-slint-renderer-skia` does (its change 18 says why). 1.19.1 still
@@ -59,6 +60,18 @@ withdrawn, see below; 8 is the whole-window zoom; 9 caps animation frames at 120
    X11 (the timer throttle); Wayland's compositor and macOS's display link pace frames
    themselves and are unchanged. Nothing changes at 120 Hz and below.
 
+**10. A covered window holds its redraws** (2026-12-17): `winitwindowadapter.rs` (`set_covered`,
+   the `covered` flag, `is_covered`, and a check in `request_redraw`) and `frame_throttle.rs` (the
+   tick's check), marked `featherplay patch (change 10)`, exported from `lib.rs`. The app says
+   when its main window is wholly covered by other windows but not minimised (on Windows it
+   works that out itself, `apps/featherplay/src/cover.rs`; on X11 from winit's `Occluded`). While
+   covered, a change still marks the window for a redraw but asks winit for none, and the
+   throttle's timer stops as for a minimised window: the visualizer's and the playing mark's
+   30 fps clocks (which the app stops too), the lyrics' clock and any animation cost no frames.
+   Uncovered, it asks for one frame at once, which draws everything held. A WM_PAINT from the
+   system still draws. Upstream 1.19.1 hands `Occluded` to the renderer only (Apple's surfaces
+   use it) and keeps drawing; Windows has no such event.
+
 Dropped on the move to 1.19 (2026-11-25):
 - **1, one paint per redraw** (`frame_throttle.rs`, 2026-11-08): 1.19's `TimerBasedFrameThrottle`
   asks winit at once when idle and re-asks on its ticks only while a redraw is pending (#14282,
@@ -89,6 +102,7 @@ Withdrawn (2026-11-27):
 | 6 no motion preference from Windows | Windows | Yes | `windows_settings.rs` is compiled for Windows only; no other platform sets the preference in 1.19.1. |
 | 8 whole-window zoom | Neutral | No | Scales Slint's factor on every platform the backend runs on; at zoom 1.0 nothing changes. |
 | 9 animation frames at most 120 a second | Neutral | No | In the timer throttle, which Windows and X11 use; Wayland and macOS pace frames themselves. At 120 Hz and below nothing changes. |
+| 10 a covered window holds its redraws | Neutral | No | Only the app's call sets it: Windows (its own watcher) and X11 or macOS (winit's `Occluded`); Wayland never reports it, so nothing changes there. |
 | 7 a window redrawn for its own animations (event loop part withdrawn 2026-11-27) | Neutral | No | `event_loop.rs` is upstream's again: skipping a window whose last frame evaluated no animation missed animations first evaluated outside a frame (a menu's unfold on Home), so they jumped to their end. The skia renderer's record (its change 30) stays, read by the desktop lyrics test offscreen; nothing in this crate reads it now. |
 
 Licence: unchanged, see `LICENSES/` (featherplay uses Slint under the Royalty-free 2.0
@@ -106,7 +120,8 @@ licence, which allows modified copies).
    `.cargo-ok` and `Cargo.lock` (a path dependency's lock file is never read), take `svg` out
    of the `i-slint-core` features again (change 3), and port the `featherplay patch` blocks of
    `muda.rs` and `lib.rs` (change 5), the zoom's blocks of `winitwindowadapter.rs` and `lib.rs`
-   (change 8), the frame cap of `frame_throttle.rs` (change 9), and `windows_settings.rs` (change 6; check that no new
+   (change 8), the frame cap of `frame_throttle.rs` (change 9), the covered window's blocks of
+   `winitwindowadapter.rs`, `frame_throttle.rs` and `lib.rs` (change 10), and `windows_settings.rs` (change 6; check that no new
    caller sets the motion preference from the system, on Windows or elsewhere). Change 7 is
    withdrawn: nothing of it to port.
 3. Bump the `=x.y.z` pins in the workspace `Cargo.toml`, build with the `perf-harness`

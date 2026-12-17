@@ -48,7 +48,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 pub use crate::common::window::*;
 
+mod cover;
 mod title_bar;
+pub use cover::{CoverWatch, watch_cover};
 pub use title_bar::{CaptionState, caption_button, contrast, own_title_bar, set_own_title_bar};
 
 thread_local! {

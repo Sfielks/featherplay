@@ -583,6 +583,13 @@ pub fn showing(ctx: &Rc<Ctx>) {
     schedule(ctx);
 }
 
+/// The main window shows nothing of the bar though it isn't hidden: minimised where nothing
+/// says so (Linux), or wholly covered by other windows (`cover`). Only the mini player's clock
+/// ticks then.
+fn away(ctx: &Ctx) -> bool {
+    crate::cover::is_covered() || ctx.window().is_some_and(|ui| ui.window().is_minimized())
+}
+
 /// Ticks while sound plays and something shows the time (the window, or the mini player): at
 /// the next whole second of playback, or sooner where the seek line's end reaches its next
 /// physical pixel (`next_step`). Only the line moves then; the times change by the second.
@@ -592,7 +599,7 @@ fn schedule(ctx: &Rc<Ctx>) {
         clock.timer.stop();
         return;
     }
-    let minimized = ctx.window().is_some_and(|ui| ui.window().is_minimized());
+    let minimized = away(ctx);
     let step = next_step(clock.now(), clock.duration.get(), line_px(ctx, minimized));
     // The song's next step comes sooner when it plays faster.
     let wait = step.div_f32(clock.speed()).max(MIN_STEP) + Duration::from_millis(5);
@@ -603,7 +610,7 @@ fn schedule(ctx: &Rc<Ctx>) {
             return;
         }
         let Some(ctx) = weak.upgrade() else { return };
-        let minimized = ctx.window().is_some_and(|ui| ui.window().is_minimized());
+        let minimized = away(&ctx);
         let at = CLOCK.with(|k| k.now());
         let secs = at.as_secs();
         let mini_second = if !minimized {

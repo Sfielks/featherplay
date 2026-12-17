@@ -74,8 +74,10 @@ impl FrameThrottle for TimerBasedFrameThrottle {
         let timer = Rc::downgrade(&self.timer);
         self.timer.start(TimerMode::Repeated, interval, move || {
             let Some(adapter) = window_adapter.upgrade() else { return };
+            // featherplay patch (change 10): nor while it's covered (`set_covered`).
             if adapter.pending_redraw()
                 && adapter.visibility() != WindowVisibility::Hidden
+                && !adapter.is_covered()
                 && !adapter.is_minimized_on_screen()
                 && let Some(winit_window) = adapter.winit_window()
             {

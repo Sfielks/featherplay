@@ -350,7 +350,8 @@ pub fn player_changed(ctx: &Rc<Ctx>, audible: bool) {
     wake(ctx);
 }
 
-/// The window shows again (from the tray or the taskbar): the clock comes back if sound plays.
+/// The window shows again (from the tray or the taskbar, or uncovered): the clock comes back if
+/// sound plays.
 pub fn showing(ctx: &Rc<Ctx>) {
     wake(ctx);
 }
@@ -495,6 +496,7 @@ fn wake(ctx: &Rc<Ctx>) {
         || !state.audible.get()
         || state.timer.running()
         || crate::memory::is_hidden()
+        || crate::cover::is_covered()
     {
         return;
     }
@@ -528,7 +530,8 @@ fn tick(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     // In the tray or minimised on Windows (`memory::hidden`), nothing shows: the clock stops,
     // and comes back with the window (`showing`).
-    if crate::memory::is_hidden() {
+    // Wholly covered by other windows (`cover`), the same, until any of it shows again.
+    if crate::memory::is_hidden() || crate::cover::is_covered() {
         rest(&ui, &state);
         return;
     }

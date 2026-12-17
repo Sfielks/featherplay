@@ -168,6 +168,11 @@ Notable changes to featherplay, newest first. The format follows
   after you left. That memory now goes a second and a half after Now playing, its lyrics view or
   immersive mode opens or closes (about 290 MB).
 
+- **A window hidden behind other windows draws nothing**: while it's wholly covered (not
+  minimised), the visualizer, the playing mark and the seek line stop, as they do when it's
+  minimised, and it draws at once when any of it shows again. Less work and battery while you're
+  in another app. On Windows, and on Linux where X11 reports it.
+
 - **On Linux, a first start follows your desktop's light or dark style** (Appearance: System)
   instead of opening dark; an existing setting stays as it is.
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport

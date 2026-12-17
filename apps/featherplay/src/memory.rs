@@ -111,6 +111,7 @@ pub fn hidden(ctx: &Ctx, hidden: bool) {
     if HIDDEN.replace(hidden) == hidden {
         return;
     }
+    crate::cover::shown();
     // Nothing on screen to resolve ahead of a click, until it shows again.
     crate::prepare::hidden(ctx, hidden);
     if hidden {
@@ -537,8 +538,10 @@ fn format_tick(
 }
 
 /// Sound plays (`true`) or stopped: the memory log's timer runs only while it plays, shown or
-/// not. The first line comes as sound starts, if a minute has passed since the last.
+/// not, and the covered window's watcher watches only then (`cover::sound`). The first line
+/// comes as sound starts, if a minute has passed since the last.
 pub fn playing(on: bool) {
+    crate::cover::sound(on);
     LOG_TIMER.with(|timer| {
         if !on {
             timer.stop();

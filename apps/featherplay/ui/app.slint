@@ -477,7 +477,8 @@ export component AppWindow inherits Window {
     // in the tray, with reduced motion, on Explore, a mood, Settings, About or Sign in, with
     // the song's row off screen (or not in History), with no tile for the song's page on Home,
     // or with the tabs on Related or Lyrics (or closed on Now playing), it isn't armed: it woke
-    // 30 times a second for no frame there (2026-12-10, History 2026-12-11). It rests too while
+    // 30 times a second for no frame there (2026-12-10, History 2026-12-11). Nor while the
+    // window is wholly covered by other windows (`Frame.covered`). It rests too while
     // a menu, popup or dialog is open (`overlay-open`): under a frosted menu each step repainted
     // the whole menu (2026-12-17).
     // Up next is the tab shown: picked, or in the Lyrics tab's place while the full view shows
@@ -489,7 +490,7 @@ export component AppWindow inherits Window {
     // (`mark-armed`, src/visualizer.rs) and this one rests: two 30 fps clocks out of step drew
     // 60 frames a second, and where the mark and the bars fell in one frame, the box around
     // both (4.8 Mpx at 4K) once a second (2026-12-17).
-    out property <bool> mark-armed: Player.playing && !Player.loading && Theme.moving && !root.minimized && !Frame.hidden && root.marks-shown && !root.overlay-open;
+    out property <bool> mark-armed: Player.playing && !Player.loading && Theme.moving && !root.minimized && !Frame.hidden && !Frame.covered && root.marks-shown && !root.overlay-open;
     Timer {
         interval: Mark.step;
         running: root.mark-armed && !BarScope.clock;

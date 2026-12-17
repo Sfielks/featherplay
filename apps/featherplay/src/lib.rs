@@ -36,6 +36,7 @@ pub mod bar;
 pub mod busy;
 pub mod chrome;
 pub mod close;
+pub mod cover;
 pub mod covers;
 pub mod desktop_lyrics;
 pub mod filters;

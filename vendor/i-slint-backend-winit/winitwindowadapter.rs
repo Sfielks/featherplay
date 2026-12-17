@@ -129,6 +129,30 @@ pub fn apply_zoom(window: &i_slint_core::api::Window) {
     }
 }
 
+// featherplay patch (change 10): a window wholly covered by other windows holds its redraws.
+// winit says so on X11 and macOS (`WindowEvent::Occluded`), not on Windows, where the app finds
+// it out itself; either way the app passes it on here. While covered, a property change marks
+// the window for a redraw but asks winit for none and the frame throttle stops, so the clocks
+// and animations that keep changing it cost no frames. Uncovered, it draws once at once.
+
+/// The window is wholly covered by others (`true`), or shows again: see the change's note.
+pub fn set_covered(window: &i_slint_core::api::Window, covered: bool) {
+    let inner = WindowInner::from_pub(window);
+    let adapter = inner.window_adapter();
+    let Some(adapter) = adapter
+        .internal(i_slint_core::InternalToken)
+        .and_then(|wa| (wa as &dyn core::any::Any).downcast_ref::<WinitWindowAdapter>())
+    else {
+        return;
+    };
+    if adapter.covered.replace(covered) == covered || covered {
+        return;
+    }
+    // Whatever changed while covered was held: asked for now, through the throttle.
+    adapter.pending_redraw.set(false);
+    corelib::window::WindowAdapter::request_redraw(adapter);
+}
+
 /// Scales a winit logical size or position by the zoom (a Slint logical pixel to winit's).
 fn zoomed_size(size: winit::dpi::Size) -> winit::dpi::Size {
     match size {
@@ -563,6 +587,8 @@ pub struct WinitWindowAdapter {
     window: corelib::api::Window,
     pub(crate) self_weak: Weak<Self>,
     pending_redraw: Cell<bool>,
+    /// featherplay patch (change 10): wholly covered by other windows (`set_covered`).
+    covered: Cell<bool>,
     constraints: Cell<corelib::window::LayoutConstraints>,
     /// Indicates if the window is shown, from the perspective of the API user.
     shown: Cell<WindowVisibility>,
@@ -658,6 +684,7 @@ impl WinitWindowAdapter {
             window: corelib::api::Window::new(self_weak.clone() as _),
             self_weak: self_weak.clone(),
             pending_redraw: Default::default(),
+            covered: Default::default(),
             constraints: Default::default(),
             shown: Default::default(),
             window_level: Default::default(),
@@ -2102,6 +2129,11 @@ impl WinitWindowAdapter {
         minimized
     }
 
+    /// featherplay patch (change 10): wholly covered by other windows (`set_covered`).
+    pub(crate) fn is_covered(&self) -> bool {
+        self.covered.get()
+    }
+
     pub(crate) fn cancel_pending_redraw(&self) {
         self.pending_redraw.set(false);
     }
@@ -2198,8 +2230,11 @@ impl WindowAdapter for WinitWindowAdapter {
     }
 
     fn request_redraw(&self) {
+        // featherplay patch (change 10): a covered window asks for no frame; `set_covered`
+        // asks for the one held when it shows again.
         if !self.pending_redraw.replace(true)
             && self.shown.get() != WindowVisibility::Hidden
+            && !self.covered.get()
             && let WinitWindowOrNone::HasWindow { window, frame_throttle, .. } =
                 &*self.winit_window_or_none.borrow()
         {

@@ -1472,6 +1472,9 @@ fn run_window(
         }
         #[cfg(feature = "perf-harness")]
         crate::perf::start(&c, handle);
+        // Wholly covered by other windows, it draws nothing (`cover`).
+        #[cfg(windows)]
+        crate::cover::watch(handle);
         if timing {
             // The skia software surface has no rendering notifier. The window exists now;
             // its first frame is painted before the event loop's next turn.

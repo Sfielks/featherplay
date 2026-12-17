@@ -89,6 +89,7 @@ mod colour_theme;
 mod content_fade;
 mod cover_corners;
 mod cover_crossfade;
+mod covered_window;
 mod covers_kept;
 mod covers_near;
 mod covers_once;

@@ -131,6 +131,8 @@ pub use self::muda::set_other_menu_events;
 mod xdg_desktop_settings;
 // featherplay patch (change 8): the whole-window zoom.
 pub use winitwindowadapter::{apply_zoom, set_zoom, zoom};
+// featherplay patch (change 10): a covered window holds its redraws.
+pub use winitwindowadapter::set_covered;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm_input_helper;
