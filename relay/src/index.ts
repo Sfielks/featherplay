@@ -34,6 +34,7 @@ import {
   BLOCK_S,
   DAY_MS,
   MAX_REMOVED,
+  MAX_TOKENS,
   newCode,
   normalizeCode,
   cleanName,
@@ -186,6 +187,8 @@ interface Meta {
   /** Member tokens of the people the host removed: their featherplay can't come back with
    *  them (a fresh join can, unless the room is locked). */
   removed: string[];
+  /** Member tokens this room gave (the newest `MAX_TOKENS`; absent in rooms made before). */
+  tokens?: string[];
   /** Who reported the current song unplayable (member ids, one report each). */
   reports: { track: string; from: string[] } | null;
 }
@@ -316,25 +319,37 @@ export class Room extends DurableObject<Env> {
       return json(404, { error: "no_room" });
     }
     // The token brings the host back, also while its old connection still looks open (after
-    // a network change the relay may not have heard it drop): the new one takes over.
+    // a network change the relay may not have heard it drop): the new one takes over. A
+    // guest's member token does the same for the guest.
     const given = url.searchParams.get("token");
     const tokenOk = op !== "create" && given === meta.hostToken;
     const asHost = op === "create" || tokenOk;
     // A guest keeps the member token it had in this room (a reconnect); anyone else gets one.
     const memberToken = asHost ? undefined : isToken(given) ? given : token();
     const existing = op === "create" ? [] : this.liveSockets();
+    // A guest coming back takes its own place: its old connection, if that still looks open,
+    // is replaced, and a room it was in lets it back in even when locked.
+    const guestEntry = memberToken
+      ? existing.find((s) => !s.member.host && s.member.token === memberToken)
+      : undefined;
     if (!asHost) {
       if (meta.removed.includes(memberToken!)) return json(403, { error: "removed" });
-      if (meta.settings.locked) return json(403, { error: "locked" });
-      if (existing.length >= MAX_MEMBERS) return json(403, { error: "full" });
+      const known = guestEntry !== undefined || (meta.tokens ?? []).includes(memberToken!);
+      if (meta.settings.locked && !known) return json(403, { error: "locked" });
+      if (existing.length - (guestEntry ? 1 : 0) >= MAX_MEMBERS) {
+        return json(403, { error: "full" });
+      }
+      if (!(meta.tokens ?? []).includes(memberToken!)) {
+        meta.tokens = [...(meta.tokens ?? []), memberToken!].slice(-MAX_TOKENS);
+      }
     }
-    const id = `m${meta.nextId++}`;
+    const id = guestEntry?.member.id ?? `m${meta.nextId++}`;
     let name = cleanName(url.searchParams.get("name"));
-    if (!name) name = asHost ? "Host" : `Guest ${meta.nextGuest++}`;
+    if (!name) name = guestEntry?.member.name ?? (asHost ? "Host" : `Guest ${meta.nextGuest++}`);
     await this.saveMeta(meta);
     // A host here: no wait for one; the idle check is the only alarm.
     if (asHost) await this.ctx.storage.setAlarm(meta.stateAt + IDLE_MS);
-    const oldEntry = tokenOk ? existing.find((s) => s.member.host) : undefined;
+    const oldEntry = tokenOk ? existing.find((s) => s.member.host) : guestEntry;
     const others = oldEntry ? existing.filter((s) => s !== oldEntry) : existing;
     if (oldEntry) {
       oldEntry.ws.serializeAttachment({ ...oldEntry.member, host: false, gone: true });

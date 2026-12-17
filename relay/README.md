@@ -23,7 +23,9 @@ minute, or at once past 16 in one second; per IP address (an IPv6 address's
 address is turned away for 10 minutes; the host gets 2 minutes to come back (`host_away` says how long, as `grace_ms`, and a
 welcome while the host is away as `host_grace_ms`), an empty room lasts 2 minutes, and a
 room whose host sent nothing for 3 hours ends. The host's token brings it back even while
-its old connection still looks open: the new connection takes over.
+its old connection still looks open: the new connection takes over. A guest's member token
+does the same for the guest, which keeps its place (counted once) and gets back in when the
+room is locked; the room remembers the last 50 member tokens it gave, until it ends.
 
 Addresses are only ever used as a SHA-256 hash with the day's salt: 32 random bytes, one for
 the whole relay, kept by the `Salt` Durable Object and replaced by a new one on the first

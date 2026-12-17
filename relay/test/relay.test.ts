@@ -397,6 +397,44 @@ describe("in a room", () => {
     expect(host.has("cant_play"), "cant_play").toBe(false);
   });
 
+  it("takes a guest back by its member token, in its own place, also in a locked room", { timeout: 10_000 }, async () => {
+    const { host, code } = await room();
+    const guest = await connect(code, "&name=Bo");
+    const w = await guest.next("welcome");
+    await host.next("members");
+    host.send({ type: "settings", locked: true });
+    await guest.next("settings");
+    // Its old connection still looks open, as after a network change.
+    const back = await connect(code, `&token=${w.member_token}`);
+    const b = await back.next("welcome");
+    expect([b.you, b.member_token]).toEqual([w.you, w.member_token]);
+    expect(b.members.map((m: any) => m.name)).toEqual(["Ana", "Bo"]);
+    for (let i = 0; i < 20 && !guest.closed; i++) await settle();
+    expect(guest.closed).toBe(true);
+    expect((await host.next("members")).members).toHaveLength(2);
+    await settle();
+    expect(host.has("members")).toBe(false);
+    // Back again after the relay heard it drop.
+    back.ws.close();
+    await host.next("members");
+    const again = await connect(code, `&token=${w.member_token}`);
+    expect((await again.next("welcome")).member_token).toBe(w.member_token);
+    // Someone new, or a token this room never gave, is still kept out.
+    const made = await open(code, `&token=${"ab".repeat(16)}`);
+    expect(await made.json()).toEqual({ error: "locked" });
+    expect((await open(code)).status).toBe(403);
+  });
+
+  it("takes a guest back into a full room, in place of its old connection", async () => {
+    const { code } = await room();
+    const guest = await connect(code);
+    const w = await guest.next("welcome");
+    for (let i = 2; i < MAX_MEMBERS; i++) await connect(code);
+    expect((await open(code)).status).toBe(403);
+    const back = await connect(code, `&token=${w.member_token}`);
+    expect((await back.next("welcome")).members).toHaveLength(MAX_MEMBERS);
+  });
+
   it("counts one report per guest for the playing song, so one guest can't skip it", async () => {
     const { host, code } = await room();
     const guests: Client[] = [];

@@ -37,6 +37,9 @@ export const BLOCK_S = 600;
 export const DAY_MS = 24 * 3600_000;
 /** Removed members' tokens a room keeps at most. */
 export const MAX_REMOVED = 50;
+/** Member tokens a room remembers having given, so a guest coming back gets in even when
+ *  the room is locked (the newest are kept). */
+export const MAX_TOKENS = 50;
 
 /** No I, L or O, no 0 or 1: they read as one another. */
 export const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
