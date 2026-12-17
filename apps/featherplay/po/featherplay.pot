@@ -230,9 +230,9 @@ msgstr ""
 #: ../../crates/integrations/src/tooltip.rs:21
 #: ../../crates/integrations/src/tooltip.rs:21
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635 ui/bottom_bar.slint:1254 ui/mini_player.slint:467
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635 ui/bottom_bar.slint:1254 ui/mini_player.slint:467 ui/pages/now_playing.slint:1291
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635 ui/bottom_bar.slint:1254 ui/mini_player.slint:467 ui/pages/now_playing.slint:1291 ui/queue_panel.slint:365
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635 ui/bottom_bar.slint:1259 ui/mini_player.slint:467
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635 ui/bottom_bar.slint:1259 ui/mini_player.slint:467 ui/pages/now_playing.slint:1307
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:635 ui/bottom_bar.slint:1259 ui/mini_player.slint:467 ui/pages/now_playing.slint:1307 ui/queue_panel.slint:365
 msgid "Nothing playing"
 msgstr ""
 
@@ -644,7 +644,7 @@ msgid "Artist"
 msgstr ""
 
 #: src/library_list.rs:306 src/pages/discography.rs:243
-#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1398
+#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1414
 msgid "Single"
 msgstr ""
 
@@ -1036,8 +1036,8 @@ msgstr ""
 msgid "Couldn't save the queue."
 msgstr ""
 
-#: src/pages/playlist/tools.rs:604 ui/bottom_bar.slint:1643
-#: src/pages/playlist/tools.rs:604 ui/bottom_bar.slint:1643 ui/pages/now_playing.slint:197
+#: src/pages/playlist/tools.rs:604 ui/bottom_bar.slint:1648
+#: src/pages/playlist/tools.rs:604 ui/bottom_bar.slint:1648 ui/pages/now_playing.slint:197
 msgid "Up next"
 msgstr ""
 
@@ -1495,8 +1495,8 @@ msgctxt "search keywords"
 msgid "lyrics, translation, language, target"
 msgstr ""
 
-#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1500
-#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1500
+#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1516
+#: src/pages/settings/search.rs:410 ui/pages/now_playing.slint:1516
 msgid "Romanize"
 msgstr ""
 
@@ -2234,8 +2234,8 @@ msgstr ""
 
 #: src/pages/settings/search.rs:913 ui/bottom_bar.slint:465
 #: src/pages/settings/search.rs:913 ui/bottom_bar.slint:465 ui/mini_player.slint:191 ui/mini_player.slint:198
-#: src/pages/settings/search.rs:913 ui/bottom_bar.slint:465 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:416
-#: src/pages/settings/search.rs:913 ui/bottom_bar.slint:465 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:416 ui/pages/settings/lyrics.slint:12
+#: src/pages/settings/search.rs:913 ui/bottom_bar.slint:465 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:432
+#: src/pages/settings/search.rs:913 ui/bottom_bar.slint:465 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:432 ui/pages/settings/lyrics.slint:12
 msgid "Lyrics"
 msgstr ""
 
@@ -4149,7 +4149,7 @@ msgstr ""
 msgid "Copy link"
 msgstr ""
 
-#: ui/app.slint:1161
+#: ui/app.slint:1202
 msgid "Close Up next"
 msgstr ""
 
@@ -4186,11 +4186,11 @@ msgstr ""
 msgid "Hide lyrics"
 msgstr ""
 
-#: ui/bottom_bar.slint:479 ui/pages/now_playing.slint:416
+#: ui/bottom_bar.slint:479 ui/pages/now_playing.slint:432
 msgid "No lyrics"
 msgstr ""
 
-#: ui/bottom_bar.slint:479 ui/pages/now_playing.slint:416
+#: ui/bottom_bar.slint:479 ui/pages/now_playing.slint:432
 msgid "Retry lyrics"
 msgstr ""
 
@@ -4219,11 +4219,11 @@ msgstr ""
 msgid "Playback speed, {}"
 msgstr ""
 
-#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1614
+#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1619
 msgid "Mute"
 msgstr ""
 
-#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1614
+#: ui/bottom_bar.slint:730 ui/bottom_bar.slint:1619
 msgid "Unmute"
 msgstr ""
 
@@ -4231,53 +4231,53 @@ msgstr ""
 msgid "↑ ↓"
 msgstr ""
 
-#: ui/bottom_bar.slint:1216 ui/pages/home/hero.slint:815
+#: ui/bottom_bar.slint:1221 ui/pages/home/hero.slint:815
 msgid "Now playing: {}"
 msgstr ""
 
-#: ui/bottom_bar.slint:1304 ui/queue_panel.slint:302
+#: ui/bottom_bar.slint:1309 ui/queue_panel.slint:302
 msgid "Shuffle on"
 msgstr ""
 
-#: ui/bottom_bar.slint:1304 ui/queue_panel.slint:302
+#: ui/bottom_bar.slint:1309 ui/queue_panel.slint:302
 msgid "Shuffle off"
 msgstr ""
 
-#: ui/bottom_bar.slint:1306
+#: ui/bottom_bar.slint:1311
 msgid "Ctrl+S"
 msgstr ""
 
-#: ui/bottom_bar.slint:1320 ui/queue_panel.slint:310
+#: ui/bottom_bar.slint:1325 ui/queue_panel.slint:310
 msgid "Repeat one"
 msgstr ""
 
-#: ui/bottom_bar.slint:1320 ui/queue_panel.slint:310
+#: ui/bottom_bar.slint:1325 ui/queue_panel.slint:310
 msgid "Repeat all"
 msgstr ""
 
-#: ui/bottom_bar.slint:1320 ui/queue_panel.slint:310
+#: ui/bottom_bar.slint:1325 ui/queue_panel.slint:310
 msgid "Repeat off"
 msgstr ""
 
-#: ui/bottom_bar.slint:1322
+#: ui/bottom_bar.slint:1327
 msgid "Ctrl+R"
 msgstr ""
 
-#: ui/bottom_bar.slint:1349
+#: ui/bottom_bar.slint:1354
 msgid "Ctrl+←"
 msgstr ""
 
-#: ui/bottom_bar.slint:1363
+#: ui/bottom_bar.slint:1368
 msgid "Ctrl+→"
 msgstr ""
 
-#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594
-#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594 ui/play_on.slint:430
-#: ui/bottom_bar.slint:1573 ui/bottom_bar.slint:1594 ui/play_on.slint:430 ui/together.slint:668
+#: ui/bottom_bar.slint:1578 ui/bottom_bar.slint:1599
+#: ui/bottom_bar.slint:1578 ui/bottom_bar.slint:1599 ui/play_on.slint:430
+#: ui/bottom_bar.slint:1578 ui/bottom_bar.slint:1599 ui/play_on.slint:430 ui/together.slint:668
 msgid "Listen together"
 msgstr ""
 
-#: ui/bottom_bar.slint:1648
+#: ui/bottom_bar.slint:1653
 msgid "Shuffle or repeat is on"
 msgstr ""
 
@@ -4454,7 +4454,7 @@ msgstr ""
 msgid "Exit immersive mode"
 msgstr ""
 
-#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1521
+#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1537
 msgid "Immersive mode"
 msgstr ""
 
@@ -4813,8 +4813,8 @@ msgid "Radio"
 msgstr ""
 
 #: ui/pages/artist.slint:200 ui/pages/content.slint:458
-#: ui/pages/artist.slint:200 ui/pages/content.slint:458 ui/pages/now_playing.slint:1335
-#: ui/pages/artist.slint:200 ui/pages/content.slint:458 ui/pages/now_playing.slint:1335 ui/parts/rows.slint:92 ui/parts/rows.slint:260
+#: ui/pages/artist.slint:200 ui/pages/content.slint:458 ui/pages/now_playing.slint:1351
+#: ui/pages/artist.slint:200 ui/pages/content.slint:458 ui/pages/now_playing.slint:1351 ui/parts/rows.slint:92 ui/parts/rows.slint:260
 msgid "More"
 msgstr ""
 
@@ -5257,48 +5257,48 @@ msgstr ""
 msgid "Nothing related found"
 msgstr ""
 
-#: ui/pages/now_playing.slint:677
+#: ui/pages/now_playing.slint:693
 msgid "Playing from {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:688 ui/queue_panel.slint:276
+#: ui/pages/now_playing.slint:704 ui/queue_panel.slint:276
 msgid "Playing from"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1139 ui/shortcuts.slint:61 ui/shortcuts.slint:77
-#: ui/pages/now_playing.slint:1139 ui/shortcuts.slint:61 ui/shortcuts.slint:77 ui/top_bar.slint:861
+#: ui/pages/now_playing.slint:1155 ui/shortcuts.slint:61 ui/shortcuts.slint:77
+#: ui/pages/now_playing.slint:1155 ui/shortcuts.slint:61 ui/shortcuts.slint:77 ui/top_bar.slint:861
 msgid "Back"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1500
+#: ui/pages/now_playing.slint:1516
 msgid "Translate to {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1501
+#: ui/pages/now_playing.slint:1517
 msgid "· This song is already in {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1501
+#: ui/pages/now_playing.slint:1517
 msgid "· A line in {} under each line"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1501
+#: ui/pages/now_playing.slint:1517
 msgid "· The lines in Latin letters"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1522
+#: ui/pages/now_playing.slint:1538
 msgid "Immersive: Karaoke"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1522
+#: ui/pages/now_playing.slint:1538
 msgid "Immersive: Regular full screen"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1523
+#: ui/pages/now_playing.slint:1539
 msgid "· Choose a mode, or exit"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1523
+#: ui/pages/now_playing.slint:1539
 msgid "· Choose a full screen mode"
 msgstr ""
 
