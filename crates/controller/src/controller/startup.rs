@@ -333,6 +333,7 @@ impl Controller {
             shown_marks: None,
             network_told: false,
             sleep: Default::default(),
+            playlist_removals: Default::default(),
         })
     }
 
@@ -409,6 +410,7 @@ impl Controller {
             shown_marks: None,
             network_told: false,
             sleep: Default::default(),
+            playlist_removals: Default::default(),
         })
     }
 

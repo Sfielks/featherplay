@@ -12,6 +12,7 @@ mod live_age;
 mod midstream_refusal;
 mod play_probe;
 mod playing_from;
+mod playlist_tools;
 mod resolve_steps;
 mod song_menu_queue;
 mod timing;

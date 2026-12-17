@@ -2,11 +2,11 @@
 //! radio, ratings, audio events, sign-in and the rest.
 
 use featherplay_audio::AudioEvent;
-use featherplay_core::model::{LikeStatus, Track, TrackId};
+use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId};
 use featherplay_core::player::Input;
 use featherplay_integrations::sponsorblock::Segment;
 use featherplay_streams::{ResolveError, ResolvedStream};
-use featherplay_ytm::{ApiError, YtMusic};
+use featherplay_ytm::{ApiError, PlaylistRemove, YtMusic};
 
 use super::{
     Controller, UiEvent, account, client, no_sound_output, notice, playing_from, source,
@@ -52,6 +52,10 @@ pub(super) enum Msg {
         u32,
         std::io::Result<featherplay_integrations::local_api::Amuse>,
     ),
+    /// A playlist removal write finished (`playlist_tools.rs`).
+    PlaylistRemoved(u64, PlaylistId, Vec<PlaylistRemove>, Result<(), ApiError>),
+    /// Saving the play queue as a playlist finished (`playlist_tools.rs`).
+    QueueSaved(String, usize, Result<PlaylistId, ApiError>),
 }
 
 impl Controller {
@@ -224,6 +228,14 @@ impl Controller {
             }
             Msg::Amuse(start, result) => {
                 self.amuse_started(start, result);
+                return;
+            }
+            Msg::PlaylistRemoved(id, playlist, items, result) => {
+                self.playlist_removed(id, playlist, items, result);
+                return;
+            }
+            Msg::QueueSaved(title, count, result) => {
+                self.queue_saved(title, count, result);
                 return;
             }
             Msg::Help(help, release) => {

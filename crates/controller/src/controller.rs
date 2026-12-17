@@ -23,6 +23,7 @@ mod interface;
 mod local_api;
 mod messages;
 mod notice;
+mod playlist_tools;
 mod plays;
 mod queue;
 mod reconnect;
@@ -56,6 +57,10 @@ pub use account::{
 };
 pub use interface::{Action, Options, PastListens, PlayerState, SharedTracks, UiEvent, UiLink};
 pub use local_api::{LocalApiNotice, LocalApiStatus};
+pub use playlist_tools::{
+    PendingRemovalState, PlaylistAction, PlaylistEvent, REMOVAL_HOLD, default_queue_playlist_name,
+    queue_track_ids,
+};
 pub use queue::{
     PlayingFrom, QueueAction, QueueInfo, add_input, back_to_inputs, play_after_inputs,
     playing_from, queue_edit, queue_info, with_likes,
@@ -161,6 +166,8 @@ pub struct Controller {
     network_told: bool,
     /// The sleep timer (`sleep.rs`).
     sleep: sleep::SleepTimer,
+    /// Pending playlist removal waiting for its Undo window (`playlist_tools.rs`).
+    playlist_removals: playlist_tools::PendingRemovals,
     /// Writes the session off this loop (`session_file.rs`).
     session_file: session_file::SessionSaves,
     /// Writes the settings off this loop (`session_file.rs`).
@@ -280,6 +287,9 @@ impl Controller {
             // The sleep timer's next minute, fade step or end; no timer otherwise.
             let sleep_due = self.sleep_wake();
             let sleep_at = sleep_due.map_or_else(tokio::time::Instant::now, Into::into);
+            // A held playlist removal's Undo deadline; no timer otherwise.
+            let removal_due = self.playlist_removal_due();
+            let removal_at = removal_due.map_or_else(tokio::time::Instant::now, Into::into);
             tokio::select! {
                 pressed = &mut ctrl_c, if ctrl_c_live => {
                     if let Err(e) = pressed {
@@ -300,6 +310,9 @@ impl Controller {
                 }
                 // `sleep_check` below does the work.
                 _ = tokio::time::sleep_until(sleep_at), if sleep_due.is_some() => {}
+                _ = tokio::time::sleep_until(removal_at), if removal_due.is_some() => {
+                    self.flush_due_playlist_removal();
+                }
                 Some(msg) = self.rx.recv() => self.message(msg),
                 cmd = self.ui.commands.recv() => {
                     // `None`: every sender is gone, so the UI has shut down.
@@ -328,6 +341,7 @@ impl Controller {
         if let Some(listen) = self.player.leave() {
             self.listened(listen, true);
         }
+        self.flush_playlist_removal_now().await;
         self.persist_now();
         self.settings_file.flush();
         self.save_streams(true);
@@ -403,13 +417,13 @@ impl Controller {
                 }
             }
             Action::AddToPlaylist { playlist, tracks } => {
-                let Some(api) = self.api.clone() else {
-                    log!("add to playlist: signed out");
+                if tracks.is_empty() {
                     return;
-                };
+                }
+                let source = self.ui.catalog.source();
                 log!("add {} track(s) to playlist {}", tracks.len(), playlist.0);
                 crate::task::spawn_detached(async move {
-                    match api.add_to_playlist(&playlist, &tracks).await {
+                    match source.add_to_playlist(&playlist, &tracks).await {
                         Ok(()) => log!("added to playlist {}", playlist.0),
                         Err(e) => log!("add to playlist {} failed: {e}", playlist.0),
                     }
@@ -432,6 +446,7 @@ impl Controller {
             Action::Prepare(rows) => self.prepare(rows),
             Action::WakeOutput => self.audio.wake(),
             Action::Sleep(a) => self.sleep_action(a),
+            Action::Playlist(a) => self.playlist_action(a),
             Action::PastListens(go) => self.past_listens(go),
             Action::TrimMemory => {
                 self.song_versions.prune_expired(Instant::now());

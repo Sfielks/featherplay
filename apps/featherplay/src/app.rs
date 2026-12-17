@@ -865,6 +865,8 @@ pub fn on_event(ev: UiEvent) {
             track,
         } => sidebar::played(&place, &label, &track),
         UiEvent::LocalApi(notice) => pages::settings::local_api_changed(&ctx, notice),
+        // Playlist tools UI binds once the design board lands.
+        UiEvent::Playlist(_) => {}
     }
     // The first page is up once the session is known and its loads have landed.
     updates::page_settled(&ctx);

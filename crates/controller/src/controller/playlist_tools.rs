@@ -1,0 +1,514 @@
+//! Controller-side playlist tools:
+//! - Undoable playlist song removal: holds a removal for [`REMOVAL_HOLD`] (~5 s) so the UI
+//!   can show a toast with Undo. Undo cancels the pending removal; leaving the page
+//!   (`PlaylistAction::FlushRemoval`), starting another removal, signing out / switching
+//!   accounts, closing the app, or the timer expiring sends `ACTION_REMOVE_VIDEO` in one
+//!   request.
+//! - Save the play queue as a private playlist, reusing `Source::create_playlist`.
+
+use std::time::{Duration, Instant};
+
+use featherplay_core::model::{PlaylistId, TrackId};
+use featherplay_core::player::Input;
+use featherplay_core::queue::Queue;
+use featherplay_ytm::{ApiError, PlaylistPrivacy, PlaylistRemove};
+
+use super::{Controller, Msg, PlayingFrom, UiEvent};
+
+/// How long a playlist removal waits before it is sent to YouTube Music.
+pub const REMOVAL_HOLD: Duration = Duration::from_secs(5);
+
+/// Maximum wait when flushing a pending removal during app shutdown.
+const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Playlist-tools actions sent from the window to the controller (`Action::Playlist`).
+#[derive(Debug)]
+pub enum PlaylistAction {
+    /// Hold a removal of `items` from `playlist` for [`REMOVAL_HOLD`] (~5 s) before sending
+    /// `browse/edit_playlist` (`ACTION_REMOVE_VIDEO`). If another removal is already pending,
+    /// that earlier one is flushed immediately.
+    Remove {
+        playlist: PlaylistId,
+        items: Vec<PlaylistRemove>,
+    },
+    /// Cancel the held removal (`id`: the pending removal's id, or `None` for whichever is
+    /// currently held).
+    UndoRemoval(Option<u64>),
+    /// Send the held removal immediately (e.g. when leaving the playlist page). If `playlist`
+    /// is `Some`, only flushes when the held removal belongs to that playlist; `None` flushes
+    /// any held removal.
+    FlushRemoval(Option<PlaylistId>),
+    /// Save the current play queue (current track + Up next, in play order) as a new
+    /// playlist. When `title` is `None` or blank, defaults to the queue's "Playing from"
+    /// label (`default_queue_playlist_name`). `privacy` defaults to `PlaylistPrivacy::Private`.
+    SaveQueueAsPlaylist {
+        title: Option<String>,
+        privacy: PlaylistPrivacy,
+    },
+}
+
+/// What the UI shows in the Undo toast while a playlist removal is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRemovalState {
+    /// Identifies this held removal (passed back in `PlaylistAction::UndoRemoval`).
+    pub id: u64,
+    pub playlist: PlaylistId,
+    /// Number of songs waiting to be removed.
+    pub count: usize,
+    /// Length of the Undo window (~5 s).
+    pub hold: Duration,
+}
+
+/// Playlist-tools events sent from the controller to the UI (`UiEvent::Playlist`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlaylistEvent {
+    /// A removal is being held (`Some`), or none is pending (`None`: undone, sent, or none).
+    PendingRemoval(Option<PendingRemovalState>),
+    /// The held removal was cancelled by Undo; the UI puts the rows back in place.
+    RemovalUndone {
+        id: u64,
+        playlist: PlaylistId,
+        items: Vec<PlaylistRemove>,
+    },
+    /// A removal write finished. `error` is `None` on success; on failure, the UI restores
+    /// the rows (or reloads the playlist) and shows an error toast.
+    RemovalFinished {
+        id: u64,
+        playlist: PlaylistId,
+        items: Vec<PlaylistRemove>,
+        error: Option<ApiError>,
+    },
+    /// Saving the play queue as a playlist finished.
+    QueueSaved {
+        title: String,
+        count: usize,
+        result: Result<PlaylistId, ApiError>,
+    },
+}
+
+/// One removal held in memory awaiting its Undo deadline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HeldRemoval {
+    pub(super) id: u64,
+    pub(super) playlist: PlaylistId,
+    pub(super) items: Vec<PlaylistRemove>,
+    pub(super) send_at: Instant,
+}
+
+/// Pure hold/undo/flush state machine for pending playlist removals (one held at a time,
+/// matching the single Undo toast).
+#[derive(Debug)]
+pub(super) struct PendingRemovals {
+    next_id: u64,
+    hold: Duration,
+    pending: Option<HeldRemoval>,
+}
+
+impl Default for PendingRemovals {
+    fn default() -> Self {
+        Self::new(REMOVAL_HOLD)
+    }
+}
+
+impl PendingRemovals {
+    pub(super) fn new(hold: Duration) -> Self {
+        Self {
+            next_id: 1,
+            hold,
+            pending: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn set_hold(&mut self, hold: Duration) {
+        self.hold = hold;
+    }
+
+    /// Holds a new removal for `self.hold` from `now`. Returns `(previous_to_flush, state)`
+    /// if `items` is non-empty, or `None` when `items` is empty.
+    pub(super) fn hold(
+        &mut self,
+        playlist: PlaylistId,
+        items: Vec<PlaylistRemove>,
+        now: Instant,
+    ) -> Option<(Option<HeldRemoval>, PendingRemovalState)> {
+        if items.is_empty() {
+            return None;
+        }
+        let previous = self.pending.take();
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let state = PendingRemovalState {
+            id,
+            playlist: playlist.clone(),
+            count: items.len(),
+            hold: self.hold,
+        };
+        self.pending = Some(HeldRemoval {
+            id,
+            playlist,
+            items,
+            send_at: now + self.hold,
+        });
+        Some((previous, state))
+    }
+
+    /// Cancels the held removal when `id` is `None` or matches its id.
+    pub(super) fn undo(&mut self, id: Option<u64>) -> Option<HeldRemoval> {
+        let matches = self
+            .pending
+            .as_ref()
+            .is_some_and(|p| id.is_none_or(|want| p.id == want));
+        matches.then(|| self.pending.take()).flatten()
+    }
+
+    /// Takes the held removal to send now, optionally restricted to `playlist`.
+    pub(super) fn flush(&mut self, playlist: Option<&PlaylistId>) -> Option<HeldRemoval> {
+        let matches = self.pending.as_ref().is_some_and(|p| {
+            playlist.is_none_or(|want| {
+                featherplay_ytm::convert::bare_playlist_id(&p.playlist.0)
+                    == featherplay_ytm::convert::bare_playlist_id(&want.0)
+            })
+        });
+        matches.then(|| self.pending.take()).flatten()
+    }
+
+    /// Takes the held removal if its Undo deadline has arrived at `now`.
+    pub(super) fn take_due(&mut self, now: Instant) -> Option<HeldRemoval> {
+        let due = self.pending.as_ref().is_some_and(|p| now >= p.send_at);
+        due.then(|| self.pending.take()).flatten()
+    }
+
+    /// When the loop must next wake to flush the held removal, or `None` when idle.
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|p| p.send_at)
+    }
+}
+
+/// Default name for "Save queue as a playlist": the queue's "Playing from" label when
+/// non-empty, else `"Queue"`.
+pub fn default_queue_playlist_name(from: &PlayingFrom) -> String {
+    let label = from.label.trim();
+    if label.is_empty() {
+        "Queue".to_string()
+    } else {
+        label.to_string()
+    }
+}
+
+/// The track ids of `queue` to save as a playlist: the current track followed by Up next,
+/// in play order. Empty when nothing is queued.
+pub fn queue_track_ids(queue: &Queue) -> Vec<TrackId> {
+    let (tracks, current) = queue.all();
+    tracks
+        .get(current..)
+        .unwrap_or(&[])
+        .iter()
+        .map(|t| t.id.clone())
+        .collect()
+}
+
+impl Controller {
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn set_removal_hold(&mut self, hold: Duration) {
+        self.playlist_removals.set_hold(hold);
+    }
+
+    pub(super) fn playlist_action(&mut self, action: PlaylistAction) {
+        match action {
+            PlaylistAction::Remove { playlist, items } => {
+                let Some((previous, state)) =
+                    self.playlist_removals.hold(playlist, items, Instant::now())
+                else {
+                    return;
+                };
+                if let Some(prev) = previous {
+                    self.send_playlist_removal(prev);
+                }
+                (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(Some(
+                    state,
+                ))));
+            }
+            PlaylistAction::UndoRemoval(id) => {
+                let Some(undone) = self.playlist_removals.undo(id) else {
+                    return;
+                };
+                log!(
+                    "playlist {}: undone pending removal #{} ({} track(s))",
+                    undone.playlist.0,
+                    undone.id,
+                    undone.items.len()
+                );
+                (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
+                (self.ui.events)(UiEvent::Playlist(PlaylistEvent::RemovalUndone {
+                    id: undone.id,
+                    playlist: undone.playlist,
+                    items: undone.items,
+                }));
+            }
+            PlaylistAction::FlushRemoval(playlist) => {
+                self.flush_playlist_removal(playlist.as_ref());
+            }
+            PlaylistAction::SaveQueueAsPlaylist { title, privacy } => {
+                self.save_queue_as_playlist(title, privacy);
+            }
+        }
+    }
+
+    /// When the loop must wake to send a held playlist removal; `None` when none is held.
+    pub(super) fn playlist_removal_due(&self) -> Option<Instant> {
+        self.playlist_removals.due()
+    }
+
+    /// Sends any held playlist removal whose deadline has arrived.
+    pub(super) fn flush_due_playlist_removal(&mut self) {
+        let Some(held) = self.playlist_removals.take_due(Instant::now()) else {
+            return;
+        };
+        (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
+        self.send_playlist_removal(held);
+    }
+
+    /// Flushes the held playlist removal immediately (leaving the page, sign-out, account
+    /// switch). When `playlist` is `Some`, only flushes a removal for that playlist.
+    pub(super) fn flush_playlist_removal(&mut self, playlist: Option<&PlaylistId>) {
+        let Some(held) = self.playlist_removals.flush(playlist) else {
+            return;
+        };
+        (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
+        self.send_playlist_removal(held);
+    }
+
+    /// Flushes any held playlist removal before the controller shuts down, awaiting the
+    /// write (bounded by [`SHUTDOWN_FLUSH_TIMEOUT`]) so closing the app doesn't drop it.
+    pub(super) async fn flush_playlist_removal_now(&mut self) {
+        let Some(held) = self.playlist_removals.flush(None) else {
+            return;
+        };
+        (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
+        let source = self.ui.catalog.source();
+        log!(
+            "playlist {}: flushing removal #{} ({} track(s)) on quit",
+            held.playlist.0,
+            held.id,
+            held.items.len()
+        );
+        let result = match tokio::time::timeout(
+            SHUTDOWN_FLUSH_TIMEOUT,
+            source.remove_from_playlist(&held.playlist, &held.items),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => Err(ApiError::Network(
+                "timed out flushing playlist removal on quit".into(),
+            )),
+        };
+        self.playlist_removed(held.id, held.playlist, held.items, result);
+    }
+
+    fn send_playlist_removal(&self, held: HeldRemoval) {
+        let source = self.ui.catalog.source();
+        let tx = self.tx.clone();
+        log!(
+            "playlist {}: sending removal #{} ({} track(s))",
+            held.playlist.0,
+            held.id,
+            held.items.len()
+        );
+        crate::task::spawn_detached(async move {
+            let result = source
+                .remove_from_playlist(&held.playlist, &held.items)
+                .await;
+            let _ = tx.send(Msg::PlaylistRemoved(
+                held.id,
+                held.playlist,
+                held.items,
+                result,
+            ));
+        });
+    }
+
+    pub(super) fn playlist_removed(
+        &mut self,
+        id: u64,
+        playlist: PlaylistId,
+        items: Vec<PlaylistRemove>,
+        result: Result<(), ApiError>,
+    ) {
+        let error = match result {
+            Ok(()) => {
+                log!(
+                    "playlist {}: removal #{id} succeeded ({} track(s))",
+                    playlist.0,
+                    items.len()
+                );
+                None
+            }
+            Err(e) => {
+                log!("playlist {}: removal #{id} failed: {e}", playlist.0);
+                if e == ApiError::AuthExpired {
+                    self.input(Input::AuthExpired);
+                }
+                Some(e)
+            }
+        };
+        (self.ui.events)(UiEvent::Playlist(PlaylistEvent::RemovalFinished {
+            id,
+            playlist,
+            items,
+            error,
+        }));
+    }
+
+    fn save_queue_as_playlist(&mut self, title: Option<String>, privacy: PlaylistPrivacy) {
+        let title = title
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| default_queue_playlist_name(&self.playing_from));
+        let tracks = queue_track_ids(self.player.queue());
+        let count = tracks.len();
+        if count == 0 {
+            (self.ui.events)(UiEvent::Playlist(PlaylistEvent::QueueSaved {
+                title,
+                count: 0,
+                result: Err(ApiError::Parse("the queue is empty".into())),
+            }));
+            return;
+        }
+        let source = self.ui.catalog.source();
+        let tx = self.tx.clone();
+        log!("save queue as playlist ({count} track(s), {privacy:?})");
+        crate::task::spawn_detached(async move {
+            let result = source
+                .create_playlist_with_privacy(&title, &tracks, privacy)
+                .await;
+            let _ = tx.send(Msg::QueueSaved(title, count, result));
+        });
+    }
+
+    pub(super) fn queue_saved(
+        &mut self,
+        title: String,
+        count: usize,
+        result: Result<PlaylistId, ApiError>,
+    ) {
+        match &result {
+            Ok(id) => log!("saved queue as playlist {} ({count} track(s))", id.0),
+            Err(e) => {
+                log!("save queue as playlist failed: {e}");
+                if *e == ApiError::AuthExpired {
+                    self.input(Input::AuthExpired);
+                }
+            }
+        }
+        (self.ui.events)(UiEvent::Playlist(PlaylistEvent::QueueSaved {
+            title,
+            count,
+            result,
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use featherplay_core::model::{LikeStatus, Track, VideoType};
+    use featherplay_ytm::EntryId;
+
+    fn item(entry: &str, track: &str) -> PlaylistRemove {
+        PlaylistRemove {
+            entry: EntryId(entry.into()),
+            track: TrackId(track.into()),
+        }
+    }
+
+    fn track(id: &str) -> Track {
+        Track {
+            id: TrackId(id.into()),
+            title: id.into(),
+            artists: Vec::new(),
+            album: None,
+            duration: None,
+            video_type: VideoType::Song,
+            thumbnail: None,
+            like: LikeStatus::Indifferent,
+            counterpart: None,
+            library: None,
+        }
+    }
+
+    #[test]
+    fn hold_undo_flush_and_due_transitions() {
+        let mut p = PendingRemovals::new(Duration::from_secs(5));
+        let t0 = Instant::now();
+        let pl = PlaylistId("PL1".into());
+        assert!(p.hold(pl.clone(), vec![], t0).is_none());
+        assert!(p.due().is_none());
+
+        let (prev, state) = p.hold(pl.clone(), vec![item("e1", "v1")], t0).unwrap();
+        assert!(prev.is_none());
+        assert_eq!(state.count, 1);
+        assert_eq!(state.hold, Duration::from_secs(5));
+        assert_eq!(p.due(), Some(t0 + Duration::from_secs(5)));
+
+        // Not due before the 5 s deadline.
+        assert!(p.take_due(t0 + Duration::from_secs(4)).is_none());
+        // Wrong id doesn't cancel it.
+        assert!(p.undo(Some(state.id + 99)).is_none());
+        // Undo cancels and clears the deadline.
+        let undone = p.undo(Some(state.id)).expect("undone");
+        assert_eq!(undone.items, [item("e1", "v1")]);
+        assert!(p.due().is_none());
+
+        // Holding a second removal while one is active flushes the first.
+        let (_, first) = p.hold(pl.clone(), vec![item("e2", "v2")], t0).unwrap();
+        let (flushed, second) = p
+            .hold(
+                pl.clone(),
+                vec![item("e3", "v3"), item("e4", "v4")],
+                t0 + Duration::from_secs(1),
+            )
+            .unwrap();
+        assert_eq!(flushed.expect("flushed first").id, first.id);
+        assert_eq!(second.count, 2);
+
+        // Flush for a different playlist leaves it alone; matching bare id flushes it.
+        assert!(p.flush(Some(&PlaylistId("PLother".into()))).is_none());
+        let flushed = p
+            .flush(Some(&PlaylistId("VLPL1".into())))
+            .expect("flushed matching");
+        assert_eq!(flushed.id, second.id);
+        assert!(p.due().is_none());
+
+        // Reaching the deadline takes the held removal.
+        let (_, third) = p.hold(pl, vec![item("e5", "v5")], t0).unwrap();
+        let due = p
+            .take_due(t0 + Duration::from_secs(5))
+            .expect("due at deadline");
+        assert_eq!(due.id, third.id);
+        assert!(p.due().is_none());
+    }
+
+    #[test]
+    fn queue_track_ids_starts_at_current_and_keeps_play_order() {
+        let mut q = Queue::new();
+        assert!(queue_track_ids(&q).is_empty());
+        q.replace(
+            vec![track("a"), track("b"), track("c"), track("d")],
+            1,
+            false,
+        );
+        assert_eq!(
+            queue_track_ids(&q),
+            vec![
+                TrackId("b".into()),
+                TrackId("c".into()),
+                TrackId("d".into())
+            ]
+        );
+    }
+}

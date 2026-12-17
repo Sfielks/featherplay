@@ -13,8 +13,10 @@
 //! and downloads its setup. `task` has the detached task helpers everything here spawns
 //! with. `catalog` is the data source the pages and the controller share: the music API, or
 //! the recorded `fixtures`. `window_place` is where the main window opens, from the place it
-//! was left. `playlist_edit` moves songs within a playlist on the page's list, and puts them
-//! back if the write fails. `stats` is the Stats page's numbers from the play record.
+//! was left. `playlist_edit` moves and removes songs within a playlist on the page's list,
+//! and puts them back on Undo or if the write fails. `playlist_tools` provides local find,
+//! sort, selection and bulk actions on a playlist's loaded rows. `stats` is the Stats page's
+//! numbers from the play record.
 
 /// Writes a line to the log file (`diagnostics`), prefixed with the time and the seconds
 /// since start; debug builds print it to stderr too.
@@ -32,6 +34,7 @@ pub mod fixtures;
 pub mod link;
 pub mod place;
 pub mod playlist_edit;
+pub mod playlist_tools;
 pub mod presence;
 pub mod scrobbler;
 pub mod stats;

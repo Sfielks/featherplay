@@ -12,7 +12,8 @@ use featherplay_streams::ResolvedStream;
 use tokio::sync::mpsc;
 
 use super::{
-    AccountAction, LocalApiNotice, Mark, QueueAction, QueueInfo, SleepAction, SleepState, account,
+    AccountAction, LocalApiNotice, Mark, PlaylistAction, PlaylistEvent, QueueAction, QueueInfo,
+    SleepAction, SleepState, account,
 };
 use crate::catalog::Catalog;
 use crate::place::Place;
@@ -93,6 +94,8 @@ pub enum Action {
     Prepare(Vec<(TrackId, Option<Track>)>),
     /// The sleep timer's popup and tray submenu: start it, add to it, turn it off.
     Sleep(SleepAction),
+    /// Playlist tools: undoable song removal and saving the queue as a playlist.
+    Playlist(PlaylistAction),
     /// Settings › Stats: bring the ListenBrainz listens in, or stop bringing them in.
     PastListens(bool),
     /// A page's Try again while the stored session can't connect (`Source::Unreachable`):
@@ -299,6 +302,8 @@ pub enum UiEvent {
     Refused(Vec<TrackId>),
     /// Bringing the ListenBrainz listens in (`plays.rs`), for Settings › Stats.
     PastListens(PastListens),
+    /// Playlist tools: pending removal (Undo toast), removal result, and saved queue.
+    Playlist(PlaylistEvent),
 }
 
 /// How bringing the ListenBrainz listens in goes.

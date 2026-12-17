@@ -12,8 +12,8 @@ use featherplay_core::sync::RwLockExt;
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
     Charts, HistoryDay, HomeFeed, HomeShelf, MoodPage, MoodSection, Playlist, PlaylistMove,
-    PlaylistPart, PlaylistRest, PlaylistSummary, Releases, SearchFilter, SearchResults,
-    SearchSuggestions, SongLyrics, YtMusic,
+    PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest, PlaylistSummary, Releases,
+    SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
 };
 use tokio::runtime::Handle;
 
@@ -307,10 +307,24 @@ impl Source {
         title: &str,
         tracks: &[TrackId],
     ) -> Result<PlaylistId, ApiError> {
+        self.create_playlist_with_privacy(title, tracks, PlaylistPrivacy::Private)
+            .await
+    }
+
+    /// As [`create_playlist`], with explicit privacy (`Private`, `Unlisted`, `Public`).
+    pub async fn create_playlist_with_privacy(
+        &self,
+        title: &str,
+        tracks: &[TrackId],
+        privacy: PlaylistPrivacy,
+    ) -> Result<PlaylistId, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
-            Source::Live(api) => api.create_playlist(title, tracks).await,
+            Source::Live(api) => {
+                api.create_playlist_with_privacy(title, tracks, privacy)
+                    .await
+            }
             Source::Fixtures(_) => Ok(PlaylistId(CREATED_FIXTURE.into())),
         }
     }
@@ -327,6 +341,37 @@ impl Source {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.move_in_playlist(id, moves).await,
+            Source::Fixtures(_) => Ok(()),
+        }
+    }
+
+    /// Songs removed from one of the account's own playlists (`playlist_edit::remove_rows`
+    /// prepares them): a live write, all of them in one request. Fixtures accept it and
+    /// change nothing.
+    pub async fn remove_from_playlist(
+        &self,
+        id: &PlaylistId,
+        items: &[PlaylistRemove],
+    ) -> Result<(), ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.remove_from_playlist(id, items).await,
+            Source::Fixtures(_) => Ok(()),
+        }
+    }
+
+    /// Adds `tracks` to one of the account's own playlists: a live write, all of them in one
+    /// request. Fixtures accept it and change nothing.
+    pub async fn add_to_playlist(
+        &self,
+        id: &PlaylistId,
+        tracks: &[TrackId],
+    ) -> Result<(), ApiError> {
+        match self {
+            Source::SignedOut(_) => Err(ApiError::SignInRequired),
+            Source::Unreachable => Err(unreachable()),
+            Source::Live(api) => api.add_to_playlist(id, tracks).await,
             Source::Fixtures(_) => Ok(()),
         }
     }
@@ -551,6 +596,14 @@ mod tests {
             before: None,
         }];
         block_on(source.move_in_playlist(&id, &moves)).expect("move");
+        let removes = [PlaylistRemove {
+            entry: featherplay_ytm::EntryId("e1".into()),
+            track: TrackId("t".into()),
+        }];
+        block_on(source.remove_from_playlist(&id, &removes)).expect("remove songs");
+        block_on(source.add_to_playlist(&id, &[TrackId("t".into())])).expect("add songs");
+        block_on(source.create_playlist_with_privacy("Unlisted", &[], PlaylistPrivacy::Unlisted))
+            .expect("create unlisted");
         block_on(source.delete_playlist(&id)).expect("delete");
         block_on(source.remove_playlist_from_library(&id)).expect("remove");
         assert_eq!(block_on(source.library_playlists()).expect("after"), before);
@@ -582,6 +635,14 @@ mod tests {
         ));
         assert!(matches!(
             block_on(signed_out.move_in_playlist(&id, &[])),
+            Err(ApiError::SignInRequired)
+        ));
+        assert!(matches!(
+            block_on(signed_out.remove_from_playlist(&id, &[])),
+            Err(ApiError::SignInRequired)
+        ));
+        assert!(matches!(
+            block_on(signed_out.add_to_playlist(&id, &[])),
             Err(ApiError::SignInRequired)
         ));
     }

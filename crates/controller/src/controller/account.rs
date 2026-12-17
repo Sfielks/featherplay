@@ -199,8 +199,14 @@ impl Controller {
     pub(super) fn account_action(&mut self, action: AccountAction) {
         match action {
             AccountAction::SignIn(cookies) => self.sign_in(cookies),
-            AccountAction::SignOut => self.sign_out(),
-            AccountAction::SwitchIdentity(identity) => self.switch_identity(identity),
+            AccountAction::SignOut => {
+                self.flush_playlist_removal(None);
+                self.sign_out();
+            }
+            AccountAction::SwitchIdentity(identity) => {
+                self.flush_playlist_removal(None);
+                self.switch_identity(identity);
+            }
             AccountAction::Set(change) => self.change(change),
             AccountAction::LastfmStatus => {
                 if self.account.lastfm_token.is_some() {
