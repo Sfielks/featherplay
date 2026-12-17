@@ -54,6 +54,11 @@ impl OfflineQueue {
         self.items.drain(..n).collect()
     }
 
+    /// Puts a batch `take_batch` gave back at the front, where it came from.
+    pub fn put_back(&mut self, batch: Vec<PendingScrobble>) {
+        self.items.splice(..0, batch);
+    }
+
     pub fn len(&self) -> usize {
         self.items.len()
     }

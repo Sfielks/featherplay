@@ -200,6 +200,10 @@ Notable changes to featherplay, newest first. The format follows
   update, so the first failing song doesn't run a second `-U` straight after, nor says it's
   updating the helpers when it won't. The session's one immediate update waits for the hour to
   end instead of being used up.
+- **Scrobbles survive a Last.fm outage**: a maintenance page, a server error or a rate limit
+  without Last.fm's own error code kept nothing before, and a recovering Last.fm could empty a
+  day's offline queue in seconds. Such answers now keep the scrobbles queued, in order, for the
+  next try five minutes later.
 
 ## [0.10.2] - 2026-12-14
 

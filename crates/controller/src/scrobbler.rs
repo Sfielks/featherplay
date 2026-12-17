@@ -380,14 +380,15 @@ impl Sender {
                 return !std::mem::replace(&mut self.refused, true);
             }
             Err((Fate::Drop, e)) => {
-                // A permanent rejection would otherwise block the queue for 14 days.
+                // A permanent rejection would otherwise block the queue for 14 days. The
+                // next batch waits for the retry tick: a service answering oddly can't
+                // empty the queue in one burst.
                 log!(
                     "{name} rejected {} scrobble(s) ({e}); dropped",
                     sent.batch.len()
                 );
                 if sent.flush {
                     self.save();
-                    self.flush();
                 }
             }
             Err((Fate::Retry, e)) => {
@@ -395,8 +396,13 @@ impl Sender {
                     "{name} scrobble failed ({e}); {} queued for later",
                     sent.batch.len()
                 );
-                for s in sent.batch {
-                    self.queue.push(s);
+                if sent.flush {
+                    // The oldest, so back at the front, in order.
+                    self.queue.put_back(sent.batch);
+                } else {
+                    for s in sent.batch {
+                        self.queue.push(s);
+                    }
                 }
                 self.save();
             }
@@ -698,13 +704,19 @@ fn unix(t: SystemTime) -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Whether a failed scrobble is worth queueing: network trouble, Last.fm being down or
-/// rate-limiting (11, 16, 29), or an invalid session (9) that signing in again fixes.
+/// Whether a failed scrobble is worth queueing: everything but Last.fm's explicit refusals
+/// of the request itself (invalid service, method, format, parameters or resource: 2 to 7,
+/// and a bad signature: 13) and a scrobble no request can carry. Network trouble, an HTML
+/// error page, a 429 or 5xx, Last.fm's "try again" codes (8, 11, 16, 29) and any code it
+/// adds later keep the scrobble queued.
 fn retryable(e: &LastFmError) -> bool {
     match e {
-        LastFmError::Api { code, .. } => matches!(code, 9 | 11 | 16 | 29),
-        LastFmError::Http(_) | LastFmError::BadResponse(_) | LastFmError::NotSignedIn => true,
-        _ => false,
+        LastFmError::Api { code, .. } => !matches!(code, 2..=7 | 13),
+        LastFmError::MissingArtist | LastFmError::BatchTooLarge(_) => false,
+        LastFmError::Http(_)
+        | LastFmError::Status(_)
+        | LastFmError::BadResponse(_)
+        | LastFmError::NotSignedIn => true,
     }
 }
 
@@ -719,6 +731,20 @@ mod tests {
     /// A stand-in Last.fm that refuses every key as Last.fm does today (HTTP 403, error
     /// 10); the count is the requests it got.
     fn refusing_server() -> (String, Arc<AtomicUsize>) {
+        stub_server(
+            "403 Forbidden",
+            "application/json",
+            r#"{"message":"Invalid API key - You must be granted a valid key by last.fm","error":10}"#,
+        )
+    }
+
+    /// A stand-in Last.fm that answers every request with `status`, `kind` and `body`; the
+    /// count is the requests it got.
+    fn stub_server(
+        status: &'static str,
+        kind: &'static str,
+        body: &'static str,
+    ) -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/2.0/", listener.local_addr().unwrap());
         let calls = Arc::new(AtomicUsize::new(0));
@@ -740,11 +766,10 @@ mod tests {
                 }
                 let _ = reader.read_exact(&mut vec![0; length]);
                 counted.fetch_add(1, Ordering::SeqCst);
-                let body = r#"{"message":"Invalid API key - You must be granted a valid key by last.fm","error":10}"#;
                 let mut stream = stream;
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
             }
@@ -921,13 +946,69 @@ mod tests {
     }
 
     #[test]
-    fn only_temporary_failures_are_retried() {
+    fn only_explicit_refusals_are_dropped() {
         let api = |code| LastFmError::Api {
             code,
             message: String::new(),
         };
-        assert!(retryable(&api(11)) && retryable(&api(29)) && retryable(&api(9)));
-        assert!(!retryable(&api(6)) && !retryable(&LastFmError::MissingArtist));
+        for code in [8, 9, 11, 16, 29, 99] {
+            assert!(retryable(&api(code)), "code {code}");
+        }
+        for status in [429, 500, 502, 503, 504] {
+            assert!(retryable(&LastFmError::Status(status)), "HTTP {status}");
+        }
+        assert!(retryable(&LastFmError::BadResponse("not JSON".into())));
+        for code in [2, 6, 7, 13] {
+            assert!(!retryable(&api(code)), "code {code}");
+        }
+        assert!(!retryable(&LastFmError::MissingArtist));
+    }
+
+    fn pending(n: i64) -> PendingScrobble {
+        PendingScrobble {
+            artist: "Artist".into(),
+            track: format!("Song {n}"),
+            album: None,
+            timestamp: unix(SystemTime::now()) - 3600 + n,
+            duration_s: Some(200),
+            video_id: None,
+        }
+    }
+
+    /// Last.fm down behind a maintenance page (HTML, HTTP 503): the queue keeps every
+    /// scrobble, in order, and one failed batch doesn't start the next at once.
+    #[tokio::test]
+    async fn a_maintenance_page_keeps_the_whole_queue_and_sends_one_batch() {
+        let home = crate::test_home("lastfm-503");
+        let paths = Paths::from_home(&home);
+        let path = paths.config.join("scrobble-queue.json");
+        let mut queue = OfflineQueue::default();
+        for n in 0..120 {
+            queue.push(pending(n));
+        }
+        queue.save(&path).unwrap();
+        let (url, calls) = stub_server(
+            "503 Service Unavailable",
+            "text/html",
+            "<html><body>Down for maintenance</body></html>",
+        );
+        let (mut s, rx) = connected(&paths, "k", KeySource::User, &url);
+
+        s.flush();
+        let (sent, rx) = tokio::task::spawn_blocking(move || (rx.recv().unwrap(), rx))
+            .await
+            .unwrap();
+        assert!(matches!(sent.result, Err((Fate::Retry, _))));
+        assert_eq!(s.sent(sent), None);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(rx.try_recv().is_err(), "a second batch went out at once");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let mut kept = OfflineQueue::load(&path);
+        assert_eq!(kept.len(), 120);
+        let first = kept.take_batch(unix(SystemTime::now()));
+        assert_eq!(first[0].track, "Song 0", "the failed batch went to the back");
+        assert!(s.has_pending());
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
