@@ -1,8 +1,8 @@
 //! Immersive mode, from the lyrics menu or the header's modes menu: the window goes full
 //! screen with the song and its lyrics, in Regular full screen (the cover and every line) or
-//! Karaoke (one line at a time, centred, no cover). Escape closes the modes menu first, then
-//! leaves immersive mode, then Now playing; leaving the lyrics ends it, a song without lyrics
-//! doesn't, and going to the tray does. The controls hide after three seconds, not while a
+//! Karaoke (the line sung large and centred, the next one dimmed below, no cover). Escape
+//! closes the modes menu first, then leaves immersive mode, then Now playing; leaving the
+//! lyrics ends it, a song without lyrics doesn't, and going to the tray does. The controls hide after three seconds, not while a
 //! menu is open, and come back when the pointer moves or presses. On the offscreen platform
 //! with the demo fixtures; no window is shown.
 
@@ -214,6 +214,16 @@ fn visible_lines(scene: &Scene) -> Vec<label::LogicalRect> {
     .map(label::rect)
     .collect()
 }
+
+/// The lines showing, top to bottom.
+fn lines_down(scene: &Scene) -> Vec<label::LogicalRect> {
+    let mut lines = visible_lines(scene);
+    lines.sort_by(|a, b| a.origin.y.total_cmp(&b.origin.y));
+    lines
+}
+
+/// Where karaoke puts the centre of the line sung: across the middle, 42 % down the stage.
+const KARAOKE_Y: f32 = 0.42;
 
 /// The stage in physical pixels, for comparing frames.
 fn stage_area(scene: &Scene) -> (u32, u32, u32, u32) {
@@ -481,33 +491,38 @@ fn the_modes_menu_holds_the_controls_while_open() {
 }
 
 #[test]
-fn karaoke_shows_one_centred_line_without_the_cover() {
+fn karaoke_shows_the_line_sung_and_the_next_below_without_the_cover() {
     let scene = scene();
     let data = scene.ui.global::<LyricsData>();
     data.set_current(sung_line(&scene) as i32);
     scene.settle();
     enter_karaoke(&scene);
     let stage = scene.ui.global::<NowPlayingData>().get_stage_box();
-    let lines = visible_lines(&scene);
+    let lines = lines_down(&scene);
     assert_eq!(
         lines.len(),
-        1,
-        "not exactly one line at rest: {}",
+        2,
+        "not the line sung and the next at rest: {}",
         lines.len()
     );
-    let line = lines[0];
+    let (line, next) = (lines[0], lines[1]);
     let c = line.center();
     assert!(
         (c.x - (stage.x + stage.lw / 2.0)).abs() <= 1.0,
         "the line isn't centred across: {c:?} in {stage:?}"
     );
     assert!(
-        (c.y - (stage.y + stage.lh / 2.0)).abs() <= 1.0,
-        "the line isn't centred down: {c:?} in {stage:?}"
+        (c.y - (stage.y + stage.lh * KARAOKE_Y)).abs() <= 1.0,
+        "the line isn't 42 % down: {c:?} in {stage:?}"
+    );
+    // Wrapped inside the middle 76 % of the stage.
+    assert!(
+        (line.size.width - stage.lw * 0.76).abs() <= 2.0 * 16.0 + 1.0,
+        "the line doesn't keep to the stage's middle: {line:?} in {stage:?}"
     );
     assert!(
-        line.size.width > stage.lw * 0.9,
-        "the line doesn't take the stage: {line:?} in {stage:?}"
+        next.origin.y >= line.origin.y + line.size.height && (next.center().x - c.x).abs() <= 1.0,
+        "the next line isn't waiting under it: {next:?} under {line:?}"
     );
 }
 
@@ -525,7 +540,7 @@ fn karaoke_fits_the_narrowest_window_at_large_text() {
     scene.settle();
     enter_karaoke(&scene);
     let stage = scene.ui.global::<NowPlayingData>().get_stage_box();
-    let line = *visible_lines(&scene).first().expect("no line");
+    let line = *lines_down(&scene).first().expect("no line");
     assert!(
         line.origin.x >= 0.0 && line.origin.x + line.size.width <= 480.0,
         "the line runs past the window: {line:?}"
@@ -540,8 +555,8 @@ fn karaoke_fits_the_narrowest_window_at_large_text() {
         "off centre: {c:?} in {stage:?}"
     );
     assert!(
-        (c.y - stage.lh / 2.0).abs() <= 1.0,
-        "off centre: {c:?} in {stage:?}"
+        (c.y - stage.lh * KARAOKE_Y).abs() <= 1.0,
+        "off its place: {c:?} in {stage:?}"
     );
 }
 
@@ -629,22 +644,22 @@ fn karaoke_snaps_with_motion_off() {
         .expect("a line after it");
     data.set_current(next as i32);
     advance_ms(&scene, 16);
-    let shown = visible_lines(&scene);
+    let shown = lines_down(&scene);
     assert_eq!(
         shown.len(),
-        1,
+        2,
         "the old line stayed without motion ({} lines)",
         shown.len()
     );
     let stage = scene.ui.global::<NowPlayingData>().get_stage_box();
     let c = shown[0].center();
     assert!(
-        (c.x - stage.lw / 2.0).abs() <= 1.0 && (c.y - stage.lh / 2.0).abs() <= 1.0,
-        "the line didn't land centred at once: {c:?} in {stage:?}"
+        (c.x - stage.lw / 2.0).abs() <= 1.0 && (c.y - stage.lh * KARAOKE_Y).abs() <= 1.0,
+        "the line didn't land in its place at once: {c:?} in {stage:?}"
     );
     advance_ms(&scene, 16);
     assert_eq!(
-        visible_lines(&scene),
+        lines_down(&scene),
         shown,
         "the line moved after landing without motion"
     );
@@ -705,7 +720,10 @@ fn every_modes_row_tells_a_screen_reader_what_it_does() {
     open_modes(&scene);
     for (name, detail) in [
         ("Regular full screen", "The cover, and all the lines"),
-        ("Karaoke", "One line at a time, centred, no cover"),
+        (
+            "Karaoke",
+            "The line sung large, the next one below, no cover",
+        ),
         ("Exit immersive mode", "Back to the window"),
     ] {
         let row = label::shown_where(&scene, |item, l| {
@@ -752,7 +770,7 @@ fn karaoke_fades_the_stage_out_and_in_instead_of_cutting() {
             immersive.invoke_enter(to);
             advance_ms(&scene, out_ms - 40);
             assert_eq!(
-                visible_lines(&scene).len() > 1,
+                visible_lines(&scene).len() > 2,
                 !regular_after,
                 "{what}: the layout swapped before the stage faded out"
             );
@@ -762,7 +780,7 @@ fn karaoke_fades_the_stage_out_and_in_instead_of_cutting() {
             );
             advance_ms(&scene, 64);
             assert_eq!(
-                visible_lines(&scene).len() > 1,
+                visible_lines(&scene).len() > 2,
                 regular_after,
                 "{what}: the layout didn't swap once faded out"
             );
@@ -785,7 +803,8 @@ fn karaoke_fades_the_stage_out_and_in_instead_of_cutting() {
 
 #[test]
 fn karaoke_lets_the_old_line_go_sooner_than_the_new_one_comes() {
-    // The old line out in 240 ms (`t-line` x 0.6), the new one in over 400.
+    // The old line out in 240 ms (`t-line` x 0.6); the one waiting brightens and the one after
+    // it comes in below over 400.
     let scene = moving_scene();
     scene
         .ui
@@ -802,13 +821,13 @@ fn karaoke_lets_the_old_line_go_sooner_than_the_new_one_comes() {
     advance_ms(&scene, 208);
     assert_eq!(
         visible_lines(&scene).len(),
-        2,
+        3,
         "the old line was gone before 240 ms"
     );
     advance_ms(&scene, 48);
     assert_eq!(
         visible_lines(&scene).len(),
-        1,
+        2,
         "the old line still showed past 240 ms"
     );
 }
@@ -833,12 +852,15 @@ fn karaoke_shows_a_short_gap_with_the_regular_views_cue() {
     let c = cue[0].center();
     assert!(
         (c.x - (stage.x + stage.lw / 2.0)).abs() < 40.0
-            && (c.y - (stage.y + stage.lh / 2.0)).abs() < 20.0,
-        "the cue isn't centred: {c:?} in {stage:?}"
+            && (c.y - (stage.y + stage.lh * KARAOKE_Y)).abs() < 20.0,
+        "the cue isn't in the line's place: {c:?} in {stage:?}"
     );
+    // Only the line after the gap, waiting under the cue.
+    let waiting = visible_lines(&scene);
+    assert_eq!(waiting.len(), 1, "lines in the gap: {waiting:?}");
     assert!(
-        visible_lines(&scene).is_empty(),
-        "a sung line shows in the gap"
+        waiting[0].origin.y > c.y,
+        "the next line isn't under the cue: {waiting:?}"
     );
 }
 
@@ -867,8 +889,8 @@ fn karaoke_leaves_no_empty_buttons_for_a_screen_reader() {
     );
     assert_eq!(
         label::shown_where(&scene, is_line).len(),
-        1,
-        "lines a screen reader finds other than the one sung"
+        2,
+        "lines a screen reader finds other than the one sung and the next"
     );
     let stage = scene.ui.global::<NowPlayingData>().get_stage_box();
     let empty = label::shown_where(&scene, |item, l| {

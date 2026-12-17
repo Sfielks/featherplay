@@ -2891,7 +2891,7 @@ msgid "Karaoke"
 msgstr ""
 
 #: ui/lyrics_menu.slint:693
-msgid "One line at a time, centred, no cover"
+msgid "The line sung large, the next one below, no cover"
 msgstr ""
 
 #: ui/lyrics_menu.slint:694
