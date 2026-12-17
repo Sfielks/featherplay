@@ -299,6 +299,10 @@ Notable changes to featherplay, newest first. The format follows
 - **Listen together doesn't end a room as idle during one long song**: a host playing a mix or
   sleep video over 3 hours long sends nothing until the song changes, and the relay ended the
   room as "nothing played for hours". It now counts the room as active until the song ends.
+- **On Linux, turning off "Show in the app menu" can't damage your default apps**: featherplay
+  rewrote `mimeapps.list` in place to take its link handler out, so a kill or power cut at that
+  moment could lose every default app you'd set. It now writes a new file and swaps it in,
+  keeping its permissions and any link to it.
 
 ## [0.10.2] - 2026-12-14
 

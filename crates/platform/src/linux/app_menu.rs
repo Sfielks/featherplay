@@ -398,9 +398,49 @@ fn forget_default(list: &Path) -> io::Result<()> {
     };
     match without_default(&text) {
         Some(changed) if only_headers(&changed) => fs::remove_file(list),
-        Some(changed) => fs::write(list, changed),
+        Some(changed) => replace_text(list, &changed),
         None => Ok(()),
     }
+}
+
+/// Writes `text` over the file at `path` through a new file in the same folder renamed over it,
+/// so a kill, a power cut or another program writing it at the same moment never leaves it
+/// half written: `mimeapps.list` holds every default app the user has set. Its permissions are
+/// kept, and a link (a dotfiles manager's) is followed, so the link stays a link.
+fn replace_text(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let target = fs::canonicalize(path)?;
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a file path",
+        ));
+    };
+    let mode = fs::metadata(&target)?.permissions().mode() & 0o7777;
+    let mut part_name = std::ffi::OsString::from(".");
+    part_name.push(name);
+    part_name.push(format!(".featherplay-{}", std::process::id()));
+    let part = dir.join(part_name);
+    let _ = fs::remove_file(&part);
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&part)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::set_permissions(&part, fs::Permissions::from_mode(mode))?;
+        fs::rename(&part, &target)?;
+        // The rename itself, on the disk.
+        fs::File::open(dir)?.sync_all()
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result
 }
 
 /// Whether a desktop file holds nothing but group headers, blank lines and comments.

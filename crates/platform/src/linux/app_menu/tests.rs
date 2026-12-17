@@ -220,6 +220,53 @@ fn only_featherplays_default_goes() {
     );
 }
 
+/// Taking the default out rewrites `mimeapps.list` whole, through a link to it too: the link
+/// stays a link, the file keeps its permissions, and no temporary file is left.
+#[test]
+fn forgetting_the_default_replaces_the_list_whole_and_keeps_its_link_and_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::var_os("FEATHERPLAY_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("test-mimeapps-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let dotfiles = dir.join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    let real = dotfiles.join("mimeapps.list");
+    let id = format!("{}.desktop", crate::APP_ID);
+    fs::write(
+        &real,
+        format!("[Default Applications]\ntext/html=firefox.desktop\nx-scheme-handler/featherplay={id};\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+    let list = dir.join("mimeapps.list");
+    std::os::unix::fs::symlink(&real, &list).unwrap();
+
+    forget_default(&list).unwrap();
+
+    assert!(
+        fs::symlink_metadata(&list)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_to_string(&real).unwrap(),
+        "[Default Applications]\ntext/html=firefox.desktop\n"
+    );
+    assert_eq!(
+        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(
+        fs::read_dir(&dotfiles).unwrap().count(),
+        1,
+        "a temporary file stayed"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 proptest! {
     /// Whatever a `mimeapps.list` holds, taking featherplay's default out keeps every line that
     /// doesn't name it, never leaves it named, and a second pass finds nothing to do.
