@@ -44,17 +44,25 @@ impl CreateItem for ServiceCreate {
         if collection.is_locked().map_err(failure)? {
             collection.unlock().map_err(failure)?;
         }
-        collection
-            .create_item(
-                label,
-                attributes.clone(),
-                secret,
-                true,
-                // What the store gives its own items.
-                "application/octet-stream",
-            )
-            .map_err(failure)?;
-        Ok(())
+        // With replace first, so later searches find one item; if the keyring's replace trips
+        // over the same gone item (it looks for items with these attributes), a plain new one.
+        let make = |replace: bool| {
+            collection
+                .create_item(
+                    label,
+                    attributes.clone(),
+                    secret,
+                    replace,
+                    // What the store gives its own items.
+                    "application/octet-stream",
+                )
+                .map(drop)
+                .map_err(failure)
+        };
+        match make(true) {
+            Err(e) if is_missing_item(&e) => make(false),
+            done => done,
+        }
     }
 }
 
