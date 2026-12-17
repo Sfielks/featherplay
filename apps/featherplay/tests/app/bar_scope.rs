@@ -319,6 +319,66 @@ fn in_its_lane_it_draws_in_a_well_beside_the_transport_and_off_the_bar_is_unchan
 }
 
 #[test]
+fn at_rest_the_lane_keeps_a_floor_of_stubs_or_a_midline() {
+    let scene = Scene::new(1568, 800, true, false).expect("scene");
+    scene.ui.global::<SettingsData>().set_has_tray(true);
+    scene.open("home").expect("page");
+    scene.settle();
+    let bar = bar_box(&scene);
+    let data = scene.ui.global::<BarScope>();
+    let rest = |n: usize| ModelRc::new(VecModel::from(vec![0.0f32; n]));
+
+    // Bars, every band at rest (a pause): against the empty well, a 2 px stub per bar 6 px off
+    // its floor, and nothing taller.
+    scene
+        .ui
+        .global::<SettingsData>()
+        .invoke_pick_bar_visualizer(1);
+    visualizer::show_still(&scene.ui, BarVisualizer::Blocks);
+    scene.settle();
+    let n = data.get_bars().row_count();
+    data.set_bars(rest(0));
+    data.set_peaks(rest(0));
+    scene.settle();
+    let empty = frame(&scene);
+    data.set_bars(rest(n));
+    data.set_peaks(rest(n));
+    scene.settle();
+    let floor = bar.top + 16.0 + 56.0 - 6.0;
+    let stubs = changed(&scene, &frame(&scene), &empty);
+    all_within(
+        "the stubs",
+        &stubs,
+        (0.0, f32::MAX),
+        (floor - 2.0, floor),
+        100,
+    );
+
+    // Line, faded out: against the well with no line, one 1 px midline across its middle.
+    scene
+        .ui
+        .global::<SettingsData>()
+        .invoke_pick_bar_visualizer(2);
+    visualizer::show_still(&scene.ui, BarVisualizer::Line);
+    scene.settle();
+    data.set_line_on(false);
+    data.set_line_alpha(1.0);
+    scene.settle();
+    let empty = frame(&scene);
+    data.set_line_alpha(0.0);
+    scene.settle();
+    let mid = bar.top + 16.0 + 28.0;
+    let line = changed(&scene, &frame(&scene), &empty);
+    all_within(
+        "the midline",
+        &line,
+        (0.0, f32::MAX),
+        (mid - 1.0, mid + 1.0),
+        100,
+    );
+}
+
+#[test]
 fn under_about_1050_px_the_layout_stays_and_it_runs_along_the_bars_foot() {
     let scene = Scene::new(1000, 800, true, false).expect("scene");
     scene.open("home").expect("page");

@@ -34,20 +34,24 @@ const FRAME: Duration = Duration::from_millis(33);
 /// How often the clock looks while the window is minimised and nothing will say when it's
 /// back (`tick`).
 const MINIMISED_LOOK: Duration = Duration::from_millis(500);
-/// Bars: one every `BAR_SLOT` pixels of the span (`STRIP_BAR_SLOT` on the bar's foot), between
+/// Bars: one every `BAR_SLOT` pixels of the span (`LANE_BAR_SLOT` in the bar's lane, chunkier;
+/// `STRIP_BAR_SLOT` on the bar's foot), between
 /// `MIN_BARS` (`LANE_MIN_BARS` in the bar's lane) and `MAX_BARS` (128 matches the analysis'
 /// maximum band count; the strip shows only in windows too narrow for the lane, where it's
 /// under 128 slots anyway).
 const BAR_SLOT: f32 = 9.0;
+const LANE_BAR_SLOT: f32 = 12.0;
 const STRIP_BAR_SLOT: f32 = 8.0;
 /// Karaoke's horizon: a band every 14 px out from the centre, so its bars read across a room.
 const HORIZON_BAR_SLOT: f32 = 14.0;
 const MIN_BARS: usize = 48;
 const LANE_MIN_BARS: usize = 16;
 const MAX_BARS: usize = 128;
-/// Line: a point every `POINT_SLOT` pixels, between `MIN_POINTS` (`LANE_MIN_POINTS` in the
-/// lane) and `MAX_POINTS`.
+/// Line: a point every `POINT_SLOT` pixels (`LANE_POINT_SLOT` in the lane, longer segments
+/// that read as a curve), between `MIN_POINTS` (`LANE_MIN_POINTS` in the lane) and
+/// `MAX_POINTS`.
 const POINT_SLOT: f32 = 10.0;
+const LANE_POINT_SLOT: f32 = 14.0;
 const MIN_POINTS: usize = 64;
 const LANE_MIN_POINTS: usize = 24;
 const MAX_POINTS: usize = 144;
@@ -128,6 +132,7 @@ impl Shapes {
                 let slot = match place {
                     BarScopePlace::Strip => STRIP_BAR_SLOT,
                     BarScopePlace::Horizon => HORIZON_BAR_SLOT,
+                    BarScopePlace::Lane => LANE_BAR_SLOT,
                     _ => BAR_SLOT,
                 };
                 let min = if lane { LANE_MIN_BARS } else { MIN_BARS };
@@ -142,9 +147,12 @@ impl Shapes {
                 self.peaks.resize(n, 0.0);
             }
             BarVisualizer::Line => {
-                let min = if lane { LANE_MIN_POINTS } else { MIN_POINTS };
-                self.points
-                    .resize(fit(span, POINT_SLOT, min, MAX_POINTS), 0.0);
+                let (slot, min) = if lane {
+                    (LANE_POINT_SLOT, LANE_MIN_POINTS)
+                } else {
+                    (POINT_SLOT, MIN_POINTS)
+                };
+                self.points.resize(fit(span, slot, min, MAX_POINTS), 0.0);
             }
             BarVisualizer::Off => {}
         }
@@ -163,9 +171,14 @@ impl Shapes {
         self.bass = quantize_bass(bass);
     }
 
-    /// The waveform: `points` as the line, on 128ths.
+    /// The waveform: `points` as the line, each averaged with its neighbours (1-2-1, the ends
+    /// with themselves) so the trace reads as a curve rather than a chart, on 128ths.
     fn line(&mut self, points: &[f32]) {
-        for (o, &p) in self.points.iter_mut().zip(points) {
+        let n = points.len().min(self.points.len());
+        for (i, o) in self.points.iter_mut().take(n).enumerate() {
+            let before = points[i.saturating_sub(1)];
+            let after = points[(i + 1).min(n - 1)];
+            let p = 0.25 * before + 0.5 * points[i] + 0.25 * after;
             *o = (p * 128.0).round() / 128.0;
         }
         self.line = true;
@@ -609,10 +622,14 @@ mod tests {
             assert_eq!(shapes.peaks.len(), shapes.bars.len());
             (shapes.bars.len(), shapes.points.len())
         };
-        // The bar's lane at 1100 px: 210 px, its bars 10 px in from each end.
-        assert_eq!(fitted(190.0, BarScopePlace::Lane), (21, LANE_MIN_POINTS));
-        // At 2560 px: a 1542 px lane.
-        assert_eq!(fitted(1522.0, BarScopePlace::Lane), (MAX_BARS, MAX_POINTS));
+        // The bar's lane at 1100 px: 210 px, its bars 10 px in from each end, 12 px apart.
+        assert_eq!(
+            fitted(190.0, BarScopePlace::Lane),
+            (LANE_MIN_BARS, LANE_MIN_POINTS)
+        );
+        // At 1568 px: a 550 px lane; at 2560 px, 1542 px. Points 14 px apart.
+        assert_eq!(fitted(530.0, BarScopePlace::Lane), (44, 38));
+        assert_eq!(fitted(1522.0, BarScopePlace::Lane), (127, 109));
         // The smallest lane (160 px) keeps its own minimum.
         assert_eq!(
             fitted(140.0, BarScopePlace::Lane),
@@ -653,6 +670,26 @@ mod tests {
         );
         assert!(shapes.peaks[n / 2] > shapes.bars[n / 2]);
         assert_eq!(shapes.bass, 0.75);
+    }
+
+    #[test]
+    fn the_line_is_smoothed_1_2_1_and_keeps_its_ends() {
+        let mut shapes = Shapes::default();
+        shapes.fit_for(530.0, BarScopePlace::Lane, BarVisualizer::Line);
+        let n = shapes.points.len();
+        // A lone spike spreads to its neighbours at half its height; a flat run stays flat.
+        let mut wave = vec![0.25; n];
+        wave[10] = 1.0;
+        shapes.line(&wave);
+        assert_eq!(shapes.points[10], 0.625);
+        assert_eq!(shapes.points[9], 0.4375);
+        assert_eq!(shapes.points[11], 0.4375);
+        assert_eq!(shapes.points[0], 0.25);
+        assert_eq!(shapes.points[n - 1], 0.25);
+        // Fewer samples than points: the rest are left as they were.
+        shapes.line(&[0.5, 0.5]);
+        assert_eq!(&shapes.points[..2], &[0.5, 0.5]);
+        assert_eq!(shapes.points[2], 0.25);
     }
 
     #[test]
