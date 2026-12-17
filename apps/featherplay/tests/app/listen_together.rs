@@ -87,6 +87,32 @@ fn ask(host: &str) -> UiEvent {
 }
 
 #[test]
+fn the_room_sheets_start_from_the_saved_name_and_room_settings() {
+    // A home of this process's own, with a name and room defaults saved by an earlier run.
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("together-saved-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("config")).expect("config dir");
+    std::fs::write(
+        home.join("config/settings.toml"),
+        "listen_together_name = \"Alex\"\nlisten_together_everyone = true\n\
+         listen_together_skip_unplayable = true\n",
+    )
+    .expect("settings");
+    // SAFETY: set before the scene starts any other thread.
+    unsafe { std::env::set_var("FEATHERPLAY_HOME", &home) };
+
+    let scene = playing();
+    let together = scene.ui.global::<Together>();
+    assert_eq!(
+        together.get_name_text(),
+        "Alex",
+        "the saved name isn't in the field"
+    );
+    assert!(together.get_saved_everyone(), "the saved Everyone was lost");
+    assert!(together.get_saved_skip(), "the saved skip was lost");
+}
+
+#[test]
 fn start_a_room_opens_the_share_sheet_with_the_link_once_the_room_has_one() {
     let scene = playing();
     scene.take_actions();
