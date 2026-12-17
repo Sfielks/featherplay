@@ -47,13 +47,26 @@ impl Timing {
     }
 
     /// When a line at `lyric` in the lyrics' time plays in the song; never before it starts.
+    #[inline]
     pub fn to_song(self, lyric: Duration) -> Duration {
+        if self.speed == 1.0 {
+            let ms = i64::try_from(round_ms(lyric))
+                .unwrap_or(i64::MAX)
+                .saturating_add(self.offset_ms);
+            return Duration::from_millis(u64::try_from(ms).unwrap_or(0));
+        }
         let ms = self.speed * lyric.as_secs_f64() * 1000.0 + self.offset_ms as f64;
         Duration::from_millis(if ms > 0.0 { ms.round() as u64 } else { 0 })
     }
 
     /// Where `song` falls in the lyrics' time, in milliseconds (negative before they start).
+    #[inline]
     pub fn to_lyric_ms(self, song: Duration) -> i64 {
+        if self.speed == 1.0 {
+            return i64::try_from(round_ms(song))
+                .unwrap_or(i64::MAX)
+                .saturating_sub(self.offset_ms);
+        }
         let ms = (song.as_secs_f64() * 1000.0 - self.offset_ms as f64) / self.speed;
         ms.round() as i64
     }
@@ -62,6 +75,14 @@ impl Timing {
     pub fn is_identity(self) -> bool {
         self == Timing::default()
     }
+}
+
+/// `d` rounded to the nearest whole millisecond, without floating-point arithmetic.
+#[inline]
+fn round_ms(d: Duration) -> u64 {
+    d.as_secs()
+        .saturating_mul(1000)
+        .saturating_add(u64::from(d.subsec_nanos() + 500_000) / 1_000_000)
 }
 
 /// One tap: the line starting at `lyric` in the lyrics' time was heard start at `song`.
@@ -74,20 +95,23 @@ pub struct Tap {
 /// The timing `taps` give, starting from `speed` (the song's speed so far, kept unless the
 /// taps span `SPAN_FOR_SPEED`); `None` without a tap.
 pub fn fit(taps: &[Tap], speed: f64) -> Option<Timing> {
-    if taps.is_empty() {
-        return None;
+    let first = taps.first()?.lyric;
+    let (mut first_lyric, mut last) = (first, first);
+    let (mut sum_lyric, mut sum_song) = (0.0, 0.0);
+    for t in taps {
+        sum_lyric += t.lyric.as_secs_f64();
+        sum_song += t.song.as_secs_f64();
+        first_lyric = first_lyric.min(t.lyric);
+        last = last.max(t.lyric);
     }
-    let secs = |d: Duration| d.as_secs_f64();
     let n = taps.len() as f64;
-    let mean_lyric = taps.iter().map(|t| secs(t.lyric)).sum::<f64>() / n;
-    let mean_song = taps.iter().map(|t| secs(t.song)).sum::<f64>() / n;
-    let first = taps.iter().map(|t| t.lyric).min().unwrap_or_default();
-    let last = taps.iter().map(|t| t.lyric).max().unwrap_or_default();
-    let speed = if last - first >= SPAN_FOR_SPEED {
+    let mean_lyric = sum_lyric / n;
+    let mean_song = sum_song / n;
+    let speed = if last - first_lyric >= SPAN_FOR_SPEED {
         let (mut cov, mut var) = (0.0, 0.0);
         for t in taps {
-            let dl = secs(t.lyric) - mean_lyric;
-            cov += dl * (secs(t.song) - mean_song);
+            let dl = t.lyric.as_secs_f64() - mean_lyric;
+            cov += dl * (t.song.as_secs_f64() - mean_song);
             var += dl * dl;
         }
         cov / var

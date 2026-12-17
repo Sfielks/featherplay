@@ -496,6 +496,7 @@ fn show(ctx: &Rc<Ctx>, wait: bool) {
         });
         if tapping {
             data.set_tap_mode(false);
+            data.set_tap_fit(SharedString::new());
             data.set_tap_marks(ModelRc::default());
         }
         set_instrumental(&data, Instrumental::Active, -2);
@@ -1329,26 +1330,36 @@ fn show_credit(data: &LyricsData, found: &Found) {
     data.set_credit_pieces(ModelRc::new(VecModel::from(pieces)));
 }
 
-/// The menu's timing line, and syncing by tapping's fit line, for the shown song's timing.
+/// The menu's timing line, and syncing by tapping's fit line while tapping, for the shown
+/// song's timing.
 fn show_timing(data: &LyricsData) {
     let (timing, tapped, first, taps) = STATE.with(|s| {
         let s = s.borrow();
-        let first = s.lines.iter().find(|l| !l.text.trim().is_empty());
+        let first = if s.timing.speed == 1.0 {
+            Duration::ZERO
+        } else {
+            s.lines
+                .iter()
+                .find(|l| !l.text.trim().is_empty())
+                .map_or(Duration::ZERO, |l| l.start)
+        };
         (
             s.timing,
             s.tapped,
-            first.map_or(Duration::ZERO, |l| l.start),
+            first,
             s.tap.as_ref().map(|t| t.taps.len()),
         )
     });
     let label = timing_label(timing, first);
     data.set_timing_moved(!timing.is_identity() || tapped);
-    data.set_tap_fit(match taps {
-        Some(0) | None => tr!("Two lines far apart fix lyrics that drift").into(),
-        Some(_) if timing_label_is_on_time(timing, first) => tr!("On time · on speed").into(),
-        Some(_) if speed_percent(timing.speed) == 0 => tr!("{} · on speed", label).into(),
-        Some(_) => label.as_str().into(),
-    });
+    if let Some(count) = taps {
+        data.set_tap_fit(match count {
+            0 => tr!("Two lines far apart fix lyrics that drift").into(),
+            _ if timing_label_is_on_time(timing, first) => tr!("On time · on speed").into(),
+            _ if speed_percent(timing.speed) == 0 => tr!("{} · on speed", label).into(),
+            _ => label.as_str().into(),
+        });
+    }
     data.set_timing(label.into());
 }
 
@@ -1532,6 +1543,7 @@ fn tap_done(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<LyricsData>();
     data.set_tap_mode(false);
+    data.set_tap_fit(SharedString::new());
     data.set_tap_marks(ModelRc::default());
     if !was {
         return;

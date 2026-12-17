@@ -484,6 +484,27 @@ component LyricGlowSyllable inherits Rectangle {
 
 // One line. `level`: -1 sung, 0 playing, 1 to come; plain lyrics are all `plain`.
 // Shared between the main window (full view + side tab) and the mini player (`mini: true`).
+// Syncing by tapping's Reset and Done actions, shared between its wide and narrow layouts.
+component TapSyncActions inherits HorizontalLayout {
+    in property <bool> narrow;
+    padding-left: root.narrow ? 44px : 0px;
+    alignment: root.narrow ? start : end;
+    spacing: Theme.s3;
+    if LyricsData.timing-moved: TextLink {
+        y: (parent.height - self.height) / 2;
+        text: @tr("Reset");
+        font-size: Theme.t-meta;
+        clicked => { LyricsData.reset-timing(); }
+    }
+    Pill {
+        y: (parent.height - self.height) / 2;
+        compact: true;
+        solid: true;
+        label: @tr("Done");
+        clicked => { LyricsData.tap-done(); }
+    }
+}
+
 // Syncing by tapping (board 2026-12-17, tap-sync, option A): a raised bar over the top of
 // the full view's lines while `LyricsData.tap-mode` is on: what to do, the timing found so far
 // (`tap-fit`), Reset once the song's timing moved, and Done, the one solid pill. Enter taps the
@@ -553,41 +574,9 @@ export component TapSyncBar inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-            if !root.narrow: HorizontalLayout {
-                alignment: end;
-                spacing: Theme.s3;
-                if LyricsData.timing-moved: TextLink {
-                    y: (parent.height - self.height) / 2;
-                    text: @tr("Reset");
-                    font-size: Theme.t-meta;
-                    clicked => { LyricsData.reset-timing(); }
-                }
-                Pill {
-                    y: (parent.height - self.height) / 2;
-                    compact: true;
-                    solid: true;
-                    label: @tr("Done");
-                    clicked => { LyricsData.tap-done(); }
-                }
-            }
+            if !root.narrow: TapSyncActions { narrow: false; }
         }
-        if root.narrow: HorizontalLayout {
-            padding-left: 44px;
-            alignment: start;
-            spacing: Theme.s3;
-            if LyricsData.timing-moved: TextLink {
-                y: (parent.height - self.height) / 2;
-                text: @tr("Reset");
-                font-size: Theme.t-meta;
-                clicked => { LyricsData.reset-timing(); }
-            }
-            Pill {
-                compact: true;
-                solid: true;
-                label: @tr("Done");
-                clicked => { LyricsData.tap-done(); }
-            }
-        }
+        if root.narrow: TapSyncActions { narrow: true; }
     }
 }
 
