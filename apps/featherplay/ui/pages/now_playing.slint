@@ -784,10 +784,10 @@ export component NowPlayingPage inherits Rectangle {
     // fades until the pointer moves. Up next stays away so revealing controls never relayouts
     // the song and lines.
     property <bool> immersive: Immersive.active;
-    // Karaoke draws one synced line at a time, centred, without the cover. It needs timed
-    // lines: losing them (a plain song, none found) falls back to Regular full screen without
-    // leaving immersive mode, and stays there when they come back (`Immersive.mode` is set
-    // back, so it doesn't switch on its own).
+    // Karaoke draws the synced line being sung, large and centred, the next one dimmed below
+    // it, without the cover. It needs timed lines: losing them (a plain song, none found)
+    // falls back to Regular full screen without leaving immersive mode, and stays there when
+    // they come back (`Immersive.mode` is set back, so it doesn't switch on its own).
     property <bool> karaoke-ready: LyricsData.state == LyricsState.synced && LyricsData.lines.length > 0;
     property <bool> karaoke-wanted: root.immersive && Immersive.mode == ImmersiveMode.karaoke && root.karaoke-ready;
     // Into or out of karaoke the stage fades rather than cuts: the song and lines fade out
@@ -974,10 +974,10 @@ export component NowPlayingPage inherits Rectangle {
     property <length> hd-lines-y: root.hd-top + root.hd-cover + Theme.s5 + Theme.s1;
     // The lyrics view's box in the stage: beside the cover's column, stacked under the header,
     // or in karaoke the whole stage, the line centred in it.
-    // Karaoke's one line, on an empty stage: the full view's size up to a 1600 x 900 stage,
-    // growing with the stage from there to half as large again (39 px at 2560 x 1440 for
-    // Medium).
-    property <length> karaoke-size: LyricsData.full-size(root.layout-stage-w >= Theme.lyric-wide-min) * clamp(min(root.layout-stage-w / 1600px, root.stage-h / 900px), 1, 1.5);
+    // Karaoke's line, on an empty stage: sized by the stage (5.6 % of its height, 3.4 % of its
+    // width, whichever is less), 36 to 84 px for Medium, the lyrics size scaling it (Small
+    // 0.86, Large 1.14): 81 px at 2560 x 1440, 49 at 1568 x 882, 37 in an 1100 px window.
+    property <length> karaoke-size: clamp(min(root.stage-h * 0.056, root.layout-stage-w * 0.034), 36px, 84px) * (LyricsData.size == 0 ? 0.86 : (LyricsData.size == 2 ? 1.14 : 1));
     property <length> lines-x: root.karaoke ? 0px : ((root.stack ? root.pad : root.fl-lyrics-x) - Theme.s3);
     property <length> target-lines-x: root.karaoke ? 0px : ((root.stack ? root.pad : root.target-fl-x + root.fl-cover + Theme.s9) - Theme.s3);
     property <length> lines-y: root.karaoke ? 0px : (root.stack ? root.hd-lines-y : root.fl-top);
@@ -1453,7 +1453,8 @@ export component NowPlayingPage inherits Rectangle {
             width: root.lines-w;
             height: root.stage-h - self.y;
             size: root.karaoke ? root.karaoke-size : (root.stack ? root.hd-lyric : LyricsData.full-size(root.layout-stage-w >= Theme.lyric-wide-min));
-            pad-x: root.karaoke ? Theme.s5 : Theme.s3;
+            // Karaoke's lines wrap inside the middle 76 % of the stage.
+            pad-x: root.karaoke ? max(Theme.s5, root.layout-stage-w * 0.12) : Theme.s3;
             karaoke: root.karaoke;
             bottom: 0;
             card: false;

@@ -617,9 +617,12 @@ export component LyricLine inherits Rectangle {
     in property <bool> hot;
     // How far the line has faded in (the full view's toggle), through its colour.
     in property <float> reveal: 1;
-    // Karaoke draws one line at a time, its text and extras centred: the one being sung,
-    // fading out and the next in on a line change, so at rest only it shows.
+    // Karaoke draws the line being sung, its text and extras centred, and the next one
+    // waiting dimmed below it; on a line change the sung one fades out and the waiting one
+    // brightens as it glides into place.
     in property <bool> karaoke: false;
+    // The line after the one being sung (or the first, before it): karaoke shows it dimmed.
+    in property <bool> next-line: false;
     // The line is on screen: hidden, its colour steps at once (nothing animates out of sight).
     in property <bool> on-screen: true;
     // Line distance from the current line (0 while current or before the first line), and
@@ -659,7 +662,8 @@ export component LyricLine inherits Rectangle {
     out property <length> extras-full-h: root.has-extras ? extras-col.preferred-height : 0px;
     out property <length> extras-now-h: extras-box.height;
     property <length> pad-side: root.mini ? (root.plain ? 0px : 8px) : Theme.s3;
-    property <length> extra-font: root.mini ? 11.5px : LyricsData.extra-size;
+    // In karaoke, 0.4 of the line's size (32 px under an 81 px line).
+    property <length> extra-font: root.mini ? 11.5px : (root.karaoke ? max(LyricsData.extra-size, round(root.size * 0.4 / 1px) * 1px) : LyricsData.extra-size);
     property <length> extra-gap: root.mini ? 2px : 3px;
     // A verse break: crisp stanza separation matching original scroll geometry.
     property <length> gap-h: root.plain ? (root.mini ? 8px : (LyricsData.extras ? 10px : 14px)) : (root.mini ? 14px : root.size * 0.6);
@@ -689,13 +693,13 @@ export component LyricLine inherits Rectangle {
     }
     // Its changes ease: on screen, and not catching up (`LyricsData.catching-up`).
     property <bool> easing: root.on-screen && !LyricsData.catching-up;
-    // Karaoke: 1 on the line being sung (or the gap being played, with its cue), fading to 0 for
-    // the one it replaces; every other line stays at 0, so none shows dimly behind it. The old
-    // line leaves sooner (`t-line` x 0.6) than the new one comes in (`t-line`).
+    // Karaoke: 1 on the line being sung (or the gap being played, with its cue), 0.45 on the
+    // next one, waiting below it, fading to 0 for the one it replaces; every other line stays
+    // at 0. The old line leaves sooner (`t-line` x 0.6) than the others come in (`t-line`).
     // It follows the line being sung in either mode (read only in karaoke), so going into
     // karaoke shows the line at once, under the stage's own fade (`NowPlayingPage.swap-k`).
-    property <float> karaoke-k: root.current-line ? 1 : 0;
-    animate karaoke-k { duration: root.easing && Theme.moving ? (root.current-line ? Theme.t-line : Theme.t-line * 0.6) : 0ms; easing: Curves.ease-out; }
+    property <float> karaoke-k: root.current-line ? 1 : (root.next-line ? 0.45 : 0);
+    animate karaoke-k { duration: root.easing && Theme.moving ? (root.current-line || root.next-line ? Theme.t-line : Theme.t-line * 0.6) : 0ms; easing: Curves.ease-out; }
     // A karaoke line not showing isn't there for a screen reader either.
     property <bool> karaoke-hidden: root.karaoke && root.karaoke-k <= 0;
     // The line as shown: the view's reveal, and in karaoke its own fade in and out.
@@ -1515,7 +1519,8 @@ export component SyncedLines inherits Rectangle {
     // Compact mini-player layout: active-line extras only with smooth animated height, 34%
     // vertical anchor, tighter spacing, and `Theme.text1`/`Theme.text2` inks.
     in property <bool> mini: false;
-    // Karaoke: one line at a time, centred in the view, no other line showing.
+    // Karaoke: the line being sung centred at 42 % of the view's height, the next one dimmed
+    // below it, no other line showing.
     in property <bool> karaoke: false;
     // The song left's lines, kept as they fade out while the next one's are looked up
     // (`LyricsView.held`), with their romanizations, translations and the room for them.
@@ -1687,7 +1692,7 @@ export component SyncedLines inherits Rectangle {
         if !root.active || !root.following {
             return;
         }
-        let anchor = root.karaoke ? root.height / 2 : (root.mini ? root.height * 0.34 : root.height / 3);
+        let anchor = root.karaoke ? root.height * 0.42 : (root.mini ? root.height * 0.34 : root.height / 3);
         let target = LyricsData.current < 0
             ? 0px
             : clamp(anchor - root.line-y - root.line-h / 2, min(0px, flick.height - content-h), 0px);
@@ -1807,11 +1812,11 @@ export component SyncedLines inherits Rectangle {
             // The lines start at the top, where the plain lyrics do; the view never scrolls
             // above the first one (`follow` clamps at 0), so the glide only takes over once
             // the line playing passes a third of the way down.
-            padding-top: root.karaoke ? root.height / 2 : (root.mini ? 8px : Theme.s5);
-            padding-bottom: root.height / 2;
+            padding-top: root.karaoke ? root.height * 0.42 : (root.mini ? 8px : Theme.s5);
+            padding-bottom: root.karaoke ? root.height * 0.6 : root.height / 2;
             padding-left: root.mini ? 8px : root.pad-x - Theme.s3;
             padding-right: root.mini ? 8px : root.pad-x - Theme.s3;
-            spacing: root.mini ? (root.extras ? 8px : 4px) : (root.extras ? 18px : root.size * 0.18);
+            spacing: root.mini ? (root.extras ? 8px : 4px) : (root.karaoke ? root.size * 0.5 : (root.extras ? 18px : root.size * 0.18));
             for line[i] in root.shown-lines: LyricLine {
                 text: line;
                 words: LyricsData.word-lines[i].words;
@@ -1824,6 +1829,7 @@ export component SyncedLines inherits Rectangle {
                 size: root.size;
                 level: root.no-focus ? (i <= LyricsData.current ? -1 : 1) : (i == LyricsData.current ? 0 : (i < LyricsData.current ? -1 : 1));
                 current-line: i == LyricsData.current;
+                next-line: root.karaoke && i == LyricsData.current + 1;
                 marked: LyricsData.tap-mode && LyricsData.tap-marks[i];
                 distance: root.karaoke ? 0 : (LyricsData.current < 0 || (root.no-focus && !root.instrumental-hidden) ? 0 : min(3, abs(i - LyricsData.current)));
                 unblur: root.karaoke || !root.following || root.hover-count > 0 || (root.no-focus && !root.instrumental-hidden);
@@ -2065,7 +2071,7 @@ export component LyricsView inherits Rectangle {
     // half, once the stage is the panel's colour (now_playing.slint), through their colours.
     // Until then nothing of them shows.
     in property <float> reveal: 1;
-    // Karaoke: one synced line at a time, centred in the view, without the credit.
+    // Karaoke: the synced line being sung, centred, the next one dimmed below, no credit.
     in property <bool> karaoke: false;
     // Now playing's picture shows under the full view: the lines fade into it at the top and
     // bottom, through strips cut from it (`edge-top`, `edge-bottom`) that Rust makes with the
