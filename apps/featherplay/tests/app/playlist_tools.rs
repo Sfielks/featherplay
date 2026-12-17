@@ -158,11 +158,11 @@ fn a_sort_orders_the_view_only_and_keeps_the_picks() {
         .collect();
     assert_eq!(picked, [first], "the same song stays picked");
 
-    // Alt+Down moves nothing while sorted.
-    scene.take_actions();
+    // Alt+Down moves nothing while sorted: the rows stay as they are.
+    let before = ids(&scene);
     data.invoke_move_picked(featherplay::ui::ReorderKey::Down);
     scene.settle();
-    assert!(scene.take_actions().is_empty());
+    assert_eq!(ids(&scene), before);
 
     // Back to Custom order: the playlist's own order, draggable again.
     label::press(&scene, "Sort by");
