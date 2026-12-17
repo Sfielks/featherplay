@@ -26,7 +26,9 @@ you log in" (Settings > Window) if it's on, then delete ~/.local/bin/featherplay
 files named dev.candygoogy.featherplay.* under ~/.local/share.
 
 Updates: this copy tells you when a new version is out, but doesn't install it. The AppImage
-updates itself.
+updates itself. On Ubuntu, Debian or Fedora, the .deb or .rpm installs it for every user,
+with the libraries it needs: sudo apt install ./featherplay_<version>_amd64.deb, or
+sudo dnf install ./featherplay-<version>.x86_64.rpm.
 
 What it needs: glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or newer),
 fontconfig, FreeType and ALSA (with PipeWire or PulseAudio behind it, as desktops have),

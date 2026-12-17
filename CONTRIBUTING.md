@@ -94,8 +94,11 @@ into the binary. Without `FEATHERPLAY_HOME`, settings go in `~/.config/featherpl
 cache in `~/.cache/featherplay` and the log in `~/.local/state/featherplay/logs`.
 
 `packaging/linux/build-linux.sh` builds the release binary and packages it for the
-machine's architecture as `target/linux/featherplay-<arch>.AppImage` and
-`featherplay-<arch>.tar.gz`. It downloads appimagetool and the AppImage runtime, pinned by
+machine's architecture as `target/linux/featherplay-<arch>.AppImage`,
+`featherplay-<arch>.tar.gz`, `featherplay_<version>_<amd64|arm64>.deb` and
+`featherplay-<version>.<arch>.rpm` (`build-packages.sh`, which needs `dpkg-deb` and
+`rpmbuild`, Ubuntu's `rpm`; `NO_PACKAGES=1` skips the packages). It honours
+`CARGO_TARGET_DIR`. It downloads appimagetool and the AppImage runtime, pinned by
 SHA256, and takes the keys and `ALLOW_NO_KEYS=1` as the installer script does; its header
 lists the other settings. It also needs `patchelf`: the AppImage carries the keyboard and X11
 libraries that the AppImage excludelist leaves to the AppImage, copied from the build

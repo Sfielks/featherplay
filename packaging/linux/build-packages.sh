@@ -168,7 +168,7 @@ rm -f "$rpm_file"
 install -m 644 LICENSE "$tree/usr/share/doc/featherplay/LICENSE"
 stamp rpm
 top=$out/pkg/rpmbuild
-mkdir -p "$top/SPECS" "$top/rpmdb"
+mkdir -p "$top/SPECS" "$top/BUILD" "$top/rpmdb"
 spec=$top/SPECS/featherplay.spec
 {
     cat <<EOF

@@ -5,6 +5,9 @@
 #   target/linux/featherplay-<arch>.AppImage.zsync  for AppImageUpdate, which the AppImage's
 #                                              update information points to
 #   target/linux/featherplay-<arch>.tar.gz     the same files as a plain archive; only told of updates
+#   target/linux/featherplay_<version>_<amd64|arm64>.deb and featherplay-<version>.<arch>.rpm
+#                                              the same files as packages (build-packages.sh);
+#                                              only told of updates
 # Both hold the binary, the desktop entry, the icons (the hicolor PNGs build.rs renders, and
 # the SVG), the AppStream metadata, LICENSE and THIRD_PARTY.md (the AppImage under
 # usr/share/doc/featherplay/, the archive at its top, with README.txt). The archive bundles
@@ -16,7 +19,9 @@
 # Usage: packaging/linux/build-linux.sh [--skip-build]
 #   --skip-build  package the binary already at target/release/featherplay
 #
-# Needs: curl, sha256sum, tar, gzip, readelf, ldconfig, patchelf; cargo unless --skip-build.
+# Needs: curl, sha256sum, tar, gzip, readelf, ldconfig, patchelf, and for the packages
+# dpkg-deb and rpmbuild (Ubuntu's `rpm`); cargo unless --skip-build. NO_PACKAGES=1 makes
+# only the AppImage and the archive (the rig's test builds).
 # Uses desktop-file-validate and appstreamcli to check the desktop entry and the metadata
 # when they're installed (release.yml installs both), and says so when they aren't.
 #
@@ -92,7 +97,10 @@ if [ -z "$skip_build" ]; then
     ${CARGO_CMD:-cargo} build --release --locked -p featherplay
 fi
 
-bin=target/release/featherplay
+# Cargo's target folder: CARGO_TARGET_DIR's, as for cargo itself, else target/. The files
+# made here go in its linux/ (target/linux/ by default).
+target=${CARGO_TARGET_DIR:-target}
+bin=$target/release/featherplay
 [ -f "$bin" ] || die "no $bin; build it first, or drop --skip-build"
 
 # The binary: this architecture, within the size budget and the glibc it may need.
@@ -113,9 +121,10 @@ fi
 # The icons build.rs rendered, in its OUT_DIR: build/featherplay-<hash>/out until Cargo 1.99,
 # build/featherplay/<hash>/out since 1.100. Old build dirs can linger (CI restores them from
 # its cache), so take the newest by an icon's own time: rewriting a file leaves its folder's.
-newest=$(ls -t target/release/build/featherplay-*/out/hicolor/256.png     target/release/build/featherplay/*/out/hicolor/256.png 2>/dev/null | head -1 || true)
+newest=$(ls -t "$target"/release/build/featherplay-*/out/hicolor/256.png \
+    "$target"/release/build/featherplay/*/out/hicolor/256.png 2>/dev/null | head -1 || true)
 icons=${newest%/256.png}
-[ -n "$newest" ] && [ -f "$icons/256.png" ] || die "no hicolor icons under target/release/build; rebuild the release binary"
+[ -n "$newest" ] && [ -f "$icons/256.png" ] || die "no hicolor icons under $target/release/build; rebuild the release binary"
 
 # The release date for the metadata: CHANGELOG.md's for this version, else the last
 # commit's (a dry run of an unreleased version).
@@ -123,7 +132,7 @@ date=$(sed -n "s/^## \[$version\] - \([0-9-]*\).*/\1/p" CHANGELOG.md | head -1)
 [ -n "$date" ] || date=$(git log -1 --format=%cs 2>/dev/null || date -u +%F)
 
 # share/: what both files install.
-out=target/linux
+out=$target/linux
 stage=$out/stage
 rm -rf "$stage"
 mkdir -p "$stage/share/applications" "$stage/share/metainfo" "$stage/share/icons/hicolor/scalable/apps"
@@ -156,7 +165,7 @@ else
 fi
 
 # The tools, downloaded once and checked every time.
-tools=${TOOLS_DIR:-target/linux-tools}
+tools=${TOOLS_DIR:-$target/linux-tools}
 mkdir -p "$tools"
 fetch() {
     local url=$1 file=$2 sha256=$3
@@ -249,5 +258,9 @@ cp -r "$stage/share" "$tree/"
 install -m 644 packaging/linux/README.txt LICENSE THIRD_PARTY.md "$tree/"
 archive=$out/featherplay-$arch.tar.gz
 tar -C "$out/tar" --owner=0 --group=0 --numeric-owner -czf "$archive" featherplay
+
+if [ -z "${NO_PACKAGES:-}" ]; then
+    packaging/linux/build-packages.sh "$bin" "$stage/share" "$version"
+fi
 
 ls -l "$image" "$image.zsync" "$archive"
