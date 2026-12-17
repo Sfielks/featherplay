@@ -283,6 +283,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
     let arriving = Arriving::default();
     let mut tracks = 0;
     let wanted = id.clone();
+    let shown_id = id.clone();
     let made = crate::playlist_menu::made_here(&id.0);
     let ahead = ahead::playlist(ctx, id);
     let read_ahead = if ahead.is_some() { " (read ahead)" } else { "" };
@@ -297,10 +298,13 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
         move |ctx, ui, part| {
             let here = ctx.visit() == visit && OPENED.with(Cell::get) == opened;
             match part {
-                Part::Page(PlaylistPart::First(p), took) => {
+                Part::Page(PlaylistPart::First(mut p), took) => {
                     if !here {
                         return ControlFlow::Break(());
                     }
+                    // A removal held or on its way: its rows stay out, here and below.
+                    let (all, entries, added) = (&mut p.tracks, &mut p.entries, &mut p.added);
+                    ctx.catalog.drop_removed(&shown_id, all, entries, added);
                     tracks = p.tracks.len();
                     summary = Some(p.summary.clone());
                     saved = p.saved;
@@ -313,12 +317,14 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                 }
                 Part::Page(
                     PlaylistPart::More {
-                        tracks: more,
-                        entries,
-                        ..
+                        tracks: mut more,
+                        mut entries,
+                        mut added,
                     },
                     _,
                 ) => {
+                    ctx.catalog
+                        .drop_removed(&shown_id, &mut more, &mut entries, &mut added);
                     tracks += more.len();
                     let joined = arriving.join(ctx, &more);
                     if here {

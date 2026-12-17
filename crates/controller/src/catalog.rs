@@ -9,11 +9,12 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use featherplay_core::model::{AlbumId, ArtistId, LikeStatus, PlaylistId, Track, TrackId};
 use featherplay_core::sync::RwLockExt;
+use featherplay_ytm::convert::bare_playlist_id;
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
-    Charts, HistoryDay, HomeFeed, HomeShelf, MoodPage, MoodSection, Playlist, PlaylistMove,
-    PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest, PlaylistSummary, Releases,
-    SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
+    Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, MoodPage, MoodSection, Playlist,
+    PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistRest, PlaylistSummary,
+    Releases, SearchFilter, SearchResults, SearchSuggestions, SongLyrics, YtMusic,
 };
 use tokio::runtime::Handle;
 
@@ -297,22 +298,12 @@ impl Source {
         }
     }
 
-    /// A new private playlist called `title`, with `tracks` in it (none makes an empty
-    /// one): a live write, one request, the songs included. The library's list doesn't
-    /// have it until it's fetched again, as after a rename (the app's
+    /// A new playlist called `title`, with `tracks` in it (none makes an empty one), seen
+    /// by whom `privacy` says: a live write, one request, the songs included. The library's
+    /// list doesn't have it until it's fetched again, as after a rename (the app's
     /// `playlist_menu::changed`). Fixtures accept it and change nothing; the id they give
     /// opens the recorded playlist.
     pub async fn create_playlist(
-        &self,
-        title: &str,
-        tracks: &[TrackId],
-    ) -> Result<PlaylistId, ApiError> {
-        self.create_playlist_with_privacy(title, tracks, PlaylistPrivacy::Private)
-            .await
-    }
-
-    /// As [`create_playlist`], with explicit privacy (`Private`, `Unlisted`, `Public`).
-    pub async fn create_playlist_with_privacy(
         &self,
         title: &str,
         tracks: &[TrackId],
@@ -321,10 +312,7 @@ impl Source {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
-            Source::Live(api) => {
-                api.create_playlist_with_privacy(title, tracks, privacy)
-                    .await
-            }
+            Source::Live(api) => api.create_playlist(title, tracks, privacy).await,
             Source::Fixtures(_) => Ok(PlaylistId(CREATED_FIXTURE.into())),
         }
     }
@@ -356,7 +344,7 @@ impl Source {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
-            Source::Live(api) => api.remove_from_playlist(id, items).await,
+            Source::Live(api) => api.remove_from_playlist(id, items).await.map(drop),
             Source::Fixtures(_) => Ok(()),
         }
     }
@@ -449,6 +437,9 @@ fn unreachable() -> ApiError {
     ApiError::Network("the stored session couldn't connect yet".into())
 }
 
+/// A playlist removal's id, its playlist's bare id and the entries it takes out.
+type Removal = (u64, String, Vec<EntryId>);
+
 /// The shared source plus the tokio runtime its calls run on.
 #[derive(Clone)]
 pub struct Catalog {
@@ -456,6 +447,10 @@ pub struct Catalog {
     source: Arc<RwLock<Option<Source>>>,
     /// The visitor client, built on demand so signed-in sessions never hold an unused one.
     guest: Arc<OnceLock<Option<YtMusic>>>,
+    /// The entries playlist removals take out (`controller/playlist_tools.rs`), with the
+    /// removal's id and the bare playlist id: held, on their way or done, a playlist read
+    /// meanwhile shows without them (`drop_removed`).
+    removed: Arc<RwLock<Vec<Removal>>>,
     rt: Handle,
 }
 
@@ -466,6 +461,7 @@ impl Catalog {
         Ok(Catalog {
             source: Arc::new(RwLock::new(None)),
             guest: Arc::new(OnceLock::new()),
+            removed: Arc::default(),
             rt,
         })
     }
@@ -514,6 +510,47 @@ impl Catalog {
 
     pub fn runtime(&self) -> &Handle {
         &self.rt
+    }
+
+    /// Removal `id` takes `entries` out of `playlist`: reads of it leave them out from now.
+    pub fn removing(&self, id: u64, playlist: &PlaylistId, entries: Vec<EntryId>) {
+        let bare = bare_playlist_id(&playlist.0).to_string();
+        self.removed.write_or_recover().push((id, bare, entries));
+    }
+
+    /// Removal `id` was undone or refused: its rows show again.
+    pub fn removal_back(&self, id: u64) {
+        self.removed.write_or_recover().retain(|(r, ..)| *r != id);
+    }
+
+    /// Leaves the rows removals took out of `playlist` (`removing`) out of a page of it just
+    /// read: `tracks`, their `entries` and, when it has them, `added`.
+    pub fn drop_removed(
+        &self,
+        playlist: &PlaylistId,
+        tracks: &mut Vec<Track>,
+        entries: &mut Vec<Option<EntryId>>,
+        added: &mut Vec<Option<u64>>,
+    ) {
+        let bare = bare_playlist_id(&playlist.0);
+        let removed = self.removed.read_or_recover();
+        let gone = |e: &Option<EntryId>| {
+            e.as_ref()
+                .is_some_and(|e| (removed.iter()).any(|(_, p, es)| p == bare && es.contains(e)))
+        };
+        if entries.len() != tracks.len() || !entries.iter().any(gone) {
+            return;
+        }
+        let keep: Vec<bool> = entries.iter().map(|e| !gone(e)).collect();
+        fn keep_only<T>(list: &mut Vec<T>, keep: &[bool]) {
+            let mut k = keep.iter();
+            list.retain(|_| k.next() == Some(&true));
+        }
+        keep_only(tracks, &keep);
+        keep_only(entries, &keep);
+        if added.len() == keep.len() {
+            keep_only(added, &keep);
+        }
     }
 
     pub fn fixtures(&self) -> Option<Arc<Fixtures>> {
@@ -586,7 +623,12 @@ mod tests {
         let id = PlaylistId("fixture".into());
         let before = block_on(source.library_playlists()).expect("playlists");
         block_on(source.rename_playlist(&id, "New name")).expect("rename");
-        let made = block_on(source.create_playlist("New", &[TrackId("t".into())])).expect("create");
+        let made = block_on(source.create_playlist(
+            "New",
+            &[TrackId("t".into())],
+            PlaylistPrivacy::Unlisted,
+        ))
+        .expect("create");
         assert!(
             block_on(source.playlist(&made)).is_ok(),
             "the new one opens"
@@ -602,8 +644,6 @@ mod tests {
         }];
         block_on(source.remove_from_playlist(&id, &removes)).expect("remove songs");
         block_on(source.add_to_playlist(&id, &[TrackId("t".into())])).expect("add songs");
-        block_on(source.create_playlist_with_privacy("Unlisted", &[], PlaylistPrivacy::Unlisted))
-            .expect("create unlisted");
         block_on(source.delete_playlist(&id)).expect("delete");
         block_on(source.remove_playlist_from_library(&id)).expect("remove");
         assert_eq!(block_on(source.library_playlists()).expect("after"), before);
@@ -630,7 +670,7 @@ mod tests {
             Err(ApiError::Network(_))
         ));
         assert!(matches!(
-            block_on(signed_out.create_playlist("x", &[])),
+            block_on(signed_out.create_playlist("x", &[], PlaylistPrivacy::Private)),
             Err(ApiError::SignInRequired)
         ));
         assert!(matches!(

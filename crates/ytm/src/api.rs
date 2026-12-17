@@ -713,21 +713,10 @@ impl YtMusic {
         self.write(query).await.map(|_| ())
     }
 
-    /// Creates a private playlist called `title` with `tracks` in it, in their order (none
-    /// makes an empty one), and returns its id. One write, with the songs in it: the
-    /// service's create request takes them.
+    /// Creates a playlist called `title` with `tracks` in it, in their order (none makes an
+    /// empty one), seen by whom `privacy` says, and returns its id. One write, with the songs
+    /// in it: the service's create request takes them.
     pub async fn create_playlist(
-        &self,
-        title: &str,
-        tracks: &[TrackId],
-    ) -> Result<PlaylistId, ApiError> {
-        self.create_playlist_with_privacy(title, tracks, PlaylistPrivacy::Private)
-            .await
-    }
-
-    /// Creates a playlist called `title` with `tracks` and `privacy`, returning its id.
-    /// One write.
-    pub async fn create_playlist_with_privacy(
         &self,
         title: &str,
         tracks: &[TrackId],
@@ -763,19 +752,20 @@ impl YtMusic {
             playlist: convert::bare_playlist_id(&p.0),
             moves,
         };
-        self.edit_playlist(&query, "move").await
+        self.edit_playlist(&query, "move").await.map(drop)
     }
 
     /// Removes songs from one of the account's own playlists (`Playlist::editable`): all of
-    /// `items` in one write. Nothing is sent for none. The service says whether it took them;
-    /// a refusal is a `Parse` error.
+    /// `items` in one write. Nothing is sent for none (an empty answer). The service says
+    /// whether it took them; a refusal is a `Parse` error. Returns its answer as it came,
+    /// for recording a fixture.
     pub async fn remove_from_playlist(
         &self,
         p: &PlaylistId,
         items: &[PlaylistRemove],
-    ) -> Result<(), ApiError> {
+    ) -> Result<String, ApiError> {
         if items.is_empty() {
-            return Ok(());
+            return Ok(String::new());
         }
         let query = RemoveFromPlaylist {
             playlist: convert::bare_playlist_id(&p.0),
@@ -784,36 +774,17 @@ impl YtMusic {
         self.edit_playlist(&query, "remove").await
     }
 
-    /// Raw answer of `remove_from_playlist`, for recording a scrubbed fixture. One write.
-    pub async fn remove_from_playlist_raw(
-        &self,
-        p: &PlaylistId,
-        items: &[PlaylistRemove],
-    ) -> Result<String, ApiError> {
-        let query = RemoveFromPlaylist {
-            playlist: convert::bare_playlist_id(&p.0),
-            items,
-        };
-        let raw = self
-            .account()?
-            .0
-            .raw_json_query::<Post>(&Post::of(&query))
-            .await
-            .map_err(map_error)?;
-        self.write_result(convert::edit_outcome(&raw, "remove"))
-            .await?;
-        Ok(raw)
-    }
-
-    async fn edit_playlist(&self, query: &impl PostQuery, what: &str) -> Result<(), ApiError> {
-        // Sent once, as the other writes are: no refresh-and-again (`raw_account`).
+    /// Sends a `browse/edit_playlist` write once, as the other writes are (no
+    /// refresh-and-again, `raw_account`): the answer as it came, once the service took it.
+    async fn edit_playlist(&self, query: &impl PostQuery, what: &str) -> Result<String, ApiError> {
         let raw = self
             .account()?
             .0
             .raw_json_query::<Post>(&Post::of(query))
             .await
             .map_err(map_error)?;
-        self.write_result(convert::edit_outcome(&raw, what)).await
+        self.write_result(convert::edit_outcome(&raw, what)).await?;
+        Ok(raw)
     }
 
     /// Renames one of the account's own playlists. One write.

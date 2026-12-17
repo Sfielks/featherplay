@@ -139,6 +139,14 @@ pub struct PlayerState {
     pub crossfade: Option<Duration>,
 }
 
+impl PlayerState {
+    /// Something is queued (the current track or Up next), so "Save queue as a playlist"
+    /// has songs to save (`PlaylistAction::SaveQueueAsPlaylist`): the button is off without.
+    pub fn queue_savable(&self) -> bool {
+        self.current.is_some() || !self.upcoming.is_empty()
+    }
+}
+
 /// Tracks shared by every copy of the state that has them (each one sent, the window's,
 /// `Ctx::player`'s): a clone counts a reference instead of copying a long queue. Reads as a
 /// `&[Track]`. A song change keeps the copy too: what's left of it after the tracks played

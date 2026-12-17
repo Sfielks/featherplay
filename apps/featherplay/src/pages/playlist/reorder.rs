@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use featherplay_controller::playlist_edit::Moved;
+use featherplay_controller::playlist_tools::clicked;
 use featherplay_core::model::PlaylistId;
 use featherplay_core::tr;
 use featherplay_ytm::ApiError;
@@ -50,36 +51,6 @@ struct Write {
 /// A playlist page opens: nothing is picked.
 pub fn opened() {
     ANCHOR.set(None);
-}
-
-/// Which rows are picked after a click on row `i` of `picked`, with Ctrl or Shift held, and
-/// where a later Shift+click's range starts. Ctrl+Shift adds the range to the rows picked.
-pub fn clicked(
-    picked: &[bool],
-    anchor: Option<usize>,
-    i: usize,
-    ctrl: bool,
-    shift: bool,
-) -> (Vec<bool>, Option<usize>) {
-    let n = picked.len();
-    if i >= n {
-        return (picked.to_vec(), anchor);
-    }
-    match anchor.filter(|&a| shift && a < n) {
-        Some(a) => {
-            let range = a.min(i)..=a.max(i);
-            let now = (0..n)
-                .map(|k| range.contains(&k) || (ctrl && picked[k]))
-                .collect();
-            (now, Some(a))
-        }
-        None if ctrl => {
-            let mut now = picked.to_vec();
-            now[i] = !now[i];
-            (now, Some(i))
-        }
-        None => ((0..n).map(|k| k == i).collect(), Some(i)),
-    }
 }
 
 /// Where a key moves the rows at `picked` (sorted, not empty) to: `move_rows`'s `before`. A
@@ -304,39 +275,6 @@ fn failed(ctx: &Rc<Ctx>, write: &Write, later: bool, e: &ApiError) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn rows(picked: &[usize], n: usize) -> Vec<bool> {
-        (0..n).map(|i| picked.contains(&i)).collect()
-    }
-
-    #[test]
-    fn a_click_picks_one_ctrl_adds_or_drops_and_shift_picks_a_range() {
-        let none = rows(&[], 6);
-        assert_eq!(
-            clicked(&none, None, 2, false, false),
-            (rows(&[2], 6), Some(2))
-        );
-        let (now, anchor) = clicked(&rows(&[2], 6), Some(2), 4, true, false);
-        assert_eq!((now, anchor), (rows(&[2, 4], 6), Some(4)));
-        let (now, _) = clicked(&rows(&[2, 4], 6), Some(4), 2, true, false);
-        assert_eq!(now, rows(&[4], 6), "Ctrl+click drops a picked row");
-        // Shift: from the row clicked last, in either direction; it stays the start.
-        assert_eq!(
-            clicked(&rows(&[4], 6), Some(4), 1, false, true),
-            (rows(&[1, 2, 3, 4], 6), Some(4))
-        );
-        assert_eq!(
-            clicked(&rows(&[0], 6), Some(4), 5, true, true).0,
-            rows(&[0, 4, 5], 6),
-            "Ctrl+Shift adds the range"
-        );
-        // Shift with nothing clicked yet picks the one row; a row past the end changes nothing.
-        assert_eq!(clicked(&none, None, 3, false, true).0, rows(&[3], 6));
-        assert_eq!(
-            clicked(&rows(&[1], 6), Some(1), 9, false, false).0,
-            rows(&[1], 6)
-        );
-    }
 
     #[test]
     fn keys_move_the_picked_rows_a_place_or_to_either_end() {

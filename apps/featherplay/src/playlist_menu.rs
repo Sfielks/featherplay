@@ -366,8 +366,9 @@ fn create(ctx: &Rc<Ctx>, name: &str, song: &str) {
     let from_song = !tracks.is_empty();
     let count = u32::from(from_song);
     let sent = name.clone();
+    let private = featherplay_ytm::PlaylistPrivacy::Private;
     ctx.load(
-        move |source| async move { source.create_playlist(&sent, &tracks).await },
+        move |source| async move { source.create_playlist(&sent, &tracks, private).await },
         move |ctx, _, result| match result {
             Ok(id) => {
                 MADE.with_borrow_mut(|m| m.insert(id.0.clone()));

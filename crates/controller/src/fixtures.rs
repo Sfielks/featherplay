@@ -285,10 +285,13 @@ impl Fixtures {
         };
         let raw = self.raw(name)?;
         let own = convert::bare_playlist_id(&id.0) == OWN_PLAYLIST;
-        let (first, _) = convert::playlist_first(&raw, id)?;
-        let mut tracks = first.tracks;
-        let mut entries = if own { first.entries } else { Vec::new() };
-        let mut added = first.added;
+        let (mut tracks, mut entries, mut added) = if own {
+            let (first, _) = convert::playlist_first(&raw, id)?;
+            (first.tracks, first.entries, first.added)
+        } else {
+            let tracks = convert::playlist_tracks(std::slice::from_ref(&raw))?;
+            (tracks, Vec::new(), Vec::new())
+        };
         self.lengthen(&mut tracks);
         if own {
             entries.resize(tracks.len(), None);

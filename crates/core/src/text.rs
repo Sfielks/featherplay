@@ -59,6 +59,20 @@ pub fn plain_char(c: char) -> char {
     fold(c).unwrap_or(c)
 }
 
+/// `s` as a filter compares it: as it shows (`plain_char`), in lowercase.
+pub fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.chars().map(plain_char).flat_map(char::to_lowercase)
+}
+
+/// Whether `title` holds `query` (`folded`, as `folded(query).collect()` gives it).
+pub fn holds(title: &str, query: &[char]) -> bool {
+    query.is_empty()
+        || title.char_indices().any(|(at, _)| {
+            let mut rest = folded(&title[at..]);
+            query.iter().all(|q| rest.next() == Some(*q))
+        })
+}
+
 fn fold(c: char) -> Option<char> {
     let u = u32::from(c);
     let ascii = |base: u8, i: u32| u8::try_from(i).ok().map(|i| char::from(base + i));

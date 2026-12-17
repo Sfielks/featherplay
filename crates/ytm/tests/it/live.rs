@@ -6,7 +6,7 @@
 //! taken off the history again (`live_played_song_is_in_the_history_then_removed`).
 
 use featherplay_core::model::{LikeStatus, TrackId, VideoType};
-use featherplay_ytm::{SearchFilter, SongLyrics, YtMusic};
+use featherplay_ytm::{PlaylistPrivacy, SearchFilter, SongLyrics, YtMusic};
 
 const SONG: &str = "Jb6gcoR266U";
 /// "Daftendirekt" on Homework: the one track the live test may rate.
@@ -208,7 +208,10 @@ async fn live_playlist_rename_then_delete() {
     const NAME: &str = "featherplay live test (safe to delete)";
     const RENAMED: &str = "featherplay live test, renamed (safe to delete)";
 
-    let id = yt.create_playlist(NAME, &[]).await.expect("create");
+    let id = yt
+        .create_playlist(NAME, &[], PlaylistPrivacy::Private)
+        .await
+        .expect("create");
     // From here on, delete exactly once whatever happens in between.
     let renamed = yt.rename_playlist(&id, RENAMED).await;
     let after_rename = yt.library_playlists().await;
@@ -571,7 +574,10 @@ async fn live_playlist_create_move_then_delete() {
     let yt = connect().await;
     let songs = [TrackId(SONG.into()), TrackId(RATE_TRACK.into())];
 
-    let id = yt.create_playlist(NAME, &songs).await.expect("create");
+    let id = yt
+        .create_playlist(NAME, &songs, PlaylistPrivacy::Private)
+        .await
+        .expect("create");
     // From here on, delete exactly once whatever happens in between.
     let mut made = yt.playlist(&id).await;
     for wait in [500, 1000, 1500] {
@@ -645,7 +651,10 @@ async fn live_playlist_create_remove_then_delete() {
     let yt = connect().await;
     let songs = [TrackId(SONG.into()), TrackId(RATE_TRACK.into())];
 
-    let id = yt.create_playlist(NAME, &songs).await.expect("create");
+    let id = yt
+        .create_playlist(NAME, &songs, PlaylistPrivacy::Private)
+        .await
+        .expect("create");
     // From here on, delete exactly once whatever happens in between.
     let mut made = yt.playlist(&id).await;
     for wait in [500, 1000, 1500] {
@@ -659,7 +668,7 @@ async fn live_playlist_create_remove_then_delete() {
         Ok(p) if p.entries.len() == 2 => {
             let first = p.entries[0].clone().expect("an entry");
             Some(
-                yt.remove_from_playlist_raw(
+                yt.remove_from_playlist(
                     &id,
                     &[PlaylistRemove {
                         entry: first,

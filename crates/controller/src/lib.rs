@@ -14,8 +14,8 @@
 //! with. `catalog` is the data source the pages and the controller share: the music API, or
 //! the recorded `fixtures`. `window_place` is where the main window opens, from the place it
 //! was left. `playlist_edit` moves and removes songs within a playlist on the page's list,
-//! and puts them back on Undo or if the write fails. `playlist_tools` provides local find,
-//! sort, selection and bulk actions on a playlist's loaded rows. `stats` is the Stats page's
+//! and puts them back on Undo or if the write fails. `playlist_tools` finds, sorts and picks
+//! a playlist's loaded rows as the page shows them. `stats` is the Stats page's
 //! numbers from the play record.
 
 /// Writes a line to the log file (`diagnostics`), prefixed with the time and the seconds

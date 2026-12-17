@@ -157,7 +157,7 @@ pub struct PlaylistMove {
     pub before: Option<EntryId>,
 }
 
-/// Who can see a new playlist (`YtMusic::create_playlist_with_privacy`).
+/// Who can see a new playlist (`YtMusic::create_playlist`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistPrivacy {
     #[default]

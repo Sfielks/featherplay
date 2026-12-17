@@ -1,27 +1,23 @@
 //! End-to-end controller tests for playlist tools:
 //! - Undoable playlist song removal (hold, undo, flush on leaving page, flush on quit,
-//!   timer expiry, second removal flushing the previous one, a refused write).
-//! - Save queue as playlist (default name from "Playing from", custom name + privacy,
-//!   empty queue, signed out).
-//! - Selection actions (`PlaylistView::play_selected_next`, `remove_selected` + Undo).
+//!   timer expiry, a second removal sending the first, a refused write put back in place,
+//!   rows hidden from a playlist read meanwhile).
+//! - Save queue as playlist (default name from "Playing from", custom name and privacy,
+//!   nothing for an empty queue).
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{
-    Action, Controller, PlayingFrom, PlaylistAction, PlaylistEvent, QueueAction, ResolveFuture,
-    TestResolver, UiEvent, UiLink,
+    Action, Controller, PendingRemovalState, PlayingFrom, PlaylistAction, PlaylistEvent,
+    QueueAction, ResolveFuture, TestResolver, UiEvent, UiLink,
 };
 use featherplay_controller::fixtures::Fixtures;
-use featherplay_controller::playlist_tools::{
-    PlaylistSort, PlaylistView, SelectMode, SortDirection,
-};
+use featherplay_controller::playlist_edit::remove_rows;
 use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId, VideoType};
 use featherplay_store::{Paths, Settings};
-use featherplay_ytm::{
-    ApiError, EntryId, Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary, YtMusic,
-};
+use featherplay_ytm::{ApiError, EntryId, PlaylistPrivacy, PlaylistRemove, YtMusic};
 use tokio::sync::mpsc;
 
 use crate::test_home;
@@ -65,6 +61,7 @@ fn item(entry: &str, video: &str) -> PlaylistRemove {
 
 struct Harness {
     _home: crate::TestHome,
+    catalog: Catalog,
     actions: mpsc::UnboundedSender<Action>,
     _commands: mpsc::UnboundedSender<featherplay_integrations::UiCommand>,
     events: mpsc::UnboundedReceiver<UiEvent>,
@@ -82,6 +79,7 @@ impl Harness {
         let rt = tokio::runtime::Handle::current();
         let catalog = Catalog::new(rt.clone()).expect("catalog");
         catalog.set(source);
+        let shared = catalog.clone();
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (act_tx, act_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
@@ -119,11 +117,37 @@ impl Harness {
         ready_rx.await.expect("controller started");
         Self {
             _home: home,
+            catalog: shared,
             actions: act_tx,
             _commands: cmd_tx,
             events: ev_rx,
             thread,
         }
+    }
+
+    fn remove(&self, id: u64, items: Vec<PlaylistRemove>) {
+        let playlist = PlaylistId("PLmine".into());
+        let remove = PlaylistAction::Remove {
+            id,
+            playlist,
+            items,
+        };
+        self.actions.send(Action::Playlist(remove)).unwrap();
+    }
+
+    fn send(&self, action: PlaylistAction) {
+        self.actions.send(Action::Playlist(action)).unwrap();
+    }
+
+    /// The songs of `rows` (with entries `e<n>`) a read of the playlist shows now.
+    fn read_shows(&self, rows: &[&str]) -> Vec<String> {
+        let mut tracks: Vec<Track> = rows.iter().map(|id| track(id, id)).collect();
+        let mut entries = (0..rows.len())
+            .map(|i| Some(EntryId(format!("e{i}"))))
+            .collect();
+        let pl = PlaylistId("VLPLmine".into());
+        (self.catalog).drop_removed(&pl, &mut tracks, &mut entries, &mut Vec::new());
+        tracks.into_iter().map(|t| t.id.0).collect()
     }
 
     async fn next_playlist_event(&mut self) -> PlaylistEvent {
@@ -164,230 +188,156 @@ fn fixtures() -> Source {
     Source::Fixtures(Arc::new(Fixtures::load().expect("fixtures")))
 }
 
+fn pending(id: u64, count: usize) -> PlaylistEvent {
+    PlaylistEvent::PendingRemoval(Some(PendingRemovalState {
+        id,
+        playlist: PlaylistId("PLmine".into()),
+        count,
+        hold: Duration::from_secs(60),
+    }))
+}
+
+fn finished(id: u64, items: Vec<PlaylistRemove>, error: Option<ApiError>) -> PlaylistEvent {
+    let playlist = PlaylistId("PLmine".into());
+    PlaylistEvent::RemovalFinished {
+        id,
+        playlist,
+        items,
+        error,
+    }
+}
+
 #[tokio::test]
-async fn hold_and_undo_cancels_removal_without_sending() {
+async fn undo_cancels_the_held_removal_and_its_rows_show_again() {
     let mut h = Harness::start("pt-undo", fixtures(), Some(Duration::from_secs(60))).await;
-    let pl = PlaylistId("PLmine".into());
-    let items = vec![item("e1", "v1"), item("e2", "v2")];
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: items.clone(),
-        }))
-        .unwrap();
+    let items = vec![item("e1", "b"), item("e2", "c")];
+    h.remove(7, items.clone());
+    assert_eq!(h.next_playlist_event().await, pending(7, 2));
+    // Read again while it's held: the page shows the playlist without them.
+    assert_eq!(h.read_shows(&["a", "b", "c", "d"]), ["a", "d"]);
 
-    let id = match h.next_playlist_event().await {
-        PlaylistEvent::PendingRemoval(Some(state)) => {
-            assert_eq!(state.playlist, pl);
-            assert_eq!(state.count, 2);
-            state.id
-        }
-        other => panic!("expected PendingRemoval(Some), got {other:?}"),
-    };
-
-    h.actions
-        .send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id))))
-        .unwrap();
+    h.send(PlaylistAction::UndoRemoval(Some(8)));
+    h.send(PlaylistAction::UndoRemoval(Some(7)));
     assert_eq!(
         h.next_playlist_event().await,
         PlaylistEvent::PendingRemoval(None)
     );
-    assert_eq!(
-        h.next_playlist_event().await,
-        PlaylistEvent::RemovalUndone {
-            id,
-            playlist: pl,
-            items,
-        }
-    );
+    let playlist = PlaylistId("PLmine".into());
+    let undone = PlaylistEvent::RemovalUndone {
+        id: 7,
+        playlist,
+        items,
+    };
+    assert_eq!(h.next_playlist_event().await, undone);
+    assert_eq!(h.read_shows(&["a", "b", "c", "d"]), ["a", "b", "c", "d"]);
 
-    // Quitting now must not send anything because Undo cancelled the held removal.
+    // Quitting now sends nothing: Undo cancelled the held removal.
     let tail = h.quit().await;
     assert!(
         tail.is_empty(),
-        "undone removal should not flush on quit: {tail:?}"
+        "an undone removal went out on quit: {tail:?}"
     );
 }
 
-/// A refused write hands back the removal's id, items and error, for the page to put the
-/// rows back and say so.
+/// R1 is held, R2 sends it early, and R1's write is refused (signed out): the page puts R1's
+/// rows back by entry while R2's stay out, and an Undo of R2 then restores the whole list.
 #[tokio::test]
-async fn a_refused_removal_reports_its_rows_and_error() {
+async fn a_refused_removal_sent_early_goes_back_in_place() {
     let guest = Source::SignedOut(YtMusic::guest().expect("guest"));
     let mut h = Harness::start("pt-refused", guest, Some(Duration::from_secs(60))).await;
-    let pl = PlaylistId("PLmine".into());
-    let items = vec![item("e1", "v1")];
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: items.clone(),
-        }))
-        .unwrap();
-    let PlaylistEvent::PendingRemoval(Some(state)) = h.next_playlist_event().await else {
-        panic!("expected PendingRemoval(Some)");
-    };
-    h.actions
-        .send(Action::Playlist(PlaylistAction::FlushRemoval(None)))
-        .unwrap();
+    let mut rows = vec!["a", "b", "c", "d", "e"];
+    let mut entries: Vec<Option<EntryId>> =
+        (0..5).map(|i| Some(EntryId(format!("e{i}")))).collect();
+    let id = |s: &&str| TrackId((*s).into());
+    let mut added = Vec::new();
+
+    let r1 = remove_rows(&mut rows, &mut entries, &mut added, &[1], id).expect("r1");
+    h.remove(1, r1.items.clone());
+    assert_eq!(h.next_playlist_event().await, pending(1, 1));
+    let r2 = remove_rows(&mut rows, &mut entries, &mut added, &[1], id).expect("r2");
+    assert_eq!(rows, ["a", "d", "e"]);
+    h.remove(2, r2.items.clone());
+    assert_eq!(h.next_playlist_event().await, pending(2, 1));
+    let refused = finished(1, r1.items.clone(), Some(ApiError::SignInRequired));
+    assert_eq!(h.next_playlist_event().await, refused);
+    assert!(r1.put_back(&mut rows, &mut entries, &mut added));
+    assert_eq!(rows, ["a", "b", "d", "e"]);
+    assert_eq!(
+        h.read_shows(&["a", "b", "c", "d", "e"]),
+        ["a", "b", "d", "e"]
+    );
+
+    h.send(PlaylistAction::UndoRemoval(Some(2)));
     assert_eq!(
         h.next_playlist_event().await,
         PlaylistEvent::PendingRemoval(None)
     );
-    assert_eq!(
+    assert!(matches!(
         h.next_playlist_event().await,
-        PlaylistEvent::RemovalFinished {
-            id: state.id,
-            playlist: pl,
-            items,
-            error: Some(ApiError::SignInRequired),
-        }
-    );
+        PlaylistEvent::RemovalUndone { id: 2, .. }
+    ));
+    assert!(r2.put_back(&mut rows, &mut entries, &mut added));
+    assert_eq!(rows, ["a", "b", "c", "d", "e"]);
     h.quit().await;
 }
 
 #[tokio::test]
-async fn leaving_the_page_flushes_only_that_playlists_removal() {
+async fn leaving_the_page_or_quitting_sends_the_held_removal() {
     let mut h = Harness::start("pt-flush", fixtures(), Some(Duration::from_secs(60))).await;
-    let pl = PlaylistId("PLmine".into());
-    let items = vec![item("e1", "v1")];
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: items.clone(),
-        }))
-        .unwrap();
-
-    let id = match h.next_playlist_event().await {
-        PlaylistEvent::PendingRemoval(Some(state)) => state.id,
-        other => panic!("expected PendingRemoval(Some), got {other:?}"),
-    };
-
-    // Flushing a different playlist leaves this one held.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::FlushRemoval(Some(
-            PlaylistId("PLother".into()),
-        ))))
-        .unwrap();
-    // Leaving this playlist flushes it immediately.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::FlushRemoval(Some(
-            pl.clone(),
-        ))))
-        .unwrap();
-
+    h.remove(1, vec![item("e1", "b")]);
+    assert_eq!(h.next_playlist_event().await, pending(1, 1));
+    // Leaving another playlist leaves it held; leaving this one sends it.
+    h.send(PlaylistAction::FlushRemoval(Some(PlaylistId(
+        "PLother".into(),
+    ))));
+    h.send(PlaylistAction::FlushRemoval(Some(PlaylistId(
+        "VLPLmine".into(),
+    ))));
     assert_eq!(
         h.next_playlist_event().await,
         PlaylistEvent::PendingRemoval(None)
     );
-    assert_eq!(
-        h.next_playlist_event().await,
-        PlaylistEvent::RemovalFinished {
-            id,
-            playlist: pl,
-            items,
-            error: None,
-        }
-    );
-    h.quit().await;
-}
+    let done = finished(1, vec![item("e1", "b")], None);
+    assert_eq!(h.next_playlist_event().await, done);
+    // Done, a read that answered from before the write still leaves it out.
+    assert_eq!(h.read_shows(&["a", "b", "c"]), ["a", "c"]);
 
-#[tokio::test]
-async fn closing_the_app_flushes_pending_removal_before_exit() {
-    let mut h = Harness::start("pt-quit", fixtures(), Some(Duration::from_secs(60))).await;
-    let pl = PlaylistId("PLmine".into());
-    let items = vec![item("e1", "v1")];
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: items.clone(),
-        }))
-        .unwrap();
-
-    let id = match h.next_playlist_event().await {
-        PlaylistEvent::PendingRemoval(Some(state)) => state.id,
-        other => panic!("expected PendingRemoval(Some), got {other:?}"),
-    };
-
+    h.remove(2, vec![item("e2", "c")]);
+    assert_eq!(h.next_playlist_event().await, pending(2, 1));
     let tail = h.quit().await;
-    assert_eq!(
-        tail,
-        vec![
-            PlaylistEvent::PendingRemoval(None),
-            PlaylistEvent::RemovalFinished {
-                id,
-                playlist: pl,
-                items,
-                error: None,
-            },
-        ]
-    );
+    let quit = finished(2, vec![item("e2", "c")], None);
+    assert_eq!(tail, [PlaylistEvent::PendingRemoval(None), quit]);
 }
 
 #[tokio::test]
-async fn hold_timer_expiry_and_second_removal_send_as_expected() {
+async fn the_hold_ends_on_its_own_or_when_another_removal_starts() {
     let mut h = Harness::start("pt-timer", fixtures(), Some(Duration::from_millis(60))).await;
-    let pl = PlaylistId("PLmine".into());
-
-    // First removal expires on its own timer.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: vec![item("e1", "v1")],
-        }))
-        .unwrap();
-    let id1 = match h.next_playlist_event().await {
-        PlaylistEvent::PendingRemoval(Some(state)) => state.id,
-        other => panic!("expected PendingRemoval(Some), got {other:?}"),
-    };
+    h.remove(1, vec![item("e1", "v1")]);
+    assert!(matches!(
+        h.next_playlist_event().await,
+        PlaylistEvent::PendingRemoval(Some(s)) if s.id == 1
+    ));
     assert_eq!(
         h.next_playlist_event().await,
         PlaylistEvent::PendingRemoval(None)
     );
     assert_eq!(
         h.next_playlist_event().await,
-        PlaylistEvent::RemovalFinished {
-            id: id1,
-            playlist: pl.clone(),
-            items: vec![item("e1", "v1")],
-            error: None,
-        }
+        finished(1, vec![item("e1", "v1")], None)
     );
 
-    // Starting a second removal while one is held flushes the previous immediately.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: vec![item("e2", "v2")],
-        }))
-        .unwrap();
-    let id2 = match h.next_playlist_event().await {
-        PlaylistEvent::PendingRemoval(Some(state)) => state.id,
-        other => panic!("expected PendingRemoval(Some), got {other:?}"),
-    };
-    h.actions
-        .send(Action::Playlist(PlaylistAction::Remove {
-            playlist: pl.clone(),
-            items: vec![item("e3", "v3")],
-        }))
-        .unwrap();
-
-    let mut saw_pending_3 = false;
-    let mut saw_finished_2 = false;
-    let mut saw_finished_3 = false;
-    while !(saw_pending_3 && saw_finished_2 && saw_finished_3) {
+    // A second removal while one is held sends the first at once.
+    h.remove(2, vec![item("e2", "v2")]);
+    h.remove(3, vec![item("e3", "v3")]);
+    let (mut pending_3, mut finished_2, mut finished_3) = (false, false, false);
+    while !(pending_3 && finished_2 && finished_3) {
         match h.next_playlist_event().await {
-            PlaylistEvent::PendingRemoval(Some(state)) if state.id > id2 => {
-                saw_pending_3 = true;
-            }
+            PlaylistEvent::PendingRemoval(Some(s)) => pending_3 |= s.id == 3,
             PlaylistEvent::RemovalFinished {
                 id, error: None, ..
-            } if id == id2 => {
-                saw_finished_2 = true;
-            }
-            PlaylistEvent::RemovalFinished {
-                id, error: None, ..
-            } if id > id2 => {
-                saw_finished_3 = true;
+            } => {
+                finished_2 |= id == 2;
+                finished_3 |= id == 3;
             }
             PlaylistEvent::PendingRemoval(None) => {}
             other => panic!("unexpected event: {other:?}"),
@@ -397,29 +347,26 @@ async fn hold_timer_expiry_and_second_removal_send_as_expected() {
 }
 
 #[tokio::test]
-async fn save_queue_defaults_name_from_playing_from_and_checks_empty_and_signed_out() {
+async fn save_queue_names_it_from_playing_from_and_skips_an_empty_queue() {
     let mut h = Harness::start("pt-save-queue", fixtures(), None).await;
-
-    // Empty queue fails cleanly without a write.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::SaveQueueAsPlaylist {
-            title: None,
-            privacy: PlaylistPrivacy::Private,
-        }))
-        .unwrap();
-    match h.next_playlist_event().await {
-        PlaylistEvent::QueueSaved {
-            title,
-            count,
-            result: Err(ApiError::Parse(_)),
-        } => {
-            assert_eq!(title, "Queue");
-            assert_eq!(count, 0);
+    // The first state the window gets: nothing queued, so Save is off.
+    let first = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let UiEvent::Player(state) = h.events.recv().await.expect("events open") {
+                return state;
+            }
         }
-        other => panic!("expected empty-queue error, got {other:?}"),
-    }
+    })
+    .await
+    .expect("a player state");
+    assert!(!first.queue_savable());
+    // And an empty queue sends nothing: the first QueueSaved below is the played one's.
+    h.send(PlaylistAction::SaveQueueAsPlaylist {
+        title: None,
+        privacy: PlaylistPrivacy::Private,
+    });
 
-    // Play 3 tracks from index 1 ("Late night drive") -> queue has 2 tracks (current + 1 upcoming).
+    // From "Now" in three songs: the queue to save is "Now" and "Next".
     h.actions
         .send(Action::Queue(QueueAction::PlayFrom {
             tracks: vec![track("t0", "Past"), track("t1", "Now"), track("t2", "Next")],
@@ -428,163 +375,20 @@ async fn save_queue_defaults_name_from_playing_from_and_checks_empty_and_signed_
             from: PlayingFrom::named("Late night drive"),
         }))
         .unwrap();
-
-    // Blank/None title defaults from "Playing from".
-    h.actions
-        .send(Action::Playlist(PlaylistAction::SaveQueueAsPlaylist {
-            title: Some("   ".into()),
-            privacy: PlaylistPrivacy::Private,
-        }))
-        .unwrap();
-    match h.next_playlist_event().await {
-        PlaylistEvent::QueueSaved {
-            title,
-            count,
-            result: Ok(id),
-        } => {
-            assert_eq!(title, "Late night drive");
-            assert_eq!(count, 2);
-            assert!(!id.0.is_empty());
+    for (title, privacy, named) in [
+        (Some("   "), PlaylistPrivacy::Private, "Late night drive"),
+        (Some("Road trip"), PlaylistPrivacy::Unlisted, "Road trip"),
+    ] {
+        let title = title.map(str::to_string);
+        h.send(PlaylistAction::SaveQueueAsPlaylist { title, privacy });
+        match h.next_playlist_event().await {
+            PlaylistEvent::QueueSaved {
+                title,
+                count: 2,
+                result: Ok(_),
+            } => assert_eq!(title, named),
+            other => panic!("expected the queue saved as {named:?}, got {other:?}"),
         }
-        other => panic!("expected default-named QueueSaved, got {other:?}"),
     }
-
-    // Explicit custom title + Unlisted privacy.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::SaveQueueAsPlaylist {
-            title: Some("Road trip".into()),
-            privacy: PlaylistPrivacy::Unlisted,
-        }))
-        .unwrap();
-    match h.next_playlist_event().await {
-        PlaylistEvent::QueueSaved {
-            title,
-            count,
-            result: Ok(_),
-        } => {
-            assert_eq!(title, "Road trip");
-            assert_eq!(count, 2);
-        }
-        other => panic!("expected custom QueueSaved, got {other:?}"),
-    }
-    h.quit().await;
-
-    // Signed out reports SignInRequired.
-    let guest = Source::SignedOut(YtMusic::guest().expect("guest"));
-    let mut h = Harness::start("pt-save-signed-out", guest, None).await;
-    h.actions
-        .send(Action::Play {
-            tracks: vec![track("t1", "Now")],
-            start: 0,
-            radio: false,
-        })
-        .unwrap();
-    h.actions
-        .send(Action::Playlist(PlaylistAction::SaveQueueAsPlaylist {
-            title: Some("Mine".into()),
-            privacy: PlaylistPrivacy::Private,
-        }))
-        .unwrap();
-    match h.next_playlist_event().await {
-        PlaylistEvent::QueueSaved {
-            result: Err(ApiError::SignInRequired),
-            ..
-        } => {}
-        other => panic!("expected SignInRequired, got {other:?}"),
-    }
-    h.quit().await;
-}
-
-#[tokio::test]
-async fn selection_play_next_and_optimistic_remove_with_undo_work_with_controller() {
-    let mut h = Harness::start("pt-select-flow", fixtures(), Some(Duration::from_secs(60))).await;
-
-    let playlist = Playlist {
-        summary: PlaylistSummary {
-            id: PlaylistId("PLmine".into()),
-            title: "Mix".into(),
-            author: None,
-            count: Some(3),
-            views: None,
-            avatar: None,
-            thumbnail: None,
-            owned: true,
-        },
-        tracks: vec![track("a", "Zeta"), track("b", "Alpha"), track("c", "Mid")],
-        pages: 1,
-        entries: vec![
-            Some(EntryId("e0".into())),
-            Some(EntryId("e1".into())),
-            Some(EntryId("e2".into())),
-        ],
-        added: vec![Some(10), Some(20), Some(30)],
-        editable: true,
-        saved: None,
-    };
-
-    let mut view = PlaylistView::new(playlist);
-    view.set_sort(PlaylistSort::Title, SortDirection::Ascending);
-    // Display order: b ("Alpha"), c ("Mid"), a ("Zeta").
-    view.click(0, SelectMode::Single);
-    view.click(1, SelectMode::Range);
-
-    // Seed queue with track "now", then send Play Next for the selection [b, c].
-    h.actions
-        .send(Action::Play {
-            tracks: vec![track("now", "Now"), track("tail", "Tail")],
-            start: 0,
-            radio: false,
-        })
-        .unwrap();
-    h.actions
-        .send(view.play_selected_next().expect("play next"))
-        .unwrap();
-
-    let upcoming = tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            if let UiEvent::Player(state) = h.events.recv().await.expect("events open") {
-                let ids: Vec<String> = state.upcoming.iter().map(|t| t.id.0.clone()).collect();
-                if ids == ["b", "c", "tail"] {
-                    return ids;
-                }
-            }
-        }
-    })
-    .await
-    .expect("upcoming updated with selected tracks");
-    assert_eq!(upcoming, ["b", "c", "tail"]);
-
-    // Optimistically remove selection -> view shows only "a" at once, controller holds it.
-    let (removed, action) = view.remove_selected().expect("remove");
-    assert_eq!(view.total_len(), 1);
-    assert_eq!(view.visible_track(0).unwrap().id.0, "a");
-    h.actions.send(action).unwrap();
-    let id = match h.next_playlist_event().await {
-        PlaylistEvent::PendingRemoval(Some(s)) => s.id,
-        other => panic!("expected PendingRemoval, got {other:?}"),
-    };
-
-    // Undo restores "b" and "c" in place.
-    h.actions
-        .send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id))))
-        .unwrap();
-    assert_eq!(
-        h.next_playlist_event().await,
-        PlaylistEvent::PendingRemoval(None)
-    );
-    assert!(matches!(
-        h.next_playlist_event().await,
-        PlaylistEvent::RemovalUndone { id: got, .. } if got == id
-    ));
-    assert!(view.restore_removed(removed));
-    assert_eq!(view.total_len(), 3);
-    assert_eq!(
-        view.visible_tracks()
-            .iter()
-            .map(|t| t.id.0.as_str())
-            .collect::<Vec<_>>(),
-        ["b", "c", "a"]
-    );
-
     h.quit().await;
 }

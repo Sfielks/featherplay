@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use featherplay_core::model::{LikeStatus, Track};
-use featherplay_core::text::plain_char;
+use featherplay_core::text::{folded, holds};
 use featherplay_store::{LibraryCache, LibraryList, Paths, Settings};
 use featherplay_ytm::{AlbumSummary, ApiError, ArtistSummary, PlaylistSummary};
 
@@ -179,20 +179,6 @@ fn shown_order<S: AsRef<str>>(
         _ => {}
     }
     kept.into_iter().map(|(i, _)| i).collect()
-}
-
-/// `s` as compared: as it shows, in lowercase.
-fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
-    s.chars().map(plain_char).flat_map(char::to_lowercase)
-}
-
-/// Whether `title` holds `query` (`folded`).
-fn holds(title: &str, query: &[char]) -> bool {
-    query.is_empty()
-        || title.char_indices().any(|(at, _)| {
-            let mut rest = folded(&title[at..]);
-            query.iter().all(|q| rest.next() == Some(*q))
-        })
 }
 
 /// The grid's cards `first` to `last` are within a screen of the view: their covers come,

@@ -425,16 +425,15 @@ async fn a_guest_moves_nothing_and_no_moves_send_nothing() {
         Err(ApiError::SignInRequired)
     );
     assert_eq!(
-        guest.create_playlist("x", &[]).await,
-        Err(ApiError::SignInRequired)
-    );
-    assert_eq!(
         guest
-            .create_playlist_with_privacy("x", &[], crate::PlaylistPrivacy::Unlisted)
+            .create_playlist("x", &[], crate::PlaylistPrivacy::Unlisted)
             .await,
         Err(ApiError::SignInRequired)
     );
-    assert_eq!(guest.remove_from_playlist(&id, &[]).await, Ok(()));
+    assert_eq!(
+        guest.remove_from_playlist(&id, &[]).await,
+        Ok(String::new())
+    );
     let one_remove = [crate::PlaylistRemove {
         entry: crate::EntryId("A1".into()),
         track: TrackId("v1".into()),

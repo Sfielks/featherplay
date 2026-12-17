@@ -107,59 +107,67 @@ fn reorder<T>(list: &mut Vec<T>, order: &[usize]) {
     list.extend(rest);
 }
 
-/// One removed row kept with its original position so Undo or a failed write puts it back.
+/// Rows removed together that stood side by side, with the rows kept around them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RemovedRow<T> {
-    /// Original index in the list before the removal.
-    pub index: usize,
-    pub row: T,
-    pub entry: EntryId,
-    pub added: Option<u64>,
+struct Run<T> {
+    /// The entry of the first kept row after the run, and of the last one before it (rows
+    /// with an entry only): where the run goes back.
+    next: Option<EntryId>,
+    prev: Option<EntryId>,
+    /// Each row, its entry and when it was added, in the list's order.
+    rows: Vec<(T, EntryId, Option<u64>)>,
 }
 
 /// A removal taken from a playlist's list at once: what to send (`items`), and how to put
-/// the removed rows back on Undo or a failed write (`put_back`).
+/// the rows back on Undo or a failed write (`put_back`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Removed<T> {
     /// What `Source::remove_from_playlist` sends, in the list's order.
     pub items: Vec<PlaylistRemove>,
-    /// Removed rows in ascending original-index order.
-    rows: Vec<RemovedRow<T>>,
-    /// The list's length before the removal.
-    len_before: usize,
-    /// Whether the list carried `added` timestamps when the removal happened.
+    runs: Vec<Run<T>>,
+    /// The list carried `added` timestamps.
     had_added: bool,
 }
 
 impl<T> Removed<T> {
-    /// The removed rows, in ascending original-index order.
-    pub fn rows(&self) -> &[RemovedRow<T>] {
-        &self.rows
-    }
-
-    /// Puts the removed rows back at their original places (Undo, or a failed write). Rows
-    /// appended to the end since (a later page) stay at the end. `false`, changing nothing,
-    /// when the list was replaced with a shorter or mismatched one meanwhile.
+    /// Puts the removed rows back, each run right before the kept row that followed it, or
+    /// right after the one before it when that one's gone or there was none (the list's
+    /// end), or at the start where it was: found by entry, as places in the list may have
+    /// changed since (another removal, a reorder, a later page). `false`, changing nothing,
+    /// when a run finds neither row (the list was loaded again, or another removal took
+    /// both): the page reads the playlist again.
     pub fn put_back(
         self,
         rows: &mut Vec<T>,
         entries: &mut Vec<Option<EntryId>>,
         added: &mut Vec<Option<u64>>,
     ) -> bool {
-        let kept = self.len_before.saturating_sub(self.rows.len());
-        if rows.len() != entries.len()
-            || rows.len() < kept
-            || (self.had_added && added.len() != rows.len())
-        {
+        if rows.len() != entries.len() || (self.had_added && added.len() != rows.len()) {
             return false;
         }
-        // Reinserting in ascending original-index order puts every row back at its exact
-        // original place and shifts any later-appended tail past the restored rows.
-        for r in self.rows {
-            rows.insert(r.index, r.row);
-            entries.insert(r.index, Some(r.entry));
-            if self.had_added {
-                added.insert(r.index, r.added);
+        // Runs anchor on kept rows, which putting a run back doesn't move past: all are
+        // found first, so a run that isn't changes nothing.
+        let at = |entries: &[Option<EntryId>], run: &Run<T>| {
+            let find = |e: &EntryId| entries.iter().position(|x| x.as_ref() == Some(e));
+            match (&run.prev, run.next.as_ref().and_then(find)) {
+                (None, _) => Some(0),
+                (Some(_), Some(i)) => Some(i),
+                (Some(prev), None) => find(prev).map(|i| i + 1),
+            }
+        };
+        if self.runs.iter().any(|run| at(entries, run).is_none()) {
+            return false;
+        }
+        for run in self.runs {
+            let Some(from) = at(entries, &run) else {
+                return false;
+            };
+            for (k, (row, entry, when)) in run.rows.into_iter().enumerate() {
+                rows.insert(from + k, row);
+                entries.insert(from + k, Some(entry));
+                if self.had_added {
+                    added.insert(from + k, when);
+                }
             }
         }
         true
@@ -167,10 +175,10 @@ impl<T> Removed<T> {
 }
 
 /// Removes the rows at `picked` (places in the list, in any order) at once from `rows`,
-/// `entries`, and (when non-empty) `added`, returning what to send and how to put them back.
+/// `entries`, and (when not empty) `added`, returning what to send and how to put them back.
 ///
 /// `None`, changing nothing, when there's nothing to send: no rows picked, a place out of
-/// range, mismatched list lengths, or a picked row without an entry (`EntryId`).
+/// range, lists of different lengths, or a picked row without an entry (`EntryId`).
 pub fn remove_rows<T>(
     rows: &mut Vec<T>,
     entries: &mut Vec<Option<EntryId>>,
@@ -179,8 +187,8 @@ pub fn remove_rows<T>(
     track_id: impl Fn(&T) -> TrackId,
 ) -> Option<Removed<T>> {
     let n = rows.len();
-    let has_added = !added.is_empty();
-    if entries.len() != n || (has_added && added.len() != n) {
+    let had_added = !added.is_empty();
+    if entries.len() != n || (had_added && added.len() != n) {
         return None;
     }
     let mut picked = picked.to_vec();
@@ -189,7 +197,6 @@ pub fn remove_rows<T>(
     if picked.is_empty() || picked.last().is_some_and(|&last| last >= n) {
         return None;
     }
-    // Validate every picked row has an entry before mutating anything.
     let items = picked
         .iter()
         .map(|&i| {
@@ -199,25 +206,47 @@ pub fn remove_rows<T>(
             })
         })
         .collect::<Option<Vec<_>>>()?;
-
-    let mut removed = Vec::with_capacity(picked.len());
-    for &i in picked.iter().rev() {
-        let row = rows.remove(i);
-        let entry = entries.remove(i)?;
-        let ts = if has_added { added.remove(i) } else { None };
-        removed.push(RemovedRow {
-            index: i,
-            row,
-            entry,
-            added: ts,
+    let kept = |k: &usize| picked.binary_search(k).is_err() && entries[*k].is_some();
+    // Runs of rows side by side, first to last, with the kept rows around them.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for &i in &picked {
+        match spans.last_mut() {
+            Some((_, end)) if *end + 1 == i => *end = i,
+            _ => spans.push((i, i)),
+        }
+    }
+    let anchors: Vec<_> = spans
+        .iter()
+        .map(|&(first, last)| {
+            let next = (last + 1..n).find(kept);
+            let prev = (0..first).rev().find(kept);
+            (
+                next.and_then(|k| entries[k].clone()),
+                prev.and_then(|k| entries[k].clone()),
+            )
+        })
+        .collect();
+    let mut runs = Vec::with_capacity(spans.len());
+    for (&(first, last), (next, prev)) in spans.iter().zip(anchors).rev() {
+        let taken = rows.drain(first..=last);
+        let ids = entries.drain(first..=last).flatten();
+        let when: Vec<Option<u64>> = if had_added {
+            added.drain(first..=last).collect()
+        } else {
+            vec![None; last + 1 - first]
+        };
+        let rows = taken.zip(ids).zip(when).map(|((r, e), w)| (r, e, w));
+        runs.push(Run {
+            next,
+            prev,
+            rows: rows.collect(),
         });
     }
-    removed.reverse();
+    runs.reverse();
     Some(Removed {
         items,
-        rows: removed,
-        len_before: n,
-        had_added: has_added,
+        runs,
+        had_added,
     })
 }
 
@@ -302,32 +331,34 @@ mod tests {
 
     #[test]
     fn removing_rows_takes_them_in_list_order_and_put_back_restores_with_appended_tail() {
+        let id = |s: &&str| TrackId((*s).into());
         let mut rows = vec!["v0", "v1", "v2", "v3", "v4"];
         let mut ids = entries(5);
         let mut added = vec![Some(10), Some(20), None, Some(40), Some(50)];
         let (rows_before, ids_before, added_before) = (rows.clone(), ids.clone(), added.clone());
 
-        let removed = remove_rows(&mut rows, &mut ids, &mut added, &[3, 1, 3], |s| {
-            TrackId((*s).into())
-        })
-        .expect("removed");
+        // Nothing picked, a place past the end, or a picked row without an entry: nothing.
+        assert_eq!(remove_rows(&mut rows, &mut ids, &mut added, &[], id), None);
+        assert_eq!(remove_rows(&mut rows, &mut ids, &mut added, &[5], id), None);
+        ids[0] = None;
+        assert_eq!(
+            remove_rows(&mut rows, &mut ids, &mut added, &[0, 1], id),
+            None
+        );
+        ids[0] = ids_before[0].clone();
+        assert_eq!(rows, rows_before);
+
+        let removed =
+            remove_rows(&mut rows, &mut ids, &mut added, &[3, 1, 3], id).expect("removed");
         assert_eq!(rows, ["v0", "v2", "v4"]);
         assert_eq!(added, [Some(10), None, Some(50)]);
-        assert_eq!(
-            removed.items,
-            [
-                PlaylistRemove {
-                    entry: EntryId("e1".into()),
-                    track: TrackId("v1".into()),
-                },
-                PlaylistRemove {
-                    entry: EntryId("e3".into()),
-                    track: TrackId("v3".into()),
-                },
-            ]
-        );
+        let sent = |e: &str, t: &str| PlaylistRemove {
+            entry: EntryId(e.into()),
+            track: TrackId(t.into()),
+        };
+        assert_eq!(removed.items, [sent("e1", "v1"), sent("e3", "v3")]);
 
-        // Later page appended before Undo or failure.
+        // A later page arrived before Undo or the failure: it stays at the end.
         rows.push("v5");
         ids.push(Some(EntryId("e5".into())));
         added.push(Some(60));
@@ -335,37 +366,33 @@ mod tests {
         assert_eq!(&rows[..5], &rows_before[..]);
         assert_eq!(&ids[..5], &ids_before[..]);
         assert_eq!(&added[..5], &added_before[..]);
-        assert_eq!(rows[5], "v5");
-        assert_eq!(added[5], Some(60));
+        assert_eq!((rows[5], added[5]), ("v5", Some(60)));
     }
 
+    /// R1 is held, R2 sends it early and takes rows around it, then R1's write fails: R1's
+    /// rows go back by entry, and an Undo of R2 after that puts every row in its place.
     #[test]
-    fn removing_invalid_or_missing_entry_changes_nothing() {
-        let mut rows = vec!["v0", "v1", "v2"];
-        let mut ids = entries(3);
+    fn a_failed_removal_overlapped_by_a_later_one_goes_back_in_place() {
+        let id = |s: &&str| TrackId((*s).into());
+        let mut rows = vec!["v0", "v1", "v2", "v3", "v4", "v5"];
+        let mut ids = entries(6);
         let mut added = Vec::new();
-        let before = rows.clone();
-        assert_eq!(
-            remove_rows(&mut rows, &mut ids, &mut added, &[], |s| TrackId(
-                (*s).into()
-            )),
-            None
-        );
-        assert_eq!(
-            remove_rows(&mut rows, &mut ids, &mut added, &[3], |s| TrackId(
-                (*s).into()
-            )),
-            None
-        );
-        ids[1] = None;
-        assert_eq!(
-            remove_rows(&mut rows, &mut ids, &mut added, &[0, 1], |s| TrackId(
-                (*s).into()
-            )),
-            None
-        );
-        assert_eq!(rows, before);
-        assert_eq!(ids.len(), 3);
+        let r1 = remove_rows(&mut rows, &mut ids, &mut added, &[1, 2], id).expect("r1");
+        let r2 = remove_rows(&mut rows, &mut ids, &mut added, &[0, 2], id).expect("r2");
+        assert_eq!(rows, ["v3", "v5"]);
+        assert!(r1.put_back(&mut rows, &mut ids, &mut added));
+        assert_eq!(rows, ["v1", "v2", "v3", "v5"]);
+        assert!(r2.put_back(&mut rows, &mut ids, &mut added));
+        assert_eq!(rows, ["v0", "v1", "v2", "v3", "v4", "v5"]);
+        assert_eq!(ids, entries(6));
+
+        // R2 took both rows around R1's: R1 can't find its place, and the page reads the
+        // playlist again.
+        let r1 = remove_rows(&mut rows, &mut ids, &mut added, &[2], id).expect("r1");
+        remove_rows(&mut rows, &mut ids, &mut added, &[1, 2], id).expect("r2");
+        assert_eq!(rows, ["v0", "v4", "v5"]);
+        assert!(!r1.put_back(&mut rows, &mut ids, &mut added));
+        assert_eq!(rows, ["v0", "v4", "v5"]);
     }
 
     proptest::proptest! {
