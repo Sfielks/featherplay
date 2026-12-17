@@ -50,12 +50,14 @@ use featherplay_store::{BarVisualizer, ColourTheme, Paths};
 
 const USAGE: &str = "usage: featherplay [--autostart] [--play <videoId>] [--volume <0..1>] [--start-at <secs>] [--timing] [--quick-search] [featherplay://join/<code>]
        featherplay --unregister
+       featherplay --version
        featherplay --snapshot <page> --fixtures [--theme dark|light] [--size WxH] [--scale F] [--queue] [--drawer] [--volume-popup] [--hover X,Y | --press X,Y] [--hold-loading | --hold-error] [--signed-out] [--track N] [--shuffle] [--visualizer blocks|line] [--palette NAME] [--language CODE] --out <png>";
 
 enum Mode {
     App(Options, AppOptions),
     Snapshot(SnapshotOptions),
     Unregister,
+    Version,
 }
 
 fn parse_args() -> Result<Mode, String> {
@@ -204,6 +206,7 @@ fn parse_args() -> Result<Mode, String> {
             }
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--unregister" => return Ok(Mode::Unregister),
+            "--version" => return Ok(Mode::Version),
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -287,6 +290,12 @@ fn main() -> ExitCode {
             code
         }
         Ok(Mode::Snapshot(o)) => snapshot::run(o),
+        // For package managers and bug reports: the version, and nothing started.
+        #[allow(clippy::print_stdout, reason = "the answer, for the terminal")]
+        Ok(Mode::Version) => {
+            println!("featherplay {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         #[allow(
             clippy::print_stderr,
             reason = "a command-line usage error, for the terminal"
