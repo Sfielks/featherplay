@@ -86,12 +86,15 @@ pub(super) fn open_colour_settings(ctx: &Ctx) {
 }
 
 /// Shows `mode` (live, without saving): `--snapshot --theme` forces Dark or Light this way. A
-/// colour theme's palette brings its own light or dark, which wins.
+/// colour theme's palette brings its own light or dark, which wins, except High contrast's,
+/// which follows Appearance (`match_contrast`).
 pub fn apply_theme(ctx: &Ctx, mode: ThemeMode) {
     let Some(ui) = ctx.window() else { return };
     // The Appearance chips keep the setting; the window shows the palette's.
     ui.global::<SettingsData>().set_appearance(appearance(mode));
-    let shown = match palettes::dark(SETTINGS.with(|s| s.borrow().colour_theme)) {
+    let theme = SETTINGS.with(|s| s.borrow().colour_theme);
+    let shown = match palettes::dark(theme) {
+        _ if theme.high_contrast() => mode,
         Some(true) => ThemeMode::Dark,
         Some(false) => ThemeMode::Light,
         None => mode,
@@ -99,11 +102,46 @@ pub fn apply_theme(ctx: &Ctx, mode: ThemeMode) {
     // Until the flip's crossfade starts (`follow::theme_changed`).
     follow::hold(&ui);
     ui.global::<Theme>().invoke_apply(appearance(shown));
+    match_contrast(ctx, mode);
+}
+
+/// Under High contrast, puts on its dark or light theme to match the window's light or dark
+/// under Appearance `mode`: its own, or under System the desktop's, so a flip there
+/// (`Theme.dark-changed`) brings the other one. Live, without saving.
+pub(crate) fn match_contrast(ctx: &Ctx, mode: ThemeMode) {
+    let Some(ui) = ctx.window() else { return };
+    let theme = SETTINGS.with(|s| s.borrow().colour_theme);
+    if !theme.high_contrast() {
+        return;
+    }
+    let want = contrast_theme(ui.global::<Theme>().get_dark());
+    if want != theme {
+        show_colour_theme(ctx, want, mode);
+    }
+}
+
+/// `match_contrast` under the Appearance setting.
+pub(crate) fn match_contrast_to_setting(ctx: &Ctx) {
+    match_contrast(ctx, SETTINGS.with(|s| s.borrow().theme));
+}
+
+/// The high contrast theme for dark or light.
+fn contrast_theme(dark: bool) -> ColourTheme {
+    if dark {
+        ColourTheme::HighContrastDark
+    } else {
+        ColourTheme::HighContrastLight
+    }
 }
 
 /// Shows the colour theme `theme` (live, without saving), with its light or dark, or the
 /// Appearance setting's for the default.
 pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
+    show_colour_theme(ctx, theme, SETTINGS.with(|s| s.borrow().theme));
+}
+
+/// `apply_colour_theme` under Appearance `mode` (the one being shown, maybe not saved yet).
+fn show_colour_theme(ctx: &Ctx, theme: ColourTheme, mode: ThemeMode) {
     let Some(ui) = ctx.window() else { return };
     SETTINGS.with(|s| s.borrow_mut().colour_theme = theme);
     ui.global::<SettingsData>()
@@ -112,7 +150,7 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
         .set_high_contrast(theme.high_contrast());
     palettes::apply(&ui, theme);
     show_theme_note(&ui.global::<SettingsData>());
-    apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
+    apply_theme(ctx, mode);
     // A theme draws solid: Mica goes while one is on, and comes back with the default.
     let native = ctx.native();
     crate::backdrop::apply(
@@ -149,7 +187,9 @@ pub(super) fn pick_colour_theme(ctx: &Rc<Ctx>, theme: ColourTheme) {
         commit(ctx, Change::ThemeAccent(true));
     }
     apply_colour_theme(ctx, theme);
-    commit(ctx, Change::ColourTheme(theme));
+    // High contrast's light or dark is the one Appearance shows (`match_contrast`).
+    let shown = SETTINGS.with(|s| s.borrow().colour_theme);
+    commit(ctx, Change::ColourTheme(shown));
 }
 
 /// The Accent row's place for "From the theme": after the custom colour (the page's
@@ -181,8 +221,14 @@ pub(super) fn pick_theme(ctx: &Ctx, mode: ThemeMode) {
     if SETTINGS.with(|s| s.borrow().theme == mode) {
         return;
     }
+    let was = SETTINGS.with(|s| s.borrow().colour_theme);
     apply_theme(ctx, mode);
     commit(ctx, Change::Theme(mode));
+    // Under High contrast, its theme for the new light or dark.
+    let shown = SETTINGS.with(|s| s.borrow().colour_theme);
+    if shown != was {
+        commit(ctx, Change::ColourTheme(shown));
+    }
 }
 
 /// The Language setting's list, in the language shown now ("System (English)" is
@@ -288,6 +334,15 @@ pub(super) fn pick_colour_theme_at(ctx: &Rc<Ctx>, i: i32) {
         }
     };
     pick_colour_theme(ctx, theme);
+    // A high contrast card of the other light or dark than Appearance's: Appearance follows
+    // the card, as High contrast's light or dark is Appearance's.
+    if theme.high_contrast() && SETTINGS.with(|s| s.borrow().colour_theme) != theme {
+        let mode = match theme {
+            ColourTheme::HighContrastDark => ThemeMode::Dark,
+            _ => ThemeMode::Light,
+        };
+        pick_theme(ctx, mode);
+    }
 }
 
 /// The note at the foot of the Theme row's gallery, one line, with the whole story behind its

@@ -959,7 +959,8 @@ struct View {
     port_error: bool,
     amuse: bool,
     signed_in: bool,
-    /// A colour theme is on: Appearance's line names it.
+    /// A colour theme besides High contrast (which follows Appearance) is on: Appearance's
+    /// line names it.
     themed: bool,
 }
 
@@ -981,7 +982,7 @@ impl View {
             languages: data.get_offer_languages(),
             on_windows: data.get_on_windows(),
             offer_title_bar: data.get_offer_title_bar(),
-            themed: data.get_colour_theme() != 0,
+            themed: data.get_colour_theme() != 0 && !data.get_high_contrast(),
             backdrop: data.get_offer_backdrop(),
             lyrics: data.get_lyrics(),
             desktop_lyrics_here: data.get_desktop_lyrics_here(),
@@ -1275,7 +1276,7 @@ impl View {
             S::Appearance if win => tr!("System follows Windows' light or dark mode."),
             S::Appearance => tr!("System follows your desktop's light or dark mode."),
             S::ColourTheme => tr!(
-                "Every colour in the window. Default follows Appearance; the others bring their own light or dark."
+                "Every colour in the window. Default and High contrast follow Appearance; the others bring their own light or dark."
             ),
             S::TitleBar if win => tr!(
                 "Integrated puts search, Back and the window buttons in one row. System is the plain bar Windows draws."

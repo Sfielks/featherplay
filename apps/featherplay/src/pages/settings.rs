@@ -549,10 +549,12 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     frame.on_sidebar_toggled(move |collapsed| set_sidebar_collapsed(&c, collapsed));
     // The theme flips (the setting, or Windows under System): the window crossfades to it,
-    // the cover's colours and the title bar with it.
+    // the cover's colours and the title bar with it, and High contrast to its theme for it.
     let c = ctx.clone();
-    ui.global::<Theme>()
-        .on_dark_changed(move |_| follow::theme_changed(&c));
+    ui.global::<Theme>().on_dark_changed(move |_| {
+        window::match_contrast_to_setting(&c);
+        follow::theme_changed(&c);
+    });
     // The user's theme files, before the theme: it may be one. Read since `read_at_start`;
     // without it (tests, snapshots), here.
     let read = THEMES_AT_START

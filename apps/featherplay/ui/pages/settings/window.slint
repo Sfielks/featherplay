@@ -608,19 +608,20 @@ export component WindowSection inherits Group {
             heading: @tr("Look and language");
             topic: 19;
             // Under a colour theme, Appearance says what it applies to instead of showing a
-            // control that does nothing; its choice is kept for the Default theme.
+            // control that does nothing; its choice is kept for the Default theme. High
+            // contrast takes its light or dark from Appearance, so it keeps the control.
             SettingRow {
                 divider: false;
                 label: @tr("Appearance");
                 search: SettingId.appearance;
-                detail: Theme.themed
+                detail: Theme.themed && !Theme.high-contrast
                     ? (Theme.dark
                         // {} is the colour theme's name, as "Catppuccin Mocha".
                         ? @tr("{} is a dark theme. Appearance applies to the Default theme.", root.theme-name)
                         // {} is the colour theme's name, as "Catppuccin Latte".
                         : @tr("{} is a light theme. Appearance applies to the Default theme.", root.theme-name))
                     : SettingsData.on-windows ? @tr("System follows Windows' light or dark mode.") : @tr("System follows your desktop's light or dark mode.");
-                if !Theme.themed: Segmented {
+                if !Theme.themed || Theme.high-contrast: Segmented {
                     labels: [@tr("appearance" => "Dark"), @tr("appearance" => "Light"), @tr("appearance" => "System")];
                     active: SettingsData.appearance == Appearance.dark ? 0 : (SettingsData.appearance == Appearance.light ? 1 : 2);
                     selected(i) => {
@@ -635,7 +636,7 @@ export component WindowSection inherits Group {
                 // The button's name for a screen reader: the row's, and what's picked.
                 accessible-name: @tr("Theme: {}", root.theme-name);
                 search: SettingId.colour-theme;
-                detail: @tr("Every colour in the window. Default follows Appearance; the others bring their own light or dark.");
+                detail: @tr("Every colour in the window. Default and High contrast follow Appearance; the others bring their own light or dark.");
                 open: themes.open;
                 clicked => {
                     themes.flip();

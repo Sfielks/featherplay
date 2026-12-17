@@ -282,7 +282,8 @@ All off until you turn them on, except Match song volumes.
   then closes, to open again at its button. **Reduce motion**
   (System, On, Off) overrides Windows' animation effects for featherplay: On keeps short fades
   and drops movement and scaling, as the window does with them off. **High contrast** picks the
-  High contrast theme for the appearance shown (black and white, every text level 7:1 or more,
+  High contrast theme for Appearance's light or dark, and follows it when Appearance (or under
+  System, the desktop) changes (black and white, every text level 7:1 or more,
   twice-as-strong edges and hover, a yellow or deep blue accent for marks and the focus ring);
   both also sit in the Theme gallery. Screen readers announce each new song and each toast.
   **The keyboard in menus and popups**: the song menu, the ⋯ menus (playlists, albums,
@@ -301,7 +302,7 @@ All off until you turn them on, except Match song volumes.
 - **Themes** (Settings > Window > Theme; by [babaruh](https://github.com/babaruh),
   [#28](https://github.com/candygoogy/featherplay/pull/28)): Default, Catppuccin Mocha and
   Latte, Dracula, Nord, Gruvbox Dark and Light, and High contrast dark and light set every colour in the window, each light
-  or dark as it is, with its own accent. Every text level and the accent stay at 4.5:1 on
+  or dark as it is (High contrast's follows Appearance, which picking its other card sets), with its own accent. Every text level and the accent stay at 4.5:1 on
   every surface; the song's cover still colours the player bar and Now playing, toned toward
   the theme. Your own themes are a TOML file each in the themes folder; see
   [Themes](themes.md). Clicking anywhere on the Theme row opens its gallery, and its tiles,

@@ -25,8 +25,8 @@ Notable changes to featherplay, newest first. The format follows
 - **Accessibility** in Settings > Window: whole-window **Zoom** from 80% to 150%
   (`Ctrl+Shift+=`, `Ctrl+Shift+-`, `Ctrl+Shift+0`; the mini player, desktop lyrics and quick
   search follow, and the window keeps its size on screen), a **Reduce motion** switch (System,
-  On, Off) over Windows' animation effects, a **High contrast** theme (dark and light, every
-  text level 7:1, also in the Theme gallery), and **Mono** and left/right **Balance** on the
+  On, Off) over Windows' animation effects, a **High contrast** theme (dark or light as Appearance
+  says, every text level 7:1, also in the Theme gallery), and **Mono** and left/right **Balance** on the
   master bus, so on Play on's speakers too. Screen readers announce song changes and toasts.
   Menus and popups work from the keyboard: the song menu, the ⋯ menus, the account menu, the
   sort and Settings' menus, Play on, the room's details and the selection bar move with the

@@ -9,7 +9,7 @@
 
 use std::rc::Rc;
 
-use featherplay_store::{ColourTheme, ReduceMotion, Settings};
+use featherplay_store::{ColourTheme, ReduceMotion, Settings, ThemeMode};
 use slint::ComponentHandle;
 
 use super::{SETTINGS, commit};
@@ -113,13 +113,14 @@ pub(super) fn pick_reduce_motion(ctx: &Ctx, i: i32) {
     }
 }
 
-/// High contrast on picks the high contrast theme for the appearance shown; off goes back
-/// to the default theme.
+/// High contrast on picks the high contrast theme for Appearance's light or dark (not the
+/// shown theme's: `window::match_contrast` settles which); off goes back to the default theme.
 pub(super) fn high_contrast(ctx: &Rc<Ctx>, on: bool) {
-    let Some(ui) = ctx.window() else { return };
     let theme = match on {
-        true if ui.global::<Theme>().get_dark() => ColourTheme::HighContrastDark,
-        true => ColourTheme::HighContrastLight,
+        true if SETTINGS.with(|s| s.borrow().theme) == ThemeMode::Light => {
+            ColourTheme::HighContrastLight
+        }
+        true => ColourTheme::HighContrastDark,
         false => ColourTheme::Default,
     };
     super::window::pick_colour_theme(ctx, theme);

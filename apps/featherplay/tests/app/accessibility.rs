@@ -112,3 +112,87 @@ fn the_card_zooms_reduces_motion_and_sets_contrast_mono_and_balance() {
         assert!(has(&want), "{want:?} not saved: {saved:?}");
     }
 }
+
+/// High contrast's light or dark is Appearance's: turned on under a dark colour theme with
+/// Appearance Light it's the light one, and Appearance switches it after; its other card sets
+/// Appearance. Each saved.
+#[test]
+fn high_contrast_follows_appearance() {
+    use featherplay::ui::Appearance;
+    use featherplay_store::ThemeMode;
+
+    let scene = Scene::new(1920, 1600, true, false).expect("scene");
+    scene.open("settings").expect("settings");
+    scene.settle();
+    support::settle_settings(&scene);
+    let data = scene.ui.global::<SettingsData>();
+    let theme = scene.ui.global::<Theme>();
+    data.invoke_pick_appearance(Appearance::Light);
+    scene.settle();
+    // Catppuccin Mocha, a dark theme, over Appearance Light.
+    let mocha = ColourTheme::ALL
+        .iter()
+        .position(|&t| t == ColourTheme::CatppuccinMocha)
+        .expect("Mocha's card") as i32;
+    data.invoke_pick_colour_theme(mocha);
+    scene.settle();
+    assert!(theme.get_dark(), "Mocha is dark");
+    scene.take_actions();
+
+    let saved = |scene: &Scene| -> Vec<String> {
+        scene
+            .take_actions()
+            .into_iter()
+            .filter_map(|a| match a {
+                Action::Account(AccountAction::Set(
+                    c @ (Change::ColourTheme(_) | Change::Theme(_)),
+                )) => Some(format!("{c:?}")),
+                _ => None,
+            })
+            .collect()
+    };
+    data.invoke_toggled(featherplay::ui::SettingKey::HighContrast, true);
+    scene.settle();
+    assert!(
+        theme.get_high_contrast() && !theme.get_dark(),
+        "Appearance's light"
+    );
+    assert_eq!(
+        saved(&scene),
+        [format!(
+            "{:?}",
+            Change::ColourTheme(ColourTheme::HighContrastLight)
+        )]
+    );
+
+    data.invoke_pick_appearance(Appearance::Dark);
+    scene.settle();
+    assert!(
+        theme.get_high_contrast() && theme.get_dark(),
+        "follows Appearance to dark"
+    );
+    assert_eq!(
+        saved(&scene),
+        [
+            format!("{:?}", Change::Theme(ThemeMode::Dark)),
+            format!("{:?}", Change::ColourTheme(ColourTheme::HighContrastDark)),
+        ]
+    );
+
+    // The light card under Appearance Dark: Appearance goes light with it.
+    let light = ColourTheme::ALL
+        .iter()
+        .position(|&t| t == ColourTheme::HighContrastLight)
+        .expect("the light card") as i32;
+    data.invoke_pick_colour_theme(light);
+    scene.settle();
+    assert!(
+        theme.get_high_contrast() && !theme.get_dark(),
+        "the card's light"
+    );
+    assert_eq!(data.get_appearance(), Appearance::Light);
+    assert!(
+        saved(&scene).contains(&format!("{:?}", Change::Theme(ThemeMode::Light))),
+        "Appearance saved"
+    );
+}
