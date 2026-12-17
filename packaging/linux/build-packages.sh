@@ -8,7 +8,8 @@
 #   /usr/share/applications/, metainfo/, icons/hicolor/  the desktop entry (with its
 #       featherplay:// handler), the AppStream metadata and the icons
 #   /usr/share/doc/featherplay/  LICENSE and THIRD_PARTY.md (the .deb's LICENSE is named
-#       `copyright`, where Debian looks for it); the .rpm marks LICENSE as its licence
+#       `copyright`, where Debian looks for it); the .rpm marks both as licence files, which
+#       dnf installs even with `tsflags=nodocs` (Fedora's container images set it)
 #   /usr/share/featherplay/package  "deb" or "rpm": how the updater knows a package's copy
 #       (crates/controller/src/updates/install.rs, `package`), which it can't replace, so it
 #       links to the newer package instead
@@ -209,7 +210,7 @@ cp -a "$tree/." %{buildroot}/
 %dir /usr/share/featherplay
 /usr/share/featherplay/package
 %dir /usr/share/doc/featherplay
-%doc /usr/share/doc/featherplay/THIRD_PARTY.md
+%license /usr/share/doc/featherplay/THIRD_PARTY.md
 %license /usr/share/doc/featherplay/LICENSE
 EOF
 } >"$spec"
