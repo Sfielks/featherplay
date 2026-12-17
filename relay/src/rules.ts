@@ -39,12 +39,24 @@ export const MAX_REMOVED = 50;
 export const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
 export const DIGITS = "23456789";
 
+const CODE_RE = new RegExp(`^[${LETTERS}]{4}[${DIGITS}]{4}$`);
+
 export function newCode(): string {
+  // Draw a batch once so one CSPRNG call almost always fills all 8 characters.
+  const buf = new Uint8Array(16);
+  let at = buf.length;
+  const nextByte = () => {
+    if (at >= buf.length) {
+      crypto.getRandomValues(buf);
+      at = 0;
+    }
+    return buf[at++];
+  };
   const pick = (set: string) => {
     // Rejection sampling: no letter comes up more often than another.
     const limit = 256 - (256 % set.length);
     for (;;) {
-      const [b] = crypto.getRandomValues(new Uint8Array(1));
+      const b = nextByte();
       if (b < limit) return set[b % set.length];
     }
   };
@@ -58,8 +70,7 @@ export function newCode(): string {
 /** `ABCD-2345` from what the path holds (any case, with or without the dash), or null. */
 export function normalizeCode(raw: string): string | null {
   const s = raw.toUpperCase().replace(/-/g, "");
-  const re = new RegExp(`^[${LETTERS}]{4}[${DIGITS}]{4}$`);
-  return re.test(s) ? `${s.slice(0, 4)}-${s.slice(4)}` : null;
+  return CODE_RE.test(s) ? `${s.slice(0, 4)}-${s.slice(4)}` : null;
 }
 
 /**
@@ -72,6 +83,7 @@ export function cleanName(raw: string | null): string {
     .replace(/\p{C}/gu, "")
     .replace(/\s+/gu, " ")
     .trim();
+  if (s.length <= NAME_MAX) return s;
   return [...s].slice(0, NAME_MAX).join("").trim();
 }
 
@@ -121,7 +133,9 @@ export function addressKey(ip: string): string {
 }
 
 export function str(v: unknown, max: number): string | null {
-  return typeof v === "string" ? [...v.replace(/\p{C}/gu, "")].slice(0, max).join("") : null;
+  if (typeof v !== "string") return null;
+  const s = v.replace(/\p{C}/gu, "");
+  return s.length <= max ? s : [...s].slice(0, max).join("");
 }
 
 /** A track as the protocol has it, or null; long text cut, unknown fields dropped. */

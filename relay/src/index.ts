@@ -47,9 +47,19 @@ function json(status: number, body: unknown): Response {
   return Response.json(body, { status });
 }
 
+const ENCODER = new TextEncoder();
+
+function hex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
 async function sha256(text: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const d = await crypto.subtle.digest("SHA-256", ENCODER.encode(text));
+  return hex(new Uint8Array(d));
 }
 
 /** This isolate's copy of the day's salt (`Salt`), until the day ends. */
@@ -141,7 +151,7 @@ export class Salt extends DurableObject<Env> {
     const kept = await this.ctx.storage.get<{ day: number; value: string }>("salt");
     if (kept?.day === day) return kept;
     const bytes = crypto.getRandomValues(new Uint8Array(32));
-    const fresh = { day, value: [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("") };
+    const fresh = { day, value: hex(bytes) };
     await this.ctx.storage.put("salt", fresh);
     return fresh;
   }
@@ -175,9 +185,7 @@ interface Member {
   host: boolean;
   /** The guest's member token (the host's is the room's host token). */
   token?: string;
-  /** The socket's message window: its start and count, and windows overrun. */
-  win: number;
-  count: number;
+  /** Windows overrun (kept across hibernation). */
   strikes: number;
   /** Taken over by the host's new connection: no longer in the room. */
   gone?: boolean;
@@ -185,9 +193,7 @@ interface Member {
 
 /** A host or member token: 128 random bits, as hex. */
 function token(): string {
-  return [...crypto.getRandomValues(new Uint8Array(16))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return hex(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 const COMMANDS = ["toggle", "next", "previous", "seek"];
@@ -196,6 +202,10 @@ export class Room extends DurableObject<Env> {
   /** The room's message window; in memory, so it restarts after hibernation. */
   private roomWin = 0;
   private roomCount = 0;
+  /** Per-socket 1 s rate window in memory, avoiding `serializeAttachment` on normal messages. */
+  private windows = new WeakMap<WebSocket, { win: number; count: number }>();
+  /** Cached room metadata while awake; `undefined` until loaded, `null` when absent. */
+  private cachedMeta: Meta | null | undefined;
   private ended = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -203,19 +213,31 @@ export class Room extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  private meta(): Promise<Meta | undefined> {
-    return this.ctx.storage.get<Meta>("meta");
+  private async meta(): Promise<Meta | undefined> {
+    if (this.cachedMeta !== undefined) return this.cachedMeta ?? undefined;
+    const loaded = await this.ctx.storage.get<Meta>("meta");
+    this.cachedMeta = loaded ?? null;
+    return loaded;
   }
 
-  private sockets(except?: WebSocket): WebSocket[] {
-    return this.ctx
-      .getWebSockets()
-      .filter((ws) => ws !== except && !(ws.deserializeAttachment() as Member).gone);
+  private saveMeta(meta: Meta): Promise<void> {
+    this.cachedMeta = meta;
+    return this.ctx.storage.put("meta", meta);
   }
 
-  private members(except?: WebSocket) {
-    return this.sockets(except)
-      .map((ws) => ws.deserializeAttachment() as Member)
+  private liveSockets(except?: WebSocket): Array<{ ws: WebSocket; member: Member }> {
+    const live: Array<{ ws: WebSocket; member: Member }> = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === except) continue;
+      const member = ws.deserializeAttachment() as Member;
+      if (!member.gone) live.push({ ws, member });
+    }
+    return live;
+  }
+
+  private memberList(live: Array<{ member: Member }>) {
+    return live
+      .map((s) => s.member)
       .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)))
       .map((m) => ({ id: m.id, name: m.name, host: m.host }));
   }
@@ -228,9 +250,10 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  private broadcast(msg: unknown, except?: WebSocket) {
+  private broadcastTo(live: Array<{ ws: WebSocket }>, msg: unknown) {
+    if (live.length === 0) return;
     const text = JSON.stringify(msg);
-    for (const ws of this.sockets(except)) {
+    for (const { ws } of live) {
       try {
         ws.send(text);
       } catch {
@@ -239,8 +262,12 @@ export class Room extends DurableObject<Env> {
     }
   }
 
+  private broadcast(msg: unknown, except?: WebSocket) {
+    this.broadcastTo(this.liveSockets(except), msg);
+  }
+
   private host(except?: WebSocket): WebSocket | undefined {
-    return this.sockets(except).find((ws) => (ws.deserializeAttachment() as Member).host);
+    return this.liveSockets(except).find((s) => s.member.host)?.ws;
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -250,11 +277,12 @@ export class Room extends DurableObject<Env> {
     let meta = await this.meta();
     if (op === "peek") {
       if (!meta) return json(404, { error: "no_room" });
-      const host = this.members().find((m) => m.host);
+      const live = this.liveSockets();
+      const host = live.find((s) => s.member.host)?.member;
       return json(200, {
         code: meta.code,
         host: host?.name ?? null,
-        members: this.sockets().length,
+        members: live.length,
         locked: meta.settings.locked,
       });
     }
@@ -282,22 +310,24 @@ export class Room extends DurableObject<Env> {
     const asHost = op === "create" || tokenOk;
     // A guest keeps the member token it had in this room (a reconnect); anyone else gets one.
     const memberToken = asHost ? undefined : isToken(given) ? given : token();
+    const existing = op === "create" ? [] : this.liveSockets();
     if (!asHost) {
       if (meta.removed.includes(memberToken!)) return json(403, { error: "removed" });
       if (meta.settings.locked) return json(403, { error: "locked" });
-      if (this.sockets().length >= MAX_MEMBERS) return json(403, { error: "full" });
+      if (existing.length >= MAX_MEMBERS) return json(403, { error: "full" });
     }
     const id = `m${meta.nextId++}`;
     let name = cleanName(url.searchParams.get("name"));
     if (!name) name = asHost ? "Host" : `Guest ${meta.nextGuest++}`;
-    await this.ctx.storage.put("meta", meta);
+    await this.saveMeta(meta);
     // A host here: no wait for one; the idle check is the only alarm.
     if (asHost) await this.ctx.storage.setAlarm(meta.stateAt + IDLE_MS);
-    const old = tokenOk ? this.host() : undefined;
-    if (old) {
-      old.serializeAttachment({ ...(old.deserializeAttachment() as Member), host: false, gone: true });
+    const oldEntry = tokenOk ? existing.find((s) => s.member.host) : undefined;
+    const others = oldEntry ? existing.filter((s) => s !== oldEntry) : existing;
+    if (oldEntry) {
+      oldEntry.ws.serializeAttachment({ ...oldEntry.member, host: false, gone: true });
       try {
-        old.close(1000, "replaced");
+        oldEntry.ws.close(1000, "replaced");
       } catch {
         // Closed already.
       }
@@ -311,11 +341,12 @@ export class Room extends DurableObject<Env> {
       name,
       host: asHost,
       token: memberToken,
-      win: 0,
-      count: 0,
       strikes: 0,
     };
     server.serializeAttachment(member);
+    const all = [...others, { ws: server, member }];
+    const members = this.memberList(all);
+    const hasHost = asHost || others.some((s) => s.member.host);
     this.send(server, {
       type: "welcome",
       protocol: PROTOCOL,
@@ -323,25 +354,25 @@ export class Room extends DurableObject<Env> {
       you: id,
       host_token: asHost ? meta.hostToken : undefined,
       member_token: memberToken,
-      members: this.members(),
+      members,
       settings: meta.settings,
       state: meta.state ? { ...meta.state, age_ms: Date.now() - meta.stateAt } : null,
-      host_grace_ms: await this.hostGrace(asHost),
+      host_grace_ms: await this.hostGrace(hasHost),
     });
-    this.broadcast({ type: "members", members: this.members() }, server);
+    this.broadcastTo(others, { type: "members", members });
     return new Response(null, { status: 101, webSocket: client_ });
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const me = ws.deserializeAttachment() as Member;
     const now = Date.now();
-    if (now - me.win >= WINDOW_MS) {
-      me.win = now;
-      me.count = 0;
+    let w = this.windows.get(ws);
+    if (!w || now - w.win >= WINDOW_MS) {
+      w = { win: now, count: 0 };
+      this.windows.set(ws, w);
     }
-    me.count++;
-    if (me.count > FLOOD) {
-      ws.serializeAttachment(me);
+    w.count++;
+    if (w.count > FLOOD) {
       return ws.close(1008, "rate_limited");
     }
     if (now - this.roomWin >= WINDOW_MS) {
@@ -349,17 +380,16 @@ export class Room extends DurableObject<Env> {
       this.roomCount = 0;
     }
     this.roomCount++;
-    if (me.count > PER_SOCKET || this.roomCount > PER_ROOM) {
+    if (w.count > PER_SOCKET || this.roomCount > PER_ROOM) {
       // Told once per window; closed after `STRIKES` windows.
-      if (me.count === PER_SOCKET + 1 || this.roomCount === PER_ROOM + 1) {
+      if (w.count === PER_SOCKET + 1 || this.roomCount === PER_ROOM + 1) {
         me.strikes++;
+        ws.serializeAttachment(me);
         this.send(ws, { type: "error", code: "rate_limited" });
       }
-      ws.serializeAttachment(me);
       if (me.strikes >= STRIKES) ws.close(1008, "rate_limited");
       return;
     }
-    ws.serializeAttachment(me);
     if (typeof raw !== "string" || raw.length > MAX_STATE) {
       return this.send(ws, { type: "error", code: "bad_message" });
     }
@@ -388,7 +418,7 @@ export class Room extends DurableObject<Env> {
         if (meta.reports && meta.reports.track !== (state.track as { id: string } | null)?.id) {
           meta.reports = null;
         }
-        await this.ctx.storage.put("meta", meta);
+        await this.saveMeta(meta);
         this.broadcast({ type: "state", ...state, age_ms: 0 }, ws);
         return;
       }
@@ -399,20 +429,18 @@ export class Room extends DurableObject<Env> {
           skip_unplayable: msg.skip_unplayable === true,
           locked: msg.locked === true,
         };
-        await this.ctx.storage.put("meta", meta);
+        await this.saveMeta(meta);
         this.broadcast({ type: "settings", ...meta.settings });
         return;
       }
       case "remove": {
         if (!me.host) return;
-        const target = this.sockets(ws).find(
-          (s) => (s.deserializeAttachment() as Member).id === msg.id,
-        );
-        if (!target) return;
-        const them = target.deserializeAttachment() as Member;
+        const found = this.liveSockets(ws).find((s) => s.member.id === msg.id);
+        if (!found) return;
+        const { ws: target, member: them } = found;
         if (them.token && !meta.removed.includes(them.token)) {
           meta.removed = [...meta.removed, them.token].slice(-MAX_REMOVED);
-          await this.ctx.storage.put("meta", meta);
+          await this.saveMeta(meta);
         }
         this.send(target, { type: "ended", reason: "removed" });
         target.close(1000, "removed");
@@ -444,17 +472,23 @@ export class Room extends DurableObject<Env> {
         if (meta.reports?.track !== current) meta.reports = { track: current, from: [] };
         if (meta.reports.from.includes(me.id)) return;
         meta.reports.from.push(me.id);
-        await this.ctx.storage.put("meta", meta);
-        const host = this.host();
+        await this.saveMeta(meta);
+        const live = this.liveSockets();
+        const host = live.find((s) => s.member.host)?.ws;
         if (!host) return;
-        const guests = this.members().filter((m) => !m.host);
-        const reports = guests.filter((m) => meta.reports!.from.includes(m.id)).length;
+        let guests = 0;
+        let reports = 0;
+        for (const { member } of live) {
+          if (member.host) continue;
+          guests++;
+          if (meta.reports.from.includes(member.id)) reports++;
+        }
         this.send(host, {
           type: "cant_play",
           from: me.id,
           track: current,
           reports,
-          guests: guests.length,
+          guests,
         });
         return;
       }
@@ -480,8 +514,8 @@ export class Room extends DurableObject<Env> {
   }
 
   /** While no host is here: how long until the alarm ends the room (`host_gone`), in ms. */
-  private async hostGrace(asHost: boolean): Promise<number | undefined> {
-    if (asHost || this.host()) return undefined;
+  private async hostGrace(hasHost: boolean): Promise<number | undefined> {
+    if (hasHost) return undefined;
     const at = await this.ctx.storage.getAlarm();
     return at === null ? undefined : Math.max(0, at - Date.now());
   }
@@ -489,14 +523,14 @@ export class Room extends DurableObject<Env> {
   /** `ws` (`me`) left or dropped: tell the others, and wait for a host or the empty room. */
   private async gone(ws: WebSocket, me: Member) {
     if (me.gone) return;
-    const rest = this.sockets(ws);
+    const rest = this.liveSockets(ws);
     if (rest.length === 0) {
       await this.ctx.storage.setAlarm(Date.now() + EMPTY_GRACE_MS);
       return;
     }
-    this.broadcast({ type: "members", members: this.members(ws) }, ws);
-    if (me.host && !this.host(ws)) {
-      this.broadcast({ type: "host_away", grace_ms: HOST_GRACE_MS }, ws);
+    this.broadcastTo(rest, { type: "members", members: this.memberList(rest) });
+    if (me.host && !rest.some((s) => s.member.host)) {
+      this.broadcastTo(rest, { type: "host_away", grace_ms: HOST_GRACE_MS });
       await this.ctx.storage.setAlarm(Date.now() + HOST_GRACE_MS);
     }
   }
@@ -504,8 +538,10 @@ export class Room extends DurableObject<Env> {
   /** The room is over: everyone is told, the sockets close, and the room is forgotten. */
   private async end(reason: string) {
     this.ended = true;
-    this.broadcast({ type: "ended", reason });
-    for (const ws of this.sockets()) {
+    this.cachedMeta = null;
+    const live = this.liveSockets();
+    this.broadcastTo(live, { type: "ended", reason });
+    for (const { ws } of live) {
       try {
         ws.close(1000, "ended");
       } catch {
@@ -519,9 +555,11 @@ export class Room extends DurableObject<Env> {
   async alarm() {
     const meta = await this.meta();
     if (!meta) return;
-    if (this.sockets().length === 0) {
+    const live = this.liveSockets();
+    if (live.length === 0) {
+      this.cachedMeta = null;
       await this.ctx.storage.deleteAll();
-    } else if (!this.host()) {
+    } else if (!live.some((s) => s.member.host)) {
       await this.end("host_gone");
     } else if (Date.now() - meta.stateAt >= IDLE_MS) {
       await this.end("idle");
