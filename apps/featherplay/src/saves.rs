@@ -14,7 +14,7 @@
 //! lists the change itself, which it may take a moment to do. The lists on screen are
 //! fetched again at once.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,6 +32,8 @@ use crate::ui::{AlbumData, ArtistData, PlaylistData};
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+    /// Bumped by `forget`: a write that started under an earlier one was another account's.
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// What's been changed here this run.
@@ -123,6 +125,7 @@ fn toggle_list(ctx: &Rc<Ctx>, id: String, list: PlaylistId, item: Bookmarked) {
     if kind == Kind::Playlist {
         crate::pages::ahead::forget_playlist(&list);
     }
+    let generation = GENERATION.get();
     ctx.load(
         move |source| async move {
             if save {
@@ -132,7 +135,9 @@ fn toggle_list(ctx: &Rc<Ctx>, id: String, list: PlaylistId, item: Bookmarked) {
             }
         },
         move |ctx, _, result| {
-            finish(&id);
+            if !landed(generation, &id) {
+                return;
+            }
             match result {
                 Ok(()) => {
                     STATE.with_borrow_mut(|s| {
@@ -178,10 +183,13 @@ fn subscribe(ctx: &Rc<Ctx>, artist: ArtistSummary, channel: ArtistId, on: bool) 
     }
     set_subscribed(ctx, &id, on);
     let sent = channel.clone();
+    let generation = GENERATION.get();
     ctx.load(
         move |source| async move { source.subscribe(&sent, on).await },
         move |ctx, _, result| {
-            finish(&id);
+            if !landed(generation, &id) {
+                return;
+            }
             let name = crate::ui_bridge::shown(&artist.name).to_string();
             match result {
                 Ok(()) => {
@@ -230,10 +238,13 @@ pub fn toggle_song(ctx: &Rc<Ctx>, track: Track, save: bool) {
     }
     let before = STATE.with_borrow_mut(|s| s.songs.insert(id.clone(), save));
     let title = track.display_title().to_string();
+    let generation = GENERATION.get();
     ctx.load(
         move |source| async move { source.song_library(&token).await },
         move |ctx, _, result| {
-            finish(&id);
+            if !landed(generation, &id) {
+                return;
+            }
             match result {
                 Ok(()) => {
                     STATE.with_borrow_mut(|s| note(&mut s.songs_list, track, save, |t| &t.id.0));
@@ -259,6 +270,19 @@ fn start(key: &str) -> bool {
 
 fn finish(key: &str) {
     STATE.with_borrow_mut(|s| s.busy.remove(key));
+}
+
+/// A write to `key` that started under `generation` has its answer: `true` (and `key` is no
+/// longer busy) when it's still the same account's. After an account switch (`forget`) the
+/// answer is dropped whole: the change was the other account's, and `key` may be busy with a
+/// write of this one's.
+fn landed(generation: u64, key: &str) -> bool {
+    if GENERATION.get() != generation {
+        log!("library write: answered after an account switch; dropped");
+        return false;
+    }
+    finish(key);
+    true
 }
 
 /// Whether the album or playlist page shows its bookmark filled now.
@@ -387,11 +411,32 @@ pub fn removed_elsewhere(id: &str) {
 /// Another account or identity: what was changed here was the other's.
 pub fn forget() {
     STATE.with_borrow_mut(|s| *s = State::default());
+    GENERATION.set(GENERATION.get() + 1);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A write's answer after an account switch changes nothing of the new account's: not its
+    /// state, nor a write of its own to the same item.
+    #[test]
+    fn an_answer_after_an_account_switch_is_dropped() {
+        assert!(start("album"));
+        let before = GENERATION.get();
+        assert!(landed(before, "album"), "the same account's answer lands");
+        assert!(start("album"), "and the item is free again");
+
+        let old = GENERATION.get();
+        forget();
+        assert!(start("album"), "the new account's own write");
+        assert!(!landed(old, "album"), "the old account's answer is dropped");
+        assert!(
+            !start("album"),
+            "the new account's write is still on its way"
+        );
+        assert!(landed(GENERATION.get(), "album"));
+    }
 
     #[test]
     fn a_change_stays_over_the_list_until_the_list_has_it() {

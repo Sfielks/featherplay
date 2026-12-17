@@ -293,6 +293,9 @@ Notable changes to featherplay, newest first. The format follows
 - **On Linux, the browser sign-in's temporary profile is yours alone**: featherplay made its
   folder readable by other users of the PC (0755) before the browser started; it's now 0700, as
   browsers make their own.
+- **A library save stays with the account it was made on**: an album, playlist, song or
+  Subscribe saved just before switching accounts could show as saved in the new account's
+  library for the rest of the session.
 
 ## [0.10.2] - 2026-12-14
 
