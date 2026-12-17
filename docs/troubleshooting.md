@@ -1,9 +1,9 @@
 # Troubleshooting
 
 If playback breaks, update first: YouTube changes things, and a new version is usually the
-fix. Two entries are in the README, because most people meet them there:
-["Windows protected your PC"](../README.md#windows-protected-your-pc) and
-[many songs "can't play"](../README.md#many-songs-cant-play-but-they-play-in-a-browser-or-in-pear).
+fix. ["Windows protected your PC"](../README.md#windows-protected-your-pc) is in the README,
+because most people meet it there; the README also has a short version of
+[many songs "can't play"](#many-songs-cant-play-but-they-play-in-a-browser-or-in-pear).
 The questions people ask before installing are answered on
 [the website](https://featherplay.candygoogy.dev/#questions).
 
@@ -12,6 +12,27 @@ The questions people ask before installing are answered on
 Update featherplay first. If the latest version fails too,
 [open an issue](https://github.com/candygoogy/featherplay/issues) with the text from
 **Copy diagnostics**.
+
+## Many songs "can't play", but they play in a browser or in Pear
+
+featherplay dims them, skips them, and may say "Songs can't play: DNS reroutes YouTube." The
+usual cause is a DNS service or filter that routes YouTube through its own servers in another
+country, as NextDNS's YouTube option and some smart-DNS services do. YouTube then applies
+that country's licensing and answers "This video is not available". A browser or Pear can
+still play them, because they talk to `music.youtube.com`, which such rules tend to leave
+alone.
+
+To check, choose **Copy diagnostics** on the About page: the `DNS:` line says `normal`, or
+names the addresses outside Google's own ranges that YouTube's servers resolve to, and
+`YouTube's region:` is the country YouTube sees you in (often `unknown`). To fix it, either:
+
+- turn that option off in your DNS service, then flush the DNS cache (`ipconfig /flushdns`
+  on Windows, `resolvectl flush-caches` with systemd-resolved; a router can keep old answers
+  for a while), or
+- turn on **Look up YouTube directly** in Settings > Playback, or choose **Look up
+  directly** on the notice. featherplay then asks Google's or Cloudflare's DNS over HTTPS for
+  YouTube's servers only, falls back to your system's answer at once if that fails, and does
+  nothing behind a proxy. Songs that need the yt-dlp helper still go by the system's DNS.
 
 ## Signing in doesn't work
 

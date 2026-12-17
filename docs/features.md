@@ -2,7 +2,7 @@
 
 Every feature, with its keys and where its setting is. The
 [README](../README.md#features) has the short version, with pictures, and
-[Coming from Pear?](../README.md#coming-from-pear) lists them by Pear Desktop plugin.
+[Coming from Pear Desktop](coming-from-pear.md) lists them by Pear Desktop plugin.
 
 ## Find your music
 
