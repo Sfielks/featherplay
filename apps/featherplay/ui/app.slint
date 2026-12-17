@@ -1311,10 +1311,12 @@ export component AppWindow inherits Window {
         ToastView {
             x: root.no-top ? root.page-x + (root.page-width - self.width) / 2 : (root.width - self.width) / 2;
             y: root.bar-top - Theme.s4 - self.height;
-            visible: self.opacity > 0 && !selection-bar.showing;
+            visible: self.opacity > 0 && !(Nav.page == PageKind.playlist && PlaylistData.picking);
             focus-released => { keys.focus(); }
         }
-        selection-bar := SelectionBar {
+        // Made only on an own playlist's page: hidden elsewhere, its layout would still be
+        // worked out on every page.
+        if Nav.page == PageKind.playlist && PlaylistData.tools: SelectionBar {
             x: (root.width - self.width) / 2;
             y: root.bar-top - Theme.s4 - self.height;
             narrow: root.width < 640px;

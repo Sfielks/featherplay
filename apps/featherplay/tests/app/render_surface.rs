@@ -209,7 +209,8 @@ fn frames_while_the_playing_mark_steps_match_a_full_render() {
         marked > 0,
         "the playing mark didn't step: the test lost its point"
     );
-    for (y, what) in [(420.0, "a row hovered"), (470.0, "the next row hovered")] {
+    // Two rows below Find and the sort (an own playlist's).
+    for (y, what) in [(448.0, "a row hovered"), (504.0, "the next row hovered")] {
         point(y);
         let hovered = frames(16);
         assert!(

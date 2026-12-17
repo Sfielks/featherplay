@@ -110,6 +110,8 @@ export global PlaylistData {
     in property <[string]> dates;
     // Ctrl+F: counted up, the list scrolls to Find and it takes the keys.
     in-out property <int> find-asked;
+    // Rows are picked, not dragged: the selection bar shows.
+    out property <bool> picking: self.tools && self.picked-count > 0 && !self.dragging;
     // The selection bar's actions on the rows picked.
     callback play-next-picked();
     callback remove-picked();
@@ -191,8 +193,7 @@ component BarAction inherits Rectangle {
 // toast's shape and place (app.slint hides a toast behind it), coming and going as a toast.
 export component SelectionBar inherits Rectangle {
     in property <bool> narrow;
-    property <bool> open: Nav.page == PageKind.playlist && PlaylistData.tools && PlaylistData.picked-count > 0 && !PlaylistData.dragging;
-    out property <bool> showing: self.opacity > 0;
+    property <bool> open: PlaylistData.picking;
     width: lay.preferred-width;
     height: 48px;
     opacity: root.open ? 1 : 0;
