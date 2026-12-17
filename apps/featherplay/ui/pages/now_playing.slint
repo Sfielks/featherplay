@@ -1563,7 +1563,9 @@ export component NowPlayingPage inherits Rectangle {
             x: 0;
             y: root.stage-h - self.height - Theme.bar-inset;
             width: root.stage-w;
-            height: Theme.bar-h;
+            // In karaoke, the stage's floor: its tallest bar 8.5 % of the stage's height, 44 to
+            // 128 px, and 12 px for the hairline and the air over the bars.
+            height: root.karaoke ? clamp(root.stage-h * 0.085, 44px, 128px) + 12px : Theme.bar-h;
             radius: 0px;
             mark: Theme.accent;
             place: root.karaoke ? BarScopePlace.horizon : BarScopePlace.full;

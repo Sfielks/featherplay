@@ -40,6 +40,8 @@ const MINIMISED_LOOK: Duration = Duration::from_millis(500);
 /// under 128 slots anyway).
 const BAR_SLOT: f32 = 9.0;
 const STRIP_BAR_SLOT: f32 = 8.0;
+/// Karaoke's horizon: a band every 14 px out from the centre, so its bars read across a room.
+const HORIZON_BAR_SLOT: f32 = 14.0;
 const MIN_BARS: usize = 48;
 const LANE_MIN_BARS: usize = 16;
 const MAX_BARS: usize = 128;
@@ -123,10 +125,10 @@ impl Shapes {
         let lane = place == BarScopePlace::Lane;
         match mode {
             BarVisualizer::Blocks => {
-                let slot = if place == BarScopePlace::Strip {
-                    STRIP_BAR_SLOT
-                } else {
-                    BAR_SLOT
+                let slot = match place {
+                    BarScopePlace::Strip => STRIP_BAR_SLOT,
+                    BarScopePlace::Horizon => HORIZON_BAR_SLOT,
+                    _ => BAR_SLOT,
                 };
                 let min = if lane { LANE_MIN_BARS } else { MIN_BARS };
                 // Karaoke's horizon mirrors each band from the centre: one side's worth.
@@ -623,13 +625,11 @@ mod tests {
         assert_eq!(fitted(1568.0, BarScopePlace::Full), (MAX_BARS, MAX_POINTS));
         assert_eq!(fitted(40.0, BarScopePlace::Full), (MIN_BARS, MIN_POINTS));
         assert_eq!(fitted(4000.0, BarScopePlace::Strip), (MAX_BARS, MAX_POINTS));
-        // The horizon (92 % of a 1568 and a 2560 px window): bars for one side of the span,
-        // the line across all of it.
-        assert_eq!(fitted(1442.0, BarScopePlace::Horizon), (80, MAX_POINTS));
-        assert_eq!(
-            fitted(2355.0, BarScopePlace::Horizon),
-            (MAX_BARS, MAX_POINTS)
-        );
+        // The horizon (92 % of a 1568 and a 2560 px window): bars for one side of the span at
+        // a 14 px slot, the line across all of it; an 1100 px window keeps the minimum.
+        assert_eq!(fitted(1442.0, BarScopePlace::Horizon), (52, MAX_POINTS));
+        assert_eq!(fitted(2355.0, BarScopePlace::Horizon), (84, MAX_POINTS));
+        assert_eq!(fitted(1012.0, BarScopePlace::Horizon), (MIN_BARS, 101));
         const { assert!(MAX_BARS <= 128, "more bands than the analysis gives") };
     }
 

@@ -5,9 +5,11 @@
 // the right-hand buttons (`BarScopePlace.lane`). A window too narrow for a 160 px lane keeps
 // today's layout and the visualizer becomes a 10 px strip along the bar's foot (`strip`).
 // Immersive mode's band at the window's foot keeps its full width (`full`); in karaoke it is the
-// horizon under the lyric (`horizon`): mirrored from the centre, bass in the middle and treble
-// out to both sides, fading to nothing at 46 % of the window's width either side, over a 1 px
-// hairline brightest at the centre.
+// stage's floor under the lyric (`horizon`): mirrored from the centre, bass in the middle and
+// treble out to both sides, at full height over the inner 35 % of each side and fading to
+// nothing at 46 % of the window's width either side, over a 1 px hairline brightest at the
+// centre. Its height follows the stage (now_playing.slint), in the cover's colour lifted to
+// read on the field (`BarScope.stage-ink`).
 //
 // Bars: left to right from bass to treble, fitted to the view's width, lit at the top and
 // fading into the floor. A bar's peak is a faint column from its top up to the peak, joined to
@@ -74,6 +76,14 @@ export global BarScope {
             return from-hsl(p.hue + 10 * u, ps * 0.6, Theme.between(0.66, 0.42));
         }
         return from-hsl(m.hue + (m.hue >= 8 && m.hue <= 75 ? -16 : 28) * u, min(0.88, ms * 1.04), ml);
+    }
+    // `ink`, lifted for karaoke's stage: at least 68 % lightness on dark (at most 40 % on
+    // light) and 42 % saturation, so on the cover's field it reads as its colour, not grey.
+    public pure function stage-ink(mark: color, t: float) -> color {
+        let c = root.ink(mark, t).to-hsv();
+        let l = c.value * (1 - c.saturation / 2);
+        let s = l <= 0 || l >= 1 ? 0 : (c.value - l) / min(l, 1 - l);
+        return from-hsl(c.hue, max(s, 0.42), Theme.dark ? max(l, 0.68) : min(l, 0.40));
     }
     pure function from-hsl(h: float, s: float, l: float) -> color {
         let v = l + s * min(l, 1 - l);
@@ -208,30 +218,31 @@ export component BarScopeView inherits Rectangle {
         background: root.bar-fill(root.bar-tint(i), self.env);
     }
 
-    // The horizon: band `i` of each side sits `i + 0.5` slots out from the centre, both its bars
-    // in one transparent slot that spans them (3 rectangles a band), no peak column. Height and
-    // alpha fall to nothing at the reach (`hz-amp`), the bars lit at the top as elsewhere, 2 px
-    // above the hairline, 76 px at most.
+    // The horizon: band `i` of each side sits `i + 0.5` slots out from the centre (Rust fits
+    // them 14 px apart), both its bars in one transparent slot that spans them (3 rectangles a
+    // band), no peak column. Full height over the inner 35 % of the reach, then height and
+    // alpha fall to nothing at it (`hz-amp`); the bars lit at the top as elsewhere, 2 px above
+    // the hairline, as tall as the view less 12 px (the stage sets it).
     property <length> hz-reach: root.span / 2;
     property <length> hz-slot: root.hz-reach / max(1, BarScope.bars.length);
-    property <length> hz-w: min(self.hz-slot * 0.58, 9px);
+    property <length> hz-w: min(self.hz-slot * 0.56, 9px);
     property <length> hz-r: min(2px, self.hz-w / 2);
     property <length> hz-floor: root.height - 3px;
-    property <length> hz-max: min(76px, root.height - 6px);
-    property <float> hz-top-a: Theme.between(0.82, 0.66);
-    property <float> hz-bot-a: Theme.between(0.10, 0.10);
+    property <length> hz-max: max(0px, root.height - 12px);
+    property <float> hz-top-a: Theme.between(0.92, 0.78);
+    property <float> hz-bot-a: 0.12;
     pure function hz-amp(i: int) -> float {
-        let e = clamp(1 - (i + 0.5) * root.hz-slot / root.hz-reach, 0, 1);
+        let e = clamp((1 - (i + 0.5) * root.hz-slot / root.hz-reach) / 0.65, 0, 1);
         return e * e * (3 - 2 * e);
     }
     pure function hz-fill(tint: color, a: float) -> brush {
-        return @linear-gradient(180deg, Theme.pick(tint.mix(#FFFFFF, 0.84), tint).with-alpha(root.hz-top-a * a) 0%, tint.with-alpha(root.hz-bot-a * a) 100%);
+        return @linear-gradient(180deg, Theme.pick(tint.mix(#FFFFFF, 0.88), tint).with-alpha(root.hz-top-a * a) 0%, tint.with-alpha(root.hz-bot-a * a) 100%);
     }
     for h[i] in root.bars-shown && root.horizon ? BarScope.bars : []: Rectangle {
         property <float> amp: root.hz-amp(i);
         property <length> from-mid: (i + 0.5) * root.hz-slot;
         property <length> bar-h: h > 0 && self.amp > 0.01 ? max(1.5px, h * root.hz-max * (0.35 + 0.65 * self.amp)) : 0px;
-        property <brush> fill: root.hz-fill(root.bar-tint(i), self.amp);
+        property <brush> fill: root.hz-fill(BarScope.stage-ink(root.mark, BarScope.bars.length > 1 ? i / (BarScope.bars.length - 1) : 0), self.amp);
         x: root.width / 2 - self.from-mid - root.hz-w / 2;
         y: root.hz-floor - self.bar-h;
         width: 2 * self.from-mid + root.hz-w;
@@ -258,15 +269,15 @@ export component BarScopeView inherits Rectangle {
         y: root.height - 1px;
         width: root.span;
         height: 1px;
-        property <color> c: BarScope.ink(root.mark, 0);
-        background: @linear-gradient(90deg, self.c.with-alpha(0) 0%, Theme.pick(self.c.mix(#FFFFFF, 0.7), self.c).with-alpha(0.42) 50%, self.c.with-alpha(0) 100%);
+        property <color> c: BarScope.stage-ink(root.mark, 0);
+        background: @linear-gradient(90deg, self.c.with-alpha(0) 0%, Theme.pick(self.c.mix(#FFFFFF, 0.7), self.c).with-alpha(0.30) 50%, self.c.with-alpha(0) 100%);
     }
 
     // Line: each place's midline, reach, end fade, halo and core thickness, and the echo's,
-    // halo's and core's alpha (the strip has no echo). On the horizon it runs 40 px over the
-    // hairline under the same centre envelope as the bars.
-    property <length> mid: root.horizon ? root.height - 41px : (root.strip ? root.height * 0.55 : root.height / 2);
-    property <length> reach: root.lane ? 20px : (root.strip ? root.height * 0.45 : (root.horizon ? min(34px, root.height * 0.4) : min(30px, root.height * 0.34)));
+    // halo's and core's alpha (the strip has no echo). On the horizon it runs at half the
+    // bars' height over the hairline, under the same centre envelope as the bars.
+    property <length> mid: root.horizon ? root.hz-floor - root.hz-max * 0.5 : (root.strip ? root.height * 0.55 : root.height / 2);
+    property <length> reach: root.lane ? 20px : (root.strip ? root.height * 0.45 : (root.horizon ? root.hz-max * 0.42 : min(30px, root.height * 0.34)));
     property <float> mid-px: self.mid / 1px;
     property <float> reach-px: self.reach / 1px;
     property <float> pad-px: root.pad / 1px;
@@ -274,8 +285,8 @@ export component BarScopeView inherits Rectangle {
     property <float> line-step: root.span / 1px / self.line-last;
     property <float> line-step-sq: self.line-step * self.line-step;
     property <float> line-ease: max(1px, min(root.lane ? 36px : 64px, root.span / 4)) / 1px;
-    property <float> halo-th: root.strip ? 4 : (root.horizon ? 6 : 5);
-    property <float> core-th: root.strip ? 1.5 : 1.75;
+    property <float> halo-th: root.strip ? 4 : (root.horizon ? 8 : 5);
+    property <float> core-th: root.strip ? 1.5 : (root.horizon ? 2.5 : 1.75);
     property <float> echo-a: (root.strip ? 0 : (root.lane || root.horizon ? Theme.between(0.26, 0.22) : Theme.between(0.24, 0.20))) * BarScope.line-alpha;
     property <float> halo-a: (root.strip ? Theme.between(0.22, 0.16) : (root.horizon ? Theme.between(0.22, 0.16) : Theme.between(0.20, 0.14))) * BarScope.line-alpha;
     property <float> core-a: (root.lane ? Theme.between(0.92, 0.86) : (root.strip ? Theme.between(0.90, 0.82) : (root.horizon ? Theme.between(0.95, 0.86) : Theme.between(0.90, 0.84)))) * BarScope.line-alpha;
@@ -283,7 +294,7 @@ export component BarScopeView inherits Rectangle {
     // The ends ease out; on the horizon, the centre envelope instead.
     pure function line-env(idx: float) -> float {
         let e = root.horizon
-            ? clamp(1 - abs(2 * idx / root.line-last - 1), 0, 1)
+            ? clamp((1 - abs(2 * idx / root.line-last - 1)) / 0.65, 0, 1)
             : clamp(min(idx, root.line-last - idx) * root.line-step / root.line-ease, 0, 1);
         return e * e * (3 - 2 * e);
     }
@@ -327,7 +338,9 @@ export component BarScopeView inherits Rectangle {
     }
 
     pure function line-tint(i: int) -> color {
-        return BarScope.ink(root.mark, (i + 0.5) / root.line-last);
+        return root.horizon
+            ? BarScope.stage-ink(root.mark, abs(2 * (i + 0.5) / root.line-last - 1))
+            : BarScope.ink(root.mark, (i + 0.5) / root.line-last);
     }
 
     // Each layer's last point starts no segment: 0 px wide, it draws nothing. No `visible` for
