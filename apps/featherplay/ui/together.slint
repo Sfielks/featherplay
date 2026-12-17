@@ -149,46 +149,56 @@ export component RoomPill inherits Rectangle {
     property <length> faces-w: root.busy || root.lost ? 16px : (root.shown == 0 ? 0px : 22px + (root.shown - 1) * 14px);
     height: Theme.top-control;
     width: root.compact ? root.faces-w + 14px : min(220px, 7px + root.faces-w + 8px + label.preferred-width + 16px);
-    border-radius: self.height / 2;
     property <color> ground: Theme.tonal(ta.pressed, ta.has-hover || Together.details-open);
-    background: root.ground;
     animate ground { duration: Theme.t-hover; }
     accessible-role: button;
     accessible-label: @tr("Listen together");
     accessible-description: Together.pill-label;
     accessible-action-default => { Together.details-open = !Together.details-open; }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { Together.details-open = !Together.details-open; }
-    }
-    if root.busy: Spinner {
-        x: root.compact ? (parent.width - self.width) / 2 : 10px;
-        y: (parent.height - self.height) / 2;
-    }
-    if root.lost: Icon {
-        x: root.compact ? (parent.width - self.width) / 2 : 10px;
-        y: (parent.height - self.height) / 2;
-        width: 16px;
-        height: 16px;
-        commands: Together.lost-icon;
-        stroke: Theme.text2;
-    }
-    for p[i] in !root.busy && !root.lost ? Together.people : []: Face {
-        visible: i < 3;
-        x: 7px + i * 14px;
-        y: (parent.height - self.height) / 2;
-        initial: p.initial;
-        tone: p.tone;
-        ring: root.ground;
-    }
-    label := Body {
-        visible: !root.compact;
-        x: 7px + root.faces-w + 8px + (root.busy || root.lost ? 3px : 0px);
-        width: max(0px, parent.width - self.x - 16px);
-        text: Together.pill-label;
-        font-weight: 600;
-        vertical-alignment: center;
-        overflow: elide;
+    // The pill and its press (the Lyrics pill's: 0.96, then the release spring back), on an
+    // element of its own: a root's animated `transform-scale` copies the whole component
+    // into each use.
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.ground;
+        transform-scale: ta.pressed ? Theme.press-scale : 1.0;
+        animate transform-scale {
+            duration: ta.pressed ? Theme.t-press : Theme.t-release;
+            easing: ta.pressed ? Curves.ease-out : Curves.release;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { Together.details-open = !Together.details-open; }
+        }
+        if root.busy: Spinner {
+            x: root.compact ? (parent.width - self.width) / 2 : 10px;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.lost: Icon {
+            x: root.compact ? (parent.width - self.width) / 2 : 10px;
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            commands: Together.lost-icon;
+            stroke: Theme.text2;
+        }
+        for p[i] in !root.busy && !root.lost ? Together.people : []: Face {
+            visible: i < 3;
+            x: 7px + i * 14px;
+            y: (parent.height - self.height) / 2;
+            initial: p.initial;
+            tone: p.tone;
+            ring: root.ground;
+        }
+        label := Body {
+            visible: !root.compact;
+            x: 7px + root.faces-w + 8px + (root.busy || root.lost ? 3px : 0px);
+            width: max(0px, parent.width - self.x - 16px);
+            text: Together.pill-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
 }
 
