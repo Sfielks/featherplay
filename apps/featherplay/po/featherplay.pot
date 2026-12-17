@@ -560,23 +560,23 @@ msgstr ""
 msgid "Sign in"
 msgstr ""
 
-#: src/app.rs:804
+#: src/app.rs:807
 msgid "Signed in, but Windows couldn't save it for next time."
 msgstr ""
 
-#: src/app.rs:806
+#: src/app.rs:809
 msgid "Signed in, but the login keychain didn't save it for next time."
 msgstr ""
 
-#: src/app.rs:808
+#: src/app.rs:811
 msgid "Signed in, but the keyring didn't save it for next time."
 msgstr ""
 
-#: src/app.rs:810
+#: src/app.rs:813
 msgid "Signed in for now: no keyring is running to save it."
 msgstr ""
 
-#: src/app.rs:855 ui/pages/about.slint:376
+#: src/app.rs:858 ui/pages/about.slint:376
 msgid "Copy diagnostics"
 msgstr ""
 
@@ -634,7 +634,7 @@ msgid "Unblocked {}."
 msgstr ""
 
 #: src/filters.rs:94 src/item_menu.rs:148 src/not_for_me.rs:153
-#: src/filters.rs:94 src/item_menu.rs:148 src/not_for_me.rs:153 src/saves.rs:196
+#: src/filters.rs:94 src/item_menu.rs:148 src/not_for_me.rs:153 src/saves.rs:204
 msgid "Undo"
 msgstr ""
 
@@ -3031,7 +3031,7 @@ msgstr ""
 msgid "Pick or add a Google account in the sign-in window"
 msgstr ""
 
-#: src/pages/sign_in.rs:333 src/pages/sign_in.rs:562 src/pages/sign_in.rs:636
+#: src/pages/sign_in.rs:333 src/pages/sign_in.rs:583 src/pages/sign_in.rs:657
 msgid "Checking the session…"
 msgstr ""
 
@@ -3039,7 +3039,7 @@ msgstr ""
 msgid "The sign-in window closed"
 msgstr ""
 
-#: src/pages/sign_in.rs:339 src/pages/sign_in.rs:558
+#: src/pages/sign_in.rs:339 src/pages/sign_in.rs:579
 msgid "It closed before you finished signing in. Try again when you're ready."
 msgstr ""
 
@@ -3057,59 +3057,59 @@ msgid ""
 "it's closed."
 msgstr ""
 
-#: src/pages/sign_in.rs:545
+#: src/pages/sign_in.rs:566
 msgid "Closing {}…"
 msgstr ""
 
-#: src/pages/sign_in.rs:580
+#: src/pages/sign_in.rs:601
 msgid "{} closed"
 msgstr ""
 
-#: src/pages/sign_in.rs:583
+#: src/pages/sign_in.rs:604
 msgid "{} closed after 15 minutes"
 msgstr ""
 
-#: src/pages/sign_in.rs:584
+#: src/pages/sign_in.rs:605
 msgid ""
 "featherplay closes it when it stays open that long, and found no sign-in in "
 "it. Try again when you're ready."
 msgstr ""
 
-#: src/pages/sign_in.rs:593
+#: src/pages/sign_in.rs:614
 msgid "{} isn't on this PC"
 msgstr ""
 
-#: src/pages/sign_in.rs:600
+#: src/pages/sign_in.rs:621
 msgid "{} didn't start"
 msgstr ""
 
-#: src/pages/sign_in.rs:604
+#: src/pages/sign_in.rs:625
 msgid "{} didn't let featherplay in"
 msgstr ""
 
-#: src/pages/sign_in.rs:606
+#: src/pages/sign_in.rs:627
 msgid "A setting on this PC may block it. Sign in with Google works without it."
 msgstr ""
 
-#: src/pages/sign_in.rs:608
+#: src/pages/sign_in.rs:629
 msgid ""
 "A setting on this PC may block it. Pasting from any browser works without it."
 msgstr ""
 
-#: src/pages/sign_in.rs:615
+#: src/pages/sign_in.rs:636
 msgid "featherplay couldn't read the sign-in from {}"
 msgstr ""
 
-#: src/pages/sign_in.rs:670
+#: src/pages/sign_in.rs:691
 msgid "Paste what you copied first."
 msgstr ""
 
-#: src/pages/sign_in.rs:673
+#: src/pages/sign_in.rs:694
 msgid ""
 "featherplay can't read that. Right-click the request and pick Copy as cURL."
 msgstr ""
 
-#: src/pages/sign_in.rs:681
+#: src/pages/sign_in.rs:702
 msgid ""
 "That isn't from a signed-in tab. Copy it again from music.youtube.com while "
 "you're signed in."
@@ -3719,11 +3719,11 @@ msgstr ""
 msgid "Couldn't delete {}."
 msgstr ""
 
-#: src/playlist_menu.rs:461 src/saves.rs:315
+#: src/playlist_menu.rs:461 src/saves.rs:339
 msgid "Removed {} from your library"
 msgstr ""
 
-#: src/playlist_menu.rs:465 src/saves.rs:323
+#: src/playlist_menu.rs:465 src/saves.rs:347
 msgid "Couldn't remove {}."
 msgstr ""
 
@@ -3773,39 +3773,39 @@ msgstr ""
 msgid "Plays next"
 msgstr ""
 
-#: src/saves.rs:108
+#: src/saves.rs:110
 msgid "Sign in to save albums to your library"
 msgstr ""
 
-#: src/saves.rs:111
+#: src/saves.rs:113
 msgid "Sign in to save playlists to your library"
 msgstr ""
 
-#: src/saves.rs:176
+#: src/saves.rs:181
 msgid "Sign in to subscribe to artists"
 msgstr ""
 
-#: src/saves.rs:195
+#: src/saves.rs:203
 msgid "Unsubscribed from {}"
 msgstr ""
 
-#: src/saves.rs:206
+#: src/saves.rs:214
 msgid "Couldn't subscribe to {}."
 msgstr ""
 
-#: src/saves.rs:208
+#: src/saves.rs:216
 msgid "Couldn't unsubscribe from {}."
 msgstr ""
 
-#: src/saves.rs:221
+#: src/saves.rs:229
 msgid "Sign in to save songs to your library"
 msgstr ""
 
-#: src/saves.rs:313
+#: src/saves.rs:337
 msgid "Saved {} to your library"
 msgstr ""
 
-#: src/saves.rs:321
+#: src/saves.rs:345
 msgid "Couldn't save {}."
 msgstr ""
 
