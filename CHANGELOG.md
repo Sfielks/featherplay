@@ -213,6 +213,9 @@ Notable changes to featherplay, newest first. The format follows
   offers Connect or Add token, and the scrobbles wait for it instead of being retried in vain
   until they aged out. ListenBrainz's queue keeps listens of any age (up to 20,000), since
   ListenBrainz takes them.
+- **No double scrobbles after changing a Last.fm key or ListenBrainz token mid-send**: queued
+  scrobbles on their way stay in the queue file until the service answers, and the new
+  connection neither sends them again nor queues them twice.
 
 ## [0.10.2] - 2026-12-14
 

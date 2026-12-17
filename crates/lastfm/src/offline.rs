@@ -68,9 +68,22 @@ impl OfflineQueue {
         self.items.drain(..n).collect()
     }
 
-    /// Puts a batch `take_batch` gave back at the front, where it came from.
-    pub fn put_back(&mut self, batch: Vec<PendingScrobble>) {
-        self.items.splice(..0, batch);
+    /// `take_batch` without the taking: the batch stays queued (and saved) until its
+    /// reply says it was taken (`remove`).
+    pub fn peek_batch(&mut self, now: i64) -> Vec<PendingScrobble> {
+        self.items.retain(|s| now - s.timestamp <= MAX_AGE_S);
+        self.peek_batch_any_age()
+    }
+
+    /// `take_batch_any_age` without the taking.
+    pub fn peek_batch_any_age(&self) -> Vec<PendingScrobble> {
+        self.items[..self.items.len().min(MAX_BATCH)].to_vec()
+    }
+
+    /// Removes `batch`'s scrobbles (a batch `peek_batch` gave that the service took), where
+    /// they are now.
+    pub fn remove(&mut self, batch: &[PendingScrobble]) {
+        self.items.retain(|s| !batch.contains(s));
     }
 
     pub fn len(&self) -> usize {

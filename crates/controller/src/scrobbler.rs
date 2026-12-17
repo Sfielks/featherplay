@@ -21,6 +21,7 @@
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::SystemTime;
 
 use featherplay_core::model::{Track, TrackId};
@@ -274,6 +275,9 @@ fn listen(s: &PendingScrobble) -> Listen {
 /// The outcome of one scrobble request.
 pub(crate) struct Sent {
     service: Service,
+    /// The `Sender::id` that sent it: replies to a sender that was since replaced (new
+    /// keys, a new token) reach its successor, which only settles the queue with them.
+    sender: u64,
     batch: Vec<PendingScrobble>,
     result: Outcome,
     /// From the offline queue (as opposed to a live scrobble).
@@ -286,11 +290,16 @@ pub(crate) type Reply = Arc<dyn Fn(Sent) + Send + Sync>;
 /// One service: its client and its offline queue.
 struct Sender {
     service: Service,
+    /// Unique in the process.
+    id: u64,
     client: Client,
+    /// The scrobbles waiting, a batch on its way included: it leaves the queue only when
+    /// its reply says it was taken, so the file has it until then.
     queue: OfflineQueue,
     path: PathBuf,
-    /// A batch from the queue is on its way; don't take another.
-    flushing: bool,
+    /// A batch from the queue is on its way, sent by the sender with this id (this one, or
+    /// one it replaced); don't take another.
+    flushing: Option<u64>,
     /// The service refused the key: scrobbles only queue, and nothing is sent.
     refused: bool,
     /// The service ended the session or refused the token: as `refused`, for this run.
@@ -306,12 +315,14 @@ impl Sender {
             service.name(),
             queue.len()
         );
+        static NEXT: AtomicU64 = AtomicU64::new(1);
         Sender {
             service,
+            id: NEXT.fetch_add(1, AtomicOrdering::Relaxed),
             client,
             queue,
             path,
-            flushing: false,
+            flushing: None,
             refused: false,
             signed_out: false,
             reply,
@@ -329,17 +340,19 @@ impl Sender {
         if self.stopped() {
             return;
         }
-        let (client, reply, service, name) = (
+        let (client, reply, service, name, sender) = (
             self.client.clone(),
             self.reply.clone(),
             self.service,
             self.service.name(),
+            self.id,
         );
         crate::task::spawn_detached(async move {
             if let Err((fate, e)) = client.now_playing(&s).await {
                 if matches!(fate, Fate::KeyRefused | Fate::SignedOut) {
                     reply(Sent {
                         service,
+                        sender,
                         batch: Vec::new(),
                         result: Err((fate, e)),
                         flush: false,
@@ -362,13 +375,13 @@ impl Sender {
     }
 
     fn flush(&mut self) {
-        if self.flushing || self.stopped() {
+        if self.flushing.is_some() || self.stopped() {
             return;
         }
         let batch = match self.service {
-            Service::Lastfm => self.queue.take_batch(unix(SystemTime::now())),
+            Service::Lastfm => self.queue.peek_batch(unix(SystemTime::now())),
             // ListenBrainz takes listens of any age.
-            Service::ListenBrainz => self.queue.take_batch_any_age(),
+            Service::ListenBrainz => self.queue.peek_batch_any_age(),
         };
         if batch.is_empty() {
             return;
@@ -378,23 +391,28 @@ impl Sender {
             self.service.name(),
             batch.len()
         );
-        self.flushing = true;
+        self.flushing = Some(self.id);
         self.send(batch, true);
     }
 
-    /// A failed batch goes (back) into the queue. `Some` when this reply is the first to
-    /// say the key is refused or the session ended.
+    /// A batch from the queue leaves it when taken or dropped; a live scrobble that failed
+    /// joins it. `Some` when this reply is the first to say the key is refused or the
+    /// session ended (only for this sender's own requests).
     fn sent(&mut self, sent: Sent) -> Option<Fate> {
         let name = self.service.name();
-        if sent.flush {
-            self.flushing = false;
+        let own = sent.sender == self.id;
+        let flushed = sent.flush && self.flushing == Some(sent.sender);
+        if flushed {
+            self.flushing = None;
         }
         match sent.result {
             Ok(()) => {
                 log!("{name}: {} scrobble(s) sent", sent.batch.len());
                 if sent.flush {
-                    // The batch left the queue only in memory until now.
+                    self.queue.remove(&sent.batch);
                     self.save();
+                }
+                if flushed {
                     self.flush();
                 }
             }
@@ -409,6 +427,9 @@ impl Sender {
                     sent.batch.len()
                 );
                 self.keep(sent.batch, sent.flush);
+                if !own {
+                    return None;
+                }
                 let flag = if fate == Fate::KeyRefused {
                     &mut self.refused
                 } else {
@@ -425,6 +446,7 @@ impl Sender {
                     sent.batch.len()
                 );
                 if sent.flush {
+                    self.queue.remove(&sent.batch);
                     self.save();
                 }
             }
@@ -439,28 +461,30 @@ impl Sender {
         None
     }
 
-    /// Queues a batch that wasn't taken, and saves the queue. A batch from the queue goes
-    /// back at the front, where the oldest are, in order.
+    /// Queues a live scrobble that wasn't taken, and saves the queue. A batch from the
+    /// queue is still in it, in its place.
     fn keep(&mut self, batch: Vec<PendingScrobble>, from_queue: bool) {
-        if batch.is_empty() {
+        if batch.is_empty() || from_queue {
             return;
         }
-        if from_queue {
-            self.queue.put_back(batch);
-        } else {
-            for s in batch {
-                self.queue.push(s);
-            }
+        for s in batch {
+            self.queue.push(s);
         }
         self.save();
     }
 
     fn send(&self, batch: Vec<PendingScrobble>, flush: bool) {
-        let (client, reply, service) = (self.client.clone(), self.reply.clone(), self.service);
+        let (client, reply, service, sender) = (
+            self.client.clone(),
+            self.reply.clone(),
+            self.service,
+            self.id,
+        );
         crate::task::spawn_detached(async move {
             let result = client.submit(&batch).await;
             reply(Sent {
                 service,
+                sender,
                 batch,
                 result,
                 flush,
@@ -522,9 +546,19 @@ impl Scrobblers {
         self.other_media = settings.scrobble_other_media;
     }
 
-    /// Keeps the current track's alternates from the scrobblers these replace.
+    /// Keeps the current track's alternates from the scrobblers these replace, and which
+    /// queued batches are still on their way: their replies settle the new queues (loaded
+    /// with those batches still in them), and no copy is sent meanwhile.
     pub fn carry_over(&mut self, old: &mut Scrobblers) {
         self.current = old.current.take();
+        for (new, old) in [
+            (&mut self.lastfm, &old.lastfm),
+            (&mut self.listenbrainz, &old.listenbrainz),
+        ] {
+            if let (Some(new), Some(old)) = (new, old) {
+                new.flushing = old.flushing;
+            }
+        }
     }
 
     pub fn is_on(&self) -> bool {
@@ -1011,6 +1045,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(home);
     }
 
+    /// The scrobblers restart (a new key or token) while a queued batch is on its way: the
+    /// new sender, loaded with that batch still queued, doesn't send it again, and the old
+    /// request's reply takes it off the queue.
+    #[tokio::test]
+    async fn a_restart_during_a_flush_sends_the_batch_once() {
+        let home = crate::test_home("lastfm-restart-flush");
+        let paths = Paths::from_home(&home);
+        let path = paths.config.join("scrobble-queue.json");
+        let mut queue = OfflineQueue::default();
+        for n in 0..3 {
+            queue.push(pending(n));
+        }
+        queue.save(&path).unwrap();
+        let (url, calls) = stub_server("200 OK", "application/json", r#"{"scrobbles":{}}"#);
+        let (mut old, rx) = connected(&paths, "k", KeySource::User, &url);
+        old.flush();
+        let (sent, _rx) = tokio::task::spawn_blocking(move || (rx.recv().unwrap(), rx))
+            .await
+            .unwrap();
+        assert_eq!(queued(&paths), 3, "on disk until its reply");
+
+        let (mut new, new_rx) = connected(&paths, "k", KeySource::User, &url);
+        new.carry_over(&mut old);
+        new.flush();
+        assert_eq!(new.sent(sent), None);
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(new_rx.try_recv().is_err(), "sent again");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(queued(&paths), 0);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn a_new_user_key_is_tried_again_and_a_sign_in_refusal_is_not_told() {
         let home = crate::test_home("lastfm-forgive");
@@ -1175,8 +1241,10 @@ mod tests {
             duration_s: Some(200),
             video_id: Some("vid1".into()),
         };
+        let sender = s.lastfm.as_ref().unwrap().id;
         s.sent(Sent {
             service: Service::Lastfm,
+            sender,
             batch: vec![pending],
             result: Err((Fate::Retry, "network down".into())),
             flush: false,
