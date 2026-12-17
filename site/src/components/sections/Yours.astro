@@ -136,7 +136,8 @@ import Note from "../Note.astro";
     border-radius: var(--r-small);
     object-fit: cover;
     pointer-events: none;
-    box-shadow: 0 1px 2px var(--shade-1), 0 4px 12px var(--shade-2);
+    /* A hairline first: a white cover (Love is War's, RAY's centre) keeps its edge on the panel. */
+    box-shadow: 0 0 0 1px light-dark(rgb(70 48 24 / 0.12), rgb(255 255 255 / 0.06)), 0 1px 2px var(--shade-1), 0 4px 12px var(--shade-2);
   }
   .swatch:has(input:checked) img {
     box-shadow:
