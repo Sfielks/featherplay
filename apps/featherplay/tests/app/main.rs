@@ -99,6 +99,7 @@ mod discord_card;
 mod drawing;
 mod elision_weight;
 mod field_swap;
+mod filtered_rows;
 mod first_frames;
 mod fonts_let_go;
 mod glyph_fallback;

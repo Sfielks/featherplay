@@ -1,10 +1,11 @@
 // Settings' Playback section: What plays, Between songs, the Sleep timer (an expander holding
 // its Fade out), Speed and volume, Connection, and Listen together's defaults.
-import { Pill, TextLink } from "../../parts.slint";
+import { Body, Pill, TextLink } from "../../parts.slint";
+import { Theme } from "../../theme.slint";
 import { Player } from "../../player.slint";
 import { Together } from "../../together.slint";
 import { SettingId, SettingKey, SettingsData } from "data.slint";
-import { ExpanderBody, ExpandSwitch, Field, Group, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
+import { ExpandButton, ExpanderBody, ExpandSwitch, Field, Group, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
 
 export component PlaybackSection inherits Group {
     title: @tr("Playback");
@@ -47,6 +48,45 @@ export component PlaybackSection inherits Group {
             detail: @tr("Playlists, albums and radio move past songs you've disliked. A song you pick yourself still plays.");
             key: SettingKey.skip-disliked;
             checked: SettingsData.skip-disliked;
+        }
+        ToggleRow {
+            label: @tr("Skip explicit songs");
+            search: SettingId.skip-explicit;
+            detail: @tr("Playlists, albums and radio move past songs YouTube marks explicit, and lists show them dimmed. A song you pick yourself still plays.");
+            key: SettingKey.skip-explicit;
+            checked: SettingsData.skip-explicit;
+        }
+        SettingRow {
+            label: @tr("Blocked artists");
+            search: SettingId.blocked-artists;
+            detail: SettingsData.blocked-artists.length > 0 ? @tr("Their songs are skipped and shown dimmed. Block an artist from a song's menu or the artist's page.")
+                : @tr("None yet. Block an artist from a song's menu or the artist's page.");
+            if SettingsData.blocked-artists.length > 0: HorizontalLayout {
+                spacing: Theme.s2;
+                Body {
+                    text: @tr("{n} artist" | "{n} artists" % SettingsData.blocked-artists.length);
+                    color: Theme.text2;
+                    vertical-alignment: center;
+                }
+                ExpandButton {
+                    label: @tr("Blocked artists");
+                    open: blocked.open;
+                    clicked => { blocked.flip(); }
+                }
+            }
+        }
+        blocked := ExpanderBody {
+            search: SettingId.blocked-artists;
+            on: SettingsData.blocked-artists.length > 0;
+            start-open: false;
+            for name[i] in SettingsData.blocked-artists: SettingRow {
+                child: true;
+                label: name;
+                TextLink {
+                    text: @tr("Unblock");
+                    clicked => { SettingsData.unblock-artist(i); }
+                }
+            }
         }
     }
     Topic {

@@ -2,7 +2,7 @@
 // Generic building blocks stay in parts.slint; these are the page-level ones.
 // The skeletons are in `content/skeletons.slint` and the card grid in `content/grid.slint`.
 import { Theme, Curves, Icons } from "../theme.slint";
-import { TrackRow, CardItem, ItemKind, Icon, Display, Body, Cover, CoverPlay, IconButton, Pill, HoverIntent, Bands, Refused, RowsShown, ShownRows, SongList } from "../parts.slint";
+import { TrackRow, CardItem, ItemKind, Icon, Display, Body, Cover, CoverPlay, IconButton, Pill, HoverIntent, Bands, Refused, Filtered, RowsShown, ShownRows, SongList } from "../parts.slint";
 import { ListView } from "../list_view.slint";
 import { SongMenu } from "../song_menu.slint";
 import { Nav, PageKind } from "../nav.slint";
@@ -363,7 +363,10 @@ export component SongListRow inherits Rectangle {
     // YouTube refuses the song now (`Refused`): greyed as in `SongRow`, the second line
     // saying why while hovered. A double-click still tries it.
     property <bool> refused: Refused.changes >= 0 && Refused.has(root.track.id);
-    property <float> alpha: root.refused ? 0.45 : 1.0;
+    // The listening filters skip it (`Filtered`): dimmed the same, and why on hover.
+    property <string> filtered: Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
+    property <string> why-text: root.refused ? @tr("YouTube won't play this song in featherplay right now") : root.filtered;
+    property <float> alpha: root.refused || root.filtered != "" ? 0.45 : 1.0;
     height: Theme.row-h;
     HoverIntent {
         hovered: root.hovered && !root.track.playing;
@@ -378,7 +381,7 @@ export component SongListRow inherits Rectangle {
     accessible-label: root.track.title + ", " + root.track.artist;
     accessible-item-selectable: root.pickable;
     accessible-item-selected: root.pickable && root.track.selected;
-    accessible-description: root.refused ? @tr("YouTube won't play this song in featherplay right now") : "";
+    accessible-description: root.why-text;
     // The tile and all on it, dimmed while the row is lifted in a drag. The opacity sits here,
     // not on the root: Slint copies a component whose root has one into each place it's used,
     // and this row is used in seven.
@@ -473,8 +476,8 @@ export component SongListRow inherits Rectangle {
                 color: root.lit.title.hit != "" ? transparent : Theme.text1.transparentize(1 - root.alpha);
             }
             artist := Body {
-                property <bool> why: root.refused && root.hovered;
-                text: self.why ? @tr("YouTube won't play this song in featherplay right now") : root.track.artist;
+                property <bool> why: root.why-text != "" && root.hovered;
+                text: self.why ? root.why-text : root.track.artist;
                 font-size: Theme.t-meta;
                 color: self.why ? Theme.text2 : root.lit.artist.hit != "" ? transparent : Theme.text2.transparentize(1 - root.alpha);
             }

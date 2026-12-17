@@ -16,6 +16,7 @@ export struct TrackRow {
     liked: bool,
     playing: bool,      // the current track
     selected: bool,     // picked on one of the account's own playlists, to move it
+    explicit: bool,     // YouTube Music marks it explicit
 }
 
 export enum ItemKind { album, artist, playlist, song }
@@ -31,6 +32,14 @@ export global RowHover {
 export global Refused {
     in property <int> changes;
     pure callback has(string /* videoId */) -> bool;
+}
+
+// The listening filters (`src/filters.rs`): why a song row is skipped when moving on (its
+// main artist blocked, explicit with "Skip explicit songs" on), "" when it isn't. The rows
+// show those dimmed as refused ones, saying why on hover. Asked again when `changes` moves.
+export global Filtered {
+    in property <int> changes;
+    pure callback why(string /* artist-id */, string /* artist */, bool /* explicit */) -> string;
 }
 
 // Reports `id` to `RowHover` once the row has been hovered for 120 ms, or at once when it's

@@ -95,6 +95,7 @@ fn page_id(id: &str) -> Option<&str> {
 /// Track `t`'s row as the `i`th of its list (numbered `i + 1`).
 pub fn to_row(t: &Track, i: usize) -> TrackRow {
     TrackRow {
+        explicit: t.explicit,
         id: t.id.0.as_str().into(),
         index: slint::format!("{}", i + 1),
         title: shown(&t.display_title()),

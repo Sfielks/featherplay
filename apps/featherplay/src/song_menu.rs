@@ -221,6 +221,7 @@ pub fn init(ctx: &Rc<Ctx>) {
         menu.set_library(KNOWN.with_borrow(|k| {
             crate::saves::song_state(&id, k.get(id.as_str()).and_then(|t| t.0.library.as_deref()))
         }));
+        crate::filters::menu_opened(&menu, &menu.get_track(), find(&id).as_ref());
         crate::pages::stats::menu_line(&c, id.to_string());
     });
 

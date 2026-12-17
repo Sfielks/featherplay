@@ -7,6 +7,7 @@ export enum SettingKey {
     prefer-song-versions,
     skip-non-music,
     skip-disliked,
+    skip-explicit,
     sponsorblock,
     scrobbling,
     scrobble,
@@ -175,6 +176,8 @@ export enum SettingId {
     skip-non-music,
     sponsorblock,
     skip-disliked,
+    skip-explicit,
+    blocked-artists,
     skip-silence,
     crossfade,
     fade-on-skip,
@@ -359,6 +362,9 @@ export global SettingsData {
     // The Streaming quality: 0 High, 1 Standard.
     in property <int> streaming-quality: 0;
     in property <bool> skip-disliked: true;
+    in property <bool> skip-explicit;
+    // The blocked artists' names, oldest first (`src/filters.rs`).
+    in property <[string]> blocked-artists;
     in property <bool> sponsorblock;
     // "System default" first, then the output devices by name, and each one's adapter (or
     // "Not connected") for the second line in its menu, "" for none.
@@ -582,6 +588,8 @@ export global SettingsData {
     in property <bool> youtube-proxied;
 
     callback toggled(SettingKey, bool);
+    // Blocked artists' Unblock: the `blocked-artists` index.
+    callback unblock-artist(int);
     // "Forget suggestions": Shortcuts forgets the plays it learned from and what was removed.
     callback forget-suggestions();
     // "Clear listening stats", confirmed: every play kept on this PC goes.

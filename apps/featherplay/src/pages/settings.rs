@@ -600,6 +600,8 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_toggled(move |key, on| toggled(&c, key, on));
     let c = ctx.clone();
+    data.on_unblock_artist(move |i| crate::filters::unblock_at(&c, i));
+    let c = ctx.clone();
     data.on_forget_suggestions(move || {
         crate::sidebar::forget_suggestions(&c);
         c.toast(tr!("Shortcuts forgot what you played"));
@@ -929,6 +931,7 @@ fn show(ctx: &Ctx) {
     show_speed(ctx, s.playback_speed);
     data.set_streaming_quality(streaming_quality_index(s.streaming_quality));
     data.set_skip_disliked(s.skip_disliked);
+    data.set_skip_explicit(s.skip_explicit);
     data.set_sponsorblock(s.sponsorblock);
     data.set_scrobbling(s.scrobbling);
     data.set_scrobble(s.lastfm_enabled);
@@ -1214,6 +1217,10 @@ fn toggled(ctx: &Rc<Ctx>, key: SettingKey, on: bool) {
         SettingKey::SkipDisliked => {
             data.set_skip_disliked(on);
             Change::SkipDisliked(on)
+        }
+        SettingKey::SkipExplicit => {
+            data.set_skip_explicit(on);
+            Change::SkipExplicit(on)
         }
         SettingKey::FadeOnSkip => {
             data.set_fade_on_skip(on);

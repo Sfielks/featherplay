@@ -55,7 +55,9 @@ fn topic(id: SettingId) -> usize {
         | S::Autoplay
         | S::SkipNonMusic
         | S::Sponsorblock
-        | S::SkipDisliked => 0,
+        | S::SkipDisliked
+        | S::SkipExplicit
+        | S::BlockedArtists => 0,
         S::SkipSilence | S::Crossfade | S::FadeOnSkip => 1,
         S::SleepTimer | S::SleepFade => 2,
         S::PlaybackSpeed | S::VolumeStep => 3,
@@ -196,6 +198,20 @@ fn table() -> Vec<Row> {
             tr!("Skip songs I've disliked"),
             &[],
             tr!("search keywords" => "dislike, thumbs down"),
+        ),
+        row(
+            SettingId::SkipExplicit,
+            0,
+            tr!("Skip explicit songs"),
+            &[],
+            tr!("search keywords" => "explicit, clean, parental, filter"),
+        ),
+        row(
+            SettingId::BlockedArtists,
+            0,
+            tr!("Blocked artists"),
+            &[],
+            tr!("search keywords" => "block, ban, hide, unblock, filter, artist"),
         ),
         row(
             SettingId::SkipSilence,
@@ -1027,6 +1043,12 @@ impl View {
             }
             S::SkipDisliked => tr!(
                 "Playlists, albums and radio move past songs you've disliked. A song you pick yourself still plays."
+            ),
+            S::SkipExplicit => tr!(
+                "Playlists, albums and radio move past songs YouTube marks explicit, and lists show them dimmed. A song you pick yourself still plays."
+            ),
+            S::BlockedArtists => tr!(
+                "Their songs are skipped and shown dimmed. Block an artist from a song's menu or the artist's page."
             ),
             S::SkipSilence => tr!(
                 "Skips the silence before a song starts and after it ends. Everywhere also shortens silences of 2 seconds or more inside a song."

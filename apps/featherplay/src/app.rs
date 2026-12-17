@@ -734,6 +734,7 @@ pub fn wire(ctx: &Rc<Ctx>, ui: &AppWindow) {
     crate::lastfm_note::init(ctx);
     toast::init(ctx);
     refused::init(ctx);
+    crate::filters::init(ctx);
     pages::init(ctx);
     // After the settings: the saved name and room defaults.
     crate::together::init(ctx);
@@ -865,6 +866,7 @@ pub fn on_event(ev: UiEvent) {
         UiEvent::Silences(marks) => bar::show_silences(&ctx, &marks),
         UiEvent::Sleep(state) => crate::sleep::apply(&ctx, state),
         UiEvent::Refused(ids) => refused::show(&ctx, &ids),
+        UiEvent::Filters(f) => crate::filters::show(&ctx, f),
         UiEvent::PastListens(p) => pages::stats::past_listens(&ctx, &p),
         UiEvent::Played {
             place,

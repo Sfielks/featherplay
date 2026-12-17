@@ -55,7 +55,12 @@ pub fn init(ctx: &Rc<Ctx>) {
         menu.set_pinned(place.is_some());
         menu.set_can_left(place.is_some_and(|(at, _)| at > 0));
         menu.set_can_right(place.is_some_and(|(at, n)| at + 1 < n));
+        menu.set_blocked(
+            item.kind == ItemKind::Artist && crate::filters::is_blocked(&artist_of(&item)),
+        );
     });
+    let c = ctx.clone();
+    menu.on_block(move |item, on| crate::filters::block(&c, artist_of(&item), on));
     // A song's card: the song menu, with the remembered song's row.
     let c = ctx.clone();
     menu.on_song(move |item, x, y, top| {
@@ -143,4 +148,12 @@ fn remove(ctx: &Rc<Ctx>, item: &CardItem) {
         tr!("Undo"),
         move |c| sidebar::hide(c, kind, &id, false),
     );
+}
+
+/// An artist card's artist, as the filters name it.
+fn artist_of(item: &CardItem) -> featherplay_core::model::ArtistRef {
+    featherplay_core::model::ArtistRef {
+        id: Some(featherplay_core::model::ArtistId(item.id.to_string())),
+        name: item.title.to_string(),
+    }
 }

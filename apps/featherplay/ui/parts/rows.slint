@@ -1,7 +1,7 @@
 // Rows: the song row with a cover, the numbered track row, and the rows of a choice list.
 import { Theme, Icons, Curves } from "../theme.slint";
 import { Player } from "../player.slint";
-import { TrackRow, HoverIntent, Refused } from "items.slint";
+import { TrackRow, HoverIntent, Refused, Filtered } from "items.slint";
 import { Icon, Body, TextLink } from "text.slint";
 import { Cover, CoverPlay, PlayingMark } from "covers.slint";
 import { IconButton } from "buttons.slint";
@@ -25,7 +25,10 @@ export component SongRow inherits Rectangle {
     // YouTube refuses the song now (`Refused`): greyed as `ChoiceRow.dimmed` is, and the
     // second line says why while hovered. A click still tries it.
     property <bool> refused: Refused.changes >= 0 && Refused.has(root.track.id);
-    property <float> alpha: root.refused ? 0.45 : 1.0;
+    // The listening filters skip it (`Filtered`): dimmed the same, and why on hover.
+    property <string> filtered: Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
+    property <string> why-text: root.refused ? @tr("YouTube won't play this song in featherplay right now") : root.filtered;
+    property <float> alpha: root.refused || root.filtered != "" ? 0.45 : 1.0;
     height: Theme.row-h;
     border-radius: Theme.r-m;
     HoverIntent {
@@ -41,7 +44,7 @@ export component SongRow inherits Rectangle {
     border-color: Theme.current-row-edge;
     accessible-role: list-item;
     accessible-label: root.track.title + ", " + root.track.artist;
-    accessible-description: root.refused ? @tr("YouTube won't play this song in featherplay right now") : "";
+    accessible-description: root.why-text;
     Rectangle {
         border-radius: parent.border-radius;
         background: root.selected ? transparent : Theme.state(ta.pressed, ta.has-hover);
@@ -108,8 +111,8 @@ export component SongRow inherits Rectangle {
             color: Theme.text1.transparentize(1 - root.alpha);
         }
         Body {
-            property <bool> why: root.refused && ta.has-hover;
-            text: self.why ? @tr("YouTube won't play this song in featherplay right now") : root.track.artist;
+            property <bool> why: root.why-text != "" && ta.has-hover;
+            text: self.why ? root.why-text : root.track.artist;
             font-size: Theme.t-meta;
             color: self.why ? Theme.text2 : Theme.text2.transparentize(1 - root.alpha);
         }
@@ -155,8 +158,11 @@ export component TrackListRow inherits Rectangle {
     // YouTube refuses the song now (`Refused`): greyed as `ChoiceRow.dimmed` is, and why
     // shows after the title while hovered. A click still tries it.
     property <bool> refused: Refused.changes >= 0 && Refused.has(root.track.id);
-    property <float> alpha: root.refused ? 0.45 : 1.0;
-    property <bool> why-shown: root.refused && root.hovered;
+    // The listening filters skip it (`Filtered`): dimmed the same, and why on hover.
+    property <string> filtered: Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
+    property <string> why-text: root.refused ? @tr("YouTube won't play this song in featherplay right now") : root.filtered;
+    property <float> alpha: root.refused || root.filtered != "" ? 0.45 : 1.0;
+    property <bool> why-shown: root.why-text != "" && root.hovered;
     property <length> title-room: root.width - 64px - root.right-w - root.artist-w;
     // Album rows have no cover: 48 px.
     height: Theme.track-row-h;
@@ -178,7 +184,7 @@ export component TrackListRow inherits Rectangle {
     background: root.track.playing ? Theme.playing-row : transparent;
     accessible-role: list-item;
     accessible-label: root.track.title;
-    accessible-description: root.refused ? @tr("YouTube won't play this song in featherplay right now") : "";
+    accessible-description: root.why-text;
     Rectangle {
         border-radius: parent.border-radius;
         background: Theme.state(ta.pressed || cell.pressed, root.hovered);
@@ -292,7 +298,7 @@ export component TrackListRow inherits Rectangle {
         width: root.why-shown ? min(self.preferred-width, root.title-room * 0.6) : 0px;
         height: parent.height;
         visible: root.why-shown;
-        text: @tr("YouTube won't play this song in featherplay right now");
+        text: root.why-text;
         font-size: Theme.t-meta;
         color: Theme.text2;
         vertical-alignment: center;
