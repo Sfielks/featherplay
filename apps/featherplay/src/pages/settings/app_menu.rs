@@ -37,6 +37,14 @@ pub(super) fn show(ctx: &Rc<Ctx>) {
     if ctx.catalog.fixtures().is_some() || running_appimage().is_none() {
         return;
     }
+    // The row is there from the page's first frame; the switch follows the files.
+    if let Some(ui) = ctx.window() {
+        let data = ui.global::<SettingsData>();
+        if !data.get_offer_app_menu() {
+            data.set_offer_app_menu(true);
+            super::search::refresh(&ui);
+        }
+    }
     let generation = next_generation();
     ctx.load_for_page(
         move |_| async move {
@@ -60,7 +68,6 @@ pub(super) fn show(ctx: &Rc<Ctx>) {
                             file.display()
                         );
                     }
-                    data.set_offer_app_menu(true);
                     data.set_in_app_menu(state == State::On);
                     data.set_app_menu_by_other(matches!(state, State::ByOtherApp(_)));
                     super::search::refresh(ui);
