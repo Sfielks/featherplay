@@ -25,5 +25,17 @@ export function parseRoomCode(input: string): string | null {
   return `${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;
 }
 
+/** The code in a page address's fragment (`#ABCD-2345`, percent-encoded or not); null when
+ *  there's none or its encoding is broken. */
+export function hashRoomCode(hash: string): string | null {
+  let s = hash.replace(/^#/, "");
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+  return parseRoomCode(s);
+}
+
 /** The link that opens featherplay at the room, where featherplay registered it. */
 export const appLink = (code: string) => `featherplay://join/${code}`;

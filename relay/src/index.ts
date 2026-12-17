@@ -116,7 +116,8 @@ export default {
       }
       return json(503, { error: "busy" });
     }
-    const code = normalizeCode(decodeURIComponent(m[1]));
+    // Broken percent-encoding is a wrong code like any other: a 404 that counts below.
+    const code = normalizeCode(decoded(m[1]) ?? "");
     const res = code
       ? await rooms.getByName(code).fetch(forRoom(req, code, peek ? "peek" : "join"))
       : json(404, { error: "no_room" });
@@ -132,6 +133,15 @@ export default {
     return res;
   },
 } satisfies ExportedHandler<Env>;
+
+/** `raw` percent-decoded, or null when its encoding is broken. */
+function decoded(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
 
 function forRoom(req: Request, code: string, op: string): Request {
   const r = new Request(req);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CODE_DIGITS, CODE_LETTERS, appLink, parseRoomCode } from "../../src/data/room";
+import { CODE_DIGITS, CODE_LETTERS, appLink, hashRoomCode, parseRoomCode } from "../../src/data/room";
 
 // The app's own cases (crates/integrations/src/together.rs), so the page and the app read
 // the same links the same way.
@@ -33,6 +33,13 @@ describe("room codes", () => {
       expect(parseRoomCode(code.toLowerCase().replace("-", " "))).toBe(code);
       expect(parseRoomCode(`https://featherplay.candygoogy.dev/join/${code}#x`)).toBe(code);
     }
+  });
+
+  it("reads a code from the address's fragment, and nothing from a broken one", () => {
+    expect(hashRoomCode("#ABCD-2345")).toBe("ABCD-2345");
+    expect(hashRoomCode("#abcd%202345")).toBe("ABCD-2345");
+    expect(hashRoomCode("")).toBeNull();
+    for (const bad of ["#%", "#%E0%A4%A", "#ABCD-2345%"]) expect(hashRoomCode(bad), bad).toBeNull();
   });
 
   it("opens the app with its own scheme", () => {

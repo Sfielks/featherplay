@@ -253,6 +253,24 @@ describe("opening", () => {
     expect(statuses.at(-1)).toBe(429);
   });
 
+  it("answers a code with broken percent-encoding like any wrong code, and counts it", async () => {
+    const headers = { "CF-Connecting-IP": "198.51.100.23" };
+    const bad = await exports.default.fetch("https://relay.test/v1/rooms/%E0%A4%A?protocol=1", {
+      headers: { Upgrade: "websocket" },
+    });
+    expect(bad.status).toBe(404);
+    expect(await bad.json()).toEqual({ error: "no_room" });
+    const statuses: number[] = [];
+    for (let i = 0; i < 13; i++) {
+      const res = await exports.default.fetch("https://relay.test/v1/rooms/%/peek?protocol=1", {
+        headers,
+      });
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
   it("counts wrong codes from one IPv6 /64 together, whichever address of it tries", async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 13; i++) {
