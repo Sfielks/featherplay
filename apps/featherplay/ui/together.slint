@@ -88,7 +88,7 @@ export global Together {
     // in a lost room: the guest plays alone there.
     out property <bool> controls-hidden: root.in-room && !root.host && !root.everyone && root.phase != 3;
     callback copy-link();
-    // Who can pause and skip: 0 only the host, 1 everyone (in the room, and the default).
+    // Who can pause and skip in the room: 0 only the host (the default), 1 everyone.
     callback pick-control(int);
     callback set-skip(bool);
     callback set-lock(bool);
