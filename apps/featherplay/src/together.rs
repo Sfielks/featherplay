@@ -35,6 +35,9 @@ struct Shown {
     view: Option<TogetherView>,
     /// The code the confirm would join.
     asked: Option<String>,
+    /// Join's box was cancelled while its code was being looked up: the answer, when it
+    /// comes, opens no confirm and says no error.
+    look_dropped: bool,
 }
 
 thread_local! {
@@ -81,12 +84,16 @@ pub fn init(ctx: &Rc<Ctx>) {
     t.on_join_confirmed(move || join_confirmed(&c));
     let c = ctx.clone();
     t.on_cancel_join(move || {
-        SHOWN.with(|s| s.borrow_mut().asked = None);
-        if let Some(ui) = c.window() {
-            let t = ui.global::<Together>();
-            t.set_join(0);
-            t.set_joining(false);
-        }
+        let Some(ui) = c.window() else { return };
+        let t = ui.global::<Together>();
+        let looking = t.get_join() == 1 && t.get_joining();
+        SHOWN.with(|s| {
+            let mut s = s.borrow_mut();
+            s.asked = None;
+            s.look_dropped = looking;
+        });
+        t.set_join(0);
+        t.set_joining(false);
     });
     let c = ctx.clone();
     t.on_name_committed(move |name| name_committed(&c, &name));
@@ -164,6 +171,7 @@ fn look(ctx: &Ctx, text: &str) {
     let t = ui.global::<Together>();
     t.set_join_error(SharedString::new());
     t.set_joining(true);
+    SHOWN.with(|s| s.borrow_mut().look_dropped = false);
     ctx.send(Action::Together(TogetherAction::Look(
         text.trim().to_string(),
     )));
@@ -443,6 +451,21 @@ fn minutes(left: Duration) -> String {
 pub fn notice(ctx: &Ctx, notice: TogetherNotice) {
     let Some(ui) = ctx.window() else { return };
     let t = ui.global::<Together>();
+    // The answer to a look cancelled with Join's box: dropped.
+    if matches!(
+        notice,
+        TogetherNotice::Ask(_)
+            | TogetherNotice::Unavailable
+            | TogetherNotice::NoRoom
+            | TogetherNotice::Full
+            | TogetherNotice::Locked
+            | TogetherNotice::Removed
+            | TogetherNotice::RateLimited
+            | TogetherNotice::Update
+    ) && SHOWN.with(|s| std::mem::take(&mut s.borrow_mut().look_dropped))
+    {
+        return;
+    }
     let joining = t.get_join() == 1;
     let refused = |text: &str| {
         t.set_joining(false);

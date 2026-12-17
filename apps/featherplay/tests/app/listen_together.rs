@@ -167,6 +167,33 @@ fn a_join_goes_through_the_confirm_which_ignores_a_second_link() {
 }
 
 #[test]
+fn a_join_cancelled_while_its_code_is_looked_up_opens_no_confirm() {
+    let scene = playing();
+    let together = scene.ui.global::<Together>();
+    let look = |scene: &Scene| {
+        click(scene, "Play on");
+        click(scene, "Join a room");
+        together.set_join_text("ABCD-2345".into());
+        scene.settle();
+        click(scene, "Join");
+    };
+    look(&scene);
+    assert!(together.get_joining(), "not looking the code up");
+    click(&scene, "Cancel");
+    assert_eq!(together.get_join(), 0);
+    // The relay's answer comes after the box closed: no question pops up.
+    app::on_event(ask("Alex"));
+    scene.settle();
+    assert_eq!(together.get_join(), 0, "the cancelled join asked anyway");
+
+    // The next look is answered as usual.
+    look(&scene);
+    app::on_event(ask("Alex"));
+    scene.settle();
+    assert_eq!(together.get_join(), 2, "no confirm");
+}
+
+#[test]
 fn a_wrong_code_says_so_in_the_join_box() {
     let scene = playing();
     click(&scene, "Play on");
