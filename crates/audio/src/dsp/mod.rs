@@ -282,6 +282,17 @@ impl Bus {
         if self.channels < 2 || (self.stereo == [1.0, 1.0, 0.0] && target == self.stereo) {
             return;
         }
+        if self.stereo == target {
+            let [lg, rg, mono] = target;
+            let dry = 1.0 - mono;
+            for frame in self.scratch[..len].chunks_exact_mut(self.channels) {
+                let (l, r) = (frame[0], frame[1]);
+                let mid = 0.5 * (l + r);
+                frame[0] = (l * dry + mid * mono) * lg;
+                frame[1] = (r * dry + mid * mono) * rg;
+            }
+            return;
+        }
         let step = 1.0 / FADE_FRAMES as f32;
         let mut now = self.stereo;
         for frame in self.scratch[..len].chunks_exact_mut(self.channels) {
