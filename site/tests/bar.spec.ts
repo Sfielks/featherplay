@@ -114,8 +114,8 @@ test("the capsule's song opens its flyout: the media keys and the six songs; Esc
   expect(f.x).toBeGreaterThanOrEqual(0);
   expect(f.x + f.width).toBeLessThanOrEqual(1440);
   expect(f.y).toBeGreaterThanOrEqual(60);
-  await fly.getByRole("button", { name: /Love is War/ }).click();
-  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("Love is War");
+  await fly.getByRole("button", { name: /君の知らない物語/ }).click();
+  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("君の知らない物語");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await fly.getByRole("button", { name: "Pause" }).focus();
   await page.keyboard.press("Escape");

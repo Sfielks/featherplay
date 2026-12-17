@@ -4,13 +4,13 @@
 // the demo plays them silently (the clock, the bar and the lyrics move). The covers are the
 // releases' own artwork, from Apple's public iTunes Search API (JP store), shrunk to 480 px
 // AVIF; titles, artists and lengths from the same source. Each colour is the cover's, by the
-// app's rule (follow/colour.rs `dominant`). Five songs carry a short excerpt of their synced
+// app's rule (follow/colour.rs `dominant`). Each song carries a short excerpt of its synced
 // lyrics from LRCLIB's public API, with a Hepburn romanization under each line, typed for the
-// site (the app's own romanization may differ in detail); LRCLIB has no synced lines for this
-// version of Love is War, so it shows the calm no-lyrics layout.
+// site (the app's own romanization may differ in detail).
 // The first song (where every player starts) is ray (CPK! Version); the original ray comes
 // next ("then" beside the film's "now"); the order keeps light and dark covers apart, in the
-// shelf's two rows of three (dark, white, purple; pastel, dark, white) and in one row of six.
+// shelf's two rows of three (red, white, purple; pastel, night sky, dark) and in one row of six,
+// where light and dark take turns.
 import type { LyricLine, Rich, SongSet } from "../../data/song-types";
 
 const lines = (rows: [number, string, string][]): LyricLine[] => rows.map(([atMs, line, ro]) => ({ atMs, line, ro }));
@@ -127,6 +127,33 @@ export const set: SongSet = {
       ]),
     },
     {
+      // LRCLIB 29325975 (341 s, the EP's length): the song's opening, 13 lines.
+      id: "kimi-no-shiranai-monogatari",
+      title: "君の知らない物語",
+      artist: "supercell",
+      album: { title: "君の知らない物語 - EP", year: "2009", single: true },
+      cover: "/covers/kimi-no-shiranai-monogatari.avif",
+      colour: "#3D556A",
+      durationMs: 341_053,
+      ...ja,
+      credit: owners,
+      lyrics: lines([
+        [470, "いつもどおりのある日の事", "Itsumo dōri no aru hi no koto"],
+        [3_260, "君は突然立ち上がり言った", "Kimi wa totsuzen tachiagari itta"],
+        [6_260, "「今夜星を見に行こう」", "“Kon'ya hoshi o mi ni ikō”"],
+        [29_610, "「たまには良いこと言うんだね」", "“Tama ni wa ii koto iu n da ne”"],
+        [32_340, "なんてみんなして言って笑った", "Nante minna shite itte waratta"],
+        [35_220, "明かりもない道を", "Akari mo nai michi o"],
+        [41_270, "バカみたいにはしゃいで歩いた", "Baka mitai ni hashaide aruita"],
+        [44_110, "抱え込んだ孤独や不安に", "Kakaekonda kodoku ya fuan ni"],
+        [46_850, "押しつぶされないように", "Oshitsubusarenai yō ni"],
+        [54_980, "真っ暗な世界から見上げた", "Makkura na sekai kara miageta"],
+        [61_130, "夜空は星が降るようで", "Yozora wa hoshi ga furu yō de"],
+        [68_190, "いつからだろう君の事を", "Itsu kara darō kimi no koto o"],
+        [75_050, "追いかける私がいた", "Oikakeru watashi ga ita"],
+      ]),
+    },
+    {
       id: "ex-otogibanashi",
       title: "Ex-Otogibanashi",
       artist: "ryo (supercell), Kaguya, Yachiyo Runami",
@@ -152,18 +179,6 @@ export const set: SongSet = {
         [69_190, "押しも押されぬお姫様", "Oshi mo osarenu ohimesama"],
       ]),
     },
-    {
-      id: "love-is-war",
-      title: "Love is War",
-      artist: "supercell",
-      album: { title: "Love is War", year: "2024", single: true },
-      cover: "/covers/love-is-war.avif",
-      colour: "#1C293D",
-      durationMs: 187_500,
-      ...ja,
-      credit: owners,
-      lyrics: [],
-    },
   ],
   startMs: 81_000,
   source: "Kaguya on repeat",
@@ -184,7 +199,7 @@ export const set: SongSet = {
       [
         "Three are from ",
         { text: film, work: true },
-        " (2026), by ryo (supercell) and BUMP OF CHICKEN, sung by Hatsune Miku and the film’s cast. The other three are the songs around it: BUMP OF CHICKEN’s own “ray” (2014), the original of the film’s, ryo (supercell) and やなぎなぎ’s “メルト 10th ANNIVERSARY MIX” (2017) and supercell’s “Love is War” (2024). Songs and covers belong to their owners; featherplay isn’t connected with them.",
+        " (2026), by ryo (supercell) and BUMP OF CHICKEN, sung by Hatsune Miku and the film’s cast. The other three are the songs around it: BUMP OF CHICKEN’s own “ray” (2014), the original of the film’s, ryo (supercell) and やなぎなぎ’s “メルト 10th ANNIVERSARY MIX” (2017) and supercell’s “君の知らない物語” (2009). Songs and covers belong to their owners; featherplay isn’t connected with them.",
       ],
       ["The covers are the releases’ own artwork; titles, artists and lengths as Apple’s public iTunes Search API lists them."],
       ["The lyrics are short excerpts from LRCLIB’s public database (", { text: "lrclib.net", href: "https://lrclib.net/" }, "). The romanization under each line was typed for this site."],

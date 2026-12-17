@@ -43,3 +43,20 @@ export async function grip(page: Page) {
 export async function windowBox(page: Page) {
   return (await page.locator("[data-window]").boundingBox())!;
 }
+
+/** Serves the page with one song's lyrics left out, for the layout a song without lyrics gets
+ *  (the free set has such songs; every song of the film's set has lyrics). Call before goto.
+ *  The song data ships in a script chunk; its `lyrics:` for that song becomes `[]`. */
+export async function withoutLyrics(page: Page, id: string) {
+  const song = new RegExp(`id:[\`"']${id}[\`"']`);
+  await page.route("**/_astro/*.js", async (route) => {
+    const res = await route.fetch();
+    const body = await res.text();
+    const at = body.search(song);
+    if (at < 0) return route.fulfill({ response: res, body });
+    const from = body.indexOf("lyrics:", at);
+    const to = body.indexOf("]])", from);
+    if (from < 0 || to < 0) throw new Error(`no lyrics found for ${id} in ${route.request().url()}`);
+    await route.fulfill({ response: res, body: `${body.slice(0, from)}lyrics:[]${body.slice(to + 3)}` });
+  });
+}

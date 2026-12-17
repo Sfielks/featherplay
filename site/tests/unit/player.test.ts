@@ -14,7 +14,8 @@ function frames() {
 }
 
 const withLyrics = songs.find((s) => s.lyrics.length > 0)!;
-const instrumental = songs.find((s) => s.lyrics.length === 0)!;
+// Every song of the film's set has lyrics; one without stands in for the free set's instrumentals.
+const instrumental = { ...songs[1], id: "instrumental", title: "Instrumental", lyrics: [] };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -102,7 +103,6 @@ describe("player", () => {
   it("search finds a song by its demo link and by title", () => {
     const p = createPlayer(songs, frames());
     expect(p.search(`https://music.example/watch?v=${withLyrics.id}`)?.id).toBe(withLyrics.id);
-    expect(p.search("  war ")?.title).toBe("Love is War");
     expect(p.search("BUMP")?.title).toBe("ray");
     expect(p.state.view).toBe("search");
     expect(p.search("no such song")).toBeNull();
@@ -186,7 +186,7 @@ describe("helpers", () => {
 
   it("moves a song's lines by its timing, for that song only, as far as the app allows", () => {
     const l = withLyrics.lyrics;
-    const p = createPlayer(songs, { ...frames(), initial: { songId: withLyrics.id, positionMs: l[2].atMs + 100 } });
+    const p = createPlayer([...songs, instrumental], { ...frames(), initial: { songId: withLyrics.id, positionMs: l[2].atMs + 100 } });
     expect(lineNow(p.state)).toBe(2);
     p.setNudge(500);
     expect(lineNow(p.state)).toBe(1);
@@ -425,7 +425,7 @@ describe("the clock wakes only when something can change", () => {
   });
   it("at least four times a second, to keep to the sound", () => {
     expect(nextEventDelay(song, 62_000)).toBe(250);
-    expect(nextEventDelay(songs.find((s) => s.lyrics.length === 0)!, 1_000)).toBe(250);
+    expect(nextEventDelay(instrumental, 1_000)).toBe(250);
   });
   it("never at once (no loop of zero waits)", () => {
     expect(nextEventDelay(song, 65_590)).toBeGreaterThan(0);

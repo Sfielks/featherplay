@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { demoStart, songs } from "../src/data/songs";
 import { currentLineIndex } from "../src/demo/player";
-import { laidOut } from "./helpers";
+import { laidOut, withoutLyrics } from "./helpers";
 
 // Lyrics, up close (Lyrics.astro): the lyric card large, on the page's one player. Its lines
 // follow the song (src/demo/follow.ts), a click on one seeks there and plays, the wheel or a
@@ -75,8 +75,9 @@ test("its credit names whose lyrics they are and sits under the lines, never ove
 });
 
 test("a song without lyrics says so, and offers the ones that have them", async ({ page }) => {
+  await withoutLyrics(page, "kimi-no-shiranai-monogatari");
   await open(page);
-  await page.evaluate(() => document.querySelector<HTMLElement>("#fly-song [data-song='love-is-war']")!.click());
+  await page.evaluate(() => document.querySelector<HTMLElement>("#fly-song [data-song='kimi-no-shiranai-monogatari']")!.click());
   await expect(card(page)).toHaveAttribute("data-has-lyrics", "false");
   await expect(card(page)).toContainText("No lyrics for this song");
   const offer = sec(page).locator(".no-lyr");

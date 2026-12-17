@@ -68,9 +68,9 @@ test("picking a cover plays that song and the page glow follows", async ({ page 
   expect(await replica(page).evaluate((r) => r.clientWidth)).toBe(480);
   // The picker shows what's playing, whoever started it: a cover for each song.
   await expect(section.locator('input[name="yours-song"]')).toHaveCount(6);
-  await page.evaluate(() => document.querySelector<HTMLElement>('[data-window] [data-play="love-is-war"]')?.click());
-  await expect(replica(page)).toHaveAttribute("data-song", "love-is-war");
-  await expect(section.getByRole("radio", { name: "Love is War" })).toBeChecked();
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-window] [data-play="kimi-no-shiranai-monogatari"]')?.click());
+  await expect(replica(page)).toHaveAttribute("data-song", "kimi-no-shiranai-monogatari");
+  await expect(section.getByRole("radio", { name: "君の知らない物語" })).toBeChecked();
 });
 
 test("the controls work from the keyboard", async ({ page }) => {

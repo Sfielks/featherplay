@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { wake } from "./helpers";
+import { wake, withoutLyrics } from "./helpers";
 import { textContrast } from "./contrast";
 
 // The whole app: at a size where the first screen shows the wide layout (at 1280 x 720 it is
@@ -80,17 +80,18 @@ test("the lyrics view highlights the current line and clicking a line seeks to i
 });
 
 test('a song without lyrics keeps the cover view, and the pill says "No lyrics"', async ({ page }) => {
+  await withoutLyrics(page, "ex-otogibanashi");
   await page.goto("/");
   await wake(page);
 
   const r = replica(page);
-  await r.getByRole("button", { name: /^Play Love is War/ }).first().click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("Love is War");
+  await r.getByRole("button", { name: /^Play Ex-Otogibanashi/ }).first().click();
+  await expect(r.locator("[data-bar-title]")).toHaveText("Ex-Otogibanashi");
   await expect(r.locator(".lyrics-pill")).toHaveAccessibleName("No lyrics");
   await expect(r.locator("[data-lyrics]")).toBeHidden();
-  await expect(r.locator("[data-np-artist]")).toHaveText("supercell");
+  await expect(r.locator("[data-np-artist]")).toHaveText("ryo (supercell), Kaguya, Yachiyo Runami");
   // Its album and year under the artist.
-  await expect(r.locator("[data-np-album]")).toHaveText("Love is War · 2024");
+  await expect(r.locator("[data-np-album]")).toHaveText("Ex-Otogibanashi · 2026");
   // Never pressed, and no note until the visitor presses it.
   const mic = r.locator(".bar [data-lyrics-toggle]");
   await expect(r.locator(".lyrics-pill")).toHaveAttribute("aria-pressed", "false");
@@ -112,6 +113,7 @@ test('a song without lyrics keeps the cover view, and the pill says "No lyrics"'
 });
 
 test("the side panel's Lyrics tab follows the song beside the cover, and steps aside for the full view", async ({ page }) => {
+  await withoutLyrics(page, "ex-otogibanashi");
   await page.goto("/");
   await wake(page);
 
@@ -153,7 +155,7 @@ test("the side panel's Lyrics tab follows the song beside the cover, and steps a
   // A song without lyrics: the tab says so.
   await r.locator('.bar [data-act="previous"]').click();
   await r.locator('.bar [data-act="previous"]').click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("Love is War");
+  await expect(r.locator("[data-bar-title]")).toHaveText("Ex-Otogibanashi");
   await expect(r.locator(".side-none")).toContainText("No lyrics for this song");
   await expect(side).toBeHidden();
 });
@@ -177,7 +179,7 @@ test("Up next pins the song playing over the songs after it, and Clear leaves no
   await expect(clear).toHaveAttribute("aria-disabled", "true");
   // A song from the demo's list queues all of it again.
   await r.getByRole("button", { name: "Back", exact: true }).click();
-  await r.locator(".cards").getByRole("button", { name: "Play Ex-Otogibanashi" }).first().click();
+  await r.locator(".cards").getByRole("button", { name: "Play 君の知らない物語" }).first().click();
   await r.locator('.bar [data-act="queue"]').click();
   await expect(rows.filter({ visible: true })).toHaveCount(2);
   await expect(clear).toHaveAttribute("aria-disabled", "false");
@@ -511,7 +513,7 @@ function contrast(a: string, b: string) {
 
 test.describe("light", () => {
   test.use({ colorScheme: "light" });
-  for (const song of ["ray", "ray-bump-of-chicken", "ex-otogibanashi", "love-is-war"]) {
+  for (const song of ["ray", "ray-bump-of-chicken", "ex-otogibanashi", "kimi-no-shiranai-monogatari"]) {
     test(`the focus ring shows on the cover's field (${song})`, async ({ page }) => {
       await page.goto("/");
       await wake(page);
@@ -551,7 +553,7 @@ for (const scheme of ["light", "dark"] as const) {
     const r = replica(page);
     const found: string[] = [];
     const low = (rs: { text: string; ratio: number }[], min: number, label: string) => found.push(...rs.filter((x) => x.ratio < min).map((x) => `${label}: "${x.text}" ${x.ratio}`));
-    for (const id of ["love-is-war", "melt-10th-anniversary-mix", "ray-bump-of-chicken", "world-is-mine", "ex-otogibanashi", "ray"]) {
+    for (const id of ["kimi-no-shiranai-monogatari", "melt-10th-anniversary-mix", "ray-bump-of-chicken", "world-is-mine", "ex-otogibanashi", "ray"]) {
       await page.evaluate(() => scrollTo(0, 0));
       await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
       await expect(r).toHaveAttribute("data-song", id);

@@ -25,7 +25,7 @@ describe("the song sets (src/sets/)", () => {
   });
 
   it("the film's set: six songs, ray (CPK! Version) first and the original beside it, starting in ray's chorus", () => {
-    expect(cpk.songs.map((s) => s.id)).toEqual(["ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix", "world-is-mine", "ex-otogibanashi", "love-is-war"]);
+    expect(cpk.songs.map((s) => s.id)).toEqual(["ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix", "world-is-mine", "kimi-no-shiranai-monogatari", "ex-otogibanashi"]);
     expect(cpk.startMs).toBe(81_000);
   });
 
@@ -107,9 +107,8 @@ describe.each(sets)("songs (%s)", (name, set) => {
 });
 
 describe("songs", () => {
-  it("five of the film's set carry a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized; Love is War shows the no-lyrics layout", () => {
-    const withLyrics = songs.filter((s) => s.lyrics.length > 0).map((s) => s.id);
-    expect(withLyrics).toEqual(["ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix", "world-is-mine", "ex-otogibanashi"]);
+  it("every song of the film's set carries a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized", () => {
+    expect(songs.filter((s) => s.lyrics.length === 0).map((s) => s.id)).toEqual([]);
     for (const s of songs.filter((s) => s.lyrics.length > 0)) {
       expect(s.lyricsLang).toBe("ja");
       expect(s.lyrics.length, s.title).toBeGreaterThanOrEqual(7);

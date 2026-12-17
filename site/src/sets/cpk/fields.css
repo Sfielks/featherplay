@@ -24,11 +24,11 @@
   --fd-top: #1b4846; --fd-mid: #064946; --fd-low: #153734; --fd-card: #021e1d; --fd-ground: #0e4845; --fd-band: #074441; --fd-ink1: #ffffff; --fd-ink2: #c6d9d7; --fd-ink3: #8d9e9c;
   --fl-top: #d2edeb; --fl-mid: #caeeeb; --fl-low: #e1f4f1; --fl-card: #eafbf9; --fl-ground: #cdeeea; --fl-band: #ccede9; --fl-ink1: #03100f; --fl-ink2: #354e4c; --fl-ink3: #4f6966;
 }
+[data-song="kimi-no-shiranai-monogatari"] {
+  --fd-top: #1a2c37; --fd-mid: #1a2931; --fd-low: #111a1f; --fd-card: #0e1b24; --fd-ground: #1b2932; --fd-band: #24323c; --fd-ink1: #ffffff; --fd-ink2: #afb5b9; --fd-ink3: #777d80;
+  --fl-top: #cfdce5; --fl-mid: #cfdae0; --fl-low: #dbe2e7; --fl-card: #eef9ff; --fl-ground: #d0dbe1; --fl-band: #e8e8e8; --fl-ink1: #0a0e10; --fl-ink2: #3a4247; --fl-ink3: #545c61;
+}
 [data-song="ex-otogibanashi"] {
   --fd-top: #392f38; --fd-mid: #442c36; --fd-low: #38222b; --fd-card: #24141c; --fd-ground: #402e37; --fd-band: #402e37; --fd-ink1: #ffffff; --fd-ink2: #c7bfc3; --fd-ink3: #8e868a;
   --fl-top: #e4dce3; --fl-mid: #eddae1; --fl-low: #f7e6eb; --fl-card: #fff3f8; --fl-ground: #eadbe2; --fl-band: #e8e8e8; --fl-ink1: #110b0e; --fl-ink2: #483d43; --fl-ink3: #62575d;
-}
-[data-song="love-is-war"] {
-  --fd-top: #303038; --fd-mid: #2d2d35; --fd-low: #26242a; --fd-card: #191920; --fd-ground: #2f2f37; --fd-band: #2f2f37; --fd-ink1: #ffffff; --fd-ink2: #d6d7da; --fd-ink3: #9c9c9f;
-  --fl-top: #dddde4; --fl-mid: #dbdbe2; --fl-low: #e9e7ec; --fl-card: #f6f6fc; --fl-ground: #dddde3; --fl-band: #e8e8e8; --fl-ink1: #0d0d0f; --fl-ink2: #434348; --fl-ink3: #5d5d62;
 }
