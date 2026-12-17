@@ -27,6 +27,8 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(30);
 pub const SILENCE: Duration = Duration::from_secs(75);
 /// How long the connection and upgrade may take.
 const CONNECT: Duration = Duration::from_secs(10);
+/// The most of a refusal's or a peek's body read: the relay's are a few dozen bytes.
+const MAX_BODY: usize = 16 * 1024;
 
 const CONTINUATION: u8 = 0x0;
 const TEXT: u8 = 0x1;
@@ -242,7 +244,7 @@ pub async fn peek(relay: &str, code: &RoomCode) -> Result<Peek, Refusal> {
         .await
         .map_err(|_| Refusal::Unavailable)?;
     let status = reply.status().as_u16();
-    let body = reply.text().await.map_err(|_| Refusal::Unavailable)?;
+    let body = short_body(reply, Instant::now() + CONNECT).await;
     if status != 200 {
         return Err(refusal(status, &body));
     }
@@ -253,6 +255,23 @@ pub async fn peek(relay: &str, code: &RoomCode) -> Result<Peek, Refusal> {
         .map(|h| super::clean_name(&h))
         .filter(|h| !h.is_empty());
     Ok(peek)
+}
+
+/// A refusal's or a peek's body: at most `MAX_BODY` bytes, read until `by`, so a relay that
+/// streams one without end, or stalls, can't fill memory or hold the room's opening. What
+/// came by then is the body.
+async fn short_body(mut reply: reqwest::Response, by: Instant) -> String {
+    let mut body = Vec::new();
+    while body.len() < MAX_BODY {
+        match tokio::time::timeout_at(by, reply.chunk()).await {
+            Ok(Ok(Some(chunk))) => {
+                let room = MAX_BODY - body.len();
+                body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            }
+            _ => break,
+        }
+    }
+    String::from_utf8_lossy(&body).into_owned()
 }
 
 enum Opening {
@@ -271,8 +290,10 @@ async fn connect(relay: &str, target: &Target, name: &str) -> Result<reqwest::Up
     let mut key = [0u8; 16];
     getrandom::fill(&mut key).map_err(|e| Opening::Failed(e.to_string()))?;
     let key = base64::engine::general_purpose::STANDARD.encode(key);
-    let reply = tokio::time::timeout(
-        CONNECT,
+    // The whole opening, a refusal's body included, within `CONNECT`.
+    let by = Instant::now() + CONNECT;
+    let reply = tokio::time::timeout_at(
+        by,
         client
             .get(url)
             .header(CONNECTION, "Upgrade")
@@ -286,7 +307,7 @@ async fn connect(relay: &str, target: &Target, name: &str) -> Result<reqwest::Up
     .map_err(|e| Opening::Failed(format!("connect: {e}")))?;
     let status = reply.status();
     if status != reqwest::StatusCode::SWITCHING_PROTOCOLS {
-        let body = reply.text().await.unwrap_or_default();
+        let body = short_body(reply, by).await;
         return Err(Opening::Refused(refusal(status.as_u16(), &body)));
     }
     let accepted = reply
@@ -573,6 +594,56 @@ mod tests {
         );
         assert_eq!(socket_url("", &Target::Create, "x"), None);
         assert_eq!(socket_url("ftp://a.b", &Target::Create, "x"), None);
+    }
+
+    /// A local server that answers one request with `head` then `body`, then either streams
+    /// without end (`endless`) or stalls.
+    async fn answering(head: &'static str, body: &'static str, endless: bool) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = conn.read(&mut buf).await;
+            let _ = conn.write_all(head.as_bytes()).await;
+            let _ = conn.write_all(body.as_bytes()).await;
+            let fill = [b'x'; 8192];
+            while endless && conn.write_all(&fill).await.is_ok() {}
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        url
+    }
+
+    async fn reply_from(url: &str) -> reqwest::Response {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(url)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_refusals_body_is_capped_and_timed() {
+        let head = "HTTP/1.1 403 Forbidden\r\nContent-Length: 1000000000\r\n\r\n";
+        let url = answering(head, "", true).await;
+        let body = short_body(reply_from(&url).await, Instant::now() + CONNECT).await;
+        assert_eq!(body.len(), MAX_BODY, "an endless body is cut");
+
+        let url = answering(head, r#"{"error":"locked"}"#, false).await;
+        let started = Instant::now();
+        let body = short_body(
+            reply_from(&url).await,
+            Instant::now() + Duration::from_millis(300),
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "a stalled body ends"
+        );
+        assert_eq!(refusal(403, &body), Refusal::Locked);
     }
 
     #[test]
