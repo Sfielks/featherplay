@@ -1149,7 +1149,10 @@ impl Controller {
         let expected = follow.expected(now);
         let prev_catching_up = room.view.catching_up;
         let prev_following = room.view.following;
+        // Catching up is to a playing host: a paused room's seek or load has nothing to catch,
+        // and no tick would come to end it.
         room.view.catching_up = match plan {
+            _ if !follow.state.playing => false,
             Plan::Seek(_) | Plan::Load { .. } => true,
             _ if local_position.abs_diff(expected) <= SETTLED => false,
             _ => room.view.catching_up,
@@ -1228,9 +1231,14 @@ impl Controller {
                 return;
             }
         }
-        if requeue && !queue.is_empty() {
+        // The host's Up next, also when it cleared it.
+        if requeue {
             self.together.remember_bare(&queue);
-            self.inputs(vec![Input::ClearUpcoming, Input::Enqueue(queue)]);
+            let mut inputs = vec![Input::ClearUpcoming];
+            if !queue.is_empty() {
+                inputs.push(Input::Enqueue(queue));
+            }
+            self.inputs(inputs);
         }
         if show_always || view_changed {
             self.together_show();
@@ -1317,8 +1325,10 @@ impl Controller {
         if room.view.phase == Phase::Lost {
             return false;
         }
+        let wants_play = self.player.wants_play();
+        let room_plays = room.follow.as_ref().is_none_or(|f| f.state.playing);
         match press {
-            Press::Toggle if room.view.following && self.player.wants_play() => {
+            Press::Toggle if room.view.following && wants_play => {
                 // Pauses only this guest.
                 room.view.following = false;
                 self.input(Input::Toggle);
@@ -1326,7 +1336,8 @@ impl Controller {
                 self.together_notice(TogetherNotice::PausedForYou);
                 true
             }
-            Press::Toggle if !room.view.following => {
+            // Paused for themselves while the room plays: Play follows it again.
+            Press::Toggle if !room.view.following && !wants_play && room_plays => {
                 room.view.following = true;
                 self.together_follow(true, true);
                 if !self.player.wants_play() {
@@ -1335,7 +1346,8 @@ impl Controller {
                 true
             }
             Press::Toggle => {
-                // Playing while the room is paused: their own music now.
+                // Playing while the room is paused, or pausing music of their own: their own
+                // music now (Catch up follows the room again).
                 room.view.following = false;
                 self.together_show();
                 false

@@ -768,3 +768,72 @@ async fn a_paused_guest_takes_the_hosts_last_up_next_after_the_load_gap() {
     host.quit().await;
     guest.quit().await;
 }
+
+/// The host clearing Up next clears the guest's; a guest who paused for themselves and
+/// presses Play while the room is paused plays on their own, without being paused again; and
+/// a seek in a paused room doesn't leave "Catching up" on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_paused_room_leaves_no_state_behind() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
+    host.send(Action::Play {
+        tracks: vec![song(1), song(2)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest playing with the host", || {
+        in_step(&host, &guest) && guest.state().is_some_and(|s| s.upcoming.len() == 1)
+    })
+    .await;
+
+    host.send(Action::Queue(
+        featherplay_controller::controller::QueueAction::Clear,
+    ));
+    wait_until("the guest's Up next cleared with the host's", || {
+        guest.state().is_some_and(|s| s.upcoming.is_empty())
+    })
+    .await;
+
+    guest.send(Action::Toggle);
+    wait_until("the guest paused for themselves", || {
+        guest
+            .view()
+            .is_some_and(|v| !v.following && guest.state().is_some_and(|s| !s.playing))
+    })
+    .await;
+    host.send(Action::Toggle);
+    wait_until("the host paused", || {
+        host.state().is_some_and(|s| !s.playing)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    guest.send(Action::Toggle);
+    wait_until("the guest playing on their own", || {
+        guest.state().is_some_and(|s| s.playing)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(guest.state().unwrap().playing, "not paused again");
+    assert!(!guest.view().unwrap().following);
+
+    guest.send(Action::Together(TogetherAction::CatchUp));
+    wait_until("the guest paused with the room", || {
+        guest.state().is_some_and(|s| !s.playing)
+    })
+    .await;
+    host.send(Action::SeekTo(Duration::from_secs(6)));
+    wait_until("the guest at the host's paused position", || {
+        guest
+            .state()
+            .is_some_and(|s| s.position.abs_diff(Duration::from_secs(6)) < Duration::from_secs(1))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!guest.view().unwrap().catching_up, "nothing to catch up to");
+    host.quit().await;
+    guest.quit().await;
+}
