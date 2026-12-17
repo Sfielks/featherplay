@@ -48,6 +48,9 @@ pub(super) struct ApiServer {
     server: Option<LocalApi>,
     /// Read or made on the first start, kept for the run.
     token: Option<Token>,
+    /// The token is being read from the credential store, off the loop (a Linux keyring
+    /// may ask to be unlocked first); the start follows its answer.
+    reading: bool,
     failed: Option<String>,
     amuse: Option<Amuse>,
     amuse_failed: Option<String>,
@@ -66,17 +69,15 @@ impl Controller {
             // The window is gone; the app is closing.
             return;
         };
-        let token = match self.local_api.token.clone() {
-            Some(t) => Some(t),
-            None => stored_or_new_token(),
-        };
-        let Some(token) = token else {
-            self.local_api.failed =
-                Some("featherplay couldn't make a token for the local API.".into());
-            self.report_local_api();
+        let Some(token) = self.local_api.token.clone() else {
+            if !std::mem::replace(&mut self.local_api.reading, true) {
+                let tx = self.tx.clone();
+                crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
+                    let _ = tx.send(Msg::LocalApiToken(stored_or_new_token()));
+                });
+            }
             return;
         };
-        self.local_api.token = Some(token.clone());
         let port = self.settings.local_api_port;
         let now = self.api_snapshot();
         match LocalApi::start(port, token, controls, now) {
@@ -149,6 +150,26 @@ impl Controller {
         self.report_local_api();
     }
 
+    /// The token read or made off the loop: the server starts with it, if still on.
+    pub(super) fn local_api_token(&mut self, token: Option<Token>) {
+        self.local_api.reading = false;
+        match token {
+            Some(token) => {
+                self.local_api.token = Some(token);
+                if self.settings.local_api {
+                    self.start_local_api();
+                } else {
+                    self.report_local_api();
+                }
+            }
+            None => {
+                self.local_api.failed =
+                    Some("featherplay couldn't make a token for the local API.".into());
+                self.report_local_api();
+            }
+        }
+    }
+
     /// A new token, stored, and the server restarted with it.
     pub(super) fn regenerate_api_token(&mut self) {
         let token = match Token::generate() {
@@ -158,10 +179,14 @@ impl Controller {
                 return;
             }
         };
-        // A few ms of Credential Manager on the controller's own thread, as at startup.
-        if let Err(e) = set_secret(SecretKey::LocalApiToken, token.as_str()) {
-            log!("local API: saving the new token failed: {e}");
-        }
+        // Off the loop: a Linux keyring may ask to be unlocked first. The token serves this
+        // run either way.
+        let stored = token.clone();
+        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
+            if let Err(e) = set_secret(SecretKey::LocalApiToken, stored.as_str()) {
+                log!("local API: saving the new token failed: {e}");
+            }
+        });
         log!("local API: new token");
         self.local_api.token = Some(token);
         if self.settings.local_api {
@@ -222,8 +247,6 @@ impl Controller {
 /// The token in Credential Manager, or a new one stored there. A new token that can't be
 /// stored still serves this run.
 fn stored_or_new_token() -> Option<Token> {
-    // A few ms of Credential Manager, on the controller's own thread (as the cookie read at
-    // startup).
     if let Some(t) = get_secret(SecretKey::LocalApiToken).and_then(Token::new) {
         return Some(t);
     }

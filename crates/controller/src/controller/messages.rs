@@ -65,6 +65,8 @@ pub(super) enum Msg {
     Help(Option<updates::Help>, Option<updates::Release>),
     /// Bringing the ListenBrainz listens in (`plays.rs`).
     PastListens(super::PastListens),
+    /// The local API's token, read from the credential store or made (`None`: neither).
+    LocalApiToken(Option<featherplay_integrations::local_api::Token>),
     /// Play on speakers' answers (`speakers.rs`).
     Speakers(super::speakers::SpeakerMsg),
     /// The Amuse endpoint started, or why not; the number is the start's (`start_amuse`).
@@ -102,6 +104,10 @@ impl Controller {
             }
             Msg::StreamsDropped(gone) => {
                 self.streams_dropped(gone);
+                return;
+            }
+            Msg::LocalApiToken(token) => {
+                self.local_api_token(token);
                 return;
             }
             Msg::PastListens(p) => {

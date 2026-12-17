@@ -98,17 +98,22 @@ impl Controller {
         if self.play_log.import.is_some() {
             return;
         }
-        let Some(token) = get_secret(SecretKey::ListenbrainzToken) else {
-            log!("past listens: no ListenBrainz token");
-            (self.ui.events)(UiEvent::PastListens(PastListens::Failed));
-            return;
-        };
         let stop = Arc::new(AtomicBool::new(false));
         self.play_log.import = Some(stop.clone());
         let (tx, dir, tz) = (self.tx.clone(), self.play_log.dir.clone(), utc_offset());
         crate::task::spawn_detached(async move {
             let said = |p| {
                 let _ = tx.send(Msg::PastListens(p));
+            };
+            // Off the loop: a Linux keyring may ask to be unlocked first.
+            let token = crate::task::blocking(|| get_secret(SecretKey::ListenbrainzToken))
+                .await
+                .ok()
+                .flatten();
+            let Some(token) = token else {
+                log!("past listens: no ListenBrainz token");
+                said(PastListens::Failed);
+                return;
             };
             let result = async {
                 let lb = ListenBrainz::new(&token).map_err(|e| e.to_string())?;
