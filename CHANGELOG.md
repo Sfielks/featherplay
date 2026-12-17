@@ -249,6 +249,8 @@ Notable changes to featherplay, newest first. The format follows
 - **Seeking a music video while featherplay looks up its song version no longer leaves it
   loading forever**: when the song version can't take over (you've already moved in the
   video), the video itself plays.
+- **A mono AAC stream plays at its own speed**: one channel was read as two, so such a song
+  would have played twice as fast and an octave up.
 
 ## [0.10.2] - 2026-12-14
 

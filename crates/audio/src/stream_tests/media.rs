@@ -115,6 +115,21 @@ fn unfragmented_local_file_plays_and_seeks() {
     );
 }
 
+/// Mono AAC: symphonia's MP4 reader sets no channel count for AAC and its decoder's
+/// parameters keep that, so the count comes from the decoded audio, or a mono stream would
+/// play as stereo frames, at twice the speed. `tone-3s-mono.m4a` is
+/// `ffmpeg -f lavfi -i sine=frequency=440:duration=3:sample_rate=44100 -ac 1 -c:a aac -b:a 48k`.
+#[test]
+fn mono_aac_plays_as_mono_at_its_length() {
+    let env = env();
+    let (media, n, _) = env.open(&local("tone-3s-mono.m4a").url);
+    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    assert_eq!(dec.channels().get(), 1);
+    assert_eq!(dec.sample_rate().get(), 44_100);
+    let length = drain(&mut dec);
+    assert!((length - 3.0).abs() < 0.1, "{length} s long");
+}
+
 #[test]
 fn a_fetched_head_starts_without_the_network() {
     let data = fixture("tone-10s-frag.m4a");

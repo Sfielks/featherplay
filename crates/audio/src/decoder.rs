@@ -329,8 +329,10 @@ impl Decoder {
             let mut codec = CODECS
                 .make(&track.codec_params, &DecoderOptions::default())
                 .map_err(|e| format!("decoder: {e}"))?;
-            // The first packet gives the real channel count and rate.
-            let buf = loop {
+            // The first packet gives the real channel count and rate. Its layout comes from the
+            // AudioSpecificConfig; symphonia 0.5's MP4 reader sets no channel count for AAC and
+            // its decoder's parameters keep that, so they'd say stereo for a mono stream.
+            let (buf, spec) = loop {
                 let packet = match format.next_packet() {
                     Ok(p) => p,
                     Err(e) => return Err(format!("decoder: no audio ({e})")),
@@ -345,14 +347,21 @@ impl Decoder {
                         if !interleave(&mut buf, decoded) {
                             return Err("decoder: samples not in f32".into());
                         }
-                        break buf;
+                        break (buf, spec);
                     }
                     Err(Error::DecodeError(_)) => continue,
                     Err(e) => return Err(format!("decoder: {e}")),
                 }
             };
-            let ch = codec_channels(&*codec).unwrap_or(2);
-            let rate = codec.codec_params().sample_rate.unwrap_or(44_100);
+            let ch = u16::try_from(spec.channels.count())
+                .ok()
+                .filter(|&c| c > 0)
+                .or_else(|| codec_channels(&*codec))
+                .unwrap_or(2);
+            let rate = Some(spec.rate)
+                .filter(|&r| r > 0)
+                .or(codec.codec_params().sample_rate)
+                .unwrap_or(44_100);
             (TrackCodec::Symphonia { codec, buf }, ch, rate)
         };
         let channels = ChannelCount::new(spec_channels).ok_or("decoder: no channels")?;
