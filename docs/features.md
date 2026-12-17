@@ -97,6 +97,18 @@ Every feature, with its keys and where its setting is. The
 - The ⋯ beside the Lyrics pill sets the lyrics' text size (also `Ctrl+=` and `Ctrl+-`), moves
   the lines half a second sooner or later for a song whose timing is off, and finds other
   lyrics on LRCLIB when the match is wrong. What you choose for a song is kept for it.
+- **Sync by tapping**, in the same ⋯ menu, fixes lyrics that drift: a VIP, sped-up or
+  extended version whose lyrics were timed for the original, early by a little at the start
+  and by more and more after. In the full view a bar says "Click each line as you hear it
+  start"; a click on a line then marks it instead of playing from it (Enter marks the line
+  after the one lit). One click moves the lines; a second on a line 30 seconds or more away
+  also sets their speed (up to 20 % slower or faster), and more clicks even out a click a
+  little early or late; clicking a line again replaces its click. The bar shows the fit
+  ("2.2 s later · 5 % slower"); Done or `Esc` ends it, Reset puts the song back on time.
+  The fit is kept for the song, the menu's half-second steps still move it, and every place
+  the lines show follows it (the mini player, desktop lyrics, karaoke, words timed by the
+  word). A version's words shown untimed because they were timed for the original can be
+  synced the same way, and then show timed. In Listen together each guest syncs their own.
 - Immersive mode, the button beside Translate and Romanize (or the same ⋯ menu), fills the
   screen with the song and its lyrics: the controls fade away and the pointer hides, and both
   come back for a few seconds when you move the mouse. The button opens its modes: Regular

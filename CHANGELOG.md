@@ -8,6 +8,12 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Added
 
+- **Sync by tapping** in the lyrics menu, for lyrics that drift (a VIP or sped-up version
+  timed for the original): click lines in the full view as you hear them start. One click
+  moves the lines; two clicks 30 s or more apart also fit their speed (0.8 to 1.25), kept for
+  the song, and followed everywhere the lines show. A version's words shown untimed because
+  their timing was the original's can be synced too.
+
 - **Accessibility** in Settings > Window: whole-window **Zoom** from 80% to 150%
   (`Ctrl+Shift+=`, `Ctrl+Shift+-`, `Ctrl+Shift+0`; the mini player, desktop lyrics and quick
   search follow, and the window keeps its size on screen), a **Reduce motion** switch (System,
