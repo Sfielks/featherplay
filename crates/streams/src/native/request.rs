@@ -8,6 +8,7 @@ use crate::expiry::{form_value, query_param};
 use crate::lenient;
 use crate::{ResolvedStream, Via, expires_at_from_url};
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -20,10 +21,11 @@ struct PlayerResponse {
     streaming_data: Option<StreamingData>,
     #[serde(deserialize_with = "lenient::opt_map")]
     player_config: Option<PlayerConfig>,
-    #[serde(deserialize_with = "lenient::vec_of_maps")]
-    ad_placements: Vec<AdPlacement>,
-    #[serde(deserialize_with = "lenient::vec_of_maps")]
-    ad_slots: Vec<AdSlot>,
+    /// The ads, which only `preroll_gate` reads, walking them as `lenient` would: as
+    /// `Value`s, whose reader the exe has anyway, rather than a dozen one-field types
+    /// with a deserializer each.
+    ad_placements: Value,
+    ad_slots: Value,
 }
 
 #[derive(Default, Deserialize)]
@@ -138,112 +140,6 @@ struct PlayerConfig {
 struct AudioConfig {
     #[serde(deserialize_with = "lenient::opt_f64")]
     loudness_db: Option<f64>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdPlacement {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    ad_placement_renderer: Option<AdPlacementRenderer>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdPlacementRenderer {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    config: Option<AdPlacementConfigWrap>,
-    #[serde(deserialize_with = "lenient::opt_map")]
-    renderer: Option<AdRendererWrap>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdPlacementConfigWrap {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    ad_placement_config: Option<AdPlacementConfig>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdPlacementConfig {
-    #[serde(deserialize_with = "lenient::opt_string")]
-    kind: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdRendererWrap {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    instream_video_ad_renderer: Option<InstreamAd>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdSlot {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    ad_slot_renderer: Option<AdSlotRenderer>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdSlotRenderer {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    ad_slot_metadata: Option<AdSlotMetadata>,
-    #[serde(deserialize_with = "lenient::opt_map")]
-    fulfillment_content: Option<FulfillmentContent>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdSlotMetadata {
-    #[serde(deserialize_with = "lenient::opt_string")]
-    trigger_event: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct FulfillmentContent {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    fulfilled_layout: Option<LayoutContainer>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct LayoutContainer {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    player_bytes_ad_layout_renderer: Option<AdLayoutRenderer>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct AdLayoutRenderer {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    rendering_content: Option<RenderingContent>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct RenderingContent {
-    #[serde(deserialize_with = "lenient::opt_map")]
-    instream_video_ad_renderer: Option<InstreamAd>,
-    #[serde(deserialize_with = "lenient::opt_map")]
-    player_bytes_sequential_layout_renderer: Option<SequentialLayoutRenderer>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct SequentialLayoutRenderer {
-    #[serde(deserialize_with = "lenient::vec_of_maps")]
-    sequential_layouts: Vec<LayoutContainer>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct InstreamAd {
-    #[serde(deserialize_with = "lenient::opt_f64")]
-    skip_offset_milliseconds: Option<f64>,
-    #[serde(deserialize_with = "lenient::opt_string")]
-    player_vars: Option<String>,
 }
 
 /// Reads a player API answer: the URL and challenges of the first format in `wanted` that
@@ -367,71 +263,59 @@ pub(crate) fn parse_player_response(
 /// sends them as `adSlots` since 2026-11-05; `adPlacements` is the older form. An ad before
 /// the song whose length isn't given is an error: yt-dlp gets the resolve.
 fn preroll_gate(v: &PlayerResponse) -> Result<Option<Duration>, NativeError> {
-    let mut ads: Vec<&InstreamAd> = Vec::new();
+    let mut ads: Vec<&Map<String, Value>> = Vec::new();
     let mut unreadable = false;
-    for p in &v.ad_placements {
-        let Some(p) = &p.ad_placement_renderer else {
+    for p in objects(&v.ad_placements) {
+        let Some(p) = object(p, "adPlacementRenderer") else {
             continue;
         };
-        let kind = p
-            .config
-            .as_ref()
-            .and_then(|c| c.ad_placement_config.as_ref())
-            .and_then(|c| c.kind.as_deref());
+        let kind = object(p, "config")
+            .and_then(|c| object(c, "adPlacementConfig"))
+            .and_then(|c| c.get("kind")?.as_str());
         if kind == Some("AD_PLACEMENT_KIND_START") {
-            match p
-                .renderer
-                .as_ref()
-                .and_then(|r| r.instream_video_ad_renderer.as_ref())
-            {
+            match object(p, "renderer").and_then(|r| object(r, "instreamVideoAdRenderer")) {
                 Some(ad) => ads.push(ad),
                 None => unreadable = true,
             }
         }
     }
-    for s in &v.ad_slots {
-        let Some(s) = &s.ad_slot_renderer else {
+    for s in objects(&v.ad_slots) {
+        let Some(s) = object(s, "adSlotRenderer") else {
             continue;
         };
-        let trigger = s
-            .ad_slot_metadata
-            .as_ref()
-            .and_then(|m| m.trigger_event.as_deref());
+        let trigger = object(s, "adSlotMetadata").and_then(|m| m.get("triggerEvent")?.as_str());
         if trigger != Some("SLOT_TRIGGER_EVENT_BEFORE_CONTENT") {
             continue;
         }
         let before = ads.len();
-        if let Some(content) = s
-            .fulfillment_content
-            .as_ref()
-            .and_then(|f| f.fulfilled_layout.as_ref())
-            .and_then(|l| l.player_bytes_ad_layout_renderer.as_ref())
-            .and_then(|r| r.rendering_content.as_ref())
+        if let Some(content) = object(s, "fulfillmentContent")
+            .and_then(|f| object(f, "fulfilledLayout"))
+            .and_then(layout_content)
         {
-            if let Some(ad) = &content.instream_video_ad_renderer {
+            if let Some(ad) = object(content, "instreamVideoAdRenderer") {
                 ads.push(ad);
             }
-            if let Some(seq) = &content.player_bytes_sequential_layout_renderer {
-                for l in &seq.sequential_layouts {
-                    if let Some(ad) = l
-                        .player_bytes_ad_layout_renderer
-                        .as_ref()
-                        .and_then(|r| r.rendering_content.as_ref())
-                        .and_then(|c| c.instream_video_ad_renderer.as_ref())
-                    {
-                        ads.push(ad);
-                    }
-                }
+            if let Some(seq) = object(content, "playerBytesSequentialLayoutRenderer")
+                .and_then(|r| r.get("sequentialLayouts"))
+            {
+                ads.extend(
+                    objects(seq)
+                        .filter_map(layout_content)
+                        .filter_map(|c| object(c, "instreamVideoAdRenderer")),
+                );
             }
         }
         unreadable |= ads.len() == before;
     }
     let mut gate = Duration::ZERO;
     for ad in ads {
-        let skip = ad.skip_offset_milliseconds.map(|ms| ms / 1000.0);
+        let skip = ad
+            .get("skipOffsetMilliseconds")
+            .and_then(Value::as_f64)
+            .map(|ms| ms / 1000.0);
         let length = ad
-            .player_vars
-            .as_deref()
+            .get("playerVars")
+            .and_then(Value::as_str)
             .and_then(|q| form_value(q, "length_seconds"))
             .and_then(|s| s.parse::<f64>().ok());
         match skip
@@ -446,6 +330,27 @@ fn preroll_gate(v: &PlayerResponse) -> Result<Option<Duration>, NativeError> {
         return Err(failed("an ad before the song, of unknown length"));
     }
     Ok((!gate.is_zero()).then_some(gate))
+}
+
+/// `v[key]` if it's an object (`lenient::opt_map`'s reading).
+fn object<'a>(v: &'a Map<String, Value>, key: &str) -> Option<&'a Map<String, Value>> {
+    v.get(key)?.as_object()
+}
+
+/// The objects of `v` if it's an array, others skipped (`lenient::vec_of_maps`'s reading).
+fn objects(v: &Value) -> impl Iterator<Item = &Map<String, Value>> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+}
+
+/// A layout container's `playerBytesAdLayoutRenderer.renderingContent`.
+fn layout_content(l: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    object(
+        object(l, "playerBytesAdLayoutRenderer")?,
+        "renderingContent",
+    )
 }
 
 /// The solver's answers, by challenge.
