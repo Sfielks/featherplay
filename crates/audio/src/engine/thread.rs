@@ -75,6 +75,8 @@ pub(super) struct Engine {
     sink: Option<Output>,
     sink_gen: u64,
     pub(super) device: Option<String>,
+    /// The speaker on the network that plays instead of a device, if any (`play_to`).
+    remote: Option<crate::RemoteOut>,
     current: Option<Voice>,
     preloaded: Option<Voice>,
     /// The URL of the preload to follow the current track with no gap (`join_next`).
@@ -145,6 +147,7 @@ impl Engine {
             sink: None,
             sink_gen: 0,
             device: None,
+            remote: None,
             current: None,
             preloaded: None,
             join: None,
@@ -335,6 +338,23 @@ impl Engine {
             Msg::SetDevice(name) => {
                 if let Err(e) = self.open_output(name) {
                     self.emit(AudioEvent::Error(e.to_string()));
+                }
+            }
+            Msg::Remote { out, lost } => {
+                self.remote = out;
+                // The old output's mix is let go of before the new one opens.
+                self.sink = None;
+                if lost {
+                    self.output_lost();
+                    return;
+                }
+                match self.open_output(self.device.clone()) {
+                    Ok(()) => {}
+                    Err(OpenError::NoDevice) => {
+                        self.controls.paused.store(true, Ordering::SeqCst);
+                        self.emit(AudioEvent::NoDevice);
+                    }
+                    Err(e) => self.emit(AudioEvent::Error(e.to_string())),
                 }
             }
             Msg::EnsureOutput => {
@@ -815,13 +835,19 @@ impl Engine {
             });
         };
         #[cfg(any(test, feature = "test-support"))]
-        let mut sink = match &self.null {
-            Some(plugged) if plugged.load(Ordering::SeqCst) => devices::open_null(&self.controls),
-            Some(_) => return Err(OpenError::NoDevice),
-            None => devices::open_output(name.as_deref(), on_error, &self.controls)?,
+        let mut sink = match (&self.remote, &self.null) {
+            (Some(out), _) => devices::open_remote(out, &self.controls),
+            (None, Some(plugged)) if plugged.load(Ordering::SeqCst) => {
+                devices::open_null(&self.controls)
+            }
+            (None, Some(_)) => return Err(OpenError::NoDevice),
+            (None, None) => devices::open_output(name.as_deref(), on_error, &self.controls)?,
         };
         #[cfg(not(any(test, feature = "test-support")))]
-        let mut sink = devices::open_output(name.as_deref(), on_error, &self.controls)?;
+        let mut sink = match &self.remote {
+            Some(out) => devices::open_remote(out, &self.controls),
+            None => devices::open_output(name.as_deref(), on_error, &self.controls)?,
+        };
         // The fading tracks' sources were on the old output.
         self.end_fades();
         if !self.controls.paused.load(Ordering::SeqCst) {

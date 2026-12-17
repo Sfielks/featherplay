@@ -47,6 +47,8 @@ pub(crate) struct Output {
 
 enum Stream {
     Device(cpal::Stream),
+    /// A speaker on the network (`remote`): a thread that pulls the mix in real time.
+    Remote(crate::remote::Pump),
     /// Tests: a thread that consumes the mix in real time, with no device.
     #[cfg(any(test, feature = "test-support"))]
     Null(null::Null),
@@ -74,6 +76,7 @@ impl Output {
             match &self.stream {
                 Stream::Device(s) => if on { s.play() } else { s.pause() }
                     .map_err(|e| format!("audio device: {e}"))?,
+                Stream::Remote(p) => p.set_playing(on),
                 #[cfg(any(test, feature = "test-support"))]
                 Stream::Null(n) => n.set_playing(on),
             }
@@ -287,6 +290,27 @@ pub(crate) fn is_device_lost(e: &cpal::Error) -> bool {
         e.kind(),
         cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
     )
+}
+
+/// The output for a speaker on the network: the mix through the master bus, stereo at
+/// `remote::REMOTE_RATE`, for `out`'s listener (`remote`).
+pub(crate) fn open_remote(out: &crate::remote::RemoteOut, controls: &Arc<Controls>) -> Output {
+    use crate::remote::{REMOTE_CHANNELS, REMOTE_RATE};
+    let (mixer, source) = mixer(
+        NonZero::new(REMOTE_CHANNELS).unwrap(),
+        NonZero::new(REMOTE_RATE).unwrap(),
+    );
+    let bus = Bus::new(controls.clone(), REMOTE_CHANNELS, REMOTE_RATE);
+    log::info!(
+        "audio: output to a speaker on the network, {REMOTE_RATE} Hz, {REMOTE_CHANNELS} channels"
+    );
+    Output {
+        mixer,
+        stream: Stream::Remote(crate::remote::Pump::start(out.clone(), source, bus)),
+        playing: false,
+        since: Instant::now(),
+        glitches: controls.glitches.clone(),
+    }
 }
 
 /// A null output for tests: 44.1 kHz stereo through the master bus, consumed in real time

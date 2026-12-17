@@ -497,3 +497,48 @@ fn engine_reports_a_stream_that_stays_stalled() {
         }
     }
 }
+
+/// Playing on a speaker: the mix waits for a listener, then goes to it as sound, and the
+/// device takes over again with the track where it was.
+#[test]
+fn engine_plays_to_a_speakers_listener_once_it_listens() {
+    let engine = crate::AudioEngine::new_null(engine_tmp());
+    let out = crate::RemoteOut::new();
+    engine.play_to(Some(out.clone()), false);
+    engine.load(super::local("tone-10s.m4a"), Duration::ZERO);
+    engine.play();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        engine.position(),
+        Duration::ZERO,
+        "the mix stands still with nobody listening"
+    );
+    let mut rx = out.listen();
+    let t = Instant::now();
+    let mut loud = false;
+    while !loud {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "no sound reached the listener"
+        );
+        match rx.try_recv() {
+            Ok(chunk) => {
+                assert_eq!(chunk.len() % 4, 0, "whole stereo frames of 16-bit samples");
+                loud = chunk
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .any(|s| i16::from_le_bytes(*s).unsigned_abs() > 1000);
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    assert!(engine.position() > Duration::ZERO);
+    engine.play_to(None, false);
+    let at = engine.position();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        engine.position() > at,
+        "the device plays on from where the speaker was"
+    );
+}

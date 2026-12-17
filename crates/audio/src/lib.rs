@@ -64,6 +64,7 @@ mod http;
 mod media;
 mod mix;
 mod opus;
+mod remote;
 mod scan;
 mod scope;
 mod silence;
@@ -86,6 +87,7 @@ pub use engine::AudioEngine;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use engine::FirstSound;
+pub use remote::{REMOTE_CHANNELS, REMOTE_RATE, RemoteOut};
 pub use scope::{Scope, set_scope};
 pub use silence::{Silences, SkipSilence};
 pub use tmp::clear_stale_temp;

@@ -72,6 +72,12 @@ pub(crate) enum Msg {
         seq: u64,
     },
     SetDevice(Option<String>),
+    /// Sent by `play_to`: the output is this speaker's (`Some`) or a device again (`None`);
+    /// `lost`: the speaker went away, so the device takes over as after a device loss.
+    Remote {
+        out: Option<crate::RemoteOut>,
+        lost: bool,
+    },
     /// Sent by `play()`: start the output, reopening it if a device loss left none.
     EnsureOutput,
     /// Sent by `pause()` and `load()`: stop the output stream after `STOP_AFTER`.
@@ -529,6 +535,14 @@ impl AudioEngine {
     /// the current track and position.
     pub fn set_device(&self, name: Option<&str>) {
         self.send(Msg::SetDevice(name.map(str::to_owned)));
+    }
+
+    /// Plays on a speaker on the network: the output becomes `out`'s (`RemoteOut`), keeping
+    /// the current track and position, and no device plays. `None` moves playback back to
+    /// the device. `lost`: the speaker went away; the device takes over as after a device
+    /// loss, paused with `AudioEvent::DeviceLost` unless "keep playing" is on.
+    pub fn play_to(&self, out: Option<crate::RemoteOut>, lost: bool) {
+        self.send(Msg::Remote { out, lost });
     }
 
     /// Crossfade on: each track's decoder thread also reads the last 20 s of its stream
