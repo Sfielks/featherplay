@@ -28,6 +28,7 @@ export enum ShortcutKind {
     shortcuts,
     move-songs,
     select-all,
+    quit,
 }
 
 export struct ShortcutRow {
@@ -40,13 +41,23 @@ export struct ShortcutRow {
 }
 
 export global Shortcuts {
-    out property <[ShortcutRow]> playback: [
+    // Ctrl+Q quits off Windows, where background apps take it (Linux desktops); Windows
+    // closes with Alt+F4 and keeps Ctrl+Q free.
+    out property <[ShortcutRow]> playback: SettingsData.on-windows ? [
         { kind: ShortcutKind.play-pause, label: @tr("Play or pause"), keys: [@tr("Space")] },
         { kind: ShortcutKind.previous, label: @tr("Previous"), keys: [@tr("Ctrl"), "←"] },
         { kind: ShortcutKind.next, label: @tr("Next"), keys: [@tr("Ctrl"), "→"] },
         { kind: ShortcutKind.shuffle, label: @tr("Shuffle on or off"), keys: [@tr("Ctrl"), "S"] },
         { kind: ShortcutKind.repeat, label: @tr("Repeat: off, all, one"), keys: [@tr("Ctrl"), "R"] },
         { kind: ShortcutKind.volume, label: @tr("Volume up or down"), keys: ["↑", "", "↓"] },
+    ] : [
+        { kind: ShortcutKind.play-pause, label: @tr("Play or pause"), keys: [@tr("Space")] },
+        { kind: ShortcutKind.previous, label: @tr("Previous"), keys: [@tr("Ctrl"), "←"] },
+        { kind: ShortcutKind.next, label: @tr("Next"), keys: [@tr("Ctrl"), "→"] },
+        { kind: ShortcutKind.shuffle, label: @tr("Shuffle on or off"), keys: [@tr("Ctrl"), "S"] },
+        { kind: ShortcutKind.repeat, label: @tr("Repeat: off, all, one"), keys: [@tr("Ctrl"), "R"] },
+        { kind: ShortcutKind.volume, label: @tr("Volume up or down"), keys: ["↑", "", "↓"] },
+        { kind: ShortcutKind.quit, label: @tr("Quit featherplay"), keys: [@tr("Ctrl"), "Q"] },
     ];
     // Ctrl+M only where the desktop has no tray, as the bar's mini player button (Windows
     // always has one).

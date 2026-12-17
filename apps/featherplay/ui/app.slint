@@ -669,6 +669,15 @@ export component AppWindow inherits Window {
                 }
                 return accept;
             }
+            // Quit, as the tray's Quit does: Ctrl+Q off Windows (Linux desktops' key for a
+            // background app). A held key quits once.
+            if !SettingsData.on-windows && e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && !e.modifiers.meta && (e.text == "q" || e.text == "Q") {
+                Shortcuts.used(ShortcutKind.quit);
+                if !e.repeat {
+                    CloseChoice.quit-by-key();
+                }
+                return accept;
+            }
             // Previous, Next, Shuffle and Repeat, as the bar's buttons do: Ctrl+Left, Ctrl+Right,
             // Ctrl+S and Ctrl+R. Not while a text field has the keys (Ctrl+Left and Right move
             // by word there, and some reach here at the field's ends), nor under a menu or a

@@ -8,6 +8,9 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Added
 
+- **`Ctrl+Q` quits on Linux**, as background apps there do: at once, as the tray's Quit,
+  without the close question. Windows keeps Alt+F4.
+
 - **Sync by tapping** in the lyrics menu, for lyrics that drift (a VIP or sped-up version
   timed for the original): click lines in the full view as you hear them start. One click
   moves the lines; two clicks 30 s or more apart also fit their speed (0.8 to 1.25), kept for

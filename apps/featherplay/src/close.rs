@@ -46,6 +46,17 @@ pub fn install(ctx: &Rc<Ctx>, ui: &AppWindow, has_tray: impl Fn() -> bool + 'sta
     let c = ctx.clone();
     choice.on_keep_playing(move || chosen(&c, CloseAction::Tray));
     let c = ctx.clone();
+    choice.on_quit_by_key(move || {
+        log!("quit: Ctrl+Q");
+        if let Some(ui) = c.window() {
+            ui.global::<CloseChoice>().set_open(false);
+            if let Err(e) = ui.hide() {
+                log!("hide window: {e}");
+            }
+        }
+        quit(&c);
+    });
+    let c = ctx.clone();
     choice.on_cancel(move || {
         if let Some(ui) = c.window() {
             ui.global::<CloseChoice>().set_open(false);

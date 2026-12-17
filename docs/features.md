@@ -191,8 +191,9 @@ All off until you turn them on, except Match song volumes.
   and `Ctrl+-` make them larger or smaller, `Ctrl+Shift+=` and `Ctrl+Shift+-` zoom the whole
   window in or out (`Ctrl+Shift+0` back to 100%), `Ctrl+Shift+L` turns desktop lyrics on or off,
   `Alt+Up` and `Alt+Down` reorder selected songs in your own playlists, and `Alt+Left` and
-  `Alt+Right` (or the mouse's side buttons) move between pages. `Ctrl+/` lists them all, and
-  the player's buttons name theirs when you point at them.
+  `Alt+Right` (or the mouse's side buttons) move between pages. On Linux, `Ctrl+Q` quits, as
+  the tray's Quit does, without asking. `Ctrl+/` lists them all, and the player's buttons name
+  theirs when you point at them.
 - **Start when you sign in to Windows**, in Settings > Window, off by default, opens
   featherplay when you sign in, without taking the focus and paused until you press play;
   with **Start in the tray** it shows only the tray icon.

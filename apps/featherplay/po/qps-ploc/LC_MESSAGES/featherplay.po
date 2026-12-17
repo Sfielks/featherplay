@@ -363,7 +363,7 @@ msgstr "[Sleep timer]"
 #: ../../crates/platform/src/linux/tray.rs:190 src/pages/settings/window.rs:766
 #: ../../crates/platform/src/linux/tray.rs:190 src/pages/settings/window.rs:766 ui/mini_player.slint:516
 #: ../../crates/platform/src/linux/tray.rs:190 src/pages/settings/window.rs:766 ui/mini_player.slint:516 ui/pages/settings/window.slint:984
-#: ../../crates/platform/src/linux/tray.rs:190 src/pages/settings/window.rs:766 ui/mini_player.slint:516 ui/pages/settings/window.slint:984
+#: ../../crates/platform/src/linux/tray.rs:190 src/pages/settings/window.rs:766 ui/mini_player.slint:516 ui/pages/settings/window.slint:984 ui/shortcuts.slint:55
 msgid "Previous"
 msgstr "[Previous]"
 
@@ -376,7 +376,8 @@ msgstr "[Previous]"
 #: ../../crates/platform/src/linux/tray.rs:191 src/pages/settings/window.rs:765
 #: ../../crates/platform/src/linux/tray.rs:191 src/pages/settings/window.rs:765 ui/mini_player.slint:537
 #: ../../crates/platform/src/linux/tray.rs:191 src/pages/settings/window.rs:765 ui/mini_player.slint:537 ui/pages/settings/shortcuts.slint:133
-#: ../../crates/platform/src/linux/tray.rs:191 src/pages/settings/window.rs:765 ui/mini_player.slint:537 ui/pages/settings/shortcuts.slint:133 ui/shortcuts.slint:46
+#: ../../crates/platform/src/linux/tray.rs:191 src/pages/settings/window.rs:765 ui/mini_player.slint:537 ui/pages/settings/shortcuts.slint:133 ui/shortcuts.slint:49
+#: ../../crates/platform/src/linux/tray.rs:191 src/pages/settings/window.rs:765 ui/mini_player.slint:537 ui/pages/settings/shortcuts.slint:133 ui/shortcuts.slint:49
 msgid "Next"
 msgstr "[Next]"
 
@@ -584,15 +585,15 @@ msgstr "[Copy diagnostics]"
 msgid "Sign in to like songs"
 msgstr "[Sign in to like songs]"
 
-#: src/close.rs:190
+#: src/close.rs:201
 msgid "featherplay is still playing in the tray"
 msgstr "[featherplay is still playing in the tray]"
 
-#: src/close.rs:192
+#: src/close.rs:203
 msgid "featherplay is still running in the tray"
 msgstr "[featherplay is still running in the tray]"
 
-#: src/close.rs:198
+#: src/close.rs:209
 msgid "Right-click the tray icon to show the window or quit."
 msgstr "[Right-click the tray icon to show the window or quit.]"
 
@@ -1140,7 +1141,7 @@ msgstr "[{} belongs to the system. Pick another key.]"
 
 #: src/pages/settings/quick_key.rs:185 src/pages/settings/window.rs:764
 #: src/pages/settings/quick_key.rs:185 src/pages/settings/window.rs:764 ui/pages/settings/window.slint:972
-#: src/pages/settings/quick_key.rs:185 src/pages/settings/window.rs:764 ui/pages/settings/window.slint:972
+#: src/pages/settings/quick_key.rs:185 src/pages/settings/window.rs:764 ui/pages/settings/window.slint:972 ui/shortcuts.slint:54
 msgid "Play or pause"
 msgstr "[Play or pause]"
 
@@ -1834,13 +1835,13 @@ msgstr "[When I close the window]"
 msgid "Ask"
 msgstr "[Ask]"
 
-#: src/pages/settings/search.rs:654 ui/close_dialog.slint:223
-#: src/pages/settings/search.rs:654 ui/close_dialog.slint:223
+#: src/pages/settings/search.rs:654 ui/close_dialog.slint:225
+#: src/pages/settings/search.rs:654 ui/close_dialog.slint:225
 msgid "Close featherplay"
 msgstr "[Close featherplay]"
 
-#: src/pages/settings/search.rs:655 ui/close_dialog.slint:218
-#: src/pages/settings/search.rs:655 ui/close_dialog.slint:218
+#: src/pages/settings/search.rs:655 ui/close_dialog.slint:220
+#: src/pages/settings/search.rs:655 ui/close_dialog.slint:220
 msgid "Keep playing in the tray"
 msgstr "[Keep playing in the tray]"
 
@@ -2139,7 +2140,7 @@ msgstr "[search, suggestions, top bar]"
 
 #: src/pages/settings/search.rs:829 ui/pages/settings/shortcuts.slint:235
 #: src/pages/settings/search.rs:829 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:941
-#: src/pages/settings/search.rs:829 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:941 ui/shortcuts.slint:83
+#: src/pages/settings/search.rs:829 ui/pages/settings/shortcuts.slint:235 ui/pages/settings/window.slint:941 ui/shortcuts.slint:94
 msgid "Keyboard shortcuts"
 msgstr "[Keyboard shortcuts]"
 
@@ -4183,7 +4184,7 @@ msgstr "[Pin]"
 msgid "Copy link"
 msgstr "[Copy link]"
 
-#: ui/app.slint:1202
+#: ui/app.slint:1211
 msgid "Close Up next"
 msgstr "[Close Up next]"
 
@@ -4245,7 +4246,8 @@ msgid "Ctrl+M"
 msgstr "[Ctrl+M]"
 
 #. Its shortcut, in both windows.
-#: ui/bottom_bar.slint:525 ui/parts/buttons.slint:26 ui/shortcuts.slint:44
+#: ui/bottom_bar.slint:525 ui/parts/buttons.slint:26 ui/shortcuts.slint:47
+#: ui/bottom_bar.slint:525 ui/parts/buttons.slint:26 ui/shortcuts.slint:47
 msgid "Space"
 msgstr "[Space]"
 
@@ -4319,23 +4321,23 @@ msgstr "[Shuffle or repeat is on]"
 msgid "Sort by"
 msgstr "[Sort by]"
 
-#: ui/close_dialog.slint:176 ui/close_dialog.slint:193
+#: ui/close_dialog.slint:178 ui/close_dialog.slint:195
 msgid "Close featherplay?"
 msgstr "[Close featherplay?]"
 
-#: ui/close_dialog.slint:199
+#: ui/close_dialog.slint:201
 msgid ""
 "Choose what the close button does. Your choice becomes the default; you can "
 "change it later in Settings → Window."
 msgstr "[Choose what the close button does. Your choice becomes the default; you can change it later in Settings → Window.]"
 
-#: ui/close_dialog.slint:200
+#: ui/close_dialog.slint:202
 msgid ""
 "Choose what the close button does this time. featherplay will ask again next "
 "time."
 msgstr "[Choose what the close button does this time. featherplay will ask again next time.]"
 
-#: ui/close_dialog.slint:205
+#: ui/close_dialog.slint:207
 msgid "Remember my choice"
 msgstr "[Remember my choice]"
 
@@ -5298,8 +5300,8 @@ msgstr "[Playing from {}]"
 msgid "Playing from"
 msgstr "[Playing from]"
 
-#: ui/pages/now_playing.slint:1157 ui/shortcuts.slint:61 ui/shortcuts.slint:77
-#: ui/pages/now_playing.slint:1157 ui/shortcuts.slint:61 ui/shortcuts.slint:77 ui/top_bar.slint:861
+#: ui/pages/now_playing.slint:1157 ui/shortcuts.slint:72 ui/shortcuts.slint:88
+#: ui/pages/now_playing.slint:1157 ui/shortcuts.slint:72 ui/shortcuts.slint:88 ui/top_bar.slint:861
 msgid "Back"
 msgstr "[Back]"
 
@@ -5928,28 +5930,29 @@ msgstr "[Quick search shortcut]"
 msgid "Press the new keys. Esc cancels."
 msgstr "[Press the new keys. Esc cancels.]"
 
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:64
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:64 ui/shortcuts.slint:69 ui/shortcuts.slint:70
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:64 ui/shortcuts.slint:69 ui/shortcuts.slint:70 ui/shortcuts.slint:72 ui/shortcuts.slint:73
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:64 ui/shortcuts.slint:69 ui/shortcuts.slint:70 ui/shortcuts.slint:72 ui/shortcuts.slint:73 ui/shortcuts.slint:75 ui/shortcuts.slint:76
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:64 ui/shortcuts.slint:69 ui/shortcuts.slint:70 ui/shortcuts.slint:72 ui/shortcuts.slint:73 ui/shortcuts.slint:75 ui/shortcuts.slint:76 ui/shortcuts.slint:80 ui/shortcuts.slint:83
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:45 ui/shortcuts.slint:47 ui/shortcuts.slint:48 ui/shortcuts.slint:55 ui/shortcuts.slint:56 ui/shortcuts.slint:58 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:64 ui/shortcuts.slint:69 ui/shortcuts.slint:70 ui/shortcuts.slint:72 ui/shortcuts.slint:73 ui/shortcuts.slint:75 ui/shortcuts.slint:76 ui/shortcuts.slint:80 ui/shortcuts.slint:83
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:71
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:71 ui/shortcuts.slint:75 ui/shortcuts.slint:78
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:71 ui/shortcuts.slint:75 ui/shortcuts.slint:78 ui/shortcuts.slint:81 ui/shortcuts.slint:82
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:71 ui/shortcuts.slint:75 ui/shortcuts.slint:78 ui/shortcuts.slint:81 ui/shortcuts.slint:82 ui/shortcuts.slint:84 ui/shortcuts.slint:85
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:71 ui/shortcuts.slint:75 ui/shortcuts.slint:78 ui/shortcuts.slint:81 ui/shortcuts.slint:82 ui/shortcuts.slint:84 ui/shortcuts.slint:85 ui/shortcuts.slint:87 ui/shortcuts.slint:90
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:48 ui/shortcuts.slint:50 ui/shortcuts.slint:51 ui/shortcuts.slint:56 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:71 ui/shortcuts.slint:75 ui/shortcuts.slint:78 ui/shortcuts.slint:81 ui/shortcuts.slint:82 ui/shortcuts.slint:84 ui/shortcuts.slint:85 ui/shortcuts.slint:87 ui/shortcuts.slint:90 ui/shortcuts.slint:94 ui/top_bar.slint:617
 msgid "Ctrl"
 msgstr "[Ctrl]"
 
-#: ui/pages/settings/quick_key.slint:198 ui/shortcuts.slint:61
-#: ui/pages/settings/quick_key.slint:198 ui/shortcuts.slint:61 ui/shortcuts.slint:65 ui/shortcuts.slint:77
-#: ui/pages/settings/quick_key.slint:198 ui/shortcuts.slint:61 ui/shortcuts.slint:65 ui/shortcuts.slint:77 ui/shortcuts.slint:81
+#: ui/pages/settings/quick_key.slint:198 ui/shortcuts.slint:72
+#: ui/pages/settings/quick_key.slint:198 ui/shortcuts.slint:72 ui/shortcuts.slint:76 ui/shortcuts.slint:88
+#: ui/pages/settings/quick_key.slint:198 ui/shortcuts.slint:72 ui/shortcuts.slint:76 ui/shortcuts.slint:88 ui/shortcuts.slint:92
 msgid "Alt"
 msgstr "[Alt]"
 
-#: ui/pages/settings/quick_key.slint:204 ui/shortcuts.slint:57
-#: ui/pages/settings/quick_key.slint:204 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:72
-#: ui/pages/settings/quick_key.slint:204 ui/shortcuts.slint:57 ui/shortcuts.slint:60 ui/shortcuts.slint:72 ui/shortcuts.slint:75
+#: ui/pages/settings/quick_key.slint:204 ui/shortcuts.slint:68
+#: ui/pages/settings/quick_key.slint:204 ui/shortcuts.slint:68 ui/shortcuts.slint:71 ui/shortcuts.slint:83
+#: ui/pages/settings/quick_key.slint:204 ui/shortcuts.slint:68 ui/shortcuts.slint:71 ui/shortcuts.slint:83 ui/shortcuts.slint:86
 msgid "Shift"
 msgstr "[Shift]"
 
@@ -6711,71 +6714,75 @@ msgstr "[Enter plays, Shift+Enter plays next]"
 msgid "Ctrl+Enter opens it in featherplay"
 msgstr "[Ctrl+Enter opens it in featherplay]"
 
-#: ui/shortcuts.slint:47
+#: ui/shortcuts.slint:50 ui/shortcuts.slint:57
 msgid "Shuffle on or off"
 msgstr "[Shuffle on or off]"
 
-#: ui/shortcuts.slint:48
+#: ui/shortcuts.slint:51 ui/shortcuts.slint:58
 msgid "Repeat: off, all, one"
 msgstr "[Repeat: off, all, one]"
 
-#: ui/shortcuts.slint:49
+#: ui/shortcuts.slint:52 ui/shortcuts.slint:59
 msgid "Volume up or down"
 msgstr "[Volume up or down]"
 
-#: ui/shortcuts.slint:54 ui/shortcuts.slint:69
+#: ui/shortcuts.slint:60
+msgid "Quit featherplay"
+msgstr "[Quit featherplay]"
+
+#: ui/shortcuts.slint:65 ui/shortcuts.slint:80
 msgid "Search (on Settings: search settings)"
 msgstr "[Search (on Settings: search settings)]"
 
-#: ui/shortcuts.slint:55 ui/shortcuts.slint:70
+#: ui/shortcuts.slint:66 ui/shortcuts.slint:81
 msgid "Search settings, or find in your own playlist"
 msgstr "[Search settings, or find in your own playlist]"
 
-#: ui/shortcuts.slint:56 ui/shortcuts.slint:71
+#: ui/shortcuts.slint:67 ui/shortcuts.slint:82
 msgid "Lyrics on or off"
 msgstr "[Lyrics on or off]"
 
-#: ui/shortcuts.slint:57 ui/shortcuts.slint:72
+#: ui/shortcuts.slint:68 ui/shortcuts.slint:83
 msgid "Desktop lyrics on or off"
 msgstr "[Desktop lyrics on or off]"
 
-#: ui/shortcuts.slint:58 ui/shortcuts.slint:73
+#: ui/shortcuts.slint:69 ui/shortcuts.slint:84
 msgid "Lyrics text larger or smaller"
 msgstr "[Lyrics text larger or smaller]"
 
-#: ui/shortcuts.slint:59 ui/shortcuts.slint:74
+#: ui/shortcuts.slint:70 ui/shortcuts.slint:85
 msgid "Zoom the window in or out"
 msgstr "[Zoom the window in or out]"
 
-#: ui/shortcuts.slint:60 ui/shortcuts.slint:75
+#: ui/shortcuts.slint:71 ui/shortcuts.slint:86
 msgid "Zoom back to 100%"
 msgstr "[Zoom back to 100%]"
 
-#: ui/shortcuts.slint:62 ui/shortcuts.slint:78 ui/top_bar.slint:876
+#: ui/shortcuts.slint:73 ui/shortcuts.slint:89 ui/top_bar.slint:876
 msgid "Forward"
 msgstr "[Forward]"
 
-#: ui/shortcuts.slint:63 ui/shortcuts.slint:79
+#: ui/shortcuts.slint:74 ui/shortcuts.slint:90
 msgid "Collapse or expand the sidebar"
 msgstr "[Collapse or expand the sidebar]"
 
-#: ui/shortcuts.slint:64 ui/shortcuts.slint:80
+#: ui/shortcuts.slint:75 ui/shortcuts.slint:91
 msgid "Select all songs (your playlists)"
 msgstr "[Select all songs (your playlists)]"
 
-#: ui/shortcuts.slint:65 ui/shortcuts.slint:81
+#: ui/shortcuts.slint:76 ui/shortcuts.slint:92
 msgid "Move the selected songs up or down (your playlists)"
 msgstr "[Move the selected songs up or down (your playlists)]"
 
-#: ui/shortcuts.slint:66 ui/shortcuts.slint:82
+#: ui/shortcuts.slint:77 ui/shortcuts.slint:93
 msgid "Clear the search or the selection, leave immersive mode or Now playing"
 msgstr "[Clear the search or the selection, leave immersive mode or Now playing]"
 
-#: ui/shortcuts.slint:66 ui/shortcuts.slint:82
+#: ui/shortcuts.slint:77 ui/shortcuts.slint:93
 msgid "Esc"
 msgstr "[Esc]"
 
-#: ui/shortcuts.slint:76
+#: ui/shortcuts.slint:87
 msgid "Mini player on or off"
 msgstr "[Mini player on or off]"
 

@@ -15,6 +15,8 @@ export global CloseChoice {
     in-out property <int> focused;
     callback close-app();
     callback keep-playing();
+    // Ctrl+Q off Windows: quits at once, as the tray's Quit, without asking or remembering.
+    callback quit-by-key();
     // Escape or a click on the scrim: the window stays open.
     callback cancel();
 }

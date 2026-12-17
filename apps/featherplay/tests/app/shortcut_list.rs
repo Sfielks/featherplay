@@ -1,13 +1,16 @@
 //! The keyboard shortcuts Settings lists (`Shortcuts` in ui/shortcuts.slint), on the
 //! offscreen platform with fixture data (no window is shown): every listed key, pressed as
 //! the dialog draws it, is taken by the window's key handler as that row's shortcut. Ctrl+/
-//! opens the list from any page, not from a text field, and Escape closes it.
+//! opens the list from any page, not from a text field, and Escape closes it. Ctrl+Q quits
+//! off Windows only.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use featherplay::snapshot::Scene;
-use featherplay::ui::{SettingsData, SettingsDialog, ShortcutRow, Shortcuts};
+use featherplay::ui::{
+    CloseChoice, SettingsData, SettingsDialog, ShortcutKind, ShortcutRow, Shortcuts,
+};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, Model, SharedString};
 
@@ -112,4 +115,44 @@ fn ctrl_slash_opens_the_list_on_any_page_and_escape_closes_it() {
     press(w, &["Ctrl", "K"]);
     press(w, &["Ctrl", "/"]);
     assert_eq!(data.get_dialog(), SettingsDialog::None);
+}
+
+#[test]
+fn ctrl_q_quits_off_windows_only() {
+    let scene = scene("home");
+    let w = scene.ui.window();
+    let data = scene.ui.global::<SettingsData>();
+    let shortcuts = scene.ui.global::<Shortcuts>();
+    let quits = Rc::new(RefCell::new(0));
+    let seen = quits.clone();
+    scene
+        .ui
+        .global::<CloseChoice>()
+        .on_quit_by_key(move || *seen.borrow_mut() += 1);
+    let listed = |s: &Shortcuts| {
+        s.get_playback()
+            .iter()
+            .any(|r| r.kind == ShortcutKind::Quit)
+    };
+
+    data.set_on_windows(true);
+    press(w, &["Ctrl", "Q"]);
+    assert_eq!(*quits.borrow(), 0, "Windows keeps Ctrl+Q free");
+    assert!(!listed(&shortcuts));
+
+    data.set_on_windows(false);
+    assert!(listed(&shortcuts));
+    // A held key quits once.
+    w.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    w.dispatch_event(WindowEvent::KeyPressed { text: "q".into() });
+    for _ in 0..2 {
+        w.dispatch_event(WindowEvent::KeyPressRepeated { text: "q".into() });
+    }
+    w.dispatch_event(WindowEvent::KeyReleased { text: "q".into() });
+    w.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+    assert_eq!(*quits.borrow(), 1);
 }
