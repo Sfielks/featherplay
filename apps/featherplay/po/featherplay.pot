@@ -132,17 +132,22 @@ msgid ""
 "ListenBrainz below."
 msgstr ""
 
-#: ../../crates/controller/src/updates.rs:855 src/updates.rs:202
-#: ../../crates/controller/src/updates.rs:855 src/updates.rs:202
+#: ../../crates/controller/src/updates.rs:898 src/updates.rs:228
+#: ../../crates/controller/src/updates.rs:898 src/updates.rs:228
+msgid "Install update"
+msgstr ""
+
+#: ../../crates/controller/src/updates.rs:900 src/updates.rs:230
+#: ../../crates/controller/src/updates.rs:900 src/updates.rs:230
 msgid "Restart to update"
 msgstr ""
 
-#: ../../crates/controller/src/updates.rs:857 src/updates.rs:193
-#: ../../crates/controller/src/updates.rs:857 src/updates.rs:193
+#: ../../crates/controller/src/updates.rs:902 src/updates.rs:218
+#: ../../crates/controller/src/updates.rs:902 src/updates.rs:218
 msgid "Get it"
 msgstr ""
 
-#: ../../crates/controller/src/updates.rs:871
+#: ../../crates/controller/src/updates.rs:916
 msgid "Details"
 msgstr ""
 
@@ -536,23 +541,23 @@ msgstr ""
 msgid "Sign in"
 msgstr ""
 
-#: src/app.rs:802
+#: src/app.rs:803
 msgid "Signed in, but Windows couldn't save it for next time."
 msgstr ""
 
-#: src/app.rs:804
+#: src/app.rs:805
 msgid "Signed in, but the login keychain didn't save it for next time."
 msgstr ""
 
-#: src/app.rs:806
+#: src/app.rs:807
 msgid "Signed in, but the keyring didn't save it for next time."
 msgstr ""
 
-#: src/app.rs:808
+#: src/app.rs:809
 msgid "Signed in for now: no keyring is running to save it."
 msgstr ""
 
-#: src/app.rs:852 ui/pages/about.slint:368
+#: src/app.rs:854 ui/pages/about.slint:376
 msgid "Copy diagnostics"
 msgstr ""
 
@@ -783,76 +788,76 @@ msgstr ""
 msgid "Listed with its licence in THIRD_PARTY.md in the source repository."
 msgstr ""
 
-#: src/pages/about.rs:125 src/pages/settings/search.rs:887
-#: src/pages/about.rs:125 src/pages/settings/search.rs:887
+#: src/pages/about.rs:127 src/pages/settings/search.rs:887
+#: src/pages/about.rs:127 src/pages/settings/search.rs:887
 msgid "Check for updates"
 msgstr ""
 
-#: src/pages/about.rs:126 src/updates.rs:210 ui/mini_player.slint:391
-#: src/pages/about.rs:126 src/updates.rs:210 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:955
-#: src/pages/about.rs:126 src/updates.rs:210 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:955 ui/pages/sign_in.slint:373
+#: src/pages/about.rs:128 src/updates.rs:239 ui/mini_player.slint:391
+#: src/pages/about.rs:128 src/updates.rs:239 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:955
+#: src/pages/about.rs:128 src/updates.rs:239 ui/mini_player.slint:391 ui/pages/content.slint:105 ui/pages/home.slint:955 ui/pages/sign_in.slint:373
 msgid "Try again"
 msgstr ""
 
-#: src/pages/about.rs:129
+#: src/pages/about.rs:131
 msgid "featherplay {} is out."
 msgstr ""
 
-#: src/pages/about.rs:132
+#: src/pages/about.rs:134
 msgid "Checking for updates…"
 msgstr ""
 
-#: src/pages/about.rs:132 ui/pages/sign_in.slint:629
+#: src/pages/about.rs:134 ui/pages/sign_in.slint:629
 msgid "Checking…"
 msgstr ""
 
-#: src/pages/about.rs:137
+#: src/pages/about.rs:139
 msgid "GitHub is busy. Try again after {}."
 msgstr ""
 
-#: src/pages/about.rs:143
+#: src/pages/about.rs:145
 msgid "Couldn't check: no connection."
 msgstr ""
 
-#: src/pages/about.rs:144
+#: src/pages/about.rs:146
 msgid "Couldn't check: GitHub answered {}."
 msgstr ""
 
-#: src/pages/about.rs:146
+#: src/pages/about.rs:148
 msgid "Couldn't check: the answer wasn't readable."
 msgstr ""
 
-#: src/pages/about.rs:159
+#: src/pages/about.rs:161
 msgid "Up to date. Checked just now."
 msgstr ""
 
-#: src/pages/about.rs:161
+#: src/pages/about.rs:163
 msgid "Up to date. Checked {n} minute ago."
 msgid_plural "Up to date. Checked {n} minutes ago."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/about.rs:166
+#: src/pages/about.rs:168
 msgid "Up to date. Checked {n} hour ago."
 msgid_plural "Up to date. Checked {n} hours ago."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/about.rs:168
+#: src/pages/about.rs:170
 msgid "Up to date. Checked {n} day ago."
 msgid_plural "Up to date. Checked {n} days ago."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/about.rs:228
+#: src/pages/about.rs:235
 msgid "SIL Open Font License 1.1. The body face, embedded."
 msgstr ""
 
-#: src/pages/about.rs:248 src/pages/settings/quick_key.rs:57
+#: src/pages/about.rs:255 src/pages/settings/quick_key.rs:57
 msgid "Command copied"
 msgstr ""
 
-#: src/pages/about.rs:264 src/pages/about.rs:271
+#: src/pages/about.rs:271 src/pages/about.rs:278
 msgid "Diagnostics copied"
 msgstr ""
 
@@ -1023,7 +1028,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/pages/playlist/tools.rs:546 src/playlist_menu.rs:385
-#: src/pages/playlist/tools.rs:546 src/playlist_menu.rs:385 src/updates.rs:183 src/updates.rs:218
+#: src/pages/playlist/tools.rs:546 src/playlist_menu.rs:385 src/updates.rs:208 src/updates.rs:247
 msgid "View"
 msgstr ""
 
@@ -4010,24 +4015,38 @@ msgstr ""
 msgid "Rejoin"
 msgstr ""
 
-#: src/updates.rs:182 src/updates.rs:192 ui/pages/about.slint:140
+#: src/updates.rs:207 src/updates.rs:217 ui/pages/about.slint:145
 msgid "featherplay {} is out"
 msgstr ""
 
-#: src/updates.rs:201
+#: src/updates.rs:226
 msgid "featherplay {} is ready to install"
 msgstr ""
 
-#: src/updates.rs:209 ui/pages/about.slint:139
+#: src/updates.rs:238 ui/pages/about.slint:144
 msgid "The update to {} didn't install"
 msgstr ""
 
-#: src/updates.rs:217
+#: src/updates.rs:246
 msgid "The update to {} couldn't be verified"
 msgstr ""
 
-#: src/updates.rs:279
+#: src/updates.rs:313 src/updates.rs:356
 msgid "The update couldn't start"
+msgstr ""
+
+#: src/updates.rs:376
+msgid "Nothing on this desktop opens {} packages."
+msgstr ""
+
+#: src/updates.rs:384
+msgid "The installer couldn't open the package."
+msgstr ""
+
+#: src/updates.rs:387
+msgid ""
+"This command installs the one featherplay downloaded; it asks for your "
+"password."
 msgstr ""
 
 #: ui/account_menu.slint:145
@@ -4130,7 +4149,7 @@ msgstr ""
 msgid "Copy link"
 msgstr ""
 
-#: ui/app.slint:1159
+#: ui/app.slint:1161
 msgid "Close Up next"
 msgstr ""
 
@@ -4636,98 +4655,132 @@ msgstr ""
 msgid "· Dislike and skip"
 msgstr ""
 
-#: ui/pages/about.slint:109
+#. The sheet's title: the update is installed by typing a command.
+#: ui/package_sheet.slint:28
+msgid "Install the update in a terminal"
+msgstr ""
+
+#. Closes the sheet.
+#: ui/package_sheet.slint:31 ui/pages/lyrics.slint:569
+#: ui/package_sheet.slint:31 ui/pages/lyrics.slint:569 ui/pages/settings/equalizer.slint:268
+#: ui/package_sheet.slint:31 ui/pages/lyrics.slint:569 ui/pages/settings/equalizer.slint:268 ui/together.slint:670
+msgid "Done"
+msgstr ""
+
+#: ui/package_sheet.slint:70 ui/together.slint:581 ui/together.slint:711
+msgid "Copied"
+msgstr ""
+
+#: ui/package_sheet.slint:70 ui/package_sheet.slint:71
+#: ui/package_sheet.slint:70 ui/package_sheet.slint:71 ui/pages/settings/quick_key.slint:337
+#: ui/package_sheet.slint:70 ui/package_sheet.slint:71 ui/pages/settings/quick_key.slint:337
+msgid "Copy"
+msgstr ""
+
+#: ui/pages/about.slint:114
 msgid "Update with Scoop:"
 msgstr ""
 
-#: ui/pages/about.slint:141
+#: ui/pages/about.slint:146
 msgid "Downloading the update…"
 msgstr ""
 
-#: ui/pages/about.slint:142
+#: ui/pages/about.slint:147
 msgid ""
 "You have {}. The update is downloaded and installs when featherplay restarts."
 msgstr ""
 
-#: ui/pages/about.slint:143
+#: ui/pages/about.slint:148
 msgid "The download didn't finish. You have {}."
 msgstr ""
 
-#: ui/pages/about.slint:144
+#: ui/pages/about.slint:149
 msgid "It can't be installed from here. You have {}."
 msgstr ""
 
-#: ui/pages/about.slint:145
+#: ui/pages/about.slint:150
 msgid "You still have {}. The log folder has the details."
 msgstr ""
 
-#: ui/pages/about.slint:146
+#: ui/pages/about.slint:151
 msgid "Starting the update…"
 msgstr ""
 
-#: ui/pages/about.slint:147
+#: ui/pages/about.slint:152
 msgid ""
 "This update couldn't be verified. Download it from "
 "featherplay.candygoogy.dev."
 msgstr ""
 
-#: ui/pages/about.slint:148
-msgid "You have {}."
-msgstr ""
-
-#: ui/pages/about.slint:152
-msgid "Copy command"
+#: ui/pages/about.slint:153
+msgid ""
+"You have {}. The update is downloaded, and your system's installer puts it "
+"in place."
 msgstr ""
 
 #: ui/pages/about.slint:154
+msgid ""
+"Your system's installer has the update. The new version starts next time you "
+"open featherplay."
+msgstr ""
+
+#: ui/pages/about.slint:155
+msgid "You have {}."
+msgstr ""
+
+#: ui/pages/about.slint:160
+msgid "Copy command"
+msgstr ""
+
+#: ui/pages/about.slint:162
 msgid "Get it on GitHub"
 msgstr ""
 
-#: ui/pages/about.slint:155 ui/pages/about.slint:361
+#: ui/pages/about.slint:163 ui/pages/about.slint:369
 msgid "Open log folder"
 msgstr ""
 
-#: ui/pages/about.slint:156
+#: ui/pages/about.slint:164
 msgid "What's new"
 msgstr ""
 
-#: ui/pages/about.slint:236
+#: ui/pages/about.slint:244
 msgid "Version {}"
 msgstr ""
 
-#: ui/pages/about.slint:246
+#: ui/pages/about.slint:254
 msgid "Checking for updates"
 msgstr ""
 
-#: ui/pages/about.slint:314
+#: ui/pages/about.slint:322
 msgid "Hide the licence of {}"
 msgstr ""
 
-#: ui/pages/about.slint:314
+#: ui/pages/about.slint:322
 msgid "Show the licence of {}"
 msgstr ""
 
-#: ui/pages/about.slint:322
+#: ui/pages/about.slint:330
 msgid "Hide licence"
 msgstr ""
 
-#: ui/pages/about.slint:322
+#: ui/pages/about.slint:330
 msgid "Show licence"
 msgstr ""
 
-#: ui/pages/about.slint:419
+#: ui/pages/about.slint:427
 msgid "A fast, lightweight desktop player for YouTube Music."
 msgstr ""
 
-#: ui/pages/about.slint:427
+#: ui/pages/about.slint:435
 msgid "featherplay is not affiliated with Google or YouTube."
 msgstr ""
 
-#: ui/pages/about.slint:437
+#: ui/pages/about.slint:445
 msgid "Logs and bug reports"
 msgstr ""
 
-#: ui/pages/about.slint:440
+#: ui/pages/about.slint:448
 msgid ""
 "If something goes wrong, the log folder holds what featherplay noted, with a "
 "crash file for each crash. Copy diagnostics puts the versions, which "
@@ -4735,11 +4788,11 @@ msgid ""
 "report. Neither names your account."
 msgstr ""
 
-#: ui/pages/about.slint:459
+#: ui/pages/about.slint:467
 msgid "Licences"
 msgstr ""
 
-#: ui/pages/about.slint:469
+#: ui/pages/about.slint:477
 msgid "SIL Open Font License 1.1. The heading face, embedded."
 msgstr ""
 
@@ -5170,12 +5223,6 @@ msgstr ""
 
 #: ui/pages/lyrics.slint:545
 msgid "Click each line as you hear it start"
-msgstr ""
-
-#: ui/pages/lyrics.slint:569 ui/pages/lyrics.slint:587
-#: ui/pages/lyrics.slint:569 ui/pages/lyrics.slint:587 ui/pages/settings/shortcuts.slint:283
-#: ui/pages/lyrics.slint:569 ui/pages/lyrics.slint:587 ui/pages/settings/shortcuts.slint:283
-msgid "Done"
 msgstr ""
 
 #: ui/pages/lyrics.slint:840
@@ -5690,11 +5737,6 @@ msgstr ""
 
 #: ui/pages/settings/local_api.slint:59
 msgid "Token, hidden"
-msgstr ""
-
-#: ui/pages/settings/local_api.slint:63 ui/pages/settings/quick_key.slint:337
-#: ui/pages/settings/local_api.slint:63 ui/pages/settings/quick_key.slint:337
-msgid "Copy"
 msgstr ""
 
 #: ui/pages/settings/local_api.slint:69
@@ -6819,10 +6861,6 @@ msgstr ""
 
 #: ui/together.slint:424
 msgid "Remove {}"
-msgstr ""
-
-#: ui/together.slint:581 ui/together.slint:711
-msgid "Copied"
 msgstr ""
 
 #: ui/together.slint:581
