@@ -150,7 +150,12 @@ component PlayOnRow inherits Rectangle {
     accessible-label: root.label;
     accessible-description: root.detail;
     accessible-checked: root.checked;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
     ta := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
@@ -334,9 +339,11 @@ export component PlayOnLayer inherits Rectangle {
                 busy: true;
                 enabled: false;
             }
-            // Nothing found, or why the last speaker went back to This PC. With Find speakers
-            // on the network off (Settings › Sound), no network group at all.
-            if SettingsData.find-speakers && !PlayOn.searching && (PlayOn.speakers.length == 0 || PlayOn.hint != ""): VerticalLayout {
+            // Nothing found, or why the last speaker went back to This PC: the reason stays
+            // through the searches the open popup runs (Why? in the toast opens it on the
+            // reason). With Find speakers on the network off (Settings › Sound), no network
+            // group at all.
+            if SettingsData.find-speakers && (PlayOn.hint != "" || (!PlayOn.searching && PlayOn.speakers.length == 0)): VerticalLayout {
                 padding-left: 40px;
                 padding-right: 8px;
                 padding-top: 4px;

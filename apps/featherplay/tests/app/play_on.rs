@@ -158,6 +158,39 @@ fn a_speaker_gone_offers_resume_and_start_a_room_starts_one() {
 }
 
 #[test]
+fn why_a_speaker_failed_stays_in_the_popup_while_it_searches() {
+    let scene = playing();
+    app::on_event(speakers(SpeakerOutput::Playing {
+        name: "Living room".into(),
+        volume: None,
+    }));
+    app::on_event(speakers(SpeakerOutput::Lost {
+        name: "Living room".into(),
+        why: LostWhy::Refused,
+    }));
+    scene.settle();
+    click(&scene, "Why?");
+    assert!(
+        scene.ui.global::<PlayOn>().get_open(),
+        "Why? opened no popup"
+    );
+    // Opening the popup starts a search: the reason stays through it.
+    app::on_event(UiEvent::Speakers(SpeakersState {
+        searching: true,
+        speakers: Vec::new(),
+        output: SpeakerOutput::Lost {
+            name: "Living room".into(),
+            why: LostWhy::Refused,
+        },
+    }));
+    scene.settle();
+    assert!(
+        centre(&scene, "The speaker wouldn't play featherplay.").is_some(),
+        "the reason hides while searching"
+    );
+}
+
+#[test]
 fn with_find_speakers_off_the_popup_neither_searches_nor_lists_the_network() {
     let scene = playing();
     // As the switch in Settings › Sound does.
