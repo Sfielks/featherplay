@@ -66,11 +66,12 @@ fn signed_player(catalog: Catalog) -> featherplay_streams::SignedPlayer {
             let Source::Live(api) = source else {
                 return None;
             };
-            Some(
-                api.stream_player(&video, sts)
-                    .await
-                    .map_err(|e| e.to_string()),
-            )
+            Some(api.stream_player(&video, sts).await.map_err(|e| match e {
+                featherplay_ytm::ApiError::Network(_) => {
+                    featherplay_streams::SignedError::Network(e.to_string())
+                }
+                e => featherplay_streams::SignedError::Other(e.to_string()),
+            }))
         })
     })
 }

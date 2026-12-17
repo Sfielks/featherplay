@@ -1516,6 +1516,31 @@ async fn native_bot_check_falls_back_to_signed_and_skips_anonymous_until_route_c
     assert_eq!(s.calls(), ["native"]);
 }
 
+/// A bot-checked route goes straight to the signed-in step; a network blip there (sleep and
+/// resume, Wi-Fi dropping) is the way to YouTube failing, never the song being unavailable,
+/// which the app would keep and skip.
+#[tokio::test]
+async fn a_signed_in_step_without_an_answer_is_a_network_error_not_unavailable() {
+    let chain = Chain::default();
+    let s = Script::default()
+        .native(Err(bot_gated()))
+        .signed(Ok(signed_stream()));
+    within(chain.resolve(&s, &TrackId("track111111".into())))
+        .await
+        .unwrap();
+    let s = Script::default().signed(Err(NativeError::Network("connect timed out".into())));
+    let e = within(chain.resolve(&s, &id())).await.unwrap_err();
+    assert!(matches!(e, ResolveError::Network(_)), "{e:?}");
+    // Not age-verified's case too.
+    let s = Script::default()
+        .native(Err(age_gated()))
+        .signed(Err(NativeError::Network("connection reset".into())));
+    let e = within(Chain::default().resolve(&s, &id()))
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ResolveError::Network(_)), "{e:?}");
+}
+
 #[tokio::test]
 async fn signed_out_bot_check_returns_clear_error_not_age_restricted() {
     let chain = Chain::default();

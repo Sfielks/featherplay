@@ -635,6 +635,27 @@ fn a_failed_helpers_download_stops_at_once_on_the_same_song() {
     assert_eq!(resolves(&fx), ["a"]);
 }
 
+/// No way to YouTube (after the app asked again): the next songs would fail the same way and
+/// the song is likely fine, so the player stops on it instead of skipping through the queue.
+#[test]
+fn a_network_failure_stops_on_the_same_song() {
+    let mut p = Player::new(prefs(true, true));
+    run(
+        &mut p,
+        Input::PlayTracks {
+            tracks: tracks(&["a", "b", "c"]),
+            start: 0,
+            radio: false,
+        },
+    );
+    let fx = run(&mut p, failed("a", FailKind::Network));
+    assert_eq!(stop_of(&fx).map(|s| s.cause), Some(StopCause::Other));
+    assert_eq!(resolves(&fx), Vec::<String>::new(), "nothing skipped to");
+    assert_eq!(p.queue().current().map(|t| t.id.0.as_str()), Some("a"));
+    let fx = run(&mut p, Input::Toggle);
+    assert_eq!(resolves(&fx), ["a"]);
+}
+
 #[test]
 fn a_track_that_plays_ends_the_streak() {
     let mut p = Player::new(prefs(true, true));

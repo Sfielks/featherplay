@@ -40,6 +40,7 @@ pub(super) fn failure(e: &ResolveError) -> Failure {
             signed_in: *signed_in,
         },
         ResolveError::ToolFailed { .. } => FailKind::Broken,
+        ResolveError::Network(_) => FailKind::Network,
         ResolveError::Sidecar(e) => FailKind::Setup(e.fault),
         // Only a resolve ahead of a click ends so, and the player never gets it (`streams.rs`).
         ResolveError::ToolMissing | ResolveError::Deferred => FailKind::Other,
@@ -66,6 +67,7 @@ fn describe(e: &ResolveError) -> String {
     match e {
         ResolveError::Unavailable(m) => format!("unavailable: {m}"),
         e @ (ResolveError::AgeRestricted { .. } | ResolveError::BotCheck { .. }) => e.to_string(),
+        ResolveError::Network(m) => format!("no way to YouTube: {m}"),
         ResolveError::ToolMissing => "yt-dlp or deno is missing".into(),
         ResolveError::ToolFailed { code, stderr_tail } => {
             format!("yt-dlp failed ({code}): {stderr_tail}")

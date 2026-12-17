@@ -44,10 +44,27 @@ pub fn js_engine() -> String {
 /// anonymous clients refused for an age check or a network bot check; other resolves stay
 /// anonymous.
 pub type SignedPlayer = Box<
-    dyn Fn(&str, u64) -> Pin<Box<dyn Future<Output = Option<Result<String, String>>> + Send>>
+    dyn Fn(&str, u64) -> Pin<Box<dyn Future<Output = Option<Result<String, SignedError>>> + Send>>
         + Send
         + Sync,
 >;
+
+/// Why the signed-in account's `player` request (`SignedPlayer`) failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignedError {
+    /// No answer: DNS, connect, a timeout, a cut connection.
+    Network(String),
+    /// Anything else: a refused session, an answer that didn't parse.
+    Other(String),
+}
+
+impl fmt::Display for SignedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignedError::Network(m) | SignedError::Other(m) => f.write_str(m),
+        }
+    }
+}
 
 /// Where the native resolver preprocesses a new player's JS: seconds of work and ~220 MB at
 /// its peak, once per player version (`YtDlpResolver::with_preprocessor`).
@@ -302,6 +319,10 @@ pub enum ResolveError {
     /// IP). `signed_in`: an account was signed in and its own request was still rejected;
     /// else nobody was. The service's words, for the log.
     BotCheck { signed_in: bool, message: String },
+    /// The way to YouTube failed, not the song: no answer (sleep and resume, Wi-Fi dropping),
+    /// or YouTube rate-limited this address for a while. Neither kept as unavailable nor
+    /// counted against the song; the app asks again later. The words, for the log.
+    Network(String),
     /// The yt-dlp or deno sidecar isn't installed.
     ToolMissing,
     /// yt-dlp failed for another reason. Updating yt-dlp may fix it.
@@ -374,6 +395,7 @@ impl fmt::Display for ResolveError {
                 };
                 write!(f, "bot check ({hint}): {message}")
             }
+            ResolveError::Network(m) => write!(f, "no way to YouTube for now: {m}"),
             ResolveError::ToolMissing => f.write_str("yt-dlp or deno is missing"),
             ResolveError::ToolFailed { code, stderr_tail } => {
                 write!(f, "yt-dlp exited with code {code}: {stderr_tail}")

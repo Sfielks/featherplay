@@ -41,7 +41,7 @@ async fn live_age_restricted_songs_play_signed_in() {
             Some(
                 api.stream_player(&video, sts)
                     .await
-                    .map_err(|e| e.to_string()),
+                    .map_err(|e| featherplay_streams::SignedError::Other(e.to_string())),
             )
         })
     }));

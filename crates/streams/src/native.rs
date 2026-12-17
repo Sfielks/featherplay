@@ -964,6 +964,9 @@ impl Inner {
         };
         let body = match ask(video, player.sts).await? {
             Ok(b) => b,
+            Err(crate::SignedError::Network(e)) => {
+                return Some(Err(network(format!("signed-in player API: {e}"))));
+            }
             Err(e) => return Some(Err(failed(format!("signed-in player API: {e}")))),
         };
         let answered = SystemTime::now();

@@ -76,6 +76,14 @@ const REFUSED_KEPT_FOR: Duration = Duration::from_secs(6 * 3600);
 /// A stream that expires sooner than this is resolved again (the player re-resolves at
 /// 30 s before expiry, so a stream handed to it must outlive that comfortably).
 const FRESH_FOR: Duration = Duration::from_secs(10 * 60);
+/// The pauses before asking again for the song the player waits on when the way to YouTube
+/// failed (`ResolveError::Network`): a blip after sleep or on Wi-Fi passes in seconds, a
+/// rate limit takes longer. After the last one the player stops on the song.
+const NETWORK_RETRIES: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(8),
+    Duration::from_secs(30),
+];
 /// A resolve that takes longer logs its own time (a normal one takes ~0.4 s).
 const SLOW_RESOLVE: Duration = Duration::from_secs(1);
 
@@ -133,6 +141,8 @@ struct Running {
 
 #[derive(Default)]
 pub(super) struct Streams {
+    /// The song asked again after `ResolveError::Network`, and how many times so far.
+    network_retry: Option<(TrackId, usize)>,
     /// Oldest first, one per id.
     cache: VecDeque<(TrackId, ResolvedStream)>,
     running: Vec<Running>,
@@ -592,6 +602,30 @@ fn server(url: &str) -> Option<&str> {
         .or_else(|| url.strip_prefix("http://"))?;
     let end = url.len() - rest.len() + rest.find(['/', '?']).unwrap_or(rest.len());
     Some(&url[..end])
+}
+
+impl Streams {
+    /// The pause before asking again for `id`, whose resolve found no way to YouTube, or
+    /// `None` once `NETWORK_RETRIES` ran out (the next try starts over).
+    pub(super) fn network_retry(&mut self, id: &TrackId) -> Option<Duration> {
+        let tries = match &self.network_retry {
+            Some((t, n)) if t == id => *n,
+            _ => 0,
+        };
+        let Some(after) = NETWORK_RETRIES.get(tries) else {
+            self.network_retry = None;
+            return None;
+        };
+        self.network_retry = Some((id.clone(), tries + 1));
+        Some(*after)
+    }
+
+    /// `id` resolved: its next network failure starts the pauses over.
+    pub(super) fn network_ok(&mut self, id: &TrackId) {
+        if self.network_retry.as_ref().is_some_and(|(t, _)| t == id) {
+            self.network_retry = None;
+        }
+    }
 }
 
 /// Whether the player waits for the stream of `id` to play it: a click on the current
@@ -1087,6 +1121,19 @@ mod tests {
 
     /// A refused preload names its URL only: the stream with that URL goes, and its id is
     /// what gets resolved again.
+    #[test]
+    fn a_network_failure_is_asked_again_after_longer_pauses_then_given_up() {
+        let mut s = Streams::default();
+        let a = id("a");
+        let pauses: Vec<_> = std::iter::from_fn(|| s.network_retry(&a)).collect();
+        assert_eq!(pauses, NETWORK_RETRIES);
+        // Given up: the next try (a Play) starts over, as does another song.
+        assert_eq!(s.network_retry(&a), Some(NETWORK_RETRIES[0]));
+        assert_eq!(s.network_retry(&id("b")), Some(NETWORK_RETRIES[0]));
+        s.network_ok(&id("b"));
+        assert_eq!(s.network_retry(&id("b")), Some(NETWORK_RETRIES[0]));
+    }
+
     #[test]
     fn a_stream_is_forgotten_by_its_url() {
         let mut s = Streams::default();

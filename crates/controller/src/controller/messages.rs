@@ -35,6 +35,9 @@ pub(super) enum Msg {
     ),
     /// A resolve's answer, with its number (`Streams::resolve_of`; 0: not one started).
     Resolved(TrackId, u64, Result<ResolvedStream, ResolveError>),
+    /// Ask again for the stream of the song the player waits on, after a resolve found no
+    /// way to YouTube (`Streams::network_retry`).
+    RetryResolve(TrackId),
     /// These tracks' streams were dropped among the player's effects (`check_health_later`,
     /// `loaded`): the player hears of it here.
     StreamsDropped(Vec<TrackId>),
@@ -162,7 +165,10 @@ impl Controller {
                             signed_in: *signed_in,
                         });
                     }
-                    Ok(_) => self.not_refused(&id),
+                    Ok(_) => {
+                        self.not_refused(&id);
+                        self.streams.network_ok(&id);
+                    }
                     Err(_) => {}
                 }
                 let keep = self.in_use();
@@ -208,6 +214,23 @@ impl Controller {
                     Err(e) if ahead == Some(streams::Hint::Page) => {
                         // Nobody waits for it: no failure to count or show.
                         log!("prepare {} in {took:.1}s: {e}", id.0);
+                        return;
+                    }
+                    Err(ResolveError::Network(why))
+                        if streams::waits_to_play(&self.player, &id)
+                            && let Some(after) = self.streams.network_retry(&id) =>
+                    {
+                        // The song is likely fine: it stays, and is asked for again.
+                        log!(
+                            "resolve {} in {took:.1}s found no way to YouTube ({why}): again in {}s",
+                            id.0,
+                            after.as_secs()
+                        );
+                        let tx = self.tx.clone();
+                        crate::task::spawn_detached(async move {
+                            tokio::time::sleep(after).await;
+                            let _ = tx.send(Msg::RetryResolve(id));
+                        });
                         return;
                     }
                     Err(e) => {
@@ -285,6 +308,15 @@ impl Controller {
             }
             Msg::QueueSaved(title, count, result) => {
                 self.queue_saved(title, count, result);
+                return;
+            }
+            Msg::RetryResolve(id) => {
+                // Unless the player moved on meanwhile.
+                if streams::waits_to_play(&self.player, &id)
+                    && let Some(input) = self.resolve(id)
+                {
+                    self.input(input);
+                }
                 return;
             }
             Msg::Help(help, release) => {

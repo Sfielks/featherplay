@@ -153,7 +153,11 @@ bot", `bot_check_step`): once it succeeds, the chain remembers the bot-checked r
 minutes and skips anonymous lookups until that window ends or `Chain::route_changed()` clears
 it (when the proxy or DoH setting changes). Signed out, or if the signed-in lookup is still
 blocked, `ResolveError::BotCheck` stops playback with a notice instead of skipping through the
-queue. yt-dlp never gets the cookies.
+queue. yt-dlp never gets the cookies. A signed-in lookup that gets no answer (sleep and
+resume, Wi-Fi dropping) is `ResolveError::Network`, as is yt-dlp's "rate-limited, try again
+later": the controller asks again for the song the player waits on after 2, 8 and 30 s
+(`NETWORK_RETRIES` in `controller/streams.rs`), never keeps it as unavailable, and then stops
+on it (`FailKind::Network`) instead of skipping.
 
 The chain also handles ad gates. A URL with ads before the song is refused until they could
 have been skipped, so the chain waits that out, or races steps 1 and 2 when the player is

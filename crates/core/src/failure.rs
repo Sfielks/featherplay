@@ -23,6 +23,10 @@ pub enum FailKind {
     /// IP): every song on this network fails the same way until the user signs in or changes
     /// VPN/proxy, so the player stops on this one instead of skipping on.
     BotCheck { signed_in: bool },
+    /// The way to YouTube failed (no answer, or a rate limit) after the app asked again a
+    /// few times: the song is likely fine, and so would the next ones fail, so the player
+    /// stops on this one instead of skipping on.
+    Network,
 }
 
 /// Why the helpers couldn't be downloaded, which picks the toast's words.

@@ -237,6 +237,11 @@ Notable changes to featherplay, newest first. The format follows
 - **A sound output that won't open no longer skips songs**: when the device is held by
   another app or a picked device fails, featherplay pauses on the same song and says so,
   instead of counting it as a song that can't play and moving on through the queue.
+- **A network blip no longer marks songs "unavailable" and skips through the queue**: while
+  YouTube's bot check sent lookups through your account, a lookup that got no answer (after
+  sleep, or Wi-Fi dropping) counted the song as gone. featherplay now asks again for the same
+  song after a few seconds, a few times, and then stops on it with "Check your connection"
+  instead of moving on.
 
 ## [0.10.2] - 2026-12-14
 

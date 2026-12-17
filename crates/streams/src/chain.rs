@@ -1055,9 +1055,7 @@ impl Chain {
                     "resolve {}: age-restricted, the signed-in resolve failed: {e}",
                     id.0
                 );
-                Err(ResolveError::Unavailable(format!(
-                    "age-restricted, and signed in: {e}"
-                )))
+                Err(signed_failed("age-restricted, and signed in", e))
             }
         }
     }
@@ -1114,9 +1112,7 @@ impl Chain {
                     "resolve {}: bot check, the signed-in resolve failed: {e}",
                     id.0
                 );
-                Err(ResolveError::Unavailable(format!(
-                    "bot check, and signed in: {e}"
-                )))
+                Err(signed_failed("bot check, and signed in", e))
             }
         })
     }
@@ -1388,5 +1384,18 @@ fn too_long(gate: Duration) -> String {
     format!("{}, too long a wait", opens_in(gate))
 }
 
+/// A signed-in resolve that failed for a reason other than the account's own refusal
+/// (`NativeError::Skip`): the request or our side, not the song. Never `Unavailable`,
+/// which the app would keep as gone and skip.
+fn signed_failed(what: &str, e: NativeError) -> ResolveError {
+    match e {
+        NativeError::Network(m) => ResolveError::Network(format!("{what}: {m}")),
+        NativeError::NotAvailable(m) => ResolveError::Unavailable(m),
+        e => ResolveError::ToolFailed {
+            code: -1,
+            stderr_tail: format!("{what}: {e}"),
+        },
+    }
+}
 #[cfg(test)]
 mod tests;
