@@ -341,10 +341,12 @@ impl Controller {
         if let Some(listen) = self.player.leave() {
             self.listened(listen, true);
         }
-        self.flush_playlist_removal_now().await;
         self.persist_now();
         self.settings_file.flush();
         self.save_streams(true);
+        // After the saves: a dead network holds this up to its cap, and a system shutdown
+        // may not wait that long.
+        self.flush_playlist_removal_now().await;
         if let Some(presence) = self.presence.take() {
             presence.quit();
         }

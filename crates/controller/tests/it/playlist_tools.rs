@@ -1,6 +1,6 @@
 //! End-to-end controller tests for playlist tools:
 //! - Undoable playlist song removal (hold, undo, flush on leaving page, flush on quit,
-//!   timer expiry, second removal flushing the previous one).
+//!   timer expiry, second removal flushing the previous one, a refused write).
 //! - Save queue as playlist (default name from "Playing from", custom name + privacy,
 //!   empty queue, signed out).
 //! - Selection actions (`PlaylistView::play_selected_next`, `remove_selected` + Undo).
@@ -207,6 +207,42 @@ async fn hold_and_undo_cancels_removal_without_sending() {
         tail.is_empty(),
         "undone removal should not flush on quit: {tail:?}"
     );
+}
+
+/// A refused write hands back the removal's id, items and error, for the page to put the
+/// rows back and say so.
+#[tokio::test]
+async fn a_refused_removal_reports_its_rows_and_error() {
+    let guest = Source::SignedOut(YtMusic::guest().expect("guest"));
+    let mut h = Harness::start("pt-refused", guest, Some(Duration::from_secs(60))).await;
+    let pl = PlaylistId("PLmine".into());
+    let items = vec![item("e1", "v1")];
+    h.actions
+        .send(Action::Playlist(PlaylistAction::Remove {
+            playlist: pl.clone(),
+            items: items.clone(),
+        }))
+        .unwrap();
+    let PlaylistEvent::PendingRemoval(Some(state)) = h.next_playlist_event().await else {
+        panic!("expected PendingRemoval(Some)");
+    };
+    h.actions
+        .send(Action::Playlist(PlaylistAction::FlushRemoval(None)))
+        .unwrap();
+    assert_eq!(
+        h.next_playlist_event().await,
+        PlaylistEvent::PendingRemoval(None)
+    );
+    assert_eq!(
+        h.next_playlist_event().await,
+        PlaylistEvent::RemovalFinished {
+            id: state.id,
+            playlist: pl,
+            items,
+            error: Some(ApiError::SignInRequired),
+        }
+    );
+    h.quit().await;
 }
 
 #[tokio::test]
