@@ -3,7 +3,7 @@
 //! is set on the same controls directly.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use souvlaki::{
@@ -31,6 +31,25 @@ pub struct MediaControls {
     /// the rate they were given.
     rate: Option<SystemMediaTransportControls>,
     speed: f32,
+    /// The shown song's length in milliseconds (0: not known), for `seek_to`.
+    length_ms: Arc<AtomicU64>,
+}
+
+/// The longest a position can be when the song's length isn't known: as the relay's
+/// `MAX_LENGTH_MS`, a day.
+const UNKNOWN_LENGTH_CAP: Duration = Duration::from_secs(24 * 3600);
+
+/// A "set position" from the media card or another app, as a seek; `None` past the song's end
+/// (`length_ms`, 0 when not known: past a day). Windows hands the position over as a signed
+/// count, which souvlaki turns into a `Duration` unchecked, so a negative one comes as
+/// ~584 years: clamped to the song's length it would start the next song.
+fn seek_to(at: Duration, length_ms: u64) -> Option<MediaEvent> {
+    let end = if length_ms == 0 {
+        UNKNOWN_LENGTH_CAP
+    } else {
+        Duration::from_millis(length_ms)
+    };
+    (at <= end).then_some(MediaEvent::SeekTo(at))
 }
 
 impl MediaControls {
@@ -48,6 +67,8 @@ impl MediaControls {
         .map_err(|e| format!("media controls: {e:?}"))?;
         let playing = Arc::new(AtomicBool::new(false));
         let state = playing.clone();
+        let length_ms = Arc::new(AtomicU64::new(0));
+        let length = length_ms.clone();
         // Runs on a WinRT thread-pool thread.
         controls
             .attach(move |ev: MediaControlEvent| {
@@ -63,7 +84,7 @@ impl MediaControls {
                     MediaControlEvent::Raise => Some(MediaEvent::Show),
                     // The media card's seek bar (Win+A, the taskbar's media flyout).
                     MediaControlEvent::SetPosition(MediaPosition(at)) => {
-                        Some(MediaEvent::SeekTo(at))
+                        seek_to(at, length.load(Ordering::Relaxed))
                     }
                     MediaControlEvent::SeekBy(SeekDirection::Forward, by) => {
                         Some(MediaEvent::SeekForward(by))
@@ -81,6 +102,7 @@ impl MediaControls {
         Ok(MediaControls {
             controls,
             playing,
+            length_ms,
             shown: None,
             timeline_at: None,
             rate: window_controls(window),
@@ -97,6 +119,10 @@ impl MediaControls {
                 && s.art_url == np.art_url
                 && s.duration == np.duration
         });
+        let length = np
+            .duration
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        self.length_ms.store(length, Ordering::Relaxed);
         if !same_track {
             let res = self.controls.set_metadata(MediaMetadata {
                 title: Some(&np.title),
@@ -201,6 +227,24 @@ mod tests {
             position: Duration::from_millis(position_ms),
             speed,
         }
+    }
+
+    /// A position past the song's end (a negative one wrapped to ~584 years) is dropped, never
+    /// sent on to be clamped into a skip; within the song it's a seek.
+    #[test]
+    fn a_position_past_the_end_is_dropped() {
+        let wrapped = Duration::from_nanos((-1_000_000i64 * 100) as u64);
+        assert!(seek_to(wrapped, 180_000).is_none());
+        assert!(seek_to(wrapped, 0).is_none());
+        assert!(seek_to(Duration::from_secs(181), 180_000).is_none());
+        assert!(matches!(
+            seek_to(Duration::from_secs(180), 180_000),
+            Some(MediaEvent::SeekTo(d)) if d == Duration::from_secs(180)
+        ));
+        assert!(matches!(
+            seek_to(Duration::from_secs(90), 0),
+            Some(MediaEvent::SeekTo(_))
+        ));
     }
 
     #[test]

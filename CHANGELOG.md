@@ -309,6 +309,9 @@ Notable changes to featherplay, newest first. The format follows
 - **On Linux, one unreadable cookie no longer fails the browser sign-in**: a site you went on
   to in the sign-in browser could set a cookie featherplay couldn't read, and the whole sign-in
   ended as "couldn't read the sign-in". That cookie is now left out (the log names its site).
+- **A position past the song's end from Windows' media controls no longer skips the song**: an
+  app or a Stream Deck plugin asking for a negative position made featherplay jump to the end
+  and start the next song. Such a request is now ignored.
 
 ## [0.10.2] - 2026-12-14
 
