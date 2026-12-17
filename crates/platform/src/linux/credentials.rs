@@ -10,6 +10,11 @@
 //! is refused, and the app keeps a sign-in for this run only (in memory: nothing is ever
 //! written to a plain file). [`available`] is that answer, and
 //! `supports(Feature::SecretStorage)` reads it.
+//!
+//! The store is wrapped so that a keyring which lists an item it no longer has doesn't fail
+//! every write: see `stale.rs`.
+
+mod stale;
 
 use std::sync::{Arc, OnceLock};
 
@@ -25,14 +30,18 @@ pub const MODIFIERS: &[(&str, &str)] = &[];
 pub const MAX_SECRET_BYTES: usize = 2560;
 
 /// The Secret Service, reached on first use; or why it couldn't be.
-fn opened() -> &'static Result<Arc<Store>, String> {
-    static STORE: OnceLock<Result<Arc<Store>, String>> = OnceLock::new();
-    STORE.get_or_init(|| {
-        Store::new().map_err(|e| {
+fn opened() -> &'static Result<Arc<CredentialStore>, String> {
+    static STORE: OnceLock<Result<Arc<CredentialStore>, String>> = OnceLock::new();
+    STORE.get_or_init(|| match Store::new() {
+        Ok(store) => Ok(Arc::new(stale::Store::new(
+            store,
+            Arc::new(stale::ServiceCreate::default()),
+        ))),
+        Err(e) => {
             let why = no_service(&e);
             log::warn!("{why}");
-            why
-        })
+            Err(why)
+        }
     })
 }
 
@@ -83,6 +92,58 @@ mod tests {
         entry().delete_credential().unwrap();
         assert!(matches!(entry().get_secret(), Err(Error::NoEntry)));
         assert!(matches!(entry().delete_credential(), Err(Error::NoEntry)));
+    }
+
+    /// A gone item through the real Secret Service: a dummy item is made, found, then deleted,
+    /// so the path the search gave is gone, as in a keyring that lists an item it no longer
+    /// has. A write there makes the item anew; a read or delete there finds no entry.
+    /// `cargo nextest run -p featherplay-platform --lib --run-ignored only -E 'test(live_secret_service)'`
+    #[test]
+    #[ignore = "writes a dummy item to the session's Secret Service"]
+    fn live_secret_service_remakes_an_item_the_keyring_no_longer_has() {
+        use keyring_core::api::CredentialStoreApi;
+
+        assert!(available(), "no Secret Service: {:?}", store().err());
+        let (service, user) = ("featherplay-test", "gone");
+        let plain = Store::new().unwrap();
+        plain
+            .build(service, user, None)
+            .unwrap()
+            .set_secret(b"old")
+            .unwrap();
+        let spec = HashMap::from([("service", service), ("username", user)]);
+        let [held]: [Entry; 1] = plain.search(&spec).unwrap().try_into().unwrap();
+        plain
+            .build(service, user, None)
+            .unwrap()
+            .delete_credential()
+            .unwrap();
+        // The service's own answer for the gone item.
+        let e = held.get_secret().unwrap_err();
+        assert!(stale::is_missing_item(&e), "{e}");
+
+        let healing = Entry::new_with_credential(Arc::new(stale::Healing {
+            entry: held,
+            label: format!("keyring:{user}@{service}"),
+            service: service.to_owned(),
+            user: user.to_owned(),
+            create: Arc::new(stale::ServiceCreate::default()),
+        }));
+        assert!(matches!(healing.get_secret(), Err(Error::NoEntry)));
+        assert!(matches!(healing.delete_credential(), Err(Error::NoEntry)));
+        healing.set_secret(b"new").unwrap();
+        // Found by the plain store's search: one item, the new secret, the store's label.
+        let found = plain.build(service, user, None).unwrap();
+        assert_eq!(found.get_secret().unwrap(), b"new");
+        let label = found
+            .as_any()
+            .downcast_ref::<zbus_secret_service_keyring_store::cred::Specifier>();
+        assert_eq!(
+            label.unwrap().get_label().unwrap(),
+            format!("keyring:{user}@{service}")
+        );
+        found.delete_credential().unwrap();
+        assert!(matches!(found.get_secret(), Err(Error::NoEntry)));
     }
 
     /// The test below runs in a child process of this test program, so the session bus it

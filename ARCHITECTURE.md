@@ -561,7 +561,11 @@ collection, split the same way (`crates/platform/src/linux/credentials.rs`,
 `zbus-secret-service-keyring-store`). The service is asked once per run; with none on the
 session bus, `supports(Feature::SecretStorage)` is false, every secret is refused, and a
 sign-in lasts for that run only: the sign-in page and Settings say so, and so does a toast
-after a sign-in. Nothing is ever written to a plain file instead.
+after a sign-in. Nothing is ever written to a plain file instead. Some GNOME Keyrings answer
+the store's search with an item that no longer exists; the store is wrapped
+(`linux/credentials/stale.rs`) so a write there makes the item anew in the default
+collection (`CreateItem`, replacing, with the store's label and attributes), a read or delete
+there finds no entry, and a gone item listed beside a live one leaves the live one the entry's.
 
 A session's identities share one cookie header (`crates/ytm/src/api/cookies.rs`). Only our
 own music.youtube.com page loads renew it (connect, refresh, and the reload before a retry):

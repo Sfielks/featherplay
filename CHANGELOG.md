@@ -171,6 +171,11 @@ Notable changes to featherplay, newest first. The format follows
 - **On Linux, the window now carries featherplay's app ID** (`dev.candygoogy.featherplay`), so
   docks and app switchers show its icon and match it to its menu entry; before, Wayland got no
   app ID and X11 the binary's name.
+- **On Linux, a sign-in is saved even when the keyring lists an item it no longer has**: some
+  GNOME Keyrings answer with an item that's gone ("Object does not exist at path ..."), and
+  every save failed with it, so the next start asked you to sign in again. featherplay now
+  makes the item anew in the login keyring, and reading or removing a gone item counts as
+  nothing saved.
 - **Fewer unexpected sign-outs**: featherplay saves the session cookies YouTube Music renews
   when it loads the site, and checks the account before asking you to sign in again after a
   refused request, Home, search and album pages and the history included.

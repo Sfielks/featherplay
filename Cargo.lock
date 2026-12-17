@@ -1660,6 +1660,7 @@ dependencies = [
  "raw-window-handle",
  "resvg 0.48.1",
  "rusqlite",
+ "secret-service",
  "serde",
  "serde_json",
  "sha1",

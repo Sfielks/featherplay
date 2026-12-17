@@ -81,6 +81,8 @@ zbus = { workspace = true }
 serde = { workspace = true }
 # `credentials`: the Secret Service store.
 zbus-secret-service-keyring-store = { workspace = true }
+# `credentials`: a new item when the keyring lists one it no longer has.
+secret-service = { workspace = true }
 # `browsers::launch_plain`: the browser's process group and signals; `thread`, `system`,
 # `memory` and `session_end`: scheduler, time, allocator and signal calls.
 libc = { workspace = true }
