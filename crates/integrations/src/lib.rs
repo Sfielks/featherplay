@@ -8,7 +8,8 @@
 //! `Hotkeys` and `QuickKey` live on the UI thread, the one that owns the window and pumps its
 //! messages. `Hotkeys`' events go to the controller as `UiCommand`s over a `Sender`, which
 //! never blocks; `QuickKey`'s run the app's own callback.
-//! `sponsorblock`, `discord` and `local_api` are driven by the controller, off the UI thread.
+//! `sponsorblock`, `discord`, `local_api` and `together` (listen together's room messages and
+//! the relay's socket) are driven by the controller, off the UI thread.
 #![cfg_attr(
     test,
     allow(
@@ -28,6 +29,7 @@ mod hotkeys;
 pub mod local_api;
 mod notify;
 pub mod sponsorblock;
+pub mod together;
 mod tooltip;
 
 pub use discord::Discord;

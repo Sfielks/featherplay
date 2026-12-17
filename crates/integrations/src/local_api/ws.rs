@@ -88,14 +88,14 @@ fn has_token(h: &HeaderMap, name: &HeaderName, token: &str) -> bool {
 }
 
 /// `Sec-WebSocket-Accept` for a client's key.
-pub(super) fn accept_key(key: &str) -> String {
+pub(crate) fn accept_key(key: &str) -> String {
     const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     let hash = Sha1::digest(format!("{key}{GUID}").as_bytes());
     base64::engine::general_purpose::STANDARD.encode(hash)
 }
 
 /// A server frame: final, unmasked.
-pub(super) fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 10);
     out.push(0x80 | opcode);
     match payload.len() {

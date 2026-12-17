@@ -1,0 +1,610 @@
+//! The relay's WebSocket, client side (RFC 6455, what a room needs): the upgrade goes
+//! through reqwest, so it takes the proxy and TLS every other request takes; frames out are
+//! masked text, frames in are the relay's small unmasked text frames.
+//!
+//! No timers beyond the room's own: while a socket is open, a `ping` text every
+//! `KEEP_ALIVE`, which the relay answers `pong` without waking its room (its auto
+//! response), and the socket counts as lost when nothing at all came for `SILENCE`.
+
+use std::io;
+use std::time::Duration;
+
+use base64::Engine;
+use reqwest::Url;
+use reqwest::header::{CONNECTION, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, UPGRADE};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+use super::{ClientMsg, PROTOCOL, RelayMsg, RoomCode, read_message};
+use crate::local_api::ws::accept_key;
+
+/// The largest message read from the relay: its own are well under 8 KiB.
+pub const MAX_MESSAGE: usize = 64 * 1024;
+/// A `ping` this often while the socket is open.
+pub const KEEP_ALIVE: Duration = Duration::from_secs(30);
+/// Lost when nothing came this long (two keep-alives and some).
+pub const SILENCE: Duration = Duration::from_secs(75);
+/// How long the connection and upgrade may take.
+const CONNECT: Duration = Duration::from_secs(10);
+
+const CONTINUATION: u8 = 0x0;
+const TEXT: u8 = 0x1;
+const BINARY: u8 = 0x2;
+const CLOSE: u8 = 0x8;
+const PING: u8 = 0x9;
+const PONG: u8 = 0xA;
+
+/// Normal closure.
+const NORMAL: u16 = 1000;
+
+/// Which room a socket opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// A new room, its code chosen by the relay.
+    Create,
+    /// A room by its code; `host_token` brings its host back after a lost connection.
+    Join {
+        code: RoomCode,
+        host_token: Option<String>,
+    },
+}
+
+/// Why the relay wouldn't open a socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// No room has that code (now).
+    NoRoom,
+    /// The room has as many people as it takes.
+    Full,
+    /// Too many rooms made or codes tried from this address lately.
+    RateLimited,
+    /// The relay speaks another protocol: one of the two needs an update.
+    Version,
+    /// The host locked the room.
+    Locked,
+    /// The host removed this person from the room.
+    Removed,
+    /// The relay is down or out of its daily quota: "Listen together isn't available
+    /// right now".
+    Unavailable,
+    /// Anything else, for the log.
+    Other(String),
+}
+
+/// What a socket tells its owner.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The socket is open; the relay's welcome comes next.
+    Opened,
+    /// A message, checked (`RelayMsg::checked`).
+    Message(Box<RelayMsg>),
+    /// The relay refused the socket before it opened.
+    Refused(Refusal),
+    /// The connection failed or dropped (the reason is for the log).
+    Lost(String),
+    /// The owner closed it (its outbox ended).
+    Closed,
+}
+
+/// The URL a socket for `target` opens on `relay` (`https://`, `wss://`, or `http://` and
+/// `ws://` for a local relay).
+pub fn socket_url(relay: &str, target: &Target, name: &str) -> Option<Url> {
+    let relay = relay.trim().trim_end_matches('/');
+    let http = if let Some(rest) = relay.strip_prefix("wss://") {
+        format!("https://{rest}")
+    } else if let Some(rest) = relay.strip_prefix("ws://") {
+        format!("http://{rest}")
+    } else {
+        relay.to_string()
+    };
+    let mut url = Url::parse(&http).ok()?;
+    if !matches!(url.scheme(), "https" | "http") {
+        return None;
+    }
+    let room = match target {
+        Target::Create => "new",
+        Target::Join { code, .. } => code.as_str(),
+    };
+    url.path_segments_mut().ok()?.extend(["v1", "rooms", room]);
+    {
+        let mut q = url.query_pairs_mut();
+        q.append_pair("protocol", &PROTOCOL.to_string());
+        q.append_pair("name", name);
+        if let Target::Join {
+            host_token: Some(t),
+            ..
+        } = target
+        {
+            q.append_pair("token", t);
+        }
+    }
+    Some(url)
+}
+
+/// Opens a socket for `target` and runs it: `outbox`'s messages go out, the relay's come to
+/// `on`, until either side ends it. The last event is `Refused`, `Lost` or `Closed`.
+pub async fn run(
+    relay: String,
+    target: Target,
+    name: String,
+    mut outbox: mpsc::UnboundedReceiver<ClientMsg>,
+    mut on: impl FnMut(Event) + Send,
+) {
+    let io = match connect(&relay, &target, &name).await {
+        Ok(io) => io,
+        Err(Opening::Refused(r)) => return on(Event::Refused(r)),
+        Err(Opening::Failed(why)) => return on(Event::Lost(why)),
+    };
+    on(Event::Opened);
+    let (rd, mut wr) = tokio::io::split(io);
+    let (frames_tx, mut frames) = mpsc::channel(8);
+    let reader = read_loop(rd, frames_tx);
+    tokio::pin!(reader);
+    let mut keep_alive = tokio::time::interval_at(Instant::now() + KEEP_ALIVE, KEEP_ALIVE);
+    let mut heard = Instant::now();
+    let end = loop {
+        tokio::select! {
+            msg = outbox.recv() => {
+                let Some(msg) = msg else {
+                    let _ = wr.write_all(&client_frame(CLOSE, &NORMAL.to_be_bytes())).await;
+                    break Event::Closed;
+                };
+                let text = serde_json::to_string(&msg).unwrap_or_default();
+                if let Err(e) = wr.write_all(&client_frame(TEXT, text.as_bytes())).await {
+                    break Event::Lost(format!("write: {e}"));
+                }
+            }
+            frame = frames.recv() => {
+                heard = Instant::now();
+                match frame {
+                    Some(In::Text(text)) => {
+                        if let Some(msg) = read_message(&text).and_then(RelayMsg::checked) {
+                            on(Event::Message(Box::new(msg)));
+                        }
+                    }
+                    Some(In::Ping(payload)) => {
+                        if wr.write_all(&client_frame(PONG, &payload)).await.is_err() {
+                            break Event::Lost("write failed".into());
+                        }
+                    }
+                    Some(In::Close(code)) => {
+                        let _ = wr.write_all(&client_frame(CLOSE, &code.to_be_bytes())).await;
+                        break Event::Lost(format!("closed by the relay ({code})"));
+                    }
+                    None => break Event::Lost("connection ended".into()),
+                }
+            }
+            ended = &mut reader => break Event::Lost(ended),
+            _ = keep_alive.tick() => {
+                if heard.elapsed() > SILENCE {
+                    break Event::Lost("no answer".into());
+                }
+                if wr.write_all(&client_frame(TEXT, b"ping")).await.is_err() {
+                    break Event::Lost("write failed".into());
+                }
+            }
+        }
+    };
+    let _ = wr.shutdown().await;
+    on(end);
+}
+
+/// What a room's code leads to, before joining: "Join Ana's room?".
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Peek {
+    pub code: String,
+    /// The host's name (cleaned), `None` while the host is away.
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default)]
+    pub members: u32,
+    #[serde(default)]
+    pub locked: bool,
+}
+
+/// Asks the relay who hosts `code`, without joining.
+pub async fn peek(relay: &str, code: &RoomCode) -> Result<Peek, Refusal> {
+    let target = Target::Join {
+        code: code.clone(),
+        host_token: None,
+    };
+    let mut url =
+        socket_url(relay, &target, "").ok_or_else(|| Refusal::Other("not a URL".into()))?;
+    url.path_segments_mut()
+        .map_err(|()| Refusal::Other("not a URL".into()))?
+        .push("peek");
+    url.set_query(Some(&format!("protocol={PROTOCOL}")));
+    let client = featherplay_proxy::client()
+        .connect_timeout(CONNECT)
+        .timeout(CONNECT)
+        .build()
+        .map_err(|e| Refusal::Other(format!("client: {e}")))?;
+    let reply = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| Refusal::Unavailable)?;
+    let status = reply.status().as_u16();
+    let body = reply.text().await.map_err(|_| Refusal::Unavailable)?;
+    if status != 200 {
+        return Err(refusal(status, &body));
+    }
+    let mut peek: Peek =
+        serde_json::from_str(&body).map_err(|e| Refusal::Other(format!("peek: {e}")))?;
+    peek.host = peek
+        .host
+        .map(|h| super::clean_name(&h))
+        .filter(|h| !h.is_empty());
+    Ok(peek)
+}
+
+enum Opening {
+    Refused(Refusal),
+    Failed(String),
+}
+
+async fn connect(relay: &str, target: &Target, name: &str) -> Result<reqwest::Upgraded, Opening> {
+    let url = socket_url(relay, target, name)
+        .ok_or_else(|| Opening::Failed("the relay's address isn't a URL".into()))?;
+    let client = featherplay_proxy::client()
+        .http1_only()
+        .connect_timeout(CONNECT)
+        .build()
+        .map_err(|e| Opening::Failed(format!("client: {e}")))?;
+    let mut key = [0u8; 16];
+    getrandom::fill(&mut key).map_err(|e| Opening::Failed(e.to_string()))?;
+    let key = base64::engine::general_purpose::STANDARD.encode(key);
+    let reply = tokio::time::timeout(
+        CONNECT,
+        client
+            .get(url)
+            .header(CONNECTION, "Upgrade")
+            .header(UPGRADE, "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header(SEC_WEBSOCKET_KEY, &key)
+            .send(),
+    )
+    .await
+    .map_err(|_| Opening::Failed("timed out".into()))?
+    .map_err(|e| Opening::Failed(format!("connect: {e}")))?;
+    let status = reply.status();
+    if status != reqwest::StatusCode::SWITCHING_PROTOCOLS {
+        let body = reply.text().await.unwrap_or_default();
+        return Err(Opening::Refused(refusal(status.as_u16(), &body)));
+    }
+    let accepted = reply
+        .headers()
+        .get(SEC_WEBSOCKET_ACCEPT)
+        .is_some_and(|v| v.as_bytes() == accept_key(&key).as_bytes());
+    if !accepted {
+        return Err(Opening::Failed(
+            "the relay's accept key doesn't match".into(),
+        ));
+    }
+    reply
+        .upgrade()
+        .await
+        .map_err(|e| Opening::Failed(format!("upgrade: {e}")))
+}
+
+/// The relay's answer to an upgrade it refused: a status and `{"error": "..."}`.
+pub fn refusal(status: u16, body: &str) -> Refusal {
+    let code = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("error")?.as_str().map(str::to_string));
+    match (status, code.as_deref()) {
+        (_, Some("no_room")) | (404, None) => Refusal::NoRoom,
+        (_, Some("full")) => Refusal::Full,
+        (_, Some("rate_limited")) => Refusal::RateLimited,
+        (_, Some("locked")) => Refusal::Locked,
+        (_, Some("removed")) => Refusal::Removed,
+        (_, Some("protocol")) | (426, None) => Refusal::Version,
+        // Cloudflare's own pages: a Worker over its quota, or down.
+        (429 | 500..=599, _) => Refusal::Unavailable,
+        (s, c) => Refusal::Other(format!("HTTP {s} {}", c.unwrap_or(""))),
+    }
+}
+
+/// A client frame: final, masked with a fresh mask.
+fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut mask = [0u8; 4];
+    // A mask only has to be unpredictable to the page of a browser; zeros still frame.
+    let _ = getrandom::fill(&mut mask);
+    masked_frame(opcode, payload, mask)
+}
+
+fn masked_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() + 14);
+    out.push(0x80 | opcode);
+    match payload.len() {
+        n @ 0..=125 => out.push(0x80 | n as u8),
+        n @ 126..=0xFFFF => {
+            out.push(0x80 | 126);
+            out.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            out.push(0x80 | 127);
+            out.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    out.extend_from_slice(&mask);
+    out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    out
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Frame {
+    fin: bool,
+    opcode: u8,
+    payload: Vec<u8>,
+}
+
+/// Reads one relay frame: unmasked, as RFC 6455 requires of a server, with a payload of
+/// `MAX_MESSAGE` at most.
+pub(crate) async fn read_frame<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<Frame> {
+    let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
+    let mut head = [0u8; 2];
+    rd.read_exact(&mut head).await?;
+    let (fin, opcode) = (head[0] & 0x80 != 0, head[0] & 0x0F);
+    if head[0] & 0x70 != 0 {
+        return Err(bad("reserved bits"));
+    }
+    if head[1] & 0x80 != 0 {
+        return Err(bad("a masked server frame"));
+    }
+    let len = match head[1] & 0x7F {
+        126 => {
+            let mut b = [0u8; 2];
+            rd.read_exact(&mut b).await?;
+            u64::from(u16::from_be_bytes(b))
+        }
+        127 => {
+            let mut b = [0u8; 8];
+            rd.read_exact(&mut b).await?;
+            u64::from_be_bytes(b)
+        }
+        n => u64::from(n),
+    };
+    match opcode {
+        CONTINUATION | TEXT | BINARY if len <= MAX_MESSAGE as u64 => {}
+        CLOSE | PING | PONG if len <= 125 && fin => {}
+        _ => return Err(bad("a frame featherplay doesn't take")),
+    }
+    let mut payload = vec![0u8; len as usize];
+    rd.read_exact(&mut payload).await?;
+    Ok(Frame {
+        fin,
+        opcode,
+        payload,
+    })
+}
+
+/// A whole message or a control frame from the relay.
+#[derive(Debug, PartialEq)]
+enum In {
+    Text(String),
+    Ping(Vec<u8>),
+    /// The relay's close code (1005 when it gave none).
+    Close(u16),
+}
+
+/// Reads frames into messages (joining fragments, `MAX_MESSAGE` in all) until the
+/// connection ends or breaks the protocol; returns why.
+async fn read_loop<R: AsyncRead + Unpin>(mut rd: R, out: mpsc::Sender<In>) -> String {
+    let mut parts: Option<(u8, Vec<u8>)> = None;
+    loop {
+        let frame = match read_frame(&mut rd).await {
+            Ok(f) => f,
+            Err(e) => return format!("read: {e}"),
+        };
+        let msg = match frame.opcode {
+            PING => Some(In::Ping(frame.payload)),
+            PONG => None,
+            CLOSE => {
+                let code = frame
+                    .payload
+                    .get(..2)
+                    .map_or(1005, |b| u16::from_be_bytes([b[0], b[1]]));
+                Some(In::Close(code))
+            }
+            op => {
+                let (kind, mut data) = match (op, parts.take()) {
+                    (CONTINUATION, Some(started)) => started,
+                    (CONTINUATION, None) => return "a stray continuation".into(),
+                    (_, Some(_)) => return "a new message inside another".into(),
+                    (op, None) => (op, Vec::new()),
+                };
+                if data.len() + frame.payload.len() > MAX_MESSAGE {
+                    return "a message too large".into();
+                }
+                data.extend_from_slice(&frame.payload);
+                if !frame.fin {
+                    parts = Some((kind, data));
+                    None
+                } else if kind == TEXT {
+                    match String::from_utf8(data) {
+                        Ok(text) => Some(In::Text(text)),
+                        Err(_) => return "text that isn't UTF-8".into(),
+                    }
+                } else {
+                    // Binary: nothing the relay sends.
+                    None
+                }
+            }
+        };
+        let closing = matches!(msg, Some(In::Close(_)));
+        if let Some(msg) = msg
+            && out.send(msg).await.is_err()
+        {
+            return "closed".into();
+        }
+        if closing {
+            return "closed by the relay".into();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::local_api::ws::frame;
+
+    fn read_from(bytes: &[u8]) -> io::Result<Frame> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        rt.block_on(read_frame(&mut &bytes[..]))
+    }
+
+    fn messages(bytes: Vec<u8>) -> (Vec<In>, String) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        rt.block_on(async move {
+            let (tx, mut rx) = mpsc::channel(64);
+            let why = read_loop(&bytes[..], tx).await;
+            let mut got = Vec::new();
+            while let Ok(m) = rx.try_recv() {
+                got.push(m);
+            }
+            (got, why)
+        })
+    }
+
+    #[test]
+    fn urls_name_the_room_and_the_protocol() {
+        let code = RoomCode::parse("abcd2345").unwrap();
+        let join = Target::Join {
+            code,
+            host_token: Some("t0k".into()),
+        };
+        let url = socket_url("wss://relay.example/", &join, "Ana & Bo").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://relay.example/v1/rooms/ABCD-2345?protocol=1&name=Ana+%26+Bo&token=t0k"
+        );
+        let url = socket_url("http://127.0.0.1:8787", &Target::Create, "x").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "http://127.0.0.1:8787/v1/rooms/new?protocol=1&name=x"
+        );
+        assert_eq!(socket_url("", &Target::Create, "x"), None);
+        assert_eq!(socket_url("ftp://a.b", &Target::Create, "x"), None);
+    }
+
+    #[test]
+    fn refusals_read_the_relays_reason() {
+        assert_eq!(refusal(404, r#"{"error":"no_room"}"#), Refusal::NoRoom);
+        assert_eq!(refusal(403, r#"{"error":"full"}"#), Refusal::Full);
+        assert_eq!(
+            refusal(429, r#"{"error":"rate_limited"}"#),
+            Refusal::RateLimited
+        );
+        assert_eq!(
+            refusal(429, "<html>error 1027</html>"),
+            Refusal::Unavailable
+        );
+        assert_eq!(refusal(503, ""), Refusal::Unavailable);
+        assert_eq!(refusal(403, r#"{"error":"removed"}"#), Refusal::Removed);
+        assert_eq!(refusal(426, r#"{"error":"protocol"}"#), Refusal::Version);
+        assert!(matches!(refusal(400, "oops"), Refusal::Other(_)));
+    }
+
+    #[test]
+    fn client_frames_are_masked() {
+        let f = masked_frame(TEXT, b"hi", [1, 2, 3, 4]);
+        assert_eq!(f, [0x81, 0x82, 1, 2, 3, 4, b'h' ^ 1, b'i' ^ 2]);
+        assert_eq!(
+            &masked_frame(TEXT, &[0; 300], [0; 4])[..4],
+            [0x81, 0x80 | 126, 1, 44]
+        );
+    }
+
+    #[test]
+    fn fragments_join_and_control_frames_come_between() {
+        let mut bytes = vec![0x01, 3];
+        bytes.extend_from_slice(b"{\"t");
+        bytes.extend(frame(PING, b"p"));
+        bytes.extend([0x80, 2]);
+        bytes.extend_from_slice(b"\"}");
+        bytes.extend(frame(CLOSE, &1000u16.to_be_bytes()));
+        let (got, why) = messages(bytes);
+        assert_eq!(
+            got,
+            [
+                In::Ping(b"p".to_vec()),
+                In::Text("{\"t\"}".into()),
+                In::Close(1000)
+            ]
+        );
+        assert_eq!(why, "closed by the relay");
+    }
+
+    #[test]
+    fn a_masked_or_huge_frame_is_refused() {
+        assert!(read_from(&masked_frame(TEXT, b"x", [1, 1, 1, 1])).is_err());
+        let mut huge = vec![0x81, 127];
+        huge.extend_from_slice(&(MAX_MESSAGE as u64 + 1).to_be_bytes());
+        assert!(read_from(&huge).is_err());
+    }
+
+    proptest! {
+        /// A relay frame is read back as sent, whatever form its length takes.
+        #[test]
+        fn a_relay_frame_is_read_back(
+            (opcode, payload) in prop_oneof![
+                (Just(TEXT), prop::collection::vec(any::<u8>(), 0..70_000)),
+                (prop::sample::select(vec![CLOSE, PING, PONG]),
+                    prop::collection::vec(any::<u8>(), 0..=125)),
+            ],
+        ) {
+            let bytes = frame(opcode, &payload);
+            let f = read_from(&bytes);
+            if payload.len() > MAX_MESSAGE {
+                prop_assert!(f.is_err());
+            } else {
+                let f = f.unwrap();
+                prop_assert_eq!((f.fin, f.opcode), (true, opcode));
+                prop_assert_eq!(f.payload, payload);
+            }
+        }
+
+        /// Any bytes give messages or an end, never a panic, and never a message larger
+        /// than `MAX_MESSAGE`.
+        #[test]
+        fn any_bytes_give_small_messages(bytes in prop::collection::vec(any::<u8>(), 0..600)) {
+            let (got, _) = messages(bytes);
+            for m in got {
+                if let In::Text(t) = m {
+                    prop_assert!(t.len() <= MAX_MESSAGE);
+                }
+            }
+        }
+
+        /// A text cut into fragments at any points reads back whole.
+        #[test]
+        fn fragments_read_back_whole(text in "\\PC{0,300}", cuts in prop::collection::vec(any::<prop::sample::Index>(), 0..4)) {
+            let data = text.as_bytes();
+            let mut at: Vec<usize> = cuts.iter().map(|c| c.index(data.len() + 1)).collect();
+            at.sort_unstable();
+            at.dedup();
+            let mut bounds = vec![0];
+            bounds.extend(at.into_iter().filter(|&a| a > 0 && a < data.len()));
+            bounds.push(data.len());
+            let mut bytes = Vec::new();
+            let n = bounds.len() - 1;
+            for i in 0..n {
+                let mut f = frame(if i == 0 { TEXT } else { CONTINUATION }, &data[bounds[i]..bounds[i + 1]]);
+                if i + 1 < n {
+                    f[0] &= 0x7F;
+                }
+                bytes.extend(f);
+            }
+            let (got, _) = messages(bytes);
+            prop_assert_eq!(got, vec![In::Text(text)]);
+        }
+    }
+}

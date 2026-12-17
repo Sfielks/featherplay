@@ -10,3 +10,6 @@ site/test-results/
 site/playwright-report/
 site/.taste-skill/
 site/.wrangler/
+relay/node_modules/
+relay/.wrangler/
+relay/worker-configuration.d.ts
