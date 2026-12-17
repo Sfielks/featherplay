@@ -339,7 +339,7 @@ pub fn report(signed_in: bool, settings: &Settings) -> Report {
         listenbrainz: settings.scrobbling && settings.listenbrainz_enabled,
         discord: settings.discord,
         proxy: Some(featherplay_proxy::summary()),
-        dns: featherplay_proxy::dns::found().map(ToString::to_string),
+        dns: featherplay_proxy::dns::found().map(|d| d.to_string()),
         dns_over_https: settings.dns_over_https,
         region: REGION.lock_or_recover().clone(),
         helpers,

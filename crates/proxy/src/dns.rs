@@ -9,12 +9,15 @@
 //! An answer outside Google's ranges isn't wrong by itself (a Google cache inside an ISP can
 //! answer so), so what `check` finds goes to the log and Copy diagnostics, and the user hears
 //! of it only when YouTube refuses songs too (the refused songs' toast). `check` asks the
-//! system resolver once, off the UI thread. Nothing is overridden: requests still go where
+//! system resolver off the UI thread: once after start, and again when songs are refused
+//! while its verdict is missing, failed, not taken (a proxy), older than `FOUND_FOR`, or
+//! from before the route changed (`stale`). Nothing is overridden: requests still go where
 //! the system's answers say.
 
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// The hosts featherplay's player and API requests go to, which such a rule redirects.
 const CHECKED: [&str; 2] = ["www.youtube.com", "youtubei.googleapis.com"];
@@ -171,28 +174,70 @@ fn within_v6(a: Ipv6Addr, net: Ipv6Addr, len: u8) -> bool {
     u128::from(a) & mask == u128::from(net) & mask
 }
 
-static FOUND: OnceLock<Dns> = OnceLock::new();
+/// How long a verdict stands before `stale` asks for a new one: a laptop moves between
+/// networks, and a DNS filter is turned on or off.
+const FOUND_FOR: Duration = Duration::from_secs(10 * 60);
 
-/// Looks the hosts up with the system resolver and keeps the verdict for the session; a
-/// second call returns the first one's. Blocks for the lookups: run it off the UI thread.
-/// Skipped when a proxy is set for YouTube, since the proxy resolves the names.
-pub fn check() -> &'static Dns {
-    FOUND.get_or_init(|| {
-        let proxied = crate::for_url("https://www.youtube.com/").is_some();
-        let dns = if proxied {
-            Dns::Proxied
-        } else {
-            let hosts: Vec<_> = CHECKED.iter().map(|h| (*h, resolve(h))).collect();
-            judge(false, &resolve(REFERENCE), &hosts)
-        };
-        log::info!("dns: {dns}");
-        dns
-    })
+/// The last verdict, when it was taken and on which route (`crate::route`).
+struct Found {
+    dns: Arc<Dns>,
+    at: Instant,
+    route: u64,
 }
 
-/// What `check` found, once it has run.
-pub fn found() -> Option<&'static Dns> {
-    FOUND.get()
+static FOUND: Mutex<Option<Found>> = Mutex::new(None);
+
+/// Looks the hosts up with the system resolver and keeps the verdict; while it isn't
+/// `stale`, a call returns the kept one. Blocks for the lookups: run it off the UI thread.
+/// Skipped when a proxy is set for YouTube, since the proxy resolves the names.
+pub fn check() -> Arc<Dns> {
+    if let Some(dns) = fresh() {
+        return dns;
+    }
+    let route = crate::route();
+    let proxied = crate::for_url("https://www.youtube.com/").is_some();
+    let dns = if proxied {
+        Dns::Proxied
+    } else {
+        let hosts: Vec<_> = CHECKED.iter().map(|h| (*h, resolve(h))).collect();
+        judge(false, &resolve(REFERENCE), &hosts)
+    };
+    log::info!("dns: {dns}");
+    keep(dns, route)
+}
+
+/// Whether the verdict needs `check` again: none yet, the lookups failed (offline at start),
+/// not taken for a proxy, older than `FOUND_FOR`, or from before the route changed.
+pub fn stale() -> bool {
+    fresh().is_none()
+}
+
+/// What `check` found last, once it has run.
+pub fn found() -> Option<Arc<Dns>> {
+    lock().as_ref().map(|f| f.dns.clone())
+}
+
+fn fresh() -> Option<Arc<Dns>> {
+    let found = lock();
+    let f = found.as_ref()?;
+    let holds = f.route == crate::route()
+        && f.at.elapsed() < FOUND_FOR
+        && !matches!(*f.dns, Dns::Failed | Dns::Proxied);
+    holds.then(|| f.dns.clone())
+}
+
+fn keep(dns: Dns, route: u64) -> Arc<Dns> {
+    let dns = Arc::new(dns);
+    *lock() = Some(Found {
+        dns: dns.clone(),
+        at: Instant::now(),
+        route,
+    });
+    dns
+}
+
+fn lock() -> std::sync::MutexGuard<'static, Option<Found>> {
+    FOUND.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The system resolver's addresses for `host`, without repeats; none when it fails.
@@ -213,6 +258,21 @@ fn resolve(host: &str) -> Vec<IpAddr> {
 
 #[cfg(test)]
 mod tests {
+    /// A failed or proxied verdict, or one from before the route changed, is checked again;
+    /// a good one on the same route stands.
+    #[test]
+    fn a_failed_or_old_route_verdict_is_stale() {
+        use super::{Dns, keep, stale};
+        keep(Dns::Failed, crate::route());
+        assert!(stale());
+        keep(Dns::Proxied, crate::route());
+        assert!(stale());
+        keep(Dns::Normal, crate::route());
+        assert!(!stale());
+        crate::doh::bump_route();
+        assert!(stale());
+    }
+
     use super::*;
 
     fn ips(list: &[&str]) -> Vec<IpAddr> {

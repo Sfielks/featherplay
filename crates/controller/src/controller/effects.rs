@@ -149,6 +149,13 @@ impl Controller {
                     && !self.settings.dns_over_https;
                 let event = super::notice::refused_toast(redirected, &mut self.network_told);
                 (self.ui.events)(event);
+                // Offline at start, on another network since, or a proxy since cleared: the
+                // next refusal's toast has a verdict that holds.
+                if featherplay_proxy::dns::stale() {
+                    crate::task::spawn_detached(async {
+                        let _ = crate::task::blocking(featherplay_proxy::dns::check).await;
+                    });
+                }
             }
             Effect::ShowReauth => self.session_expired(),
             Effect::PersistSession => {

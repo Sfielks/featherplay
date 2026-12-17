@@ -254,6 +254,10 @@ Notable changes to featherplay, newest first. The format follows
 - **Turning a proxy app (Clash, v2rayN) on or off while featherplay runs is followed** on
   Windows: Windows' manual proxy is read again within 30 s of a change, instead of only at
   start, so songs, covers and lyrics don't keep going to a proxy that has quit.
+- **The DNS check behind "Look up YouTube directly" no longer keeps a failed verdict all
+  session**: started before Wi-Fi was up, or since moved to another network or off a proxy,
+  featherplay checks again when songs are refused, so the toast that offers the setting can
+  show, and Copy diagnostics says what the DNS does now.
 
 ## [0.10.2] - 2026-12-14
 
