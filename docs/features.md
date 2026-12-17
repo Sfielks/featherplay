@@ -214,7 +214,8 @@ All off until you turn them on, except Match song volumes.
 
 ## Make it yours
 
-- Dark, light, or System to follow Windows; the whole window crossfades as it changes.
+- Dark, light, or System to follow Windows (on Linux your desktop's style, where it's the
+  first start's choice); the whole window crossfades as it changes.
 - **Title bar** (Settings > Window, Windows only) switches live between Integrated (search,
   Back and the window buttons in one row) and System (Windows' own plain title bar).
 - **Background** (Settings > Window, Windows 11 22H2 and later) switches live between Solid,

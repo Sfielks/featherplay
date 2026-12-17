@@ -345,6 +345,10 @@ puts a palette on `Theme.palette` (`ThemePalette` in `ui/theme.slint`) and turns
 `Theme.themed` on: the surface and text tokens read it, the overlays take its `ink` through
 `Theme.over`, and Frosted glass takes its surfaces at the Default's alphas. The Default theme
 has no palette. Settings' row and gallery are `apps/featherplay/src/pages/settings/window.rs`.
+Appearance System hands Slint's palette back to the platform (`Theme.apply`): Slint's winit
+backend sets the process-wide colour scheme from Windows' app mode or, on Linux, from the
+freedesktop portal's `color-scheme` and its changes, and `Theme.dark` flips with it, which starts
+the crossfade (`follow::theme_changed`).
 
 ## Threads and how they talk
 

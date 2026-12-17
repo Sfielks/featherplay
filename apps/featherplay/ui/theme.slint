@@ -33,11 +33,13 @@ export struct ThemePalette {
 
 export global Theme {
     // Light or dark: Dark until Rust applies the Appearance setting (`apply`); System follows
-    // Windows' app mode. `--snapshot --theme` applies Dark or Light the same way.
+    // Windows' app mode, or on Linux the freedesktop portal's colour scheme (Slint's winit
+    // backend reads both). `--snapshot --theme` applies Dark or Light the same way.
     in-out property <bool> follow-system: false;
     in-out property <bool> dark-override: true;
-    // Windows' app mode. Once `apply` has forced Slint's palette, System puts it back to
-    // `unknown`, where the Fluent palette follows Windows again; it's read off its background.
+    // The platform's scheme. Once `apply` has forced Slint's palette, System puts it back to
+    // `unknown`, where the Fluent palette follows the platform again (no preference reads as
+    // light); it's read off its background.
     out property <bool> system-dark: Palette.color-scheme == ColorScheme.unknown ? Palette.background == #1C1C1C : Palette.color-scheme == ColorScheme.dark;
     out property <bool> dark: follow-system ? system-dark : dark-override;
     // Called whenever `dark` flips, so Rust can follow (the cover accent, the title bar).
