@@ -9,4 +9,5 @@
 
 mod live;
 mod lrclib;
+mod tap;
 mod word_timed;

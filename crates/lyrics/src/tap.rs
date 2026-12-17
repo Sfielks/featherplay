@@ -1,0 +1,183 @@
+//! Lyrics synced by tapping: the user marks when lines start as they hear them, and the
+//! taps give the mapping from the lyrics' own times to the song's,
+//! `song = speed × lyric + offset`.
+//!
+//! One tap, or taps all within `SPAN_FOR_SPEED` of each other, only move the lines: the speed
+//! stays what it was and the offset is the taps' mean. Taps further apart also give the speed,
+//! for lyrics timed for another cut of the song at another tempo (a VIP or a sped-up version
+//! whose record carries the original's times, so they drift): a least-squares line through
+//! every tap, its speed kept within `MIN_SPEED..=MAX_SPEED`. Least squares rather than the
+//! two farthest taps, so one tap a little late or early is evened out by the others instead
+//! of tilting the whole song; a tap on a line tapped before replaces it (the app keeps one
+//! per line), so a slip is undone by tapping that line again.
+
+use std::time::Duration;
+
+/// The slowest and fastest the lines may be stretched: past these the lyrics are for
+/// another song, not another tempo.
+pub const MIN_SPEED: f64 = 0.8;
+pub const MAX_SPEED: f64 = 1.25;
+/// How far apart, in the lyrics' time, the taps must be to set the speed: closer, a
+/// reaction-time slip of a tenth of a second would tilt it by percents.
+pub const SPAN_FOR_SPEED: Duration = Duration::from_secs(30);
+
+/// When the lyrics' lines play in the song: `song = speed × lyric + offset_ms`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timing {
+    pub speed: f64,
+    pub offset_ms: i64,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        Timing {
+            speed: 1.0,
+            offset_ms: 0,
+        }
+    }
+}
+
+impl Timing {
+    /// Only moved, `offset_ms` later (sooner when negative), at the lyrics' own speed.
+    pub fn shifted(offset_ms: i64) -> Timing {
+        Timing {
+            speed: 1.0,
+            offset_ms,
+        }
+    }
+
+    /// When a line at `lyric` in the lyrics' time plays in the song; never before it starts.
+    pub fn to_song(self, lyric: Duration) -> Duration {
+        let ms = self.speed * lyric.as_secs_f64() * 1000.0 + self.offset_ms as f64;
+        Duration::from_millis(if ms > 0.0 { ms.round() as u64 } else { 0 })
+    }
+
+    /// Where `song` falls in the lyrics' time, in milliseconds (negative before they start).
+    pub fn to_lyric_ms(self, song: Duration) -> i64 {
+        let ms = (song.as_secs_f64() * 1000.0 - self.offset_ms as f64) / self.speed;
+        ms.round() as i64
+    }
+
+    /// Whether the lines play as timed.
+    pub fn is_identity(self) -> bool {
+        self == Timing::default()
+    }
+}
+
+/// One tap: the line starting at `lyric` in the lyrics' time was heard start at `song`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tap {
+    pub lyric: Duration,
+    pub song: Duration,
+}
+
+/// The timing `taps` give, starting from `speed` (the song's speed so far, kept unless the
+/// taps span `SPAN_FOR_SPEED`); `None` without a tap.
+pub fn fit(taps: &[Tap], speed: f64) -> Option<Timing> {
+    if taps.is_empty() {
+        return None;
+    }
+    let secs = |d: Duration| d.as_secs_f64();
+    let n = taps.len() as f64;
+    let mean_lyric = taps.iter().map(|t| secs(t.lyric)).sum::<f64>() / n;
+    let mean_song = taps.iter().map(|t| secs(t.song)).sum::<f64>() / n;
+    let first = taps.iter().map(|t| t.lyric).min().unwrap_or_default();
+    let last = taps.iter().map(|t| t.lyric).max().unwrap_or_default();
+    let speed = if last - first >= SPAN_FOR_SPEED {
+        let (mut cov, mut var) = (0.0, 0.0);
+        for t in taps {
+            let dl = secs(t.lyric) - mean_lyric;
+            cov += dl * (secs(t.song) - mean_song);
+            var += dl * dl;
+        }
+        cov / var
+    } else {
+        speed
+    };
+    let speed = if speed.is_finite() { speed } else { 1.0 }.clamp(MIN_SPEED, MAX_SPEED);
+    let offset = (mean_song - speed * mean_lyric) * 1000.0;
+    Some(Timing {
+        speed,
+        offset_ms: offset.round() as i64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tap(lyric_ms: u64, song_ms: u64) -> Tap {
+        Tap {
+            lyric: Duration::from_millis(lyric_ms),
+            song: Duration::from_millis(song_ms),
+        }
+    }
+
+    #[test]
+    fn no_tap_gives_nothing_and_one_tap_only_moves_the_lines() {
+        assert_eq!(fit(&[], 1.0), None);
+        let t = fit(&[tap(12_480, 14_430)], 1.0).expect("a fit");
+        assert_eq!(t, Timing::shifted(1_950));
+        // The speed found before is kept: one tap moves the lines at it.
+        let t = fit(&[tap(10_000, 12_000)], 1.1).expect("a fit");
+        assert!((t.speed - 1.1).abs() < 1e-12);
+        assert_eq!(t.to_song(Duration::from_secs(10)), Duration::from_secs(12));
+    }
+
+    #[test]
+    fn two_taps_far_apart_give_the_speed_and_close_ones_dont() {
+        // 30 s of lyrics heard over 33 s: 10 % slower, 2 s late at the first.
+        let t = fit(&[tap(10_000, 12_000), tap(40_000, 45_000)], 1.0).expect("a fit");
+        assert!((t.speed - 1.1).abs() < 1e-9, "{t:?}");
+        assert_eq!(t.to_song(Duration::from_secs(10)), Duration::from_secs(12));
+        assert_eq!(t.to_song(Duration::from_secs(40)), Duration::from_secs(45));
+        // 20 s apart: too close to judge the speed, the mean offset only.
+        let t = fit(&[tap(10_000, 12_000), tap(30_000, 32_400)], 1.0).expect("a fit");
+        assert_eq!(t, Timing::shifted(2_200));
+    }
+
+    #[test]
+    fn the_speed_stays_within_its_bounds() {
+        let t = fit(&[tap(0, 0), tap(40_000, 80_000)], 1.0).expect("a fit");
+        assert_eq!(t.speed, MAX_SPEED);
+        let t = fit(&[tap(0, 0), tap(40_000, 10_000)], 1.0).expect("a fit");
+        assert_eq!(t.speed, MIN_SPEED);
+        // Clamped, the line goes through the taps' middle.
+        assert_eq!(t.offset_ms, (5_000.0 - MIN_SPEED * 20_000.0) as i64);
+    }
+
+    #[test]
+    fn more_taps_even_out_a_slip() {
+        // Truth: speed 1.05, 1.5 s late; the middle tap is 0.3 s late.
+        let truth = |l: u64| (1.05 * l as f64 + 1_500.0) as u64;
+        let taps = [
+            tap(10_000, truth(10_000)),
+            tap(90_000, truth(90_000) + 300),
+            tap(170_000, truth(170_000)),
+        ];
+        let t = fit(&taps, 1.0).expect("a fit");
+        assert!((t.speed - 1.05).abs() < 0.001, "{t:?}");
+        for l in [10_000, 90_000, 170_000] {
+            let off = t.to_song(Duration::from_millis(l)).as_millis() as i64 - truth(l) as i64;
+            assert!(off.abs() <= 200, "{off} ms off at {l}");
+        }
+    }
+
+    #[test]
+    fn the_song_and_lyric_clocks_are_each_others_inverse() {
+        let t = Timing {
+            speed: 1.0458,
+            offset_ms: 1_590,
+        };
+        for ms in [0_u64, 12_480, 181_050] {
+            let song = t.to_song(Duration::from_millis(ms));
+            assert!((t.to_lyric_ms(song) - ms as i64).abs() <= 1);
+        }
+        // Never before the song starts.
+        assert_eq!(
+            Timing::shifted(-2_000).to_song(Duration::from_secs(1)),
+            Duration::ZERO
+        );
+        assert_eq!(Timing::shifted(-2_000).to_lyric_ms(Duration::ZERO), 2_000);
+    }
+}
