@@ -154,23 +154,23 @@ impl Pieces {
     /// their place in document order.
     fn untimed_timing(
         &self,
+        at: &Neighbours,
         i: usize,
         inherited_begin: Option<Duration>,
         inherited_end: Option<Duration>,
         line_end: Option<Duration>,
     ) -> (Duration, Option<Duration>) {
-        let timed_at = |idx: usize| -> Option<&Raw> {
-            match &self.items[idx] {
-                Item::Timed(r) => Some(r),
-                Item::Untimed { .. } => None,
-            }
+        let timed = |j: usize| match &self.items[j] {
+            Item::Timed(r) => (j, r),
+            // `Neighbours` points at timed items only.
+            Item::Untimed { .. } => unreachable!("a timed neighbour"),
         };
-        let prev = (0..i).rev().find_map(|j| timed_at(j).map(|r| (j, r)));
-        let next = (i + 1..self.items.len()).find_map(|k| timed_at(k).map(|r| (k, r)));
-        let glued_to_prev =
-            prev.is_some_and(|(j, _)| self.items[j + 1..=i].iter().all(|it| !it.spaced()));
-        let glued_to_next =
-            next.is_some_and(|(k, _)| self.items[i + 1..=k].iter().all(|it| !it.spaced()));
+        let prev = at.prev[i].map(timed);
+        let next = at.next[i].map(timed);
+        // No spaced item after `j`, up to and including `k`.
+        let glued = |j: usize, k: usize| at.last_spaced[k].is_none_or(|s| s <= j);
+        let glued_to_prev = prev.is_some_and(|(j, _)| glued(j, i));
+        let glued_to_next = next.is_some_and(|(k, _)| glued(i, k));
         let next_start = next.map(|(_, n)| n.start);
         // Where the timed piece before ends, the next timed one being the piece after it.
         let after = |p: &Raw| settled_end(p, next_start, line_end);
@@ -207,6 +207,7 @@ impl Pieces {
 
     /// Every piece timed: untimed ones by `untimed_timing`. For a line with a timed piece.
     fn resolve(self, line_end: Option<Duration>) -> Vec<Raw> {
+        let at = Neighbours::of(&self.items);
         let timings: Vec<Option<(Duration, Option<Duration>)>> = (0..self.items.len())
             .map(|i| match &self.items[i] {
                 Item::Timed(_) => None,
@@ -214,7 +215,7 @@ impl Pieces {
                     inherited_begin,
                     inherited_end,
                     ..
-                } => Some(self.untimed_timing(i, *inherited_begin, *inherited_end, line_end)),
+                } => Some(self.untimed_timing(&at, i, *inherited_begin, *inherited_end, line_end)),
             })
             .collect();
         self.items
@@ -234,6 +235,45 @@ impl Pieces {
                 }
             })
             .collect()
+    }
+}
+
+/// For each item of a line: the timed items nearest before and after it, and the last
+/// spaced item up to it. Found in two passes, so a line of many untimed items resolves in
+/// linear time (a vandalised entry can have hundreds of thousands).
+struct Neighbours {
+    prev: Vec<Option<usize>>,
+    next: Vec<Option<usize>>,
+    last_spaced: Vec<Option<usize>>,
+}
+
+impl Neighbours {
+    fn of(items: &[Item]) -> Neighbours {
+        let n = items.len();
+        let (mut prev, mut next, mut last_spaced) = (vec![None; n], vec![None; n], vec![None; n]);
+        let (mut timed, mut spaced) = (None, None);
+        for (i, item) in items.iter().enumerate() {
+            prev[i] = timed;
+            if item.spaced() {
+                spaced = Some(i);
+            }
+            last_spaced[i] = spaced;
+            if matches!(item, Item::Timed(_)) {
+                timed = Some(i);
+            }
+        }
+        timed = None;
+        for (i, item) in items.iter().enumerate().rev() {
+            next[i] = timed;
+            if matches!(item, Item::Timed(_)) {
+                timed = Some(i);
+            }
+        }
+        Neighbours {
+            prev,
+            next,
+            last_spaced,
+        }
     }
 }
 
@@ -682,6 +722,24 @@ mod tests {
         let lines = parse_ttml(xml).expect("word-timed");
         assert_eq!(lines[0].text, "Hey (you)");
         assert_eq!(lines[0].parts[1], part(2_000, 3_000, "(you)", true));
+    }
+
+    /// A vandalised line of many untimed pieces between two timed words resolves in linear
+    /// time (it took minutes, with no await point to time out at).
+    #[test]
+    fn a_line_of_many_untimed_pieces_resolves_quickly() {
+        let untimed = "<span>x</span>".repeat(40_000);
+        let xml = format!(
+            r#"<tt><body><p begin="1.0s" end="9s"><span begin="1.0s" end="2.0s">Hey</span>{untimed}<span begin="8.0s" end="9.0s">you</span></p></body></tt>"#
+        );
+        let began = std::time::Instant::now();
+        let lines = parse_ttml(&xml).expect("word-timed");
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(lines.len(), 1);
     }
 
     #[test]

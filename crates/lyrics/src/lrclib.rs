@@ -139,11 +139,16 @@ pub fn same_timing(a: &[Line], b: &[Line]) -> bool {
             .flat_map(char::to_lowercase)
             .collect()
     };
-    let theirs: Vec<(Duration, String)> = b
-        .iter()
-        .map(|l| (l.start, key(&l.text)))
-        .filter(|(_, k)| !k.is_empty())
-        .collect();
+    // Their starts by line text: each of `a`'s lines looks up only its own text's, so a
+    // record of many lines compares in linear time.
+    let mut theirs: std::collections::HashMap<String, Vec<Duration>> =
+        std::collections::HashMap::new();
+    for l in b {
+        let k = key(&l.text);
+        if !k.is_empty() {
+            theirs.entry(k).or_default().push(l.start);
+        }
+    }
     let (mut of, mut found) = (0usize, 0usize);
     for line in a {
         let k = key(&line.text);
@@ -152,8 +157,8 @@ pub fn same_timing(a: &[Line], b: &[Line]) -> bool {
         }
         of += 1;
         if theirs
-            .iter()
-            .any(|(start, t)| *t == k && start.abs_diff(line.start) <= SAME_START)
+            .get(&k)
+            .is_some_and(|starts| starts.iter().any(|s| s.abs_diff(line.start) <= SAME_START))
         {
             found += 1;
         }
