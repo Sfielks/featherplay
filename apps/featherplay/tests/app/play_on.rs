@@ -1,7 +1,9 @@
 //! Play on in the player bar, on the offscreen platform (no window is shown): the button
 //! opens the popup, which asks for a search while open and plays on the speaker picked;
 //! playing on one, the button becomes the chip with its name and a toast says the delay; a
-//! speaker gone says so with Resume; Start a room raises Listen together's action.
+//! speaker gone says so with Resume; Start a room raises Listen together's action. Its
+//! re-searches keep the last result, a long list scrolls inside a popup kept in a short
+//! window, and two speakers of one name are told apart by their device id.
 
 use featherplay::app;
 use featherplay::controller::{
@@ -9,7 +11,7 @@ use featherplay::controller::{
 };
 use featherplay::snapshot::Scene;
 use featherplay::ui::{PlayOn, Toast};
-use slint::{ComponentHandle, LogicalPosition, Model};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, SharedString, VecModel};
 
 use crate::support::{self, label};
 
@@ -92,11 +94,13 @@ fn the_popup_searches_while_open_and_plays_on_the_speaker_picked() {
 fn on_a_speaker_the_button_is_its_chip_and_the_delay_is_said_once() {
     let scene = playing();
     app::on_event(speakers(SpeakerOutput::Connecting {
+        id: "uuid:living".into(),
         name: "Living room".into(),
     }));
     scene.settle();
     let playing = || {
         speakers(SpeakerOutput::Playing {
+            id: "uuid:living".into(),
             name: "Living room".into(),
             volume: Some(30),
         })
@@ -130,6 +134,7 @@ fn on_a_speaker_the_button_is_its_chip_and_the_delay_is_said_once() {
 fn a_speaker_gone_offers_resume_and_start_a_room_starts_one() {
     let scene = playing();
     app::on_event(speakers(SpeakerOutput::Playing {
+        id: "uuid:living".into(),
         name: "Living room".into(),
         volume: None,
     }));
@@ -161,6 +166,7 @@ fn a_speaker_gone_offers_resume_and_start_a_room_starts_one() {
 fn why_a_speaker_failed_stays_in_the_popup_while_it_searches() {
     let scene = playing();
     app::on_event(speakers(SpeakerOutput::Playing {
+        id: "uuid:living".into(),
         name: "Living room".into(),
         volume: None,
     }));
@@ -231,6 +237,115 @@ fn output_device_lists_the_speakers_found_and_plays_on_the_one_picked() {
         sent.iter().any(
             |a| matches!(a, Action::Speakers(SpeakerAction::Connect(id)) if id == "uuid:bedroom")
         ),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn re_searches_keep_the_last_result() {
+    let scene = playing();
+    click(&scene, "Play on");
+    let none = |searching| {
+        UiEvent::Speakers(SpeakersState {
+            searching,
+            speakers: Vec::new(),
+            output: SpeakerOutput::ThisPc,
+        })
+    };
+    app::on_event(none(true));
+    scene.settle();
+    assert!(centre(&scene, "Looking for speakers…").is_some());
+    app::on_event(none(false));
+    scene.settle();
+    // The next search (every 10 s while open) leaves "No speakers found" in place.
+    app::on_event(none(true));
+    scene.settle();
+    assert!(!scene.ui.global::<PlayOn>().get_searching());
+    assert!(
+        centre(&scene, "Looking for speakers…").is_none(),
+        "a re-search swapped the result for the search row"
+    );
+    // Opened again, the first search reads as one.
+    click(&scene, "Play on");
+    assert!(!scene.ui.global::<PlayOn>().get_open());
+    click(&scene, "Play on");
+    app::on_event(none(true));
+    scene.settle();
+    assert!(scene.ui.global::<PlayOn>().get_searching());
+}
+
+#[test]
+fn a_long_list_scrolls_inside_a_popup_kept_in_a_short_window() {
+    let scene = Scene::new(1280, 440, true, false).expect("scene");
+    scene.play(false).expect("player");
+    scene.settle();
+    click(&scene, "Play on");
+    // Many output devices, as Windows often lists, and two speakers.
+    let names: Vec<SharedString> = (1..=12).map(|i| format!("Output {i}").into()).collect();
+    let data = scene.ui.global::<featherplay::ui::SettingsData>();
+    data.set_devices(ModelRc::new(VecModel::from(names)));
+    app::on_event(speakers(SpeakerOutput::ThisPc));
+    scene.settle();
+    let panel = |scene: &Scene| {
+        let lists = label::shown_where(scene, |item, l| {
+            l == "Play on" && item.accessible_role() == i_slint_core::items::AccessibleRole::List
+        });
+        label::rect(lists.first().expect("no popup"))
+    };
+    let r = panel(&scene);
+    let bar_top =
+        support::bar_y(&scene) - scene.ui.global::<featherplay::ui::Theme>().get_bar_h() / 2.0;
+    assert!(r.origin.y >= 8.0, "the popup runs off the top: {r:?}");
+    assert!(r.max_y() <= bar_top, "the popup covers the bar: {r:?}");
+    // The list's last row, under the panel's foot until scrolled to.
+    let last = |scene: &Scene| {
+        let rows = label::any_where(scene, |_, l| l == "Join a room");
+        label::rect(rows.last().expect("no Join a room")).origin.y
+    };
+    let below = last(&scene);
+    assert!(below > r.max_y(), "the list isn't longer than the popup");
+    let middle = LogicalPosition::new(r.center().x, r.center().y);
+    support::point(&scene, middle);
+    featherplay::offscreen::wheel(scene.ui.window(), middle, -3.0);
+    scene.settle();
+    assert!(
+        scene.ui.global::<PlayOn>().get_open(),
+        "the wheel over the popup closed it"
+    );
+    assert!(last(&scene) < below, "the list didn't scroll");
+}
+
+#[test]
+fn two_speakers_of_one_name_are_told_apart() {
+    let scene = playing();
+    let kitchen = |id: &str| Speaker {
+        id: id.into(),
+        name: "Kitchen".into(),
+    };
+    app::on_event(UiEvent::Speakers(SpeakersState {
+        searching: false,
+        speakers: vec![kitchen("uuid:one"), kitchen("uuid:two")],
+        output: SpeakerOutput::Playing {
+            id: "uuid:two".into(),
+            name: "Kitchen".into(),
+            volume: None,
+        },
+    }));
+    scene.settle();
+    let play_on = scene.ui.global::<PlayOn>();
+    let states: Vec<i32> = play_on.get_speakers().iter().map(|s| s.state).collect();
+    assert_eq!(states, [0, 2], "only the one played on is lit");
+    scene.take_actions();
+    play_on.invoke_pick_speaker(1);
+    assert!(
+        scene.take_actions().is_empty(),
+        "the one in use was asked again"
+    );
+    play_on.invoke_pick_speaker(0);
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Speakers(SpeakerAction::Connect(id)) if id == "uuid:one")),
         "{sent:?}"
     );
 }

@@ -622,10 +622,18 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         let living = || "Living room".to_string();
         let (searching, output, open) = match which {
             "menu" => (true, SpeakerOutput::ThisPc, true),
-            "connecting" => (false, SpeakerOutput::Connecting { name: living() }, true),
+            "connecting" => (
+                false,
+                SpeakerOutput::Connecting {
+                    id: "uuid:living".into(),
+                    name: living(),
+                },
+                true,
+            ),
             "casting" | "casting-menu" => (
                 false,
                 SpeakerOutput::Playing {
+                    id: "uuid:living".into(),
                     name: living(),
                     volume: Some(30),
                 },

@@ -29,6 +29,9 @@ struct Shown {
     asked_back: bool,
     /// The system was asked to keep the PC awake.
     awake: bool,
+    /// A search answered since the popup opened: its re-searches (every 10 s) keep showing
+    /// the last result, not "Looking for speakers…" again, so its height holds.
+    answered: bool,
 }
 
 thread_local! {
@@ -44,6 +47,7 @@ pub fn init(ctx: &Rc<Ctx>) {
             c.send(Action::Speakers(SpeakerAction::StopDiscovery));
             return;
         }
+        SHOWN.with(|s| s.borrow_mut().answered = false);
         settings::load_devices(&c);
         if settings::find_speakers() {
             c.send(Action::Speakers(SpeakerAction::StartDiscovery));
@@ -86,13 +90,7 @@ fn pick_speaker(ctx: &Ctx, i: i32) {
         let s = s.borrow();
         let state = s.state.as_ref()?;
         let speaker = state.speakers.get(usize::try_from(i).ok()?)?;
-        let on_it = match &state.output {
-            SpeakerOutput::Connecting { name } | SpeakerOutput::Playing { name, .. } => {
-                *name == speaker.name
-            }
-            _ => false,
-        };
-        (!on_it).then(|| speaker.id.clone())
+        (in_use(&state.output) != Some(speaker.id.as_str())).then(|| speaker.id.clone())
     });
     if let Some(id) = pick {
         ctx.send(Action::Speakers(SpeakerAction::Connect(id)));
@@ -125,14 +123,9 @@ pub fn outputs_changed(ctx: &Ctx) {
             let Some(state) = s.state.as_ref() else {
                 return;
             };
-            let using = match &state.output {
-                SpeakerOutput::Connecting { name } | SpeakerOutput::Playing { name, .. } => {
-                    Some(name.as_str())
-                }
-                _ => None,
-            };
+            let using = in_use(&state.output);
             for speaker in &state.speakers {
-                if using == Some(speaker.name.as_str()) {
+                if using == Some(speaker.id.as_str()) {
                     index = labels.len() as i32;
                 }
                 labels.push(speaker.name.as_str().into());
@@ -153,6 +146,17 @@ fn start_room(ctx: &Ctx) {
 /// Join a room: its box, for a link or a code (`together.rs`).
 fn join_room(ctx: &Ctx) {
     crate::together::open_join(ctx);
+}
+
+/// The speaker played on or being handed to (`Speaker::id`): speakers are told apart by
+/// their device id, as two can share a name.
+fn in_use(output: &SpeakerOutput) -> Option<&str> {
+    match output {
+        SpeakerOutput::Connecting { id, .. } | SpeakerOutput::Playing { id, .. } => {
+            Some(id.as_str())
+        }
+        _ => None,
+    }
 }
 
 /// Playing on a speaker, or being handed to one.
@@ -239,20 +243,25 @@ fn show(ctx: &Ctx, state: &SpeakersState) {
     let play_on = ui.global::<PlayOn>();
     let (code, name) = match &state.output {
         SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. } => (0, ""),
-        SpeakerOutput::Connecting { name } => (1, name.as_str()),
+        SpeakerOutput::Connecting { name, .. } => (1, name.as_str()),
         SpeakerOutput::Playing { name, .. } => (2, name.as_str()),
     };
+    let using = in_use(&state.output);
     let mut rows: Vec<PlayOnSpeaker> = state
         .speakers
         .iter()
         .map(|s| PlayOnSpeaker {
             name: s.name.as_str().into(),
             tv: reads_as_tv(&s.name),
-            state: if code != 0 && s.name == name { code } else { 0 },
+            state: if using == Some(s.id.as_str()) {
+                code
+            } else {
+                0
+            },
         })
         .collect();
     // The speaker in use stays listed when a search no longer finds it.
-    if code != 0 && !state.speakers.iter().any(|s| s.name == name) {
+    if code != 0 && !state.speakers.iter().any(|s| using == Some(s.id.as_str())) {
         rows.push(PlayOnSpeaker {
             name: name.into(),
             tv: reads_as_tv(name),
@@ -272,7 +281,13 @@ fn show(ctx: &Ctx, state: &SpeakersState) {
     };
     play_on.set_state(code);
     play_on.set_name(name.into());
-    play_on.set_searching(state.searching);
+    // Only the first search since the popup opened reads as one.
+    let answered = SHOWN.with(|s| {
+        let mut s = s.borrow_mut();
+        s.answered |= !state.searching;
+        s.answered
+    });
+    play_on.set_searching(state.searching && !answered);
     play_on.set_speakers(ModelRc::new(VecModel::from(rows)));
     play_on.set_hint(hint.into());
     play_on.set_hint_action(action.into());

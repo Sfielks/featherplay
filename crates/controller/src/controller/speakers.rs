@@ -77,10 +77,15 @@ pub struct Speaker {
 pub enum SpeakerOutput {
     /// This PC's output device.
     ThisPc,
-    /// Being handed to this speaker; the PC is quiet meanwhile.
-    Connecting { name: String },
+    /// Being handed to this speaker (`id` is `Speaker::id`, `name` for display); the PC is
+    /// quiet meanwhile.
+    Connecting { id: String, name: String },
     /// On this speaker. `volume` (0 to 100) is its own, `None` when it has no volume control.
-    Playing { name: String, volume: Option<u8> },
+    Playing {
+        id: String,
+        name: String,
+        volume: Option<u8>,
+    },
     /// Back on This PC after this speaker went away or wouldn't play; see `LostWhy`.
     Lost { name: String, why: LostWhy },
 }
@@ -561,6 +566,7 @@ impl Controller {
         });
         self.audio.set_volume(self.engine_volume());
         self.speakers.output = SpeakerOutput::Connecting {
+            id: renderer.id().to_owned(),
             name: renderer.name().to_owned(),
         };
         self.push_speakers();
@@ -575,6 +581,7 @@ impl Controller {
         let Some(s) = self.speakers.session.as_mut() else {
             return;
         };
+        let id = s.renderer.id().to_owned();
         let name = s.renderer.name().to_owned();
         match result {
             Ok((server, volume)) => {
@@ -586,7 +593,7 @@ impl Controller {
                     s.fetch_by = Some(Instant::now() + FETCH_WITHIN);
                 }
                 let volume = s.volume;
-                self.speakers.output = SpeakerOutput::Playing { name, volume };
+                self.speakers.output = SpeakerOutput::Playing { id, name, volume };
                 // Paused meanwhile, or before: the speaker pauses too. A volume set
                 // meanwhile goes out.
                 self.send_speaker_transport();
