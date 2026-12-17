@@ -172,7 +172,18 @@ pub async fn run(
                     None => break Event::Lost("connection ended".into()),
                 }
             }
-            ended = &mut reader => break Event::Lost(ended),
+            ended = &mut reader => {
+                // What it read before it ended still counts: the relay's `ended` comes just
+                // before its close, and `select!` may pick this branch first.
+                while let Ok(frame) = frames.try_recv() {
+                    if let In::Text(text) = frame
+                        && let Some(msg) = read_message(&text).and_then(RelayMsg::checked)
+                    {
+                        on(Event::Message(Box::new(msg)));
+                    }
+                }
+                break Event::Lost(ended);
+            }
             _ = keep_alive.tick() => {
                 if heard.elapsed() > SILENCE {
                     break Event::Lost("no answer".into());
