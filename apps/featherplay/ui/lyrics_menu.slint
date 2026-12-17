@@ -67,12 +67,6 @@ export global Immersive {
         self.revealed += 1;
         self.pointer-visible(true);
     }
-    public function toggle() {
-        self.active = !self.active;
-        self.controls = true;
-        self.revealed += 1;
-        self.pointer-visible(true);
-    }
     public function leave() {
         self.active = false;
         self.controls = true;
@@ -692,15 +686,18 @@ export component ImmersiveMenuLayer inherits Rectangle {
                 opacity: root.karaoke-ready ? 1 : 0.55;
                 clicked => { root.pick(ImmersiveMode.karaoke); }
             }
-            if Immersive.active: Divider { }
-            if Immersive.active: ActionRow {
-                enabled: root.open;
-                icon: LyricsIcons.immersive-exit;
-                label: @tr("Exit immersive mode");
-                detail: @tr("Back to the window");
-                description: self.detail;
-                selected: root.selected == 2;
-                clicked => { root.exit(); }
+            // The way out, under its divider: one `if` for both.
+            if Immersive.active: VerticalLayout {
+                Divider { }
+                ActionRow {
+                    enabled: root.open;
+                    icon: LyricsIcons.immersive-exit;
+                    label: @tr("Exit immersive mode");
+                    detail: @tr("Back to the window");
+                    description: self.detail;
+                    selected: root.selected == 2;
+                    clicked => { root.exit(); }
+                }
             }
         }
     }

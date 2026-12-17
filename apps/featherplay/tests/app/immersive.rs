@@ -330,7 +330,8 @@ fn a_song_without_lyrics_keeps_it_and_going_to_the_tray_ends_it() {
     );
     assert!(!scene.ui.window().is_fullscreen());
     // Back in, for the tray's case.
-    scene.ui.global::<Immersive>().invoke_toggle();
+    let immersive = scene.ui.global::<Immersive>();
+    immersive.invoke_enter(immersive.get_mode());
     scene.settle();
     assert!(scene.ui.window().is_fullscreen());
 

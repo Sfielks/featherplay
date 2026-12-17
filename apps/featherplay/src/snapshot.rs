@@ -1202,10 +1202,11 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     }
     if o.page.starts_with("now-playing-lyrics-full-immersive") {
         let immersive = ui.global::<crate::ui::Immersive>();
-        if o.page.contains("karaoke") {
-            immersive.set_mode(crate::ui::ImmersiveMode::Karaoke);
-        }
-        immersive.invoke_toggle();
+        immersive.invoke_enter(if o.page.contains("karaoke") {
+            crate::ui::ImmersiveMode::Karaoke
+        } else {
+            crate::ui::ImmersiveMode::Regular
+        });
         if o.page.ends_with("-quiet") {
             immersive.invoke_hide_controls();
         }
