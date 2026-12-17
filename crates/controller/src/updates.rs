@@ -769,7 +769,12 @@ async fn run_here(
     let mut unverified = false;
     if install_on && remote.kind.downloads() && (check_on || trigger.clicked()) {
         if let Some(r) = stamp.pending(CURRENT).cloned() {
-            if r.verified(&cache) {
+            // Hashing up to 256 MB: off the async threads.
+            let (check, dir) = (r.clone(), cache.clone());
+            let verified = crate::task::blocking(move || check.verified(&dir))
+                .await
+                .unwrap_or(false);
+            if verified {
                 ready = Some(r);
             } else {
                 log!(
@@ -839,7 +844,8 @@ async fn run_here(
     if pending.is_none() && stamp.ready.take().is_some() {
         changed = true;
     }
-    install::clean(&cache, pending.as_ref());
+    let (dir, keep) = (cache.clone(), pending.clone());
+    let _ = crate::task::blocking(move || install::clean(&dir, keep.as_ref())).await;
     if changed && let Err(e) = stamp.save(&path) {
         log!("saving the update check: {}", e.kind());
     }
