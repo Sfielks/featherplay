@@ -224,6 +224,8 @@ Notable changes to featherplay, newest first. The format follows
 - **A proxy's user name and password in `settings.toml` are no longer lost when the
   credential store refuses them** (Linux without a working keyring): they stay in the file,
   and the proxy keeps using them, instead of being dropped at start and then saved away.
+- **A settings change whose save was refused is saved again** with the next change or at quit,
+  instead of lost when another program (an antivirus or a sync tool) held the file just then.
 
 ## [0.10.2] - 2026-12-14
 

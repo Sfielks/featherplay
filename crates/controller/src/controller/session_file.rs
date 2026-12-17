@@ -8,6 +8,8 @@
 //! dragged gives a change per step): an older copy never lands after a newer one. At quit,
 //! and for a setting another reader of the file needs at once, the last copy is written on
 //! the caller's thread, after any write running, and a write still queued then does nothing.
+//! A copy whose write failed (the file held by an antivirus or a sync tool) stays waiting:
+//! the next copy given starts a write again, and quit writes it.
 //!
 //! The session is copied and written whole (the queue: 2 MB for 5,000 tracks) only when the
 //! queue changed since the last whole save (`Queue::revision`), after a failed write, and at
@@ -109,12 +111,14 @@ impl<T: Send + 'static> Later<T> {
     }
 
     /// Makes `copy` the one to write next, folded into an older one still waiting. Returns
-    /// the write to start when none is queued to take it.
+    /// the write to start when none is queued to take it: a copy kept after a failed write
+    /// has none.
     fn queue(&self, copy: T) -> Option<impl FnOnce() + Send + 'static> {
         let queued = {
             let mut waiting = self.0.waiting.lock_or_recover();
             let older = waiting.take();
-            let queued = older.is_some();
+            // A spare write after a failure finds nothing waiting and does nothing.
+            let queued = older.is_some() && !self.failed();
             *waiting = Some(match older {
                 Some(older) => (self.0.fold)(older, copy),
                 None => copy,
@@ -131,12 +135,21 @@ impl<T: Send + 'static> Later<T> {
         let Some(copy) = self.0.waiting.lock_or_recover().take() else {
             return;
         };
-        self.write(&copy);
+        if !self.write(&copy) {
+            // Kept for the next write, under a newer copy given meanwhile.
+            let mut waiting = self.0.waiting.lock_or_recover();
+            let kept = match waiting.take() {
+                Some(newer) => (self.0.fold)(copy, newer),
+                None => copy,
+            };
+            *waiting = Some(kept);
+        }
     }
 
-    fn write(&self, copy: &T) {
+    fn write(&self, copy: &T) -> bool {
         let ok = (self.0.write)(copy, &self.0.paths);
         self.0.failed.store(!ok, Ordering::Relaxed);
+        ok
     }
 
     /// Writes `copy` now, on this thread: after the write running, if any. A copy still
@@ -144,7 +157,7 @@ impl<T: Send + 'static> Later<T> {
     pub fn save_now(&self, copy: &T) {
         let _writing = self.0.writing.lock_or_recover();
         self.0.waiting.lock_or_recover().take();
-        self.write(copy);
+        let _ = self.write(copy);
     }
 
     /// Writes the copy still waiting, if any, now (at quit).
@@ -252,7 +265,40 @@ mod tests {
     use featherplay_core::player::{Input, PlaybackPrefs, Player};
     use featherplay_store::{Paths, Settings, load_session, save_session};
 
-    use super::{SessionCopy, SessionFile, SessionSaves, SettingsFile};
+    use super::{Later, SessionCopy, SessionFile, SessionSaves, SettingsFile};
+
+    /// A settings write refused once (the file held by another program) is written again
+    /// with the next change, or at quit, rather than lost.
+    #[test]
+    fn a_failed_write_is_kept_for_the_next_one_and_quit() {
+        use std::sync::Mutex;
+        static WRITTEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+        static REFUSE: Mutex<bool> = Mutex::new(true);
+        let file: Later<u32> = Later::new(
+            Paths::from_home(&crate::test_home("later-retry")),
+            |n, _| {
+                if *REFUSE.lock().unwrap() {
+                    return false;
+                }
+                WRITTEN.lock().unwrap().push(*n);
+                true
+            },
+            |_, newer| newer,
+        );
+        file.queue(1).expect("a write to start")();
+        assert!(WRITTEN.lock().unwrap().is_empty());
+        *REFUSE.lock().unwrap() = false;
+        // At quit: the refused copy is written.
+        file.flush();
+        assert_eq!(*WRITTEN.lock().unwrap(), [1]);
+
+        // Refused again, then a newer copy: it starts a write, and wins.
+        *REFUSE.lock().unwrap() = true;
+        file.queue(2).expect("a write to start")();
+        *REFUSE.lock().unwrap() = false;
+        file.queue(3).expect("a write after a failure")();
+        assert_eq!(*WRITTEN.lock().unwrap(), [1, 3]);
+    }
 
     fn session(position_ms: u64) -> SessionCopy {
         let session = Session {
