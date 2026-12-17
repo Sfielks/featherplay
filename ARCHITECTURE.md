@@ -712,11 +712,14 @@ found, whether a search runs, where playback goes, `SpeakerOutput`).
   connection go or stopped meanwhile (`Renderer::resume`). While playing on one it asks the
   transport's state every 5 s, and not at all while paused; two unanswered asks, or a stop it didn't send, and playback pauses and
   comes back to the PC (`play_to(None, true)`, which sends `AudioEvent::DeviceLost`), with
-  `SpeakerOutput::Lost` for the window's toast with Resume.
+  `SpeakerOutput::Lost` for the window's toast with Resume. A volume set while connecting
+  wins over the speaker's own once it plays. Playing on the same speaker again waits for the
+  last session's `Stop` before the new `SetAVTransportURI`, so the stop can't land after it.
 - **Windows Firewall:** the stream's listener is featherplay's only one off loopback, so
   Windows asks the first time it opens. featherplay changes no rule. Declined, a speaker can
   say it plays and never fetch the stream (gmediarender does): 10 s after it took the URL
-  with no fetch, playback comes back to the PC (`LostWhy::Unfetched`), and
+  with no fetch (a deadline of its own in the loop's timer, dropped while paused), playback
+  comes back to the PC (`LostWhy::Unfetched`), and
   `LostWhy::message` and `help_page` give the window the likely cause and Windows Security's
   firewall page (`windowsdefender://network/`, where "Allow an app through firewall" is).
 

@@ -15,14 +15,19 @@
 //! - **Volume:** each output keeps its own. While on a speaker the engine plays at full
 //!   level and the volume slider (`Action::SetVolume`, `PlayerState::volume`) is the
 //!   speaker's own (RenderingControl), not saved in the settings; back on This PC the
-//!   slider is the PC's again.
+//!   slider is the PC's again. A volume set while connecting wins over the speaker's own,
+//!   read as it takes the stream.
+//! - **Again on the same speaker:** the last session's `Stop` is awaited before the new
+//!   session sets its stream (`Speakers::stopping`), so it can't land after the new `Play`.
 //! - **The speaker going away:** while playing on one its transport's state is asked every
 //!   `POLL`.
 //!   Two unanswered asks in a row, or a stop the app didn't send, and playback pauses and
 //!   moves back to This PC (`SpeakerOutput::Lost`, for a toast with Resume). A speaker that
 //!   says it plays but hasn't fetched the stream `FETCH_WITHIN` after taking it (Windows
 //!   Firewall's prompt declined, most likely) hands back to This PC too, without the pause;
-//!   `LostWhy::message` says why and `LostWhy::help_page` where to allow featherplay.
+//!   `LostWhy::message` says why and `LostWhy::help_page` where to allow featherplay. That
+//!   deadline is a timer of its own (`Session::fetch_by`), dropped on a pause: the play sets
+//!   the stream again unless the speaker still holds it.
 //!
 //! Everything that talks to a speaker runs in a task and answers as `Msg::Speakers`.
 
@@ -31,6 +36,7 @@ use std::time::{Duration, Instant};
 
 use featherplay_audio::RemoteOut;
 use featherplay_speakers::{Format, Renderer, StreamServer};
+use tokio::task::JoinHandle;
 
 use super::{Controller, Msg, UiEvent};
 
@@ -156,6 +162,9 @@ pub(super) struct Speakers {
     /// Counts sessions, so a late answer from an old one is dropped.
     session_no: u64,
     session: Option<Session>,
+    /// The last session's `Stop` and its speaker's id, while it may be on its way: a new
+    /// session on that speaker awaits it before setting its stream.
+    stopping: Option<(String, JoinHandle<()>)>,
     output: SpeakerOutput,
 }
 
@@ -181,8 +190,9 @@ struct Session {
     misses: u8,
     /// It has reported playing since it took the stream.
     seen_playing: bool,
-    /// When it took the stream.
-    started: Option<Instant>,
+    /// By when it must have fetched the stream it took (`FETCH_WITHIN`); `None` once
+    /// checked, and while paused.
+    fetch_by: Option<Instant>,
 }
 
 impl Session {
@@ -208,6 +218,36 @@ impl Session {
             Err(false) => false,
         }
     }
+
+    /// Playback paused (`true`) or played here. No asks and no fetch deadline while paused:
+    /// the play sets the stream again (and the deadline anew) unless the speaker still
+    /// holds it, in which case it fetched.
+    fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if paused {
+            self.next_poll = None;
+            self.fetch_by = None;
+        }
+    }
+
+    /// At `now`: whether the fetch deadline passed with no fetch since it took the stream.
+    /// Checked once.
+    fn unfetched(&mut self, now: Instant) -> bool {
+        if self.paused || self.fetch_by.is_none_or(|t| t > now) {
+            return false;
+        }
+        self.fetch_by = None;
+        self.server
+            .as_ref()
+            .is_some_and(|server| server.fetches() == self.fetches_at)
+    }
+
+    /// The speaker's volume read as it took the stream: a volume set meanwhile wins (and is
+    /// sent, as it differs from the one sent), unless the speaker has no volume control.
+    fn took_volume(&mut self, read: Option<u8>) {
+        self.volume = self.volume.filter(|_| read.is_some()).or(read);
+        self.volume_sent = read;
+    }
 }
 
 impl Default for Speakers {
@@ -219,6 +259,7 @@ impl Default for Speakers {
             next_search: None,
             session_no: 0,
             session: None,
+            stopping: None,
             output: SpeakerOutput::ThisPc,
         }
     }
@@ -239,18 +280,14 @@ impl Speakers {
     }
 
     /// When the controller's loop must wake for the speakers: the next search while the
-    /// menu is open, the next state ask while playing on a speaker. `None`: no timer.
+    /// menu is open, the next state ask and the fetch deadline while playing on a speaker.
+    /// `None`: no timer.
     pub(super) fn due(&self) -> Option<Instant> {
         let search = self.next_search.filter(|_| self.open && !self.searching);
-        let poll = self
-            .session
-            .as_ref()
-            .filter(|s| !s.polling && !s.paused)
-            .and_then(|s| s.next_poll);
-        match (search, poll) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let session = self.session.as_ref().filter(|s| !s.paused);
+        let poll = session.filter(|s| !s.polling).and_then(|s| s.next_poll);
+        let fetch_by = session.and_then(|s| s.fetch_by);
+        [search, poll, fetch_by].into_iter().flatten().min()
     }
 
     fn state(&self) -> SpeakersState {
@@ -304,6 +341,11 @@ impl Controller {
         let Some(s) = self.speakers.session.as_mut() else {
             return;
         };
+        if s.unfetched(now) {
+            log!("speakers: {} never fetched the stream", s.renderer.name());
+            self.leave_speaker(Some(LostWhy::Unfetched));
+            return;
+        }
         if s.polling || s.next_poll.is_none_or(|t| t > now) {
             return;
         }
@@ -358,11 +400,7 @@ impl Controller {
         let Some(s) = self.speakers.session.as_mut() else {
             return;
         };
-        s.paused = paused;
-        if paused {
-            // No asks while paused: the play finds out whether the speaker is still there.
-            s.next_poll = None;
-        }
+        s.set_paused(paused);
         self.send_speaker_transport();
     }
 
@@ -416,11 +454,13 @@ impl Controller {
                         s.renderer.name()
                     );
                     s.fetches_at = server.fetches();
-                    s.started = Some(Instant::now());
                     s.seen_playing = false;
                 }
                 if !pause && !s.paused {
                     s.next_poll = Some(Instant::now() + POLL);
+                    if set_again {
+                        s.fetch_by = Some(Instant::now() + FETCH_WITHIN);
+                    }
                 }
             }
         }
@@ -483,6 +523,13 @@ impl Controller {
         if self.speakers.session.is_some() {
             self.stop_speaker();
         }
+        // The last stop, if it was this speaker's, goes first.
+        let stopping = self
+            .speakers
+            .stopping
+            .take()
+            .filter(|(id, _)| id == renderer.id())
+            .map(|(_, stop)| stop);
         log!(
             "speakers: playing on {} ({})",
             renderer.name(),
@@ -510,7 +557,7 @@ impl Controller {
             polling: false,
             misses: 0,
             seen_playing: false,
-            started: None,
+            fetch_by: None,
         });
         self.audio.set_volume(self.engine_volume());
         self.speakers.output = SpeakerOutput::Connecting {
@@ -519,7 +566,7 @@ impl Controller {
         self.push_speakers();
         let tx = self.tx.clone();
         crate::task::spawn_detached(async move {
-            let result = start(&renderer, out).await;
+            let result = start(&renderer, out, stopping).await;
             let _ = tx.send(Msg::Speakers(SpeakerMsg::Started(no, result)));
         });
     }
@@ -533,15 +580,17 @@ impl Controller {
             Ok((server, volume)) => {
                 log!("speakers: {name} took the stream");
                 s.server = Some(server);
-                s.started = Some(Instant::now());
-                s.volume = volume;
-                s.volume_sent = volume;
+                s.took_volume(volume);
                 if !s.paused {
                     s.next_poll = Some(Instant::now() + POLL);
+                    s.fetch_by = Some(Instant::now() + FETCH_WITHIN);
                 }
+                let volume = s.volume;
                 self.speakers.output = SpeakerOutput::Playing { name, volume };
-                // Paused meanwhile, or before: the speaker pauses too.
+                // Paused meanwhile, or before: the speaker pauses too. A volume set
+                // meanwhile goes out.
                 self.send_speaker_transport();
+                self.send_speaker_volume();
                 self.push_speakers();
                 self.push_state();
             }
@@ -565,17 +614,9 @@ impl Controller {
         if !was_playing && s.seen_playing {
             log!("speakers: {} plays", s.renderer.name());
         }
-        let unfetched = !gone
-            && s.started.is_some_and(|t| t.elapsed() >= FETCH_WITHIN)
-            && s.server
-                .as_ref()
-                .is_some_and(|server| server.fetches() == s.fetches_at);
         if gone {
             log!("speakers: {} went away", s.renderer.name());
             self.leave_speaker(Some(LostWhy::Gone));
-        } else if unfetched {
-            log!("speakers: {} never fetched the stream", s.renderer.name());
-            self.leave_speaker(Some(LostWhy::Unfetched));
         }
     }
 
@@ -603,16 +644,19 @@ impl Controller {
     }
 
     /// Ends the session: the speaker is told to stop (it may be gone already) and the
-    /// stream stops listening.
+    /// stream stops listening. The stop is kept (`Speakers::stopping`) for a new session
+    /// on the same speaker to await.
     fn stop_speaker(&mut self) {
         let Some(s) = self.speakers.session.take() else {
             return;
         };
         self.speakers.session_no += 1;
         let renderer = s.renderer;
-        crate::task::spawn_detached(async move {
+        let id = renderer.id().to_owned();
+        let stop = crate::task::spawn_boxed(async move {
             let _ = renderer.stop().await;
         });
+        self.speakers.stopping = Some((id, stop));
     }
 
     /// At quit: the speaker is told to stop, waiting a moment for it.
@@ -628,13 +672,21 @@ impl Controller {
 }
 
 /// Hands the speaker the stream: the format it takes, the listener on the address that
-/// reaches it, then the URL to play. Its volume comes back with the server.
-async fn start(renderer: &Renderer, out: RemoteOut) -> Result<(StreamServer, Option<u8>), String> {
+/// reaches it, then (after the last session's `stopping` on it, if any) the URL to play.
+/// Its volume comes back with the server.
+async fn start(
+    renderer: &Renderer,
+    out: RemoteOut,
+    stopping: Option<JoinHandle<()>>,
+) -> Result<(StreamServer, Option<u8>), String> {
     let format = renderer.format().await;
     let listen: featherplay_speakers::Listen = Arc::new(move || out.listen());
     let server = StreamServer::start(renderer.addr(), format, listen)
         .map_err(|e| format!("couldn't listen for it: {e}"))?;
     log!("speakers: stream as {format:?}");
+    if let Some(stop) = stopping {
+        let _ = stop.await;
+    }
     renderer
         .play(server.url(), format)
         .await
@@ -645,25 +697,30 @@ async fn start(renderer: &Renderer, out: RemoteOut) -> Result<(StreamServer, Opt
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use super::*;
 
-    fn session() -> Session {
+    /// A speaker without volume control or protocol list, its transport at `control`.
+    fn renderer(control: &str) -> Renderer {
         let desc = featherplay_speakers::Description {
             name: "Kitchen".into(),
             udn: "uuid:1".into(),
             transport: featherplay_speakers::Service {
                 kind: "urn:schemas-upnp-org:service:AVTransport:1".into(),
-                control: "http://192.168.1.20/c".into(),
+                control: control.into(),
             },
             rendering: None,
             connection: None,
         };
+        let addr = reqwest::Url::parse(control).unwrap();
+        let addr = addr.host_str().unwrap().parse().unwrap();
+        Renderer::new(desc, addr, featherplay_speakers::client())
+    }
+
+    fn session() -> Session {
         Session {
-            renderer: Renderer::new(
-                desc,
-                [192, 168, 1, 20].into(),
-                featherplay_speakers::client(),
-            ),
+            renderer: renderer("http://192.168.1.20/c"),
             out: RemoteOut::new(),
             server: None,
             fetches_at: 0,
@@ -677,7 +734,7 @@ mod tests {
             polling: false,
             misses: 0,
             seen_playing: false,
-            started: None,
+            fetch_by: None,
         }
     }
 
@@ -738,6 +795,128 @@ mod tests {
             sp.slider(),
             Some(1.0),
             "a speaker without volume shows full"
+        );
+    }
+
+    #[test]
+    fn a_volume_set_while_connecting_wins_over_the_speakers() {
+        let mut s = session();
+        s.took_volume(Some(70));
+        assert_eq!(
+            (s.volume, s.volume_sent),
+            (Some(70), Some(70)),
+            "none set: its own"
+        );
+        let mut s = session();
+        s.volume = Some(30);
+        s.took_volume(Some(70));
+        assert_eq!(
+            (s.volume, s.volume_sent),
+            (Some(30), Some(70)),
+            "set while connecting: kept, and differs from the one sent, so it goes out"
+        );
+        let mut s = session();
+        s.volume = Some(30);
+        s.took_volume(None);
+        assert_eq!(s.volume, None, "a speaker without volume control");
+    }
+
+    #[test]
+    fn the_fetch_deadline_is_a_timer_of_its_own_dropped_while_paused() {
+        let now = Instant::now();
+        let deadline = now + FETCH_WITHIN;
+        let mut s = session();
+        s.fetch_by = Some(deadline);
+        // The poll after it, as once the first ask's answer came back late.
+        s.next_poll = Some(deadline + Duration::from_secs(3));
+        let mut sp = Speakers {
+            session: Some(s),
+            ..Speakers::default()
+        };
+        assert_eq!(sp.due(), Some(deadline), "at 10 s, not at the next poll");
+        let s = sp.session.as_mut().unwrap();
+        assert!(!s.unfetched(now), "not yet");
+        // No stream served here, so nothing to say it wasn't fetched; checked once.
+        assert!(!s.unfetched(deadline));
+        assert_eq!(s.fetch_by, None);
+        s.fetch_by = Some(deadline);
+        s.set_paused(true);
+        assert_eq!((s.fetch_by, s.next_poll), (None, None));
+        assert_eq!(sp.due(), None, "paused: no timer");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unfetched_stream_is_seen_at_the_deadline() {
+        let listen: featherplay_speakers::Listen = Arc::new(|| tokio::sync::mpsc::channel(1).1);
+        let mut s = session();
+        s.server = Some(StreamServer::start([127, 0, 0, 1].into(), Format::Wav, listen).unwrap());
+        let deadline = Instant::now() + FETCH_WITHIN;
+        s.fetch_by = Some(deadline);
+        assert!(s.unfetched(deadline));
+        assert!(!s.unfetched(deadline), "said once");
+    }
+
+    /// A speaker on loopback that notes each SOAP action as it comes in, and answers `Stop`
+    /// only after `stop_takes`, noting `Stop done` as it does.
+    fn speaker_noting(stop_takes: Duration) -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let control = format!("http://{}/c", listener.local_addr().unwrap());
+        let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+        let noted = Arc::clone(&heard);
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let noted = Arc::clone(&noted);
+                std::thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !request.ends_with(b"Envelope>") {
+                        match conn.read(&mut buf) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&request).to_lowercase();
+                    let action = request
+                        .lines()
+                        .find_map(|l| l.strip_prefix("soapaction:"))
+                        .and_then(|v| v.split('#').nth(1))
+                        .map(|a| a.trim().trim_matches('"').to_owned())
+                        .unwrap_or_default();
+                    noted.lock().unwrap().push(action.clone());
+                    if action == "stop" {
+                        std::thread::sleep(stop_takes);
+                        noted.lock().unwrap().push("stop done".into());
+                    }
+                    let body = format!(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">\
+                         <s:Body><u:{action}Response xmlns:u=\"urn:x\"/></s:Body></s:Envelope>"
+                    );
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nConnection: close\r\n\
+                         Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        (control, heard)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_last_sessions_stop_lands_before_the_new_stream() {
+        let (control, heard) = speaker_noting(Duration::from_millis(300));
+        let speaker = renderer(&control);
+        let old = speaker.clone();
+        let stopping = crate::task::spawn_boxed(async move {
+            let _ = old.stop().await;
+        });
+        let started = start(&speaker, RemoteOut::new(), Some(stopping)).await;
+        assert!(started.is_ok(), "{:?}", started.err());
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["stop", "stop done", "setavtransporturi", "play"]
         );
     }
 }
