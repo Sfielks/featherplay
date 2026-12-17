@@ -2,7 +2,8 @@
 // the full lyrics view shows, in the song menu's style (song_menu.slint: the same panel,
 // motion and dismissal), anchored under the ⋯ and ending at the pill's right edge. Text size
 // (three A's), Timing (half a second sooner or later, for this song, with Reset once moved;
-// for synced lines only), Immersive mode (`Immersive`), and "Choose other lyrics…" (with
+// for synced lines only), Sync by tapping (synced lines, or a version's lines shown untimed
+// because they were timed for the original: board 2026-12-17, tap-sync), Immersive mode (`Immersive`), and "Choose other lyrics…" (with
 // LRCLIB on in Settings), which opens `LyricsChooseLayer`: LRCLIB's matches for the song, the
 // one in use marked; a click uses another. Size and timing keep the menu open so the lines
 // can be watched moving; Immersive mode and Choose close it. `src/lyrics.rs` and
@@ -123,6 +124,8 @@ export global LyricsIcons {
     out property <string> immersive-exit: "M9 4 V9 H4 M20 9 H15 V4 M15 20 V15 H20 M4 15 H9 V20";
     out property <string> words: "M4 7.5 H8.5 M11 7.5 H20 M4 12 H12 M14.5 12 H20 M4 16.5 H10";
     out property <string> glow: "M12 3.5 L14 9.5 L20.5 12 L14 14.5 L12 20.5 L10 14.5 L3.5 12 L10 9.5 Z";
+    // Sync by tapping: a target.
+    out property <string> tap: "M12 4.5 a7.5 7.5 0 1 0 0.01 0 Z M12 10 a2 2 0 1 0 0.01 0 Z";
 }
 
 // A text size: an A at that size, the chosen one on the accent's tonal fill.
@@ -456,6 +459,19 @@ export component LyricsMenuLayer inherits Rectangle {
                         label: @tr("Lines half a second later");
                         clicked => { LyricsData.move-timing(1); }
                     }
+                }
+            }
+            // Sync by tapping: closes the menu and puts the view in the mode (`LyricsData.tap-mode`,
+            // the bar over the lines in now_playing.slint).
+            if root.timing || LyricsData.retimable: ActionRow {
+                enabled: root.open;
+                icon: LyricsIcons.tap;
+                label: @tr("Sync by tapping");
+                detail: root.timing ? @tr("Click lines as you hear them start") : @tr("These lines were timed for another version");
+                description: self.detail;
+                clicked => {
+                    root.close();
+                    LyricsData.tap-start();
                 }
             }
             // Full-screen, distraction-free lyrics. The row remains in the menu while it is

@@ -1094,6 +1094,10 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         crate::lyrics::menu_for_snapshot(ctx, o.page.ends_with("-moved"));
         settle();
     }
+    if o.page.starts_with("now-playing-lyrics-full-tap") {
+        crate::lyrics::tap_for_snapshot(ctx, o.page.ends_with("-fitted"));
+        settle();
+    }
     if o.page == "now-playing-lyrics-full-choose" {
         crate::lyrics::choose_for_snapshot(ctx);
         settle();

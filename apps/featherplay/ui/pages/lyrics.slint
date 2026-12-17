@@ -275,6 +275,20 @@ export global LyricsData {
     // The timing moved half a second later (1) or sooner (-1), or back on time; per song.
     callback move-timing(int);
     callback reset-timing();
+    // The lyrics show a version's words untimed, as LRCLIB's record had the original's
+    // timing: syncing by tapping can time them again (the lyrics menu offers it).
+    in property <bool> retimable;
+    // Syncing by tapping is on (`tap-start`, the lyrics menu): a click on a line marks when
+    // it starts instead of playing from it, Enter marks the line after the one lit, and
+    // `tap-done` (Done, Esc) ends it; `reset-timing` puts the song back on time. `tap-fit`
+    // is the timing found so far ("0.4 s later · 4 % slower"); `tap-marks`, one per line,
+    // the lines tapped.
+    in property <bool> tap-mode;
+    in property <string> tap-fit;
+    in property <[bool]> tap-marks;
+    callback tap-start();
+    callback tap-done();
+    callback tap-next();
     // "Choose other lyrics…": the dialog opens on LRCLIB's matches for the song.
     callback choose();
     // The desktop lyrics' strip shows, locked: the lyrics menu offers to unlock it.
@@ -470,6 +484,113 @@ component LyricGlowSyllable inherits Rectangle {
 
 // One line. `level`: -1 sung, 0 playing, 1 to come; plain lyrics are all `plain`.
 // Shared between the main window (full view + side tab) and the mini player (`mini: true`).
+// Syncing by tapping (board 2026-12-17, tap-sync, option A): a raised bar over the top of
+// the full view's lines while `LyricsData.tap-mode` is on: what to do, the timing found so far
+// (`tap-fit`), Reset once the song's timing moved, and Done, the one solid pill. Enter taps the
+// line after the one lit, Esc is Done; the keys are its own while it shows. `narrow` puts the
+// actions under the text.
+export component TapSyncBar inherits Rectangle {
+    in property <bool> narrow;
+    // Takes the keys (made as the mode comes on).
+    public function focus-keys() {
+        keys.focus();
+    }
+    height: lay.preferred-height;
+    border-radius: 14px;
+    background: Theme.menu;
+    drop-shadow-blur: 20px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.bar-shadow;
+    accessible-role: groupbox;
+    accessible-label: @tr("Sync by tapping");
+    // Swallows clicks on the bar, so none reaches a line under it.
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                LyricsData.tap-done();
+                return accept;
+            }
+            if e.text == Key.Return {
+                LyricsData.tap-next();
+                return accept;
+            }
+            reject
+        }
+    }
+    lay := VerticalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        spacing: Theme.s2;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: Theme.state(false, false);
+                Icon {
+                    width: 20px;
+                    height: 20px;
+                    commands: "M12 4.5 a7.5 7.5 0 1 0 0.01 0 Z M12 10 a2 2 0 1 0 0.01 0 Z";
+                    stroke: Theme.text1;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Body {
+                    text: @tr("Click each line as you hear it start");
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Body {
+                    text: LyricsData.tap-fit;
+                    font-size: Theme.t-meta;
+                    color: Theme.text2;
+                    wrap: word-wrap;
+                }
+            }
+            if !root.narrow: HorizontalLayout {
+                alignment: end;
+                spacing: Theme.s3;
+                if LyricsData.timing-moved: TextLink {
+                    y: (parent.height - self.height) / 2;
+                    text: @tr("Reset");
+                    font-size: Theme.t-meta;
+                    clicked => { LyricsData.reset-timing(); }
+                }
+                Pill {
+                    y: (parent.height - self.height) / 2;
+                    compact: true;
+                    solid: true;
+                    label: @tr("Done");
+                    clicked => { LyricsData.tap-done(); }
+                }
+            }
+        }
+        if root.narrow: HorizontalLayout {
+            padding-left: 44px;
+            alignment: start;
+            spacing: Theme.s3;
+            if LyricsData.timing-moved: TextLink {
+                y: (parent.height - self.height) / 2;
+                text: @tr("Reset");
+                font-size: Theme.t-meta;
+                clicked => { LyricsData.reset-timing(); }
+            }
+            Pill {
+                compact: true;
+                solid: true;
+                label: @tr("Done");
+                clicked => { LyricsData.tap-done(); }
+            }
+        }
+    }
+}
+
 export component LyricLine inherits Rectangle {
     in property <string> text;
     // Its words with their timing (Unison's lyrics); none for a line timed as a whole. A line
@@ -498,6 +619,8 @@ export component LyricLine inherits Rectangle {
     // Matches `LyricsData.current` even when `no-focus` suppresses active styling (gap / break),
     // so the list still tracks scroll position when seeking directly into a break.
     in property <bool> current-line: false;
+    // Tapped while syncing by tapping (`LyricsData.tap-marks`): a dot before it.
+    in property <bool> marked;
     in property <bool> plain;
     in property <length> size;
     // The pointer moved onto this line since the lines last glided (`SyncedLines.hot`): a
@@ -714,7 +837,7 @@ export component LyricLine inherits Rectangle {
         accessible-label: root.text
             + (root.romanization != "" ? ". " + root.romanization : "")
             + (root.translation != "" ? ". " + root.translation : "");
-        accessible-description: root.live ? @tr("Plays from this line") : "";
+        accessible-description: !root.live ? "" : (LyricsData.tap-mode ? @tr("Marks this line as starting now") : @tr("Plays from this line"));
         accessible-action-default => { root.clicked(); }
     }
     // The line's look, as one block: moved by `shift`, scaled by `zoom`. The mini player's
@@ -727,6 +850,14 @@ export component LyricLine inherits Rectangle {
         Rectangle {
             border-radius: root.mini ? 7px : Theme.r-m;
             background: root.ground == transparent ? transparent : root.ground.transparentize(1 - root.edge-k);
+        }
+        if root.marked: Rectangle {
+            x: (root.pad-side - self.width) / 2 - 2px;
+            y: (parent.height - self.height) / 2;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: root.drawn-ink;
         }
         // Active empty spacer row (e.g. instrumental intro/interlude between verses): show a
         // quiet inline cue instead of an empty chasm so synced playback never looks stuck.
@@ -1704,6 +1835,7 @@ export component SyncedLines inherits Rectangle {
                 size: root.size;
                 level: root.no-focus ? (i <= LyricsData.current ? -1 : 1) : (i == LyricsData.current ? 0 : (i < LyricsData.current ? -1 : 1));
                 current-line: i == LyricsData.current;
+                marked: LyricsData.tap-mode && LyricsData.tap-marks[i];
                 distance: root.karaoke ? 0 : (LyricsData.current < 0 || (root.no-focus && !root.instrumental-hidden) ? 0 : min(3, abs(i - LyricsData.current)));
                 unblur: root.karaoke || !root.following || root.hover-count > 0 || (root.no-focus && !root.instrumental-hidden);
                 hot: i == root.hot;

@@ -131,6 +131,10 @@ pub const PAGES: &[&str] = &[
     "now-playing-lyrics-full-menu",
     "now-playing-lyrics-full-menu-moved",
     "now-playing-lyrics-full-choose",
+    // Syncing by tapping (the lyrics menu's "Sync by tapping"): just started, and after two
+    // taps (the lines tapped marked, the fit in the bar), as the board draws it.
+    "now-playing-lyrics-full-tap",
+    "now-playing-lyrics-full-tap-fitted",
     // Immersive mode (the modes menu's rows; the window full screen): just after it starts,
     // the controls showing, and once they've hidden; in Regular full screen or Karaoke.
     "now-playing-lyrics-full-immersive",
@@ -629,6 +633,8 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "now-playing-lyrics-full-menu"
         | "now-playing-lyrics-full-menu-moved"
         | "now-playing-lyrics-full-choose"
+        | "now-playing-lyrics-full-tap"
+        | "now-playing-lyrics-full-tap-fitted"
         | "now-playing-lyrics-full-immersive"
         | "now-playing-lyrics-full-immersive-quiet"
         | "now-playing-lyrics-full-immersive-karaoke"

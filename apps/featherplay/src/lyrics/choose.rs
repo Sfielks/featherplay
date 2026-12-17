@@ -7,7 +7,7 @@
 //! song; "Back to the automatic match" forgets the pick. A song with no lyrics by choice
 //! offers both ways back in the lyrics view itself (`LyricsData.automatic`).
 //!
-//! What the user chose (a pick, and the timing nudge) is kept on this PC by video id
+//! What the user chose (a pick, and the timing: moved, or synced by tapping) is kept on this PC by video id
 //! (`featherplay_store::LyricsChoices`, read the first time lyrics show), the picked
 //! record's words with it, so a picked song shows its lyrics without asking anyone. Nothing
 //! is sent anywhere but the search.
@@ -23,6 +23,7 @@ use featherplay_controller::fixtures::Fixtures;
 use featherplay_core::model::{Track, TrackId};
 use featherplay_core::tr;
 use featherplay_lyrics::lrclib::Record;
+use featherplay_lyrics::tap::Timing;
 use featherplay_lyrics::{Line, Lyrics};
 use featherplay_store::{LyricsChoice, LyricsChoices, LyricsPick, Paths};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -164,13 +165,29 @@ fn with_choices<T>(f: impl FnOnce(&mut LyricsChoices) -> T) -> T {
     store().with(f)
 }
 
-/// How much later `id`'s lines show, in milliseconds (negative: sooner).
-pub(super) fn nudge(id: &TrackId) -> i32 {
-    with_choices(|c| c.get(&id.0).nudge_ms)
+/// When `id`'s lines play in the song, and whether it was synced by tapping.
+pub(super) fn timing(id: &TrackId) -> (Timing, bool) {
+    with_choices(|c| {
+        let c = c.get(&id.0);
+        (
+            Timing {
+                speed: c.speed,
+                offset_ms: i64::from(c.nudge_ms),
+            },
+            c.tapped,
+        )
+    })
 }
 
-pub(super) fn set_nudge(id: &TrackId, nudge_ms: i32) {
-    update(id, |c| c.nudge_ms = nudge_ms);
+/// Keeps `id`'s timing (`tapped`: synced by tapping).
+pub(super) fn set_timing(id: &TrackId, timing: Timing, tapped: bool) {
+    let max = i64::from(featherplay_store::lyrics_choices::MAX_OFFSET_MS);
+    let offset = i32::try_from(timing.offset_ms.clamp(-max, max)).unwrap_or_default();
+    update(id, |c| {
+        c.nudge_ms = offset;
+        c.speed = timing.speed;
+        c.tapped = tapped;
+    });
 }
 
 /// Whether any song has choices kept: those in memory once read, else whether the file is

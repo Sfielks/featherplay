@@ -27,7 +27,7 @@ import { Nav, PageKind, Frame } from "../nav.slint";
 import { Player } from "../player.slint";
 import { QueueData, UpNext, QueuePanel } from "../queue_panel.slint";
 import { SkeletonList, FadeIn } from "content.slint";
-import { LyricsData, LyricsState, LyricsStatusIcons, LyricsView } from "lyrics.slint";
+import { LyricsData, LyricsState, LyricsStatusIcons, LyricsView, TapSyncBar } from "lyrics.slint";
 import { SettingsData } from "settings/data.slint";
 import { NotForMeButton, LikeButton } from "../not_for_me.slint";
 import { Immersive, ImmersiveMenu, ImmersiveMode, LyricsIcons, LyricsMenu, LyricsMoreButton } from "../lyrics_menu.slint";
@@ -1446,6 +1446,16 @@ export component NowPlayingPage inherits Rectangle {
             // The bands where the lines end, for the fade into them.
             edge-top-ground: root.ground-at(root.lines-y / root.height);
             edge-bottom-ground: root.ground-at(root.stage-h / root.height);
+        }
+
+        // Syncing by tapping: its bar over the top of the lines, their width (board
+        // 2026-12-17, tap-sync).
+        if LyricsData.tap-mode && root.full && !root.karaoke: TapSyncBar {
+            x: root.lines-x + Theme.s3;
+            y: root.lines-y;
+            width: root.lines-w - 2 * Theme.s3;
+            narrow: self.width < 520px;
+            init => { self.focus-keys(); }
         }
 
         // Last, so the note under it shows over the cover. Not there without a song: nothing

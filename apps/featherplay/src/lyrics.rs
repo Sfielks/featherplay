@@ -42,6 +42,7 @@ use std::time::Duration;
 
 use featherplay_core::model::TrackId;
 use featherplay_core::tr;
+use featherplay_lyrics::tap::{self, Tap, Timing};
 use featherplay_lyrics::{Line, Lyrics, Part};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -103,8 +104,13 @@ struct State {
     /// Known end time of each synced line from word timing (kept even for scripts drawn whole),
     /// one entry per line; empty for line-timed lyrics.
     line_ends: Rc<[Option<Duration>]>,
-    /// How much later (positive) the shown track's lines show, in milliseconds.
-    nudge_ms: i32,
+    /// When the shown track's lines play in the song: moved by the menu's − and +, and
+    /// stretched too once synced by tapping.
+    timing: Timing,
+    /// The shown track was synced by tapping (`LyricsChoice::tapped`).
+    tapped: bool,
+    /// Syncing by tapping is on: a click on a line marks when it starts.
+    tap: Option<TapMode>,
     /// Bumped when the setting changes, so an answer to the old setting is dropped.
     generation: u64,
     retry: Retry,
@@ -117,6 +123,14 @@ struct State {
     /// The break playing now is held back by that grace: the views keep their lines, and so
     /// does the desktop lyrics' strip (`strip_in_break`).
     grace_held: bool,
+}
+
+impl State {
+    /// Whether a version's lines timed for the original, shown untimed on their own, show
+    /// timed: once synced by tapping, and while being synced.
+    fn retimes(&self) -> bool {
+        self.tapped || self.tap.is_some()
+    }
 }
 
 /// The lookup whose sources of timing by the word (Lyrictified, Unison) may still answer,
@@ -233,7 +247,19 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_move_timing(move |dir| move_timing(&c, dir));
     let c = ctx.clone();
-    data.on_reset_timing(move || set_nudge(&c, 0));
+    data.on_reset_timing(move || {
+        if tapping() {
+            tap_reset(&c);
+        } else {
+            set_timing(&c, Timing::default(), false);
+        }
+    });
+    let c = ctx.clone();
+    data.on_tap_start(move || tap_start(&c));
+    let c = ctx.clone();
+    data.on_tap_done(move || tap_done(&c));
+    let c = ctx.clone();
+    data.on_tap_next(move || tap_next(&c));
     let c = ctx.clone();
     data.on_unlock_desktop(move || crate::desktop_lyrics::toggle_lock(&c));
     let c = ctx.clone();
@@ -454,18 +480,26 @@ fn show(ctx: &Rc<Ctx>, wait: bool) {
         RESYNC.with(Timer::stop);
         stop_wait();
         stop_feed();
-        let nudge_ms = id.as_ref().map_or(0, choose::nudge);
-        STATE.with(|s| {
+        let (timing, tapped) = id
+            .as_ref()
+            .map_or((Timing::default(), false), choose::timing);
+        let tapping = STATE.with(|s| {
             let mut s = s.borrow_mut();
             s.shown = id;
             s.lines = Rc::from([]);
             s.words = Rc::from([]);
             s.line_ends = Rc::from([]);
-            s.nudge_ms = nudge_ms;
+            s.timing = timing;
+            s.tapped = tapped;
             s.grace_until = None;
+            s.tap.take().is_some()
         });
+        if tapping {
+            data.set_tap_mode(false);
+            data.set_tap_marks(ModelRc::default());
+        }
         set_instrumental(&data, Instrumental::Active, -2);
-        show_timing(&data, nudge_ms);
+        show_timing(&data);
         enrich::clear(&data);
         match track {
             None => data.set_state(LyricsState::Idle),
@@ -514,8 +548,19 @@ fn fill_with(
     in_place: bool,
     at_once: bool,
 ) {
-    let nudge_ms = STATE.with(|s| s.borrow().nudge_ms);
-    show_credit(data, found, nudge_ms);
+    let (timing, retimes) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.timing, s.retimes())
+    });
+    // A version's lines timed for the original, shown untimed on their own, show timed once
+    // the song is synced by tapping (and while it's being synced).
+    let retimed = match (&found.lyrics, found.copied_timing()) {
+        (Some(Lyrics::Plain(_)), Some(lines)) if retimes => Some(Lyrics::Synced(lines.to_vec())),
+        _ => None,
+    };
+    let lyrics = retimed.as_ref().or(found.lyrics.as_ref());
+    data.set_retimable(found.copied_timing().is_some());
+    show_credit(data, found);
     data.set_picked(found.picked);
     data.set_synced_unavailable(found.synced_unavailable());
     data.set_words_pending(STATE.with(|s| s.borrow().words_pending.for_track(id)));
@@ -525,7 +570,7 @@ fn fill_with(
     // Lines timed by the word are drawn word by word; any other lyrics start clean. The words
     // go with the lines they were made with (`Found::timed`): one entry each, or none at all.
     // A line that can't be drawn piece by piece (`drawn_by_the_word`) has none, and shows whole.
-    let words: Vec<Vec<Part>> = match &found.lyrics {
+    let words: Vec<Vec<Part>> = match lyrics {
         Some(Lyrics::Synced(lines)) if found.words.len() == lines.len() => found
             .words
             .iter()
@@ -539,7 +584,7 @@ fn fill_with(
             .collect(),
         _ => Vec::new(),
     };
-    let line_ends: Vec<Option<Duration>> = match &found.lyrics {
+    let line_ends: Vec<Option<Duration>> = match lyrics {
         Some(Lyrics::Synced(lines)) => known_line_ends(lines, &found.words),
         _ => Vec::new(),
     };
@@ -549,17 +594,18 @@ fn fill_with(
         s.words = Rc::from(words);
         s.line_ends = Rc::from(line_ends);
     });
-    match &found.lyrics {
+    match lyrics {
         Some(Lyrics::Synced(lines)) => {
             let source: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
             let texts: Vec<SharedString> = source.iter().map(|text| text.as_str().into()).collect();
             let current = bar::position()
-                .and_then(|at| nudged_line_at(lines, at, nudge_ms).0)
+                .and_then(|at| nudged_line_at(lines, at, timing).0)
                 .map_or(-1, |i| i32::try_from(i).unwrap_or(-1));
             STATE.with(|s| s.borrow_mut().lines = Rc::from(lines.as_slice()));
             data.set_current(current);
             data.set_lines(ModelRc::from(feed(texts, at_once)));
             data.set_state(LyricsState::Synced);
+            show_timing(data);
             enrich::lines_changed(ctx, data, id, source);
         }
         Some(Lyrics::Plain(text)) => {
@@ -683,8 +729,11 @@ const TICK_EVERY: Duration = Duration::from_millis(16);
 
 /// Where the song is in the lyrics' own time, in milliseconds: the lines' timing moved is
 /// taken off, so words follow their lines.
-fn progress_ms(at: Duration, nudge_ms: i32) -> i32 {
-    ms(at).saturating_sub(nudge_ms)
+fn progress_ms(at: Duration, timing: Timing) -> i32 {
+    let ms = timing
+        .to_lyric_ms(at)
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    i32::try_from(ms).unwrap_or_default()
 }
 
 /// Sets the words' clock, and keeps it running about every frame only while a line timed by
@@ -699,15 +748,15 @@ fn time_words(
     live: bool,
     audible: bool,
 ) {
-    let (words, nudge_ms) = STATE.with(|s| {
+    let (words, timing) = STATE.with(|s| {
         let s = s.borrow();
-        (s.words.clone(), s.nudge_ms)
+        (s.words.clone(), s.timing)
     });
     if words.is_empty() {
         TICK.with(Timer::stop);
         return;
     }
-    let progress = progress_ms(at, nudge_ms);
+    let progress = progress_ms(at, timing);
     data.set_progress(progress);
     crate::mini::progress_changed(progress);
     let sung_until = current
@@ -736,9 +785,9 @@ fn time_words(
 /// One step of the words' clock; it stops itself once the line playing has been sung or every
 /// view that shows word-timed lyrics leaves the screen.
 fn tick(ctx: &Rc<Ctx>) {
-    let (words, nudge_ms) = STATE.with(|s| {
+    let (words, timing) = STATE.with(|s| {
         let s = s.borrow();
-        (s.words.clone(), s.nudge_ms)
+        (s.words.clone(), s.timing)
     });
     let (Some(at), Some(ui)) = (bar::position(), ctx.window()) else {
         TICK.with(Timer::stop);
@@ -749,7 +798,7 @@ fn tick(ctx: &Rc<Ctx>) {
         TICK.with(Timer::stop);
         return;
     }
-    let progress = progress_ms(at, nudge_ms);
+    let progress = progress_ms(at, timing);
     data.set_progress(progress);
     crate::mini::progress_changed(progress);
     let sung = usize::try_from(data.get_current())
@@ -919,7 +968,7 @@ fn check_break(
 fn instrumental_at(
     lines: &[Line],
     line_ends: &[Option<Duration>],
-    nudge_ms: i32,
+    timing: Timing,
     duration: Option<Duration>,
     at: Duration,
 ) -> (Instrumental, Option<Duration>) {
@@ -930,17 +979,15 @@ fn instrumental_at(
     let mut a = first;
     while let Some(offset) = lines[a + 1..].iter().position(|l| !l.text.is_empty()) {
         let b = a + 1 + offset;
-        let a_start = nudged(lines[a].start, nudge_ms);
-        let b_start = nudged(lines[b].start, nudge_ms);
+        let a_start = nudged(lines[a].start, timing);
+        let b_start = nudged(lines[b].start, timing);
         let enter = if let Some(raw_end) = line_ends.get(a).copied().flatten() {
-            let a_end = nudged(raw_end, nudge_ms).max(a_start).min(b_start);
+            let a_end = nudged(raw_end, timing).max(a_start).min(b_start);
             (b_start.saturating_sub(a_end) >= INSTRUMENTAL_GAP)
                 .then_some(a_end + INSTRUMENTAL_SETTLE)
         } else if a + 1 < b {
             // Explicit empty spacer line(s) between `a` and `b`.
-            let gap_start = nudged(lines[a + 1].start, nudge_ms)
-                .max(a_start)
-                .min(b_start);
+            let gap_start = nudged(lines[a + 1].start, timing).max(a_start).min(b_start);
             (b_start.saturating_sub(gap_start) >= INSTRUMENTAL_GAP).then_some(gap_start)
         } else {
             let est_end = a_start + LINE_SING_ESTIMATE;
@@ -957,13 +1004,13 @@ fn instrumental_at(
     }
     // 2. Outro gap after the last non-empty line.
     if let Some(dur) = duration {
-        let last_start = nudged(lines[a].start, nudge_ms);
+        let last_start = nudged(lines[a].start, timing);
         let enter = if let Some(raw_end) = line_ends.get(a).copied().flatten() {
-            let last_end = nudged(raw_end, nudge_ms).max(last_start);
+            let last_end = nudged(raw_end, timing).max(last_start);
             (dur.saturating_sub(last_end) >= INSTRUMENTAL_GAP)
                 .then_some(last_end + INSTRUMENTAL_SETTLE)
         } else if a + 1 < lines.len() {
-            let gap_start = nudged(lines[a + 1].start, nudge_ms).max(last_start);
+            let gap_start = nudged(lines[a + 1].start, timing).max(last_start);
             (dur.saturating_sub(gap_start) >= INSTRUMENTAL_GAP).then_some(gap_start)
         } else {
             let est_end = last_start + LINE_SING_ESTIMATE;
@@ -1019,7 +1066,7 @@ fn time_lines(ctx: &Rc<Ctx>) {
             )
         })
     });
-    let (lines, line_ends, live, nudge_ms, grace_rem) = STATE.with(|s| {
+    let (lines, line_ends, live, timing, grace_rem) = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let resumed = !s.was_audible && audible;
         s.was_audible = audible;
@@ -1044,7 +1091,7 @@ fn time_lines(ctx: &Rc<Ctx>) {
             s.lines.clone(),
             s.line_ends.clone(),
             s.live,
-            s.nudge_ms,
+            s.timing,
             grace_rem,
         )
     });
@@ -1056,11 +1103,11 @@ fn time_lines(ctx: &Rc<Ctx>) {
         set_instrumental(&data, Instrumental::Active, -2);
         return;
     };
-    let (line, next_line) = nudged_line_at(&lines, at, nudge_ms);
+    let (line, next_line) = nudged_line_at(&lines, at, timing);
     let current = line.map_or(-1, |i| i32::try_from(i).unwrap_or(-1));
     data.set_current(current);
     let (mut mode, mut next_gap) = if live && audible {
-        instrumental_at(&lines, &line_ends, nudge_ms, duration, at)
+        instrumental_at(&lines, &line_ends, timing, duration, at)
     } else {
         (Instrumental::Active, None)
     };
@@ -1116,20 +1163,27 @@ fn time_lines(ctx: &Rc<Ctx>) {
 /// A click on line `i`: plays from its start.
 fn seek_line(ctx: &Rc<Ctx>, i: i32) {
     let Some(ui) = ctx.window() else { return };
-    let (lines, nudge_ms) = STATE.with(|s| {
+    let (lines, timing) = STATE.with(|s| {
         let s = s.borrow();
-        (s.lines.clone(), s.nudge_ms)
+        (s.lines.clone(), s.timing)
     });
     let Some(line) = usize::try_from(i).ok().and_then(|i| lines.get(i)) else {
         return;
     };
+    // Syncing by tapping: the click says the line starts now, and plays on.
+    if tapping() {
+        if let Ok(i) = usize::try_from(i) {
+            tap_line(ctx, i);
+        }
+        return;
+    }
     let Some(duration) = ctx
         .with_player(|s| s.and_then(|s| s.current.as_ref()?.duration))
         .filter(|d| !d.is_zero())
     else {
         return;
     };
-    let to = (nudged(line.start, nudge_ms) + LATE).min(duration);
+    let to = (nudged(line.start, timing) + LATE).min(duration);
     // The bar's seek: it moves the clock at once and tells the controller.
     let fraction = to.as_secs_f64() / duration.as_secs_f64();
     // The bar's seek tells `seeked` too.
@@ -1153,51 +1207,88 @@ const MAX_NUDGE_MS: i32 = 10_000;
 /// One press of − or +.
 const NUDGE_STEP_MS: i32 = 500;
 
-/// When a line starting at `start` in the song shows, moved `nudge_ms` later (sooner when
-/// negative); never before the song starts.
-fn nudged(start: Duration, nudge_ms: i32) -> Duration {
-    let ms = i64::try_from(start.as_millis()).unwrap_or(i64::MAX) + i64::from(nudge_ms);
-    Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+/// When a line starting at `start` in the lyrics' time shows in the song, with the song's
+/// `timing` (moved, and stretched once synced by tapping); never before the song starts.
+fn nudged(start: Duration, timing: Timing) -> Duration {
+    timing.to_song(start)
 }
 
-/// The line showing at `at` with the lines moved `nudge_ms`, and when the next one shows.
+/// The line showing at `at` with the lines moved `timing`, and when the next one shows.
 fn nudged_line_at(
     lines: &[Line],
     at: Duration,
-    nudge_ms: i32,
+    timing: Timing,
 ) -> (Option<usize>, Option<Duration>) {
-    let shown = lines.partition_point(|l| nudged(l.start, nudge_ms) <= at);
-    let next = lines.get(shown).map(|l| nudged(l.start, nudge_ms));
+    let shown = lines.partition_point(|l| nudged(l.start, timing) <= at);
+    let next = lines.get(shown).map(|l| nudged(l.start, timing));
     (shown.checked_sub(1), next)
 }
 
-/// The timing as the menu says it: "On time", "0.5 s later", "1 s sooner".
-fn timing_label(nudge_ms: i32) -> String {
-    let secs = seconds(nudge_ms);
-    match nudge_ms.signum() {
-        0 => tr!("On time").to_string(),
-        1 => tr!("{} s later", secs),
-        _ => tr!("{} s sooner", secs),
+/// The timing as the menu says it: "On time", "0.5 s later", "1 s sooner", and once synced
+/// by tapping to another speed "0.4 s later · 4 % slower": how far the first line (at
+/// `first`) moved, then how much the lines were stretched.
+fn timing_label(timing: Timing, first: Duration) -> String {
+    let moved = moved_ms(timing, first);
+    let shift = match tenths(moved) {
+        0 => None,
+        _ if moved > 0 => Some(tr!("{} s later", seconds(moved))),
+        _ => Some(tr!("{} s sooner", seconds(moved))),
+    };
+    let speed = match speed_percent(timing.speed) {
+        0 => None,
+        p if p > 0 => Some(tr!("{} % slower", p)),
+        p => Some(tr!("{} % faster", -p)),
+    };
+    match (shift, speed) {
+        (None, None) => tr!("On time").to_string(),
+        (Some(one), None) | (None, Some(one)) => one,
+        (Some(shift), Some(speed)) => format!("{shift} · {speed}"),
     }
 }
 
-/// Half seconds as "0.5", whole ones as "1".
-fn seconds(nudge_ms: i32) -> String {
-    let ms = nudge_ms.unsigned_abs();
-    if ms.is_multiple_of(1000) {
-        (ms / 1000).to_string()
+/// How far `timing` moves a line at `at` in the lyrics' time, in milliseconds (later
+/// positive), not held at the song's start.
+fn moved_ms(timing: Timing, at: Duration) -> i64 {
+    ((timing.speed - 1.0) * at.as_secs_f64() * 1000.0).round() as i64 + timing.offset_ms
+}
+
+/// How many tenths of a second `ms` is, either way, rounded.
+fn tenths(ms: i64) -> u64 {
+    (ms.unsigned_abs() + 50) / 100
+}
+
+/// Tenths of a second as "0.5" or "1.9", whole seconds as "1".
+fn seconds(ms: i64) -> String {
+    let t = tenths(ms);
+    if t.is_multiple_of(10) {
+        (t / 10).to_string()
     } else {
-        format!("{}.{}", ms / 1000, ms % 1000 / 100)
+        format!("{}.{}", t / 10, t % 10)
     }
+}
+
+/// How much slower (positive) or faster the song is than its lines were timed, in whole
+/// percents.
+fn speed_percent(speed: f64) -> i64 {
+    ((speed - 1.0) * 100.0).round() as i64
 }
 
 /// The credit under the lines, with the timing note once they were moved: "Lyrics from
-/// LRCLIB · 0.5 s later for this song".
-fn credit_line(credit: &str, nudge_ms: i32) -> String {
-    let note = match nudge_ms.signum() {
-        0 => return credit.to_string(),
-        1 => tr!("{} s later for this song", seconds(nudge_ms)),
-        _ => tr!("{} s sooner for this song", seconds(nudge_ms)),
+/// LRCLIB · 0.5 s later for this song", or once synced by tapping "· synced by tapping
+/// for this song".
+fn credit_line(credit: &str, timing: Timing, tapped: bool) -> String {
+    let note = if tapped {
+        if credit.is_empty() {
+            return tr!("Synced by tapping for this song").to_string();
+        }
+        tr!("synced by tapping for this song").to_string()
+    } else {
+        let moved = timing.offset_ms;
+        match tenths(moved) {
+            0 => return credit.to_string(),
+            _ if moved > 0 => tr!("{} s later for this song", seconds(moved)),
+            _ => tr!("{} s sooner for this song", seconds(moved)),
+        }
     };
     if credit.is_empty() {
         note
@@ -1208,9 +1299,18 @@ fn credit_line(credit: &str, nudge_ms: i32) -> String {
 
 /// The credit under `found`'s lines, with the timing note when synced lines were moved; in
 /// pieces too when some link to a page, the note the last.
-fn show_credit(data: &LyricsData, found: &Found, nudge_ms: i32) {
-    let synced = matches!(found.lyrics, Some(Lyrics::Synced(_)));
-    let line = credit_line(&found.credit, if synced { nudge_ms } else { 0 });
+fn show_credit(data: &LyricsData, found: &Found) {
+    let (timing, tapped, retimed) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.timing, s.tapped, s.retimes())
+    });
+    let synced = matches!(found.lyrics, Some(Lyrics::Synced(_)))
+        || (retimed && found.copied_timing().is_some());
+    let line = if synced {
+        credit_line(&found.credit, timing, tapped)
+    } else {
+        found.credit.clone()
+    };
     let mut pieces: Vec<LyricsCreditPiece> = found
         .links
         .iter()
@@ -1229,40 +1329,234 @@ fn show_credit(data: &LyricsData, found: &Found, nudge_ms: i32) {
     data.set_credit_pieces(ModelRc::new(VecModel::from(pieces)));
 }
 
-/// The menu's timing line for `nudge_ms`.
-fn show_timing(data: &LyricsData, nudge_ms: i32) {
-    data.set_timing(timing_label(nudge_ms).into());
-    data.set_timing_moved(nudge_ms != 0);
+/// The menu's timing line, and syncing by tapping's fit line, for the shown song's timing.
+fn show_timing(data: &LyricsData) {
+    let (timing, tapped, first, taps) = STATE.with(|s| {
+        let s = s.borrow();
+        let first = s.lines.iter().find(|l| !l.text.trim().is_empty());
+        (
+            s.timing,
+            s.tapped,
+            first.map_or(Duration::ZERO, |l| l.start),
+            s.tap.as_ref().map(|t| t.taps.len()),
+        )
+    });
+    let label = timing_label(timing, first);
+    data.set_timing_moved(!timing.is_identity() || tapped);
+    data.set_tap_fit(match taps {
+        Some(0) | None => tr!("Two lines far apart fix lyrics that drift").into(),
+        Some(_) if timing_label_is_on_time(timing, first) => tr!("On time · on speed").into(),
+        Some(_) if speed_percent(timing.speed) == 0 => tr!("{} · on speed", label).into(),
+        Some(_) => label.as_str().into(),
+    });
+    data.set_timing(label.into());
 }
 
-/// − (-1) or + (1) in the menu: the lines half a second sooner or later for this song.
+/// Whether the label for `timing` says "On time".
+fn timing_label_is_on_time(timing: Timing, first: Duration) -> bool {
+    tenths(moved_ms(timing, first)) == 0 && speed_percent(timing.speed) == 0
+}
+
+/// − (-1) or + (1) in the menu: the lines half a second sooner or later for this song, on
+/// top of a timing synced by tapping (its speed kept). Not past `MAX_NUDGE_MS`, or past the
+/// offset taps gave when that's further.
 fn move_timing(ctx: &Rc<Ctx>, dir: i32) {
-    let now = STATE.with(|s| s.borrow().nudge_ms);
-    let to = (now + dir.signum() * NUDGE_STEP_MS).clamp(-MAX_NUDGE_MS, MAX_NUDGE_MS);
-    set_nudge(ctx, to);
+    let (now, tapped) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.timing, s.tapped)
+    });
+    let limit = i64::from(MAX_NUDGE_MS).max(now.offset_ms.abs());
+    let to = Timing {
+        offset_ms: (now.offset_ms + i64::from(dir.signum() * NUDGE_STEP_MS)).clamp(-limit, limit),
+        ..now
+    };
+    set_timing(ctx, to, tapped);
 }
 
-/// Moves the shown song's lines to `nudge_ms`, kept for the song; the current line and the
-/// credit follow at once.
-fn set_nudge(ctx: &Rc<Ctx>, nudge_ms: i32) {
+/// Moves the shown song's lines to `timing` (`tapped`: synced by tapping), kept for the
+/// song; the current line and the credit follow at once, and a version's lines timed for
+/// the original show timed or untimed as that changes.
+fn set_timing(ctx: &Rc<Ctx>, timing: Timing, tapped: bool) {
     let Some(ui) = ctx.window() else { return };
-    let (shown, found) = STATE.with(|s| {
+    let (shown, found, retimed_before) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.nudge_ms = nudge_ms;
+        let before = s.retimes();
+        s.timing = timing;
+        s.tapped = tapped;
+        let found = s.shown.as_ref().and_then(|id| match s.cache.get(id) {
+            Some(Entry::Ready(f)) => Some(f.clone()),
+            _ => None,
+        });
+        (s.shown.clone(), found, before)
+    });
+    let Some(id) = shown else { return };
+    choose::set_timing(&id, timing, tapped);
+    let data = ui.global::<LyricsData>();
+    if let Some(found) = found {
+        let retimed = STATE.with(|s| s.borrow().retimes());
+        if retimed != retimed_before && found.copied_timing().is_some() {
+            fill(ctx, &data, &id, &found, true);
+        } else {
+            show_credit(&data, &found);
+        }
+    }
+    show_timing(&data);
+    sync(ctx);
+}
+
+/// Syncing by tapping: what's been tapped since the mode came on.
+#[derive(Debug, Default)]
+struct TapMode {
+    /// One tap per line, the line's index with it: a line tapped again is tapped anew.
+    taps: Vec<(usize, Tap)>,
+    /// The song's speed when the mode came on: taps too close together to tell the speed
+    /// keep it.
+    speed: f64,
+}
+
+/// "Sync by tapping" in the lyrics menu: a click on a line (or Enter, for the line after the
+/// one lit) now marks when it starts instead of playing from it. A version's lines shown
+/// untimed because they were timed for the original show timed, to be tapped.
+fn tap_start(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let (id, found) = STATE.with(|s| {
+        let s = s.borrow();
         let found = s.shown.as_ref().and_then(|id| match s.cache.get(id) {
             Some(Entry::Ready(f)) => Some(f.clone()),
             _ => None,
         });
         (s.shown.clone(), found)
     });
-    let Some(id) = shown else { return };
-    choose::set_nudge(&id, nudge_ms);
-    let data = ui.global::<LyricsData>();
-    show_timing(&data, nudge_ms);
-    if let Some(found) = found {
-        show_credit(&data, &found, nudge_ms);
+    let (Some(id), Some(found)) = (id, found) else {
+        return;
+    };
+    let timed = matches!(found.lyrics, Some(Lyrics::Synced(_))) || found.copied_timing().is_some();
+    if !timed {
+        return;
     }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let speed = s.timing.speed;
+        s.tap = Some(TapMode {
+            taps: Vec::new(),
+            speed,
+        });
+    });
+    let data = ui.global::<LyricsData>();
+    data.set_tap_mode(true);
+    data.set_tap_marks(ModelRc::default());
+    if found.copied_timing().is_some() && matches!(found.lyrics, Some(Lyrics::Plain(_))) {
+        fill(ctx, &data, &id, &found, true);
+    }
+    show_timing(&data);
     sync(ctx);
+}
+
+/// A tap on line `i` while syncing by tapping: it starts now. The song's timing is fitted to
+/// every line tapped since the mode came on, and kept for the song.
+fn tap_line(ctx: &Rc<Ctx>, i: usize) {
+    let Some(at) = bar::position() else { return };
+    let fitted = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let line = s.lines.get(i)?.start;
+        let mode = s.tap.as_mut()?;
+        mode.taps.retain(|(n, _)| *n != i);
+        mode.taps.push((
+            i,
+            Tap {
+                lyric: line,
+                song: at,
+            },
+        ));
+        let taps: Vec<Tap> = mode.taps.iter().map(|(_, t)| *t).collect();
+        tap::fit(&taps, mode.speed)
+    });
+    let Some(mut timing) = fitted else { return };
+    let max = i64::from(featherplay_store::lyrics_choices::MAX_OFFSET_MS);
+    timing.offset_ms = timing.offset_ms.clamp(-max, max);
+    log!(
+        "lyrics: synced by tapping line {i} at {:.2} s: speed {:.4}, offset {} ms",
+        at.as_secs_f64(),
+        timing.speed,
+        timing.offset_ms
+    );
+    show_tap_marks(ctx);
+    set_timing(ctx, timing, true);
+}
+
+/// Enter while syncing by tapping: the line after the one lit starts now.
+fn tap_next(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let current = ui.global::<LyricsData>().get_current();
+    let lines = synced_lines();
+    let (_, next) = next_non_empty(&lines, current);
+    if let Ok(i) = usize::try_from(next) {
+        tap_line(ctx, i);
+    }
+}
+
+/// The views' dots on the lines tapped (one flag per line).
+fn show_tap_marks(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let marks: Vec<bool> = STATE.with(|s| {
+        let s = s.borrow();
+        let mut marks = vec![false; s.lines.len()];
+        for (i, _) in s.tap.iter().flat_map(|t| &t.taps) {
+            if let Some(m) = marks.get_mut(*i) {
+                *m = true;
+            }
+        }
+        marks
+    });
+    ui.global::<LyricsData>()
+        .set_tap_marks(ModelRc::new(VecModel::from(marks)));
+}
+
+/// Reset while syncing by tapping: the song back on time, the taps forgotten, still tapping.
+fn tap_reset(ctx: &Rc<Ctx>) {
+    STATE.with(|s| {
+        if let Some(mode) = s.borrow_mut().tap.as_mut() {
+            mode.taps.clear();
+            mode.speed = 1.0;
+        }
+    });
+    show_tap_marks(ctx);
+    set_timing(ctx, Timing::default(), false);
+}
+
+/// Done (or Esc, a new song, the lyrics leaving the screen): syncing by tapping ends, what
+/// was tapped kept. A version's lines timed for the original that weren't tapped go back
+/// to untimed.
+fn tap_done(ctx: &Rc<Ctx>) {
+    let was = STATE.with(|s| s.borrow_mut().tap.take().is_some());
+    let Some(ui) = ctx.window() else { return };
+    let data = ui.global::<LyricsData>();
+    data.set_tap_mode(false);
+    data.set_tap_marks(ModelRc::default());
+    if !was {
+        return;
+    }
+    let (id, found, retimes) = STATE.with(|s| {
+        let s = s.borrow();
+        let found = s.shown.as_ref().and_then(|id| match s.cache.get(id) {
+            Some(Entry::Ready(f)) => Some(f.clone()),
+            _ => None,
+        });
+        (s.shown.clone(), found, s.retimes())
+    });
+    if let (Some(id), Some(found)) = (id, found)
+        && !retimes
+        && found.copied_timing().is_some()
+    {
+        fill(ctx, &data, &id, &found, true);
+    }
+    show_timing(&data);
+    sync(ctx);
+}
+
+/// Whether syncing by tapping is on.
+pub(crate) fn tapping() -> bool {
+    STATE.with(|s| s.borrow().tap.is_some())
 }
 
 /// Whether any song has a timing or a pick kept (without reading them all).
@@ -1293,7 +1587,7 @@ pub fn menu_for_snapshot(ctx: &Rc<Ctx>, moved: bool) {
     let Some(ui) = ctx.window() else { return };
     if moved {
         ui.global::<LyricsData>().set_size(2);
-        set_nudge(ctx, NUDGE_STEP_MS);
+        set_timing(ctx, Timing::shifted(i64::from(NUDGE_STEP_MS)), false);
     }
     // The ⋯ is made as a frame is: one first, so it's there to open its menu.
     if let Err(e) = ui.window().take_snapshot() {
@@ -1301,6 +1595,45 @@ pub fn menu_for_snapshot(ctx: &Rc<Ctx>, moved: bool) {
     }
     let menu = ui.global::<crate::ui::LyricsMenu>();
     menu.set_open_asked(menu.get_open_asked() + 1);
+}
+
+/// `--snapshot`: syncing by tapping on, just started, or (`fitted`) after two taps, the
+/// first line and the one playing, which are marked: the lines 0.4 s later and 4 % slower.
+pub fn tap_for_snapshot(ctx: &Rc<Ctx>, fitted: bool) {
+    SNAPSHOT.with(|s| s.set(true));
+    tap_start(ctx);
+    if !fitted {
+        return;
+    }
+    let Some(ui) = ctx.window() else { return };
+    let current = usize::try_from(ui.global::<LyricsData>().get_current()).unwrap_or(0);
+    let timing = Timing {
+        speed: 1.04,
+        offset_ms: 400,
+    };
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let starts: Vec<(usize, Duration)> = [0, current]
+            .into_iter()
+            .filter_map(|i| Some((i, s.lines.get(i)?.start)))
+            .collect();
+        if let Some(mode) = s.tap.as_mut() {
+            mode.taps = starts
+                .into_iter()
+                .map(|(i, lyric)| {
+                    (
+                        i,
+                        Tap {
+                            lyric,
+                            song: timing.to_song(lyric),
+                        },
+                    )
+                })
+                .collect();
+        }
+    });
+    show_tap_marks(ctx);
+    set_timing(ctx, timing, true);
 }
 
 /// `--snapshot`: "Choose other lyrics" open on the playing song, its matches listed.
@@ -1540,34 +1873,76 @@ mod tests {
         let lines = [line(1_000), line(4_000), line(9_000)];
         // On time, as `lrc` has it.
         assert_eq!(
-            nudged_line_at(&lines, ms(4_200), 0),
+            nudged_line_at(&lines, ms(4_200), Timing::default()),
             (Some(1), Some(ms(9_000)))
         );
         // Half a second later: the second line isn't up yet at 4.2 s.
         assert_eq!(
-            nudged_line_at(&lines, ms(4_200), 500),
+            nudged_line_at(&lines, ms(4_200), Timing::shifted(500)),
             (Some(0), Some(ms(4_500)))
         );
         // A second sooner: the first line shows from the start.
         assert_eq!(
-            nudged_line_at(&lines, ms(0), -1_000),
+            nudged_line_at(&lines, ms(0), Timing::shifted(-1_000)),
             (Some(0), Some(ms(3_000)))
         );
-        assert_eq!(nudged(ms(300), -500), ms(0));
+        assert_eq!(nudged(ms(300), Timing::shifted(-500)), ms(0));
+        // Synced by tapping: 10 % slower, half a second late at the start.
+        let stretched = Timing {
+            speed: 1.1,
+            offset_ms: 500,
+        };
+        assert_eq!(
+            nudged_line_at(&lines, ms(4_800), stretched),
+            (Some(0), Some(ms(4_900)))
+        );
+        assert_eq!(progress_ms(ms(4_900), stretched), 4_000);
     }
 
     #[test]
     fn the_timing_should_read_in_half_seconds_and_note_itself_in_the_credit() {
-        assert_eq!(timing_label(0), "On time");
-        assert_eq!(timing_label(500), "0.5 s later");
-        assert_eq!(timing_label(-1_000), "1 s sooner");
-        assert_eq!(timing_label(1_500), "1.5 s later");
-        assert_eq!(credit_line("Lyrics from LRCLIB", 0), "Lyrics from LRCLIB");
+        let zero = Duration::ZERO;
+        assert_eq!(timing_label(Timing::default(), zero), "On time");
+        assert_eq!(timing_label(Timing::shifted(500), zero), "0.5 s later");
+        assert_eq!(timing_label(Timing::shifted(-1_000), zero), "1 s sooner");
+        assert_eq!(timing_label(Timing::shifted(1_500), zero), "1.5 s later");
+        let shifted = |ms| credit_line("Lyrics from LRCLIB", Timing::shifted(ms), false);
+        assert_eq!(shifted(0), "Lyrics from LRCLIB");
         assert_eq!(
-            credit_line("Lyrics from LRCLIB", 500),
+            shifted(500),
             "Lyrics from LRCLIB · 0.5 s later for this song"
         );
-        assert_eq!(credit_line("", -500), "0.5 s sooner for this song");
+        assert_eq!(
+            credit_line("", Timing::shifted(-500), false),
+            "0.5 s sooner for this song"
+        );
+    }
+
+    #[test]
+    fn a_timing_synced_by_tapping_should_say_how_far_the_first_line_moved_and_the_speed() {
+        // "Aurora Vip": the VIP's own pace, the first line 0:12.48 in the record.
+        let vip = Timing {
+            speed: 1.0458,
+            offset_ms: 1_590,
+        };
+        let first = Duration::from_millis(12_480);
+        assert_eq!(timing_label(vip, first), "2.2 s later · 5 % slower");
+        assert_eq!(
+            timing_label(
+                Timing {
+                    speed: 0.96,
+                    offset_ms: 0
+                },
+                Duration::ZERO
+            ),
+            "4 % faster"
+        );
+        assert_eq!(
+            credit_line("Lyrics from LRCLIB", vip, true),
+            "Lyrics from LRCLIB · synced by tapping for this song"
+        );
+        assert_eq!(seconds(1_950), "2");
+        assert_eq!(seconds(-1_940), "1.9");
     }
 
     #[test]
@@ -1623,7 +1998,7 @@ mod tests {
         let long = [line(14_400, "First"), line(18_000, "Second")];
         for (nudge, at) in [(0, 0), (0, 13_199), (0, 13_200), (500, 0), (0, 14_400)] {
             assert_eq!(
-                instrumental_at(&long, &[], nudge, Some(ms(24_000)), ms(at)),
+                instrumental_at(&long, &[], Timing::shifted(nudge), Some(ms(24_000)), ms(at)),
                 (Instrumental::Active, None),
                 "{at} ms in, nudged {nudge} ms"
             );
@@ -1631,7 +2006,7 @@ mod tests {
         // A spacer before the first line changes nothing.
         let spaced = [line(0, ""), line(30_000, "First"), line(34_000, "Second")];
         assert_eq!(
-            instrumental_at(&spaced, &[], 0, Some(ms(40_000)), ms(5_000)),
+            instrumental_at(&spaced, &[], Timing::default(), Some(ms(40_000)), ms(5_000)),
             (Instrumental::Active, None)
         );
     }
@@ -1643,7 +2018,13 @@ mod tests {
         let short_lines = [line(10_000, "Line 1"), line(22_900, "Line 2")];
         let short_ends = [Some(ms(13_000)), Some(ms(26_000))];
         assert_eq!(
-            instrumental_at(&short_lines, &short_ends, 0, Some(ms(30_000)), ms(15_000)),
+            instrumental_at(
+                &short_lines,
+                &short_ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(15_000)
+            ),
             (Instrumental::Active, None)
         );
 
@@ -1651,29 +2032,65 @@ mod tests {
         let lines = [line(10_000, "Line 1"), line(25_000, "Line 2")];
         let ends = [Some(ms(13_000)), Some(ms(28_000))];
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(30_000)), ms(10_500)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(10_500)
+            ),
             (Instrumental::Active, Some(ms(13_800)))
         );
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(30_000)), ms(13_799)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(13_799)
+            ),
             (Instrumental::Active, Some(ms(13_800)))
         );
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(30_000)), ms(13_800)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(13_800)
+            ),
             (Instrumental::Break, Some(ms(23_800)))
         );
         // Seeking into the middle of the solo lands directly in Break with next = 23.8 s.
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(30_000)), ms(19_000)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(19_000)
+            ),
             (Instrumental::Break, Some(ms(23_800)))
         );
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(30_000)), ms(23_800)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(23_800)
+            ),
             (Instrumental::LeadIn, Some(ms(25_000)))
         );
         // Seeking out of the solo to line 2 returns immediately to Active.
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(30_000)), ms(25_500)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(25_500)
+            ),
             (Instrumental::Active, None)
         );
     }
@@ -1689,15 +2106,33 @@ mod tests {
             line(24_000, "Line 2"),
         ];
         assert_eq!(
-            instrumental_at(&with_gap, &[], 0, Some(ms(30_000)), ms(10_500)),
+            instrumental_at(
+                &with_gap,
+                &[],
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(10_500)
+            ),
             (Instrumental::Active, Some(ms(14_000)))
         );
         assert_eq!(
-            instrumental_at(&with_gap, &[], 0, Some(ms(30_000)), ms(14_000)),
+            instrumental_at(
+                &with_gap,
+                &[],
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(14_000)
+            ),
             (Instrumental::Break, Some(ms(22_800)))
         );
         assert_eq!(
-            instrumental_at(&with_gap, &[], 0, Some(ms(30_000)), ms(22_800)),
+            instrumental_at(
+                &with_gap,
+                &[],
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(22_800)
+            ),
             (Instrumental::LeadIn, Some(ms(24_000)))
         );
 
@@ -1708,24 +2143,48 @@ mod tests {
             line(23_000, "Line 2"),
         ];
         assert_eq!(
-            instrumental_at(&short_gap, &[], 0, Some(ms(30_000)), ms(16_000)),
+            instrumental_at(
+                &short_gap,
+                &[],
+                Timing::default(),
+                Some(ms(30_000)),
+                ms(16_000)
+            ),
             (Instrumental::Active, None)
         );
 
         // Line-timed without empty spacer: 16 s span (6 s singing + 10 s gap) fades at 16.8 s.
         let implicit_long = [line(10_000, "Line 1"), line(26_000, "Line 2")];
         assert_eq!(
-            instrumental_at(&implicit_long, &[], 0, Some(ms(35_000)), ms(12_000)),
+            instrumental_at(
+                &implicit_long,
+                &[],
+                Timing::default(),
+                Some(ms(35_000)),
+                ms(12_000)
+            ),
             (Instrumental::Active, Some(ms(16_800)))
         );
         assert_eq!(
-            instrumental_at(&implicit_long, &[], 0, Some(ms(35_000)), ms(17_000)),
+            instrumental_at(
+                &implicit_long,
+                &[],
+                Timing::default(),
+                Some(ms(35_000)),
+                ms(17_000)
+            ),
             (Instrumental::Break, Some(ms(24_800)))
         );
         // 15 s span (slow line, 6 s singing + 9 s gap): stays visible.
         let implicit_short = [line(10_000, "Line 1"), line(25_000, "Line 2")];
         assert_eq!(
-            instrumental_at(&implicit_short, &[], 0, Some(ms(35_000)), ms(18_000)),
+            instrumental_at(
+                &implicit_short,
+                &[],
+                Timing::default(),
+                Some(ms(35_000)),
+                ms(18_000)
+            ),
             (Instrumental::Active, None)
         );
     }
@@ -1737,41 +2196,71 @@ mod tests {
         let lines = [line(20_000, "Last")];
         let ends = [Some(ms(25_000))];
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(21_000)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(40_000)),
+                ms(21_000)
+            ),
             (Instrumental::Active, Some(ms(25_800)))
         );
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(25_800)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(40_000)),
+                ms(25_800)
+            ),
             (Instrumental::Break, None)
         );
         // Only 9 s left (25 s -> 34 s): stays visible.
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(34_000)), ms(27_000)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(34_000)),
+                ms(27_000)
+            ),
             (Instrumental::Active, None)
         );
         // Line-timed with trailing empty line and 12 s left (24 s -> 36 s): fades at 24 s.
         let trailing = [line(20_000, "Last"), line(24_000, "")];
         assert_eq!(
-            instrumental_at(&trailing, &[], 0, Some(ms(36_000)), ms(21_000)),
+            instrumental_at(
+                &trailing,
+                &[],
+                Timing::default(),
+                Some(ms(36_000)),
+                ms(21_000)
+            ),
             (Instrumental::Active, Some(ms(24_000)))
         );
         assert_eq!(
-            instrumental_at(&trailing, &[], 0, Some(ms(36_000)), ms(24_000)),
+            instrumental_at(
+                &trailing,
+                &[],
+                Timing::default(),
+                Some(ms(36_000)),
+                ms(24_000)
+            ),
             (Instrumental::Break, None)
         );
         // Line-timed without trailing empty line: estimates 6 s singing + 0.8 s settle, requiring
         // >= 10 s remaining after `est_end` (20 s + 6 s = 26 s; 60 - 26 = 34 s >= 10 s -> 26.8 s).
         assert_eq!(
-            instrumental_at(&lines, &[], 0, Some(ms(60_000)), ms(21_000)),
+            instrumental_at(&lines, &[], Timing::default(), Some(ms(60_000)), ms(21_000)),
             (Instrumental::Active, Some(ms(26_800)))
         );
         assert_eq!(
-            instrumental_at(&lines, &[], 0, Some(ms(60_000)), ms(26_800)),
+            instrumental_at(&lines, &[], Timing::default(), Some(ms(60_000)), ms(26_800)),
             (Instrumental::Break, None)
         );
         // Line-timed outro with only 9 s left after `est_end` (20 + 6 = 26 s, dur = 35 s): stays visible.
         assert_eq!(
-            instrumental_at(&lines, &[], 0, Some(ms(35_000)), ms(28_000)),
+            instrumental_at(&lines, &[], Timing::default(), Some(ms(35_000)), ms(28_000)),
             (Instrumental::Active, None)
         );
     }
@@ -1798,7 +2287,13 @@ mod tests {
         let ends = known_line_ends(&lines, &words);
         assert_eq!(ends, vec![Some(ms(16_000)), Some(ms(36_000))]);
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(17_000)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(40_000)),
+                ms(17_000)
+            ),
             (Instrumental::Break, Some(ms(33_800)))
         );
 
@@ -1830,11 +2325,23 @@ mod tests {
         let long_ends = known_line_ends(&long_lines, &long_words);
         assert_eq!(long_ends, vec![Some(ms(16_000)), Some(ms(28_000))]);
         assert_eq!(
-            instrumental_at(&long_lines, &long_ends, 0, Some(ms(35_000)), ms(15_500)),
+            instrumental_at(
+                &long_lines,
+                &long_ends,
+                Timing::default(),
+                Some(ms(35_000)),
+                ms(15_500)
+            ),
             (Instrumental::Active, Some(ms(16_800)))
         );
         assert_eq!(
-            instrumental_at(&long_lines, &long_ends, 0, Some(ms(35_000)), ms(16_800)),
+            instrumental_at(
+                &long_lines,
+                &long_ends,
+                Timing::default(),
+                Some(ms(35_000)),
+                ms(16_800)
+            ),
             (Instrumental::Break, Some(ms(25_800)))
         );
     }
@@ -1871,7 +2378,13 @@ mod tests {
         // At 14.5 s (past the trailing bg span, still inside the main vocal): stays Active,
         // entering Break only at 16.8 s (max end 16 s + 0.8 s settle).
         assert_eq!(
-            instrumental_at(&lines, &ends, 0, Some(ms(40_000)), ms(14_500)),
+            instrumental_at(
+                &lines,
+                &ends,
+                Timing::default(),
+                Some(ms(40_000)),
+                ms(14_500)
+            ),
             (Instrumental::Active, Some(ms(16_800)))
         );
     }

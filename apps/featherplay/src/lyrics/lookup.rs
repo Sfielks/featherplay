@@ -156,6 +156,12 @@ impl Found {
         }
     }
 
+    /// LRCLIB's lines timed for the original of the version the song is, while its words
+    /// show untimed (`timed_for_original`): syncing by tapping times them again.
+    pub(super) fn copied_timing(&self) -> Option<&[Line]> {
+        (!self.timed_for_original.is_empty()).then_some(self.timed_for_original.as_slice())
+    }
+
     /// The song's plain lyrics, shown because LRCLIB failed rather than missed.
     pub(super) fn synced_unavailable(&self) -> bool {
         !self.keep && matches!(self.lyrics, Some(Lyrics::Plain(_)))
@@ -998,9 +1004,25 @@ pub(super) fn query(track: &Track) -> Query {
 
 /// `--fixtures`: the recorded LRCLIB record (placeholder lines), never the network.
 /// `FEATHERPLAY_FIXTURE_LYRICS` names another record in LRCLIB's format instead, for
-/// measuring with lyrics as long as a real song's (`tests/lyrics_frames.rs`).
+/// measuring with lyrics as long as a real song's (`tests/lyrics_frames.rs`). With
+/// `FEATHERPLAY_FIXTURE_COPIED_TIMING` set, its synced lines are taken as timed for the
+/// original of the version the song is: its words show untimed (`timed_for_original`).
 pub(super) fn fixture(synced: bool) -> Result<Found, String> {
     let record = read_fixture_record()?;
+    if synced
+        && std::env::var_os("FEATHERPLAY_FIXTURE_COPIED_TIMING").is_some()
+        && let Some(Lyrics::Synced(lines)) = record.lyrics()
+    {
+        let words: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        return Ok(Found {
+            lyrics: Some(Lyrics::Plain(words.join("\n"))),
+            credit: lrclib_credit().into(),
+            keep: true,
+            lrclib_id: record.id,
+            timed_for_original: lines,
+            ..Found::default()
+        });
+    }
     if synced {
         return Ok(Found {
             lyrics: record.lyrics(),
