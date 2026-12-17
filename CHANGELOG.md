@@ -306,6 +306,9 @@ Notable changes to featherplay, newest first. The format follows
 - **On Linux, opening a link no longer waits for the browser to close**: on desktops `xdg-open`
   doesn't know (i3, sway, Hyprland), or with `$BROWSER` set, Last.fm's Connect stayed on
   "Opening..." until you quit the browser you had just approved it in.
+- **On Linux, one unreadable cookie no longer fails the browser sign-in**: a site you went on
+  to in the sign-in browser could set a cookie featherplay couldn't read, and the whole sign-in
+  ended as "couldn't read the sign-in". That cookie is now left out (the log names its site).
 
 ## [0.10.2] - 2026-12-14
 

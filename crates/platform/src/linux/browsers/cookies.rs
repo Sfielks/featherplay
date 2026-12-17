@@ -104,24 +104,51 @@ fn chromium(profile: &Path) -> Result<Vec<Cookie>, Unreadable> {
         .map_err(store("the cookies table"))?;
     let rows = rows
         .query_map([], |r| {
-            Ok(ChromiumRow {
-                host: r.get(0)?,
-                name: r.get(1)?,
-                value: r.get(2)?,
-                encrypted: r.get(3)?,
-                path: r.get(4)?,
-                expires_utc: r.get(5)?,
-                has_expires: r.get(6)?,
-                secure: r.get(7)?,
-                top_frame_site: r.get(8)?,
-            })
+            let row: rusqlite::Result<ChromiumRow> = (|| {
+                Ok(ChromiumRow {
+                    host: r.get(0)?,
+                    name: r.get(1)?,
+                    value: r.get(2)?,
+                    encrypted: r.get(3)?,
+                    path: r.get(4)?,
+                    expires_utc: r.get(5)?,
+                    has_expires: r.get(6)?,
+                    secure: r.get(7)?,
+                    top_frame_site: r.get(8)?,
+                })
+            })();
+            Ok((host_of(r, 0), row))
         })
         .map_err(store("the cookies table"))?;
     let mut out = Vec::new();
     for row in rows {
-        out.push(row.map_err(store("a cookie"))?.cookie(version >= 24)?);
+        let (host, row) = row.map_err(store("a cookie"))?;
+        let cookie = row
+            .map_err(store("a cookie"))
+            .and_then(|row| row.cookie(version >= 24));
+        match cookie {
+            Ok(cookie) => out.push(cookie),
+            // A store under the keyring's key: every cookie is, so the read can't go on.
+            Err(Unreadable::Keyring) => return Err(Unreadable::Keyring),
+            Err(Unreadable::Store(why)) => skipped(&host, &why),
+        }
     }
     Ok(out)
+}
+
+/// The host of the row `r` (its column `i`), for the log when the row can't be read.
+fn host_of(r: &rusqlite::Row<'_>, i: usize) -> String {
+    r.get::<_, Option<String>>(i)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "?".into())
+}
+
+/// One cookie couldn't be read: it's left out, and the rest still are. A page the user went
+/// on to in the sign-in window may have set a cookie that isn't text, and the sign-in needs
+/// only YouTube's and Google's. The log names its host and why, never its value.
+fn skipped(host: &str, why: &str) {
+    log::warn!("sign-in cookies: one of {host} left out: {why}");
 }
 
 /// One row of Chromium's `cookies` table, as read.
@@ -203,18 +230,29 @@ fn firefox(profile: &Path) -> Result<Vec<Cookie>, Unreadable> {
     let rows = rows
         .query_map([], |r| {
             let text = |i| r.get::<_, Option<String>>(i).map(Option::unwrap_or_default);
-            Ok(Cookie {
-                name: text(0)?,
-                value: text(1)?,
-                domain: text(2)?,
-                path: text(3)?,
-                expires: Some(r.get::<_, i64>(4)? as f64 / per_second),
-                secure: r.get(5)?,
-                partitioned: text(6)?.contains("partitionKey="),
-            })
+            let cookie: rusqlite::Result<Cookie> = (|| {
+                Ok(Cookie {
+                    name: text(0)?,
+                    value: text(1)?,
+                    domain: text(2)?,
+                    path: text(3)?,
+                    expires: Some(r.get::<_, i64>(4)? as f64 / per_second),
+                    secure: r.get(5)?,
+                    partitioned: text(6)?.contains("partitionKey="),
+                })
+            })();
+            Ok((host_of(r, 2), cookie))
         })
         .map_err(store("the moz_cookies table"))?;
-    rows.collect::<Result<_, _>>().map_err(store("a cookie"))
+    let mut out = Vec::new();
+    for row in rows {
+        let (host, cookie) = row.map_err(store("a cookie"))?;
+        match cookie {
+            Ok(cookie) => out.push(cookie),
+            Err(e) => skipped(&host, &format!("a cookie: {e}")),
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

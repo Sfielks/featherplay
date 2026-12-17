@@ -235,3 +235,42 @@ fn a_store_that_isnt_one_is_unreadable() {
         "{chromium:?}"
     );
 }
+
+/// One cookie of another site that can't be read (its host hash doesn't match, it isn't text)
+/// is left out, and YouTube's are still read; a store under the keyring's key still isn't.
+#[test]
+fn an_unreadable_cookie_is_left_out_and_the_rest_read() {
+    let dir = profile("one-bad");
+    chromium_store(&dir, 24, &[(".youtube.com", "SAPISID", "abc", true, "")]);
+    let db = Connection::open(dir.join("Default/Cookies")).unwrap();
+    let insert = |host: &str, encrypted: Vec<u8>| {
+        db.execute(
+            "INSERT INTO cookies VALUES (0, ?1, '', 'x', '', ?2, '/', 0, 1, 0, 0, 0, 1, 0, 2, 443, 0, 0, 0, 0)",
+            rusqlite::params![host, encrypted],
+        )
+        .unwrap();
+    };
+    insert("example.com", encrypt("v", "elsewhere.example", true));
+    let c = read(&dir, Kind::Chromium).unwrap();
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].name, "SAPISID");
+    insert("example.org", b"v11 under the keyring".to_vec());
+    assert_eq!(read(&dir, Kind::Chromium), Err(Unreadable::Keyring));
+    drop(db);
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let dir = profile("one-bad-firefox");
+    firefox_store(&dir, 17, "");
+    let db = Connection::open(dir.join("cookies.sqlite")).unwrap();
+    db.execute(
+        "INSERT INTO moz_cookies (name, value, host, path, expiry, isSecure)
+         VALUES ('x', CAST(x'ff' AS TEXT), 'example.com', '/', 1, 1)",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let c = read(&dir, Kind::Firefox).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].name, "SAPISID");
+}
