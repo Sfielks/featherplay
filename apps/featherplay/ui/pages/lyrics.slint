@@ -835,8 +835,10 @@ export component LyricLine inherits Rectangle {
     }
     // The line's look, as one block: moved by `shift`, scaled by `zoom`. The mini player's
     // edge fade (`edge-k`) folds into the blur/glow group opacities and text/tile colours
-    // instead of an `opacity` here, avoiding a save-layer on every line near an edge.
+    // instead of an `opacity` here, avoiding a save-layer on every line near an edge. A karaoke
+    // line not showing isn't drawn, so it isn't repainted as it glides with the others.
     Rectangle {
+        visible: !root.karaoke-hidden;
         y: root.shift;
         transform-origin: { x: root.karaoke ? self.width / 2 : root.pad-side, y: self.height / 2 };
         transform-scale: root.zoom;
@@ -1759,8 +1761,10 @@ export component SyncedLines inherits Rectangle {
     // all, and anything else repainting in that frame (the bar's tick, once a second) was
     // merged into one of them: a side-tab glide frame repainted from the bar to the panel's
     // top, 4 Mpx at 4K (2026-11-21). Inside this one, the lines leave the other two free.
+    // Not in karaoke: the view is the whole stage there and only two or three lines show, so
+    // marked as one it repainted the whole window in every frame of a line change.
     Rectangle {
-        background: rgba(0, 0, 0, 0 * flick.content-y / 1px);
+        background: root.karaoke ? transparent : rgba(0, 0, 0, 0 * flick.content-y / 1px);
     }
     flick := Flickable {
         content-height: lines-lay.preferred-height;
