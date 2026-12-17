@@ -26,6 +26,12 @@ Notable changes to featherplay, newest first. The format follows
   rows as drag-reorder does for Play next, Add to queue, Add to playlist and Remove, and saving
   the current play queue as a playlist (named from "Playing from" by default, Private /
   Unlisted / Public; off while nothing is queued).
+- **Listen together, the engine and the relay** (no window part yet): rooms where friends hear
+  the same song at the same moment, each from their own featherplay. The host's app sends its
+  song, position, play or pause and next few songs through a small relay (`relay/`, a
+  Cloudflare Worker, not deployed yet); guests follow, pause for themselves, and look for
+  another copy of a song they can't play in their country. Nothing connects until a room is
+  started or joined. The rooms' window part follows the design board.
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,
   goes to the song's first artist or its album without touching what plays. Each shows only

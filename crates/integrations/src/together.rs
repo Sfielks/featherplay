@@ -65,6 +65,19 @@ impl RoomCode {
         Some(RoomCode(code))
     }
 
+    /// A `featherplay://join/<code>` link as Windows or a desktop hands it over on the
+    /// command line: that scheme and path, then a code, nothing else (a trailing slash at
+    /// most). Anything else is ignored, as outside input.
+    pub fn from_app_link(arg: &str) -> Option<RoomCode> {
+        let rest = arg.strip_prefix("featherplay://join/")?;
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        let canonical = rest.len() == 9 && rest.as_bytes()[4] == b'-';
+        if !canonical {
+            return None;
+        }
+        RoomCode::parse(rest).filter(|c| c.as_str() == rest.to_ascii_uppercase())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -488,7 +501,44 @@ mod tests {
         assert_eq!(members[0].name, "Ana");
     }
 
+    #[test]
+    fn app_links_take_only_a_code() {
+        let code = RoomCode::parse("ABCD-2345");
+        assert_eq!(
+            RoomCode::from_app_link("featherplay://join/ABCD-2345"),
+            code
+        );
+        assert_eq!(
+            RoomCode::from_app_link("featherplay://join/abcd-2345/"),
+            code
+        );
+        for bad in [
+            "featherplay://join/ABCD2345",
+            "featherplay://join/ABCD-2345?x=1",
+            "featherplay://join/ABCD-2345/../x",
+            "featherplay://other/ABCD-2345",
+            "https://featherplay.candygoogy.dev/join/ABCD-2345",
+            "featherplay://join/ABCD-1234",
+            "--quick-search",
+            "",
+        ] {
+            assert_eq!(RoomCode::from_app_link(bad), None, "{bad}");
+        }
+    }
+
     proptest! {
+        /// Any argument is a room code only when it's exactly the scheme, the path and a
+        /// canonical code.
+        #[test]
+        fn app_links_are_strict(rest in "\\PC{0,20}") {
+            let arg = format!("featherplay://join/{rest}");
+            if let Some(code) = RoomCode::from_app_link(&arg) {
+                let r = rest.strip_suffix('/').unwrap_or(&rest);
+                prop_assert_eq!(code.as_str(), r.to_ascii_uppercase());
+            }
+            prop_assert_eq!(RoomCode::from_app_link(&rest).is_some(), false);
+        }
+
         /// A cleaned name is short, has nothing hidden, no edge spaces, and cleans to itself.
         #[test]
         fn a_cleaned_name_is_short_and_visible(raw in "(\\PC|[\u{0}-\u{1F}\u{AD}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}\u{FEFF}\u{E000} \t\n]){0,60}") {

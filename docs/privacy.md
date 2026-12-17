@@ -1,6 +1,8 @@
 # Privacy
 
-featherplay sends no telemetry and has no server, only a static website. It connects to:
+featherplay sends no telemetry. Its only server is the small relay for
+[Listen together](#listen-together), which nothing connects to until you start or join a room;
+the rest is a static website. It connects to:
 
 - **YouTube Music and Google**, for your music, covers, streams and sign-in. Streams are
   looked up without your account; only a song YouTube restricts by age, or a lookup that hits
@@ -39,13 +41,31 @@ featherplay sends no telemetry and has no server, only a static website. It conn
 - **Google's or Cloudflare's DNS over HTTPS**, only with Look up YouTube directly on, and only
   for YouTube's server names;
 - **Last.fm and ListenBrainz**, only if you connect them;
-- **Discord**, only if you turn on the status, through the Discord app on your own PC.
+- **Discord**, only if you turn on the status, through the Discord app on your own PC;
+- **featherplay's relay** for Listen together, only while you're in a room you started or
+  joined.
 
 The DNS check in Copy diagnostics asks only your system's own resolver, and the
 [local API](local-api.md), off by default, sends nothing anywhere: it listens on 127.0.0.1 for
 apps on your PC that have its token. The [Amuse](local-api.md#amuse) endpoint, off by default too, has no
 token: while it's on, any app on your PC, and the Amuse widget's page, can see what's playing.
 Other websites can't.
+
+## Listen together
+
+A room goes through featherplay's relay, a Cloudflare Worker run by featherplay's developer
+(the code is in the repository's `relay/` folder). While you're in a room, it passes to the
+others in that room: the song's YouTube video ID, title, artists, album and cover link, its
+position, whether it plays, the host's next few songs, the room's settings, and the name you
+typed for rooms (optional; left empty, you're "Host" or "Guest 2"). Nothing about your account
+(no cookies, no tokens, no account name), no audio, and no chat. Each of you streams the song
+from YouTube yourself, so a guest's plays go in their own History as usual.
+
+The relay keeps a room's last state for whoever joins next and deletes everything when the room
+ends. It writes no logs: Cloudflare counts requests, nothing more. Against abuse it uses a hash
+of your IP address, never stored after the room ends: to limit how many rooms one address makes
+or tries, to turn away an address that guesses codes, and to keep someone the host removed out
+of that room. Like any website, Cloudflare sees your IP address while you're connected.
 
 ## The helpers
 

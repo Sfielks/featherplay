@@ -407,8 +407,8 @@ They talk like this:
 | `crates/lastfm` | `featherplay-lastfm` | Last.fm: signing, auth, scrobbles, the offline queue | core, proxy |
 | `crates/listenbrainz` | `featherplay-listenbrainz` | ListenBrainz: now playing, listens, token checks | proxy |
 | `crates/lyrics` | `featherplay-lyrics` | LRC parsing, LRCLIB lookups and its text search ("Choose other lyrics"), lyrics timed by the word from Unison and Lyrictified (TTML and enhanced LRC; off by default), the check that two sources' lines agree (`agree.rs`), and optional batched translation and romanization | proxy |
-| `crates/integrations` | `featherplay-integrations` | Hotkeys (the three of Settings and the quick search's), SponsorBlock, Discord and the local API; `UiCommand` and `NowPlaying`, which the platform's tray, media controls and thumb buttons map to and from; the tray's hover text and the track's toast | core, proxy, store, platform |
-| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and row picking (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics |
+| `crates/integrations` | `featherplay-integrations` | Hotkeys (the three of Settings and the quick search's), SponsorBlock, Discord, the local API, and Listen together's room protocol and relay socket (`together.rs`, `together/socket.rs`); `UiCommand` and `NowPlaying`, which the platform's tray, media controls and thumb buttons map to and from; the tray's hover text and the track's toast | core, proxy, store, platform |
+| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and row picking (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, Listen together's rooms (`controller/together.rs`), the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics |
 | `apps/featherplay` | `featherplay` | Everything else: startup, the window, pages (including Listening Stats in `src/pages/stats.rs` and `ui/pages/stats.slint`, and a playlist's Find, sort and selection bar, and an own playlist's Remove with Undo, in `src/pages/playlist/tools.rs`), the window backdrop (`src/backdrop.rs`), cover colour and Now playing's field (`src/follow/`), the UI bridge, the update check's triggers and toasts, sign-in, the perf harness | all of the above, Slint |
 
 The rules: library crates never depend on Slint or on the app; the controller crate not on
@@ -551,6 +551,32 @@ About's "Copy diagnostics" builds a short report (`crates/controller/src/diagnos
 versions, the output device, which services are on, the proxy, the last helper download and
 sign-in save errors, and the last few resolver errors. It says whether you're signed in,
 never as whom.
+
+## Listen together
+
+Rooms where friends hear the same song at the same moment, each streaming it from their own
+featherplay. Three parts:
+
+- **The relay** (`relay/`, TypeScript): a Cloudflare Worker with one SQLite-backed Durable
+  Object per room and hibernating WebSockets. It passes room state only (the song, its
+  position, playing or paused, the host's next five songs, the room's settings, the names
+  typed), keeps the last state for late joiners, checks every field, enforces the host's
+  role (a guest's messages are dropped unless the room lets everyone control), caps message
+  size and rate, room size and per-address attempts, and deletes a room's storage when it
+  ends. Its limits and rules are in `relay/src/rules.ts`, its tests in `relay/test/`.
+- **The protocol and socket** (`crates/integrations/src/together.rs`,
+  `together/socket.rs`): typed messages (JSON with a `type`, `PROTOCOL` checked when a socket
+  opens), room codes and join links, the same name and video id rules the relay applies to
+  what it forwards, and a WebSocket client over reqwest's HTTP/1.1 upgrade, so a room takes
+  the proxy and TLS every request takes. A `ping` every 30 s, answered by the relay's
+  runtime without waking the room.
+- **The controller** (`crates/controller/src/controller/together.rs`): `Action::Together`
+  in, `UiEvent::Together` (the room) and `UiEvent::TogetherNotice` (toasts, "Join Ana's
+  room?") out; socket events come back as `Msg::Together`. The host sends its state when it
+  changes (checked after each state push and tick), never as a tick; a guest plays the room's
+  song with the host's queue behind it and seeks past 1.5 s of drift. While a guest, the
+  speed, skip silence, crossfade, autoplay and SponsorBlock follow the room
+  (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out.
 
 ## The helpers: yt-dlp and Deno
 
