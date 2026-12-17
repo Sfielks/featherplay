@@ -21,7 +21,8 @@
 //!   Two unanswered asks in a row, or a stop the app didn't send, and playback pauses and
 //!   moves back to This PC (`SpeakerOutput::Lost`, for a toast with Resume). A speaker that
 //!   says it plays but hasn't fetched the stream `FETCH_WITHIN` after taking it (Windows
-//!   Firewall's prompt declined, most likely) hands back to This PC too, without the pause.
+//!   Firewall's prompt declined, most likely) hands back to This PC too, without the pause;
+//!   `LostWhy::message` says why and `LostWhy::help_page` where to allow featherplay.
 //!
 //! Everything that talks to a speaker runs in a task and answers as `Msg::Speakers`.
 
@@ -92,6 +93,38 @@ pub enum LostWhy {
     /// It took the stream but never fetched it: most likely Windows Firewall keeps it off
     /// this PC (its prompt declined). Playback carries on on This PC; nothing was heard.
     Unfetched,
+}
+
+/// Windows Security's firewall page, where "Allow an app through firewall" is.
+#[cfg(windows)]
+const FIREWALL_PAGE: &str = "windowsdefender://network/";
+
+impl LostWhy {
+    /// Why the speaker was lost, as the window says it.
+    pub fn message(self) -> &'static str {
+        match self {
+            LostWhy::Gone => "The speaker stopped answering.",
+            LostWhy::Refused => "The speaker wouldn't play featherplay.",
+            #[cfg(windows)]
+            LostWhy::Unfetched => {
+                "The speaker couldn't reach featherplay. Windows Firewall may be blocking it."
+            }
+            #[cfg(not(windows))]
+            LostWhy::Unfetched => {
+                "The speaker couldn't reach featherplay. A firewall on this PC may be blocking it."
+            }
+        }
+    }
+
+    /// A page of the system's to open for a fix (`open::url`): the firewall's, where
+    /// featherplay can be allowed, when the speaker couldn't reach it.
+    pub fn help_page(self) -> Option<&'static str> {
+        #[cfg(windows)]
+        if self == LostWhy::Unfetched {
+            return Some(FIREWALL_PAGE);
+        }
+        None
+    }
 }
 
 /// The Play on menu's state.
@@ -672,6 +705,18 @@ mod tests {
         );
         assert!(s.heard(Ok("STOPPED")));
         assert!(!s.heard(Err(false)), "a garbled answer is an answer");
+    }
+
+    #[test]
+    fn an_unfetched_stream_says_why_and_where_to_fix_it() {
+        let why = LostWhy::Unfetched;
+        assert!(why.message().contains("couldn't reach featherplay"));
+        #[cfg(windows)]
+        {
+            assert!(why.message().contains("Windows Firewall"));
+            assert_eq!(why.help_page(), Some("windowsdefender://network/"));
+        }
+        assert_eq!(LostWhy::Gone.help_page(), None);
     }
 
     #[test]

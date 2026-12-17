@@ -716,7 +716,9 @@ found, whether a search runs, where playback goes, `SpeakerOutput`).
 - **Windows Firewall:** the stream's listener is featherplay's only one off loopback, so
   Windows asks the first time it opens. featherplay changes no rule. Declined, a speaker can
   say it plays and never fetch the stream (gmediarender does): 10 s after it took the URL
-  with no fetch, playback comes back to the PC (`LostWhy::Unfetched`).
+  with no fetch, playback comes back to the PC (`LostWhy::Unfetched`), and
+  `LostWhy::message` and `help_page` give the window the likely cause and Windows Security's
+  firewall page (`windowsdefender://network/`, where "Allow an app through firewall" is).
 - `speakers::Kind` has one value, `Dlna`; a second kind (Google Cast) would join it there.
 
 ## Target structure
