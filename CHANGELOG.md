@@ -63,11 +63,12 @@ Notable changes to featherplay, newest first. The format follows
   pause and skip, and your name in the room; Join a room takes the link or the code, and
   every join asks "Join Alex's room?" first. In a room, a pill left of the window buttons
   shows who's listening, on every page, and opens the room's details: the people, Copy
-  invite link, Remove someone, Lock the room, Skip songs someone can't hear, End or Leave.
-  A guest's Shuffle, Previous, Next and Repeat hide while only the host controls (and Up
-  next's Clear while following the host), Now playing says when a sat-out song ends and,
-  under Why?, why it's sat out, and a lost connection keeps the music playing with a Rejoin,
-  the guest's own controls back meanwhile. Settings › Playback has a Listen together card for the defaults.
+  invite link, who can pause and skip, Remove someone, Lock the room, Skip songs someone
+  can't hear, End or Leave. A guest's Shuffle, Previous, Next and Repeat hide while only the
+  host controls (and Up next's Clear while following the host), Now playing says when a
+  sat-out song ends and, under Why?, why it's sat out, and a lost connection keeps the music
+  playing with a Rejoin, the guest's own controls back meanwhile. Settings › Playback has a
+  Listen together card for the defaults.
 - **Join links open featherplay**: the Windows installer registers `featherplay://` for your
   user, and the Linux desktop entry declares it, so a `featherplay://join/<code>` link a friend
   sends starts featherplay, or hands the room to the one already running, which looks the room

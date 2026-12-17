@@ -1,10 +1,11 @@
 //! Listen together's window part on the offscreen platform (no window is shown, no relay is
 //! reached: the scene keeps the actions): Start a room opens the share sheet; Join a room looks
 //! the code up and joins only from the confirm, which ignores a second link while open; the
-//! pill opens the room's details, where the host removes someone and locks the room; a guest
-//! of a room only the host controls has no Previous or Next, but has them back once the room
-//! is lost; while the host is away, the details count its wait down; a guest sitting a song
-//! out is told when they rejoin, and why in a toast; a following guest's Up next has Save but no Clear.
+//! pill opens the room's details, where the host picks who controls, removes someone and
+//! locks the room; a guest of a room only the host controls has no Previous or Next, but has
+//! them back once the room is lost; while the host is away, the details count its wait down;
+//! a guest sitting a song out is told when they rejoin, and why in a toast; a following
+//! guest's Up next has Save but no Clear.
 
 use featherplay::app;
 use featherplay::controller::{
@@ -339,6 +340,26 @@ fn a_guest_of_a_host_only_room_has_no_previous_or_next() {
     let together = scene.ui.global::<Together>();
     assert!(!together.get_in_room() && !together.get_details_open());
     assert!(!scene.ui.global::<PlayOn>().get_open());
+}
+
+/// The share sheet closed, the host still picks who can pause and skip, in the details.
+#[test]
+fn the_host_picks_who_controls_in_the_details() {
+    let scene = playing();
+    let members = vec![member("m1", "Tess", true), member("m2", "Sam", false)];
+    show(&scene, room(true, "m1", members, Control::Host));
+    click(&scene, "Listen together");
+    assert!(label::shows(&scene, "Who can pause and skip"), "no choice");
+    scene.take_actions();
+    click(&scene, "Everyone");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter().any(|a| matches!(
+            a,
+            Action::Together(TogetherAction::Settings(s)) if s.control == Control::Everyone
+        )),
+        "{sent:?}"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 // Listen together's window part: the title bar's room pill (`RoomPill`, on every page, left of
 // the window buttons), its room details (`RoomLayer`, people, Copy invite link, the host's
-// switches, End or Leave), and the dialogs (`RoomDialogs`): the share sheet after Start a room,
+// choice of who controls and switches, End or Leave), and the dialogs (`RoomDialogs`): the share sheet after Start a room,
 // Join a room's box, and the "Join Alex's room?" confirm every join goes through. The room
 // itself is the controller's (`controller/together.rs`); `src/together.rs` fills `Together`
 // and listens to it.
@@ -327,6 +327,44 @@ component SwitchRow inherits Rectangle {
     }
 }
 
+// The host's "Who can pause and skip" in the details: the share sheet's choice, in the switch
+// rows' column; the label and its quiet line over the choice (the card's 320 px can't hold
+// both on one line). As the keyboard's row (`keyed`), Enter or Space picks the other choice.
+component ControlRow inherits Rectangle {
+    in property <bool> keyed;
+    ItemKeys {
+        keyed: root.keyed;
+        pick => { Together.pick-control(Together.everyone ? 0 : 1); }
+    }
+    VerticalLayout {
+        padding-left: 40px;
+        padding-right: 8px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: Theme.s2;
+        VerticalLayout {
+            Body {
+                text: @tr("Who can pause and skip");
+                wrap: word-wrap;
+            }
+            Body {
+                text: @tr("Anyone can pause for themselves.");
+                font-size: Theme.t-meta;
+                color: Theme.text2;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Segmented {
+                labels: [@tr("Only me"), @tr("Everyone")];
+                active: Together.everyone ? 1 : 0;
+                selected(i) => { Together.pick-control(i); }
+            }
+        }
+    }
+}
+
 // A person: the face, the name and its tag, the line under it; the host's Remove at the end.
 // The face is centred on the rows' 18 px glyphs (x 10) and the name starts at their labels'
 // x 40, so the details read as one column.
@@ -435,7 +473,7 @@ export component RoomLayer inherits Rectangle {
     // The keyboard's places: Rejoin or Catch up when shown (`lead`), Copy invite link, the
     // host's two switches, then Leave or End.
     property <int> lead: Together.phase == 3 || (!Together.host && !Together.following) ? 1 : 0;
-    property <int> key-rows: root.lead + 2 + (Together.host ? 2 : 0);
+    property <int> key-rows: root.lead + 2 + (Together.host ? 3 : 0);
     // Only while open; the keys start here once the details' rows exist.
     if root.open: details := Rectangle {
         width: root.width;
@@ -547,18 +585,21 @@ export component RoomLayer inherits Rectangle {
                     }
                     if Together.host: VerticalLayout {
                         spacing: 0px;
+                        ControlRow {
+                            keyed: keys.at == root.lead + 1;
+                        }
                         SwitchRow {
                             label: @tr("Skip songs someone can't hear");
                             detail: Together.skip-unplayable ? @tr("On: skipped when most can't hear it") : @tr("Off: they sit it out and rejoin");
                             checked: Together.skip-unplayable;
-                            keyed: keys.at == root.lead + 1;
+                            keyed: keys.at == root.lead + 2;
                             toggled(on) => { Together.set-skip(on); }
                         }
                         SwitchRow {
                             label: @tr("Lock the room");
                             detail: Together.suggest-lock ? @tr("Lock the room to keep them out") : @tr("No one new can join");
                             checked: Together.locked;
-                            keyed: keys.at == root.lead + 2;
+                            keyed: keys.at == root.lead + 3;
                             toggled(on) => { Together.set-lock(on); }
                         }
                     }
