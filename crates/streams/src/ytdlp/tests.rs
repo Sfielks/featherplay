@@ -526,6 +526,10 @@ fn the_quality_setting_picks_the_format_yt_dlp_is_asked_for() {
     assert_eq!(format(&r), "ba[format_id~='^140(-[0-9]+)?$']");
     r.set_quality(Quality::High);
     assert_eq!(format(&r), high);
+    // The user's own yt-dlp config and plugins stay out.
+    let args = command_args(&r.command(&id, None, r.quality()));
+    assert!(args.iter().any(|a| a == "--ignore-config"));
+    assert!(args.iter().any(|a| a == "--no-plugin-dirs"));
 }
 
 fn command_args(cmd: &tokio::process::Command) -> Vec<String> {

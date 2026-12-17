@@ -503,7 +503,7 @@ impl Sidecars {
             return Err(ResolveError::ToolMissing);
         }
         let mut cmd = self.command(&self.ytdlp());
-        cmd.args(["--ignore-config", "-U"]);
+        cmd.args(["--ignore-config", "--no-plugin-dirs", "-U"]);
         // The update comes from GitHub.
         if let Some(proxy) = featherplay_proxy::for_url("https://github.com/") {
             if let Some(p) = proxy.argument() {

@@ -601,12 +601,20 @@ impl YtDlpResolver {
         quality: Quality,
     ) -> tokio::process::Command {
         let mut cmd = self.sidecars.command(&self.sidecars.ytdlp());
-        cmd.args(["--ignore-config", "--no-playlist", "-J", "-f"])
-            .arg(quality.ytdlp_formats())
-            .arg("--cache-dir")
-            .arg(self.sidecars.home().join("yt-dlp-cache"))
-            .arg("--js-runtimes")
-            .arg(format!("deno:{}", self.sidecars.deno().display()));
+        // `--ignore-config` leaves the user's own yt-dlp plugins loaded, which can change
+        // the clients asked and add waits; `--no-plugin-dirs` (yt-dlp 2025.02.19 on) doesn't.
+        cmd.args([
+            "--ignore-config",
+            "--no-plugin-dirs",
+            "--no-playlist",
+            "-J",
+            "-f",
+        ])
+        .arg(quality.ytdlp_formats())
+        .arg("--cache-dir")
+        .arg(self.sidecars.home().join("yt-dlp-cache"))
+        .arg("--js-runtimes")
+        .arg(format!("deno:{}", self.sidecars.deno().display()));
         if let Some(a) = extractor_args {
             cmd.arg("--extractor-args").arg(a);
         }
