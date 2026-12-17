@@ -235,6 +235,8 @@ test("the menu works with the mouse: a click on one of its items does it", async
   await page.mouse.click(spot.x, spot.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "Desktop" });
   await expect(menu).toBeVisible();
+  // Unfolded first: until its edge has passed a row, the card's clip lets a click through.
+  await expect.poll(() => menu.evaluate((m) => m.getAnimations({ subtree: true }).length)).toBe(0);
   const item = menu.getByRole("menuitem", { name: "Switch to light" });
   const b = (await item.boundingBox())!;
   // A real pointer click (not the locator's, which would find its way to the button anyway).

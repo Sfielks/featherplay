@@ -436,7 +436,9 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
     const h = ctx.offsetHeight;
     const vw = document.documentElement.clientWidth;
     ctx.style.left = `${Math.round(Math.max(8, x + w > vw - 8 ? x - w : x))}px`;
-    ctx.style.top = `${Math.round(Math.max(8, y + h > innerHeight - 8 ? y - h : y))}px`;
+    const up = y + h > innerHeight - 8;
+    ctx.toggleAttribute("data-up", up);
+    ctx.style.top = `${Math.round(Math.max(8, up ? y - h : y))}px`;
     items[0].focus();
   };
   document.addEventListener("contextmenu", (e) => {

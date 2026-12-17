@@ -2196,8 +2196,8 @@
   .time.end {
     text-align: left;
   }
-  /* The seek line: 4 px, 6 px hovered; a thumb at the fill's end and the time under the
-     pointer above it, while hovered. */
+  /* The seek line: 4 px, 6 px hovered; a thumb at the fill's end (growing on ease-out, not
+     the press spring) and the time under the pointer above it, while hovered. */
   .seek-line {
     position: relative;
     display: grid;
@@ -2246,9 +2246,6 @@
   .seek-line:has(:focus-visible) .thumb {
     opacity: 1;
     transform: none;
-    transition:
-      opacity var(--t-fast) var(--ease-out),
-      transform var(--t-release) var(--spring-release);
   }
   .seek-tip {
     position: absolute;

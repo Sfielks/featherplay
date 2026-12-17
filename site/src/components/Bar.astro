@@ -993,14 +993,46 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
     color: var(--text);
     font-size: var(--fs-small);
   }
+  /* It opens as the app's menus do (menu_panel.slint): the card unfolds from the side at the
+     pointer over t-unfold on ease-out, no fade, its rows standing still under the moving
+     edge but for a 6 px slide from that side. Opening upward (data-up), from its foot. */
   .ctx:popover-open {
     display: grid;
-    animation: ctx-in var(--t-small) var(--ease-out);
+    animation: ctx-in var(--t-unfold) var(--ease-out);
+  }
+  .ctx:popover-open > * {
+    animation: ctx-rows var(--t-unfold) var(--ease-out);
   }
   @keyframes ctx-in {
     from {
-      opacity: 0;
-      scale: 0.96;
+      clip-path: inset(0 0 100% round var(--r-panel));
+    }
+    to {
+      clip-path: inset(0 round var(--r-panel));
+    }
+  }
+  @keyframes ctx-rows {
+    from {
+      translate: 0 -6px;
+    }
+  }
+  .ctx[data-up]:popover-open {
+    animation-name: ctx-in-up;
+  }
+  .ctx[data-up]:popover-open > * {
+    animation-name: ctx-rows-up;
+  }
+  @keyframes ctx-in-up {
+    from {
+      clip-path: inset(100% 0 0 round var(--r-panel));
+    }
+    to {
+      clip-path: inset(0 round var(--r-panel));
+    }
+  }
+  @keyframes ctx-rows-up {
+    from {
+      translate: 0 6px;
     }
   }
   .ctx-item {
@@ -1050,6 +1082,7 @@ const arrow = "M12 4.5 V15 M7.5 10.5 L12 15 L16.5 10.5 M5 19.5 H19";
       scale: none;
     }
     .ctx:popover-open,
+    .ctx:popover-open > *,
     .b-np[data-caught] .np-thumb,
     .b-tray[data-caught] > :global(*) {
       animation: none;

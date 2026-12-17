@@ -276,11 +276,15 @@
   --t-glow: 900ms;
   /* The app's other motion tokens (Theme.t-*, Curves): presses, springs, the play button's
      morph, the tab pill's glide, the lyrics toggle. Slint's springs (duration and bounce, as
-     SwiftUI's) are sampled into linear() curves that run until they settle:
-     release = spring(0.4) over 320 ms (settles by ~500 ms), morph = spring(0.25) over 240 ms
-     (~300 ms). */
+     SwiftUI's) are sampled into linear() curves that run until they settle (within 0.15 %):
+     release = spring(0.2) over 320 ms (settles by ~420 ms), morph = spring(0.25) over 240 ms
+     (~300 ms). Slint's model: w0 = 2pi / duration, damping z = 1 - bounce, from rest,
+     x(t) = 1 - e^(-z w0 t) (cos(wd t) + (z w0 / wd) sin(wd t)), wd = w0 sqrt(1 - z^2), sampled
+     at even steps of about 17.5 ms, the last point 1. Menus unfold over t-unfold on ease-out
+     (menu_panel.slint). */
   --t-press: 100ms;
-  --t-release: 500ms;
+  --t-release: 420ms;
+  --t-unfold: 160ms;
   --t-morph: 300ms;
   --t-panel: 240ms;
   --t-lyrics: 300ms;
@@ -292,7 +296,7 @@
   --press-scale: 0.96;
   --press-scale-play: 0.94;
   --ease-glide: cubic-bezier(0.22, 1.25, 0.36, 1);
-  --spring-release: linear(0, 0.054, 0.183, 0.35, 0.524, 0.686, 0.824, 0.931, 1.009, 1.059, 1.086, 1.095, 1.091, 1.08, 1.064, 1.048, 1.032, 1.019, 1.008, 1, 0.995, 0.992, 0.991, 0.991, 0.992, 0.994, 0.995, 0.997, 1);
+  --spring-release: linear(0, 0.049, 0.163, 0.304, 0.448, 0.581, 0.695, 0.788, 0.861, 0.916, 0.955, 0.982, 0.999, 1.008, 1.013, 1.015, 1.015, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1.002, 1);
   --spring-morph: linear(0, 0.044, 0.15, 0.285, 0.426, 0.56, 0.679, 0.779, 0.858, 0.919, 0.963, 0.993, 1.012, 1.023, 1.028, 1.028, 1.026, 1.023, 1.019, 1.015, 1.011, 1.008, 1.006, 1.003, 1);
 }
 
@@ -304,6 +308,7 @@
     --t-glow: 0ms;
     --t-press: 0ms;
     --t-release: 0ms;
+    --t-unfold: 0ms;
     --t-morph: 0ms;
     --t-panel: 0ms;
     --t-lyrics: 0ms;
