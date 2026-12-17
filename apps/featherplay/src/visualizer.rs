@@ -321,6 +321,11 @@ pub fn set(ctx: &Rc<Ctx>, setting: BarVisualizer) {
     refresh(ctx);
 }
 
+/// The window's motion changed (Reduce motion): it draws again, or stops.
+pub fn motion_changed(ctx: &Rc<Ctx>) {
+    refresh(ctx);
+}
+
 /// The player's state changed: the clock runs while sound comes out.
 pub fn player_changed(ctx: &Rc<Ctx>, audible: bool) {
     STATE.with(|s| s.audible.set(audible));

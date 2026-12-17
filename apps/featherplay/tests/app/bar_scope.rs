@@ -109,11 +109,21 @@ fn the_settings_row_switches_and_saves_it_and_a_click_on_the_bar_doesnt() {
 #[test]
 fn without_animation_effects_it_draws_and_analyses_nothing_and_keeps_the_choice() {
     let scene = Scene::new(1400, 800, true, false).expect("scene");
-    scene.ui.global::<Theme>().set_motion(false);
     search(&scene, "visualizer");
     pick(&scene, "Bars");
     scene.sound(true).expect("playing");
     scene.settle();
+    assert_eq!(
+        scene.ui.global::<BarScope>().get_mode(),
+        BarScopeMode::Blocks
+    );
+    // Reduce motion On (as Windows' animation effects off): it stops at once.
+    scene
+        .ui
+        .global::<SettingsData>()
+        .invoke_pick_reduce_motion(1);
+    scene.settle();
+    assert!(!scene.ui.global::<Theme>().get_motion());
     assert_eq!(
         scene.ui.global::<BarScope>().get_mode(),
         BarScopeMode::Off,

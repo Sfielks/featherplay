@@ -89,6 +89,8 @@ fn apply_motion(ctx: &Ctx, m: ReduceMotion) {
     }
     theme.set_motion(motion);
     if let Some(ctx) = Ctx::get() {
+        // The bar's visualizer draws only with motion.
+        crate::visualizer::motion_changed(&ctx);
         crate::mini::theme_changed(&ctx);
         crate::desktop_lyrics::theme_changed(&ctx);
         crate::quick_search::theme_changed(&ctx);
