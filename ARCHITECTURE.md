@@ -607,7 +607,10 @@ featherplay. Three parts:
   (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out; the
   host skips one only when its room says so and more than half of the guests can't play it
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
-  (`suggest_lock`). When the host's connection drops, the relay says how long it waits
+  (`suggest_lock`). The room's Up next carries no covers (`room_track`), so a guest playing on
+  alone (the room lost or ended) looks the coverless songs up by id, the current one and the
+  next as they come (`together_fill`, `Input::FillDetails`), never while the room is open.
+  When the host's connection drops, the relay says how long it waits
   (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment
   (`host_due`). The test `tests/it/together.rs` runs two controllers in one room on a
   stand-in relay (hyper's upgrade and the socket's own frames, `relay_side`, feature

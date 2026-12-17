@@ -1745,3 +1745,54 @@ fn stop_emits_pause_when_playback_fails_while_loaded() {
         "stop must pause before showing the error: {fx:?}"
     );
 }
+
+/// A song queued with only its id, title and artist names (a Listen together room's Up
+/// next) takes the catalog's cover, album and artists when they come, in every entry of it,
+/// without touching the playing or what it plays next.
+#[test]
+fn a_bare_song_takes_the_catalogs_details_in_every_entry() {
+    use featherplay_core::model::{AlbumId, AlbumRef, ArtistId, ArtistRef};
+    let bare = |s: &str| Track {
+        duration: None,
+        artists: vec![ArtistRef {
+            id: None,
+            name: "Sam".into(),
+        }],
+        ..track(s)
+    };
+    let mut p = playing(&["a"]);
+    run(
+        &mut p,
+        Input::Enqueue(vec![bare("b"), bare("c"), bare("b")]),
+    );
+    let full = Track {
+        thumbnail: Some("https://i.ytimg.com/vi/b/hq.jpg".into()),
+        album: Some(AlbumRef {
+            id: AlbumId("MPREb_x".into()),
+            title: "Album".into(),
+        }),
+        artists: vec![ArtistRef {
+            id: Some(ArtistId("UC_sam".into())),
+            name: "Sam".into(),
+        }],
+        title: "Another title".into(),
+        ..track("b")
+    };
+    let fx = p.handle(Input::FillDetails(full.clone()));
+    assert_eq!(
+        fx,
+        [Effect::PersistSession, Effect::StateChanged],
+        "nothing more"
+    );
+    let up = p.queue().upcoming();
+    for b in [&up[0], &up[2]] {
+        assert_eq!(b.thumbnail, full.thumbnail);
+        assert_eq!(b.album, full.album);
+        assert_eq!(b.artists, full.artists);
+        assert_eq!(b.duration, full.duration);
+        assert_eq!(b.title, "Title b", "the room's title stays");
+    }
+    assert_eq!(up[1].thumbnail, None, "another song is left alone");
+    // Once filled, the same details change nothing.
+    assert!(p.handle(Input::FillDetails(full)).is_empty());
+}

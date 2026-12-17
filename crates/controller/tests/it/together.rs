@@ -9,7 +9,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use featherplay_controller::catalog::Catalog;
+use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{
     Action, Controller, PlayerState, TogetherAction, TogetherNotice, TogetherPhase, TogetherView,
     UiEvent, UiLink,
@@ -328,11 +328,15 @@ impl Side {
         let notices: Arc<Mutex<Vec<TogetherNotice>>> = Arc::default();
         let (s, v, n) = (states.clone(), views.clone(), notices.clone());
         let rt = tokio::runtime::Handle::current();
+        // No catalog: a guest playing on alone looks up the room's coverless songs, which
+        // must not reach Google from here.
+        let catalog = Catalog::new(rt.clone()).expect("catalog");
+        catalog.set(Source::Unreachable);
         let ui = UiLink {
             actions: actions_rx,
             commands: commands_rx,
             controls,
-            catalog: Catalog::new(rt.clone()).expect("catalog"),
+            catalog,
             events: Box::new(move |ev| match ev {
                 UiEvent::Player(state) => s.lock().unwrap().push((Instant::now(), *state)),
                 UiEvent::Together(view) => v.lock().unwrap().push(view.map(|b| *b)),

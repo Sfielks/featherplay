@@ -841,6 +841,7 @@ impl Controller {
         // A new track's clear the last one's.
         self.push_marks();
         self.together_host_check();
+        self.together_fill();
     }
 
     /// "at 180.2s of 200s" for the current track, for the log.

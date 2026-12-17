@@ -459,6 +459,39 @@ impl Queue {
         true
     }
 
+    /// Fills in what the entries of `t`'s id lack from `t`, the same song as the catalog
+    /// gives it: the cover, the album, the length, and the artists when the entry's name
+    /// none of their pages (a Listen together room's Up next sends the id, the title and two
+    /// artist names). Returns whether any entry changed.
+    pub fn fill_details(&mut self, t: &Track) -> bool {
+        let bare_artists = |e: &Track| e.artists.iter().all(|a| a.id.is_none());
+        let lacks = |e: &Track| {
+            e.id == t.id
+                && ((e.thumbnail.is_none() && t.thumbnail.is_some())
+                    || (e.album.is_none() && t.album.is_some())
+                    || (e.duration.is_none() && t.duration.is_some())
+                    || (bare_artists(e) && !bare_artists(t)))
+        };
+        if !self.tracks.iter().any(lacks) {
+            return false;
+        }
+        for e in self.tracks.iter_mut().filter(|e| lacks(e)) {
+            if e.thumbnail.is_none() {
+                e.thumbnail.clone_from(&t.thumbnail);
+            }
+            if e.album.is_none() {
+                e.album.clone_from(&t.album);
+            }
+            if e.duration.is_none() {
+                e.duration = t.duration;
+            }
+            if bare_artists(e) && !bare_artists(t) {
+                e.artists.clone_from(&t.artists);
+            }
+        }
+        true
+    }
+
     /// The current entry, if it's the music video `video` without a song version yet,
     /// becomes `song` (`Track::into_song_version`). Returns whether it changed.
     pub fn set_current_song_version(&mut self, video: &TrackId, song: &Track) -> bool {

@@ -49,6 +49,8 @@ pub(super) enum Msg {
     Radio(TrackId, Result<Vec<Track>, ApiError>),
     /// A music video's watch playlist, asked for its song version (`song_versions.rs`).
     SongVersion(TrackId, Result<Vec<Track>, ApiError>),
+    /// The catalog's details of a song a Listen together room sent bare (`together_fill`).
+    TogetherFilled(TrackId, Result<Option<Track>, ApiError>),
     Rated(TrackId, LikeStatus, Result<(), ApiError>),
     /// Sign-in, sign-out and Last.fm results.
     Account(account::AccountMsg),
@@ -291,6 +293,10 @@ impl Controller {
             }
             Msg::SongVersion(video, result) => {
                 self.song_version_found(video, result);
+                return;
+            }
+            Msg::TogetherFilled(id, result) => {
+                self.together_filled(id, result);
                 return;
             }
             Msg::Scrobbled(sent) => {

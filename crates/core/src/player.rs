@@ -131,6 +131,9 @@ pub enum Input {
     /// The account took a rating: every queue entry of the track gets it, so one disliked
     /// now is passed over when it comes round.
     SetLike(TrackId, LikeStatus),
+    /// The catalog's details of a song queued with little more than its id: its entries get
+    /// what they lack (`Queue::fill_details`). Nothing else changes.
+    FillDetails(Track),
     /// The song version of the music video `video`, found after it was queued: its entries
     /// still to come play the song (with "prefer song versions" on). The current one plays
     /// on as it started.
@@ -648,6 +651,12 @@ impl Player {
             Input::SetLike(id, like) => {
                 if self.queue.set_like(&id, like) {
                     self.queue_edited(&mut out);
+                }
+            }
+            Input::FillDetails(t) => {
+                if self.queue.fill_details(&t) {
+                    out.push(Effect::PersistSession);
+                    out.push(Effect::StateChanged);
                 }
             }
             Input::SetRefused(id, refused) => {

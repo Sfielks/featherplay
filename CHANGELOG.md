@@ -67,8 +67,10 @@ Notable changes to featherplay, newest first. The format follows
   can't hear, End or Leave. A guest's Shuffle, Previous, Next and Repeat hide while only the
   host controls (and Up next's Clear while following the host), Now playing says when a
   sat-out song ends and, under Why?, why it's sat out, and a lost connection keeps the music
-  playing with a Rejoin, the guest's own controls back meanwhile. Settings › Playback has a
-  Listen together card for the defaults.
+  playing with a Rejoin, the guest's own controls back meanwhile. A guest playing on alone
+  (the room lost or ended) gets the covers of the room's songs, which the room doesn't
+  send, from YouTube Music as each comes up. Settings › Playback has a Listen together card
+  for the defaults.
 - **Join links open featherplay**: the Windows installer registers `featherplay://` for your
   user, and the Linux desktop entry declares it, so a `featherplay://join/<code>` link a friend
   sends starts featherplay, or hands the room to the one already running, which looks the room
