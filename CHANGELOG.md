@@ -8,6 +8,13 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Added
 
+- **Playlist tools engine** (UI binds in a follow-up): remove one or several songs at once from
+  an owned playlist (`ACTION_REMOVE_VIDEO`) with a 5-second Undo hold in the controller
+  (flushed immediately on leaving the page, switching accounts, or closing the app), local find
+  and view-only sort (Custom order, Title, Artist, Date added when carried by the response),
+  multi-row selection with Play next, Add to queue, Add to playlist, and Remove actions, and
+  saving the current play queue as a playlist (named from "Playing from" by default, Private /
+  Unlisted / Public).
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,
   goes to the song's first artist or its album without touching what plays. Each shows only

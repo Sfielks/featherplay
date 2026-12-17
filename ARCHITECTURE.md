@@ -55,9 +55,11 @@ tracks are then resolved again ahead, the next one first.
 
 The controller (`crates/controller/src/controller.rs`) runs one loop (`Controller::run`). It
 waits on a timer tick, the background results (`Msg`), the integrations' commands
-(`UiCommand`), the window's actions (`Action`) and, only while the sleep timer runs, that
-timer's next wake (`crates/controller/src/controller/sleep.rs`). `Action::Play` becomes
-`Input::PlayTracks` for the player state machine in `crates/core/src/player.rs`.
+(`UiCommand`), the window's actions (`Action`), the sleep timer's next wake
+(`crates/controller/src/controller/sleep.rs`) while it runs, and a held playlist removal's
+Undo deadline (`crates/controller/src/controller/playlist_tools.rs`) while one is pending.
+`Action::Play` becomes `Input::PlayTracks` for the player state machine in
+`crates/core/src/player.rs`.
 
 The player is pure logic, with no I/O. It answers each input with a list of `Effect`s:
 `Resolve`, `Load`, `Play`, `Crossfade`, `Scrobble`, `StateChanged` and others. The
@@ -405,7 +407,7 @@ They talk like this:
 | `crates/listenbrainz` | `featherplay-listenbrainz` | ListenBrainz: now playing, listens, token checks | proxy |
 | `crates/lyrics` | `featherplay-lyrics` | LRC parsing, LRCLIB lookups and its text search ("Choose other lyrics"), lyrics timed by the word from Unison and Lyrictified (TTML and enhanced LRC; off by default), the check that two sources' lines agree (`agree.rs`), and optional batched translation and romanization | proxy |
 | `crates/integrations` | `featherplay-integrations` | Hotkeys (the three of Settings and the quick search's), SponsorBlock, Discord and the local API; `UiCommand` and `NowPlaying`, which the platform's tray, media controls and thumb buttons map to and from; the tray's hover text and the track's toast | core, proxy, store, platform |
-| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering (`playlist_edit.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics |
+| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and selection (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics |
 | `apps/featherplay` | `featherplay` | Everything else: startup, the window, pages (including Listening Stats in `src/pages/stats.rs` and `ui/pages/stats.slint`), the window backdrop (`src/backdrop.rs`), cover colour and Now playing's field (`src/follow/`), the UI bridge, the update check's triggers and toasts, sign-in, the perf harness | all of the above, Slint |
 
 The rules: library crates never depend on Slint or on the app; the controller crate not on
