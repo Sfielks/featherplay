@@ -1411,9 +1411,12 @@ fn run_window(
     // Where it was left, before it's made: it appears there (`window_place`). To open
     // maximised on Windows, it's shown once it's made and maximised (`window_place::made`);
     // with its own title bar, once it's made and Windows' caption has gone (`title_bar`), so
-    // its first frame is drawn without it.
+    // its first frame is drawn without it. Not on Linux: there the window is only made when
+    // it's shown (on Wayland nothing exists before that), and it's made without a frame
+    // (`Frame.bare`), so it shows at once.
     let maximised = crate::window_place::restore(&ui);
-    let show_when_made = (maximised || ui.global::<Frame>().get_own_bar()) && start != Start::Tray;
+    let own_bar_waits = cfg!(windows) && ui.global::<Frame>().get_own_bar();
+    let show_when_made = (maximised || own_bar_waits) && start != Start::Tray;
 
     if start == Start::Tray {
         // Made but not shown: the tray icon, the media controls and the hotkeys still get
