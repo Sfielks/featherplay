@@ -76,6 +76,7 @@ mod bar_mini_button;
 mod bar_scope;
 mod bar_silences;
 mod bar_tips;
+mod bar_title;
 mod bar_total;
 // Inter, the body face only the Linux build embeds.
 #[cfg(target_os = "linux")]

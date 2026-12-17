@@ -183,6 +183,8 @@ Notable changes to featherplay, newest first. The format follows
   song**: after three transient failures in a row, featherplay backs off installing that player
   for 5 minutes (leaving the visionOS client, which needs no player, and yt-dlp unaffected),
   and resets once it succeeds or the route changes.
+- **The player bar's title uses the room beside the controls on a narrow window**: it ran
+  only to where the time row starts below, so "Nothing playing" cut off early at 150 % zoom.
 - **No extra `yt-dlp -U` within the hour after a failed daily update**: a daily helper update
   that couldn't reach GitHub now starts the same one-hour cooldown as a failure-triggered
   update, so the first failing song doesn't run a second `-U` straight after, nor says it's

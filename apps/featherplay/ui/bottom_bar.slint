@@ -1037,6 +1037,11 @@ export component BottomBar inherits Rectangle {
     property <length> middle-w: max(root.center-w, root.transport-w);
     property <length> middle-x: root.lane ? 84px + root.lane-title + 20px : !root.show-times ? max(root.anchor - 24px - root.middle-w, min(root.anchor - 12px - root.middle-w, 84px)) : (root.squeezed ? root.anchor - 12px - root.middle-w : min(max((self.width - root.middle-w) / 2, 180px), root.anchor - 12px - root.middle-w));
     property <length> left-w: root.lane ? root.lane-title : max(root.squeezed ? 0px : 80px, root.middle-x + (root.middle-w - root.center-w) / 2 - 100px);
+    // The title's line sits beside the transport row, above the time row, so it runs on to
+    // 16 px before the transport (Shuffle, while it shows) rather than stopping where the
+    // time row starts. With no song (no artist, no times) "Nothing playing" keeps whole at
+    // 150 % zoom that way. The artist's line, beside the time row, keeps to `left-w`.
+    property <length> title-w: root.lane ? root.left-w : max(root.left-w, root.transport-x - 16px - 84px);
     // The title and the artist show while they have a word's room.
     property <bool> titled: root.left-w >= 32px;
     // The transport: Previous, play and Next (`transport`), with Shuffle and Repeat 12 px
@@ -1205,10 +1210,10 @@ export component BottomBar inherits Rectangle {
     // inset), so a short title still makes a target that's easy to hit and lines up with
     // the page. A narrow bar keeps 12 px of it, and the transport's room.
     Rectangle {
-        property <length> text-w: min(root.left-w, max(title-text.preferred-width, artist-text.preferred-width));
+        property <length> text-w: max(min(root.title-w, title-text.preferred-width), min(root.left-w, artist-text.preferred-width));
         x: 8px;
         y: 8px;
-        width: root.titled ? min(76px + root.left-w + 12px, max(Theme.sidebar-w - Theme.bar-inset - 8px, 76px + self.text-w + 24px)) : 64px;
+        width: root.titled ? min(76px + root.title-w + 12px, max(Theme.sidebar-w - Theme.bar-inset - 8px, 76px + self.text-w + 24px)) : 64px;
         height: root.height - (root.show-times ? 16px : 28px);
         border-radius: Theme.bar-layer ? Theme.r-s : Theme.r-l - 4px;
         background: Player.has-track ? Theme.state(ota.pressed, ota.has-hover) : transparent;
@@ -1249,7 +1254,7 @@ export component BottomBar inherits Rectangle {
         title-text := Body {
             x: 76px;
             y: parent.height / 2 - 19px;
-            width: root.left-w;
+            width: root.title-w;
             visible: root.titled;
             text: Player.has-track ? Player.title : @tr("Nothing playing");
             font-weight: 600;
