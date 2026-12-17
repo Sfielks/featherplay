@@ -244,3 +244,32 @@ fn tapping_ends_when_the_full_view_leaves_the_screen_and_keeps_the_taps() {
     advance_ms(&scene, 300);
     assert!(!data.get_tap_mode(), "still tapping on the cover view");
 }
+
+/// Better lyrics coming late (a word-timed source's) while syncing by tapping wait for Done:
+/// the lines being tapped stay under the taps, and the new ones show after.
+#[test]
+fn lyrics_coming_late_while_tapping_wait_for_done() {
+    fixture_lyrics();
+    let scene = scene(LyricsState::Synced);
+    let data = scene.ui.global::<LyricsData>();
+
+    start_tapping(&scene);
+    seek_to(&scene, 12.02);
+    press(&scene, "Line 1 sung here");
+    featherplay::lyrics::late_answer_for_test(&scene.ctx, &["Late one", "Late two", "Late three"]);
+    advance_ms(&scene, 300);
+    assert!(data.get_tap_mode());
+    assert!(
+        label::shows(&scene, "Line 1 sung here") && !label::shows(&scene, "Late one"),
+        "the late lines replaced the ones being tapped"
+    );
+    assert_eq!(featherplay::lyrics::synced_lines().len(), 30);
+
+    press(&scene, "Done");
+    assert!(!data.get_tap_mode());
+    assert!(
+        label::shows(&scene, "Late one"),
+        "the late lines didn't come in on Done"
+    );
+    assert_eq!(featherplay::lyrics::synced_lines().len(), 3);
+}

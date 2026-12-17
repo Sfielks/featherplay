@@ -292,6 +292,9 @@ fn resync(ctx: &Rc<Ctx>, id: TrackId, again: Again) {
                     return false;
                 }
                 s.retry.succeeded(&id);
+                if s.hold_while_tapping(&id, &found) {
+                    return false;
+                }
                 s.cache.insert(id.clone(), Entry::Ready(found.clone()));
                 s.shown.as_ref() == Some(&id)
             });
@@ -454,7 +457,7 @@ fn first_answer(ctx: &Rc<Ctx>, ui: &crate::ui::AppWindow, id: &TrackId, answer: 
 /// A better answer for `id` than the one shown came later (`as_they_come`): while the track
 /// plays, it's kept in the first one's place, and swapped in where the view shows the track,
 /// on the line playing. Lyrics picked in "Choose other lyrics" meanwhile stay.
-fn better_answer(
+pub(super) fn better_answer(
     ctx: &Rc<Ctx>,
     ui: &crate::ui::AppWindow,
     id: &TrackId,
@@ -474,6 +477,9 @@ fn better_answer(
             return None;
         }
         s.retry.succeeded(id);
+        if s.hold_while_tapping(id, &found) {
+            return Some(false);
+        }
         s.cache.insert(id.clone(), Entry::Ready(found.clone()));
         Some(s.shown.as_ref() == Some(id))
     });

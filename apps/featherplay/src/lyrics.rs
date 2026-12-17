@@ -111,6 +111,9 @@ struct State {
     tapped: bool,
     /// Syncing by tapping is on: a click on a line marks when it starts.
     tap: Option<TapMode>,
+    /// A better answer for the shown track that came while syncing by tapping: it waits for
+    /// Done (`tap_done`), so the lines being tapped stay under the taps.
+    held: Option<Rc<Found>>,
     /// Bumped when the setting changes, so an answer to the old setting is dropped.
     generation: u64,
     retry: Retry,
@@ -130,6 +133,16 @@ impl State {
     /// timed: once synced by tapping, and while being synced.
     fn retimes(&self) -> bool {
         self.tapped || self.tap.is_some()
+    }
+
+    /// While syncing by tapping the shown track `id`, `found` (a better answer) waits for Done
+    /// instead of replacing the lines being tapped. Whether it waits.
+    fn hold_while_tapping(&mut self, id: &TrackId, found: &Rc<Found>) -> bool {
+        if self.tap.is_none() || self.shown.as_ref() != Some(id) {
+            return false;
+        }
+        self.held = Some(found.clone());
+        true
     }
 }
 
@@ -458,6 +471,7 @@ pub fn setting_changed(ctx: &Rc<Ctx>) {
         s.lines = Rc::from([]);
         s.words = Rc::from([]);
         s.line_ends = Rc::from([]);
+        s.held = None;
         s.generation += 1;
     });
     player_changed(ctx);
@@ -492,6 +506,7 @@ fn show(ctx: &Rc<Ctx>, wait: bool) {
             s.timing = timing;
             s.tapped = tapped;
             s.grace_until = None;
+            s.held = None;
             s.tap.take().is_some()
         });
         if tapping {
@@ -1537,9 +1552,12 @@ fn tap_reset(ctx: &Rc<Ctx>) {
 
 /// Done (or Esc, a new song, the lyrics leaving the screen): syncing by tapping ends, what
 /// was tapped kept. A version's lines timed for the original that weren't tapped go back
-/// to untimed.
+/// to untimed, and a better answer that came meanwhile (`State::held`) goes in.
 fn tap_done(ctx: &Rc<Ctx>) {
-    let was = STATE.with(|s| s.borrow_mut().tap.take().is_some());
+    let (was, held) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        (s.tap.take().is_some(), s.held.take())
+    });
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<LyricsData>();
     data.set_tap_mode(false);
@@ -1549,7 +1567,10 @@ fn tap_done(ctx: &Rc<Ctx>) {
         return;
     }
     let (id, found, retimes) = STATE.with(|s| {
-        let s = s.borrow();
+        let mut s = s.borrow_mut();
+        if let (Some(id), Some(held)) = (s.shown.clone(), &held) {
+            s.cache.insert(id, Entry::Ready(held.clone()));
+        }
         let found = s.shown.as_ref().and_then(|id| match s.cache.get(id) {
             Some(Entry::Ready(f)) => Some(f.clone()),
             _ => None,
@@ -1557,8 +1578,7 @@ fn tap_done(ctx: &Rc<Ctx>) {
         (s.shown.clone(), found, s.retimes())
     });
     if let (Some(id), Some(found)) = (id, found)
-        && !retimes
-        && found.copied_timing().is_some()
+        && (held.is_some() || (!retimes && found.copied_timing().is_some()))
     {
         fill(ctx, &data, &id, &found, true);
     }
@@ -1607,6 +1627,30 @@ pub fn menu_for_snapshot(ctx: &Rc<Ctx>, moved: bool) {
     }
     let menu = ui.global::<crate::ui::LyricsMenu>();
     menu.set_open_asked(menu.get_open_asked() + 1);
+}
+
+/// For the tests: a better answer for the track playing coming late (as a word-timed source's
+/// does, `lookup::better_answer`), synced lines `texts` one every 5 s from the start.
+#[doc(hidden)]
+pub fn late_answer_for_test(ctx: &Rc<Ctx>, texts: &[&str]) {
+    let Some(ui) = ctx.window() else { return };
+    let Some(id) = ctx.player().and_then(|p| p.current).map(|t| t.id) else {
+        return;
+    };
+    let lines = texts
+        .iter()
+        .zip(0u32..)
+        .map(|(text, n)| Line {
+            start: Duration::from_secs(5) * n,
+            text: (*text).into(),
+        })
+        .collect();
+    let found = Found {
+        lyrics: Some(Lyrics::Synced(lines)),
+        keep: true,
+        ..Found::default()
+    };
+    let _ = lookup::better_answer(ctx, &ui, &id, Ok(found));
 }
 
 /// `--snapshot`: syncing by tapping on, just started, or (`fitted`) after two taps, the
