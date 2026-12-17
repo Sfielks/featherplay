@@ -9,8 +9,8 @@ use featherplay_streams::{ResolveError, ResolvedStream};
 use featherplay_ytm::{ApiError, PlaylistRemove, YtMusic};
 
 use super::{
-    Controller, UiEvent, account, client, no_sound_output, notice, playing_from, source,
-    stream_info, streams,
+    Controller, UiEvent, account, client, no_sound_output, notice, playing_from,
+    sound_output_failed, source, stream_info, streams,
 };
 use crate::scrobbler::{News, Sent};
 use crate::updates;
@@ -400,6 +400,12 @@ impl Controller {
                     // The engine stayed paused; the player shows it, as for a lost device.
                     log!("play: no audio output device");
                     (self.ui.events)(UiEvent::ToastError(no_sound_output()));
+                    Input::DeviceLost
+                }
+                AudioEvent::OutputFailed(msg) => {
+                    // A device problem, not the song's: it pauses on the same track.
+                    log!("play: audio output didn't open: {msg}");
+                    (self.ui.events)(UiEvent::ToastError(sound_output_failed()));
                     Input::DeviceLost
                 }
                 AudioEvent::RefusedAhead { url, at_byte } => {

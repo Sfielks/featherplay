@@ -883,6 +883,13 @@ pub fn no_sound_output() -> &'static str {
     tr!("No sound output found. Connect speakers or headphones.")
 }
 
+/// The toast for an output device that didn't open (`AudioEvent::OutputFailed`).
+pub fn sound_output_failed() -> &'static str {
+    tr!(
+        "The sound output didn't open. Press play to try again, or pick another output device in Settings."
+    )
+}
+
 /// The integrations' view of a track (media card, taskbar, tray, Discord, toasts).
 pub fn now_playing(t: &Track, playing: bool, position: Duration) -> NowPlaying {
     NowPlaying {

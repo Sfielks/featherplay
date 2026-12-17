@@ -234,6 +234,9 @@ Notable changes to featherplay, newest first. The format follows
   Audio service restarting, or another app taking the device for itself): featherplay opens the
   output again, or the default one, and plays on; if a new output fails as soon as it opens,
   three times in a row, it pauses so Play can try again.
+- **A sound output that won't open no longer skips songs**: when the device is held by
+  another app or a picked device fails, featherplay pauses on the same song and says so,
+  instead of counting it as a song that can't play and moving on through the queue.
 
 ## [0.10.2] - 2026-12-14
 

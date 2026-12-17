@@ -347,11 +347,15 @@ impl Engine {
                     None => self.settle(seq),
                 }
             }
-            Msg::SetDevice(name) => {
-                if let Err(e) = self.open_output(name) {
-                    self.emit(AudioEvent::Error(e.to_string()));
+            Msg::SetDevice(name) => match self.open_output(name) {
+                Ok(()) => {}
+                Err(OpenError::NoDevice) => {
+                    self.controls.paused.store(true, Ordering::SeqCst);
+                    self.emit(AudioEvent::NoDevice);
                 }
-            }
+                // The old output, if any, is still there; the app pauses and says so.
+                Err(e) => self.emit(AudioEvent::OutputFailed(e.to_string())),
+            },
             Msg::Remote { out, lost } => {
                 self.remote = out;
                 // The old output's mix is let go of before the new one opens.
@@ -366,7 +370,10 @@ impl Engine {
                         self.controls.paused.store(true, Ordering::SeqCst);
                         self.emit(AudioEvent::NoDevice);
                     }
-                    Err(e) => self.emit(AudioEvent::Error(e.to_string())),
+                    Err(e) => {
+                        self.controls.paused.store(true, Ordering::SeqCst);
+                        self.emit(AudioEvent::OutputFailed(e.to_string()));
+                    }
                 }
             }
             Msg::EnsureOutput => {
@@ -396,7 +403,8 @@ impl Engine {
                                 .as_mut()
                                 .is_some_and(|s| s.set_playing(true).is_ok());
                         if !resumed {
-                            self.emit(AudioEvent::Error(e.to_string()));
+                            self.controls.paused.store(true, Ordering::SeqCst);
+                            self.emit(AudioEvent::OutputFailed(e.to_string()));
                         }
                     }
                 }

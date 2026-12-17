@@ -133,6 +133,10 @@ pub enum AudioEvent {
     Buffering(bool),
     DeviceLost,
     NoDevice,
+    /// The output device didn't open (on a play, a device change or back from a speaker on
+    /// the network): a device problem, not the track's. The engine is paused, as for
+    /// `NoDevice`; the next play tries to open one again.
+    OutputFailed(String),
     /// The current track's stream failed for a reason other than a refusal (`Refused`).
     Error(String),
     /// The current track's stream URL was refused (HTTP 403) on a request from `at_byte`

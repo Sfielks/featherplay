@@ -215,3 +215,11 @@ fn engine_pauses_instead_of_reopening_an_output_lost_each_time_it_opens() {
     engine.play();
     assert!(plays_on(&engine), "play didn't open a new output");
 }
+
+#[test]
+fn engine_says_no_device_when_a_picked_device_finds_none() {
+    let (engine, _plugged) = unplugged();
+    let events = engine.events();
+    engine.set_device(Some("Speakers that went away"));
+    wait_event(&events, Duration::from_secs(2), crate::AudioEvent::NoDevice);
+}
