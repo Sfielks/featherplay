@@ -26,7 +26,7 @@ export component SongRow inherits Rectangle {
     // second line says why while hovered. A click still tries it.
     property <bool> refused: Refused.changes >= 0 && Refused.has(root.track.id);
     // The listening filters skip it (`Filtered`): dimmed the same, and why on hover.
-    property <string> filtered: Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
+    property <string> filtered: Filtered.active && Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
     property <string> why-text: root.refused ? @tr("YouTube won't play this song in featherplay right now") : root.filtered;
     property <float> alpha: root.refused || root.filtered != "" ? 0.45 : 1.0;
     height: Theme.row-h;
@@ -159,7 +159,7 @@ export component TrackListRow inherits Rectangle {
     // shows after the title while hovered. A click still tries it.
     property <bool> refused: Refused.changes >= 0 && Refused.has(root.track.id);
     // The listening filters skip it (`Filtered`): dimmed the same, and why on hover.
-    property <string> filtered: Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
+    property <string> filtered: Filtered.active && Filtered.changes >= 0 ? Filtered.why(root.track.artist-id, root.track.artist, root.track.explicit) : "";
     property <string> why-text: root.refused ? @tr("YouTube won't play this song in featherplay right now") : root.filtered;
     property <float> alpha: root.refused || root.filtered != "" ? 0.45 : 1.0;
     property <bool> why-shown: root.why-text != "" && root.hovered;

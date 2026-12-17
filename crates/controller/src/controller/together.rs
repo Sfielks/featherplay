@@ -1416,23 +1416,25 @@ impl Controller {
     /// here) sits it out as they would a song they can't play; the room plays on. The room
     /// tells artists by name only, and not whether a song is explicit.
     pub(super) fn together_check_filters(&mut self) {
-        let filters = self.listen_filters();
         let Some(room) = self.together.room.as_ref() else {
             return;
         };
-        if room.view.host || room.view.sitting_out.is_some() || filters.artists.is_empty() {
+        if room.view.host || room.view.sitting_out.is_some() {
             return;
         }
+        let Some(blocked) = self.blocked.as_ref().filter(|b| !b.artists.is_empty()) else {
+            return;
+        };
         let Some(song) = room.follow.as_ref().and_then(|f| f.state.track.as_ref()) else {
             return;
         };
-        let blocked = song.artists.first().is_some_and(|name| {
-            filters.blocks(&featherplay_core::model::ArtistRef {
-                id: None,
-                name: name.clone(),
-            })
+        let skip = song.artists.first().is_some_and(|name| {
+            blocked
+                .artists
+                .iter()
+                .any(|b| featherplay_core::filters::same_artist_parts(b, None, name))
         });
-        if blocked {
+        if skip {
             log!("listen together: sitting out a song by an artist blocked here");
             let id = song.id.clone();
             self.together_sit_out(&id);

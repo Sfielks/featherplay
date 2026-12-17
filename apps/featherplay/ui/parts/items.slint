@@ -38,6 +38,9 @@ export global Refused {
 // main artist blocked, explicit with "Skip explicit songs" on), "" when it isn't. The rows
 // show those dimmed as refused ones, saying why on hover. Asked again when `changes` moves.
 export global Filtered {
+    // True only when at least one artist is blocked or "Skip explicit songs" is on: rows
+    // skip the Rust callback altogether at rest.
+    in property <bool> active;
     in property <int> changes;
     pure callback why(string /* artist-id */, string /* artist */, bool /* explicit */) -> string;
 }

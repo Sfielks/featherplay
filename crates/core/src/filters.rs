@@ -38,12 +38,19 @@ impl ListenFilters {
 
     /// Whether `artist` is blocked.
     pub fn blocks(&self, artist: &ArtistRef) -> bool {
-        self.artists.iter().any(|b| same_artist(b, artist))
+        self.blocks_parts(artist.id.as_ref().map(|i| i.0.as_str()), &artist.name)
+    }
+
+    /// Whether an artist given by borrowed channel id and name is blocked, without allocating.
+    pub fn blocks_parts(&self, id: Option<&str>, name: &str) -> bool {
+        self.artists.iter().any(|b| same_artist_parts(b, id, name))
     }
 
     /// Blocks `artist`; false if it already was.
     pub fn block(&mut self, artist: ArtistRef) -> bool {
-        if self.blocks(&artist) || name_key(&artist.name).is_empty() && artist.id.is_none() {
+        if self.blocks(&artist)
+            || (name_chars(&artist.name).next().is_none() && artist.id.is_none())
+        {
             return false;
         }
         self.artists.push(artist);
@@ -66,25 +73,33 @@ impl ListenFilters {
 /// Whether two references name one artist: by channel id when both have one, else by name
 /// as a filter compares it (case and styled letters folded, spaces collapsed).
 pub fn same_artist(a: &ArtistRef, b: &ArtistRef) -> bool {
-    match (&a.id, &b.id) {
-        (Some(x), Some(y)) => x == y,
-        _ => {
-            let key = name_key(&a.name);
-            !key.is_empty() && key == name_key(&b.name)
-        }
+    same_artist_parts(a, b.id.as_ref().map(|i| i.0.as_str()), &b.name)
+}
+
+/// As [`same_artist`], against a borrowed channel id and name, without allocating.
+pub fn same_artist_parts(a: &ArtistRef, id: Option<&str>, name: &str) -> bool {
+    match (&a.id, id) {
+        (Some(x), Some(y)) => x.0 == y,
+        _ => same_name(&a.name, name),
     }
 }
 
+/// Whether two artist names match after folding (case and styled letters folded, spaces
+/// collapsed) and are non-empty, without allocating.
+fn same_name(a: &str, b: &str) -> bool {
+    let mut a = name_chars(a);
+    let mut b = name_chars(b);
+    let Some(first) = a.next() else {
+        return false;
+    };
+    b.next() == Some(first) && a.eq(b)
+}
+
 /// `name` folded for comparing: lowercase, plain letters, single spaces, trimmed.
-fn name_key(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for word in name.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.extend(folded(word));
-    }
-    out
+fn name_chars(name: &str) -> impl Iterator<Item = char> + '_ {
+    name.split_whitespace()
+        .enumerate()
+        .flat_map(|(i, word)| (i > 0).then_some(' ').into_iter().chain(folded(word)))
 }
 
 #[cfg(test)]

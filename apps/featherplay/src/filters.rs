@@ -23,22 +23,23 @@ thread_local! {
 
 pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
-    ui.global::<Filtered>()
-        .on_why(|artist_id, artist, explicit| {
-            FILTERS.with_borrow(|f| {
-                if f.is_empty() {
-                    return SharedString::new();
+    let filtered = ui.global::<Filtered>();
+    filtered.set_active(FILTERS.with_borrow(|f| !f.is_empty()));
+    filtered.on_why(|artist_id, artist, explicit| {
+        FILTERS.with_borrow(|f| {
+            if !f.artists.is_empty() {
+                let (id, name) = row_artist_parts(&artist_id, &artist);
+                if (id.is_some() || !name.is_empty()) && f.blocks_parts(id, name) {
+                    return tr!("Skipped: you blocked this artist").into();
                 }
-                let main = row_artist(&artist_id, &artist);
-                if main.as_ref().is_some_and(|a| f.blocks(a)) {
-                    tr!("Skipped: you blocked this artist").into()
-                } else if f.skip_explicit && explicit {
-                    tr!("Skipped: explicit").into()
-                } else {
-                    SharedString::new()
-                }
-            })
-        });
+            }
+            if f.skip_explicit && explicit {
+                tr!("Skipped: explicit").into()
+            } else {
+                SharedString::new()
+            }
+        })
+    });
     let c = ctx.clone();
     ui.global::<SongMenu>().on_block_artist(move |id, on| {
         let artist = crate::song_menu::find(&id)
@@ -55,13 +56,28 @@ pub fn init(ctx: &Rc<Ctx>) {
 
 /// The filters are now `f`.
 pub fn show(ctx: &Ctx, f: ListenFilters) {
-    let names: Vec<SharedString> = f.artists.iter().map(|a| a.name.as_str().into()).collect();
-    FILTERS.with_borrow_mut(|old| *old = f);
+    let (changed, artists_changed, active) = FILTERS.with_borrow_mut(|old| {
+        if *old == f {
+            return (false, false, !old.is_empty());
+        }
+        let artists_changed = old.artists != f.artists;
+        let active = !f.is_empty();
+        *old = f;
+        (true, artists_changed, active)
+    });
+    if !changed {
+        return;
+    }
     let Some(ui) = ctx.window() else { return };
     let filtered = ui.global::<Filtered>();
+    filtered.set_active(active);
     filtered.set_changes(filtered.get_changes().wrapping_add(1));
-    ui.global::<SettingsData>()
-        .set_blocked_artists(ModelRc::new(VecModel::from(names)));
+    if artists_changed {
+        let names: Vec<SharedString> =
+            FILTERS.with_borrow(|f| f.artists.iter().map(|a| a.name.as_str().into()).collect());
+        ui.global::<SettingsData>()
+            .set_blocked_artists(ModelRc::new(VecModel::from(names)));
+    }
 }
 
 /// Blocks `artist` (`on`) or unblocks it, saying so in a toast with Undo.
@@ -115,13 +131,19 @@ fn main_artist(t: &Track) -> Option<ArtistRef> {
         .cloned()
 }
 
+/// A row's main artist as borrowed `(channel id, first artist name)` without allocating.
+fn row_artist_parts<'a>(artist_id: &'a str, artist: &'a str) -> (Option<&'a str>, &'a str) {
+    let name = artist.split(", ").next().unwrap_or_default().trim();
+    let id = (!artist_id.is_empty()).then_some(artist_id);
+    (id, name)
+}
+
 /// A row's main artist from its first artist's channel (`artist-id`) and its artists'
 /// names ("A, B": the first of them).
 fn row_artist(artist_id: &str, artist: &str) -> Option<ArtistRef> {
-    let name = artist.split(", ").next().unwrap_or_default().trim();
-    let id = (!artist_id.is_empty()).then(|| ArtistId(artist_id.to_string()));
+    let (id, name) = row_artist_parts(artist_id, artist);
     (id.is_some() || !name.is_empty()).then(|| ArtistRef {
-        id,
+        id: id.map(|s| ArtistId(s.to_string())),
         name: name.to_string(),
     })
 }
