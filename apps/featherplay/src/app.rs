@@ -916,6 +916,7 @@ pub fn show_window(ctx: &Ctx) {
     }
     if let Some(ui) = ctx.window() {
         ui.global::<Frame>().set_hidden(false);
+        shell::window_showing();
         let _ = ui.show();
     }
     memory::hidden(ctx, false);
@@ -1437,7 +1438,8 @@ fn run_window(
     // A start in the tray draws no frame, and Linux's first frame lays the bar out by whether
     // the desktop shows the icon: those make it at once.
     let tray_now = start == Start::Tray || !cfg!(windows);
-    shell::start(find_handle, tx, hotkeys, tray_now, move |handle| {
+    let in_tray = start == Start::Tray;
+    shell::start(find_handle, tx, hotkeys, tray_now, in_tray, move |handle| {
         c.handle.set(Some(handle));
         // Before the backdrop and the first surface, which paint its bitmap through it.
         let native: Rc<dyn NativeWindow> = Rc::new(Win32(handle));
@@ -1619,6 +1621,7 @@ fn run_window(
             log!("no tray to start in: starting minimised");
             crate::autostart::window_shown(&ctx);
             ui.global::<Frame>().set_hidden(false);
+            shell::window_showing();
             ui.show().map_err(|e| format!("show window: {e}"))?;
         }
     }

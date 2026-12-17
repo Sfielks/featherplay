@@ -278,6 +278,11 @@ Notable changes to featherplay, newest first. The format follows
 - **Hiding the window no longer waits for the cover cache to trim itself**: when the covers
   folder passed its 200 MB and featherplay deleted the oldest covers, sending the window to the
   tray at that moment held the tray menu and media keys until the deleting ended.
+- **On Linux, a start in the tray no longer keeps waking the PC, and the media keys work from
+  the start**: on Wayland, featherplay started at sign-in in the tray looked for its window 100
+  times a second until it was first opened, and the media keys and the desktop's media widget
+  didn't see it until then. It now waits for the first show, and the media controls are there
+  at once.
 
 ## [0.10.2] - 2026-12-14
 

@@ -394,10 +394,19 @@ pub struct MediaControls {
 }
 
 impl MediaControls {
-    /// Puts featherplay on the session bus as an MPRIS player. `window` isn't needed here.
-    /// An error if there's no session bus. `on_event` is called on zbus's thread.
+    /// Puts featherplay on the session bus as an MPRIS player. `window` isn't needed here
+    /// (`without_window`). An error if there's no session bus. `on_event` is called on zbus's
+    /// thread.
     pub fn attach(
         _window: Handle,
+        on_event: impl Fn(MediaEvent) + Send + 'static,
+    ) -> Result<MediaControls, String> {
+        Self::without_window(on_event)
+    }
+
+    /// `attach` before there's a window: a start in the tray, where a Wayland window isn't
+    /// made until it's first shown.
+    pub fn without_window(
         on_event: impl Fn(MediaEvent) + Send + 'static,
     ) -> Result<MediaControls, String> {
         let bus = bus::session().ok_or("media controls: no session D-Bus")?;

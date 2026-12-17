@@ -49,6 +49,9 @@ thread_local! {
     static INTEGRATIONS: RefCell<Option<Integrations>> = const { RefCell::new(None) };
     /// The tray icon waits for the main window's first frame (`drawing`).
     static TRAY_WAITS: Cell<bool> = const { Cell::new(false) };
+    /// The handle poll a start in the tray holds back until the window first shows
+    /// (`window_showing`).
+    static POLL_ON_SHOW: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     /// What `after_queued` holds, oldest first.
     static AFTER_QUEUED: RefCell<VecDeque<Box<dyn FnOnce()>>> = const { RefCell::new(VecDeque::new()) };
 }
@@ -80,11 +83,17 @@ const TRAY_LATEST: Duration = Duration::from_secs(1);
 /// the media controls and thumb buttons after what `on_handle` queued (`after_queued`: the
 /// window's showing) so synchronous COM/WinRT setup doesn't stall showing the window. (The
 /// winit window is created after the event loop starts, so it is polled for.)
+///
+/// `in_tray`: started hidden in the tray. On Linux the poll then waits for the window's first
+/// show (`window_showing`): a hidden Wayland window isn't made until it's shown, so polling
+/// for it would wake the event loop 100 times a second for as long as it stays in the tray.
+/// The media controls (MPRIS) need no window there, so they're attached at once.
 pub fn start(
     find_handle: impl Fn() -> Option<Handle> + 'static,
     tx: Sender<UiCommand>,
     hotkeys: Option<featherplay_store::Hotkeys>,
     tray_now: bool,
+    in_tray: bool,
     on_handle: impl FnOnce(Handle) + 'static,
 ) {
     let mut it = Integrations {
@@ -110,7 +119,13 @@ pub fn start(
     let poll = Rc::new(Timer::default());
     let weak_poll = Rc::downgrade(&poll);
     let mut on_handle = Some(on_handle);
-    poll.start(TimerMode::Repeated, HANDLE_POLL, move || {
+    let wait_for_show = cfg!(target_os = "linux") && in_tray;
+    #[cfg(target_os = "linux")]
+    if wait_for_show {
+        let tx = tx.clone();
+        after_queued(move || attach_media(tx));
+    }
+    let tick = move || {
         let Some(window) = find_handle() else {
             return;
         };
@@ -122,7 +137,17 @@ pub fn start(
         }
         let tx = tx.clone();
         after_queued(move || attach(window, tx));
-    });
+    };
+    if wait_for_show {
+        let weak_poll = Rc::downgrade(&poll);
+        POLL_ON_SHOW.set(Some(Box::new(move || {
+            if let Some(p) = weak_poll.upgrade() {
+                p.start(TimerMode::Repeated, HANDLE_POLL, tick);
+            }
+        })));
+    } else {
+        poll.start(TimerMode::Repeated, HANDLE_POLL, tick);
+    }
     it.poll = Some(poll);
     INTEGRATIONS.with(|i| *i.borrow_mut() = Some(it));
     if tray_now {
@@ -130,6 +155,14 @@ pub fn start(
     } else {
         TRAY_WAITS.set(true);
         Timer::single_shot(TRAY_LATEST, make_tray);
+    }
+}
+
+/// The main window is about to be shown: a handle poll held back by a start in the tray
+/// (`start`) begins. Safe to call on every show.
+pub fn window_showing() {
+    if let Some(arm) = POLL_ON_SHOW.take() {
+        arm();
     }
 }
 
@@ -405,14 +438,20 @@ fn attach(window: Handle, tx: Sender<UiCommand>) {
     let on_media = move |event| {
         let _ = card.send(UiCommand::from(event));
     };
-    let smtc = match MediaControls::attach(window, on_media) {
-        Ok(s) => {
-            log!("media controls attached ({})", ms(t));
-            Some(s)
-        }
-        Err(e) => {
-            log!("media controls: {e}");
-            None
+    // Already attached without the window (`attach_media`, a start in the tray on Linux).
+    let early = INTEGRATIONS.with(|i| i.borrow().as_ref().is_some_and(|it| it.smtc.is_some()));
+    let smtc = if early {
+        None
+    } else {
+        match MediaControls::attach(window, on_media) {
+            Ok(s) => {
+                log!("media controls attached ({})", ms(t));
+                Some(s)
+            }
+            Err(e) => {
+                log!("media controls: {e}");
+                None
+            }
         }
     };
     let t = Instant::now();
@@ -432,8 +471,42 @@ fn attach(window: Handle, tx: Sender<UiCommand>) {
     let pending = INTEGRATIONS.with(|i| {
         let mut i = i.borrow_mut();
         let it = i.as_mut()?;
-        it.smtc = smtc;
+        if smtc.is_some() {
+            it.smtc = smtc;
+        }
         it.taskbar = taskbar;
+        it.last.take()
+    });
+    if let Some(np) = pending {
+        apply(np);
+    }
+}
+
+/// Attaches the media controls (MPRIS) before the window exists, for a start in the tray:
+/// they don't need it on Linux. `attach` then leaves them be.
+#[cfg(target_os = "linux")]
+fn attach_media(tx: Sender<UiCommand>) {
+    if INTEGRATIONS.with(|i| i.borrow().is_none()) || app::is_closing() {
+        return;
+    }
+    let t = Instant::now();
+    let on_media = move |event| {
+        let _ = tx.send(UiCommand::from(event));
+    };
+    let smtc = match MediaControls::without_window(on_media) {
+        Ok(s) => {
+            log!("media controls attached before the window ({})", ms(t));
+            s
+        }
+        Err(e) => {
+            log!("media controls: {e}");
+            return;
+        }
+    };
+    let pending = INTEGRATIONS.with(|i| {
+        let mut i = i.borrow_mut();
+        let it = i.as_mut()?;
+        it.smtc = Some(smtc);
         it.last.take()
     });
     if let Some(np) = pending {
@@ -555,4 +628,30 @@ pub fn set_hotkeys(
 pub fn has_tray() -> bool {
     INTEGRATIONS.with(|i| i.borrow().as_ref().is_some_and(|it| it.tray.is_some()))
         && supports(Feature::Tray)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Started in the tray on Linux, nothing polls for the window's handle (a hidden Wayland
+    /// window isn't made) until the window first shows; elsewhere the poll starts at once.
+    #[test]
+    fn a_start_in_the_tray_polls_for_the_handle_from_the_first_show_on_linux() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        start(|| None, tx, None, false, true, |_| {});
+        let polling = || {
+            INTEGRATIONS.with(|i| {
+                i.borrow()
+                    .as_ref()
+                    .and_then(|it| it.poll.clone())
+                    .is_some_and(|p| p.running())
+            })
+        };
+        assert_eq!(polling(), !cfg!(target_os = "linux"));
+        window_showing();
+        assert!(polling(), "the first show starts the poll");
+        window_showing();
+        assert!(polling());
+    }
 }
