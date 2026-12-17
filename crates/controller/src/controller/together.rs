@@ -135,6 +135,10 @@ pub struct TogetherView {
     pub cant_hear: Vec<String>,
     /// The host removed someone while the room was open: "Lock the room to keep them out".
     pub suggest_lock: bool,
+    /// A guest sitting a song out: when the host's song ends, so they rejoin ("in 2:31"),
+    /// while the host plays a song of known length (`None` otherwise). Filled as the view is
+    /// sent, from what the host last said.
+    pub rejoin_due: Option<Instant>,
 }
 
 /// A room's news, for toasts and dialogs.
@@ -178,6 +182,15 @@ pub(super) struct Follow {
 }
 
 impl Follow {
+    /// What's left of the host's song at `now`, while it plays and its length is known.
+    pub fn song_left(&self, now: Instant) -> Option<Duration> {
+        if !self.state.playing {
+            return None;
+        }
+        let len = Duration::from_millis(self.state.track.as_ref()?.duration_ms?);
+        Some(len.saturating_sub(self.expected(now)))
+    }
+
     /// Where the host is at `now`.
     pub fn expected(&self, now: Instant) -> Duration {
         let at = Duration::from_millis(self.state.position_ms);
@@ -422,6 +435,12 @@ pub(super) struct Room {
 }
 
 impl Room {
+    /// Sitting out: when the host's song ends (see `TogetherView::rejoin_due`).
+    fn rejoin_due(&self, now: Instant) -> Option<Instant> {
+        self.view.sitting_out.as_ref()?;
+        Some(now + self.follow.as_ref()?.song_left(now)?)
+    }
+
     /// The host's new state: a new song clears what was tried for the last.
     fn follow(&mut self, state: PlayState, age_ms: u64) {
         let song = |f: &Option<Follow>| {
@@ -627,6 +646,7 @@ impl Controller {
                         other_copy: false,
                         cant_hear: Vec::new(),
                         suggest_lock: false,
+                        rejoin_due: None,
                     },
                     sent: None,
                     follow: None,
@@ -769,6 +789,9 @@ impl Controller {
                 }
                 let was_playing = room.follow.as_ref().is_some_and(|f| f.state.playing);
                 room.follow(s.play, s.age_ms);
+                // Sitting out, the line counts down to the host's song end: it moves with
+                // the host's seeks and pauses.
+                let sitting_out = room.view.sitting_out.is_some();
                 let paused = was_playing && room.follow.as_ref().is_some_and(|f| !f.state.playing);
                 let host = room
                     .view
@@ -777,6 +800,9 @@ impl Controller {
                     .find(|m| m.host)
                     .map(|m| m.name.clone());
                 self.together_follow(false);
+                if sitting_out {
+                    self.together_show();
+                }
                 if paused && let Some(host) = host {
                     self.together_notice(TogetherNotice::HostPaused(host));
                 }
@@ -975,7 +1001,8 @@ impl Controller {
         let Some(follow) = room.follow.clone() else {
             return;
         };
-        if room.view.host || !(room.view.following || now_too) {
+        // A lost room plays alone: nothing to follow until Rejoin opens it again.
+        if room.view.host || room.view.phase == Phase::Lost || !(room.view.following || now_too) {
             return;
         }
         let song = follow.state.track.clone();
@@ -1075,6 +1102,11 @@ impl Controller {
         let Some(room) = self.together.room.as_mut() else {
             return false;
         };
+        // A lost room: the guest plays alone, their presses their own (the bar shows Shuffle,
+        // Previous, Next and Repeat again).
+        if room.view.phase == Phase::Lost {
+            return false;
+        }
         match press {
             Press::Toggle if room.view.following && self.player.wants_play() => {
                 // Pauses only this guest.
@@ -1252,11 +1284,11 @@ impl Controller {
     }
 
     fn together_show(&self) {
-        let view = self
-            .together
-            .room
-            .as_ref()
-            .map(|r| Box::new(r.view.clone()));
+        let view = self.together.room.as_ref().map(|r| {
+            let mut view = r.view.clone();
+            view.rejoin_due = r.rejoin_due(Instant::now());
+            Box::new(view)
+        });
         (self.ui.events)(UiEvent::Together(view));
     }
 
@@ -1590,6 +1622,27 @@ mod tests {
         t.thumbnail = Some("https://evilytimg.com/x.jpg".into());
         assert_eq!(room_track(&t, true).thumbnail, None);
         assert_eq!(room_track(&t, false).title.chars().count(), 100);
+    }
+
+    #[test]
+    fn a_sit_out_counts_down_to_the_hosts_song_end_only_while_it_plays() {
+        let t0 = Instant::now();
+        // 200 s long, at 30 s when heard 10 s ago: 160 s left.
+        let f = follow(30_000, true, t0);
+        assert_eq!(
+            f.song_left(t0 + Duration::from_secs(10)),
+            Some(Duration::from_secs(160))
+        );
+        // Past its end: none left, never below.
+        assert_eq!(
+            f.song_left(t0 + Duration::from_secs(400)),
+            Some(Duration::ZERO)
+        );
+        // Paused, or of unknown length: no countdown.
+        assert_eq!(follow(30_000, false, t0).song_left(t0), None);
+        let mut unknown = follow(30_000, true, t0);
+        unknown.state.track = Some(song(ID, None));
+        assert_eq!(unknown.song_left(t0), None);
     }
 
     #[test]

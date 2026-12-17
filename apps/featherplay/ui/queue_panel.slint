@@ -12,6 +12,7 @@ import { Frame } from "nav.slint";
 import { Player, Repeat } from "player.slint";
 import { SongMenu } from "song_menu.slint";
 import { PlaylistMenu } from "playlist_menu.slint";
+import { Together } from "together.slint";
 
 export global QueueData {
     in property <TrackRow> current;
@@ -323,10 +324,13 @@ export component UpNext inherits Rectangle {
             color: Theme.text1;
         }
     }
+    // A guest following the host: Up next is the room's, sent again with each change, so
+    // Clear (undone at once) hides; Save stays.
+    property <bool> room-queue: Together.in-room && !Together.host && Together.following && Together.phase != 3;
     // The one playing to the end of the queue, as a new playlist: its dialog names it from
     // "Playing from" (`PlaylistMenu.ask-save-queue`).
     save := TextButton {
-        x: clear.x - self.width;
+        x: root.room-queue ? clear.x + clear.width - self.width : clear.x - self.width;
         y: clear.y;
         label: @tr("Save");
         enabled: QueueData.savable;
@@ -335,6 +339,7 @@ export component UpNext inherits Rectangle {
     clear := TextButton {
         x: parent.width - self.width - Theme.s3;
         y: root.labelled ? Theme.s3 : 0px;
+        visible: !root.room-queue;
         label: @tr("Clear");
         enabled: root.count > 0;
         clicked => {

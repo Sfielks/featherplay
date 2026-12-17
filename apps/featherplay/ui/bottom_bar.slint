@@ -1573,7 +1573,10 @@ export component BottomBar inherits Rectangle {
                     accessible-action-default => { Together.details-open = true; }
                     rta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { Together.details-open = true; }
+                        clicked => {
+                            room-tip.dismiss();
+                            Together.details-open = true;
+                        }
                     }
                     Icon {
                         x: 8px;
@@ -1582,6 +1585,13 @@ export component BottomBar inherits Rectangle {
                         height: 20px;
                         commands: PlayOn.people-icon;
                         stroke: Theme.accent;
+                    }
+                    // As Play on's beside it: the name, then the room's words.
+                    room-tip := BarTip {
+                        over: rta.has-hover;
+                        name: @tr("Listen together");
+                        hint: Together.pill-label;
+                        above: (Theme.bar-h - 36px) / 2 + Theme.s2;
                     }
                 }
             }

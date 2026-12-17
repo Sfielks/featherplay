@@ -55,9 +55,16 @@ export global Together {
     // A guest follows the host (off after their own Pause: Catch up).
     in property <bool> following: true;
     // A guest sitting the song out: the line under Now playing's title ("" for none), and
-    // whether another copy is still being looked for (a spinner beside it).
+    // whether another copy is still being looked for (a spinner beside it). Once no copy was
+    // found (`sat-out`), "Sitting this one out" heads the line and its Why? says the reason
+    // in a toast (`sit-out-why`); while `rejoin-counting` the line's "in 2:31" is counted down
+    // by `sit-out-tick` once a second.
     in property <string> sit-out-line;
+    in property <bool> sat-out;
     in property <bool> looking;
+    in property <bool> rejoin-counting;
+    callback sit-out-tick();
+    callback sit-out-why();
     // The saved defaults, for Settings: who controls, skipping, the relay when a config file
     // set another one ("" for the built-in one).
     in property <bool> saved-everyone;
@@ -76,8 +83,9 @@ export global Together {
     in property <string> ask-detail;
     // The link was just copied.
     in property <bool> copied;
-    // A guest in a room only the host controls: Shuffle, Previous, Next and Repeat hide.
-    out property <bool> controls-hidden: root.in-room && !root.host && !root.everyone;
+    // A guest in a room only the host controls: Shuffle, Previous, Next and Repeat hide. Not
+    // in a lost room: the guest plays alone there.
+    out property <bool> controls-hidden: root.in-room && !root.host && !root.everyone && root.phase != 3;
     callback copy-link();
     // Who can pause and skip: 0 only the host, 1 everyone (in the room, and the default).
     callback pick-control(int);
@@ -415,7 +423,7 @@ export component RoomLayer inherits Rectangle {
     }
     Rectangle {
         property <length> dy: root.entered ? 0px : -Theme.nudge;
-        width: min(300px, root.width - 16px);
+        width: min(320px, root.width - 16px);
         height: min(lay.preferred-height, root.height - self.y - 8px);
         x: max(8px, min(root.right - self.width, root.width - self.width - 8px));
         y: root.top + Theme.s2 + self.dy;
@@ -725,9 +733,16 @@ export component RoomDialogs inherits Rectangle {
 }
 
 // Under Now playing's title, a guest sitting a song out: the line, with a spinner while another
-// copy is looked for.
+// copy is looked for. Once none was found: "Sitting this one out", when they rejoin ("You'll
+// rejoin at the next song, in 2:31."), and Why?, which says the reason in a toast (the block
+// has no room for it above the bar in a 760 px window).
 export component SitOutLine inherits HorizontalLayout {
     spacing: Theme.s2;
+    Timer {
+        interval: 1s;
+        running: Together.rejoin-counting;
+        triggered => { Together.sit-out-tick(); }
+    }
     VerticalLayout {
         alignment: start;
         padding-top: 1px;
@@ -739,10 +754,30 @@ export component SitOutLine inherits HorizontalLayout {
             stroke: Theme.text2;
         }
     }
-    Body {
-        text: Together.sit-out-line;
-        font-size: Theme.t-meta;
-        color: Theme.text2;
-        wrap: word-wrap;
+    VerticalLayout {
+        alignment: start;
+        spacing: 2px;
+        if Together.sat-out: Body {
+            text: @tr("Sitting this one out");
+            font-size: Theme.t-meta;
+            font-weight: 600;
+        }
+        // Why? after the line, as the board has it.
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.s1;
+            Body {
+                text: Together.sit-out-line;
+                font-size: Theme.t-meta;
+                color: Theme.text2;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            if Together.sat-out: TextLink {
+                text: @tr("Why?");
+                font-size: Theme.t-meta;
+                clicked => { Together.sit-out-why(); }
+            }
+        }
     }
 }

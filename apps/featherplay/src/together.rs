@@ -13,7 +13,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use featherplay_core::tr;
+use featherplay_core::{tr, trn};
 use featherplay_integrations::together::{Control, RoomSettings};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -27,6 +27,8 @@ use crate::ui::{PlayOn, RoomPerson, Together};
 
 /// What friends read about the relay ("How it works").
 const PRIVACY: &str = "https://github.com/candygoogy/featherplay/blob/main/docs/privacy.md";
+/// How long the link's button reads "Copied".
+const COPIED_FOR: Duration = Duration::from_secs(2);
 /// The longest name the relay keeps.
 const NAME_CHARS: usize = 24;
 
@@ -42,6 +44,8 @@ struct Shown {
 
 thread_local! {
     static SHOWN: RefCell<Shown> = RefCell::default();
+    /// Puts "Copied" back to the link's label: one timer, so a second copy restarts it.
+    static COPIED: slint::Timer = slint::Timer::default();
 }
 
 pub fn init(ctx: &Rc<Ctx>) {
@@ -99,6 +103,15 @@ pub fn init(ctx: &Rc<Ctx>) {
     t.on_name_committed(move |name| name_committed(&c, &name));
     let c = ctx.clone();
     t.on_away_tick(move || away_tick(&c));
+    let c = ctx.clone();
+    t.on_sit_out_tick(move || sit_out_tick(&c));
+    let c = ctx.clone();
+    t.on_sit_out_why(move || {
+        toast::show(
+            &c,
+            tr!("Not available in your country, and no other copy found."),
+        );
+    });
     t.on_how_it_works(|| {
         if let Err(e) = featherplay_platform::open::url(PRIVACY) {
             log!("listen together: opening {PRIVACY}: {e}");
@@ -259,10 +272,12 @@ fn copy_link(ctx: &Ctx) {
     ui.invoke_copy_text(link.into());
     ui.global::<Together>().set_copied(true);
     let weak = ui.as_weak();
-    slint::Timer::single_shot(Duration::from_secs(2), move || {
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<Together>().set_copied(false);
-        }
+    COPIED.with(|t| {
+        t.start(slint::TimerMode::SingleShot, COPIED_FOR, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Together>().set_copied(false);
+            }
+        });
     });
 }
 
@@ -278,6 +293,8 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
         t.set_share_open(false);
         t.set_people(ModelRc::default());
         t.set_sit_out_line(SharedString::new());
+        t.set_sat_out(false);
+        t.set_rejoin_counting(false);
         return;
     };
     let host_name = host_name(&view);
@@ -312,6 +329,8 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
     t.set_following(view.following);
     t.set_looking(view.sitting_out == Some(SitOut::Looking));
     t.set_sit_out_line(shown.sit_out.into());
+    t.set_sat_out(view.sitting_out == Some(SitOut::NoCopy));
+    t.set_rejoin_counting(view.sitting_out == Some(SitOut::NoCopy) && view.rejoin_due.is_some());
     let people: Vec<RoomPerson> = view
         .members
         .iter()
@@ -354,6 +373,20 @@ fn away_tick(ctx: &Ctx) {
     }
 }
 
+/// Once a second while a guest sits a song out with the host's song end known: the line's
+/// "in 2:31" counted down.
+fn sit_out_tick(ctx: &Ctx) {
+    let Some(ui) = ctx.window() else { return };
+    let line = SHOWN.with(|s| {
+        let shown = s.borrow();
+        let view = shown.view.as_ref()?;
+        Some(texts(view, &host_name(view), Instant::now()).sit_out)
+    });
+    if let Some(line) = line {
+        ui.global::<Together>().set_sit_out_line(line.into());
+    }
+}
+
 /// The host's name as the room shows it ("Host" until the relay says).
 fn host_name(view: &TogetherView) -> String {
     view.members
@@ -389,6 +422,7 @@ struct Texts {
     pill: String,
     title: String,
     summary: String,
+    /// A guest sitting the song out: the line under Now playing's title.
     sit_out: String,
 }
 
@@ -400,7 +434,7 @@ fn texts(view: &TogetherView, host: &str, now: Instant) -> Texts {
         TogetherPhase::Reconnecting => tr!("Reconnecting…").to_string(),
         TogetherPhase::Lost => tr!("Lost the room").to_string(),
         TogetherPhase::Open if view.host && n == 1 => tr!("Room open").to_string(),
-        TogetherPhase::Open if view.host => tr!("{} listening", n),
+        TogetherPhase::Open if view.host => trn!("{n} listening" | "{n} listening" % n),
         TogetherPhase::Open if view.catching_up => tr!("Catching up…").to_string(),
         TogetherPhase::Open => tr!("With {}", host),
     };
@@ -421,18 +455,19 @@ fn texts(view: &TogetherView, host: &str, now: Instant) -> Texts {
             minutes(due.saturating_duration_since(now))
         ),
         None if view.host_away => tr!("Waiting for {} to come back…", host),
-        None => tr!("{} listening · {}", n, who),
+        None => trn!("{n} listening · {}" | "{n} listening · {}" % n, who),
     };
-    let sit_out = match view.sitting_out {
-            Some(SitOut::Looking) => {
-                tr!("Not available in your country. Looking for another copy…").to_string()
-            }
-            Some(SitOut::NoCopy) => tr!(
-                "Not available in your country, and no other copy found. You'll rejoin at the next song."
-            )
-            .to_string(),
-            None => String::new(),
-        };
+    let sit_out = match (&view.sitting_out, view.rejoin_due) {
+        (Some(SitOut::Looking), _) => {
+            tr!("Not available in your country. Looking for another copy…").to_string()
+        }
+        (Some(SitOut::NoCopy), Some(due)) => tr!(
+            "You'll rejoin at the next song, in {}.",
+            minutes(due.saturating_duration_since(now))
+        ),
+        (Some(SitOut::NoCopy), None) => tr!("You'll rejoin at the next song.").to_string(),
+        (None, _) => String::new(),
+    };
     Texts {
         pill,
         title,
@@ -491,9 +526,9 @@ pub fn notice(ctx: &Ctx, notice: TogetherNotice) {
             };
             let detail = match peek.members {
                 0 | 1 => tr!("You'll hear what they play, at the same moment.").to_string(),
-                n => tr!(
-                    "{} listening. You'll hear what they play, at the same moment.",
-                    n
+                n => trn!(
+                    "{n} listening. You'll hear what they play, at the same moment."
+                        | "{n} listening. You'll hear what they play, at the same moment." % n
                 ),
             };
             SHOWN.with(|s| s.borrow_mut().asked = Some(peek.code.clone()));
@@ -571,6 +606,7 @@ pub fn snapshot(ctx: &Rc<Ctx>, which: &str) {
         other_copy: false,
         cant_hear: Vec::new(),
         suggest_lock: false,
+        rejoin_due: None,
     };
     let guests = |host: &str| {
         vec![
@@ -613,6 +649,8 @@ pub fn snapshot(ctx: &Rc<Ctx>, which: &str) {
             });
             if which == "guest" {
                 view.sitting_out = Some(SitOut::NoCopy);
+                // The board's "in 2:31".
+                view.rejoin_due = Some(Instant::now() + Duration::from_secs(151));
             }
             if which == "lost" {
                 view.phase = TogetherPhase::Lost;

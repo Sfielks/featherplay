@@ -2,15 +2,16 @@
 //! reached: the scene keeps the actions): Start a room opens the share sheet; Join a room looks
 //! the code up and joins only from the confirm, which ignores a second link while open; the
 //! pill opens the room's details, where the host removes someone and locks the room; a guest
-//! of a room only the host controls has no Previous or Next; while the host is away, the
-//! details count its wait down.
+//! of a room only the host controls has no Previous or Next, but has them back once the room
+//! is lost; while the host is away, the details count its wait down; a guest sitting a song
+//! out is told when they rejoin, and why in a toast; a following guest's Up next has Save but no Clear.
 
 use featherplay::app;
 use featherplay::controller::{
-    Action, TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent,
+    Action, SitOut, TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent,
 };
 use featherplay::snapshot::Scene;
-use featherplay::ui::{PlayOn, Together};
+use featherplay::ui::{PlayOn, Toast, Together};
 use featherplay_integrations::together::socket::Peek;
 use featherplay_integrations::together::{Control, Member, RoomSettings};
 use slint::{ComponentHandle, LogicalPosition};
@@ -67,6 +68,7 @@ fn room(host: bool, you: &str, members: Vec<Member>, control: Control) -> Togeth
         other_copy: false,
         cant_hear: Vec::new(),
         suggest_lock: false,
+        rejoin_due: None,
     }
 }
 
@@ -311,4 +313,71 @@ fn a_guest_of_a_host_only_room_has_no_previous_or_next() {
     let together = scene.ui.global::<Together>();
     assert!(!together.get_in_room() && !together.get_details_open());
     assert!(!scene.ui.global::<PlayOn>().get_open());
+}
+
+#[test]
+fn a_guest_in_a_lost_room_plays_alone_with_every_control() {
+    let scene = playing();
+    let members = vec![member("m1", "Alex", true), member("m2", "Tess", false)];
+    let mut view = room(false, "m2", members, Control::Host);
+    show(&scene, view.clone());
+    assert!(!in_bar(&scene, "Next"), "Next shows in the room");
+    view.phase = TogetherPhase::Lost;
+    show(&scene, view);
+    assert!(!scene.ui.global::<Together>().get_controls_hidden());
+    assert!(in_bar(&scene, "Previous"), "Previous is still hidden");
+    assert!(in_bar(&scene, "Next"), "Next is still hidden");
+}
+
+#[test]
+fn a_guest_sitting_a_song_out_is_told_when_they_rejoin_and_why() {
+    let scene = playing();
+    scene.open("now-playing").expect("now playing");
+    scene.settle();
+    let members = vec![member("m1", "Alex", true), member("m2", "Tess", false)];
+    let mut view = room(false, "m2", members, Control::Host);
+    assert!(
+        label::shows(&scene, "Clear"),
+        "no Clear in Up next to begin with"
+    );
+    // The room's Up next, as a following guest has it: Save, but no Clear.
+    show(&scene, view.clone());
+    assert!(label::shows(&scene, "Save"), "no Save in Up next");
+    assert!(
+        !label::shows(&scene, "Clear"),
+        "Clear shows for a following guest"
+    );
+
+    view.sitting_out = Some(SitOut::NoCopy);
+    view.rejoin_due = Some(std::time::Instant::now() + std::time::Duration::from_millis(150_600));
+    show(&scene, view.clone());
+    let together = scene.ui.global::<Together>();
+    assert!(label::shows(&scene, "Sitting this one out"));
+    assert_eq!(
+        together.get_sit_out_line().as_str(),
+        "You'll rejoin at the next song, in 2:31."
+    );
+    assert!(together.get_rejoin_counting(), "the countdown doesn't run");
+    label::press(&scene, "Why?");
+    assert_eq!(
+        scene.ui.global::<Toast>().get_text().as_str(),
+        "Not available in your country, and no other copy found."
+    );
+    // A second later the line has counted down.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    together.invoke_sit_out_tick();
+    let line = together.get_sit_out_line();
+    assert!(
+        line.starts_with("You'll rejoin at the next song, in 2:") && !line.ends_with("2:31."),
+        "{line}"
+    );
+
+    // The host paused: no countdown, the same promise.
+    view.rejoin_due = None;
+    show(&scene, view);
+    assert_eq!(
+        together.get_sit_out_line().as_str(),
+        "You'll rejoin at the next song."
+    );
+    assert!(!together.get_rejoin_counting());
 }
