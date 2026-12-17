@@ -973,6 +973,50 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         );
         settle();
     }
+    if o.page == "settings-filters" || o.page == "filtered-playlist" {
+        use slint::Model;
+        let named = |name: &str, id: Option<&str>| ArtistRef {
+            id: id.map(|i| featherplay_core::model::ArtistId(i.into())),
+            name: name.into(),
+        };
+        let artists = if o.page == "filtered-playlist" {
+            let first = ctx
+                .window()
+                .and_then(|ui| {
+                    ui.global::<crate::ui::PlaylistData>()
+                        .get_tracks()
+                        .row_data(0)
+                })
+                .ok_or("no playlist rows")?;
+            let name = first
+                .artist
+                .split(", ")
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            vec![named(
+                &name,
+                Some(first.artist_id.as_str()).filter(|i| !i.is_empty()),
+            )]
+        } else {
+            vec![
+                named("The Paper Lanterns", None),
+                named("Echo Valley Sound", None),
+            ]
+        };
+        app::on_event(UiEvent::Filters(featherplay_core::filters::ListenFilters {
+            artists,
+            skip_explicit: true,
+        }));
+        settle();
+        if o.page == "settings-filters" {
+            let ui = ctx.window().ok_or("no window")?;
+            ui.global::<crate::ui::SettingsData>()
+                .set_skip_explicit(true);
+            press_button(ui.window(), "Blocked artists")?;
+            settle();
+        }
+    }
     if o.page == "settings-sound" || o.page == "settings-equalizer" {
         crate::pages::settings::show_sound_for_snapshot(ctx, o.page == "settings-equalizer");
         settle();

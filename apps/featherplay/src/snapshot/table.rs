@@ -37,6 +37,8 @@ pub const PAGES: &[&str] = &[
     "album-actions",
     "album-actions-confirm",
     "playlist",
+    // The first song's artist blocked: their rows dimmed, the hovered one saying why.
+    "filtered-playlist",
     // One of the account's own playlists' tools: Find holding text; sorted by Date added;
     // the sort's menu open; three rows picked (the selection bar); two removed (the
     // Undo toast); Up next's Save dialog; rows picked on someone else's (its bar).
@@ -181,6 +183,8 @@ pub const PAGES: &[&str] = &[
     // Settings with the new sound rows on (Skip silence at Start and end, Crossfade at 5 s
     // with Fade on skip, Bass, Light), and with the Equalizer's bands open.
     "settings-sound",
+    // Playback's Skip explicit songs on and Blocked artists open, two of them.
+    "settings-filters",
     "settings-equalizer",
     // A setting's dropdown open: Discord's Time (as `settings-discord`), the output device
     // (scrolled to Sound) and When I close the window (as `settings-window`).
@@ -526,6 +530,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
             id: f.library_albums().map_err(e)?.remove(0).id,
         },
         "playlist"
+        | "filtered-playlist"
         | "tools-find"
         | "tools-sorted"
         | "tools-sort-menu"
@@ -656,6 +661,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "settings-lyrics-wayland"
         | "settings-lyrics-reset"
         | "settings-sound"
+        | "settings-filters"
         | "settings-discord-menu"
         | "settings-sound-menu"
         | "settings-sound-speakers"
