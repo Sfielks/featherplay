@@ -10,7 +10,7 @@
 //! waits on the lookup so the song version (often explicit where the official music video
 //! is a clean radio edit) plays from the start, falling back to the video when it has none.
 //! The radio a click starts after a lookup reuses its watch playlist, so the click asks
-//! nothing more.
+//! nothing more; one that starts while the lookup is on its way (a cold click) waits for it.
 //!
 //! Each video is asked at most once a session (a failure counts as "none"), `LOOKUPS` at a
 //! time for background lookups; nothing retries.
@@ -43,6 +43,9 @@ pub(super) struct SongVersions {
     running: Vec<TrackId>,
     /// The lookups' watch playlists: (video, when, tracks). Oldest first.
     radios: VecDeque<(TrackId, Instant, Vec<Track>)>,
+    /// Radio continuations after a video being looked up: its watch playlist answers them
+    /// when the lookup ends (`continuation_after`), so the radio isn't asked for twice.
+    waiting: Vec<TrackId>,
 }
 
 impl SongVersions {
@@ -88,6 +91,24 @@ impl SongVersions {
 
     pub fn started(&mut self, video: &TrackId) {
         self.running.push(video.clone());
+    }
+
+    /// Holds the radio continuation after `last` for the lookup of that video, if one is on
+    /// its way: its watch playlist is the same request. False when none is.
+    pub fn wait_for(&mut self, last: &TrackId) -> bool {
+        if !self.running.contains(last) {
+            return false;
+        }
+        if !self.waiting.contains(last) {
+            self.waiting.push(last.clone());
+        }
+        true
+    }
+
+    /// The continuation held for the lookup of `video` (`wait_for`), handed back once.
+    pub fn continuation_after(&mut self, video: &TrackId) -> Option<TrackId> {
+        let at = self.waiting.iter().position(|v| v == video)?;
+        Some(self.waiting.swap_remove(at))
     }
 
     /// Drops cached "no song version" entries while keeping discovered song versions. Called
@@ -268,7 +289,19 @@ impl Controller {
                 None
             }
         };
-        let Some(mut song) = self.song_versions.done(&video, answer, Instant::now()) else {
+        let song = self.song_versions.done(&video, answer, Instant::now());
+        let held = self.song_versions.continuation_after(&video);
+        self.play_song_version(video, song);
+        // The radio continuation held for this lookup: its watch playlist, or asked now that
+        // the lookup failed.
+        if let Some(input) = held.and_then(|last| self.fetch_continuation(last)) {
+            self.input(input);
+        }
+    }
+
+    /// The song version a lookup of `video` found, or none, played in its place.
+    fn play_song_version(&mut self, video: TrackId, song: Option<Track>) {
+        let Some(mut song) = song else {
             log!("song version of {}: none", video.0);
             self.resume_deferred_video(video);
             return;
@@ -395,6 +428,30 @@ mod tests {
         assert_eq!(s.radio(&id("s"), now), Some(watch_playlist()));
         assert_eq!(s.radio(&id("a"), now), None);
         assert_eq!(s.radio(&id("v"), now + RADIO_FRESH), None, "too old");
+    }
+
+    /// A cold click: the radio's continuation after the video waits for the lookup on its
+    /// way (the same request) and is handed back once it ends, its watch playlist kept for
+    /// it, or none on a failure (asked for then). Nothing waits on a video not looked up.
+    #[test]
+    fn a_continuation_waits_for_the_lookup_on_its_way() {
+        let mut s = SongVersions::default();
+        assert!(!s.wait_for(&id("v")), "no lookup on its way");
+        s.started(&id("v"));
+        assert!(s.wait_for(&id("v")));
+        assert!(s.wait_for(&id("v")), "held once");
+        let now = Instant::now();
+        s.done(&id("v"), Some(watch_playlist()), now);
+        assert_eq!(s.continuation_after(&id("v")), Some(id("v")));
+        assert_eq!(s.continuation_after(&id("v")), None, "handed back once");
+        assert_eq!(s.radio(&id("v"), now), Some(watch_playlist()));
+
+        s.started(&id("w"));
+        assert!(s.wait_for(&id("w")));
+        s.done(&id("w"), None, now);
+        assert_eq!(s.continuation_after(&id("w")), Some(id("w")));
+        assert_eq!(s.radio(&id("w"), now), None);
+        assert!(!s.wait_for(&id("w")), "ended: asked for at once");
     }
 
     fn play(t: Track) -> Input {

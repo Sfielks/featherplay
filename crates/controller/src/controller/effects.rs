@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use featherplay_core::model::TrackId;
 use featherplay_core::player::{Effect, Input, Status};
 use featherplay_integrations::notify_track;
 
@@ -84,24 +85,7 @@ impl Controller {
                 self.shown_state = None;
                 self.push_now_playing();
             }
-            Effect::FetchContinuation(last) => {
-                if let Some(tracks) = self.song_versions.radio(&last, Instant::now()) {
-                    log!(
-                        "radio continuation after {}: the song version lookup's, {} tracks",
-                        last.0,
-                        tracks.len()
-                    );
-                    return Some(Input::ContinuationLoaded(last, tracks));
-                }
-                log!("fetch radio continuation after {}", last.0);
-                // Signed out too: the radio is the catalogue's.
-                let source = self.ui.catalog.source();
-                let tx = self.tx.clone();
-                crate::task::spawn_detached(async move {
-                    let result = source.radio(&last).await;
-                    let _ = tx.send(Msg::Continuation(last, result));
-                });
-            }
+            Effect::FetchContinuation(last) => return self.fetch_continuation(last),
             Effect::TrackStarted(t) => {
                 let artists: Vec<&str> = t.artists.iter().map(|a| a.name.as_str()).collect();
                 log!(
@@ -178,6 +162,36 @@ impl Controller {
                 }
             }
         }
+        None
+    }
+
+    /// `Effect::FetchContinuation`: the radio after `last`, from a song-version lookup's watch
+    /// playlist when one has it or is on its way (a cold click on a music video looks it up
+    /// at once: the same request), else asked for.
+    pub(super) fn fetch_continuation(&mut self, last: TrackId) -> Option<Input> {
+        if let Some(tracks) = self.song_versions.radio(&last, Instant::now()) {
+            log!(
+                "radio continuation after {}: the song version lookup's, {} tracks",
+                last.0,
+                tracks.len()
+            );
+            return Some(Input::ContinuationLoaded(last, tracks));
+        }
+        if self.song_versions.wait_for(&last) {
+            log!(
+                "radio continuation after {}: waiting for its song version lookup",
+                last.0
+            );
+            return None;
+        }
+        log!("fetch radio continuation after {}", last.0);
+        // Signed out too: the radio is the catalogue's.
+        let source = self.ui.catalog.source();
+        let tx = self.tx.clone();
+        crate::task::spawn_detached(async move {
+            let result = source.radio(&last).await;
+            let _ = tx.send(Msg::Continuation(last, result));
+        });
         None
     }
 }
