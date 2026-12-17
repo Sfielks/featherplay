@@ -346,6 +346,9 @@ export component PlaylistPage inherits Rectangle {
     // Find and the sort's row under the header, and where the rows start.
     property <length> tools-h: PlaylistData.tools ? 36px + Theme.s4 : 0px;
     property <length> rows-top: root.header-h + root.tools-h;
+    // A removal or Undo: one shared ease-out factor across every visible row rather than
+    // evaluating `animation-tick()` and `pow()` per row.
+    property <float> glide-left: PlaylistData.gliding && Theme.t-rows > 0ms ? pow(1 - clamp((animation-tick() - PlaylistData.glide-from) / Theme.t-rows, 0, 1), 3) : 0;
     // Loading: the shape of the header and the rows. Liked songs knows its header already.
     if PlaylistData.loading && PlaylistData.title == "": SkeletonCollection { }
     if PlaylistData.loading && PlaylistData.title != "" && !root.sign-in: Rectangle {
@@ -406,11 +409,7 @@ export component PlaylistPage inherits Rectangle {
             for t[i] in PlaylistData.tracks: Rectangle {
                 height: (i == 0 ? root.rows-top : 0px) + Theme.row-h + (i == PlaylistData.tracks.length - 1 ? Theme.page-end : 0px);
                 init => { PlaylistData.cover-needed(i); }
-                // A removal or Undo: the row starts where it was and glides to its place (cubic
-                // ease-out), the rows closing the gap or opening it. Timed from the change
-                // rather than from a first frame, which may come later.
-                property <float> left: PlaylistData.gliding && Theme.t-rows > 0ms ? pow(1 - clamp((animation-tick() - PlaylistData.glide-from) / Theme.t-rows, 0, 1), 3) : 0;
-                property <length> shift: self.left * PlaylistData.moved[i] * Theme.row-h;
+                property <length> shift: PlaylistData.gliding ? root.glide-left * PlaylistData.moved[i] * Theme.row-h : 0px;
                 if i == 0: Header {
                     x: 0;
                     y: 0;
@@ -456,17 +455,21 @@ export component PlaylistPage inherits Rectangle {
             }
         }
         // No row holds what Find has: the header stays, and a line says so under Find.
-        if PlaylistData.tracks.length == 0: Header {
-            x: 0;
-            y: 0;
+        if PlaylistData.tracks.length == 0: Rectangle {
             width: root.width;
-        }
-        if PlaylistData.tracks.length == 0: Body {
-            x: root.pad;
-            y: root.rows-top + Theme.s2;
-            width: root.width - 2 * root.pad;
-            text: @tr("No songs match “{}”", PlaylistData.find);
-            color: Theme.text2;
+            height: root.height;
+            Header {
+                x: 0;
+                y: 0;
+                width: root.width;
+            }
+            Body {
+                x: root.pad;
+                y: root.rows-top + Theme.s2;
+                width: root.width - 2 * root.pad;
+                text: @tr("No songs match “{}”", PlaylistData.find);
+                color: Theme.text2;
+            }
         }
         // Over the room the first row leaves under the header, moving with the scroll.
         tools := Tools {

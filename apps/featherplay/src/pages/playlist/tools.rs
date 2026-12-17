@@ -100,12 +100,16 @@ pub fn on(ctx: &Ctx) -> bool {
 /// its first page is in.
 pub fn opened(data: &PlaylistData) {
     WHOLE.with_borrow_mut(|w| *w = Whole::default());
+    GLIDE.with(Timer::stop);
     data.set_tools(false);
     data.set_find("".into());
     data.set_found("".into());
     data.set_sort(0);
     data.set_own_order(true);
+    data.set_lit(ModelRc::default());
     data.set_dates(ModelRc::default());
+    data.set_moved(ModelRc::default());
+    data.set_gliding(false);
 }
 
 /// The first page is in: `l` shows all of it, and it's the whole playlist so far.
@@ -479,7 +483,9 @@ fn glide(data: &PlaylistData, moved: Vec<i32>) {
     GLIDE.with(|t| {
         t.start(TimerMode::SingleShot, GLIDE_FOR, || {
             if let Some(ui) = Ctx::get().and_then(|c| c.window()) {
-                ui.global::<PlaylistData>().set_gliding(false);
+                let data = ui.global::<PlaylistData>();
+                data.set_gliding(false);
+                data.set_moved(ModelRc::default());
             }
         });
     });
@@ -488,13 +494,23 @@ fn glide(data: &PlaylistData, moved: Vec<i32>) {
 /// Past the rows' glide (`Theme.t-rows`, 150 ms), with a frame to spare.
 const GLIDE_FOR: Duration = Duration::from_millis(170);
 
-/// Leaving the playlist page: a removal held for it goes out now.
+/// Leaving the playlist page: a removal held for it goes out now, and the page's whole-list
+/// buffers are dropped so they don't stay in memory while another page shows.
 pub fn left(ctx: &Ctx) {
     let held = HELD.with_borrow(|h| h.last().map(|h| h.playlist.clone()));
     if let Some(playlist) = held {
         ctx.send(Action::Playlist(PlaylistAction::FlushRemoval(Some(
             playlist,
         ))));
+    }
+    WHOLE.with_borrow_mut(|w| *w = Whole::default());
+    GLIDE.with(Timer::stop);
+    if let Some(ui) = ctx.window() {
+        let data = ui.global::<PlaylistData>();
+        data.set_lit(ModelRc::default());
+        data.set_dates(ModelRc::default());
+        data.set_moved(ModelRc::default());
+        data.set_gliding(false);
     }
 }
 
