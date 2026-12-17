@@ -1035,7 +1035,7 @@ impl View {
             S::Hotkeys => self.has_hotkeys,
             S::Language => self.languages,
             S::TitleBar => self.offer_title_bar,
-            S::DrawWith | S::FrostedGlass => self.on_windows,
+            S::DrawWith | S::FrostedGlass | S::KeepAwakeOnSpeaker => self.on_windows,
             S::Backdrop => self.backdrop,
             S::DesktopLyrics => self.lyrics,
             _ => true,

@@ -68,7 +68,8 @@ export component SoundSection inherits Group {
             key: SettingKey.find-speakers;
             checked: SettingsData.find-speakers;
         }
-        ToggleRow {
+        // Windows only: elsewhere featherplay can't hold off sleep (`system::keep_awake`).
+        if SettingsData.on-windows: ToggleRow {
             label: @tr("Keep the PC awake while playing on a speaker");
             search: SettingId.keep-awake-on-speaker;
             detail: @tr("The music comes from this PC, so sleep would stop it.");

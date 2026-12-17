@@ -85,6 +85,7 @@ impl Autostart {
 
     /// Starts `exe` at login from now on.
     pub fn enable(&self, exe: &Path) -> Result<(), String> {
+        nameable(exe)?;
         let write = || -> io::Result<()> {
             if let Some(dir) = self.file.parent() {
                 fs::create_dir_all(dir)?;
@@ -110,6 +111,7 @@ impl Autostart {
         let Ok(text) = fs::read_to_string(&self.file) else {
             return Ok(false);
         };
+        nameable(exe)?;
         let wanted = exec(exe);
         if !text.lines().any(|l| l.trim() == "[Desktop Entry]") {
             fs::write(&self.file, entry(exe))
@@ -151,7 +153,17 @@ pub fn launch_path() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("the binary's path: {e}"))
 }
 
-/// The entry for `exe`.
+/// Whether `exe` can be named in the entry: a line break (or another control character) in
+/// its path would start a key of its own, so such a path isn't written.
+fn nameable(exe: &Path) -> Result<(), String> {
+    let path = exe.to_string_lossy();
+    if path.chars().any(char::is_control) {
+        return Err(format!("can't name {path:?} in a desktop entry"));
+    }
+    Ok(())
+}
+
+/// The entry for `exe` (`nameable`).
 fn entry(exe: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -259,6 +271,21 @@ mod tests {
         a.disable().unwrap();
         assert_eq!(a.state(), State::Off);
         a.disable().unwrap();
+        a.remove_for_tests();
+    }
+
+    /// A path with a line break can't add keys of its own: nothing is written for it.
+    #[test]
+    fn a_path_with_a_line_break_is_not_written() {
+        let a = Autostart::for_tests("autostart-newline");
+        a.remove_for_tests();
+        let bad = Path::new("/home/u/x\nTerminal=true\rHidden=true/featherplay.AppImage");
+        assert!(a.enable(bad).is_err());
+        assert_eq!(a.state(), State::Off);
+        let exe = Path::new("/home/u/featherplay.AppImage");
+        a.enable(exe).unwrap();
+        assert!(a.refresh(bad).is_err());
+        assert_eq!(a.command(), Some(exec(exe)));
         a.remove_for_tests();
     }
 
