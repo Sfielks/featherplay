@@ -779,3 +779,14 @@ fn a_refusal_from_a_visitor_dropped_already_counts_once() {
     r.refused(&id, fresh, 262_144);
     assert!(!r.usable(fresh), "a fresh visitor's refusal turns it off");
 }
+
+#[test]
+fn a_file_the_system_cant_run_is_not_a_program() {
+    let code = if cfg!(windows) { 193 } else { 8 };
+    assert!(super::not_a_program(&std::io::Error::from_raw_os_error(
+        code
+    )));
+    assert!(!super::not_a_program(&std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied
+    )));
+}

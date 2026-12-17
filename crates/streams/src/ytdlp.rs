@@ -175,6 +175,13 @@ pub fn classify_failure(code: i32, stderr: &str) -> ResolveError {
     }
 }
 
+/// A spawn error that says the file isn't a program the system can run: Windows'
+/// `ERROR_BAD_EXE_FORMAT` (193) or `ERROR_EXE_MARKED_INVALID` (192), Unix's `ENOEXEC` (8).
+fn not_a_program(e: &std::io::Error) -> bool {
+    let codes: &[i32] = if cfg!(windows) { &[192, 193] } else { &[8] };
+    e.raw_os_error().is_some_and(|c| codes.contains(&c))
+}
+
 /// What `YtDlpResolver::on_helpers_wait` is told.
 type Told = Box<dyn Fn(&TrackId) + Send + Sync>;
 
@@ -553,6 +560,13 @@ impl YtDlpResolver {
         let out = match tokio::time::timeout(RESOLVE_TIMEOUT, crate::sidecars::output(cmd)).await {
             Ok(Ok(out)) => out,
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ResolveError::ToolMissing);
+            }
+            Ok(Err(e)) if not_a_program(&e) => {
+                // Damaged (cut short by a crash, or a killed `-U`): taken away, so the next
+                // resolve installs the pinned, checked copy instead of failing for good.
+                log::warn!("yt-dlp won't start ({e}): removed, to be installed again");
+                let _ = std::fs::remove_file(self.sidecars.ytdlp());
                 return Err(ResolveError::ToolMissing);
             }
             Ok(Err(e)) => {

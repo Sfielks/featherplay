@@ -395,9 +395,11 @@ impl Sidecars {
         self.install(&Downloads::pinned(), &progress).await
     }
 
-    /// Both sidecars are there.
+    /// Both sidecars are there, and not empty: a crash or power cut right after an install
+    /// can leave an empty file, which would otherwise stand for the helper for good.
     pub fn installed(&self) -> bool {
-        self.ytdlp().is_file() && self.deno().is_file()
+        let there = |p: PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0);
+        there(self.ytdlp()) && there(self.deno())
     }
 
     /// `ensure`, from `from`.
@@ -812,6 +814,11 @@ async fn download(
         }
         file.flush()
             .await
+            .map_err(|e| write_failed("writing the download", e))?;
+        // On the disk before it's checked and renamed into place, so a power cut can't leave
+        // a helper that's the right name but not the right bytes.
+        file.sync_all()
+            .await
             .map_err(|e| write_failed("writing the download", e))
     }
     .await;
@@ -934,7 +941,7 @@ fn extract_deno(zip_path: &Path, exe_dest: &Path) -> std::io::Result<()> {
     let mut entry = archive.by_name(DENO_EXE).map_err(zip_err)?;
     let mut out = std::fs::File::create(exe_dest)?;
     std::io::copy(&mut entry, &mut out)?;
-    Ok(())
+    out.sync_all()
 }
 
 #[cfg(test)]

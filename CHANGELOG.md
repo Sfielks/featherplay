@@ -262,6 +262,10 @@ Notable changes to featherplay, newest first. The format follows
   custom proxy**: through those, the names are looked up on this PC, and the DNS over HTTPS
   requests went straight to Google or Cloudflare. With such a proxy the system looks the names
   up, as without the setting; `socks5h://` and `socks4a://` proxies look them up themselves.
+- **A damaged yt-dlp is replaced instead of failing every song until it's fixed by hand**:
+  a helper left empty or cut short (a crash or power cut right after an install, or a stopped
+  update) is now taken away and downloaded again, and new helpers are written to the disk
+  before they're checked and put in place.
 
 ## [0.10.2] - 2026-12-14
 

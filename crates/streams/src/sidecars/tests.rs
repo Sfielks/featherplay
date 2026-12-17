@@ -461,3 +461,22 @@ async fn sha256_mismatch_rejected() {
         .unwrap();
     assert!(part.exists());
 }
+
+/// An empty helper (an install cut short by a crash) isn't installed, so the next resolve
+/// fetches the pinned copy again.
+#[test]
+fn an_empty_helper_is_not_installed() {
+    let base =
+        std::env::var("FEATHERPLAY_HOME").expect("set FEATHERPLAY_HOME to a D: dir for tests");
+    let dir = PathBuf::from(base)
+        .join("test-streams")
+        .join(format!("empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sidecars = Sidecars { dir: dir.clone() };
+    std::fs::write(sidecars.ytdlp(), b"").unwrap();
+    std::fs::write(sidecars.deno(), b"deno").unwrap();
+    assert!(!sidecars.installed());
+    std::fs::write(sidecars.ytdlp(), b"yt-dlp").unwrap();
+    assert!(sidecars.installed());
+    let _ = std::fs::remove_dir_all(dir);
+}
