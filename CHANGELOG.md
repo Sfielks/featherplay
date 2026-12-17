@@ -20,6 +20,11 @@ Notable changes to featherplay, newest first. The format follows
   On, Off) over Windows' animation effects, a **High contrast** theme (dark and light, every
   text level 7:1, also in the Theme gallery), and **Mono** and left/right **Balance** on the
   master bus, so on Play on's speakers too. Screen readers announce song changes and toasts.
+  Menus and popups work from the keyboard: the song menu, the ⋯ menus, the account menu, the
+  sort and Settings' menus, Play on, the room's details and the selection bar move with the
+  arrow keys and Tab,
+  pick with Enter or Space, and Escape gives the keys back to what opened them, with the focus
+  ring on the row that has them.
 
 - **Listening filters**: Block artist in the song menu and the artist page's ⋯ menu, with an
   Undo toast, and Skip explicit songs (off by default) in Settings > Playback > What plays.

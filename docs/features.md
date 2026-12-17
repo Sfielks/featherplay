@@ -268,6 +268,16 @@ All off until you turn them on, except Match song volumes.
   High contrast theme for the appearance shown (black and white, every text level 7:1 or more,
   twice-as-strong edges and hover, a yellow or deep blue accent for marks and the focus ring);
   both also sit in the Theme gallery. Screen readers announce each new song and each toast.
+  **The keyboard in menus and popups**: the song menu, the ⋯ menus (playlists, albums,
+  artists), the account menu, the sort and Settings' choice menus, Play on, the room's details
+  and the playlist's selection bar all work the same.
+  Opened from the keyboard (Enter on a page header's ⋯, Now playing's ⋯, Play on or the room's
+  pill, each a Tab stop), the first row has the keys; Up and Down, or Tab and Shift+Tab, move
+  over the rows that can be picked, wrapping at the ends; Home and End; Enter or Space picks;
+  Escape closes and the keys go back to what opened it. The row with the keys shows the focus
+  ring, and a screen reader reads it; opened with the mouse, no ring shows until a key is
+  pressed. The selection bar is a Tab stop of its own: Left and Right move along it, Escape
+  clears the selection.
 - **Card size** (Compact, Standard or Large, in Settings > Window and in the view switch on
   Library's Playlists, Albums and Artists tabs) sets card density across Library, Search and artist discographies,
   adjusting column count to the window width.
