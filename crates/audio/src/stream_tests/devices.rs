@@ -172,3 +172,46 @@ fn engine_with_keep_playing_on_stays_paused_quietly_and_pauses_when_nothing_reop
         crate::AudioEvent::DeviceLost,
     );
 }
+
+#[test]
+fn engine_reopens_an_output_after_any_stream_error_but_an_xrun() {
+    let (engine, _plugged, events, _server) = playing_on_a_device(true);
+    assert!(plays_on(&engine), "the tone didn't play");
+    let starts = engine.output_starts();
+    // An xrun leaves the stream playing: nothing reopens.
+    engine.fail_output(rodio::cpal::ErrorKind::Xrun);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        engine.output_starts(),
+        starts,
+        "an xrun reopened the output"
+    );
+    // A backend error (on Windows, cpal's stream thread has exited): reopened, playing on.
+    engine.fail_output(rodio::cpal::ErrorKind::BackendError);
+    assert!(plays_on(&engine), "it stopped after the stream failed");
+    assert!(
+        engine.output_starts() > starts,
+        "the output wasn't reopened"
+    );
+    let told: Vec<_> = events.try_iter().collect();
+    assert!(
+        !told.contains(&crate::AudioEvent::DeviceLost),
+        "the app was told to pause: {told:?}"
+    );
+}
+
+#[test]
+fn engine_pauses_instead_of_reopening_an_output_lost_each_time_it_opens() {
+    let (engine, _plugged, events, _server) = playing_on_a_device(true);
+    for _ in 0..3 {
+        engine.fail_output(rodio::cpal::ErrorKind::DeviceBusy);
+    }
+    wait_event(
+        &events,
+        Duration::from_secs(2),
+        crate::AudioEvent::DeviceLost,
+    );
+    // The next play opens one again.
+    engine.play();
+    assert!(plays_on(&engine), "play didn't open a new output");
+}

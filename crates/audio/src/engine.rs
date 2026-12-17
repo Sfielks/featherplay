@@ -145,9 +145,10 @@ pub(crate) enum Msg {
         sink: u64,
         lost: bool,
     },
-    /// The output went away, as a lost `DeviceError` for the open sink says. For tests.
+    /// The open output's stream reports a cpal error of this kind, as its `DeviceError`
+    /// would. For tests.
     #[cfg(test)]
-    LoseOutput,
+    FailOutput(rodio::cpal::ErrorKind),
     /// A source that left the mixer, dropped here rather than on the audio thread: its
     /// voice's ring (~0.5 MB, ~50 µs to free) may go with it.
     Retired(Box<dyn Send>),
@@ -614,7 +615,13 @@ impl AudioEngine {
     /// The output device goes away, as when it's unplugged. For tests.
     #[cfg(test)]
     pub(crate) fn lose_output(&self) {
-        self.send(Msg::LoseOutput);
+        self.fail_output(rodio::cpal::ErrorKind::DeviceNotAvailable);
+    }
+
+    /// The open output's stream reports a cpal error of `kind`. For tests.
+    #[cfg(test)]
+    pub(crate) fn fail_output(&self, kind: rodio::cpal::ErrorKind) {
+        self.send(Msg::FailOutput(kind));
     }
 
     /// How many times the output started. For tests.

@@ -230,6 +230,10 @@ Notable changes to featherplay, newest first. The format follows
   still queued, so the block, a play just counted or a song's silences aren't lost with it.
 - **A long Liked songs or Library list shows what loaded** when one of its later pages fails
   on a network blip, instead of nothing; the log says where the list was cut.
+- **Playback no longer freezes on "Playing" when the sound output stops working** (the Windows
+  Audio service restarting, or another app taking the device for itself): featherplay opens the
+  output again, or the default one, and plays on; if a new output fails as soon as it opens,
+  three times in a row, it pauses so Play can try again.
 
 ## [0.10.2] - 2026-12-14
 

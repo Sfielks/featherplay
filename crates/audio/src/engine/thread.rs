@@ -41,6 +41,12 @@ const REOPEN_IDLE: bool = cfg!(target_os = "linux");
 /// Tracks fading out at once at most: a third (skips in a row, each fading) stops the
 /// oldest, which is the quietest.
 const MAX_FADING: usize = 2;
+/// An output lost this soon after it opened counts toward `MAX_QUICK_LOSSES`.
+const QUICK_LOSS: Duration = Duration::from_secs(2);
+/// After this many outputs in a row lost within `QUICK_LOSS` of opening, a lost output isn't
+/// reopened: it pauses, and the next play opens one, so a device that fails each new stream
+/// at once doesn't loop.
+const MAX_QUICK_LOSSES: u32 = 3;
 /// URLs `silences_known` remembers: the current track, the next, and a skip or two.
 const KNOWN: usize = 4;
 
@@ -74,6 +80,10 @@ pub(super) struct Engine {
     connecting: Option<tokio::task::JoinHandle<()>>,
     sink: Option<Output>,
     sink_gen: u64,
+    /// When the output last opened (`open_output`).
+    sink_opened: Instant,
+    /// Outputs lost in a row within `QUICK_LOSS` of opening (`output_lost`).
+    quick_losses: u32,
     pub(super) device: Option<String>,
     /// The speaker on the network that plays instead of a device, if any (`play_to`).
     remote: Option<crate::RemoteOut>,
@@ -146,6 +156,8 @@ impl Engine {
             connecting: None,
             sink: None,
             sink_gen: 0,
+            sink_opened: Instant::now(),
+            quick_losses: 0,
             device: None,
             remote: None,
             current: None,
@@ -538,8 +550,8 @@ impl Engine {
                 self.output_lost();
             }
             #[cfg(test)]
-            Msg::LoseOutput => {
-                if self.sink.is_some() {
+            Msg::FailOutput(kind) => {
+                if self.sink.is_some() && is_device_lost(&kind.into()) {
                     self.output_lost();
                 }
             }
@@ -561,9 +573,19 @@ impl Engine {
         if !keep {
             self.controls.paused.store(true, Ordering::SeqCst);
         }
+        self.quick_losses = if self.sink_opened.elapsed() < QUICK_LOSS {
+            self.quick_losses + 1
+        } else {
+            1
+        };
         self.sink = None;
         self.end_fades();
-        let reopened = self.open_output(self.device.clone()).is_ok();
+        let reopened = if self.quick_losses >= MAX_QUICK_LOSSES {
+            log::warn!("audio: output lost {MAX_QUICK_LOSSES} times in a row as it opened");
+            false
+        } else {
+            self.open_output(self.device.clone()).is_ok()
+        };
         if keep && reopened {
             log::info!("audio: output lost, carrying on");
             return;
@@ -859,6 +881,7 @@ impl Engine {
             sink.set_playing(true)?;
         }
         self.sink_gen = gen_;
+        self.sink_opened = Instant::now();
         self.sink = Some(sink);
         self.device = name;
         self.attach_current();

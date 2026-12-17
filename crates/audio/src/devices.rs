@@ -40,6 +40,8 @@ pub(crate) struct Output {
     mixer: Mixer,
     stream: Stream,
     playing: bool,
+    /// Its device stream failed to start or stop (`set_playing`).
+    dead: bool,
     /// When it last started or stopped (opened, for a new one).
     since: Instant,
     glitches: Arc<Glitches>,
@@ -68,14 +70,23 @@ impl Output {
     /// advance, and the device keeps its buffer. Starting again is near-instant within a
     /// few seconds; once Windows has let the device go idle (8-15 s with nothing playing on
     /// it, 2026-11-10), the first callback comes ~80-90 ms after the start.
+    /// A device stream that failed to start or stop is dead (cpal's stream thread is gone),
+    /// and every later call fails too, so the caller opens a new one.
     pub fn set_playing(&mut self, on: bool) -> Result<(), String> {
+        if self.dead {
+            return Err("audio device: the stream stopped".into());
+        }
         if on != self.playing {
             if on {
                 self.glitches.restarted();
             }
             match &self.stream {
-                Stream::Device(s) => if on { s.play() } else { s.pause() }
-                    .map_err(|e| format!("audio device: {e}"))?,
+                Stream::Device(s) => {
+                    if let Err(e) = if on { s.play() } else { s.pause() } {
+                        self.dead = true;
+                        return Err(format!("audio device: {e}"));
+                    }
+                }
                 Stream::Remote(p) => p.set_playing(on),
                 #[cfg(any(test, feature = "test-support"))]
                 Stream::Null(n) => n.set_playing(on),
@@ -212,6 +223,7 @@ where
         mixer,
         stream: Stream::Device(stream),
         playing: false,
+        dead: false,
         since: Instant::now(),
         glitches: controls.glitches.clone(),
     })
@@ -283,12 +295,15 @@ fn power_of_two_near(n: u32) -> u32 {
     if n - prev <= next - n { prev } else { next }
 }
 
-/// Errors after which the stream is dead and must be reopened. Others (xruns, a denied
-/// real-time promotion, an automatic reroute) leave it playing.
+/// Errors after which the stream is dead and must be reopened: all but an xrun, a denied
+/// real-time promotion and an automatic reroute, which leave it playing. cpal 0.18's WASAPI
+/// stream thread exits on any other error it reports (a failed `Start`/`Stop` or buffer
+/// call: the Windows Audio service restarting, another app taking the device in exclusive
+/// mode, a backend error), so a stream told of one of those plays nothing more.
 pub(crate) fn is_device_lost(e: &cpal::Error) -> bool {
-    matches!(
+    !matches!(
         e.kind(),
-        cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+        cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::DeviceChanged
     )
 }
 
@@ -308,6 +323,7 @@ pub(crate) fn open_remote(out: &crate::remote::RemoteOut, controls: &Arc<Control
         mixer,
         stream: Stream::Remote(crate::remote::Pump::start(out.clone(), source, bus)),
         playing: false,
+        dead: false,
         since: Instant::now(),
         glitches: controls.glitches.clone(),
     }
@@ -333,6 +349,7 @@ pub(crate) fn open_null(controls: &Arc<Controls>) -> Output {
             controls.capture.clone(),
         )),
         playing: false,
+        dead: false,
         since: Instant::now(),
         glitches: controls.glitches.clone(),
     }
