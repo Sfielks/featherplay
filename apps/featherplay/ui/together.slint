@@ -135,14 +135,16 @@ component Face inherits Rectangle {
     }
 }
 
-// The turning ring of a connection under way, still without motion.
-component Spinner inherits Rectangle {
+// The turning ring of a connection under way, still without motion. Shared with `play_on.slint`.
+export component Spinner inherits Rectangle {
     width: 16px;
     height: 16px;
     property <float> t: Theme.moving ? mod(animation-tick() / 1ms, 900) / 900 : 0;
     Icon {
-        width: parent.width;
-        height: parent.height;
+        width: 16px;
+        height: 16px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
         commands: "M12 4.5 A7.5 7.5 0 1 1 4.5 12";
         stroke: Theme.text2;
         transform-rotation: root.t * 360deg;
@@ -156,8 +158,10 @@ component Spinner inherits Rectangle {
 export component RoomPill inherits Rectangle {
     in property <bool> compact;
     property <int> shown: min(3, Together.people.length);
-    property <bool> busy: Together.phase == 0 || Together.phase == 2;
-    property <bool> lost: Together.phase == 3;
+    // Gated on `in-room` so `Spinner` (and its `animation-tick()`) is never alive at rest
+    // when `Together.phase` sits at its default 0.
+    property <bool> busy: Together.in-room && (Together.phase == 0 || Together.phase == 2);
+    property <bool> lost: Together.in-room && Together.phase == 3;
     property <length> faces-w: root.busy || root.lost ? 16px : (root.shown == 0 ? 0px : 22px + (root.shown - 1) * 14px);
     // Where the words start: after the faces, or 3 px further after the spinner or the lost
     // glyph (drawn at x 10); the pill's width counts it, so short words never elide.
@@ -189,7 +193,8 @@ export component RoomPill inherits Rectangle {
             x: root.compact ? (parent.width - self.width) / 2 : 10px;
             y: (parent.height - self.height) / 2;
         }
-        if root.lost: Icon {
+        Icon {
+            visible: root.lost;
             x: root.compact ? (parent.width - self.width) / 2 : 10px;
             y: (parent.height - self.height) / 2;
             width: 16px;
@@ -197,7 +202,7 @@ export component RoomPill inherits Rectangle {
             commands: Together.lost-icon;
             stroke: Theme.text2;
         }
-        for p[i] in !root.busy && !root.lost ? Together.people : []: Face {
+        for p[i] in Together.in-room && !root.busy && !root.lost ? Together.people : []: Face {
             visible: i < 3;
             x: 7px + i * 14px;
             y: (parent.height - self.height) / 2;
@@ -382,7 +387,6 @@ export component RoomLayer inherits Rectangle {
     changed open => {
         if self.open {
             root.entered = false;
-            keys.focus();
             if Theme.fading {
                 enter.running = true;
             } else {
@@ -392,11 +396,6 @@ export component RoomLayer inherits Rectangle {
             enter.running = false;
             root.entered = false;
         }
-    }
-    Timer {
-        interval: 1s;
-        running: root.open && Together.host-away;
-        triggered => { Together.away-tick(); }
     }
     enter := Timer {
         interval: 1ms;
@@ -410,74 +409,85 @@ export component RoomLayer inherits Rectangle {
         Together.details-open = false;
         root.closed();
     }
-    TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                root.close();
-            }
+    if root.open: Rectangle {
+        width: root.width;
+        height: root.height;
+        init => { keys.focus(); }
+        Timer {
+            interval: 1s;
+            running: Together.host-away;
+            triggered => { Together.away-tick(); }
         }
-        scroll-event(e) => {
-            root.close();
-            accept
-        }
-    }
-    Rectangle {
-        property <length> dy: root.entered ? 0px : -Theme.nudge;
-        width: min(320px, root.width - 16px);
-        height: min(lay.preferred-height, root.height - self.y - 8px);
-        x: max(8px, min(root.right - self.width, root.width - self.width - 8px));
-        y: root.top + Theme.s2 + self.dy;
-        border-radius: Theme.r-l;
-        backdrop-blur: Theme.glass-blur;
-        background: Theme.frosted ? Theme.glass-menu : Theme.menu;
-        border-width: 1px;
-        border-color: Theme.frosted ? Theme.glass-edge : Theme.card-edge;
-        opacity: root.entered ? 1 : 0;
-        transform-scale: root.entered ? 1 : (Theme.moving ? 0.98 : 1);
-        animate opacity, transform-scale, dy { duration: root.entered ? Theme.t-menu : 0ms; easing: Curves.ease-out; }
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
-        drop-shadow-color: Theme.cover-shadow;
-        accessible-role: groupbox;
-        accessible-label: Together.title;
-        clip: true;
-        TouchArea { }
-        keys := FocusScope {
-            key-pressed(e) => {
-                if e.text == Key.Escape {
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
                     root.close();
-                    return accept;
                 }
-                reject
+            }
+            scroll-event(e) => {
+                root.close();
+                accept
             }
         }
-        lay := VerticalLayout {
-            padding: 8px;
-            spacing: 0px;
-            VerticalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 2px;
-                Body {
-                    text: Together.title;
-                    font-weight: 700;
-                    overflow: elide;
-                }
-                Body {
-                    text: Together.summary;
-                    font-size: Theme.t-meta;
-                    color: Theme.text2;
-                    wrap: word-wrap;
+        Rectangle {
+            property <length> dy: root.entered ? 0px : -Theme.nudge;
+            width: min(320px, root.width - 16px);
+            height: min(lay.preferred-height, root.height - self.y - 8px);
+            x: max(8px, min(root.right - self.width, root.width - self.width - 8px));
+            y: root.top + Theme.s2 + self.dy;
+            border-radius: Theme.r-l;
+            backdrop-blur: Theme.glass-blur;
+            background: Theme.frosted ? Theme.glass-menu : Theme.menu;
+            border-width: 1px;
+            border-color: Theme.frosted ? Theme.glass-edge : Theme.card-edge;
+            opacity: root.entered ? 1 : 0;
+            transform-scale: root.entered ? 1 : (Theme.moving ? 0.98 : 1);
+            animate opacity, transform-scale, dy { duration: root.entered ? Theme.t-menu : 0ms; easing: Curves.ease-out; }
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.cover-shadow;
+            accessible-role: groupbox;
+            accessible-label: Together.title;
+            clip: true;
+            TouchArea { }
+            keys := FocusScope {
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        root.close();
+                        return accept;
+                    }
+                    reject
                 }
             }
-            for p in Together.people: PersonRow {
-                person: p;
-                can-remove: Together.host;
-            }
-            Divider { }
-            if Together.phase == 3: DetailRow {
+            lay := VerticalLayout {
+                padding: 8px;
+                spacing: 0px;
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
+                    Body {
+                        text: Together.title;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Body {
+                        text: Together.summary;
+                        font-size: Theme.t-meta;
+                        color: Theme.text2;
+                        wrap: word-wrap;
+                    }
+                }
+                for p in Together.people: PersonRow {
+                    person: p;
+                    can-remove: Together.host;
+                }
+                Divider { }
+            DetailRow {
+                visible: Together.phase == 3;
+                height: self.visible ? 36px : 0px;
                 icon: Together.lost-icon;
                 label: @tr("Rejoin");
                 clicked => {
@@ -485,7 +495,9 @@ export component RoomLayer inherits Rectangle {
                     root.close();
                 }
             }
-            if !Together.host && !Together.following && Together.phase != 3: DetailRow {
+            DetailRow {
+                visible: !Together.host && !Together.following && Together.phase != 3;
+                height: self.visible ? 36px : 0px;
                 icon: "M8 5.5 V18.5 L18.5 12 Z";
                 label: @tr("Catch up");
                 clicked => {
@@ -493,31 +505,35 @@ export component RoomLayer inherits Rectangle {
                     root.close();
                 }
             }
-            DetailRow {
-                icon: MenuIcons.link;
-                label: Together.copied ? @tr("Copied") : @tr("Copy invite link");
-                end: Together.code;
-                clicked => { Together.copy-link(); }
-            }
-            if Together.host: SwitchRow {
-                label: @tr("Skip songs someone can't hear");
-                detail: Together.skip-unplayable ? @tr("On: skipped when most can't hear it") : @tr("Off: they sit it out and rejoin");
-                checked: Together.skip-unplayable;
-                toggled(on) => { Together.set-skip(on); }
-            }
-            if Together.host: SwitchRow {
-                label: @tr("Lock the room");
-                detail: Together.suggest-lock ? @tr("Lock the room to keep them out") : @tr("No one new can join");
-                checked: Together.locked;
-                toggled(on) => { Together.set-lock(on); }
-            }
-            Divider { }
-            DetailRow {
-                icon: Together.leave-icon;
-                label: Together.host ? @tr("End the room") : @tr("Leave the room");
-                clicked => {
-                    Together.leave();
-                    root.close();
+                DetailRow {
+                    icon: MenuIcons.link;
+                    label: Together.copied ? @tr("Copied") : @tr("Copy invite link");
+                    end: Together.code;
+                    clicked => { Together.copy-link(); }
+                }
+                if Together.host: VerticalLayout {
+                    spacing: 0px;
+                    SwitchRow {
+                        label: @tr("Skip songs someone can't hear");
+                        detail: Together.skip-unplayable ? @tr("On: skipped when most can't hear it") : @tr("Off: they sit it out and rejoin");
+                        checked: Together.skip-unplayable;
+                        toggled(on) => { Together.set-skip(on); }
+                    }
+                    SwitchRow {
+                        label: @tr("Lock the room");
+                        detail: Together.suggest-lock ? @tr("Lock the room to keep them out") : @tr("No one new can join");
+                        checked: Together.locked;
+                        toggled(on) => { Together.set-lock(on); }
+                    }
+                }
+                Divider { }
+                DetailRow {
+                    icon: Together.leave-icon;
+                    label: Together.host ? @tr("End the room") : @tr("Leave the room");
+                    clicked => {
+                        Together.leave();
+                        root.close();
+                    }
                 }
             }
         }

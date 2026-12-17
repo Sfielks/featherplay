@@ -284,24 +284,41 @@ fn copy_link(ctx: &Ctx) {
 /// The controller's room, or none: the pill, the details, the share sheet's link, the guest's
 /// controls and line; a toast when the host went away.
 pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
-    let before = SHOWN.with(|s| std::mem::replace(&mut s.borrow_mut().view, view.clone()));
-    let Some(ui) = ctx.window() else { return };
-    let t = ui.global::<Together>();
     let Some(view) = view else {
+        SHOWN.with(|s| s.borrow_mut().view = None);
+        COPIED.with(slint::Timer::stop);
+        let Some(ui) = ctx.window() else { return };
+        let t = ui.global::<Together>();
         t.set_in_room(false);
+        t.set_host_away(false);
+        t.set_phase(0);
+        t.set_host(false);
+        t.set_code(SharedString::new());
+        t.set_link(SharedString::new());
+        t.set_pill_label(SharedString::new());
+        t.set_title(SharedString::new());
+        t.set_summary(SharedString::new());
+        t.set_copied(false);
         t.set_details_open(false);
         t.set_share_open(false);
         t.set_people(ModelRc::default());
+        t.set_looking(false);
         t.set_sit_out_line(SharedString::new());
         t.set_sat_out(false);
         t.set_rejoin_counting(false);
         return;
     };
+    let was_host_away = SHOWN.with(|s| s.borrow().view.as_ref().is_some_and(|b| b.host_away));
+    let Some(ui) = ctx.window() else {
+        SHOWN.with(|s| s.borrow_mut().view = Some(view));
+        return;
+    };
+    let t = ui.global::<Together>();
     let host_name = host_name(&view);
-    if view.host_away && !before.as_ref().is_some_and(|b| b.host_away) {
+    if view.host_away && !was_host_away {
         toast::show(ctx, &tr!("Waiting for {} to come back…", host_name));
     }
-    let shown = texts(&view, &host_name, Instant::now());
+    let shown = texts(&view, host_name, Instant::now());
     t.set_in_room(true);
     t.set_host_away(view.host_away);
     t.set_phase(match view.phase {
@@ -311,7 +328,7 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
         TogetherPhase::Lost => 3,
     });
     t.set_host(view.host);
-    t.set_code(view.code.clone().unwrap_or_default().into());
+    t.set_code(view.code.as_deref().unwrap_or_default().into());
     t.set_link(
         view.link
             .as_deref()
@@ -358,6 +375,7 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
         })
         .collect();
     t.set_people(ModelRc::new(VecModel::from(people)));
+    SHOWN.with(|s| s.borrow_mut().view = Some(view));
 }
 
 /// Once a second while the details show the host away: the wait counted down.
@@ -366,7 +384,7 @@ fn away_tick(ctx: &Ctx) {
     let summary = SHOWN.with(|s| {
         let shown = s.borrow();
         let view = shown.view.as_ref()?;
-        Some(texts(view, &host_name(view), Instant::now()).summary)
+        Some(summary_text(view, host_name(view), Instant::now()))
     });
     if let Some(summary) = summary {
         ui.global::<Together>().set_summary(summary.into());
@@ -380,7 +398,7 @@ fn sit_out_tick(ctx: &Ctx) {
     let line = SHOWN.with(|s| {
         let shown = s.borrow();
         let view = shown.view.as_ref()?;
-        Some(texts(view, &host_name(view), Instant::now()).sit_out)
+        Some(sit_out_text(view, Instant::now()))
     });
     if let Some(line) = line {
         ui.global::<Together>().set_sit_out_line(line.into());
@@ -388,12 +406,11 @@ fn sit_out_tick(ctx: &Ctx) {
 }
 
 /// The host's name as the room shows it ("Host" until the relay says).
-fn host_name(view: &TogetherView) -> String {
+fn host_name(view: &TogetherView) -> &str {
     view.members
         .iter()
         .find(|m| m.host)
-        .map(|m| m.name.clone())
-        .unwrap_or_else(|| tr!("Host").to_string())
+        .map_or_else(|| tr!("Host"), |m| m.name.as_str())
 }
 
 /// A name's first word ("Alexandria" of "Alexandria Wolfensteiner").
@@ -443,21 +460,36 @@ fn texts(view: &TogetherView, host: &str, now: Instant) -> Texts {
     } else {
         tr!("{}'s room", host)
     };
+    Texts {
+        pill,
+        title,
+        summary: summary_text(view, host, now),
+        sit_out: sit_out_text(view, now),
+    }
+}
+
+fn summary_text(view: &TogetherView, host: &str, now: Instant) -> String {
+    if view.host_away {
+        return match view.host_due {
+            Some(due) => tr!(
+                "Waiting for {} to come back… {}",
+                host,
+                minutes(due.saturating_duration_since(now))
+            ),
+            None => tr!("Waiting for {} to come back…", host),
+        };
+    }
+    let n = view.members.len().max(1);
     let who = match (view.settings.control, view.host) {
         (Control::Everyone, _) => tr!("Everyone can pause and skip").to_string(),
         (Control::Host, true) => tr!("Only you can pause and skip").to_string(),
         (Control::Host, false) => tr!("Only {} can pause and skip", first_name(host)),
     };
-    let summary = match view.host_due.filter(|_| view.host_away) {
-        Some(due) => tr!(
-            "Waiting for {} to come back… {}",
-            host,
-            minutes(due.saturating_duration_since(now))
-        ),
-        None if view.host_away => tr!("Waiting for {} to come back…", host),
-        None => trn!("{n} listening · {}" | "{n} listening · {}" % n, who),
-    };
-    let sit_out = match (&view.sitting_out, view.rejoin_due) {
+    trn!("{n} listening · {}" | "{n} listening · {}" % n, who)
+}
+
+fn sit_out_text(view: &TogetherView, now: Instant) -> String {
+    match (&view.sitting_out, view.rejoin_due) {
         (Some(SitOut::Looking), _) => {
             tr!("Not available in your country. Looking for another copy…").to_string()
         }
@@ -467,12 +499,6 @@ fn texts(view: &TogetherView, host: &str, now: Instant) -> Texts {
         ),
         (Some(SitOut::NoCopy), None) => tr!("You'll rejoin at the next song.").to_string(),
         (None, _) => String::new(),
-    };
-    Texts {
-        pill,
-        title,
-        summary,
-        sit_out,
     }
 }
 
@@ -570,7 +596,7 @@ pub fn notice(ctx: &Ctx, notice: TogetherNotice) {
             |c| c.send(Action::Together(TogetherAction::Rejoin)),
         ),
         TogetherNotice::HostControls => {
-            let host = SHOWN.with(|s| s.borrow().view.as_ref().map(host_name));
+            let host = SHOWN.with(|s| s.borrow().view.as_ref().map(|v| host_name(v).to_string()));
             let host = host.unwrap_or_else(|| tr!("Host").to_string());
             toast::show(ctx, &tr!("Only {} can pause and skip", host));
         }
