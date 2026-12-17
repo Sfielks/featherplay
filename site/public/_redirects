@@ -1,0 +1,4 @@
+# Rewrites (Cloudflare Workers static assets, status 200: the address stays, this file
+# serves). A Listen together link, /join/ABCD-2345, gets the join page; the page reads the code
+# from the address itself (src/scripts/join.ts).
+/join/* /join 200
