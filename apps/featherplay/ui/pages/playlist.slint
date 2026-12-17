@@ -465,7 +465,7 @@ export component PlaylistPage inherits Rectangle {
             x: root.pad;
             y: root.rows-top + Theme.s2;
             width: root.width - 2 * root.pad;
-            text: @tr("No songs in this playlist hold “{}”.", PlaylistData.find);
+            text: @tr("No songs match “{}”", PlaylistData.find);
             color: Theme.text2;
         }
         // Over the room the first row leaves under the header, moving with the scroll.
