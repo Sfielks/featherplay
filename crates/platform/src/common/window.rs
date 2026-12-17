@@ -1,6 +1,7 @@
 //! What the window functions take and give on every OS: a plain colour, a screen
 //! rectangle, the taskbar, a system backdrop, the window in front, the monitors, a window's restored bounds, the
-//! entry of an `.ico` for a size, and what a point of the window's own title bar is. The window
+//! entry of an `.ico` for a size, what a point of the window's own title bar is, and which edge
+//! of a frameless window a point resizes. The window
 //! itself, `Handle`, is each OS's own.
 
 use crate::window::Handle;
@@ -165,9 +166,86 @@ pub fn title_hit(bar: &TitleBar, x: i32, y: i32, edge: i32) -> TitleHit {
     }
 }
 
+/// An edge or corner of a window the app sizes itself, by the band inside its edges
+/// (`resize_edge`): where a frameless window on Linux resizes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeEdge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+/// Which edge of a `width` by `height` window the point `(x, y)` resizes, all in physical
+/// pixels from its top left: within `band` of an edge, and within `corner` of a corner along
+/// either edge it meets (a corner takes the points near it on both of its edges, so it's
+/// easier to hit than the band alone). None inside the band, or outside the window.
+pub fn resize_edge(
+    width: i32,
+    height: i32,
+    x: i32,
+    y: i32,
+    band: i32,
+    corner: i32,
+) -> Option<ResizeEdge> {
+    if x < 0 || y < 0 || x >= width || y >= height || band <= 0 {
+        return None;
+    }
+    let corner = corner.max(band);
+    let (left, right) = (x < band, x >= width - band);
+    let (top, bottom) = (y < band, y >= height - band);
+    if !(left || right || top || bottom) {
+        return None;
+    }
+    let near_left = x < corner;
+    let near_right = x >= width - corner;
+    let near_top = y < corner;
+    let near_bottom = y >= height - corner;
+    Some(match () {
+        _ if (top || left) && near_top && near_left => ResizeEdge::NorthWest,
+        _ if (top || right) && near_top && near_right => ResizeEdge::NorthEast,
+        _ if (bottom || left) && near_bottom && near_left => ResizeEdge::SouthWest,
+        _ if (bottom || right) && near_bottom && near_right => ResizeEdge::SouthEast,
+        _ if top => ResizeEdge::North,
+        _ if bottom => ResizeEdge::South,
+        _ if left => ResizeEdge::West,
+        _ => ResizeEdge::East,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_band_resizes_and_the_corners_reach_along_both_edges() {
+        let at = |x, y| resize_edge(1100, 800, x, y, 6, 16);
+        assert_eq!(at(500, 400), None);
+        assert_eq!(at(500, 0), Some(ResizeEdge::North));
+        assert_eq!(at(500, 5), Some(ResizeEdge::North));
+        assert_eq!(at(500, 6), None);
+        assert_eq!(at(500, 799), Some(ResizeEdge::South));
+        assert_eq!(at(500, 794), Some(ResizeEdge::South));
+        assert_eq!(at(0, 400), Some(ResizeEdge::West));
+        assert_eq!(at(1099, 400), Some(ResizeEdge::East));
+        // A corner reaches 16 px along each of its edges, inside the band only.
+        assert_eq!(at(0, 0), Some(ResizeEdge::NorthWest));
+        assert_eq!(at(15, 2), Some(ResizeEdge::NorthWest));
+        assert_eq!(at(2, 15), Some(ResizeEdge::NorthWest));
+        assert_eq!(at(16, 2), Some(ResizeEdge::North));
+        assert_eq!(at(10, 10), None);
+        assert_eq!(at(1099, 0), Some(ResizeEdge::NorthEast));
+        assert_eq!(at(1090, 799), Some(ResizeEdge::SouthEast));
+        assert_eq!(at(3, 790), Some(ResizeEdge::SouthWest));
+        // Outside the window, or no band: nothing.
+        assert_eq!(at(-1, 400), None);
+        assert_eq!(at(1100, 400), None);
+        assert_eq!(resize_edge(1100, 800, 0, 0, 0, 16), None);
+    }
 
     /// A 1100 px window at 150 %: the bar 72 px, the buttons 69 px each from 893, Back and the
     /// search field in it.

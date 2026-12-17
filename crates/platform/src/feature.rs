@@ -88,8 +88,9 @@ pub fn supports(feature: Feature) -> bool {
 /// false until `tray::Tray::new` has put one there, and false again if the watcher goes;
 /// placing the mini player, global hotkeys and desktop lyrics only in an X11 session (Wayland allows
 /// neither); the update in place only in a copy that runs from an AppImage
-/// (`installer::appimage`). The sign-in has no window of the app's own on Linux: there's no
-/// WebView2.
+/// (`installer::appimage`). The app's own title bar always: the window goes frameless and the
+/// app moves and sizes it (the app's `title_bar`). The sign-in has no window of the app's own
+/// on Linux: there's no WebView2.
 #[cfg(target_os = "linux")]
 pub fn supports(feature: Feature) -> bool {
     match feature {
@@ -101,10 +102,12 @@ pub fn supports(feature: Feature) -> bool {
             crate::window::x11_session()
         }
         Feature::InPlaceUpdate => crate::installer::appimage().is_some(),
+        // The app moves and sizes the frameless window itself, through winit (the app's
+        // `title_bar`): nothing here but this answer.
+        Feature::OwnTitleBar => true,
         Feature::TaskbarButtons
         | Feature::WebViewSignIn
         | Feature::TitleBarColour
-        | Feature::OwnTitleBar
         | Feature::Backdrop => false,
     }
 }
@@ -183,6 +186,10 @@ mod tests {
                     Feature::MiniPlayerPlacement,
                 ];
                 assert_eq!(supports(feature), has.contains(&feature), "{feature:?}");
+                continue;
+            }
+            if cfg!(target_os = "linux") && feature == Feature::OwnTitleBar {
+                assert!(supports(feature));
                 continue;
             }
             assert_eq!(supports(feature), cfg!(windows), "{feature:?}");

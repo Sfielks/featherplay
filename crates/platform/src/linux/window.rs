@@ -108,8 +108,9 @@ pub fn dark_mode(_h: Handle, _dark: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// What the app draws of the window buttons and the window: never asked for here, where the
-/// desktop draws the title bar (`Feature::OwnTitleBar`).
+/// What the app draws of the window buttons and the window. Never reported from here: on Linux
+/// the app's own title bar runs through winit in the app (its `title_bar`), which this crate
+/// doesn't use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptionState {
     pub hover: Option<CaptionButton>,
@@ -118,7 +119,8 @@ pub struct CaptionState {
     pub maximised: bool,
 }
 
-/// Always an error: `Feature::OwnTitleBar` isn't supported here; the desktop's title bar stays.
+/// Always an error: on Linux the app makes the window frameless and moves and sizes it through
+/// winit itself (its `title_bar`); there's no window procedure here to hook.
 pub fn own_title_bar(
     _h: Handle,
     _on: bool,
@@ -126,12 +128,12 @@ pub fn own_title_bar(
     _bar: impl Fn() -> TitleBar + 'static,
     _changed: impl Fn(CaptionState) + 'static,
 ) -> Result<(), String> {
-    Err(Unsupported(Feature::OwnTitleBar).to_string())
+    Err("the window's own title bar is the app's on Linux".into())
 }
 
 /// Always an error, as `own_title_bar`.
 pub fn set_own_title_bar(_h: Handle, _on: bool) -> Result<(), String> {
-    Err(Unsupported(Feature::OwnTitleBar).to_string())
+    Err("the window's own title bar is the app's on Linux".into())
 }
 
 /// No contrast theme is read here yet.
@@ -139,7 +141,7 @@ pub fn contrast() -> Option<Contrast> {
     None
 }
 
-/// Does nothing: the desktop's title bar has the window buttons.
+/// Does nothing: the app's winit glue presses the window buttons on Linux (its `title_bar`).
 pub fn caption_button(_h: Handle, _button: CaptionButton) {}
 
 /// Nothing to do: the window is opaque already.
@@ -212,6 +214,19 @@ pub fn bring_forward(h: Handle) {
             .and_then(x11::activate)
     {
         log::warn!("bring forward: {e}");
+    }
+}
+
+/// Opens the window manager's window menu for `h` at `(x, y)` on the screen (physical
+/// pixels), for the app's own title bar on X11 (`x11::window_menu`). On Wayland winit asks the
+/// compositor itself (`show_window_menu`), so this does nothing there.
+pub fn window_menu(h: Handle, x: i32, y: i32) {
+    if let Window::X11(w) = h.0
+        && let Err(e) = u32::try_from(w)
+            .map_err(|_| "not an X11 window id".to_string())
+            .and_then(|w| x11::window_menu(w, x, y))
+    {
+        log::warn!("window menu: {e}");
     }
 }
 

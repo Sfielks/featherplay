@@ -2,7 +2,7 @@
 //! connection of its own made for each question (rare): the pointer, the monitors (RandR), the
 //! work area the window manager leaves beside its panels (`_NET_WORKAREA`), and the scale
 //! winit gives windows (`WINIT_X11_SCALE_FACTOR`, else `Xft.dpi`). And bringing a window back
-//! (`activate`).
+//! (`activate`), and the window menu of the app's own title bar (`window_menu`).
 
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
@@ -52,6 +52,31 @@ pub fn activate(window: Window) -> Result<(), String> {
     let pager = 2;
     let event = ClientMessageEvent::new(32, window, active, [pager, x11rb::CURRENT_TIME, 0, 0, 0]);
     conn.map_window(window).map_err(|e| e.to_string())?;
+    conn.send_event(
+        false,
+        root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    )
+    .map_err(|e| e.to_string())?;
+    conn.flush().map_err(|e| e.to_string())
+}
+
+/// Asks the window manager for `window`'s window menu at `(x, y)` on the screen, as GTK's
+/// client-side title bars do (`_GTK_SHOW_WINDOW_MENU`, the core pointer's device 0): Mutter
+/// and Marco answer it; a window manager that doesn't know the message ignores it.
+pub fn window_menu(window: Window, x: i32, y: i32) -> Result<(), String> {
+    let (conn, root) = connect()?;
+    let show = conn
+        .intern_atom(false, b"_GTK_SHOW_WINDOW_MENU")
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .atom;
+    // Coordinates travel as the message's 32-bit words.
+    let event = ClientMessageEvent::new(32, window, show, [0, x as u32, y as u32, 0, 0]);
+    conn.ungrab_pointer(x11rb::CURRENT_TIME)
+        .map_err(|e| e.to_string())?;
     conn.send_event(
         false,
         root,
