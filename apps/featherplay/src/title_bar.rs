@@ -146,33 +146,37 @@ pub fn colours(ui: &AppWindow, window: &dyn NativeWindow) {
 
 /// The row as the hit test reads it, physical pixels: its controls (`caption-hits`) and the
 /// window buttons at the right (on Linux 8 px in from the edge, `caption-pad`, which counts as
-/// Close's). Asked on pointer moves inside the bar (points below `top-bar-h` return
-/// `HTCLIENT` in the window procedure without calling this; Linux's filter asks on every
-/// move): the controls go into one allocation of the size they need, rather than a list grown
-/// as they come.
+/// Close's). Asked on pointer moves inside the bar (points below `top-bar-h` return `HTCLIENT`
+/// in the window procedure on Windows and `Spot::App` on Linux without reading this).
 fn bar(ui: &AppWindow) -> TitleBar {
+    let mut out = TitleBar::default();
+    fill_bar(ui, &mut out);
+    out
+}
+
+/// Fills `out` with the row's hit-test geometry, reusing `out.controls`'s buffer so moves
+/// inside the title bar don't allocate.
+pub(crate) fn fill_bar(ui: &AppWindow, out: &mut TitleBar) {
     let window = ui.window();
     let scale = window.scale_factor();
     let px = |l: f32| (l * scale).round() as i32;
     let theme = ui.global::<Theme>();
     let hits = ui.get_caption_hits();
     let pairs = hits.row_count() / 2;
-    let mut controls = Vec::with_capacity(pairs);
+    out.controls.clear();
+    out.controls.reserve(pairs);
     for i in 0..pairs {
         if let (Some(x), Some(w)) = (hits.row_data(2 * i), hits.row_data(2 * i + 1))
             && w > 0.0
         {
-            controls.push((px(x), px(x + w)));
+            out.controls.push((px(x), px(x + w)));
         }
     }
     let width = window.size().width as f32 / scale;
     let button = theme.get_caption_w();
-    TitleBar {
-        height: px(theme.get_top_bar_h()),
-        buttons_x: px(width - theme.get_caption_pad() - 3.0 * button),
-        button_w: px(button),
-        controls,
-    }
+    out.height = px(theme.get_top_bar_h());
+    out.buttons_x = px(width - theme.get_caption_pad() - 3.0 * button);
+    out.button_w = px(button);
 }
 
 /// The window buttons' states, the window's, and a contrast theme's colours, in the row.

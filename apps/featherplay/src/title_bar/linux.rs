@@ -11,11 +11,11 @@
 //! draws a title bar of its own above the window: then the row gives the window buttons up
 //! (`Frame.own-bar` off, as Settings' System), so there's never a second set.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
 use featherplay_platform::window::{
-    self, CaptionButton, ResizeEdge, TitleHit, resize_edge, title_hit,
+    self, CaptionButton, ResizeEdge, TitleBar, TitleHit, resize_edge, title_hit,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::ComponentHandle;
@@ -26,7 +26,7 @@ use slint::winit_030::winit::dpi::PhysicalPosition;
 use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
 use slint::winit_030::winit::window::{CursorIcon, ResizeDirection};
 
-use crate::ui::{AppWindow, Frame, Immersive};
+use crate::ui::{AppWindow, Frame, Immersive, Theme};
 
 /// The band inside the window's edges that sizes it, and how far a corner reaches along each
 /// of its edges, logical pixels. GNOME on Wayland leaves no frame outside the window to grab.
@@ -64,10 +64,11 @@ enum Spot {
 }
 
 /// The pointer filter's state between events.
-#[derive(Default)]
 pub struct Pointer {
     /// The resize edge whose pointer shape is up.
     edge: Cell<Option<ResizeEdge>>,
+    /// The window button last pushed to `Frame.caption-hover` (-1 for none).
+    hover: Cell<i32>,
     /// The pointer is on a window button or an edge: the app's hover was taken away
     /// (`PointerExited`) as it came in.
     away: Cell<bool>,
@@ -77,9 +78,57 @@ pub struct Pointer {
     last: Cell<Option<(Instant, (i32, i32))>>,
     /// Where the pointer is, physical pixels in the window.
     at: Cell<(i32, i32)>,
+    /// Whether this window is an X11 one (queried once).
+    x11: Cell<Option<bool>>,
+    /// Reusable title-bar hit-test geometry, avoiding per-move allocations inside the bar.
+    bar: RefCell<TitleBar>,
+}
+
+impl Default for Pointer {
+    fn default() -> Self {
+        Self {
+            edge: Cell::new(None),
+            hover: Cell::new(-1),
+            away: Cell::new(false),
+            down: Cell::new(None),
+            last: Cell::new(None),
+            at: Cell::new((0, 0)),
+            x11: Cell::new(None),
+            bar: RefCell::new(TitleBar::default()),
+        }
+    }
 }
 
 impl Pointer {
+    /// Whether `event` is one the title bar inspects: skips `Weak::upgrade()` and Slint
+    /// global lookups on `RedrawRequested`, `MouseWheel`, `KeyboardInput`, etc.
+    pub fn wants(event: &WindowEvent) -> bool {
+        matches!(
+            event,
+            WindowEvent::Focused(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::Moved(_)
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::MouseInput { .. }
+        )
+    }
+
+    fn is_x11(&self, window: &slint::Window) -> bool {
+        if let Some(known) = self.x11.get() {
+            return known;
+        }
+        let known = x11(window);
+        self.x11.set(Some(known));
+        known
+    }
+
+    fn set_hover(&self, frame: &Frame<'_>, next: i32) {
+        if self.hover.replace(next) != next {
+            frame.set_caption_hover(next);
+        }
+    }
+
     /// Handles `event` if it's the title bar's: `Some` with what winit should do with it,
     /// `None` to pass it on to the rest of the filter and to Slint.
     pub fn event(
@@ -98,24 +147,30 @@ impl Pointer {
                 if let Some(max) = window.with_winit_window(|w| w.is_maximized()) {
                     frame.set_maximised(max);
                 }
-                check_frame(ui, window);
+                if frame.get_bare() && self.is_x11(window) {
+                    check_frame(ui, window);
+                }
                 return None;
             }
             _ => {}
         }
         if !frame.get_bare() {
+            self.hover.set(-1);
             return None;
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let at = (position.x as i32, position.y as i32);
                 self.at.set(at);
-                let spot = spot(ui, window, at);
+                let spot = self.spot(ui, window, at);
                 self.shape(window, spot);
-                frame.set_caption_hover(match spot {
-                    Spot::Button(b) => index(b),
-                    _ => -1,
-                });
+                self.set_hover(
+                    &frame,
+                    match spot {
+                        Spot::Button(b) => index(b),
+                        _ => -1,
+                    },
+                );
                 let ours = matches!(spot, Spot::Edge(_) | Spot::Button(_));
                 if ours && !self.away.replace(true) {
                     // The control under the pointer before it came here loses its hover.
@@ -127,7 +182,7 @@ impl Pointer {
                 ours.then_some(EventResult::PreventDefault)
             }
             WindowEvent::CursorLeft { .. } => {
-                frame.set_caption_hover(-1);
+                self.set_hover(&frame, -1);
                 self.shape(window, Spot::App);
                 self.away.set(false);
                 None
@@ -148,7 +203,7 @@ impl Pointer {
     ) -> Option<EventResult> {
         let frame = ui.global::<Frame>();
         let at = self.at.get();
-        let spot = spot(ui, window, at);
+        let spot = self.spot(ui, window, at);
         if state == ElementState::Released {
             if button != MouseButton::Left {
                 return (spot == Spot::Drag).then_some(EventResult::PreventDefault);
@@ -189,7 +244,7 @@ impl Pointer {
                     }
                 }
             }
-            (Spot::Drag, MouseButton::Right) => window_menu(window, at),
+            (Spot::Drag, MouseButton::Right) => window_menu(window, at, self.is_x11(window)),
             _ => return None,
         }
         Some(EventResult::PreventDefault)
@@ -207,27 +262,34 @@ impl Pointer {
         let icon = edge.map_or(CursorIcon::Default, cursor);
         window.with_winit_window(|w| w.set_cursor(icon));
     }
-}
 
-/// What the point `at` (physical pixels in the window) is: an edge while the window is
-/// neither maximised nor in full screen, else what the row's hit test says.
-fn spot(ui: &AppWindow, window: &slint::Window, at: (i32, i32)) -> Spot {
-    if ui.global::<Immersive>().get_active() || window.is_fullscreen() {
-        return Spot::App;
-    }
-    let size = window.size();
-    let (w, h) = (size.width as i32, size.height as i32);
-    let scale = window.scale_factor();
-    let px = |l: f32| (l * scale).round() as i32;
-    if !window.is_maximized()
-        && let Some(edge) = resize_edge(w, h, at.0, at.1, px(BAND), px(CORNER))
-    {
-        return Spot::Edge(edge);
-    }
-    match title_hit(&super::bar(ui), at.0, at.1, 0) {
-        TitleHit::Drag | TitleHit::Top => Spot::Drag,
-        TitleHit::Button(b) => Spot::Button(b),
-        TitleHit::Client => Spot::App,
+    /// What the point `at` (physical pixels in the window) is: an edge while the window is
+    /// neither maximised nor in full screen, else what the row's hit test says. Points below
+    /// the bar return `Spot::App` without reading `caption-hits`.
+    fn spot(&self, ui: &AppWindow, window: &slint::Window, at: (i32, i32)) -> Spot {
+        if ui.global::<Immersive>().get_active() || window.is_fullscreen() {
+            return Spot::App;
+        }
+        let size = window.size();
+        let (w, h) = (size.width as i32, size.height as i32);
+        let scale = window.scale_factor();
+        let px = |l: f32| (l * scale).round() as i32;
+        if !window.is_maximized()
+            && let Some(edge) = resize_edge(w, h, at.0, at.1, px(BAND), px(CORNER))
+        {
+            return Spot::Edge(edge);
+        }
+        let bar_h = px(ui.global::<Theme>().get_top_bar_h());
+        if at.1 < 0 || at.1 >= bar_h {
+            return Spot::App;
+        }
+        let mut bar = self.bar.borrow_mut();
+        super::fill_bar(ui, &mut bar);
+        match title_hit(&bar, at.0, at.1, 0) {
+            TitleHit::Drag | TitleHit::Top => Spot::Drag,
+            TitleHit::Button(b) => Spot::Button(b),
+            TitleHit::Client => Spot::App,
+        }
     }
 }
 
@@ -255,8 +317,8 @@ pub fn act(window: &slint::Window, button: CaptionButton) {
 }
 
 /// The desktop's window menu at `at` (physical pixels in the window).
-fn window_menu(window: &slint::Window, at: (i32, i32)) {
-    if x11(window) {
+fn window_menu(window: &slint::Window, at: (i32, i32), is_x11: bool) {
+    if is_x11 {
         let Some(h) = crate::shell::handle(window) else {
             return;
         };
@@ -285,9 +347,6 @@ fn x11(window: &slint::Window) -> bool {
 /// (GNOME has no server-side frames; KDE honours the request), and winit doesn't say if one
 /// didn't. WSLg's Weston is one that frames anyway (a 21 px strip over 38 px of shadow).
 fn check_frame(ui: &AppWindow, window: &slint::Window) {
-    if !ui.global::<Frame>().get_bare() || !x11(window) {
-        return;
-    }
     let Some(Some(strip)) = window.with_winit_window(|w| {
         let top = w.inner_position().ok()?.y - w.outer_position().ok()?.y;
         Some(title_strip(

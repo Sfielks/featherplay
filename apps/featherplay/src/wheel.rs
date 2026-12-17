@@ -319,7 +319,8 @@ pub fn install(ui: &AppWindow) {
     let title_bar = crate::title_bar::Pointer::default();
     ui.window().on_winit_window_event(move |window, event| {
         #[cfg(target_os = "linux")]
-        if let Some(ui) = weak.upgrade()
+        if crate::title_bar::Pointer::wants(event)
+            && let Some(ui) = weak.upgrade()
             && let Some(done) = title_bar.event(&ui, window, event)
         {
             return done;

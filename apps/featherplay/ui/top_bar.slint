@@ -970,7 +970,8 @@ component CaptionButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { Frame.caption(root.index); }
-    if Frame.bare: Rectangle {
+    Rectangle {
+        visible: Frame.bare;
         width: Theme.caption-dot;
         height: Theme.caption-dot;
         border-radius: self.width / 2;
