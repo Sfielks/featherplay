@@ -228,6 +228,8 @@ Notable changes to featherplay, newest first. The format follows
   instead of lost when another program (an antivirus or a sync tool) held the file just then.
 - **Blocking an artist just before quitting sticks**: quit now waits (up to 3 s) for the saves
   still queued, so the block, a play just counted or a song's silences aren't lost with it.
+- **A long Liked songs or Library list shows what loaded** when one of its later pages fails
+  on a network blip, instead of nothing; the log says where the list was cut.
 
 ## [0.10.2] - 2026-12-14
 

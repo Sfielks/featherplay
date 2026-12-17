@@ -441,7 +441,8 @@ impl YtMusic {
     /// read as it comes (`PlaylistPaging`). Our own paging: ytmapi-rs's stream finds the next
     /// token by parsing the page with its typed parser, so a page it can't read silently ends
     /// the list there. A mix's pages never run out of tokens; `PlaylistPaging` tells where
-    /// its list ends. A signed-out first page is `AuthExpired` and nothing more is fetched.
+    /// its list ends. A signed-out first page is `AuthExpired` and nothing more is fetched;
+    /// a later page that fails ends the list with the songs so far (`so_far`).
     pub async fn liked_songs(&self) -> Result<Vec<Track>, ApiError> {
         self.account()?;
         let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw("VLLM"));
@@ -449,10 +450,16 @@ impl YtMusic {
         let mut paging = convert::PlaylistPaging::default();
         let mut page = paging.read_as(&self.account_read(&base).await?, true)?;
         let mut tracks = std::mem::take(&mut page.tracks);
-        while let Some(t) = page.token.take()
-            && paging.pages() < MAX_PAGES
-        {
-            page = paging.read(&self.account_read(&base.next(t)).await?)?;
+        while let Some(t) = page.token.take() {
+            if paging.pages() >= MAX_PAGES {
+                capped("liked songs", tracks.len());
+                break;
+            }
+            let next = async { paging.read(&self.account_read(&base.next(t)).await?) }.await;
+            match next {
+                Ok(next) => page = next,
+                Err(e) => return so_far(tracks, paging.pages(), e, "liked songs"),
+            }
             tracks.append(&mut page.tracks);
         }
         Ok(tracks)
@@ -1229,8 +1236,8 @@ impl YtMusic {
     /// one after another, at most `MAX_PAGES`, each read by `read` (its raw JSON and its
     /// index) as it comes. Our own paging: ytmapi-rs's stream finds the next token with its
     /// typed parser, so a row it can't read silently ended the list there. A signed-out first
-    /// page is `AuthExpired` and nothing more is fetched; a page that doesn't read ends it
-    /// with its error.
+    /// page is `AuthExpired` and nothing more is fetched; a later page that fails or doesn't
+    /// read ends the list with the rows so far (`so_far`).
     async fn library_pages<T>(
         &self,
         base: Post<'_>,
@@ -1243,16 +1250,43 @@ impl YtMusic {
         let mut items = first.items?;
         let mut token = first.token;
         let mut pages = 1;
-        while let Some(t) = token.take()
-            && pages < MAX_PAGES
-        {
-            let page = read(&self.account_read(&base.next(t)).await?, pages);
+        while let Some(t) = token.take() {
+            if pages >= MAX_PAGES {
+                capped("a library list", items.len());
+                break;
+            }
+            let page = match self.account_read(&base.next(t)).await {
+                Ok(raw) => read(&raw, pages),
+                Err(e) => return so_far(items, pages, e, "a library list"),
+            };
             pages += 1;
-            items.extend(page.items?);
+            match page.items {
+                Ok(more) => items.extend(more),
+                Err(e) => return so_far(items, pages - 1, e, "a library list"),
+            }
             token = page.token;
         }
         Ok(items)
     }
+}
+
+/// A continuation page of a long list failed after `pages` pages: the rows so far stand
+/// rather than none (the log says the list is cut), unless the session expired.
+fn so_far<T>(items: Vec<T>, pages: usize, e: ApiError, what: &str) -> Result<Vec<T>, ApiError> {
+    if matches!(e, ApiError::AuthExpired) {
+        return Err(e);
+    }
+    log::warn!(
+        "ytm: page {} of {what} failed ({e}); showing the first {} rows",
+        pages + 1,
+        items.len()
+    );
+    Ok(items)
+}
+
+/// A list longer than `MAX_PAGES` pages: said in the log, as it's cut there.
+fn capped(what: &str, rows: usize) {
+    log::warn!("ytm: {what} has more than {MAX_PAGES} pages; showing the first {rows} rows");
 }
 
 /// The request for a playlist's first page; its continuations are asked with the same.
@@ -1343,4 +1377,20 @@ where
         }
     }
     Ok(rest.pages())
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_later_page_keeps_the_rows_so_far_unless_signed_out() {
+        let rows = vec![1, 2, 3];
+        let net = ApiError::Network("reset".into());
+        assert_eq!(so_far(rows.clone(), 1, net, "x").unwrap(), rows);
+        assert!(matches!(
+            so_far(rows, 1, ApiError::AuthExpired, "x"),
+            Err(ApiError::AuthExpired)
+        ));
+    }
 }
