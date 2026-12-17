@@ -29,9 +29,14 @@ export component MenuPanel inherits Rectangle {
         duration: !Theme.moving ? 0ms : root.open ? Theme.t-unfold : Theme.t-fast;
         easing: root.open ? Curves.ease-out : Curves.ease-drawer;
     }
-    // Eased only once unfolded, so the content's height at opening isn't an animation.
+    // Eased only once unfolded, so the content's height at opening isn't an animation, and
+    // never without motion: there a row the menu's owner adds as it opens (Block artist, set
+    // from Rust after `open`) is in the frame that shows it.
     property <length> content-h: root.full-h;
-    animate content-h { duration: root.reveal >= 1 ? Theme.t-menu : 0ms; easing: Curves.ease-out; }
+    animate content-h {
+        duration: Theme.moving && root.reveal >= 1 ? Theme.t-menu : 0ms;
+        easing: Curves.ease-out;
+    }
     // The panel keeps its full size while it shows, so what's inside lays out once; the card
     // in it unfolds. Folded, it takes no room: hidden, a change of its size still repaints
     // its box, and the closed lyrics menu's height following its content (the Timing row
