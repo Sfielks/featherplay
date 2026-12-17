@@ -125,7 +125,7 @@ fn hovering_an_option_lights_the_part_of_the_card_it_changes() {
     // Tall enough for every option above the player bar whatever the body font: in Noto Sans
     // (Linux without Segoe UI) "Status text" sat under the bar at 3400, and the cards by topic
     // took it under the bar at 4000.
-    let scene = settings(1568, 5200);
+    let scene = settings(1568, 5700);
     let data = scene.ui.global::<SettingsData>();
     assert_eq!(data.get_discord_lit(), DiscordPart::None);
 
@@ -181,7 +181,7 @@ fn the_card_shows_the_account_picture_while_signed_in() {
     // Art for every fixture thumbnail, so the fixture account has a photo, as the sidebar's
     // account row shows it.
     crate::support::fixture_covers();
-    let scene = settings(1568, 4500);
+    let scene = settings(1568, 5000);
     assert!(
         shown(&scene, "Your profile picture").is_some(),
         "the card's avatar isn't the account's picture"
@@ -199,7 +199,7 @@ fn the_card_shows_the_account_picture_while_signed_in() {
 #[test]
 fn the_discord_group_ends_with_its_rows() {
     // Tall enough for the Local API group under Discord.
-    let scene = settings(1568, 5400);
+    let scene = settings(1568, 5900);
     let discord = panel(&scene, "Discord");
     let local_api = panel(&scene, "Local API");
     assert!(
@@ -234,7 +234,7 @@ fn the_discord_group_ends_with_its_rows() {
 #[test]
 fn a_narrow_window_has_the_options_without_the_card() {
     // 1100 wide: the page is 860 px, too narrow for both side by side.
-    let scene = settings(1100, 4500);
+    let scene = settings(1100, 5000);
     assert!(
         shown(&scene, "Discord preview").is_none()
             && shown(&scene, "Preview · how friends see you").is_none(),
@@ -259,7 +259,7 @@ fn a_narrow_window_has_the_options_without_the_card() {
 #[test]
 fn a_search_shows_the_rows_found_without_the_card() {
     // Tall enough for the whole Discord group on screen (as the hover test).
-    let scene = settings(1568, 4800);
+    let scene = settings(1568, 5300);
     assert!(
         shown(&scene, "Discord preview").is_some(),
         "no card to start with"
@@ -293,7 +293,7 @@ fn the_card_sits_beside_the_options_from_the_default_window_size_up() {
     // 1280 wide is the size the window opens at: the page is 1040 px past the sidebar. And
     // at every width from there up, the ones where the section index has come in and taken
     // its room from the column too, and 1568, the wide window of the snapshots.
-    let height = 4900;
+    let height = 5400;
     let scene = settings(1280, height);
     let w = scene.ui.window();
     for width in (1280..=1600).step_by(20).chain([1568]) {
@@ -401,7 +401,7 @@ fn the_card_keeps_its_end_on_the_page_in_a_short_window() {
 
 #[test]
 fn custom_app_id_validates_and_updates_the_preview_card() {
-    let scene = settings(1568, 5200);
+    let scene = settings(1568, 5700);
     let data = scene.ui.global::<SettingsData>();
 
     // Visible even when Discord is off and unavailable (e.g. a build without a compiled-in ID).
@@ -450,7 +450,7 @@ fn send_key(scene: &Scene, text: &str) {
 
 #[test]
 fn custom_app_id_controls_stay_put_and_do_not_error_on_blur() {
-    let scene = settings(1280, 5200);
+    let scene = settings(1280, 5700);
     let data = scene.ui.global::<SettingsData>();
     for width in [1280u32, 1920u32] {
         support::resize(scene.ui.window(), width, 5200);

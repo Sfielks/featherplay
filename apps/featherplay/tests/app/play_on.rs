@@ -9,7 +9,7 @@ use featherplay::controller::{
 };
 use featherplay::snapshot::Scene;
 use featherplay::ui::{PlayOn, Toast};
-use slint::{ComponentHandle, LogicalPosition};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 use crate::support::{self, label};
 
@@ -178,5 +178,26 @@ fn with_find_speakers_off_the_popup_neither_searches_nor_lists_the_network() {
     assert!(
         centre(&scene, "Looking for speakers…").is_none(),
         "the network group shows"
+    );
+}
+
+#[test]
+fn output_device_lists_the_speakers_found_and_plays_on_the_one_picked() {
+    let scene = playing();
+    app::on_event(speakers(SpeakerOutput::ThisPc));
+    scene.settle();
+    let data = scene.ui.global::<featherplay::ui::SettingsData>();
+    let devices = data.get_devices().row_count();
+    let outputs: Vec<String> = data.get_outputs().iter().map(|s| s.to_string()).collect();
+    assert_eq!(&outputs[devices..], ["Living room", "Bedroom TV"]);
+    scene.take_actions();
+    // As Output device's menu does with its pick.
+    data.invoke_pick_device(devices as i32 + 1);
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter().any(
+            |a| matches!(a, Action::Speakers(SpeakerAction::Connect(id)) if id == "uuid:bedroom")
+        ),
+        "{sent:?}"
     );
 }

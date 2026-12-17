@@ -105,7 +105,7 @@ fn in_the_tray_the_note_waits_for_the_window() {
 
 /// Settings at 1100 px with every section made, the build's own Last.fm key in.
 fn settings() -> Scene {
-    let scene = Scene::new(1100, 4000, true, false).expect("scene");
+    let scene = Scene::new(1100, 4500, true, false).expect("scene");
     scene.ui.show().expect("show");
     scene.open("settings").expect("settings");
     scene

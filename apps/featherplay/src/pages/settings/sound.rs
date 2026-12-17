@@ -255,6 +255,7 @@ pub(super) fn pick_device(ctx: &Ctx, i: i32) {
     if let Some(ui) = ctx.window() {
         ui.global::<SettingsData>().set_device_index(i);
     }
+    crate::play_on::outputs_changed(ctx);
     commit(ctx, Change::OutputDevice(device));
 }
 

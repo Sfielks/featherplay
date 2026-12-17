@@ -10,9 +10,9 @@ use crate::support::{click, label};
 
 /// The panel swallows clicks on its padding; a click anywhere else closes the menu. So a
 /// click 3 px inside the panel's left edge, at `y`, tells whether the panel covers `y`.
-/// The menu is opened at 440 (the anchor's bottom), its anchor's top at `top`.
+/// The menu is opened at 480 (the anchor's bottom), its anchor's top at `top`.
 fn panel_covers(w: &slint::Window, menu: &SongMenu, row: &TrackRow, top: f32, y: f32) -> bool {
-    menu.invoke_show(row.clone(), 1000.0, 440.0, top);
+    menu.invoke_show(row.clone(), 1000.0, 480.0, top);
     click(w, LogicalPosition::new(1003.0, y));
     let open = menu.get_open();
     menu.invoke_close();
@@ -23,7 +23,7 @@ fn panel_covers(w: &slint::Window, menu: &SongMenu, row: &TrackRow, top: f32, y:
 fn the_menu_flips_up_rather_than_run_into_the_bar() {
     let _pump = offscreen::install().expect("platform");
     let ui = AppWindow::new().expect("window");
-    ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 900.0));
     ui.global::<Theme>().set_still(true);
     ui.show().expect("show");
     let w = ui.window();
@@ -35,25 +35,25 @@ fn the_menu_flips_up_rather_than_run_into_the_bar() {
         ..Default::default()
     };
 
-    // At 800 px the floating bar starts at 702. Opened at 440, the 315 px menu would end at 755, so it
-    // goes above the anchor instead (125 to 440) and leaves the bar alone.
+    // At 900 px the floating bar starts at 802. Opened at 480, the 396 px menu would end at 876,
+    // so it goes above the anchor instead (84 to 480) and leaves the bar alone.
     assert!(
-        !panel_covers(w, &menu, &row, 440.0, 745.0),
+        !panel_covers(w, &menu, &row, 480.0, 845.0),
         "the menu runs into the bottom bar"
     );
     assert!(
-        panel_covers(w, &menu, &row, 440.0, 300.0),
+        panel_covers(w, &menu, &row, 480.0, 300.0),
         "the menu didn't flip above its anchor"
     );
 
-    // Opened from a row's ⋯ (the row from 384 to 440), it ends at the row's top (69 to 384)
+    // Opened from a row's ⋯ (the row from 424 to 480), it ends at the row's top (28 to 424)
     // and leaves the row, its ⋯ and its duration uncovered.
     assert!(
-        !panel_covers(w, &menu, &row, 384.0, 410.0),
+        !panel_covers(w, &menu, &row, 424.0, 450.0),
         "the flipped menu covers its own row"
     );
     assert!(
-        panel_covers(w, &menu, &row, 384.0, 300.0),
+        panel_covers(w, &menu, &row, 424.0, 300.0),
         "the flipped menu isn't above its row"
     );
 }
@@ -94,8 +94,9 @@ fn song_links_fit_between_dislike_and_add_to_playlist_at_minimum_size() {
         assert_eq!(label::shows(w, "Go to artist"), !artist.is_empty());
         assert_eq!(label::shows(w, "Go to album"), !album.is_empty());
 
-        // Without a play count line the menu fits at full row height.
-        assert_eq!(rect("Copy link").height(), 36.0);
+        // With Play on… and Listen together… the rows give up a few pixels at this size, and
+        // stay a comfortable target.
+        assert!(rect("Copy link").height() >= 30.0);
         let mut end = rect("Dislike").max_y();
 
         if !artist.is_empty() {
