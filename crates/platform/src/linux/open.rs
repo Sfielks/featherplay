@@ -23,19 +23,26 @@ pub fn path(path: &Path) -> Result<(), String> {
     xdg_open(path.as_os_str())
 }
 
+/// How long opening a URL or a folder waits for `xdg-open` to say whether it worked. On a
+/// desktop it doesn't know (i3, sway, Hyprland), or with `$BROWSER` set, xdg-open runs the
+/// browser itself and returns only once that quits: a longer wait counts as opened, and it's
+/// reaped in the background.
+const XDG_OPEN_WAIT: Duration = Duration::from_secs(3);
+
 fn xdg_open(target: &OsStr) -> Result<(), String> {
-    let status = Command::new("xdg-open")
+    run_briefly("xdg-open", target, XDG_OPEN_WAIT)
+}
+
+/// Starts `program target` and waits up to `limit` for it (`wait_briefly`).
+fn run_briefly(program: &str, target: &OsStr, limit: Duration) -> Result<(), String> {
+    let child = Command::new(program)
         .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("xdg-open: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("xdg-open ended with {status}"))
-    }
+        .spawn()
+        .map_err(|e| format!("{program}: {e}"))?;
+    wait_briefly(child, limit).map_err(|e| format!("{program} {e}"))
 }
 
 /// The desktop entry that opens files of `mime` by default (`org.gnome.Software.desktop`), as
@@ -116,6 +123,24 @@ fn wait_briefly(mut child: Child, limit: Duration) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An opener that doesn't return (xdg-open running the browser itself) counts as opened
+    /// once the wait is over; one that fails says so.
+    #[test]
+    fn an_opener_that_stays_open_counts_as_opened_after_the_wait() {
+        let started = Instant::now();
+        let slow = run_briefly("sleep", OsStr::new("10"), Duration::from_millis(200));
+        assert_eq!(slow, Ok(()));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "it waited for the opener"
+        );
+        assert!(run_briefly("false", OsStr::new("x"), Duration::from_secs(5)).is_err());
+        assert_eq!(
+            run_briefly("true", OsStr::new("x"), Duration::from_secs(5)),
+            Ok(())
+        );
+    }
 
     #[test]
     fn gio_names_the_default_app_on_its_first_line() {

@@ -303,6 +303,9 @@ Notable changes to featherplay, newest first. The format follows
   rewrote `mimeapps.list` in place to take its link handler out, so a kill or power cut at that
   moment could lose every default app you'd set. It now writes a new file and swaps it in,
   keeping its permissions and any link to it.
+- **On Linux, opening a link no longer waits for the browser to close**: on desktops `xdg-open`
+  doesn't know (i3, sway, Hyprland), or with `$BROWSER` set, Last.fm's Connect stayed on
+  "Opening..." until you quit the browser you had just approved it in.
 
 ## [0.10.2] - 2026-12-14
 
