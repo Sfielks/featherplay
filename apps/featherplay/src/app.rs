@@ -1129,6 +1129,9 @@ pub struct AppOptions {
     pub autostart: bool,
     /// `--quick-search`: ask the running featherplay to open the quick search box.
     pub quick_search: bool,
+    /// A `featherplay://join/<code>` link: look the room up, for the window to ask "Join
+    /// Ana's room?" (`instance::join_look`).
+    pub join: Option<featherplay_integrations::together::RoomCode>,
 }
 
 /// The app with its window: runs until the window closes, Quit, or Ctrl+C.
@@ -1219,6 +1222,14 @@ pub fn run(opts: Options, app: AppOptions) -> ExitCode {
     #[cfg(target_os = "macos")]
     let _ = TERMINATE_TX.set(tx.downgrade());
     let (action_tx, actions) = mpsc::unbounded_channel::<Action>();
+    // Started by a join link: the controller looks the room up once it runs.
+    if let Some(look) = app
+        .join
+        .as_ref()
+        .and_then(|c| instance::join_look(c.to_number()))
+    {
+        let _ = action_tx.send(look);
+    }
     let link = UiLink {
         commands,
         controls: tx.downgrade(),
@@ -1254,12 +1265,14 @@ pub fn run(opts: Options, app: AppOptions) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Another launch of this home: show the window, as the tray's Show does, or open the
-    // quick search (`--quick-search`), as its key does.
+    // Another launch of this home: show the window, as the tray's Show does, open the
+    // quick search (`--quick-search`), as its key does, or look a join link's room up and
+    // show the window, where "Join Ana's room?" is asked.
+    let join_tx = action_tx.clone();
     let show = match instance::show_message(&instance::key_here()) {
         Ok(message) => Some(session_end::Show {
             message,
-            on_show: Box::new(|ask| {
+            on_show: Box::new(move |ask| {
                 !CLOSING.load(Ordering::Acquire)
                     && match ask {
                         session_end::Ask::Show => {
@@ -1267,6 +1280,12 @@ pub fn run(opts: Options, app: AppOptions) -> ExitCode {
                         }
                         session_end::Ask::QuickSearch => {
                             slint::invoke_from_event_loop(crate::quick_search::pressed)
+                        }
+                        session_end::Ask::Join(code) => {
+                            if let Some(look) = instance::join_look(code) {
+                                let _ = join_tx.send(look);
+                            }
+                            slint::invoke_from_event_loop(|| on_event(UiEvent::ShowWindow))
                         }
                     }
                     .is_ok()

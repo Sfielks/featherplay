@@ -21,8 +21,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, SetLastError,
-    WAIT_ABANDONED, WAIT_OBJECT_0, WIN32_ERROR, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, SetLastError, WAIT_ABANDONED,
+    WAIT_OBJECT_0, WIN32_ERROR,
 };
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -164,10 +164,11 @@ pub fn ask_to_show(key: &str) -> Result<bool, String> {
     ask(key, Ask::Show)
 }
 
-/// Asks the featherplay of this key for `what` (its window, or the quick search), as
-/// `ask_to_show` does.
+/// Asks the featherplay of this key for `what` (its window, the quick search, or a room's
+/// look-up), as `ask_to_show` does.
 pub fn ask(key: &str, what: Ask) -> Result<bool, String> {
     let message = show_message(key)?;
+    let (wparam, lparam) = session_end::ask_params(what);
     let class = HSTRING::from(session_end::CLASS);
     let title = HSTRING::from(session_end::TITLE);
     let mut after: Option<HWND> = None;
@@ -188,8 +189,8 @@ pub fn ask(key: &str, what: Ask) -> Result<bool, String> {
             SendMessageTimeoutW(
                 hwnd,
                 message,
-                WPARAM(session_end::ask_wparam(what)),
-                LPARAM(0),
+                wparam,
+                lparam,
                 SMTO_ABORTIFHUNG,
                 ASK_TIMEOUT_MS,
                 Some(&mut answer),
@@ -308,13 +309,18 @@ mod tests {
         let key = test_key("show");
         let shown = Arc::new(AtomicUsize::new(0));
         let count = shown.clone();
+        let (join_tx, joined) = mpsc::channel();
         session_end::listen(
             || {},
             Some(session_end::Show {
                 message: show_message(&key).expect("register the message"),
                 on_show: Box::new(move |ask| {
-                    if ask == Ask::Show {
-                        count.fetch_add(1, Ordering::SeqCst);
+                    match ask {
+                        Ask::Show => {
+                            count.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Ask::Join(code) => join_tx.send(code).expect("say joined"),
+                        Ask::QuickSearch => {}
                     }
                     true
                 }),
@@ -327,6 +333,12 @@ mod tests {
         // `--quick-search` asks the same window for the box, not for the main window.
         assert!(ask(&key, Ask::QuickSearch).expect("ask"), "no answer");
         assert_eq!(shown.load(Ordering::SeqCst), 1);
+        // A join link's code crosses to the other process whole.
+        assert!(
+            ask(&key, Ask::Join(1_146_228_735)).expect("ask"),
+            "no answer"
+        );
+        assert_eq!(joined.recv().expect("joined"), 1_146_228_735);
     }
 
     #[test]

@@ -8,11 +8,15 @@ pub enum Ask {
     /// Open the quick search box (`featherplay --quick-search`, a desktop's own shortcut
     /// where the app can't hear keys pressed in other apps).
     QuickSearch,
+    /// Look up a listen-together room for the window to ask "Join Ana's room?" (a
+    /// `featherplay://join/<code>` link opened): the room's code as a number below 2^31
+    /// (`RoomCode::to_number` in the integrations crate), which the app checks again.
+    Join(u32),
 }
 
-/// A second launch asking this featherplay to show its window or open the quick search
-/// (`instance`). The window answers `message` with `SHOWN` (on Windows) when `on_show`
-/// returns true, and with 0 otherwise.
+/// A second launch asking this featherplay to show its window, open the quick search or look
+/// up a room (`instance`). The window answers `message` with `SHOWN` (on Windows) when
+/// `on_show` returns true, and with 0 otherwise.
 pub struct Show {
     /// The registered window message that asks.
     pub message: u32,

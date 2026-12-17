@@ -169,7 +169,7 @@ unsafe extern "system" fn window_proc(
             }
             LRESULT(0)
         }
-        _ => match show_answer(msg, wparam) {
+        _ => match show_answer(msg, wparam, lparam) {
             Some(answer) => answer,
             // SAFETY: the arguments this window procedure was called with.
             None => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
@@ -177,18 +177,13 @@ unsafe extern "system" fn window_proc(
     }
 }
 
-/// The answer to a second launch's `Show::message`, which asks in `wparam` (`ask_wparam`);
-/// None for any other message.
-fn show_answer(msg: u32, wparam: WPARAM) -> Option<LRESULT> {
+/// The answer to a second launch's `Show::message`, which asks in `wparam` and `lparam`
+/// (`ask_params`); None for any other message.
+fn show_answer(msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     SHOW.with(|cell| {
         let show = cell.borrow();
         let show = show.as_ref().filter(|s| s.message == msg)?;
-        let ask = if wparam.0 == ask_wparam(Ask::QuickSearch) {
-            Ask::QuickSearch
-        } else {
-            Ask::Show
-        };
-        Some(LRESULT(if (show.on_show)(ask) {
+        Some(LRESULT(if (show.on_show)(asked(wparam, lparam)) {
             SHOWN as isize
         } else {
             0
@@ -196,11 +191,23 @@ fn show_answer(msg: u32, wparam: WPARAM) -> Option<LRESULT> {
     })
 }
 
-/// What a second launch puts in the show message's wParam for `ask`.
-pub fn ask_wparam(ask: Ask) -> usize {
+/// What a second launch puts in the show message's wParam and lParam for `ask`. Releases
+/// before join links sent 0 or 1 in wParam and 0 in lParam.
+pub fn ask_params(ask: Ask) -> (WPARAM, LPARAM) {
     match ask {
-        Ask::Show => 0,
-        Ask::QuickSearch => 1,
+        Ask::Show => (WPARAM(0), LPARAM(0)),
+        Ask::QuickSearch => (WPARAM(1), LPARAM(0)),
+        Ask::Join(code) => (WPARAM(2), LPARAM(code as isize)),
+    }
+}
+
+/// What the show message's parameters ask for: anything unknown, or a join whose lParam
+/// isn't a `u32`, asks for the window.
+fn asked(wparam: WPARAM, lparam: LPARAM) -> Ask {
+    match wparam.0 {
+        1 => Ask::QuickSearch,
+        2 => u32::try_from(lparam.0).map_or(Ask::Show, Ask::Join),
+        _ => Ask::Show,
     }
 }
 
@@ -247,6 +254,24 @@ mod tests {
             )
         };
         result
+    }
+
+    #[test]
+    fn each_ask_reads_back_from_its_message_parameters() {
+        for ask in [
+            Ask::Show,
+            Ask::QuickSearch,
+            Ask::Join(0),
+            Ask::Join(u32::MAX),
+        ] {
+            let (wparam, lparam) = ask_params(ask);
+            assert_eq!(asked(wparam, lparam), ask, "{ask:?}");
+        }
+        // What every release before join links sent for a plain launch.
+        assert_eq!(ask_params(Ask::Show), (WPARAM(0), LPARAM(0)));
+        // Unknown parameters, or a join that isn't a code's number, ask for the window.
+        assert_eq!(asked(WPARAM(7), LPARAM(3)), Ask::Show);
+        assert_eq!(asked(WPARAM(2), LPARAM(-1)), Ask::Show);
     }
 
     #[test]

@@ -24,6 +24,10 @@ pub const JOIN_LINK: &str = "https://featherplay.candygoogy.dev/join/";
 pub const CODE_LETTERS: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ";
 /// The digits a room code uses: no 0 or 1, which read as O and I.
 pub const CODE_DIGITS: &[u8] = b"23456789";
+/// How many room codes there are: 23^4 x 8^4, below 2^31.
+pub const CODE_COUNT: u32 = 23 * 23 * 23 * 23 * 8 * 8 * 8 * 8;
+// A code's number fits in 31 bits, so it crosses as a non-negative window message parameter.
+const _: () = assert!(CODE_COUNT < 1 << 31);
 
 /// A room's code, `ABCD-2345`: four letters of [`CODE_LETTERS`], then four digits of
 /// [`CODE_DIGITS`].
@@ -76,6 +80,37 @@ impl RoomCode {
             return None;
         }
         RoomCode::parse(rest).filter(|c| c.as_str() == rest.to_ascii_uppercase())
+    }
+
+    /// The code as one number below [`CODE_COUNT`], how a second launch hands a join link to
+    /// the running featherplay (Windows passes it in a window message's parameter).
+    pub fn to_number(&self) -> u32 {
+        let digits = self.0.bytes().filter(|&b| b != b'-');
+        digits.enumerate().fold(0, |n, (i, b)| {
+            let set = if i < 4 { CODE_LETTERS } else { CODE_DIGITS };
+            let place = set.iter().position(|&c| c == b).unwrap_or_default();
+            n * set.len() as u32 + place as u32
+        })
+    }
+
+    /// The code `to_number` gave `n`; None for a number no code has.
+    pub fn from_number(n: u32) -> Option<RoomCode> {
+        if n >= CODE_COUNT {
+            return None;
+        }
+        let mut rest = n;
+        let mut chars = [0u8; 8];
+        for i in (0..8).rev() {
+            let set = if i < 4 { CODE_LETTERS } else { CODE_DIGITS };
+            chars[i] = set[(rest % set.len() as u32) as usize];
+            rest /= set.len() as u32;
+        }
+        let (letters, digits) = chars.split_at(4);
+        Some(RoomCode(format!(
+            "{}-{}",
+            String::from_utf8_lossy(letters),
+            String::from_utf8_lossy(digits)
+        )))
     }
 
     pub fn as_str(&self) -> &str {
@@ -612,6 +647,15 @@ mod tests {
         assert_eq!(s.play.track.unwrap().thumbnail, None);
     }
 
+    #[test]
+    fn the_first_and_last_codes_are_the_ends_of_the_numbers() {
+        assert_eq!(RoomCode::from_number(0).unwrap().as_str(), "AAAA-2222");
+        let last = RoomCode::from_number(CODE_COUNT - 1).unwrap();
+        assert_eq!(last.as_str(), "ZZZZ-9999");
+        assert_eq!(last.to_number(), CODE_COUNT - 1);
+        assert_eq!(RoomCode::from_number(CODE_COUNT), None);
+    }
+
     proptest! {
         /// Any argument is a room code only when it's exactly the scheme, the path and a
         /// canonical code.
@@ -623,6 +667,19 @@ mod tests {
                 prop_assert_eq!(code.as_str(), r.to_ascii_uppercase());
             }
             prop_assert_eq!(RoomCode::from_app_link(&rest).is_some(), false);
+        }
+
+        /// Every number below the count is one code and back; none above it is a code.
+        #[test]
+        fn codes_and_numbers_go_both_ways(n in any::<u32>()) {
+            match RoomCode::from_number(n) {
+                Some(code) => {
+                    prop_assert!(n < CODE_COUNT);
+                    prop_assert_eq!(RoomCode::parse(code.as_str()), Some(code.clone()));
+                    prop_assert_eq!(code.to_number(), n);
+                }
+                None => prop_assert!(n >= CODE_COUNT),
+            }
         }
 
         /// A cleaned name is short, has nothing hidden, no edge spaces, and cleans to itself.

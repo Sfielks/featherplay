@@ -5,8 +5,10 @@
 //! One featherplay runs per home (`instance`): starting it again brings the running one's
 //! window up (its other flags are ignored then), or with `--quick-search` opens its quick
 //! search box (what a desktop shortcut runs where the app can't hear keys pressed in other
-//! apps; with none running, featherplay starts as usual). `--snapshot` and `--unregister`
-//! runs don't check.
+//! apps; with none running, featherplay starts as usual), or with a `featherplay://join/<code>`
+//! link looks that listen-together room up for the window to ask "Join Ana's room?" (with
+//! none running, the new one does). Such a launch takes nothing but the link; anything else
+//! under that scheme is ignored. `--snapshot` and `--unregister` runs don't check.
 //!
 //! `--autostart` is how the entry Settings > Window adds starts featherplay when the user
 //! signs in (`autostart`): no focus taken, or no window at all with "Start in the tray".
@@ -46,7 +48,7 @@ use featherplay_controller::diagnostics;
 use featherplay_core::model::TrackId;
 use featherplay_store::{BarVisualizer, ColourTheme, Paths};
 
-const USAGE: &str = "usage: featherplay [--autostart] [--play <videoId>] [--volume <0..1>] [--start-at <secs>] [--timing] [--quick-search]
+const USAGE: &str = "usage: featherplay [--autostart] [--play <videoId>] [--volume <0..1>] [--start-at <secs>] [--timing] [--quick-search] [featherplay://join/<code>]
        featherplay --unregister
        featherplay --snapshot <page> --fixtures [--theme dark|light] [--size WxH] [--scale F] [--queue] [--drawer] [--volume-popup] [--hover X,Y | --press X,Y] [--hold-loading | --hold-error] [--signed-out] [--track N] [--shuffle] [--visualizer blocks|line] [--palette NAME] [--language CODE] --out <png>";
 
@@ -78,7 +80,15 @@ fn parse_args() -> Result<Mode, String> {
     let mut backdrop = 0;
     let mut lang = String::new();
     let mut out: Option<PathBuf> = None;
-    let mut args = std::env::args().skip(1);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(join) = instance::link_launch(&args) {
+        let app = AppOptions {
+            join,
+            ..AppOptions::default()
+        };
+        return Ok(Mode::App(opts, app));
+    }
+    let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -249,7 +259,9 @@ fn main() -> ExitCode {
         Ok(Mode::App(opts, app)) => {
             // Before anything is made: if this home's featherplay is running, it shows its
             // window and this launch ends. The guard stays on this thread until the end.
-            let ask = if app.quick_search {
+            let ask = if let Some(code) = &app.join {
+                instance::Ask::Join(code.to_number())
+            } else if app.quick_search {
                 instance::Ask::QuickSearch
             } else {
                 instance::Ask::Show

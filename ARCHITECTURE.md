@@ -359,11 +359,11 @@ has no palette. Settings' row and gallery are `apps/featherplay/src/pages/settin
 | `featherplay-log` | Appends log lines to the file | `crates/controller/src/diagnostics.rs` |
 | `featherplay-writes` | The saves nobody waits for (the lyrics' choices, listening stats play lines, the sidebar's records: what was opened and played lately, what was removed from Home's Shortcuts and what the pins name; the session's position every 10 s of playback, the whole session when the queue changed), one after another in the order they were made; started by the first | `crates/controller/src/task.rs` |
 | `featherplay-gpu` (Windows, `gpu` build) | Makes the wgpu instance, adapter, device and queue and warms Skia's D3D12 pipelines off the UI thread ahead of the first frame and on restore after the 30 s release | `vendor/i-slint-renderer-skia/wgpu_30_surface.rs` (`prepare_gpu`, called from `apps/featherplay/src/app.rs` and `apps/featherplay/src/memory.rs`) |
-| `featherplay-endsession` | A hidden window that hears Windows' end-of-session messages and second launches (to show the window, or with `--quick-search` to open the quick search box) | `crates/platform/src/windows/session_end.rs` |
+| `featherplay-endsession` | A hidden window that hears Windows' end-of-session messages and second launches (to show the window, with `--quick-search` to open the quick search box, or with a join link to look a room up: the room code's number in the message's lParam) | `crates/platform/src/windows/session_end.rs` |
 | ksni's thread (Linux) | The tray icon's StatusNotifierItem and menu on the session bus; their events go to the main thread with `slint::invoke_from_event_loop` | `crates/platform/src/linux/tray.rs` |
 | global-hotkey's thread (Linux, X11) | The hotkeys' key grabs. global-hotkey takes one event handler per process, so featherplay installs one that looks each press up among the keys registered now (`ROUTES`): the three hotkeys send a `UiCommand`, the quick search's key opens the box | `crates/integrations/src/hotkeys.rs` |
 | `featherplay-signin`, `featherplay-browser-signin`, `featherplay-browser-pipe` | The WebView2 sign-in (Windows), with its own COM apartment and message loop; the browser sign-in and (Windows) its DevTools pipe. The browser sign-in thread starts the browser plainly and waits for the user to close it (15 minutes at most; on Linux until the profile's lock is let go too), then on Windows starts it headless on the same profile with the pipe, and on Linux reads the profile's cookie database from disk | `crates/platform/src/windows/webview.rs`, `apps/featherplay/src/pages/sign_in/browser.rs`, `apps/featherplay/src/pages/sign_in/browser/cdp.rs`, `crates/platform/src/linux/browsers/cookies.rs` |
-| `featherplay-instance`, `featherplay-session-end`, `featherplay-spawner` (Linux) | The single-instance socket, which a second launch asks to show the window or, with `--quick-search`, to open the quick search box; `SIGTERM` and `SIGHUP`, which close the app as Windows' end of session does; the thread the helpers start on, so the kernel ties them to the app | `crates/platform/src/linux/instance.rs`, `crates/platform/src/linux/session_end.rs`, `crates/platform/src/linux/process.rs` |
+| `featherplay-instance`, `featherplay-session-end`, `featherplay-spawner` (Linux) | The single-instance socket, which a second launch asks to show the window, with `--quick-search` to open the quick search box, or with a join link to look a room up (`join` and the code's number, `common::instance::request`); `SIGTERM` and `SIGHUP`, which close the app as Windows' end of session does; the thread the helpers start on, so the kernel ties them to the app | `crates/platform/src/linux/instance.rs`, `crates/platform/src/linux/session_end.rs`, `crates/platform/src/linux/process.rs` |
 
 There are also short-lived threads, such as opening the log folder and registering the app's
 identity. And there are child processes: yt-dlp, Deno, and featherplay itself with
@@ -584,6 +584,16 @@ featherplay. Three parts:
   host skips one only when its room says so and more than half of the guests can't play it
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
   (`suggest_lock`).
+- **Join links** (`apps/featherplay/src/instance.rs`): the Windows installer registers
+  `featherplay://` for the user (`[Registry]` in `packaging/windows/featherplay.iss`) and the
+  Linux desktop file declares `x-scheme-handler/featherplay`, so a link starts featherplay
+  with it as its only argument. A launch with a `featherplay:` argument takes nothing else
+  from its command line (Windows doesn't escape quotes in `"%1"`), and only a strict join
+  link counts (`RoomCode::from_app_link`). A second launch hands the code to the running
+  featherplay as a number below 2^31 (`RoomCode::to_number`, `Ask::Join`): Windows in the show
+  message's lParam, Linux and macOS as `join <10 digits>` on the instance socket. Either way
+  the controller gets `TogetherAction::Look`, never a join, so the window asks "Join Ana's
+  room?" first. Scoop's portable copy registers nothing.
 
 ## The helpers: yt-dlp and Deno
 
