@@ -171,17 +171,25 @@ fn casting() -> bool {
 
 /// The controller's news: the popup's rows, the bar's chip and a toast for what changed.
 pub fn apply(ctx: &Ctx, state: SpeakersState) {
-    let (before, told_delay, asked_back) = SHOWN.with(|s| {
+    let (before, told_delay, asked_back, answered) = SHOWN.with(|s| {
         let mut s = s.borrow_mut();
-        let before = s.state.replace(state.clone()).map(|s| s.output);
-        (before, s.told_delay, s.asked_back)
+        s.answered |= !state.searching;
+        let before = s.state.replace(state).map(|s| s.output);
+        (before, s.told_delay, s.asked_back, s.answered)
     });
-    show(ctx, &state);
+    show(ctx, answered);
     keep_awake();
-    if before.as_ref() == Some(&state.output) {
-        return;
-    }
-    match &state.output {
+    let changed = SHOWN.with(|s| {
+        let s = s.borrow();
+        let output = &s.state.as_ref().expect("stored above").output;
+        if before.as_ref() == Some(output) {
+            None
+        } else {
+            Some(output.clone())
+        }
+    });
+    let Some(output) = changed else { return };
+    match &output {
         SpeakerOutput::Playing { name, .. }
             if !told_delay && !matches!(before, Some(SpeakerOutput::Playing { .. })) =>
         {
@@ -212,10 +220,7 @@ pub fn apply(ctx: &Ctx, state: SpeakersState) {
         }
         _ => {}
     }
-    if matches!(
-        state.output,
-        SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. }
-    ) {
+    if matches!(output, SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. }) {
         SHOWN.with(|s| s.borrow_mut().asked_back = false);
     }
 }
@@ -237,60 +242,61 @@ fn keep_awake() {
     }
 }
 
-/// Fills `PlayOn` from `state`.
-fn show(ctx: &Ctx, state: &SpeakersState) {
+/// Fills `PlayOn` from the stored `SpeakersState`.
+fn show(ctx: &Ctx, answered: bool) {
     let Some(ui) = ctx.window() else { return };
     let play_on = ui.global::<PlayOn>();
-    let (code, name) = match &state.output {
-        SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. } => (0, ""),
-        SpeakerOutput::Connecting { name, .. } => (1, name.as_str()),
-        SpeakerOutput::Playing { name, .. } => (2, name.as_str()),
-    };
-    let using = in_use(&state.output);
-    let mut rows: Vec<PlayOnSpeaker> = state
-        .speakers
-        .iter()
-        .map(|s| PlayOnSpeaker {
-            name: s.name.as_str().into(),
-            tv: reads_as_tv(&s.name),
-            state: if using == Some(s.id.as_str()) {
-                code
-            } else {
-                0
-            },
-        })
-        .collect();
-    // The speaker in use stays listed when a search no longer finds it.
-    if code != 0 && !state.speakers.iter().any(|s| using == Some(s.id.as_str())) {
-        rows.push(PlayOnSpeaker {
-            name: name.into(),
-            tv: reads_as_tv(name),
-            state: code,
-        });
-    }
-    let (hint, action) = match &state.output {
-        SpeakerOutput::Lost { why, .. } if *why != LostWhy::Gone => (
-            hint(*why),
-            if why.help_page().is_some() {
-                tr!("Open firewall settings")
-            } else {
-                ""
-            },
-        ),
-        _ => ("", ""),
-    };
-    play_on.set_state(code);
-    play_on.set_name(name.into());
-    // Only the first search since the popup opened reads as one.
-    let answered = SHOWN.with(|s| {
-        let mut s = s.borrow_mut();
-        s.answered |= !state.searching;
-        s.answered
+    SHOWN.with(|s| {
+        let s = s.borrow();
+        let Some(state) = s.state.as_ref() else {
+            return;
+        };
+        let (code, name) = match &state.output {
+            SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. } => (0, ""),
+            SpeakerOutput::Connecting { name, .. } => (1, name.as_str()),
+            SpeakerOutput::Playing { name, .. } => (2, name.as_str()),
+        };
+        let using = in_use(&state.output);
+        let mut rows: Vec<PlayOnSpeaker> = state
+            .speakers
+            .iter()
+            .map(|s| PlayOnSpeaker {
+                name: s.name.as_str().into(),
+                tv: reads_as_tv(&s.name),
+                state: if using == Some(s.id.as_str()) {
+                    code
+                } else {
+                    0
+                },
+            })
+            .collect();
+        // The speaker in use stays listed when a search no longer finds it.
+        if code != 0 && !state.speakers.iter().any(|s| using == Some(s.id.as_str())) {
+            rows.push(PlayOnSpeaker {
+                name: name.into(),
+                tv: reads_as_tv(name),
+                state: code,
+            });
+        }
+        let (hint, action) = match &state.output {
+            SpeakerOutput::Lost { why, .. } if *why != LostWhy::Gone => (
+                hint(*why),
+                if why.help_page().is_some() {
+                    tr!("Open firewall settings")
+                } else {
+                    ""
+                },
+            ),
+            _ => ("", ""),
+        };
+        play_on.set_state(code);
+        play_on.set_name(name.into());
+        // Only the first search since the popup opened reads as one.
+        play_on.set_searching(state.searching && !answered);
+        play_on.set_speakers(ModelRc::new(VecModel::from(rows)));
+        play_on.set_hint(hint.into());
+        play_on.set_hint_action(action.into());
     });
-    play_on.set_searching(state.searching && !answered);
-    play_on.set_speakers(ModelRc::new(VecModel::from(rows)));
-    play_on.set_hint(hint.into());
-    play_on.set_hint_action(action.into());
     outputs_changed(ctx);
 }
 
