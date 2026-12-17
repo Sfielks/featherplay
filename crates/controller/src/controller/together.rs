@@ -206,6 +206,7 @@ impl Follow {
 }
 
 /// A guest's player, as the plan needs it.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Local {
     pub current: Option<TrackId>,
@@ -232,6 +233,7 @@ pub(super) enum Plan {
 
 /// How a guest follows `follow`, playing `wanted` for its song, at `now` (`cooled`: no seek
 /// lately; `load_ok`: no song loaded within `LOAD_GAP`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn guest_plan(
     follow: &Follow,
     wanted: Option<&TrackId>,
@@ -240,15 +242,40 @@ pub(super) fn guest_plan(
     cooled: bool,
     load_ok: bool,
 ) -> Plan {
+    guest_plan_ref(
+        follow,
+        wanted.map(|id| id.0.as_str()),
+        local.current.as_ref().map(|id| id.0.as_str()),
+        local.playing,
+        local.loading,
+        local.position,
+        now,
+        cooled,
+        load_ok,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn guest_plan_ref(
+    follow: &Follow,
+    wanted: Option<&str>,
+    current: Option<&str>,
+    playing: bool,
+    loading: bool,
+    position: Duration,
+    now: Instant,
+    cooled: bool,
+    load_ok: bool,
+) -> Plan {
     let Some(wanted) = wanted else {
-        return if local.playing {
+        return if playing {
             Plan::Play(false)
         } else {
             Plan::Nothing
         };
     };
     let expected = follow.expected(now);
-    if local.current.as_ref() != Some(wanted) {
+    if current != Some(wanted) {
         // Over by the host's clock (a host gone quiet): the guest's queue, the host's next
         // songs, plays on until the host says where it is, rather than the song's end
         // loading again each `LOAD_GAP`.
@@ -260,18 +287,18 @@ pub(super) fn guest_plan(
             return Plan::Wait;
         }
         return Plan::Load {
-            id: wanted.clone(),
+            id: TrackId(wanted.to_owned()),
             at: expected,
             playing: follow.state.playing,
         };
     }
-    if local.playing != follow.state.playing {
+    if playing != follow.state.playing {
         return Plan::Play(follow.state.playing);
     }
-    if local.loading || !cooled {
+    if loading || !cooled {
         return Plan::Nothing;
     }
-    if local.position.abs_diff(expected) > DRIFT {
+    if position.abs_diff(expected) > DRIFT {
         return Plan::Seek(expected);
     }
     Plan::Nothing
@@ -295,7 +322,17 @@ pub(super) struct Sent {
     pub at: Instant,
 }
 
+fn host_drifted(sent: &Sent, position: Duration, at: Instant) -> bool {
+    let projected = if sent.playing {
+        sent.position + at.saturating_duration_since(sent.at)
+    } else {
+        sent.position
+    };
+    position.abs_diff(projected) > HOST_DRIFT
+}
+
 /// Whether the host's state now (`now_state`) needs sending after `sent`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn host_should_send(sent: Option<&Sent>, now_state: &Sent) -> bool {
     let Some(sent) = sent else {
         return true;
@@ -306,12 +343,7 @@ pub(super) fn host_should_send(sent: Option<&Sent>, now_state: &Sent) -> bool {
     {
         return true;
     }
-    let projected = if sent.playing {
-        sent.position + now_state.at.saturating_duration_since(sent.at)
-    } else {
-        sent.position
-    };
-    now_state.position.abs_diff(projected) > HOST_DRIFT
+    host_drifted(sent, now_state.position, now_state.at)
 }
 
 /// The room's song from a track: long text cut, covers only from YouTube's image hosts.
@@ -369,14 +401,17 @@ pub(super) fn track_of(r: &RoomTrack) -> Track {
 }
 
 /// The state message, its Up next cut until it fits the relay's limit.
-pub(super) fn state_message(mut state: PlayState) -> ClientMsg {
+pub(super) fn state_message(state: PlayState) -> ClientMsg {
+    let mut msg = ClientMsg::State(state);
     loop {
-        let msg = ClientMsg::State(state.clone());
         let len = serde_json::to_string(&msg).map_or(0, |s| s.chars().count());
-        if len <= MAX_STATE || state.up_next.is_empty() {
+        let ClientMsg::State(s) = &mut msg else {
+            return msg;
+        };
+        if len <= MAX_STATE || s.up_next.is_empty() {
             return msg;
         }
-        state.up_next.pop();
+        s.up_next.pop();
     }
 }
 
@@ -461,13 +496,13 @@ impl Room {
         }
     }
 
-    /// What a guest plays for the room's song: a copy, or the song.
-    fn wanted(&self) -> Option<TrackId> {
+    /// What a guest plays for the room's song: a copy, or the song (borrowed id).
+    fn wanted_id(&self) -> Option<&str> {
         let song = self.follow.as_ref()?.state.track.as_ref()?;
         Some(
             self.copy
                 .as_ref()
-                .map_or_else(|| TrackId(song.id.clone()), |(_, c)| c.id.clone()),
+                .map_or(song.id.as_str(), |(_, c)| c.id.0.as_str()),
         )
     }
 }
@@ -546,7 +581,7 @@ impl Controller {
                 if let Some(room) = self.together.room.as_mut() {
                     room.view.following = true;
                 }
-                self.together_follow(true);
+                self.together_follow(true, false);
                 self.together_show();
             }
             TogetherAction::Rejoin => {
@@ -799,7 +834,7 @@ impl Controller {
                     .iter()
                     .find(|m| m.host)
                     .map(|m| m.name.clone());
-                self.together_follow(false);
+                self.together_follow(false, true);
                 if sitting_out {
                     self.together_show();
                 }
@@ -935,7 +970,7 @@ impl Controller {
         if host {
             self.together_host_check();
         } else {
-            self.together_follow(true);
+            self.together_follow(true, false);
         }
     }
 
@@ -958,23 +993,36 @@ impl Controller {
         }
         let queue = self.player.queue();
         let current = queue.current();
-        let up_next: Vec<&Track> = queue.upcoming().iter().take(UP_NEXT).collect();
-        let snapshot = Sent {
-            track: current.map(|t| t.id.0.clone()),
-            playing: self.player.wants_play(),
-            position: self.player.position(),
-            up_next: up_next.iter().map(|t| t.id.0.clone()).collect(),
-            at: now,
-        };
-        if !host_should_send(room.sent.as_ref(), &snapshot) {
+        let upcoming = queue.upcoming();
+        let up_next_slice = &upcoming[..upcoming.len().min(UP_NEXT)];
+        let playing = self.player.wants_play();
+        let position = self.player.position();
+        if let Some(sent) = room.sent.as_ref()
+            && sent.track.as_deref() == current.map(|t| t.id.0.as_str())
+            && sent.playing == playing
+            && sent.up_next.len() == up_next_slice.len()
+            && sent
+                .up_next
+                .iter()
+                .zip(up_next_slice)
+                .all(|(a, b)| a == &b.id.0)
+            && !host_drifted(sent, position, now)
+        {
             return;
         }
+        let snapshot = Sent {
+            track: current.map(|t| t.id.0.clone()),
+            playing,
+            position,
+            up_next: up_next_slice.iter().map(|t| t.id.0.clone()).collect(),
+            at: now,
+        };
         let new_song = room.sent.as_ref().is_none_or(|s| s.track != snapshot.track);
         let state = PlayState {
             track: current.map(|t| room_track(t, true)),
             position_ms: snapshot.position.as_millis() as u64,
             playing: snapshot.playing,
-            up_next: up_next.iter().map(|t| room_track(t, false)).collect(),
+            up_next: up_next_slice.iter().map(|t| room_track(t, false)).collect(),
         };
         let _ = room.out.send(state_message(state));
         if let Some(room) = self.together.room.as_mut() {
@@ -986,31 +1034,29 @@ impl Controller {
         }
     }
 
-    /// A guest: does what following the host needs now (`now`: also when not following,
-    /// e.g. Catch up).
-    pub(super) fn together_follow(&mut self, now_too: bool) {
-        let local = Local {
-            current: self.player.queue().current().map(|t| t.id.clone()),
-            playing: self.player.wants_play(),
-            loading: *self.player.status() == Status::Loading,
-            position: self.player.position(),
-        };
+    /// A guest: does what following the host needs now (`now_too`: also when not following,
+    /// e.g. Catch up; `show_always`: push `TogetherView` even when nothing in it changed,
+    /// false on periodic ticks).
+    pub(super) fn together_follow(&mut self, now_too: bool, show_always: bool) {
         let Some(room) = self.together.room.as_mut() else {
             return;
         };
-        let Some(follow) = room.follow.clone() else {
+        // A lost room plays alone: nothing to follow until Rejoin opens it again.
+        if room.view.host
+            || room.view.phase == Phase::Lost
+            || !(room.view.following || now_too)
+            || room.view.sitting_out.is_some()
+        {
+            return;
+        }
+        let Some(follow) = room.follow.as_ref() else {
             return;
         };
-        // A lost room plays alone: nothing to follow until Rejoin opens it again.
-        if room.view.host || room.view.phase == Phase::Lost || !(room.view.following || now_too) {
-            return;
-        }
-        let song = follow.state.track.clone();
-        if room.view.sitting_out.is_some() {
-            return;
-        }
-        let wanted = room.wanted();
-        let copy = room.copy.as_ref().map(|(_, t)| t.clone());
+        let current_id = self.player.queue().current().map(|t| t.id.0.as_str());
+        let local_playing = self.player.wants_play();
+        let local_loading = *self.player.status() == Status::Loading;
+        let local_position = self.player.position();
+        let wanted = room.wanted_id();
         let now = Instant::now();
         let cooled = room
             .seeked
@@ -1018,22 +1064,41 @@ impl Controller {
         let load_ok = room
             .loaded
             .is_none_or(|t| now.saturating_duration_since(t) >= LOAD_GAP);
-        let plan = guest_plan(&follow, wanted.as_ref(), &local, now, cooled, load_ok);
+        let plan = guest_plan_ref(
+            follow,
+            wanted,
+            current_id,
+            local_playing,
+            local_loading,
+            local_position,
+            now,
+            cooled,
+            load_ok,
+        );
         room.load_waiting = plan == Plan::Wait;
         if room.load_waiting {
             return;
         }
         let expected = follow.expected(now);
+        let prev_catching_up = room.view.catching_up;
+        let prev_following = room.view.following;
         room.view.catching_up = match plan {
             Plan::Seek(_) | Plan::Load { .. } => true,
-            _ if local.position.abs_diff(expected) <= SETTLED => false,
+            _ if local_position.abs_diff(expected) <= SETTLED => false,
             _ => room.view.catching_up,
         };
-        let up_next: Vec<String> = follow.state.up_next.iter().map(|t| t.id.clone()).collect();
+        let up_next_changed = room.queued.len() != follow.state.up_next.len()
+            || room
+                .queued
+                .iter()
+                .zip(&follow.state.up_next)
+                .any(|(a, b)| a != &b.id);
         // A new Up next re-resolves the guest's next song too: it waits for `LOAD_GAP` as well.
-        let (requeue, waiting) = requeue_plan(room.queued != up_next, load_ok, &plan);
+        let (requeue, waiting) = requeue_plan(up_next_changed, load_ok, &plan);
         room.load_waiting = waiting;
         room.view.following = true;
+        let view_changed =
+            room.view.catching_up != prev_catching_up || room.view.following != prev_following;
         match plan {
             Plan::Nothing | Plan::Play(_) | Plan::Wait => {}
             Plan::Seek(_) => room.seeked = Some(now),
@@ -1045,10 +1110,23 @@ impl Controller {
         if requeue {
             room.loaded = Some(now);
         }
-        if matches!(plan, Plan::Load { .. }) || requeue {
-            room.queued = up_next;
-        }
-        let queue: Vec<Track> = follow.state.up_next.iter().map(track_of).collect();
+        let is_load = matches!(plan, Plan::Load { .. });
+        let (first, queue) = if is_load || requeue {
+            let follow = room.follow.as_ref().expect("checked above");
+            room.queued = follow.state.up_next.iter().map(|t| t.id.clone()).collect();
+            let queue: Vec<Track> = follow.state.up_next.iter().map(track_of).collect();
+            let first = if is_load {
+                room.copy
+                    .as_ref()
+                    .map(|(_, t)| t.clone())
+                    .or_else(|| follow.state.track.as_ref().map(track_of))
+            } else {
+                None
+            };
+            (first, queue)
+        } else {
+            (None, Vec::new())
+        };
         match plan {
             Plan::Nothing | Plan::Wait => {}
             Plan::Play(on) => {
@@ -1058,10 +1136,11 @@ impl Controller {
             }
             Plan::Seek(to) => self.input(Input::SeekTo(to)),
             Plan::Load { at, playing, .. } => {
-                let Some(first) = copy.or_else(|| song.as_ref().map(track_of)) else {
+                let Some(first) = first else {
                     return;
                 };
-                let mut tracks = vec![first];
+                let mut tracks = Vec::with_capacity(1 + queue.len());
+                tracks.push(first);
                 tracks.extend(queue);
                 let mut inputs = vec![Input::PlayTracks {
                     tracks,
@@ -1082,13 +1161,15 @@ impl Controller {
         if requeue && !queue.is_empty() {
             self.inputs(vec![Input::ClearUpcoming, Input::Enqueue(queue)]);
         }
-        self.together_show();
+        if show_always || view_changed {
+            self.together_show();
+        }
     }
 
     /// A guest's tick: corrects drift while following.
     pub(super) fn together_tick(&mut self) {
         if self.together.is_guest() {
-            self.together_follow(false);
+            self.together_follow(false, false);
         } else {
             self.together_host_check();
         }
@@ -1118,7 +1199,7 @@ impl Controller {
             }
             Press::Toggle if !room.view.following => {
                 room.view.following = true;
-                self.together_follow(true);
+                self.together_follow(true, true);
                 if !self.player.wants_play() {
                     self.input(Input::Toggle);
                 }
@@ -1164,7 +1245,7 @@ impl Controller {
         let Some(song) = room.follow.as_ref().and_then(|f| f.state.track.clone()) else {
             return;
         };
-        if room.view.host || room.wanted().as_ref() != Some(id) {
+        if room.view.host || room.wanted_id() != Some(id.0.as_str()) {
             return;
         }
         if room.tried.is_empty() {
@@ -1179,7 +1260,7 @@ impl Controller {
             room.copy = Some((song.id.clone(), next));
             room.view.sitting_out = None;
             room.view.other_copy = true;
-            self.together_follow(true);
+            self.together_follow(true, true);
             self.together_notice(TogetherNotice::OtherCopy);
             return;
         }
@@ -1233,7 +1314,7 @@ impl Controller {
         room.copy = Some((song.id.clone(), first));
         room.view.sitting_out = None;
         room.view.other_copy = true;
-        self.together_follow(true);
+        self.together_follow(true, true);
         self.together_notice(TogetherNotice::OtherCopy);
     }
 
