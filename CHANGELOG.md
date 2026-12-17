@@ -36,9 +36,10 @@ Notable changes to featherplay, newest first. The format follows
   every join asks "Join Alex's room?" first. In a room, a pill left of the window buttons
   shows who's listening, on every page, and opens the room's details: the people, Copy
   invite link, Remove someone, Lock the room, Skip songs someone can't hear, End or Leave.
-  A guest's Shuffle, Previous, Next and Repeat hide while only the host controls, Now
-  playing says why a song is sat out, and a lost connection keeps the music playing with a
-  Rejoin. Settings › Playback has a Listen together card for the defaults.
+  A guest's Shuffle, Previous, Next and Repeat hide while only the host controls (and Up
+  next's Clear while following the host), Now playing says when a sat-out song ends and,
+  under Why?, why it's sat out, and a lost connection keeps the music playing with a Rejoin,
+  the guest's own controls back meanwhile. Settings › Playback has a Listen together card for the defaults.
 - **Join links open featherplay**: the Windows installer registers `featherplay://` for your
   user, and the Linux desktop entry declares it, so a `featherplay://join/<code>` link a friend
   sends starts featherplay, or hands the room to the one already running, which looks the room
@@ -54,7 +55,7 @@ Notable changes to featherplay, newest first. The format follows
   out loudness, Skip silence and SponsorBlock's skips all reach it, a few seconds late. The PC
   goes quiet meanwhile, the speaker keeps its own volume, a pause pauses the speaker too, and
   if it goes away playback pauses and comes back to this PC. A speaker that can't reach
-  featherplay (Windows Firewall, most likely) hands back to this PC with that reason. Speakers are searched for only while the menu is open.
+  featherplay (Windows Firewall, most likely) hands back to this PC with that reason. Speakers are searched for only while the menu is open, and a menu taller than the window scrolls.
   While a speaker plays, the button becomes a chip with its name, the volume slider sets the
   speaker's volume, and a toast says once that it's a few seconds behind; a speaker that
   goes away leaves a toast with Resume, and one the firewall kept off says so in the menu,

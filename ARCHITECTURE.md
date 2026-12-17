@@ -608,8 +608,14 @@ featherplay. Three parts:
   `Together` global from `UiEvent::Together` and turns `TogetherNotice` into toasts, the Join
   box's error or the confirm; the confirm drops further `Ask`s while it's open, so a page
   opening links in a loop can't stack questions. A guest of a room only the host controls
-  loses the bar's Shuffle, Previous, Next and Repeat (`Together.controls-hidden`) and sees
-  why it sits a song out under Now playing's title. While the host is away, the details count
+  loses the bar's Shuffle, Previous, Next and Repeat (`Together.controls-hidden`), and
+  following the host, Up next's Clear (the room sends its queue again); in a lost room they
+  play alone, their controls back and their presses their own (`together_press`, and
+  `together_follow` follows nothing until Rejoin). A guest sitting a song out sees "Sitting
+  this one out" under Now playing's title, when they rejoin ("You'll rejoin at the next song,
+  in 2:31.", counted down once a second from `TogetherView::rejoin_due`, the host's song end
+  as it last said it; without the countdown while the host is paused), and Why?, whose toast
+  says the reason. While the host is away, the details count
   its wait down ("Waiting for Alex to come back… 1:52"), once a second only while they're
   open. The pill presses as the Lyrics pill does (0.96, then the release spring). The defaults live in Settings ›
   Playback › Listen together (the relay's address shows there only when a settings file
@@ -702,8 +708,12 @@ the bar's Play on button and its popup (`apps/featherplay/ui/play_on.slint`,
 `apps/featherplay/src/play_on.rs`): the controller takes `Action::Speakers` (`SpeakerAction`:
 start and stop the search, connect, disconnect) and sends `UiEvent::Speakers`
 (`SpeakersState`: the speakers found, whether a search runs, where playback goes,
-`SpeakerOutput`), from which the window fills the popup, the bar's chip and the toasts. The
-popup's search starts when it opens and stops when it closes. Its Listen together items
+`SpeakerOutput`), from which the window fills the popup, the bar's chip and the toasts.
+Speakers are told apart by their device id (`Speaker::id`, the UDN; `SpeakerOutput` carries
+it too), as two can share a name; the name is only shown. The popup's search starts when it
+opens and stops when it closes; only its first search reads as one ("Looking for
+speakers…"), so the re-searches every 10 s keep the last result and its height. A list
+taller than the window scrolls inside the popup, kept 8 px under the window's top. Its Listen together items
 open the share sheet or Join a room (`together.rs`), or the room's details while in one; the
 song menu has Play on… and Listen together… too (the narrow window's only way in), and
 Settings › Sound's Output device menu lists the speakers found after this PC's devices
