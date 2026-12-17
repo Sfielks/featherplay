@@ -156,3 +156,27 @@ fn a_speaker_gone_offers_resume_and_start_a_room_starts_one() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn with_find_speakers_off_the_popup_neither_searches_nor_lists_the_network() {
+    let scene = playing();
+    // As the switch in Settings › Sound does.
+    scene
+        .ui
+        .global::<featherplay::ui::SettingsData>()
+        .invoke_toggled(featherplay::ui::SettingKey::FindSpeakers, false);
+    scene.settle();
+    scene.take_actions();
+    click(&scene, "Play on");
+    let sent = scene.take_actions();
+    assert!(
+        !sent
+            .iter()
+            .any(|a| matches!(a, Action::Speakers(SpeakerAction::StartDiscovery))),
+        "{sent:?}"
+    );
+    assert!(
+        centre(&scene, "Looking for speakers…").is_none(),
+        "the network group shows"
+    );
+}

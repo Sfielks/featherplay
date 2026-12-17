@@ -28,6 +28,8 @@ struct Shown {
     told_delay: bool,
     /// The user picked a device of this PC while on a speaker: "Playing on this PC" follows.
     asked_back: bool,
+    /// The system was asked to keep the PC awake.
+    awake: bool,
 }
 
 thread_local! {
@@ -39,11 +41,13 @@ pub fn init(ctx: &Rc<Ctx>) {
     let play_on = ui.global::<PlayOn>();
     let c = ctx.clone();
     play_on.on_toggled(move |open| {
-        if open {
-            settings::load_devices(&c);
-            c.send(Action::Speakers(SpeakerAction::StartDiscovery));
-        } else {
+        if !open {
             c.send(Action::Speakers(SpeakerAction::StopDiscovery));
+            return;
+        }
+        settings::load_devices(&c);
+        if settings::find_speakers() {
+            c.send(Action::Speakers(SpeakerAction::StartDiscovery));
         }
     });
     let c = ctx.clone();
@@ -118,6 +122,7 @@ pub fn apply(ctx: &Ctx, state: SpeakersState) {
         (before, s.told_delay, s.asked_back)
     });
     show(ctx, &state);
+    keep_awake();
     if before.as_ref() == Some(&state.output) {
         return;
     }
@@ -157,6 +162,21 @@ pub fn apply(ctx: &Ctx, state: SpeakersState) {
         SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. }
     ) {
         SHOWN.with(|s| s.borrow_mut().asked_back = false);
+    }
+}
+
+/// Settings › Sound's Play on switches changed (the popup's network group follows
+/// `SettingsData.find-speakers` by itself): the PC is kept awake or not.
+pub fn setting_changed(_ctx: &Ctx) {
+    keep_awake();
+}
+
+/// Asks the system to keep the PC awake while a speaker plays with the setting on, and lets
+/// it sleep again otherwise; only when that changes.
+fn keep_awake() {
+    let on = casting() && settings::keep_awake_on_speaker();
+    if SHOWN.with(|s| std::mem::replace(&mut s.borrow_mut().awake, on)) != on {
+        featherplay_platform::system::keep_awake(on);
     }
 }
 

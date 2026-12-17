@@ -98,6 +98,10 @@ pub fn os_version() -> String {
         .unwrap_or_else(|| "Linux".to_string())
 }
 
+/// Keeps the PC from sleeping (`true`) or lets it again. Not done on Linux yet: the desktop's
+/// own idle rules apply.
+pub fn keep_awake(_on: bool) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

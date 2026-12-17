@@ -311,11 +311,11 @@ export component PlayOnLayer inherits Rectangle {
                     root.close();
                 }
             }
-            Divider { }
-            Heading {
+            if SettingsData.find-speakers: Divider { }
+            if SettingsData.find-speakers: Heading {
                 text: @tr("On your network");
             }
-            for speaker[i] in PlayOn.speakers: PlayOnRow {
+            for speaker[i] in SettingsData.find-speakers ? PlayOn.speakers : []: PlayOnRow {
                 icon: speaker.tv ? PlayOn.tv-icon : PlayOn.speaker-icon;
                 label: speaker.name;
                 detail: speaker.state == 1 ? @tr("Connecting…") : (speaker.state == 2 ? @tr("A few seconds behind") : "");
@@ -328,13 +328,14 @@ export component PlayOnLayer inherits Rectangle {
                     }
                 }
             }
-            if PlayOn.searching && PlayOn.speakers.length == 0: PlayOnRow {
+            if SettingsData.find-speakers && PlayOn.searching && PlayOn.speakers.length == 0: PlayOnRow {
                 label: @tr("Looking for speakers…");
                 busy: true;
                 enabled: false;
             }
-            // Nothing found, or why the last speaker went back to This PC.
-            if !PlayOn.searching && (PlayOn.speakers.length == 0 || PlayOn.hint != ""): VerticalLayout {
+            // Nothing found, or why the last speaker went back to This PC. With Find speakers
+            // on the network off (Settings › Sound), no network group at all.
+            if SettingsData.find-speakers && !PlayOn.searching && (PlayOn.speakers.length == 0 || PlayOn.hint != ""): VerticalLayout {
                 padding-left: 40px;
                 padding-right: 8px;
                 padding-top: 4px;

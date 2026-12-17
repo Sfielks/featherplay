@@ -437,6 +437,16 @@ pub fn sleep_timer() -> bool {
     SETTINGS.with(|s| s.borrow().sleep_timer)
 }
 
+/// Play on lists the speakers on the network ("Find speakers on the network", Sound).
+pub fn find_speakers() -> bool {
+    SETTINGS.with(|s| s.borrow().find_speakers)
+}
+
+/// The PC is kept awake while a speaker plays ("Keep the PC awake…", Sound).
+pub fn keep_awake_on_speaker() -> bool {
+    SETTINGS.with(|s| s.borrow().keep_awake_on_speaker)
+}
+
 /// Whether Home shows its Shortcuts row ("Shortcuts", Window's Home group).
 pub fn shortcuts() -> bool {
     SETTINGS.with(|s| s.borrow().shortcuts)
@@ -828,6 +838,7 @@ fn show_shell(ctx: &Ctx) {
         .set_view(i32::from(s.library_list_view));
     data.set_bar_visualizer(bar_visualizer_index(s.bar_visualizer));
     data.set_sleep_timer(s.sleep_timer);
+    data.set_find_speakers(s.find_speakers);
     data.set_crossfade(crossfade_index(s.crossfade));
     data.set_close_action(close_action_index(s.close_action));
     data.set_has_notifications(supports(Feature::Notifications));
@@ -861,6 +872,8 @@ fn show(ctx: &Ctx) {
     data.set_loudness(loudness_index(s.loudness));
     data.set_match_volumes(s.match_volumes);
     data.set_keep_playing_on_device_change(s.keep_playing_on_output_device_change);
+    data.set_find_speakers(s.find_speakers);
+    data.set_keep_awake_on_speaker(s.keep_awake_on_speaker);
     data.set_skip_silence(skip_silence_index(s.skip_silence));
     data.set_crossfade(crossfade_index(s.crossfade));
     data.set_fade_on_skip(s.fade_on_skip);
@@ -1171,6 +1184,18 @@ fn toggled(ctx: &Rc<Ctx>, key: SettingKey, on: bool) {
         SettingKey::KeepPlayingOnDeviceChange => {
             data.set_keep_playing_on_device_change(on);
             Change::KeepPlayingOnOutputDeviceChange(on)
+        }
+        SettingKey::FindSpeakers => {
+            data.set_find_speakers(on);
+            commit(ctx, Change::FindSpeakers(on));
+            crate::play_on::setting_changed(ctx);
+            return;
+        }
+        SettingKey::KeepAwakeOnSpeaker => {
+            data.set_keep_awake_on_speaker(on);
+            commit(ctx, Change::KeepAwakeOnSpeaker(on));
+            crate::play_on::setting_changed(ctx);
+            return;
         }
         SettingKey::Sponsorblock => {
             data.set_sponsorblock(on);

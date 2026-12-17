@@ -29,6 +29,10 @@ pub enum Change {
     OutputDevice(Option<String>),
     /// If the output device goes away, keep playing on the system default instead of pausing.
     KeepPlayingOnOutputDeviceChange(bool),
+    /// Play on lists the speakers on the network (the window searches only then).
+    FindSpeakers(bool),
+    /// While playing on a speaker the PC is kept awake (the window asks the system).
+    KeepAwakeOnSpeaker(bool),
     /// Scrobbling as a whole, for every service.
     Scrobbling(bool),
     /// Last.fm scrobbling on or off; the Last.fm session is kept either way.
@@ -177,6 +181,8 @@ impl Change {
             Change::KeepPlayingOnOutputDeviceChange(v) => {
                 s.keep_playing_on_output_device_change = v
             }
+            Change::FindSpeakers(v) => s.find_speakers = v,
+            Change::KeepAwakeOnSpeaker(v) => s.keep_awake_on_speaker = v,
             Change::Scrobbling(v) => s.scrobbling = v,
             Change::Scrobble(v) => s.lastfm_enabled = v,
             Change::ListenBrainz(v) => s.listenbrainz_enabled = v,

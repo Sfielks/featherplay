@@ -60,7 +60,11 @@ fn topic(id: SettingId) -> usize {
         S::PlaybackSpeed | S::VolumeStep => 3,
         S::Proxy | S::ProxyCredentials | S::DnsOverHttps => 4,
         S::Equalizer | S::Loudness | S::MatchVolumes => 5,
-        S::StreamingQuality | S::OutputDevice | S::KeepPlayingOnDeviceChange => 6,
+        S::StreamingQuality
+        | S::OutputDevice
+        | S::FindSpeakers
+        | S::KeepAwakeOnSpeaker
+        | S::KeepPlayingOnDeviceChange => 6,
         S::Lyrics | S::LyricsLrclib | S::LyricsWordTimed => 7,
         S::LyricsTranslation | S::LyricsTranslationTarget | S::LyricsRomanization => 8,
         S::LyricsSize | S::LyricsEffects | S::DesktopLyrics => 9,
@@ -301,6 +305,20 @@ fn table() -> Vec<Row> {
             tr!("Output device"),
             &[],
             tr!("search keywords" => "speakers, headphones, sound card"),
+        ),
+        row(
+            SettingId::FindSpeakers,
+            1,
+            tr!("Find speakers on the network"),
+            &[],
+            tr!("search keywords" => "DLNA, TV, cast, Play on, network, speakers"),
+        ),
+        row(
+            SettingId::KeepAwakeOnSpeaker,
+            1,
+            tr!("Keep the PC awake while playing on a speaker"),
+            &[],
+            tr!("search keywords" => "sleep, power, standby, speaker, Play on"),
         ),
         row(
             SettingId::KeepPlayingOnDeviceChange,
@@ -1001,6 +1019,10 @@ impl View {
             S::OutputDevice => {
                 tr!("If the device goes away, playback moves to the system default.")
             }
+            S::FindSpeakers => tr!(
+                "DLNA speakers and TVs show in Play on. Looks only while the menu is open. Experimental."
+            ),
+            S::KeepAwakeOnSpeaker => tr!("The music comes from this PC, so sleep would stop it."),
             S::KeepPlayingOnDeviceChange => tr!(
                 "If the device goes away or the system default changes, music plays on through the system default instead of pausing. With no device to play on, it pauses."
             ),

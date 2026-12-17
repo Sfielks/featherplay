@@ -157,6 +157,9 @@ pub fn os_version() -> String {
     }
 }
 
+/// Keeps the PC from sleeping (`true`) or lets it again. Not done on macOS yet.
+pub fn keep_awake(_on: bool) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

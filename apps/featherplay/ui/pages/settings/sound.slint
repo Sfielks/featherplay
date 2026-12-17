@@ -62,6 +62,20 @@ export component SoundSection inherits Group {
             selected: SettingsData.device-index;
         }
         ToggleRow {
+            label: @tr("Find speakers on the network");
+            search: SettingId.find-speakers;
+            detail: @tr("DLNA speakers and TVs show in Play on. Looks only while the menu is open. Experimental.");
+            key: SettingKey.find-speakers;
+            checked: SettingsData.find-speakers;
+        }
+        ToggleRow {
+            label: @tr("Keep the PC awake while playing on a speaker");
+            search: SettingId.keep-awake-on-speaker;
+            detail: @tr("The music comes from this PC, so sleep would stop it.");
+            key: SettingKey.keep-awake-on-speaker;
+            checked: SettingsData.keep-awake-on-speaker;
+        }
+        ToggleRow {
             label: @tr("Keep playing when the output device changes");
             search: SettingId.keep-playing-on-device-change;
             detail: @tr("If the device goes away or the system default changes, music plays on through the system default instead of pausing. With no device to play on, it pauses.");

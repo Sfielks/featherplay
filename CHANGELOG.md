@@ -53,7 +53,10 @@ Notable changes to featherplay, newest first. The format follows
   goes away leaves a toast with Resume, and one the firewall kept off says so in the menu,
   with a link to the firewall's settings. In a narrow window the bar shows a lit icon and
   the speaker's name under the song. The full bar now needs 1000 px instead of 960 before
-  it starts giving up groups.
+  it starts giving up groups. Settings › Sound has two new switches, both on by default:
+  Find speakers on the network (off, Play on lists this PC's devices only and never
+  searches) and Keep the PC awake while playing on a speaker (Windows; elsewhere the
+  desktop's own idle rules still apply).
 
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,

@@ -45,7 +45,8 @@ the rest is a static website. It connects to:
 - **featherplay's relay** for Listen together, only while you're in a room you started or
   joined;
 - **Speakers on your own network** (DLNA), for Play on speakers: a search for them on the
-  local network (an SSDP multicast) only while the Play on menu is open, and while playing on
+  local network (an SSDP multicast) only while the Play on menu is open (and never with
+  Settings › Sound › Find speakers on the network off), and while playing on
   one, its control requests and the stream it fetches from featherplay. The stream is your
   music as featherplay plays it, served on your local network only, at an address with a
   random part, and only while that speaker plays. Nothing about it leaves your network.

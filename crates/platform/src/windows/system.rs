@@ -175,6 +175,24 @@ fn dword(name: &str) -> Option<u32> {
     (status == ERROR_SUCCESS).then_some(value)
 }
 
+/// Keeps the PC from sleeping (`true`) or lets it again: Play on's speaker gets its music
+/// from this PC. Holds for the calling thread, so call it from one that lives as long as the
+/// app (the UI thread); the display may still turn off.
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::{
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+    };
+    let flags = if on {
+        ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+    } else {
+        ES_CONTINUOUS
+    };
+    // SAFETY: takes flags only; a zero return (failure) leaves the system's rules as they are.
+    unsafe {
+        SetThreadExecutionState(flags);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

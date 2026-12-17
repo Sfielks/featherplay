@@ -46,6 +46,14 @@ pub struct Settings {
     /// Anything but a bool loads as off.
     #[serde(deserialize_with = "lenient")]
     pub keep_playing_on_output_device_change: bool,
+    /// Play on lists the DLNA speakers and TVs on the network, searched for only while its
+    /// menu is open. On by default; anything but a bool loads as on.
+    #[serde(deserialize_with = "lenient_true")]
+    pub find_speakers: bool,
+    /// While playing on a speaker the PC is kept from sleeping, as the music comes from it.
+    /// On by default; anything but a bool loads as on.
+    #[serde(deserialize_with = "lenient_true")]
+    pub keep_awake_on_speaker: bool,
     pub volume: f32,
     /// The Up next panel was open when the app last ran.
     pub queue_open: bool,
@@ -635,6 +643,8 @@ impl Default for Settings {
             quick_search_key: Settings::QUICK_SEARCH_KEY.to_string(),
             output_device: None,
             keep_playing_on_output_device_change: false,
+            find_speakers: true,
+            keep_awake_on_speaker: true,
             volume: 0.7,
             queue_open: false,
             nowplaying_side_open: true,
