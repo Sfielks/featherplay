@@ -8,7 +8,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Language-Name: Test language [qps-ploc]\n"
 
-#: ../../crates/controller/src/controller.rs:875
+#: ../../crates/controller/src/controller.rs:883
 msgid "No sound output found. Connect speakers or headphones."
 msgstr "[No sound output found. Connect speakers or headphones.]"
 
@@ -105,21 +105,21 @@ msgid ""
 "later."
 msgstr "[YouTube Music answered in a way featherplay doesn't understand. Try again later.]"
 
-#: ../../crates/controller/src/controller/local_api.rs:255
+#: ../../crates/controller/src/controller/local_api.rs:278
 msgid ""
 "Port {} is in use, perhaps by Pear Desktop's Amuse plugin. Close that app, "
 "then turn Amuse off and on again."
 msgstr "[Port {} is in use, perhaps by Pear Desktop's Amuse plugin. Close that app, then turn Amuse off and on again.]"
 
-#: ../../crates/controller/src/controller/local_api.rs:259
+#: ../../crates/controller/src/controller/local_api.rs:282
 msgid "Windows keeps port {} for itself, so Amuse can't reach featherplay."
 msgstr "[Windows keeps port {} for itself, so Amuse can't reach featherplay.]"
 
-#: ../../crates/controller/src/controller/local_api.rs:263
+#: ../../crates/controller/src/controller/local_api.rs:286
 msgid "The system won't let featherplay use port {}, so Amuse can't reach it."
 msgstr "[The system won't let featherplay use port {}, so Amuse can't reach it.]"
 
-#: ../../crates/controller/src/controller/local_api.rs:267
+#: ../../crates/controller/src/controller/local_api.rs:290
 msgid "featherplay couldn't listen on port {} for Amuse."
 msgstr "[featherplay couldn't listen on port {} for Amuse.]"
 
@@ -132,34 +132,34 @@ msgstr "[{} radio]"
 msgid "Autoplay"
 msgstr "[Autoplay]"
 
-#: ../../crates/controller/src/scrobbler.rs:95
+#: ../../crates/controller/src/scrobbler.rs:96
 msgid ""
 "Last.fm refused featherplay's key. Add your own API key under API settings, "
 "or use ListenBrainz below."
 msgstr "[Last.fm refused featherplay's key. Add your own API key under API settings, or use ListenBrainz below.]"
 
-#: ../../crates/controller/src/scrobbler.rs:98
+#: ../../crates/controller/src/scrobbler.rs:99
 msgid ""
 "Last.fm refused this API key. Check it under API settings, or use "
 "ListenBrainz below."
 msgstr "[Last.fm refused this API key. Check it under API settings, or use ListenBrainz below.]"
 
-#: ../../crates/controller/src/updates.rs:898 src/updates.rs:228
-#: ../../crates/controller/src/updates.rs:898 src/updates.rs:228
+#: ../../crates/controller/src/updates.rs:904 src/updates.rs:228
+#: ../../crates/controller/src/updates.rs:904 src/updates.rs:228
 msgid "Install update"
 msgstr "[Install update]"
 
-#: ../../crates/controller/src/updates.rs:900 src/updates.rs:230
-#: ../../crates/controller/src/updates.rs:900 src/updates.rs:230
+#: ../../crates/controller/src/updates.rs:906 src/updates.rs:230
+#: ../../crates/controller/src/updates.rs:906 src/updates.rs:230
 msgid "Restart to update"
 msgstr "[Restart to update]"
 
-#: ../../crates/controller/src/updates.rs:902 src/updates.rs:218
-#: ../../crates/controller/src/updates.rs:902 src/updates.rs:218
+#: ../../crates/controller/src/updates.rs:908 src/updates.rs:218
+#: ../../crates/controller/src/updates.rs:908 src/updates.rs:218
 msgid "Get it"
 msgstr "[Get it]"
 
-#: ../../crates/controller/src/updates.rs:916
+#: ../../crates/controller/src/updates.rs:922
 msgid "Details"
 msgstr "[Details]"
 
