@@ -225,11 +225,8 @@ export component AccountMenuLayer inherits Rectangle {
     // The panel stays instantiated so it can fold away (`MenuPanel`). It unfolds upward from
     // the row.
     property <bool> open: AccountMenu.open;
-    // Closed by Escape: it folds quicker (`MenuPanel.quick`).
-    property <bool> quick: false;
     changed open => {
         if root.open {
-            root.quick = false;
             keys.focus();
         }
     }
@@ -256,7 +253,6 @@ export component AccountMenuLayer inherits Rectangle {
     panel := MenuPanel {
         open: root.open;
         up: true;
-        quick: root.quick;
         full-h: root.h;
         x: max(8px, min(AccountMenu.anchor-x, root.width - root.w - 8px));
         y: max(8px, AccountMenu.anchor-top - 4px - self.height);
@@ -270,7 +266,6 @@ export component AccountMenuLayer inherits Rectangle {
             enabled: root.open;
             key-pressed(e) => {
                 if e.text == Key.Escape {
-                    root.quick = true;
                     root.close();
                     return accept;
                 }

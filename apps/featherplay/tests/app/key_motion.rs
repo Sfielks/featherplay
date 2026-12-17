@@ -1,11 +1,11 @@
 //! Keys move things as their click does, on the offscreen platform (no window is shown) on a
 //! frozen clock with Windows' animation effects on: Ctrl+B slides the drawer in and Escape
-//! out; Escape folds a menu at 0.8 of its opening, never slower than a click outside; Alt+Left's page rises; a second Alt+Left
-//! while that page still rises lands at once.
+//! out; Alt+Left's page rises; a second Alt+Left while that page still rises lands at
+//! once.
 
 use featherplay::offscreen;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{Frame, SongMenu, Theme, TrackRow};
+use featherplay::ui::{Frame, Theme};
 use slint::platform::{Key, WindowEvent};
 use slint::{ComponentHandle, SharedString};
 
@@ -76,34 +76,6 @@ fn the_drawer_slides_in_from_ctrl_b_and_out_from_escape() {
     assert!(
         closing.last().is_some_and(Option::is_none),
         "the drawer is still there: {closing:?}"
-    );
-}
-
-#[test]
-fn escape_folds_a_menu_no_slower_than_a_click_outside() {
-    let scene = moving(1280, "home");
-    let row = TrackRow {
-        id: "a".into(),
-        title: "Title".into(),
-        ..Default::default()
-    };
-    scene
-        .ui
-        .global::<SongMenu>()
-        .invoke_show(row, 600.0, 200.0, 200.0);
-    run_for(scene.ui.window(), 300);
-    assert!(label::shows(&scene, "Song menu"), "the menu didn't open");
-    tap(&scene, None, Key::Escape);
-    // It opens over 220 ms: 0.8 of that is 176, so it folds as a click outside does, over 140.
-    run_for(scene.ui.window(), 64);
-    assert!(
-        label::shows(&scene, "Song menu"),
-        "Escape snapped the menu shut"
-    );
-    run_for(scene.ui.window(), 112);
-    assert!(
-        !label::shows(&scene, "Song menu"),
-        "the menu is still there 176 ms after Escape"
     );
 }
 

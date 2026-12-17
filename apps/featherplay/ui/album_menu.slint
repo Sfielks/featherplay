@@ -65,14 +65,11 @@ export component AlbumMenuLayer inherits Rectangle {
 
     // The panel stays instantiated so it can fold away (`MenuPanel`).
     property <bool> open: AlbumMenu.open;
-    // Closed by Escape: it folds quicker (`MenuPanel.quick`).
-    property <bool> quick: false;
     property <bool> left: AlbumMenu.anchor-x + root.w + 8px > root.width;
     property <bool> up: AlbumMenu.anchor-y + root.h + 8px > root.bottom-limit;
     property <bool> live: root.open && !AlbumMenu.busy;
     changed open => {
         if root.open {
-            root.quick = false;
             keys.focus();
         }
     }
@@ -107,7 +104,6 @@ export component AlbumMenuLayer inherits Rectangle {
     panel := MenuPanel {
         open: root.open;
         up: root.up;
-        quick: root.quick;
         full-h: root.h;
         x: root.left ? max(8px, AlbumMenu.anchor-x - root.w) : AlbumMenu.anchor-x;
         y: root.up ? max(8px, AlbumMenu.anchor-top - self.height) : AlbumMenu.anchor-y;
@@ -121,7 +117,6 @@ export component AlbumMenuLayer inherits Rectangle {
             enabled: root.open;
             key-pressed(e) => {
                 if e.text == Key.Escape {
-                    root.quick = true;
                     root.close();
                     return accept;
                 }

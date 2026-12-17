@@ -28,13 +28,10 @@ export component ItemMenuLayer inherits Rectangle {
 
     // The panel stays instantiated so it can fold away (`MenuPanel`).
     property <bool> open: ItemMenu.open;
-    // Closed by Escape: it folds quicker (`MenuPanel.quick`).
-    property <bool> quick: false;
     property <bool> left: ItemMenu.anchor-x + root.w + 8px > root.width;
     property <bool> up: ItemMenu.anchor-y + root.h + 8px > root.bottom-limit;
     changed open => {
         if root.open {
-            root.quick = false;
             keys.focus();
         }
     }
@@ -61,7 +58,6 @@ export component ItemMenuLayer inherits Rectangle {
     panel := MenuPanel {
         open: root.open;
         up: root.up;
-        quick: root.quick;
         full-h: root.h;
         x: root.left ? max(8px, ItemMenu.anchor-x - root.w) : ItemMenu.anchor-x;
         y: root.up ? max(8px, ItemMenu.anchor-top - self.height) : ItemMenu.anchor-y;
@@ -75,7 +71,6 @@ export component ItemMenuLayer inherits Rectangle {
             enabled: root.open;
             key-pressed(e) => {
                 if e.text == Key.Escape {
-                    root.quick = true;
                     root.close();
                     return accept;
                 }

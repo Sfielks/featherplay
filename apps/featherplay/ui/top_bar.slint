@@ -185,13 +185,11 @@ component SuggestionRow inherits Rectangle {
 // The rows under the field. The card unfolds from the field's side over the menus' `t-unfold`
 // (`ease-out`), its few rows riding its moving edge,
 // clipped by it, drawn whole from the first frame, so the page never shows through them as it
-// would through a fade; closing, it folds back over `t-fast`, Escape quicker (`quick`). With
+// would through a fade; closing, it folds back over `t-fast`, Escape too. With
 // Windows' animation effects off it shows and goes at once, whole. Its own look stays: the panel's
 // fill and edge, Frosted glass's blur. Emptied (the field cleared), it goes at once.
 component SuggestionsPanel inherits Rectangle {
     in property <bool> open;
-    // Closed by Escape: it folds at 0.8 of its opening's time, never slower than a click outside.
-    in property <bool> quick;
     in property <length> room;
     callback picked(int);
 
@@ -199,7 +197,7 @@ component SuggestionsPanel inherits Rectangle {
     property <float> reveal: root.open ? 1 : 0;
     // Without motion, none: it's there or gone in one frame.
     animate reveal {
-        duration: !Theme.moving ? 0ms : root.open ? Theme.t-unfold : (root.quick ? min(Theme.t-expand * 0.8, Theme.t-fast) : Theme.t-fast);
+        duration: !Theme.moving ? 0ms : root.open ? Theme.t-unfold : Theme.t-fast;
         easing: root.open ? Curves.ease-out : Curves.ease-drawer;
     }
     property <length> full-h: min(rows.preferred-height, root.room);
@@ -726,17 +724,10 @@ export component TopBar inherits Rectangle {
     callback picked(int, bool);
     // A click outside the suggestions closed them: the field lets the keys go.
     callback dismissed();
-    // Escape closes them quicker (`quick`); a pick, Enter or a click outside fade them alike.
-    public function close-suggestions(quick: bool) {
-        root.quick-close = quick;
+    // Escape, a pick, Enter or a click outside fade them alike.
+    public function close-suggestions() {
         TopBarData.suggesting = false;
         TopBarData.highlighted = -1;
-    }
-    property <bool> quick-close;
-    changed suggestions-open => {
-        if root.suggestions-open {
-            root.quick-close = false;
-        }
     }
     public function focus-search() {
         field.focus-input();
@@ -788,13 +779,13 @@ export component TopBar inherits Rectangle {
         height: max(root.height, root.area-h);
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.close-suggestions(false);
+                root.close-suggestions();
                 TopBarData.dismissed();
                 root.dismissed();
             }
         }
         scroll-event(e) => {
-            root.close-suggestions(false);
+            root.close-suggestions();
             TopBarData.dismissed();
             root.dismissed();
             accept
@@ -907,16 +898,16 @@ export component TopBar inherits Rectangle {
         // Beside a rail the user chose, as wide as beside the full sidebar.
         width: max(0px, min(root.wide || !root.forced ? Theme.top-search-w : Theme.top-search-narrow, root.field-end - root.field-x));
         submitted(q) => {
-            root.close-suggestions(false);
+            root.close-suggestions();
             TopBarData.dismissed();
             root.submitted(q);
         }
         picked-by-key(i) => {
-            root.close-suggestions(false);
+            root.close-suggestions();
             root.picked(i, true);
         }
         escaped => {
-            root.close-suggestions(true);
+            root.close-suggestions();
             TopBarData.dismissed();
         }
     }
@@ -937,9 +928,8 @@ export component TopBar inherits Rectangle {
         width: field.width;
         room: max(0px, root.area-h - self.y - Theme.s4);
         open: field.suggestions-open;
-        quick: root.quick-close;
         picked(i) => {
-            root.close-suggestions(false);
+            root.close-suggestions();
             root.picked(i, false);
         }
     }

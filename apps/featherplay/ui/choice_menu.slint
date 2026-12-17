@@ -170,11 +170,8 @@ export component ChoiceMenuLayer inherits Rectangle {
 
     // The panel stays instantiated so it can fold away (`MenuPanel`).
     property <bool> open: ChoiceMenu.open;
-    // Closed by Escape or Tab: it folds quicker (`MenuPanel.quick`).
-    property <bool> quick: false;
     changed open => {
         if root.open {
-            root.quick = false;
             scroller.content-y = 0;
             keys.focus();
         }
@@ -185,7 +182,6 @@ export component ChoiceMenuLayer inherits Rectangle {
         ChoiceMenu.close(false);
     }
     function close-by-key() {
-        root.quick = true;
         ChoiceMenu.close(true);
     }
     // The keyboard's row in view, its top `y` and its height `h` in the list.
@@ -214,7 +210,6 @@ export component ChoiceMenuLayer inherits Rectangle {
     panel := MenuPanel {
         open: root.open;
         up: root.up;
-        quick: root.quick;
         full-h: root.h;
         x: root.left ? max(8px, min(ChoiceMenu.anchor-x, root.width - root.w - 8px)) : max(8px, ChoiceMenu.anchor-x + ChoiceMenu.anchor-w - root.w);
         y: root.up ? ChoiceMenu.anchor-y - root.gap - self.height : ChoiceMenu.anchor-y + ChoiceMenu.anchor-h + root.gap;

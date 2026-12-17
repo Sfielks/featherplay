@@ -433,8 +433,9 @@ times, gaps, wheel messages and the UI thread's CPU time inside the paints (`src
 - Motion follows user actions only, with `Theme.t-*` durations and `Curves.*` easings. With
   Windows' animation effects off, movement and scale go and short fades stay; `Theme.still`
   (set by `--snapshot` and the offscreen tests) makes everything instant. A key moves things
-  as its click does (the drawer, a page's rise, Ctrl+B's slide); Escape closes a menu, the
-  drawer, the sheet, the suggestions or a dialog at 0.8 of its opening's time; a held or
+  as its click does (the drawer, a page's rise, Ctrl+B's slide); Escape folds a menu or the
+  suggestions as a click outside does, and closes the drawer, the sheet or a dialog at 0.8 of
+  its opening's time; a held or
   repeated key (Alt+Up/Down, the volume keys, Alt+Left/Right while a page still rises) lands
   at once and never queues. Nothing animates
   continuously except the playing mark (`PlayingMark`, a wave: one stroked `Path`, so a step

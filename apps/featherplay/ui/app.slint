@@ -1273,7 +1273,7 @@ export component AppWindow inherits Window {
             height: root.height;
             function dismiss(e: PointerEvent) {
                 if e.kind == PointerEventKind.down {
-                    top-bar.close-suggestions(false);
+                    top-bar.close-suggestions();
                     TopBarData.dismissed();
                     keys.focus();
                 }

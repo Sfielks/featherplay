@@ -34,13 +34,10 @@ export component PlaylistMenuLayer inherits Rectangle {
 
     // The panel stays instantiated so it can fold away (`MenuPanel`).
     property <bool> open: PlaylistMenu.open;
-    // Closed by Escape: it folds quicker (`MenuPanel.quick`).
-    property <bool> quick: false;
     property <bool> left: PlaylistMenu.anchor-x + root.w + 8px > root.width;
     property <bool> up: PlaylistMenu.anchor-y + root.h + 8px > root.bottom-limit;
     changed open => {
         if root.open {
-            root.quick = false;
             keys.focus();
         }
     }
@@ -88,7 +85,6 @@ export component PlaylistMenuLayer inherits Rectangle {
     panel := MenuPanel {
         open: root.open;
         up: root.up;
-        quick: root.quick;
         full-h: root.h;
         x: root.left ? max(8px, PlaylistMenu.anchor-x - root.w) : PlaylistMenu.anchor-x;
         y: root.up ? max(8px, PlaylistMenu.anchor-top - self.height) : PlaylistMenu.anchor-y;
@@ -102,7 +98,6 @@ export component PlaylistMenuLayer inherits Rectangle {
             enabled: root.open;
             key-pressed(e) => {
                 if e.text == Key.Escape {
-                    root.quick = true;
                     root.close();
                     return accept;
                 }
