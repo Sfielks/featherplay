@@ -619,6 +619,33 @@ async fn an_unclear_account_check_keeps_the_session() {
     );
 }
 
+/// A second 401/403 to a catalogue read has no catalogue in it to hand on: while the account
+/// checks out, or the check is unclear, it's a refused request, never an ended session.
+#[tokio::test]
+async fn a_refused_catalogue_read_keeps_a_passing_session() {
+    for (answer, said) in [
+        (SIGNED_IN, "refused the request"),
+        ("<html>Consent</html>", "API error code 403"),
+    ] {
+        let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();
+        let (page, _) = renewal_page();
+        let (url, _) = read_twice(REFUSED, REFUSED);
+        let (check, _) = serve_once(reply(answer));
+        let got = api
+            .read_account(
+                &AccountSwitcherQuery(&url),
+                Need::Catalogue,
+                &page,
+                &AccountSwitcherQuery(&check),
+            )
+            .await;
+        assert!(
+            matches!(&got, Err(ApiError::Network(m)) if m.contains(said)),
+            "{answer:.20}: {got:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_refused_write_is_sent_once() {
     let api = YtMusic::resume("SAPISID=a", &Identity::default(), "1.2").unwrap();

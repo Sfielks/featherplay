@@ -135,16 +135,22 @@ fn error_code(raw: &str) -> Option<u64> {
 /// ytmapi-rs hands us only the body. A normal signed-in page stays on the fast path.
 pub(super) fn denied(raw: &str) -> bool {
     let body = raw.trim_start().strip_prefix(")]}'").unwrap_or(raw);
-    if body.len() <= MAX_ERROR_BYTES
-        && body.contains(r#""error""#)
-        && matches!(error_code(body), Some(401 | 403))
-    {
+    if rejected(body) {
         return true;
     }
     let maybe_out = (body.contains(r#""logged_in""#)
         && !body.contains(r#""key":"logged_in","value":"1""#))
         || (body.contains(r#""loggedOut""#) && !body.contains(r#""loggedOut":false"#));
     maybe_out && crate::convert::signed_out(body)
+}
+
+/// A 401/403 error answer: a refusal with nothing else in it, unlike a signed-out reply,
+/// which still carries the catalogue.
+pub(super) fn rejected(raw: &str) -> bool {
+    let body = raw.trim_start().strip_prefix(")]}'").unwrap_or(raw);
+    body.len() <= MAX_ERROR_BYTES
+        && body.contains(r#""error""#)
+        && matches!(error_code(body), Some(401 | 403))
 }
 
 /// What a refusal (`denied`) said, for the log and the error: its code, or a signed-out reply.

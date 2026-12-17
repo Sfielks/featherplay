@@ -51,7 +51,7 @@ Notable changes to featherplay, newest first. The format follows
 
 - **Fewer unexpected sign-outs**: featherplay saves the session cookies YouTube Music renews
   when it loads the site, and checks the account before asking you to sign in again after a
-  refused request.
+  refused request, Home, search and album pages included.
 - **Explicit songs play as explicit**: when YouTube Music has both editions, the explicit one
   comes first, and music videos (often radio edits) switch to their song version more reliably.
 - **Lyrics of a VIP, remix or sped-up version no longer drift out of sync**: when LRCLIB's

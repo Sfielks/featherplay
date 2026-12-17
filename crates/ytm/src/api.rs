@@ -803,10 +803,9 @@ impl YtMusic {
     /// query. A continuation that fails (network or shape) leaves the first page's shelves.
     pub async fn home(&self) -> Result<HomeFeed, ApiError> {
         // Each page is parsed once, the first before the next is asked for.
+        // A signed-out reply was already checked (`read_account`): it ends the session only
+        // when the account check says signed out, and otherwise still carries the catalogue.
         let first = convert::feed_page(&self.raw(&HomeQuery).await?);
-        if self.signed_in() && first.logged_in == Some(false) {
-            return Err(ApiError::AuthExpired);
-        }
         let mut feed = HomeFeed {
             shelves: first.items?,
             more: first.token,
@@ -956,7 +955,9 @@ impl YtMusic {
     /// music page renewed the session, or after a resumed session's version was refused
     /// (`refresh`). A second refusal is checked with `check`, another account request: a
     /// signed-out session is `AuthExpired`; a signed-in one makes an account read (`need`)
-    /// a refused request, and hands a catalogue read the reply, as before any check.
+    /// a refused request, and hands a catalogue read a signed-out reply, as before any
+    /// check. A 401/403 error answer (`http::rejected`) carries no catalogue: while the
+    /// check passes or is unclear, it's a refused request, never `AuthExpired`.
     async fn read_account<Q: Query<BrowserToken>, C: Query<BrowserToken>>(
         &self,
         query: &Q,
@@ -990,11 +991,11 @@ impl YtMusic {
         }
         match (self.check_account(check).await, need) {
             (Some(false), _) => Err(ApiError::AuthExpired),
-            (_, Need::Catalogue) => Ok(raw),
-            (Some(true), Need::Account) => Err(refusal()),
+            (_, Need::Catalogue) if !http::rejected(&raw) => Ok(raw),
+            (Some(true), _) => Err(refusal()),
             // Not the check's usual answer: the session stays, and so does the read's error.
-            (None, Need::Account) => Err(ApiError::Network(format!(
-                "the account read was refused ({})",
+            (None, _) => Err(ApiError::Network(format!(
+                "the read was refused ({})",
                 http::refusal_reason(&raw)
             ))),
         }

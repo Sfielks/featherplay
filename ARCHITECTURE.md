@@ -526,8 +526,9 @@ order, and only over this session's own credential (the header it renews, or the
 saved), never after a sign-out or another sign-in. A refused read is sent once more after the
 page reload; a second refusal is checked with another account request. Signed out ends the
 session; signed in fails only account reads (library, history, Liked songs, identities) as
-refused, while catalogue reads get their reply as before; an unclear answer keeps the session.
-Writes are never replayed.
+refused, while catalogue reads get a signed-out reply as before (a 401/403 answer, with no
+catalogue in it, is refused too); an unclear answer keeps the session. Writes are never
+replayed.
 
 Dev builds can read the cookie header from a file named by `FEATHERPLAY_COOKIES_FILE` instead
 (see `apps/featherplay/src/main.rs`).
