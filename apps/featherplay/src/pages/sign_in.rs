@@ -528,6 +528,27 @@ pub fn running_for_snapshot(ctx: &Rc<Ctx>) {
     show_running(&ui.global::<SignInData>(), browser);
 }
 
+/// The longest quitting waits for a browser sign-in to end (`quitting`).
+const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// featherplay is quitting: a browser open for the sign-in is ended (its process group and
+/// the process holding its profile, so a Snap's or a Flatpak's browser too, which outlive
+/// featherplay otherwise) and its profile deleted, waiting up to `QUIT_WAIT` for that.
+pub fn quitting() {
+    let Some((cancel, browser)) = RUNNING.with(|r| r.borrow_mut().take()) else {
+        return;
+    };
+    cancel.cancel();
+    if cancel.wait_ended(QUIT_WAIT) {
+        log!("quitting: the sign-in in {} ended", browser.short);
+    } else {
+        log!(
+            "quitting: the sign-in in {} didn't end in time",
+            browser.short
+        );
+    }
+}
+
 /// Cancel while the browser is open: it closes and its profile is deleted; `browser_done`
 /// follows.
 fn cancel_browser() {

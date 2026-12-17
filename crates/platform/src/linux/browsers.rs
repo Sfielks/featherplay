@@ -808,7 +808,9 @@ impl Drop for Running {
 /// Nothing of the app's reaches it but its arguments (every descriptor of the app's is
 /// close-on-exec; its standard ones are /dev/null). It leads a process group of its own,
 /// which `Running` ends, and it's killed if the thread that started it ends first (the app
-/// crashed or was killed): the sign-in thread starts it, watches it and ends it. With `lock`,
+/// crashed or was killed): the sign-in thread starts it, watches it and ends it. Not a Snap's:
+/// running set-user-ID snap-confine clears that death signal, so the app ends a sign-in
+/// itself as it quits, and a crash leaves that browser open. With `lock`,
 /// it counts as running while that's held, after its own process has exited too.
 pub fn launch_plain(
     exe: &Path,

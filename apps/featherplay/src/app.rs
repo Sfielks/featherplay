@@ -354,7 +354,10 @@ impl Ctx {
         crate::mini::finish_closing();
         // Where the window was left, before the controller's last save.
         crate::window_place::quitting(self);
-        if self.actions.send(Action::Quit).is_err() {
+        let sent = self.actions.send(Action::Quit);
+        // While the controller saves: a browser open for the sign-in goes, with its profile.
+        crate::pages::sign_in::quitting();
+        if sent.is_err() {
             let _ = slint::quit_event_loop();
         }
     }

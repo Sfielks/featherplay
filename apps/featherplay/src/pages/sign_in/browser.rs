@@ -62,8 +62,8 @@ mod profile;
 use std::ffi::OsString;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 #[cfg(any(windows, target_os = "macos"))]
 use {
@@ -120,13 +120,29 @@ impl std::fmt::Debug for Outcome {
     }
 }
 
-/// Ends a running browser sign-in.
+/// Ends a running browser sign-in, and tells when it has ended.
 #[derive(Clone)]
-pub struct Cancel(Arc<AtomicBool>);
+pub struct Cancel {
+    flag: Arc<AtomicBool>,
+    /// Set once the browser is gone, its profile deleted and `done` has run.
+    ended: Arc<(Mutex<bool>, Condvar)>,
+}
 
 impl Cancel {
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.flag.store(true, Ordering::Relaxed);
+    }
+
+    /// Waits up to `limit` for the sign-in to end (after `cancel`: the browser killed, its
+    /// process group and the process holding its profile, and the profile deleted). Says
+    /// whether it did.
+    pub fn wait_ended(&self, limit: Duration) -> bool {
+        let (ended, changed) = &*self.ended;
+        let ended = ended.lock().unwrap_or_else(PoisonError::into_inner);
+        let (ended, _) = changed
+            .wait_timeout_while(ended, limit, |ended| !*ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        *ended
     }
 }
 
@@ -138,15 +154,33 @@ pub fn start(
     cache: PathBuf,
     done: impl FnOnce(Outcome) + Send + 'static,
 ) -> Result<Cancel, String> {
-    let cancel = Cancel(Arc::new(AtomicBool::new(false)));
-    let flag = cancel.0.clone();
+    spawn(
+        move |flag| run_on(&browsers::ThisPc, browser, &cache, flag),
+        done,
+    )
+}
+
+/// `start`'s thread, around `work`.
+fn spawn(
+    work: impl FnOnce(&AtomicBool) -> Outcome + Send + 'static,
+    done: impl FnOnce(Outcome) + Send + 'static,
+) -> Result<Cancel, String> {
+    let cancel = Cancel {
+        flag: Arc::new(AtomicBool::new(false)),
+        ended: Arc::new((Mutex::new(false), Condvar::new())),
+    };
+    let flag = cancel.flag.clone();
+    let ended = cancel.ended.clone();
     std::thread::Builder::new()
         .name("featherplay-browser-signin".into())
         .spawn(move || {
-            let run = AssertUnwindSafe(|| run_on(&browsers::ThisPc, browser, &cache, &flag));
+            let run = AssertUnwindSafe(|| work(&flag));
             let outcome = std::panic::catch_unwind(run)
                 .unwrap_or_else(|_| Outcome::Lost("the sign-in thread panicked".into()));
-            done(outcome)
+            done(outcome);
+            let (ended, changed) = &*ended;
+            *ended.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            changed.notify_all();
         })
         .map(|_| cancel)
         .map_err(|e| format!("browser sign-in thread: {e}"))
@@ -916,6 +950,44 @@ fn check(process: &impl Process, cancel: &AtomicBool) -> Result<(), Stop> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    /// Cancel reaches the sign-in's work, and `wait_ended` returns once it and `done` have
+    /// finished: what quitting waits for.
+    #[test]
+    fn wait_ended_returns_once_a_cancelled_sign_in_has_finished() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = spawn(
+            |flag| {
+                while !flag.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                // The browser's kill and the profile's deleting.
+                std::thread::sleep(Duration::from_millis(50));
+                Outcome::Cancelled
+            },
+            move |outcome| {
+                let _ = tx.send(matches!(outcome, Outcome::Cancelled));
+            },
+        )
+        .expect("thread");
+        assert!(
+            !cancel.wait_ended(Duration::from_millis(30)),
+            "ended uncancelled"
+        );
+        cancel.cancel();
+        assert!(cancel.wait_ended(Duration::from_secs(5)));
+        assert_eq!(
+            rx.try_recv(),
+            Ok(true),
+            "done ran before it counted as ended"
+        );
+        assert!(cancel.wait_ended(Duration::ZERO));
+    }
+}
 
 #[cfg(test)]
 mod firefox_proxy_tests {

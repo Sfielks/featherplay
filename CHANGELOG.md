@@ -287,6 +287,9 @@ Notable changes to featherplay, newest first. The format follows
   has a user name and password, Sign in with Google and the browser sign-in skipped the proxy
   and went direct, without a word. They now say they can't use that proxy, and point to pasting
   from any browser.
+- **Quitting during a browser sign-in closes that browser and deletes its temporary profile**:
+  quitting from the tray while the sign-in browser was open left it running, and on Linux a
+  Snap browser kept the session in its profile until the next start deleted the folder.
 
 ## [0.10.2] - 2026-12-14
 
