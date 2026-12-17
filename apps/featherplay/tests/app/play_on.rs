@@ -349,3 +349,44 @@ fn two_speakers_of_one_name_are_told_apart() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn keep_awake_runs_only_while_music_plays_on_a_speaker() {
+    let scene = playing();
+    app::on_event(speakers(SpeakerOutput::Playing {
+        id: "uuid:living".into(),
+        name: "Living room".into(),
+        volume: None,
+    }));
+    scene.settle();
+    assert!(
+        featherplay::play_on::keeping_awake(),
+        "playing on a speaker holds the PC awake"
+    );
+
+    // Pausing releases the wake lock while still connected to the speaker.
+    scene.sound(false).expect("paused");
+    scene.settle();
+    assert!(
+        !featherplay::play_on::keeping_awake(),
+        "paused on a speaker lets the PC sleep"
+    );
+
+    // Resuming on the speaker takes it again.
+    scene.sound(true).expect("playing");
+    scene.settle();
+    assert!(featherplay::play_on::keeping_awake());
+
+    // Queue end (idle) releases it.
+    scene.play(true).expect("idle");
+    scene.settle();
+    assert!(
+        !featherplay::play_on::keeping_awake(),
+        "idle at queue end lets the PC sleep"
+    );
+
+    // Leave clean for the thread.
+    app::on_event(speakers(SpeakerOutput::ThisPc));
+    scene.settle();
+    assert!(!featherplay::play_on::keeping_awake());
+}

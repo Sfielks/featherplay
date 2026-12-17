@@ -207,6 +207,38 @@ struct Session {
 }
 
 impl Session {
+    /// A new session for `renderer`: starts paused unless playback currently wants to play
+    /// (so connecting while paused, idle or stopped pauses the speaker and arms no timers).
+    fn new(renderer: Renderer, out: RemoteOut, wants_play: bool) -> Session {
+        Session {
+            renderer,
+            out,
+            server: None,
+            fetches_at: 0,
+            paused: !wants_play,
+            paused_sent: false,
+            transport_busy: false,
+            volume: None,
+            volume_sent: None,
+            volume_busy: false,
+            next_poll: None,
+            polling: false,
+            misses: 0,
+            seen_playing: false,
+            fetch_by: None,
+        }
+    }
+
+    /// The speaker took the stream: arm its poll and fetch deadline only while playing.
+    fn started(&mut self, server: StreamServer, volume: Option<u8>, now: Instant) {
+        self.server = Some(server);
+        self.took_volume(volume);
+        if !self.paused {
+            self.next_poll = Some(now + POLL);
+            self.fetch_by = Some(now + FETCH_WITHIN);
+        }
+    }
+
     /// Takes the transport's state, or that the speaker didn't answer (`true`: unreachable),
     /// and says whether the speaker is gone: two unanswered asks in a row, or stopped after
     /// it played (stopped from its own remote, or by another app).
@@ -577,26 +609,11 @@ impl Controller {
         let no = self.speakers.session_no;
         let out = RemoteOut::new();
         self.audio.play_to(Some(out.clone()), false);
-        self.speakers.session = Some(Session {
-            renderer: renderer.clone(),
-            out: out.clone(),
-            server: None,
-            fetches_at: 0,
-            paused: matches!(
-                self.player.status(),
-                featherplay_core::player::Status::Paused
-            ),
-            paused_sent: false,
-            transport_busy: false,
-            volume: None,
-            volume_sent: None,
-            volume_busy: false,
-            next_poll: None,
-            polling: false,
-            misses: 0,
-            seen_playing: false,
-            fetch_by: None,
-        });
+        self.speakers.session = Some(Session::new(
+            renderer.clone(),
+            out.clone(),
+            self.player.wants_play(),
+        ));
         self.audio.set_volume(self.engine_volume());
         self.speakers.output = SpeakerOutput::Connecting {
             id: renderer.id().to_owned(),
@@ -619,12 +636,7 @@ impl Controller {
         match result {
             Ok((server, volume)) => {
                 log!("speakers: {name} took the stream");
-                s.server = Some(server);
-                s.took_volume(volume);
-                if !s.paused {
-                    s.next_poll = Some(Instant::now() + POLL);
-                    s.fetch_by = Some(Instant::now() + FETCH_WITHIN);
-                }
+                s.started(server, volume, Instant::now());
                 let volume = s.volume;
                 self.speakers.output = SpeakerOutput::Playing { id, name, volume };
                 // Paused meanwhile, or before: the speaker pauses too. A volume set
@@ -883,6 +895,26 @@ mod tests {
         s.set_paused(true);
         assert_eq!((s.fetch_by, s.next_poll), (None, None));
         assert_eq!(sp.due(), None, "paused: no timer");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connecting_while_idle_or_stopped_starts_paused_with_no_timers() {
+        let listen: featherplay_speakers::Listen = Arc::new(|| tokio::sync::mpsc::channel(1).1);
+        let server = StreamServer::start([127, 0, 0, 1].into(), Format::Wav, listen).unwrap();
+        let mut s = Session::new(renderer("http://192.168.1.20/c"), RemoteOut::new(), false);
+        assert!(s.paused, "idle/stopped/paused connects paused");
+        assert_ne!(
+            s.paused, s.paused_sent,
+            "once started, send_speaker_transport will send Pause to the speaker"
+        );
+        s.started(server, Some(50), Instant::now());
+        assert_eq!(s.next_poll, None, "no 5 s poll while idle");
+        assert_eq!(s.fetch_by, None, "no fetch deadline while idle");
+        let sp = Speakers {
+            session: Some(s),
+            ..Speakers::default()
+        };
+        assert_eq!(sp.due(), None, "no timer armed");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

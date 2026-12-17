@@ -1226,8 +1226,9 @@ impl Player {
         self.expired_retries = 0;
         if std::mem::take(&mut self.pause_at_end) {
             // The sleep timer: the next song waits, paused at its start (or, at the end of
-            // the queue, the last one stays).
+            // the queue, the last one stays). Pause the output (and any speaker) here too.
             self.play_intent = false;
+            out.push(Effect::Pause);
             if self.move_on() {
                 self.enter_track(Duration::ZERO, out);
             } else {
@@ -1240,7 +1241,9 @@ impl Player {
             self.set_status(Status::Loading, out);
         } else {
             // End of the queue: the last track stays current, and play starts it over.
+            // Pause the output so a speaker pauses and stops streaming silence.
             self.play_intent = false;
+            out.push(Effect::Pause);
             self.set_status(Status::Idle, out);
         }
     }
@@ -1253,7 +1256,10 @@ impl Player {
         let asked = self.join.take();
         if asked.is_none() || asked.as_ref() != self.joins_next() {
             self.audio_ended(out);
-            if !out.iter().any(|e| matches!(e, Effect::Load { .. })) {
+            if !out
+                .iter()
+                .any(|e| matches!(e, Effect::Load { .. } | Effect::Pause))
+            {
                 out.push(Effect::Pause);
             }
             return;
@@ -1399,6 +1405,7 @@ impl Player {
                 self.enter_track(Duration::ZERO, out);
             } else {
                 self.play_intent = false;
+                out.push(Effect::Pause);
                 self.set_status(Status::Idle, out);
             }
         }

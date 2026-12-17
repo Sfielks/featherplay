@@ -27,6 +27,8 @@ struct Shown {
     told_delay: bool,
     /// The user picked a device of this PC while on a speaker: "Playing on this PC" follows.
     asked_back: bool,
+    /// Playback wants to play (`PlayerState::playing`): the PC is kept awake only then.
+    playing: bool,
     /// The system was asked to keep the PC awake.
     awake: bool,
     /// A search answered since the popup opened: its re-searches (every 10 s) keep showing
@@ -225,6 +227,16 @@ pub fn apply(ctx: &Ctx, state: SpeakersState) {
     }
 }
 
+/// Playback started, paused or ended: the PC is kept awake only while music plays on a
+/// speaker.
+pub fn player_changed(playing: bool) {
+    let changed =
+        SHOWN.with(|s| std::mem::replace(&mut s.borrow_mut().playing, playing) != playing);
+    if changed {
+        keep_awake();
+    }
+}
+
 /// Settings › Sound's Play on switches changed (the popup's network group follows
 /// `SettingsData.find-speakers` by itself): the PC is kept awake or not, and Output device's
 /// menu lists the speakers or not.
@@ -233,13 +245,35 @@ pub fn setting_changed(ctx: &Ctx) {
     outputs_changed(ctx);
 }
 
-/// Asks the system to keep the PC awake while a speaker plays with the setting on, and lets
-/// it sleep again otherwise; only when that changes.
+/// Whether featherplay is currently asking the system to keep the PC awake.
+#[doc(hidden)]
+pub fn keeping_awake() -> bool {
+    SHOWN.with(|s| s.borrow().awake)
+}
+
+/// Asks the system to keep the PC awake while music plays on a speaker with the setting on,
+/// and lets it sleep again otherwise; only when that changes.
 fn keep_awake() {
-    let on = casting() && settings::keep_awake_on_speaker();
+    let on = SHOWN.with(|s| {
+        let s = s.borrow();
+        should_keep_awake(
+            s.state.as_ref().map(|s| &s.output),
+            s.playing,
+            settings::keep_awake_on_speaker(),
+        )
+    });
     if SHOWN.with(|s| std::mem::replace(&mut s.borrow_mut().awake, on)) != on {
         featherplay_platform::system::keep_awake(on);
     }
+}
+
+fn should_keep_awake(output: Option<&SpeakerOutput>, playing: bool, setting: bool) -> bool {
+    setting
+        && playing
+        && matches!(
+            output,
+            Some(SpeakerOutput::Connecting { .. } | SpeakerOutput::Playing { .. })
+        )
 }
 
 /// Fills `PlayOn` from the stored `SpeakersState`.
@@ -351,7 +385,7 @@ pub fn show_for_snapshot(ctx: &Rc<Ctx>, state: SpeakersState, open: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::reads_as_tv;
+    use super::{SpeakerOutput, reads_as_tv, should_keep_awake};
 
     #[test]
     fn only_a_name_with_tv_as_a_word_reads_as_a_tv() {
@@ -359,5 +393,37 @@ mod tests {
         assert!(reads_as_tv("[TV] Samsung 7 Series"));
         assert!(!reads_as_tv("Living room"));
         assert!(!reads_as_tv("Tvål speaker"));
+    }
+
+    #[test]
+    fn keep_awake_holds_only_while_playing_on_a_speaker() {
+        let playing = SpeakerOutput::Playing {
+            id: "uuid:1".into(),
+            name: "Kitchen".into(),
+            volume: None,
+        };
+        let connecting = SpeakerOutput::Connecting {
+            id: "uuid:1".into(),
+            name: "Kitchen".into(),
+        };
+        assert!(should_keep_awake(Some(&playing), true, true));
+        assert!(should_keep_awake(Some(&connecting), true, true));
+        assert!(
+            !should_keep_awake(Some(&playing), false, true),
+            "paused or idle"
+        );
+        assert!(
+            !should_keep_awake(Some(&connecting), false, true),
+            "connecting while idle"
+        );
+        assert!(
+            !should_keep_awake(Some(&playing), true, false),
+            "setting off"
+        );
+        assert!(
+            !should_keep_awake(Some(&SpeakerOutput::ThisPc), true, true),
+            "on this PC"
+        );
+        assert!(!should_keep_awake(None, true, true));
     }
 }

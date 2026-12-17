@@ -759,6 +759,7 @@ pub fn show_player(ctx: &Rc<Ctx>, state: PlayerState) {
     crate::perf::player(&state);
     bar::apply(ctx, &state);
     crate::visualizer::player_changed(ctx, state.audible);
+    crate::play_on::player_changed(state.playing);
     queue_panel::update(ctx, &state);
     pages::player_changed(ctx, &state);
     prepare::marks(ctx);

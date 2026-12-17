@@ -1796,3 +1796,35 @@ fn a_bare_song_takes_the_catalogs_details_in_every_entry() {
     // Once filled, the same details change nothing.
     assert!(p.handle(Input::FillDetails(full)).is_empty());
 }
+
+#[test]
+fn ending_the_queue_or_pausing_at_track_end_emits_pause() {
+    // Plain end of the last track: pauses the output (and any speaker) before going idle.
+    let mut p = playing(&["a"]);
+    let fx = run(&mut p, Input::AudioEnded);
+    assert_eq!(p.status(), &Status::Idle);
+    assert!(
+        fx.contains(&Effect::Pause),
+        "expected Effect::Pause: {fx:?}"
+    );
+
+    // Sleep timer's PauseAtEnd on the last track.
+    let mut p = playing(&["a"]);
+    run(&mut p, Input::PauseAtEnd(true));
+    let fx = run(&mut p, Input::AudioEnded);
+    assert_eq!(p.status(), &Status::Idle);
+    assert!(
+        fx.contains(&Effect::Pause),
+        "expected Effect::Pause: {fx:?}"
+    );
+
+    // Sleep timer's PauseAtEnd with a next track waiting.
+    let mut p = playing(&["a", "b"]);
+    run(&mut p, Input::PauseAtEnd(true));
+    let fx = run(&mut p, Input::AudioEnded);
+    assert!(
+        fx.contains(&Effect::Pause),
+        "expected Effect::Pause: {fx:?}"
+    );
+    assert!(!p.wants_play());
+}
