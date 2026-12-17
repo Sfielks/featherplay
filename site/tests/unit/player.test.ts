@@ -103,6 +103,9 @@ describe("player", () => {
   it("search finds a song by its demo link and by title", () => {
     const p = createPlayer(songs, frames());
     expect(p.search(`https://music.example/watch?v=${withLyrics.id}`)?.id).toBe(withLyrics.id);
+    // Any script: the Japanese titles are found by their own words.
+    expect(p.search("  物語 ")?.title).toBe("君の知らない物語");
+    expect(p.search("メルト")?.id).toBe("melt-10th-anniversary-mix");
     expect(p.search("BUMP")?.title).toBe("ray");
     expect(p.state.view).toBe("search");
     expect(p.search("no such song")).toBeNull();

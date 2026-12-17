@@ -125,7 +125,7 @@ const fold = (s: string) =>
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .replace(/&/g, "and")
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
     .trim();
 
 export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player {
