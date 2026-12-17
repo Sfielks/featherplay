@@ -672,7 +672,8 @@ fn read_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<Layout> {
     let mut fragments = Vec::new();
     let mut indexed = Duration::ZERO;
     let mut edit = None;
-    while pos + 8 <= len {
+    // Sizes are the file's to say: saturating, a 64-bit size can't wrap `pos` back and loop.
+    while pos.saturating_add(8) <= len {
         r.seek(SeekFrom::Start(pos))?;
         let mut h = [0u8; 8];
         r.read_exact(&mut h)?;
@@ -704,7 +705,7 @@ fn read_layout<R: Read + Seek>(r: &mut R, len: u64) -> io::Result<Layout> {
             }
             _ => {}
         }
-        pos += size;
+        pos = pos.saturating_add(size);
     }
     Ok(Layout {
         head_end: pos.min(len),
@@ -904,6 +905,22 @@ fn parse_sidx(b: &[u8], end: u64) -> Option<(Vec<Fragment>, Duration)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A box whose 64-bit size would wrap the position back to the start ends the walk.
+    #[test]
+    fn a_huge_box_size_ends_the_header_walk() {
+        let mut b = Vec::new();
+        b.extend(16u32.to_be_bytes());
+        b.extend(*b"ftyp");
+        b.extend([0u8; 8]);
+        b.extend(1u32.to_be_bytes());
+        b.extend(*b"free");
+        b.extend((u64::MAX - 15).to_be_bytes());
+        b.extend([0u8; 64]);
+        let len = b.len() as u64;
+        let layout = read_layout(&mut io::Cursor::new(b), len).unwrap();
+        assert_eq!(layout.head_end, len);
+    }
 
     #[test]
     fn sidx_offsets_and_times() {
