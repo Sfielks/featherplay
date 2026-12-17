@@ -448,10 +448,12 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
           <span class="src-l">Playing from</span>
           <span class="src-t"><span class="src-n">Made for the demo</span><Icon name="chevronRight" size={16} /></span>
         </button>
-        <!-- Translate and the lyrics menu's ⋯, left of the pill while the lyrics show (the demo's
-             lyrics are in English and have no other matches: only drawn). -->
+        <!-- Translate, Immersive mode (its menu of full screen modes) and the lyrics menu's ⋯,
+             left of the pill while the lyrics show (the demo's lyrics are in English and have
+             no other matches, and a page can't go full screen for the app: only drawn). -->
         <span class="lyr-acts" aria-hidden="true">
           <span class="lyr-act"><Icon name="translate" size={20} /></span>
+          <span class="lyr-act"><Icon name="immersive" size={20} /></span>
           <span class="lyr-act"><Icon name="more" size={20} /></span>
         </span>
         <!-- A song with no lyrics keeps the cover view, and the pill says so. -->

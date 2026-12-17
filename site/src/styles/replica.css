@@ -1317,7 +1317,7 @@
     color: var(--ink2);
   }
   &[data-view="lyrics"][data-has-lyrics="true"][data-lyrics-on="true"] .stage {
-    --acts-w: 92px;
+    --acts-w: 136px;
   }
   /* The pill's end, and with it the lyrics' buttons' (--head-end from the stage's right). */
   .stage {
@@ -1382,7 +1382,8 @@
   &[data-lyrics-on="false"] .lyr {
     display: none;
   }
-  /* Translate and the ⋯, 8 px apart and 12 px left of the pill, while the lyrics show. */
+  /* Translate, Immersive mode and the ⋯, 8 px apart and 12 px left of the pill, while the
+     lyrics show. */
   .lyr-acts {
     position: absolute;
     z-index: 2;
@@ -2641,8 +2642,8 @@
   }
 }
 /* Without the card the pill ends 150 px in: "Playing from" has no 96 px between it and the
-   pill under 636 px, or under 820 px beside the lyrics' buttons. */
-@container app (width < 820px) {
+   pill under 636 px, or under 908 px beside the lyrics' three buttons. */
+@container app (width < 908px) {
   .replica[data-view="lyrics"][data-has-lyrics="true"][data-lyrics-on="true"] .np-source {
     display: none;
   }

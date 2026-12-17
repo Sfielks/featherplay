@@ -24,8 +24,10 @@ export const icons = {
   // The title bar's (top_bar.slint): Forward, Back's twin, and the menu button's three lines.
   forward: "M9.5 5.5 L16 12 L9.5 18.5",
   menu: "M5 7.5 H19 M5 12 H19 M5 16.5 H19",
-  // Now playing's Translate, left of the ⋯ while the lyrics show (now_playing.slint).
+  // Now playing's Translate and Immersive mode (four corners pointing out, lyrics_menu.slint
+  // LyricsIcons), left of the ⋯ while the lyrics show (now_playing.slint).
   translate: "M3.5 5.5 H13.5 M8.5 3 V5.5 M5 8.5 C6.4 11.7 9.1 14 12.5 15.4 M12.5 8.5 C11.3 12.2 8.3 15.3 4 17 M14 20 L17.5 10.5 L21 20 M15.2 16.8 H19.8",
+  immersive: "M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15",
   play: "M8 5.2 V18.8 C8 19.4 8.7 19.8 9.2 19.4 L19.2 12.7 C19.7 12.4 19.7 11.6 19.2 11.3 L9.2 4.6 C8.7 4.2 8 4.6 8 5.2 Z",
   pause:
     "M7 5.5 C7 5.2 7.2 5 7.5 5 H9.5 C9.8 5 10 5.2 10 5.5 V18.5 C10 18.8 9.8 19 9.5 19 H7.5 C7.2 19 7 18.8 7 18.5 Z M14 5.5 C14 5.2 14.2 5 14.5 5 H16.5 C16.8 5 17 5.2 17 5.5 V18.5 C17 18.8 16.8 19 16.5 19 H14.5 C14.2 19 14 18.8 14 18.5 Z",
