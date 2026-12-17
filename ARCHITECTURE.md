@@ -642,7 +642,12 @@ featherplay. Three parts:
   next as they come (`together_fill`, `Input::FillDetails`), never while the room is open.
   When the host's connection drops, the relay says how long it waits
   (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment
-  (`host_due`). The test `tests/it/together.rs` runs two controllers in one room on a
+  (`host_due`). A connection of its own that drops is tried again quickly for `RECONNECT`
+  (30 s), then the room is lost (said once; a guest plays alone, and their presses there
+  keep them on their own music when it's back) and it's tried further apart, up to a minute
+  (`retry_delay`), until it's back, or the relay has no such room any more
+  (`TogetherNotice::Gone`, "The room ended"), or the user leaves. A try still waiting when
+  the room is left or tried again sees its outbox closed and doesn't connect. The test `tests/it/together.rs` runs two controllers in one room on a
   stand-in relay (hyper's upgrade and the socket's own frames, `relay_side`, feature
   `test-support`).
 - **Join links** (`apps/featherplay/src/instance.rs`): the Windows installer registers

@@ -25,10 +25,12 @@
 //! The host removes someone by their member token: their featherplay can't come back to
 //! the room with it, but a fresh join could, so the host's details then suggest the lock.
 //!
-//! The connection: lost, it's tried again for `RECONNECT` (the music keeps playing), then
-//! the room is "lost" and Rejoin tries once more. When the host goes, the relay waits two
-//! minutes for it and says how long it still waits (`TogetherView::host_due`, which the window
-//! counts down); when the room ends, guests keep playing with the room's queue.
+//! The connection: lost, it's tried again quickly for `RECONNECT` (the music keeps playing),
+//! then the room is "lost" (a guest plays alone) and it's still tried, further apart
+//! (`retry_delay`), until it's back or the relay says the room is over; Rejoin tries at once.
+//! When the host goes, the relay waits two minutes for it and says how long it still waits
+//! (`TogetherView::host_due`, which the window counts down); when the room ends, guests keep
+//! playing with the room's queue.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -59,7 +61,8 @@ const LOAD_GAP: Duration = Duration::from_secs(2);
 const HOST_DRIFT: Duration = Duration::from_secs(1);
 /// The host sends at most one state this often (the relay takes four messages a second).
 const HOST_GAP: Duration = Duration::from_millis(300);
-/// How long a lost connection is tried again before the room counts as lost.
+/// How long a lost connection is tried again quickly before the room counts as lost (it's
+/// still tried after, further apart: `retry_delay`).
 pub const RECONNECT: Duration = Duration::from_secs(30);
 /// A copy of a song this close in length counts as the same recording.
 const SAME_LENGTH: Duration = Duration::from_secs(4);
@@ -95,9 +98,10 @@ pub enum TogetherAction {
 pub enum Phase {
     Connecting,
     Open,
-    /// The connection dropped; tried again for `RECONNECT`.
+    /// The connection dropped; tried again quickly for `RECONNECT`.
     Reconnecting,
-    /// Tried for `RECONNECT`: Rejoin tries again.
+    /// Tried for `RECONNECT`: a guest plays alone. Still tried now and then (`retry_delay`),
+    /// and Rejoin tries at once.
     Lost,
 }
 
@@ -174,6 +178,9 @@ pub enum TogetherNotice {
     },
     /// "Lost the room. Your music keeps playing." + Rejoin.
     Lost,
+    /// Trying to get back, the relay said it has no such room any more: it ended while this
+    /// featherplay couldn't reach it ("The room ended").
+    Gone,
     /// A guest's press while only the host controls.
     HostControls,
 }
@@ -321,6 +328,18 @@ pub(super) fn requeue_plan(changed: bool, load_ok: bool, plan: &Plan) -> (bool, 
 /// is tried again.
 pub(super) fn load_due(loaded: Option<Instant>) -> Option<Instant> {
     loaded.map(|t| t + LOAD_GAP)
+}
+
+/// How long a lost connection waits before its next try, lost for `lost_for` after `tries`
+/// tries: 1, 2, 4, then 8 s apart within `window` (`RECONNECT`); after that, half the time
+/// it's been lost, from half the window to twice it (15 s to a minute), so a relay that's
+/// down costs a request a minute and one back is found within a minute.
+pub(super) fn retry_delay(window: Duration, lost_for: Duration, tries: u32) -> Duration {
+    if lost_for < window {
+        Duration::from_secs(1 << tries.min(3))
+    } else {
+        (lost_for / 2).clamp(window / 2, window * 2)
+    }
 }
 
 /// What the host last sent.
@@ -552,7 +571,6 @@ impl Room {
 
 /// The controller's rooms: at most one, and a number for each connection so a closed one's
 /// late events are ignored.
-#[derive(Default)]
 pub(super) struct Together {
     room: Option<Room>,
     generation: u64,
@@ -569,6 +587,22 @@ pub(super) struct Together {
     /// told, so a slower one asked before it (then cancelled in the window) can't take its
     /// place.
     look: u64,
+    /// How long a lost connection is tried again quickly (`RECONNECT`; shorter in tests).
+    reconnect: Duration,
+}
+
+impl Default for Together {
+    fn default() -> Self {
+        Together {
+            room: None,
+            generation: 0,
+            tokens: Vec::new(),
+            bare: VecDeque::new(),
+            filling: false,
+            look: 0,
+            reconnect: RECONNECT,
+        }
+    }
 }
 
 /// Rooms whose member tokens are kept at most.
@@ -626,6 +660,14 @@ pub(super) enum Press {
 }
 
 impl Controller {
+    /// How long a lost connection is tried again quickly (`RECONNECT`): shorter in tests, so
+    /// a lost room comes within seconds.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn set_together_reconnect(&mut self, window: Duration) {
+        self.together.reconnect = window;
+    }
+
     pub(super) fn together_action(&mut self, action: TogetherAction) {
         log!("listen together: {}", action_name(&action));
         match action {
@@ -652,12 +694,16 @@ impl Controller {
                 self.together_show();
             }
             TogetherAction::Rejoin => {
-                let Some(room) = self.together.room.as_ref() else {
+                let Some(room) = self.together.room.as_mut() else {
                     return;
                 };
                 let Some(code) = room.code.clone() else {
                     return;
                 };
+                // Tried quickly again, as a new loss is; a guest follows the host again.
+                room.view.phase = Phase::Reconnecting;
+                room.view.following = true;
+                room.lost = Some((Instant::now(), 0));
                 let host = room.view.host;
                 let target = Target::Join {
                     code,
@@ -723,12 +769,9 @@ impl Controller {
             Target::Create => None,
         };
         match self.together.room.as_mut() {
-            Some(room) => {
-                room.out = out;
-                if room.view.phase == Phase::Lost {
-                    room.view.phase = Phase::Reconnecting;
-                }
-            }
+            // The last socket's outbox closes with its sender: if that one still waits to
+            // connect, it doesn't.
+            Some(room) => room.out = out,
             None => {
                 self.together.room = Some(Room {
                     code: code.clone(),
@@ -771,6 +814,11 @@ impl Controller {
         crate::task::spawn_detached(async move {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
+            }
+            // Replaced or left while it waited (`room.out` dropped): nothing to open, so the
+            // relay sees no join and leave.
+            if outbox.is_closed() && outbox.is_empty() {
+                return;
             }
             socket::run(relay, target, name, outbox, move |e| {
                 let _ = tx.send(Msg::Together(generation, Box::new(e)));
@@ -825,8 +873,19 @@ impl Controller {
                     .room
                     .as_ref()
                     .is_some_and(|room| room.lost.is_some());
-                if reconnecting && r == Refusal::Unavailable {
-                    return self.together_lost("relay unavailable");
+                if reconnecting {
+                    match r {
+                        // Not an answer about the room: tried again.
+                        Refusal::Unavailable | Refusal::RateLimited | Refusal::Other(_) => {
+                            return self.together_lost("relay unavailable");
+                        }
+                        // It ended while this featherplay couldn't reach it.
+                        Refusal::NoRoom => {
+                            self.together_leave(false);
+                            return self.together_notice(TogetherNotice::Gone);
+                        }
+                        _ => {}
+                    }
                 }
                 self.together_leave(false);
                 self.together_notice(refusal_notice(&r));
@@ -836,7 +895,9 @@ impl Controller {
         }
     }
 
-    /// The connection dropped: try again for `RECONNECT`, then say the room is lost.
+    /// The connection dropped: tried again quickly for `RECONNECT`, then the room is lost
+    /// (said once) and tried again further apart (`retry_delay`) until it's back, the relay
+    /// says it's over, or the user leaves.
     fn together_lost(&mut self, why: &str) {
         log!("listen together: connection lost ({why})");
         let Some(room) = self.together.room.as_mut() else {
@@ -849,21 +910,25 @@ impl Controller {
         };
         let now = Instant::now();
         let (since, tries) = room.lost.unwrap_or((now, 0));
-        if now.saturating_duration_since(since) >= RECONNECT {
-            room.view.phase = Phase::Lost;
-            room.lost = None;
-            self.together_show();
-            return self.together_notice(TogetherNotice::Lost);
-        }
+        let window = self.together.reconnect;
+        let lost_for = now.saturating_duration_since(since);
         room.lost = Some((since, tries + 1));
-        room.view.phase = Phase::Reconnecting;
+        let was = room.view.phase;
+        room.view.phase = if lost_for >= window {
+            Phase::Lost
+        } else {
+            Phase::Reconnecting
+        };
+        let newly_lost = room.view.phase == Phase::Lost && was != Phase::Lost;
         let host = room.view.host;
         let target = Target::Join {
             code,
             token: room.token.clone(),
         };
-        let delay = Duration::from_secs(1 << tries.min(3));
-        self.together_connect(target, delay, host);
+        self.together_connect(target, retry_delay(window, lost_for, tries), host);
+        if newly_lost {
+            self.together_notice(TogetherNotice::Lost);
+        }
     }
 
     fn together_message(&mut self, msg: RelayMsg) {
@@ -1043,7 +1108,9 @@ impl Controller {
         if host {
             self.together_host_check();
         } else {
-            self.together_follow(true, false);
+            // Back after a loss, a guest who paused or played their own music meanwhile
+            // stays on it (Catch up follows again).
+            self.together_follow(false, false);
         }
     }
 
@@ -1333,8 +1400,10 @@ impl Controller {
             return false;
         };
         // A lost room: the guest plays alone, their presses their own (the bar shows Shuffle,
-        // Previous, Next and Repeat again).
+        // Previous, Next and Repeat again), and they stay on their own music when the room is
+        // back.
         if room.view.phase == Phase::Lost {
+            room.view.following = false;
             return false;
         }
         let wants_play = self.player.wants_play();
@@ -1930,6 +1999,19 @@ mod tests {
         let mut unknown = follow(30_000, true, t0);
         unknown.state.track = Some(song(ID, None));
         assert_eq!(unknown.song_left(t0), None);
+    }
+
+    #[test]
+    fn a_lost_connection_is_tried_quickly_then_further_apart() {
+        let s = Duration::from_secs;
+        let tries: Vec<Duration> = (0..6)
+            .map(|n| retry_delay(RECONNECT, s(n), n as u32))
+            .collect();
+        assert_eq!(tries, [s(1), s(2), s(4), s(8), s(8), s(8)]);
+        // Lost: never given up, about a minute apart at most.
+        assert_eq!(retry_delay(RECONNECT, s(30), 5), s(15));
+        assert_eq!(retry_delay(RECONNECT, s(70), 7), s(35));
+        assert_eq!(retry_delay(RECONNECT, s(3600), 70), s(60));
     }
 
     #[test]

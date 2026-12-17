@@ -614,6 +614,10 @@ pub fn notice(ctx: &Ctx, notice: TogetherNotice) {
             };
             toast::show(ctx, &text);
         }
+        // Ended while this featherplay couldn't reach it: who ended it, or why, isn't known.
+        TogetherNotice::Gone => {
+            toast::show(ctx, tr!("The room ended. The music keeps playing here."));
+        }
         TogetherNotice::Lost => toast::show_with(
             ctx,
             tr!("Lost the room. Your music keeps playing."),

@@ -3,7 +3,8 @@
 //! local stream server's tone (`midstream_refusal`'s). The stand-in keeps the relay's rules a
 //! room needs here: the host's states and settings go to the guests, a guest's press to the
 //! host, the host's leaving ends the room, and a host whose connection drops is waited for.
-//! Zero requests to Google or to the deployed relay.
+//! It can also go down (connections dropped unanswered) and come back with or without the
+//! room. Zero requests to Google or to the deployed relay.
 
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -55,6 +56,12 @@ struct Room {
     state: Option<PlayState>,
     settings: RoomSettings,
     next: u32,
+    /// The relay is down: connections are dropped unanswered.
+    down: bool,
+    /// The room is over (the relay came back without it): joining it finds no room.
+    gone: bool,
+    /// Connections made to the relay, answered or not.
+    connections: u32,
 }
 
 impl Room {
@@ -93,6 +100,14 @@ impl FakeRelay {
         tokio::spawn(async move {
             while let Ok((conn, _)) = listener.accept().await {
                 let room = shared.clone();
+                {
+                    let mut r = room.lock().unwrap();
+                    r.connections += 1;
+                    if r.down {
+                        drop(conn);
+                        continue;
+                    }
+                }
                 tokio::spawn(async move {
                     let service = hyper::service::service_fn(move |req: Request<Incoming>| {
                         let room = room.clone();
@@ -118,6 +133,29 @@ impl FakeRelay {
         let room = self.room.lock().unwrap();
         let host = room.peers.iter().find(|p| p.member.host).expect("a host");
         let _ = host.out.send(Out::Close);
+    }
+
+    /// The relay goes down: every connection drops, and new ones are dropped unanswered.
+    fn go_down(&self) {
+        let mut room = self.room.lock().unwrap();
+        room.down = true;
+        for p in room.peers.drain(..) {
+            let _ = p.out.send(Out::Close);
+        }
+    }
+
+    /// The relay is back, with the room (`keep`) or without it.
+    fn come_back(&self, keep: bool) {
+        let mut room = self.room.lock().unwrap();
+        room.down = false;
+        room.gone = !keep;
+        if !keep {
+            room.state = None;
+        }
+    }
+
+    fn connections(&self) -> u32 {
+        self.room.lock().unwrap().connections
     }
 }
 
@@ -150,9 +188,10 @@ fn answer(mut req: Request<Incoming>, room: Shared) -> Response<String> {
         });
         return json(StatusCode::OK, body.to_string());
     }
+    let gone = room.lock().unwrap().gone;
     let host = match path.as_str() {
         "/v1/rooms/new" => true,
-        p if p == format!("/v1/rooms/{CODE}") => {
+        p if p == format!("/v1/rooms/{CODE}") && !gone => {
             param(&query, "token").as_deref() == Some(HOST_TOKEN)
         }
         _ => return json(StatusCode::NOT_FOUND, r#"{"error":"no_room"}"#.into()),
@@ -321,6 +360,16 @@ struct Side {
 
 impl Side {
     async fn start(name: &str, relay: &str, resolver: Arc<FakeResolver>) -> Self {
+        Self::start_with(name, relay, resolver, None).await
+    }
+
+    /// As `start`, a lost connection tried quickly for `reconnect` rather than the 30 s.
+    async fn start_with(
+        name: &str,
+        relay: &str,
+        resolver: Arc<FakeResolver>,
+        reconnect: Option<Duration>,
+    ) -> Self {
         let home = test_home(&format!("together-{name}"));
         let paths = Paths {
             config: home.join("config"),
@@ -354,9 +403,12 @@ impl Side {
         let mut settings = quiet_settings();
         settings.listen_together_relay = relay.into();
         settings.listen_together_name = name.into();
-        let controller = Controller::start_with_test_resolver(paths, ui, settings, resolver)
+        let mut controller = Controller::start_with_test_resolver(paths, ui, settings, resolver)
             .await
             .expect("start controller");
+        if let Some(window) = reconnect {
+            controller.set_together_reconnect(window);
+        }
         let thread = std::thread::Builder::new()
             .name(format!("test-ctrl-{name}"))
             .spawn(move || rt.block_on(controller.run()))
@@ -664,8 +716,17 @@ async fn a_guest_hears_the_hosts_songs_by_an_artist_they_blocked() {
 
 /// A host and a guest in one room on `relay`, the guest following.
 async fn room_of_two(relay: &FakeRelay, resolver: impl Fn() -> Arc<FakeResolver>) -> (Side, Side) {
-    let host = Side::start("Ed", &relay.url, resolver()).await;
-    let guest = Side::start("Fa", &relay.url, resolver()).await;
+    room_of_two_with(relay, resolver, None).await
+}
+
+/// As `room_of_two`, a lost connection tried quickly for `reconnect` on both sides.
+async fn room_of_two_with(
+    relay: &FakeRelay,
+    resolver: impl Fn() -> Arc<FakeResolver>,
+    reconnect: Option<Duration>,
+) -> (Side, Side) {
+    let host = Side::start_with("Ed", &relay.url, resolver(), reconnect).await;
+    let guest = Side::start_with("Fa", &relay.url, resolver(), reconnect).await;
     host.send(Action::Together(TogetherAction::Start));
     wait_until("the host's room open", || {
         host.view()
@@ -862,6 +923,118 @@ async fn an_earlier_lookups_late_answer_is_dropped() {
         None,
         "the earlier lookup's answer came through"
     );
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// How long the rooms below try a lost connection quickly: a lost room within seconds.
+const QUICK: Duration = Duration::from_secs(2);
+
+fn phase(side: &Side) -> Option<TogetherPhase> {
+    side.view().map(|v| v.phase)
+}
+
+fn times_heard(side: &Side, notice: &TogetherNotice) -> usize {
+    side.notices
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|n| *n == notice)
+        .count()
+}
+
+/// The relay goes down: both featherplays say the room is lost once, keep trying it, and
+/// when the relay comes back without the room (it ended meanwhile) both leave it, saying
+/// so, the guest's music playing on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_room_the_relay_lost_is_tried_until_it_says_the_room_is_gone() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two_with(
+        &relay,
+        || Arc::new(FakeResolver::new(server.base.clone(), len)),
+        Some(QUICK),
+    )
+    .await;
+    host.send(Action::Play {
+        tracks: vec![song(1), song(2), song(3)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest with the host", || in_step(&host, &guest)).await;
+
+    relay.go_down();
+    wait_until("both in a lost room", || {
+        phase(&host) == Some(TogetherPhase::Lost) && phase(&guest) == Some(TogetherPhase::Lost)
+    })
+    .await;
+    let tried = relay.connections();
+    wait_until("the room tried again while lost", || {
+        relay.connections() >= tried + 4
+    })
+    .await;
+    for side in [&host, &guest] {
+        assert_eq!(phase(side), Some(TogetherPhase::Lost), "still lost");
+        assert_eq!(times_heard(side, &TogetherNotice::Lost), 1, "said once");
+    }
+
+    relay.come_back(false);
+    wait_until("both told the room is over", || {
+        [&host, &guest].iter().all(|s| {
+            s.heard(|n| *n == TogetherNotice::Gone).is_some()
+                && s.views.lock().unwrap().last() == Some(&None)
+        })
+    })
+    .await;
+    assert!(guest.state().unwrap().playing, "the guest plays on");
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// The relay comes back with the room: both get back in by themselves. A guest who paused
+/// while the room was lost stays paused, and Catch up follows the host again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_room_back_on_the_relay_is_rejoined_without_pulling_a_paused_guest_along() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two_with(
+        &relay,
+        || Arc::new(FakeResolver::new(server.base.clone(), len)),
+        Some(QUICK),
+    )
+    .await;
+    host.send(Action::Play {
+        tracks: vec![song(1), song(2), song(3)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest with the host", || in_step(&host, &guest)).await;
+
+    relay.go_down();
+    wait_until("the guest in a lost room", || {
+        phase(&guest) == Some(TogetherPhase::Lost)
+    })
+    .await;
+    guest.send(Action::Toggle);
+    wait_until("the guest paused", || {
+        guest.state().is_some_and(|s| !s.playing)
+    })
+    .await;
+
+    relay.come_back(true);
+    wait_until("both back in the room", || {
+        phase(&host) == Some(TogetherPhase::Open)
+            && guest
+                .view()
+                .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(!guest.view().unwrap().following, "on their own");
+    assert!(!guest.state().unwrap().playing, "still paused");
+
+    guest.send(Action::Together(TogetherAction::CatchUp));
+    wait_until("the guest caught up", || in_step(&host, &guest)).await;
     host.quit().await;
     guest.quit().await;
 }
