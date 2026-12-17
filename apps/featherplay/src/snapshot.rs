@@ -455,6 +455,13 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
     if o.shuffle {
         ui.global::<Player>().set_shuffle(true);
     }
+    // The setting too, as a choice in Settings would: immersive mode draws its band only then.
+    let mode = BarVisualizer::ALL
+        .iter()
+        .position(|&m| m == o.visualizer)
+        .unwrap_or(0);
+    ui.global::<crate::ui::SettingsData>()
+        .set_bar_visualizer(mode as i32);
     crate::visualizer::show_still(ui, o.visualizer);
     if o.signed_out {
         app::on_event(UiEvent::Account { signed_in: false });
