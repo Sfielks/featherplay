@@ -249,6 +249,8 @@ fn frame(scene: &Scene) -> SharedPixelBuffer<Rgba8Pixel> {
 #[test]
 fn in_its_lane_it_draws_in_a_well_beside_the_transport_and_off_the_bar_is_unchanged() {
     let scene = Scene::new(1100, 800, true, false).expect("scene");
+    // A tray, so no mini player button: the same right-hand group on every OS.
+    scene.ui.global::<SettingsData>().set_has_tray(true);
     scene.open("home").expect("page");
     for w in [1100, 1568, 2560] {
         support::resize(scene.ui.window(), w, 800);
@@ -357,6 +359,8 @@ fn the_speed_pill_narrows_the_lane_but_never_switches_the_layout() {
     // Just over the lane's least room: whether the lane shows is counted without the pills,
     // so one coming or going can't make the bar flicker between its layouts.
     let scene = Scene::new(1100, 800, true, false).expect("scene");
+    // A tray, so no mini player button: the same right-hand group on every OS.
+    scene.ui.global::<SettingsData>().set_has_tray(true);
     scene.open("home").expect("page");
     scene.settle();
     visualizer::show_still(&scene.ui, BarVisualizer::Blocks);
