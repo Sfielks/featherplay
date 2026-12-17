@@ -9,7 +9,8 @@
     "preview": "astro preview",
     "test": "playwright test",
     "unit": "vitest run",
-    "budget": "node scripts/budget.mjs"
+    "budget": "node scripts/budget.mjs",
+    "sets": "node scripts/song-sets.mjs"
   },
   "dependencies": {
     "astro": "7.4.4"

@@ -27,7 +27,7 @@ export function lineItems(song: Song, { className, verses = false }: LineOptions
     b.dataset.d = "0";
     const jp = document.createElement("span");
     jp.className = "jp";
-    jp.lang = "ja";
+    jp.lang = song.lyricsLang;
     jp.textContent = l.line;
     b.append(jp);
     if (l.ro) {

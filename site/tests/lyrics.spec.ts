@@ -76,7 +76,7 @@ test("its credit names whose lyrics they are and sits under the lines, never ove
 
 test("a song without lyrics says so, and offers the ones that have them", async ({ page }) => {
   await open(page);
-  await page.evaluate(() => document.querySelector<HTMLElement>("#fly-song [data-song='reply']")!.click());
+  await page.evaluate(() => document.querySelector<HTMLElement>("#fly-song [data-song='love-is-war']")!.click());
   await expect(card(page)).toHaveAttribute("data-has-lyrics", "false");
   await expect(card(page)).toContainText("No lyrics for this song");
   const offer = sec(page).locator(".no-lyr");

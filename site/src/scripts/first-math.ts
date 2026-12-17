@@ -1,7 +1,7 @@
 // The first screen's composition (the study's, mockups/11-study), apart from the page so it can
 // be tested. Two arrangements, the larger window wins:
-// - wide: the headline top left; under the words a shelf of sleeves (one per cover) in a row,
-//   its foot level with the window's where there is room; the window from the middle of the
+// - wide: the headline top left; under the words a shelf of sleeves (one per cover; six as
+//   three by two, else in a row), its foot level with the window's where there is room; the window from the middle of the
 //   headline's second line, on the frame's right edge, as large as the room allows and whole;
 // - tall: the words and the shelf side by side, the window beneath them, centred, as wide as the
 //   frame where the height allows.
@@ -36,7 +36,7 @@ export type Plan = {
   win: Box;
   fit: WinFit;
   /** `off`: no room for sleeves of 64 px: the shelf steps aside, the rest stays composed. */
-  shelf: Box & { size: number; gap: number; off: boolean };
+  shelf: Box & { cols: number; size: number; gap: number; off: boolean };
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -64,10 +64,21 @@ export function narrowFit(box: { w: number; h: number }): WinFit {
 /** The narrow layout's lyrics, page px. */
 export const lyricsPx = (f: WinFit) => (f.narrow ? (f.w < 600 ? 20 : 22) : 24) * f.s;
 
-/** A sleeve's size for `n` sleeves in a row in a box: as large as fits, 176 px at most, and no
- *  taller than half the box (the size a shelf of two rows had), so the row leaves ground over it
- *  for its note ("drop one on the player"). */
-export const shelfFor = (w: number, h: number, gap: number, n: number) => Math.min(SLEEVE_MAX, (w - (n - 1) * gap) / n, (h - gap) / 2);
+/** `n` sleeves in a box: in one row, as large as fits, 176 px at most, and no taller than half
+ *  the box (the size a shelf of two rows has), so the row leaves ground over it for its note
+ *  ("drop one on the player"); an even number from four up also as two rows (three by two for
+ *  six), where that makes them clearly larger (by 15 %), as the shelf of six always did. */
+export function shelfFor(w: number, h: number, gap: number, n: number): { cols: number; rows: number; size: number } {
+  const row = (cols: number) => Math.min(SLEEVE_MAX, (w - (cols - 1) * gap) / cols, (h - gap) / 2);
+  const one = row(n);
+  if (n < 4 || n % 2) return { cols: n, rows: 1, size: one };
+  const two = row(n / 2);
+  return two >= one * 1.15 ? { cols: n / 2, rows: 2, size: two } : { cols: n, rows: 1, size: one };
+}
+const shelfBox = (sh: { cols: number; rows: number; size: number }, gap: number) => ({
+  w: sh.cols * sh.size + (sh.cols - 1) * gap,
+  h: sh.rows * sh.size + (sh.rows - 1) * gap,
+});
 
 /** The frame on the first screen: 1,880 px at most, else 89 % of the width, else 20 px a side. */
 export const frameOf = (vw: number) => {
@@ -76,7 +87,7 @@ export const frameOf = (vw: number) => {
 };
 
 /** The composition for a viewport, or null where the page should stack (phones, small rooms). */
-export function compose(vw: number, vh: number, t: Text, sleeves = 3): Plan | null {
+export function compose(vw: number, vh: number, t: Text, sleeves = 6): Plan | null {
   if (vw < 900 || vh < 520) return null;
   const { fl, fw } = frameOf(vw);
   const fr = fl + fw;
@@ -96,29 +107,29 @@ export function compose(vw: number, vh: number, t: Text, sleeves = 3): Plan | nu
     const fit = fitFirst(slot);
     const win = { x: fr - fit.w * fit.s, y: yw, w: fit.w * fit.s, h: fit.h * fit.s };
     const shelfTop = top + textH + Math.round(clamp(vh * 0.03, 16, 36));
-    const size = shelfFor(leftW, yMax - shelfTop, gap, sleeves);
-    const shW = sleeves * size + (sleeves - 1) * gap;
-    const shH = size;
+    const sh = shelfFor(leftW, yMax - shelfTop, gap, sleeves);
+    const { size, cols } = sh;
+    const { w: shW, h: shH } = shelfBox(sh, gap);
     // Its foot level with the window's where there is room, else right under the words.
     const sy = Math.max(shelfTop, Math.min(win.y + win.h - shH, yMax - shH));
     if (slot.w > 300)
-      plans.push({ kind: "wide", fl, fw, text: { x: fl, y: top, w: leftW }, slot, win, fit, shelf: { x: fl, y: sy, w: shW, h: shH, size, gap, off: size < SLEEVE_MIN } });
+      plans.push({ kind: "wide", fl, fw, text: { x: fl, y: top, w: leftW }, slot, win, fit, shelf: { x: fl, y: sy, w: shW, h: shH, cols, size, gap, off: size < SLEEVE_MIN } });
   }
   // Tall: the words and the shelf side by side, the window beneath at the frame's width.
   {
     const top = BAR + Math.round(clamp(vh * 0.05, 22, 72));
     const leftW = Math.max(t.l1w, t.colW);
     const shRoom = Math.min(fr - (fl + leftW + gapX), 640);
-    const size = shelfFor(shRoom, textH, gap, sleeves);
-    const shW = sleeves * size + (sleeves - 1) * gap;
-    const shH = size;
+    const sh = shelfFor(shRoom, textH, gap, sleeves);
+    const { size, cols } = sh;
+    const { w: shW, h: shH } = shelfBox(sh, gap);
     const yw = top + Math.max(textH, shH) + Math.round(clamp(vh * 0.035, 24, 48));
     const slot = { x: fl, y: yw, w: fw, h: yMax - yw };
     const fit = fitFirst(slot);
     // Centred in the frame.
     const win = { x: fl + (fw - fit.w * fit.s) / 2, y: yw, w: fit.w * fit.s, h: fit.h * fit.s };
     if (size >= SLEEVE_MIN && slot.h > 200)
-      plans.push({ kind: "tall", fl, fw, text: { x: fl, y: top, w: leftW }, slot, win, fit, shelf: { x: fr - shW, y: top + textH - shH, w: shW, h: shH, size, gap, off: false } });
+      plans.push({ kind: "tall", fl, fw, text: { x: fl, y: top, w: leftW }, slot, win, fit, shelf: { x: fr - shW, y: top + textH - shH, w: shW, h: shH, cols, size, gap, off: false } });
   }
   // Of the readable ones: one with its shelf first, then the wide app over the narrow one,
   // then the larger window.
@@ -127,10 +138,11 @@ export function compose(vw: number, vh: number, t: Text, sleeves = 3): Plan | nu
   const best = readable.sort((a, b) => rank(b) - rank(a) || b.win.w * b.win.h - a.win.w * a.win.h)[0];
   if (!best) return null;
   // The whole composition a little above the middle of the room under the bar, when it is
-  // shorter than the room: the eye starts high. Under the shelf, a row's height stays free for
-  // its note ("drop one on the player", under the window's lower left where no ground is
-  // free above the sleeves).
-  const bottom = Math.max(best.win.y + best.win.h, best.shelf.off ? 0 : best.shelf.y + best.shelf.h + best.shelf.size + best.shelf.gap);
+  // shorter than the room: the eye starts high. Under a shelf of one row, a row's height stays
+  // free for its note ("drop one on the player", under the window's lower left where no ground
+  // is free above the sleeves); beside two rows the note has the lower row's side.
+  const under = best.shelf.h > best.shelf.size * 1.5 ? 0 : best.shelf.size + best.shelf.gap;
+  const bottom = Math.max(best.win.y + best.win.h, best.shelf.off ? 0 : best.shelf.y + best.shelf.h + under);
   const free = vh - bottom - (best.text.y - BAR);
   const shift = free > 0 ? Math.max(0, Math.min(free * 0.4, yMax - bottom)) : 0;
   if (shift > 1) {

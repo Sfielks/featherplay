@@ -3,7 +3,7 @@
 // Time is a clock that runs on animation frames while a song plays and the page is
 // visible, and stands still otherwise. The demo plays no sound.
 
-import { lyricsProvider, type Song } from "../data/songs";
+import type { Song } from "../data/songs";
 
 /** Now playing (cover or lyrics), or one of the pages the sidebar and the search open. */
 export type View = "home" | "now" | "lyrics" | "search" | "library" | "explore" | "history" | "stats";
@@ -544,8 +544,8 @@ export function lineNow(s: Pick<PlayerState, "song" | "nudges" | "positionMs">):
 }
 
 /** The line under a song's lyrics: where they come from, as the app's credit line says it. */
-export function lyricsSource(_song: Song): string {
-  return `Lyrics: ${lyricsProvider}`;
+export function lyricsSource(song: Song): string {
+  return `Lyrics: ${song.lyricsBy}`;
 }
 
 /** Now playing's line under the artist: "album · year", or "" for a track without an album. */

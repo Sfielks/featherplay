@@ -1,5 +1,9 @@
 {
   "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    // For editors: the build points @song-set at the set it builds (astro.config.mjs).
+    "paths": { "@song-set/*": ["./src/sets/cpk/*"] }
+  },
   "include": [".astro/types.d.ts", "**/*"],
   "exclude": ["dist", "node_modules", "test-results"]
 }

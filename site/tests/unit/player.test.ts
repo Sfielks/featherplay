@@ -102,8 +102,8 @@ describe("player", () => {
   it("search finds a song by its demo link and by title", () => {
     const p = createPlayer(songs, frames());
     expect(p.search(`https://music.example/watch?v=${withLyrics.id}`)?.id).toBe(withLyrics.id);
-    expect(p.search("  umi ")?.title).toBe("Hoshifuru Umi");
-    expect(p.search("KZ")?.title).toBe("Reply");
+    expect(p.search("  war ")?.title).toBe("Love is War");
+    expect(p.search("BUMP")?.title).toBe("ray");
     expect(p.state.view).toBe("search");
     expect(p.search("no such song")).toBeNull();
     expect(p.state.query).toBe("no such song");

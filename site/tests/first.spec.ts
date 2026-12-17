@@ -32,14 +32,14 @@ test.describe("at 2560 x 1270", () => {
     // The docked bar's edges are the composition's: its mark over the headline, Download over the window's right edge.
     expect(Math.abs(brand.left + 9 - head.left)).toBeLessThan(12);
     expect(Math.abs(dl.right - win.right)).toBeLessThan(4);
-    // The shelf: one row, each cover once, under the words, its foot level with the window's.
+    // The shelf: three by two, each cover once, under the words, its foot level with the window's.
     expect(shelf.top).toBeGreaterThan(col.bottom);
     expect(Math.abs(shelf.bottom - win.bottom)).toBeLessThan(6);
     expect(Math.abs(shelf.left - head.left)).toBeLessThan(2);
     const tops = await page.locator("[data-shelf] .sleeve").evaluateAll((s) => new Set(s.map((e) => Math.round(e.getBoundingClientRect().top / 40))).size);
-    expect(tops).toBe(1);
+    expect(tops).toBe(2);
     const covers = await page.locator("[data-shelf] .sleeve img").evaluateAll((s) => s.map((e) => (e as HTMLImageElement).getAttribute("src")));
-    expect(covers.length).toBe(3);
+    expect(covers.length).toBe(6);
     expect(new Set(covers).size).toBe(covers.length);
     // "not a screenshot" over the window, in free ground; "drop one on the player" over the shelf.
     for (const id of ["screenshot", "sleeves"]) {
@@ -251,7 +251,7 @@ test("the arrival plays once at load: the headline line by line, the window open
   }));
   expect(running.lines).toBe(2);
   expect(running.window).toBeGreaterThan(0);
-  expect(running.sleeves).toBe(3);
+  expect(running.sleeves).toBe(6);
   // And then the page is still.
   await expect.poll(() => page.evaluate(() => document.querySelector("[data-stage]")!.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition) && a.playState === "running").length), { timeout: 4000 }).toBe(0);
 });

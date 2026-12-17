@@ -114,8 +114,8 @@ test("the capsule's song opens its flyout: the media keys and the six songs; Esc
   expect(f.x).toBeGreaterThanOrEqual(0);
   expect(f.x + f.width).toBeLessThanOrEqual(1440);
   expect(f.y).toBeGreaterThanOrEqual(60);
-  await fly.getByRole("button", { name: /Reply/ }).click();
-  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("Reply");
+  await fly.getByRole("button", { name: /Love is War/ }).click();
+  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("Love is War");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await fly.getByRole("button", { name: "Pause" }).focus();
   await page.keyboard.press("Escape");
@@ -290,7 +290,7 @@ test("a right-click on the empty desk opens the app's menu: the arrow keys move 
   await expect(menu.getByRole("menuitem", { name: "Next song" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
-  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("Ex-Otogibanashi");
+  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("ray");
   await page.mouse.click(spot.x, spot.y, { button: "right" });
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");

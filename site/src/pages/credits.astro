@@ -1,7 +1,7 @@
 ---
-// The songs in the demo, credited in full: each with its release's cover and where it comes
-// from, then whose they are and where the covers and lyrics come from. The players on the home
-// page carry the short credit and link here. Then the two typefaces. A wide screen sets the
+// The songs in the demo, credited in full, as the song set words it (src/sets/<set>/songs.ts):
+// each with its cover and its release (or its links), then where they come from. The players
+// on the home page carry the short credit and link here. Then the two typefaces. A wide screen sets the
 // songs two to a row and the two credits' parts side by side (as /method uses the width), the
 // text in each at a reading measure.
 import Base from "../layouts/Base.astro";
@@ -9,21 +9,17 @@ import Bar from "../components/Bar.astro";
 import DeskLite from "../components/DeskLite.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import { albumLine } from "../demo/player";
-import { film, lyricsProvider, ownership, songs } from "../data/songs";
+import { set, songs } from "../data/songs";
+import Rich from "../components/Rich.astro";
+const { credits } = set;
 ---
 
-<Base
-  title="Songs in the featherplay demo: credits"
-  description="The six songs from the film Cosmic Princess Kaguya! that the featherplay website shows, who made them and where their covers and lyrics come from."
-  system
->
+<Base title={credits.title} description={credits.description} system>
   <DeskLite />
   <Bar home={false} />
   <main id="main" tabindex="-1" class="frame doc credits-page" data-music-credits>
-    <h1 class="t-display">Songs in the demo</h1>
-    <p class="lede t-lede ink2">
-      The players on the home page show six songs from the film <i>{film}</i>, without sound. {ownership}
-    </p>
+    <h1 class="t-display">{credits.heading}</h1>
+    <p class="lede t-lede ink2"><Rich run={credits.lede} /></p>
 
     <ul class="tracks">
       {
@@ -34,7 +30,18 @@ import { film, lyricsProvider, ownership, songs } from "../data/songs";
               <p class="tk-title">“{s.title}”</p>
               <p class="tk-artist">{s.artist}</p>
             </div>
-            <p class="tk-links">{albumLine(s)}</p>
+            {credits.links?.[s.id] ? (
+              <p class="tk-links">
+                {credits.links[s.id].map((l, i) => (
+                  <>
+                    {i > 0 && <span class="dot" aria-hidden="true">·</span>}
+                    <a href={l.href}>{l.text}</a>
+                  </>
+                ))}
+              </p>
+            ) : (
+              <p class="tk-links">{albumLine(s)}</p>
+            )}
           </li>
         ))
       }
@@ -42,19 +49,11 @@ import { film, lyricsProvider, ownership, songs } from "../data/songs";
 
     <div class="parts">
     <section class="wording" aria-labelledby="wording-title">
-      <h2 id="wording-title">Where they come from</h2>
+      <h2 id="wording-title">{credits.sectionTitle}</h2>
       <ul class="lines">
-        <li>
-          Every song here is from <i>{film}</i> (2026): songs by ryo (supercell), KZ and Aqu3ra, sung by Hatsune Miku and the
-          film’s cast. {ownership}
-        </li>
-        <li>The covers are the releases’ own artwork; titles, artists and lengths as Apple’s public iTunes Search API lists them.</li>
-        <li>
-          The lyrics are short excerpts from {lyricsProvider}’s public database (<a href="https://lrclib.net/">lrclib.net</a>). The
-          romanization under each line was typed for this site.
-        </li>
+        {credits.lines.map((line) => <li><Rich run={line} /></li>)}
       </ul>
-      <p class="note">The demo plays no sound: its clock, bar and lyrics move as the app’s would.</p>
+      <p class="note">{credits.note}</p>
     </section>
 
     <section class="wording type" id="type" aria-labelledby="type-title">

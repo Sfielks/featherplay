@@ -1,17 +1,21 @@
 ---
-// The shelf under the first screen's words: one sleeve for each of the demo's releases (each
-// cover once, playing the release's first song), in one row. Drop one on the player, click it, or press Enter or Space on it, and it plays (a tap on a
-// touch screen too). Its title shows on hover or focus; the one playing is lifted and carries
+// The shelf under the first screen's words: one sleeve for each of the demo's covers (each
+// once, playing its first song): six stand three by two, or in one row where the composition
+// makes them larger that way (src/scripts/first-math.ts shelfFor). Drop one on the player,
+// click it, or press Enter or Space on it, and it plays (a tap on a touch screen too). Its title shows on hover or focus; the one playing is lifted and carries
 // the app's own playing mark. Placed by the first screen's composition (src/scripts/first.ts),
 // wired by src/scripts/shelf.ts. Without script it would do nothing, so it isn't shown.
 import Mark from "./Mark.astro";
 import { releases } from "../data/songs";
+// Without the composition (stacked, or before it runs): an even number from four up in two rows.
+const n = releases.length;
+const cols = n >= 4 && n % 2 === 0 ? n / 2 : n;
 ---
 
-<div class="shelf" data-shelf role="group" aria-label="Songs to play" style={`--cols: ${releases.length}`}>
+<div class="shelf" data-shelf role="group" aria-label="Songs to play" data-cols={cols} style={`--cols: ${cols}`}>
   {
     releases.map((s, i) => (
-      <button class="sleeve" type="button" data-sleeve={s.id} data-edge={i === 0 ? "l" : i === releases.length - 1 ? "r" : undefined} aria-label={`Play ${s.title} by ${s.artist}`}>
+      <button class="sleeve" type="button" data-sleeve={s.id} data-edge={i % cols === 0 ? "l" : i % cols === cols - 1 ? "r" : undefined} aria-label={`Play ${s.title} by ${s.artist}`}>
         <img src={s.cover} width="176" height="176" alt="" draggable="false" decoding="async" />
         <span class="sl-mark" aria-hidden="true">
           <Mark size={16} />

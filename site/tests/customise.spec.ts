@@ -66,12 +66,11 @@ test("picking a cover plays that song and the page glow follows", async ({ page 
     .toBe(song.colour);
   // The window here is the app at its actual size: its real narrow layout.
   expect(await replica(page).evaluate((r) => r.clientWidth)).toBe(480);
-  // The picker shows what's playing, whoever started it: each cover once, so a song on the
-  // same release as another checks that release's cover.
-  await expect(section.locator('input[name="yours-song"]')).toHaveCount(3);
-  await page.evaluate(() => document.querySelector<HTMLElement>('[data-window] [data-play="reply"]')?.click());
-  await expect(replica(page)).toHaveAttribute("data-song", "reply");
-  await expect(section.getByRole("radio", { name: "ray (CPK! Version)" })).toBeChecked();
+  // The picker shows what's playing, whoever started it: a cover for each song.
+  await expect(section.locator('input[name="yours-song"]')).toHaveCount(6);
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-window] [data-play="love-is-war"]')?.click());
+  await expect(replica(page)).toHaveAttribute("data-song", "love-is-war");
+  await expect(section.getByRole("radio", { name: "Love is War" })).toBeChecked();
 });
 
 test("the controls work from the keyboard", async ({ page }) => {

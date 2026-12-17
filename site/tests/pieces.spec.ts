@@ -32,13 +32,13 @@ test("pressing play anywhere plays the one song everywhere: the media keys, the 
   await kept.locator("[data-piece='sponsor']").scrollIntoViewIfNeeded();
   await kept.locator(".m-media [data-do='next']").evaluate((b: HTMLElement) => b.click());
   for (const piece of ["media", "discord", "scrobble", "sponsor"]) {
-    await expect(kept.locator(`[data-piece='${piece}'] [data-bind='title']`).first()).toHaveText("Ex-Otogibanashi");
+    await expect(kept.locator(`[data-piece='${piece}'] [data-bind='title']`).first()).toHaveText("ray");
   }
-  await expect(kept.locator("[data-tray-1]")).toHaveText("Ex-Otogibanashi");
+  await expect(kept.locator("[data-tray-1]")).toHaveText("ray");
   // SponsorBlock hops the new song's opening talk.
   await expect.poll(() => page.evaluate(() => (window as unknown as { hops: string[] }).hops)).toContain("a");
   await kept.locator(".m-media [data-do='toggle']").click();
-  await expect(kept.locator("[data-tray-2]")).toHaveText(/^ryo \(supercell\), Kaguya, Yachiyo Runami, paused at \d:\d\d$/);
+  await expect(kept.locator("[data-tray-2]")).toHaveText(/^BUMP OF CHICKEN, paused at \d:\d\d$/);
 });
 
 /** The page's Media Session handlers, kept where a test can call them as the system would when
@@ -71,7 +71,7 @@ test("the key caps press for the visitor's own media keys and for the overlay's 
   await stage.locator(".m-media [data-do='toggle']").click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await key(page, "nexttrack");
-  await expect(stage.locator(".m-media [data-bind='title']")).toHaveText("Ex-Otogibanashi");
+  await expect(stage.locator(".m-media [data-bind='title']")).toHaveText("ray");
   await key(page, "pause");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "false");
   await stage.locator(".m-media [data-do='previous']").click();
@@ -105,14 +105,14 @@ test("scrobbling counts the time heard, not a seek, and at half the song drops i
   // A seek forward: the song (5:01) plays out with less than half of it heard, so it isn't scrobbled.
   await key(page, "seekto", 296);
   await page.clock.runFor(16_000);
-  await expect(sc.locator("[data-bind='title']")).toHaveText("Ex-Otogibanashi");
+  await expect(sc.locator("[data-bind='title']")).toHaveText("ray");
   await expect(sc.locator("[data-sc-past] li")).toHaveCount(0);
-  // The next one heard to its half (108.5 s of 3:37): scrobbled, and in the list at once.
-  await page.clock.runFor(100_000);
+  // The next one heard to its half (150.3 s of 5:00): scrobbled, and in the list at once.
+  await page.clock.runFor(150_000);
   await expect(sc.locator("[data-sc-label]")).toHaveText("Scrobbled");
   await expect(sc).toHaveAttribute("data-scrobbled", "");
   await expect(sc.locator("[data-sc-past] li")).toHaveCount(1);
-  await expect(sc.locator("[data-sc-past] li b")).toHaveText("Ex-Otogibanashi");
+  await expect(sc.locator("[data-sc-past] li b")).toHaveText("ray");
   await expect(sc.locator(".sc-empty")).toBeHidden();
   // Back to its start, it stays scrobbled once.
   await key(page, "seekto", 0);

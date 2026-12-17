@@ -8,6 +8,18 @@
 @property --w-top { syntax: "<color>"; inherits: false; initial-value: transparent; }
 @property --w-mid { syntax: "<color>"; inherits: false; initial-value: transparent; }
 @property --w-low { syntax: "<color>"; inherits: false; initial-value: transparent; }
+[data-song="ray"] {
+  --fd-top: #403335; --fd-mid: #492c2e; --fd-low: #391f23; --fd-card: #271216; --fd-ground: #452e31; --fd-band: #452e31; --fd-ink1: #ffffff; --fd-ink2: #ccc1c2; --fd-ink3: #928889;
+  --fl-top: #e8dee0; --fl-mid: #f1dadb; --fl-low: #f7e5e6; --fl-card: #fff4f5; --fl-ground: #eedbdd; --fl-band: #e8e8e8; --fl-ink1: #120b0c; --fl-ink2: #504244; --fl-ink3: #6b5c5e;
+}
+[data-song="ray-bump-of-chicken"] {
+  --fd-top: #3e404a; --fd-mid: #3d3e47; --fd-low: #292c39; --fd-card: #171922; --fd-ground: #3b3e48; --fd-band: #373a44; --fd-ink1: #ffffff; --fd-ink2: #d0d1d6; --fd-ink3: #96979b;
+  --fl-top: #e4e6ee; --fl-mid: #e4e5ec; --fl-low: #eaecf7; --fl-card: #f4f6fe; --fl-ground: #e3e5ed; --fl-band: #e8e8e8; --fl-ink1: #0c0d10; --fl-ink2: #424349; --fl-ink3: #5c5d63;
+}
+[data-song="melt-10th-anniversary-mix"] {
+  --fd-top: #35395b; --fd-mid: #322c53; --fd-low: #201c31; --fd-card: #181729; --fd-ground: #322f53; --fd-band: #322f52; --fd-ink1: #ffffff; --fd-ink2: #cdcddd; --fd-ink3: #9393a2;
+  --fl-top: #dfe3fc; --fl-mid: #dedcf9; --fl-low: #e5e3f2; --fl-card: #f6f6ff; --fl-ground: #ddddf9; --fl-band: #ddddf7; --fl-ink1: #0c0c17; --fl-ink2: #424155; --fl-ink3: #5b5b71;
+}
 [data-song="world-is-mine"] {
   --fd-top: #1b4846; --fd-mid: #064946; --fd-low: #153734; --fd-card: #021e1d; --fd-ground: #0e4845; --fd-band: #074441; --fd-ink1: #ffffff; --fd-ink2: #c6d9d7; --fd-ink3: #8d9e9c;
   --fl-top: #d2edeb; --fl-mid: #caeeeb; --fl-low: #e1f4f1; --fl-card: #eafbf9; --fl-ground: #cdeeea; --fl-band: #ccede9; --fl-ink1: #03100f; --fl-ink2: #354e4c; --fl-ink3: #4f6966;
@@ -16,19 +28,7 @@
   --fd-top: #392f38; --fd-mid: #442c36; --fd-low: #38222b; --fd-card: #24141c; --fd-ground: #402e37; --fd-band: #402e37; --fd-ink1: #ffffff; --fd-ink2: #c7bfc3; --fd-ink3: #8e868a;
   --fl-top: #e4dce3; --fl-mid: #eddae1; --fl-low: #f7e6eb; --fl-card: #fff3f8; --fl-ground: #eadbe2; --fl-band: #e8e8e8; --fl-ink1: #110b0e; --fl-ink2: #483d43; --fl-ink3: #62575d;
 }
-[data-song="melt"] {
-  --fd-top: #1b4846; --fd-mid: #064946; --fd-low: #153734; --fd-card: #021e1d; --fd-ground: #0e4845; --fd-band: #074441; --fd-ink1: #ffffff; --fd-ink2: #c6d9d7; --fd-ink3: #8d9e9c;
-  --fl-top: #d2edeb; --fl-mid: #caeeeb; --fl-low: #e1f4f1; --fl-card: #eafbf9; --fl-ground: #cdeeea; --fl-band: #ccede9; --fl-ink1: #03100f; --fl-ink2: #354e4c; --fl-ink3: #4f6966;
-}
-[data-song="ray"] {
-  --fd-top: #403335; --fd-mid: #492c2e; --fd-low: #391f23; --fd-card: #271216; --fd-ground: #452e31; --fd-band: #452e31; --fd-ink1: #ffffff; --fd-ink2: #ccc1c2; --fd-ink3: #928889;
-  --fl-top: #e8dee0; --fl-mid: #f1dadb; --fl-low: #f7e5e6; --fl-card: #fff4f5; --fl-ground: #eedbdd; --fl-band: #e8e8e8; --fl-ink1: #120b0c; --fl-ink2: #504244; --fl-ink3: #6b5c5e;
-}
-[data-song="reply"] {
-  --fd-top: #403335; --fd-mid: #492c2e; --fd-low: #391f23; --fd-card: #271216; --fd-ground: #452e31; --fd-band: #452e31; --fd-ink1: #ffffff; --fd-ink2: #ccc1c2; --fd-ink3: #928889;
-  --fl-top: #e8dee0; --fl-mid: #f1dadb; --fl-low: #f7e5e6; --fl-card: #fff4f5; --fl-ground: #eedbdd; --fl-band: #e8e8e8; --fl-ink1: #120b0c; --fl-ink2: #504244; --fl-ink3: #6b5c5e;
-}
-[data-song="hoshifuru-umi"] {
-  --fd-top: #403335; --fd-mid: #492c2e; --fd-low: #391f23; --fd-card: #271216; --fd-ground: #452e31; --fd-band: #452e31; --fd-ink1: #ffffff; --fd-ink2: #ccc1c2; --fd-ink3: #928889;
-  --fl-top: #e8dee0; --fl-mid: #f1dadb; --fl-low: #f7e5e6; --fl-card: #fff4f5; --fl-ground: #eedbdd; --fl-band: #e8e8e8; --fl-ink1: #120b0c; --fl-ink2: #504244; --fl-ink3: #6b5c5e;
+[data-song="love-is-war"] {
+  --fd-top: #303038; --fd-mid: #2d2d35; --fd-low: #26242a; --fd-card: #191920; --fd-ground: #2f2f37; --fd-band: #2f2f37; --fd-ink1: #ffffff; --fd-ink2: #d6d7da; --fd-ink3: #9c9c9f;
+  --fl-top: #dddde4; --fl-mid: #dbdbe2; --fl-low: #e9e7ec; --fl-card: #f6f6fc; --fl-ground: #dddde3; --fl-band: #e8e8e8; --fl-ink1: #0d0d0f; --fl-ink2: #434348; --fl-ink3: #5d5d62;
 }

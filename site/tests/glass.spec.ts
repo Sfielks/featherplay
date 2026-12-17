@@ -6,7 +6,7 @@ import { textContrast } from "./contrast";
 // first screen's words on the glass itself, at AA over what is really behind them, in both
 // themes, for warm and cool songs.
 
-const SONGS = ["world-is-mine", "ex-otogibanashi", "reply", "ray"];
+const SONGS = ["world-is-mine", "ex-otogibanashi", "love-is-war", "ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix"];
 const pick = async (page: Page, id: string) => {
   await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
   await page.evaluate(() => document.querySelector<HTMLElement>("[data-window] .bar .fp-play")?.click());

@@ -49,11 +49,17 @@ describe("the window on the first screen", () => {
 
 describe("the shelf", () => {
   it("is one row, its sleeves as large as the width allows and no taller than half the room (ground over it for its note)", () => {
-    expect(shelfFor(500, 380, 14, 3)).toBeCloseTo((500 - 28) / 3, 3);
-    expect(shelfFor(1100, 150, 14, 3)).toBe((150 - 14) / 2);
+    expect(shelfFor(500, 380, 14, 3).size).toBeCloseTo((500 - 28) / 3, 3);
+    expect(shelfFor(1100, 150, 14, 3)).toEqual({ cols: 3, rows: 1, size: (150 - 14) / 2 });
+  });
+  it("sets six three by two where that makes them clearly larger, else in one row", () => {
+    expect(shelfFor(500, 380, 14, 6)).toEqual({ cols: 3, rows: 2, size: (500 - 28) / 3 });
+    // A wide, low room: two rows would be no larger than one.
+    expect(shelfFor(1100, 150, 14, 6)).toEqual({ cols: 6, rows: 1, size: (150 - 14) / 2 });
   });
   it("is never larger than 176 px a sleeve", () => {
-    expect(shelfFor(2000, 2000, 18, 3)).toBe(176);
+    expect(shelfFor(2000, 2000, 18, 3).size).toBe(176);
+    expect(shelfFor(2000, 2000, 18, 6).size).toBe(176);
   });
 });
 
@@ -68,10 +74,11 @@ describe("the composition", () => {
     expect(p.fit.narrow).toBe(false);
     // Larger than the 1,102 px window the old first screen had there.
     expect(p.win.w).toBeGreaterThan(1150);
-    // The shelf under the words, its foot level with the window's.
+    // The shelf under the words, three by two, its foot level with the window's.
     expect(p.shelf.x).toBeCloseTo(fl, 3);
     expect(p.shelf.y + p.shelf.h).toBeCloseTo(p.win.y + p.win.h, 0);
-    expect(p.shelf.h).toBe(p.shelf.size);
+    expect(p.shelf.cols).toBe(3);
+    expect(p.shelf.h).toBeCloseTo(2 * p.shelf.size + p.shelf.gap, 3);
     expect(p.shelf.w).toBeCloseTo(3 * p.shelf.size + 2 * p.shelf.gap, 3);
   });
   it("in a tall window (half a 2560 screen): the words and the shelf side by side, the window beneath, centred and nearly the frame's width", () => {

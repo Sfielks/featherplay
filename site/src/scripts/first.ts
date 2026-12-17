@@ -18,6 +18,17 @@ const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+/** Marks the sleeves at each row's ends, where their titles open inward (Shelf.astro). */
+function edges(shelf: HTMLElement | null): void {
+  if (!shelf) return;
+  const cols = Number(shelf.style.getPropertyValue("--cols")) || shelf.childElementCount;
+  [...shelf.children].forEach((el, i) => {
+    const edge = i % cols === 0 ? "l" : i % cols === cols - 1 ? "r" : null;
+    if (edge) el.setAttribute("data-edge", edge);
+    else el.removeAttribute("data-edge");
+  });
+}
+
 export function startFirst(): void {
   const stage = document.querySelector<HTMLElement>("[data-stage]");
   const first = stage?.querySelector<HTMLElement>("[data-first]");
@@ -55,6 +66,8 @@ export function startFirst(): void {
       for (const k of ["--hx", "--hy", "--cy", "--first-h", "--col-w"]) first.style.removeProperty(k);
       // The shelf's place and size in the composition go with it: stacked, its CSS sizes it.
       for (const k of ["--sx", "--sy", "--sz", "--sg"]) shelf?.style.removeProperty(k);
+      if (shelf) shelf.style.setProperty("--cols", shelf.dataset.cols ?? "3");
+      edges(shelf);
       delete slot.dataset.fitW;
       slot.dataset.fit = "first";
       slot.removeAttribute("style");
@@ -101,6 +114,8 @@ export function startFirst(): void {
       shelf.style.setProperty("--sy", px(p.shelf.y));
       shelf.style.setProperty("--sz", `${Math.floor(p.shelf.size)}px`);
       shelf.style.setProperty("--sg", `${p.shelf.gap}px`);
+      shelf.style.setProperty("--cols", String(p.shelf.cols));
+      edges(shelf);
     }
     // The window's room is exactly the window: window.ts draws the app at the size decided here.
     Object.assign(slot.style, { left: px(p.win.x), top: px(p.win.y), width: px(p.win.w), height: px(p.win.h) });

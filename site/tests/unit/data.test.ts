@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { releases, songs, spaced, type Song } from "../../src/data/songs";
+import { releases, songs, spaced } from "../../src/data/songs";
+import { SONG_SET } from "../../src/data/song-set";
+import { set as cpk } from "../../src/sets/cpk/songs";
+import { set as free } from "../../src/sets/free/songs";
 import { figures, metrics, timesLess } from "../../src/data/numbers";
 import { figureText } from "../../src/data/format";
 import { release } from "../../src/data/release";
@@ -9,11 +12,41 @@ import { contrast, lyricInks, mix } from "../../src/data/colour";
 const publicDir = new URL("../../public/", import.meta.url);
 const banned = /youtube|ytm|google/i;
 
-describe("songs", () => {
-  it("has the six songs from the film, in order, with unique ids: ray first, no two neighbours on one cover", () => {
-    expect(songs.map((s) => s.id)).toEqual(["ray", "ex-otogibanashi", "world-is-mine", "reply", "melt", "hoshifuru-umi"]);
+const sets = [
+  ["cpk", cpk],
+  ["free", free],
+] as const;
+
+describe("the song sets (src/sets/)", () => {
+  it("the site builds the film's set (src/data/song-set.ts), and every set is here", () => {
+    expect(SONG_SET).toBe("cpk");
+    expect(songs).toBe(cpk.songs);
+    expect(readdirSync(new URL("../../src/sets/", import.meta.url)).sort()).toEqual(sets.map(([n]) => n).sort());
+  });
+
+  it("the film's set: six songs, ray (CPK! Version) first and the original beside it, starting in ray's chorus", () => {
+    expect(cpk.songs.map((s) => s.id)).toEqual(["ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix", "world-is-mine", "ex-otogibanashi", "love-is-war"]);
+    expect(cpk.startMs).toBe(81_000);
+  });
+
+  it("the free set: the six Creative Commons tracks the site showed before, each credited with its site and licence", () => {
+    expect(free.songs.map((s) => s.artist)).toEqual(["Josh Woodward", "Josh Woodward", "Josh Woodward", "DoKashiteru feat. Snowflake", "Scott Buckley", "Scott Buckley"]);
+    for (const s of free.songs) {
+      const licence = s.credit[1][0];
+      expect(typeof licence === "object" && licence.href, s.title).toMatch(/^https:\/\/creativecommons\.org\/licenses\/by\/[34]\.0\/$/);
+      expect(free.credits.links?.[s.id]?.length, s.title).toBe(2);
+    }
+  });
+});
+
+describe.each(sets)("songs (%s)", (name, set) => {
+  const songs = set.songs;
+  it("has six songs with unique ids, each on a cover of its own (so releases are the songs, and no neighbours share one)", () => {
+    expect(songs).toHaveLength(6);
     expect(new Set(songs.map((s) => s.id)).size).toBe(6);
+    expect(new Set(songs.map((s) => s.cover)).size).toBe(6);
     expect(spaced(songs)).toEqual(songs);
+    expect(spaced([...songs].reverse())).toEqual([...songs].reverse());
   });
 
   it("every song has ascending lyric times inside its duration", () => {
@@ -28,10 +61,57 @@ describe("songs", () => {
     }
   });
 
-  it("four songs carry a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized; the rest show the no-lyrics layout", () => {
+  it("starts on the first song, on its lyrics, inside it", () => {
+    expect(set.startMs).toBeLessThan(songs[0].durationMs);
+    expect(songs[0].lyrics.length).toBeGreaterThan(0);
+    expect(songs[0].lyrics[0].atMs).toBeLessThan(set.startMs);
+  });
+
+  it("each playlist shows a cover of its own, of one of the set's songs", () => {
+    const covers = set.playlists.map(([, id]) => songs.find((s) => s.id === id)?.cover);
+    expect(covers.every(Boolean)).toBe(true);
+    expect(new Set(covers).size).toBe(covers.length);
+  });
+
+  it("every cover colour gives AA contrast under the glow in both themes", () => {
+    for (const s of songs) {
+      // White text over the colour mixed 60 % into the dark ground...
+      expect(contrast("#FFFFFF", mix(s.colour, "#0F0F0F", 0.6)), `${s.title} dark`).toBeGreaterThanOrEqual(4.5);
+      // ...and the dark ink over the colour mixed 60 % into white.
+      expect(contrast("#0F0F0F", mix(s.colour, "#FFFFFF", 0.6)), `${s.title} light`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("each cover's colour is its own", () => {
+    expect(new Set(songs.map((s) => s.colour.toLowerCase())).size).toBe(songs.length);
+  });
+
+  it("every cover is an AVIF in public/covers/, at most 25 KB", () => {
+    for (const s of songs) {
+      expect(s.cover).toMatch(/^\/covers\/[\w-]+\.avif$/);
+      const file = new URL(s.cover.slice(1), publicDir);
+      expect(existsSync(file), s.cover).toBe(true);
+      expect(statSync(file).size, s.cover).toBeLessThanOrEqual(25 * 1024);
+      expect(readFileSync(file).subarray(4, 12).toString("latin1"), s.cover).toBe("ftypavif");
+    }
+  });
+
+  it('no title, artist, line or text contains "YouTube", "YTM" or "Google"', () => {
+    for (const s of songs) {
+      expect(s.title).not.toMatch(banned);
+      expect(s.artist).not.toMatch(banned);
+      for (const l of s.lyrics) expect(`${l.line} ${l.ro ?? ""}`).not.toMatch(banned);
+    }
+    expect(JSON.stringify(set.credits)).not.toMatch(banned);
+  });
+});
+
+describe("songs", () => {
+  it("five of the film's set carry a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized; Love is War shows the no-lyrics layout", () => {
     const withLyrics = songs.filter((s) => s.lyrics.length > 0).map((s) => s.id);
-    expect(withLyrics).toEqual(["ray", "ex-otogibanashi", "world-is-mine", "melt"]);
+    expect(withLyrics).toEqual(["ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix", "world-is-mine", "ex-otogibanashi"]);
     for (const s of songs.filter((s) => s.lyrics.length > 0)) {
+      expect(s.lyricsLang).toBe("ja");
       expect(s.lyrics.length, s.title).toBeGreaterThanOrEqual(7);
       expect(s.lyrics.length, s.title).toBeLessThanOrEqual(16);
       for (const l of s.lyrics) {
@@ -44,21 +124,12 @@ describe("songs", () => {
     }
   });
 
-  it("each cover shows once where covers stand side by side: three releases, by their first songs", () => {
-    expect(releases.map((s) => s.id)).toEqual(["ray", "ex-otogibanashi", "world-is-mine"]);
-    expect(new Set(releases.map((s) => s.cover)).size).toBe(releases.length);
+  it("each cover shows once where covers stand side by side", () => {
+    expect(releases).toEqual(songs);
   });
 
-  it("rows of cards space the covers: no two neighbours share one, the first song stays first", () => {
-    const apart = (list: Song[]) => list.every((s, i) => i === 0 || s.cover !== list[i - 1].cover);
-    for (const list of [songs, [...songs].reverse()]) {
-      const out = spaced(list);
-      expect(out.map((s) => s.id).sort()).toEqual(list.map((s) => s.id).sort());
-      expect(apart(out), out.map((s) => s.id).join(", ")).toBe(true);
-      expect(out[0]).toBe(list[0]);
-    }
-    // Where it can't be done, nothing is lost.
-    const same = songs.filter((s) => s.cover === songs[3].cover);
+  it("rows of cards space the covers; where it can't be done, nothing is lost", () => {
+    const same = [songs[0], { ...songs[1], cover: songs[0].cover }];
     expect(spaced(same)).toEqual(same);
   });
 
@@ -71,41 +142,9 @@ describe("songs", () => {
     expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$|\.lrc$/i.test(f))).toEqual([]);
   });
 
-  it("every cover colour gives AA contrast under the glow in both themes", () => {
-    for (const s of songs) {
-      // White text over the colour mixed 60 % into the dark ground...
-      expect(contrast("#FFFFFF", mix(s.colour, "#0F0F0F", 0.6)), `${s.title} dark`).toBeGreaterThanOrEqual(4.5);
-      // ...and the dark ink over the colour mixed 60 % into white.
-      expect(contrast("#0F0F0F", mix(s.colour, "#FFFFFF", 0.6)), `${s.title} light`).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  it("songs with one cover share its colour, and each cover's colour is its own", () => {
-    const byCover = new Map<string, Set<string>>();
-    for (const s of songs) byCover.set(s.cover, (byCover.get(s.cover) ?? new Set()).add(s.colour.toLowerCase()));
-    for (const [cover, colours] of byCover) expect(colours.size, cover).toBe(1);
-    const each = [...byCover.values()].map((c) => [...c][0]);
-    expect(new Set(each).size).toBe(each.length);
-  });
-
-  it("every cover is an AVIF in public/, at most 25 KB, every one used", () => {
-    for (const s of songs) {
-      expect(s.cover).toMatch(/^\/covers\/[\w-]+\.avif$/);
-      const file = new URL(s.cover.slice(1), publicDir);
-      expect(existsSync(file), s.cover).toBe(true);
-      expect(statSync(file).size, s.cover).toBeLessThanOrEqual(25 * 1024);
-      expect(readFileSync(file).subarray(4, 12).toString("latin1"), s.cover).toBe("ftypavif");
-    }
-    const used = new Set(songs.map((s) => s.cover.split("/").pop()));
+  it("public/covers/ holds every set's covers and nothing else (a build keeps only its set's)", () => {
+    const used = new Set(sets.flatMap(([, set]) => set.songs.map((s) => s.cover.split("/").pop())));
     expect(readdirSync(new URL("covers/", publicDir)).sort()).toEqual([...used].sort());
-  });
-
-  it('no title, artist or line contains "YouTube", "YTM" or "Google"', () => {
-    for (const s of songs) {
-      expect(s.title).not.toMatch(banned);
-      expect(s.artist).not.toMatch(banned);
-      for (const l of s.lyrics) expect(`${l.line} ${l.ro ?? ""}`).not.toMatch(banned);
-    }
   });
 });
 
@@ -330,8 +369,8 @@ describe("what featherplay leaves out", () => {
   });
 });
 
-describe("Now playing's fields (src/styles/fields.css, scripts/fields.mjs)", () => {
-  const css = readFileSync(new URL("../../src/styles/fields.css", import.meta.url), "utf8");
+describe.each(sets)("Now playing's fields (src/sets/%s/fields.css, scripts/fields.mjs)", (name, { songs }) => {
+  const css = readFileSync(new URL(`../../src/sets/${name}/fields.css`, import.meta.url), "utf8");
   const rule = (id: string) => {
     const body = css.split(`[data-song="${id}"] {`)[1]?.split("}")[0] ?? "";
     return Object.fromEntries([...body.matchAll(/--(f[dl]-[a-z0-9]+): (#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));

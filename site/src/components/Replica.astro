@@ -6,10 +6,10 @@
 // src/demo/replica.ts.
 import "../styles/app-controls.css";
 import "../styles/replica.css";
-import "../styles/fields.css";
+import "@song-set/fields.css";
 import Icon from "./Icon.astro";
 import Mark from "./Mark.astro";
-import { demoStart, releases, songs, spaced, type Song } from "../data/songs";
+import { demoStart, releases, set, songById, songs, spaced, type Song } from "../data/songs";
 import { albumLine, currentLineIndex, formatTime, lyricsSource, type View } from "../demo/player";
 import { lineDistance } from "../demo/lyric-lines";
 
@@ -70,20 +70,22 @@ const centre = current >= 0 ? lineTop(current) + lineH(current) / 2 : 0;
 // clamp(0, centre - view / 3, list - view / 2): a max under the min resolves to 0, as the app's.
 const linesY = current < 0 ? "0px" : `clamp(0px, ${centre}px - 100cqh / 3, ${listTop}px - 50cqh)`;
 
-// The playlist the demo plays from (made up, of the film's songs).
-const source = "Kaguya on repeat";
-// The sidebar's library, under its three chips (made-up playlists of the demo's songs).
-// Ordered so that no two neighbours share a cover.
-const playlists: [string, Song][] = [
-  [source, songs[0]],
-  ["Sing-along night", songs[1]],
-  ["ryo, then and now", songs[2]],
-  ["Score for studying", songs[3]],
-];
-// Home's Shortcuts after Liked songs: the playlists, then each release once.
+// The playlist the demo plays from (made up, of the set's songs).
+const source = set.source;
+// The sidebar's library, under its three chips (made-up playlists of the demo's songs, each
+// shown with one song's cover, no two the same).
+const playlists: [string, Song][] = set.playlists.map(([name, id]) => [name, songById(id)!]);
+// Home's Shortcuts after Liked songs: the playlists, then each release once, those whose cover
+// no playlist shows first, so the tiles in view show no cover twice.
+const shown = new Set(playlists.map(([, s]) => s.cover));
 const shortcuts = [
   ...playlists.map(([name, s]) => ({ id: s.id, title: name, line: "Playlist", cover: s.cover })),
-  ...releases.map((s) => ({ id: s.id, title: s.album?.title ?? s.title, line: s.album ? `Album · ${s.artist}` : `Single · ${s.artist}`, cover: s.cover })),
+  ...[...releases.filter((s) => !shown.has(s.cover)), ...releases.filter((s) => shown.has(s.cover))].map((s) => ({
+    id: s.id,
+    title: s.album?.title ?? s.title,
+    line: `${!s.album ? "Single" : s.album.single ? "Single" : "Album"} · ${s.artist}`,
+    cover: s.cover,
+  })),
 ];
 const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "stats"; label: string }[] = [
   { page: "home", icon: "home", label: "Home" },
@@ -118,7 +120,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   style={`--song:${song.colour}`}
 >
   <p class="visually-hidden" id={summaryId}>
-    A working demo of featherplay's window, playing six songs from the film Cosmic Princess Kaguya! without sound. You can play and pause, skip, like a
+    A working demo of featherplay's window, playing {set.playing}. You can play and pause, skip, like a
     song or mark it not for you, open the lyrics and click a line to jump to it, scroll the lyrics, search, browse the
     sidebar's pages, fold the sidebar to its icons and back, open Up next, Related and the lyrics beside the song, clear Up next, and minimise the window to the tray.
   </p>
@@ -512,7 +514,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                     data-d={lineDistance(i, current)}
                     aria-current={i === current ? "true" : undefined}
                   >
-                    <span class="jp" lang="ja">{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
+                    <span class="jp" lang={song.lyricsLang}>{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
                   </button>
                 </li>
               ))
@@ -588,7 +590,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                 !lite && song.lyrics.map((l, i) => (
                   <li>
                     <button class="line" type="button" data-at={l.atMs} data-state={lineState(i)} data-d={lineDistance(i, current)}>
-                      <span class="jp" lang="ja">{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
+                      <span class="jp" lang={song.lyricsLang}>{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
                     </button>
                   </li>
                 ))

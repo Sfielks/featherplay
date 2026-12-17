@@ -1,0 +1,7 @@
+---
+// A run of text from the song set (src/data/song-types.ts `Rich`): plain, links and works' names.
+import type { Rich } from "../data/songs";
+const { run } = Astro.props as { run: Rich };
+---
+
+{run.map((p) => (typeof p === "string" ? p : p.href ? <a href={p.href}>{p.text}</a> : p.work ? <i>{p.text}</i> : p.text))}

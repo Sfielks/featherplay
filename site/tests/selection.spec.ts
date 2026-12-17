@@ -215,7 +215,7 @@ test.describe("light", () => {
     await page.route("**/music/**", (r) => r.abort());
     await page.goto("/");
     await laidOut(page);
-    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="hoshifuru-umi"]')!.click());
+    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click());
     await page.waitForTimeout(1300);
     await selectLede(page);
     await expect(page.locator(".sel-layer > span").first()).toBeVisible();

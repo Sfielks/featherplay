@@ -1,24 +1,22 @@
 // Now playing's ground for each demo cover, as the app works it out (follow/backdrop.rs): the
 // cover shrunk to 24 px, blurred wide, each part toned dark or near white in its own hue; from
 // that the three bands down the page, the floating card's and the bar's tint, and the lyrics'
-// three inks, each keeping its contrast floor on the field's worst pixel. Writes
-// src/styles/fields.css, one rule per song (run by hand when a cover changes, then commit it):
-//   node scripts/fields.mjs
+// three inks, each keeping its contrast floor on the field's worst pixel. Writes the song set's
+// src/sets/<set>/fields.css, one rule per song (run by hand when a cover changes, then commit it):
+//   node scripts/fields.mjs            (the set the site builds, src/data/song-set.ts)
+//   SONG_SET=free node scripts/fields.mjs
 // The covers are decoded by the test browser (Playwright's Chromium); the maths is here.
-import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
+import { setDir, songSetName } from "./song-set.mjs";
 
-// Each demo song and its cover (src/data/songs.ts); songs from one release share a cover.
-const covers = {
-  "world-is-mine": "cpk-remix",
-  "ex-otogibanashi": "ex-otogibanashi",
-  melt: "cpk-remix",
-  ray: "cosmic-princess-kaguya",
-  reply: "cosmic-princess-kaguya",
-  "hoshifuru-umi": "cosmic-princess-kaguya",
-};
-const out = fileURLToPath(new URL("../src/styles/fields.css", import.meta.url));
+// Each song of the set and its cover (src/sets/<set>/songs.ts, read as TypeScript by Node).
+const name = songSetName();
+const { set } = await import(pathToFileURL(join(setDir(name), "songs.ts")).href);
+const covers = Object.fromEntries(set.songs.map((s) => [s.id, s.cover]));
+const out = join(setDir(name), "fields.css");
 
 // ---- colour (follow/colour.rs) ----
 const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -234,8 +232,7 @@ const browser = await chromium.launch();
 const page = await browser.newPage();
 const rules = [];
 for (const [id, cover] of Object.entries(covers)) {
-  const url = new URL(`../public/covers/${cover}.avif`, import.meta.url);
-  const b64 = (await import("node:fs")).readFileSync(url).toString("base64");
+  const b64 = readFileSync(new URL(`../public${cover}`, import.meta.url)).toString("base64");
   const { w, h, data } = await page.evaluate(async (src) => {
     const img = new Image();
     img.src = src;
@@ -246,7 +243,7 @@ for (const [id, cover] of Object.entries(covers)) {
     const g = c.getContext("2d");
     g.drawImage(img, 0, 0);
     return { w: c.width, h: c.height, data: [...g.getImageData(0, 0, c.width, c.height).data] };
-  }, `data:image/avif;base64,${b64}`);
+  }, `data:image/${cover.split(".").pop()};base64,${b64}`);
   const rgb = new Float64Array(w * h * 3);
   for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = data[i * 4 + c];
   const small = resize(rgb, w, h, SMALL);

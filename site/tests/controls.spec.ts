@@ -203,6 +203,6 @@ test("rows built for History say Pause only for the song that's playing", async 
   await replica(page).getByRole("button", { name: "Back", exact: true }).click();
   await replica(page).getByRole("button", { name: "History", exact: true }).click();
   const rows = replica(page).locator("[data-history-list] [data-row]");
-  await expect(rows.nth(0)).toHaveAccessibleName(/^Pause Ex-Otogibanashi/);
+  await expect(rows.nth(0)).toHaveAccessibleName(/^Pause ray BUMP OF CHICKEN/);
   await expect(rows.nth(1)).toHaveAccessibleName(/^Play ray \(CPK! Version\)/);
 });

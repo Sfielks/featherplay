@@ -22,11 +22,11 @@ describe("reading a colour", () => {
 
 describe("warmth", () => {
   it("is nearly full for the lantern-red cover, partial for the mauve one and nothing for the teal one", () => {
-    for (const id of ["ray", "reply", "hoshifuru-umi"]) expect(warmth(songById(id)!.colour), id).toBeGreaterThan(0.85);
+    expect(warmth(songById("ray")!.colour)).toBeGreaterThan(0.85);
     const mauve = warmth(songById("ex-otogibanashi")!.colour);
     expect(mauve).toBeGreaterThan(0.2);
     expect(mauve).toBeLessThan(0.6);
-    for (const id of ["world-is-mine", "melt"]) expect(warmth(songById(id)!.colour), id).toBe(0);
+    for (const id of ["world-is-mine", "ray-bump-of-chicken"]) expect(warmth(songById(id)!.colour), id).toBe(0);
   });
   it("follows the hue, and fades with the chroma (a grey has none)", () => {
     expect(warmth("#c0392b")).toBeGreaterThan(0.6); // a red
