@@ -9,7 +9,9 @@
 //! every tap, its speed kept within `MIN_SPEED..=MAX_SPEED`. Least squares rather than the
 //! two farthest taps, so one tap a little late or early is evened out by the others instead
 //! of tilting the whole song; a tap on a line tapped before replaces it (the app keeps one
-//! per line), so a slip is undone by tapping that line again.
+//! per line), so a slip is undone by tapping that line again. Close taps that can't both be
+//! right (offsets more than `AGREE` apart) aren't averaged: the newest and those that agree
+//! with it count.
 
 use std::time::Duration;
 
@@ -20,6 +22,10 @@ pub const MAX_SPEED: f64 = 1.25;
 /// How far apart, in the lyrics' time, the taps must be to set the speed: closer, a
 /// reaction-time slip of a tenth of a second would tilt it by percents.
 pub const SPAN_FOR_SPEED: Duration = Duration::from_secs(30);
+/// How far apart two taps' offsets may be, within `SPAN_FOR_SPEED`, and still both count: further
+/// apart they can't both be right (two lines 6 s apart tapped 1 s apart), so the newest tap
+/// and those that agree with it count, and the rest are left out, not averaged in.
+pub const AGREE: Duration = Duration::from_millis(1500);
 
 /// When the lyrics' lines play in the song: `song = speed × lyric + offset_ms`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +101,26 @@ pub struct Tap {
 /// The timing `taps` give, starting from `speed` (the song's speed so far, kept unless the
 /// taps span `SPAN_FOR_SPEED`); `None` without a tap.
 pub fn fit(taps: &[Tap], speed: f64) -> Option<Timing> {
+    let newest = *taps.last()?;
+    let lo = taps.iter().map(|t| t.lyric).min()?;
+    let hi = taps.iter().map(|t| t.lyric).max()?;
+    if hi - lo < SPAN_FOR_SPEED {
+        // Only moved: the taps that agree with the newest, by their offset at `speed`.
+        let offset = |t: &Tap| t.song.as_secs_f64() - speed * t.lyric.as_secs_f64();
+        let at = offset(&newest);
+        let agree: Vec<Tap> = (taps.iter())
+            .filter(|t| (offset(t) - at).abs() <= AGREE.as_secs_f64())
+            .copied()
+            .collect();
+        if agree.len() < taps.len() {
+            return fit_all(&agree, speed);
+        }
+    }
+    fit_all(taps, speed)
+}
+
+/// `fit` over every tap in `taps`.
+fn fit_all(taps: &[Tap], speed: f64) -> Option<Timing> {
     let first = taps.first()?.lyric;
     let (mut first_lyric, mut last) = (first, first);
     let (mut sum_lyric, mut sum_song) = (0.0, 0.0);
@@ -157,6 +183,31 @@ mod tests {
         assert_eq!(t.to_song(Duration::from_secs(40)), Duration::from_secs(45));
         // 20 s apart: too close to judge the speed, the mean offset only.
         let t = fit(&[tap(10_000, 12_000), tap(30_000, 32_400)], 1.0).expect("a fit");
+        assert_eq!(t, Timing::shifted(2_200));
+    }
+
+    #[test]
+    fn close_taps_that_disagree_keep_the_newest() {
+        // The owner's Heartbeat: two lines 6.3 s apart in the lyrics tapped 1 s apart. The
+        // newest tap counts, not the mean of the two.
+        let t = fit(&[tap(107_700, 97_570), tap(114_000, 98_560)], 1.0).expect("a fit");
+        assert_eq!(t, Timing::shifted(98_560 - 114_000));
+        // A third tap agreeing with the second: both count, the first still left out.
+        let t = fit(
+            &[
+                tap(107_700, 97_570),
+                tap(114_000, 98_560),
+                tap(120_000, 104_760),
+            ],
+            1.0,
+        )
+        .expect("a fit");
+        assert_eq!(
+            t,
+            Timing::shifted(((98_560 - 114_000) + (104_760 - 120_000)) / 2)
+        );
+        // Within `AGREE`, a reaction-time slip: the mean, as before.
+        let t = fit(&[tap(10_000, 12_000), tap(20_000, 22_400)], 1.0).expect("a fit");
         assert_eq!(t, Timing::shifted(2_200));
     }
 
