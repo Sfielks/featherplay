@@ -454,6 +454,15 @@ impl Catalog {
         }
     }
 
+    /// Whether the source is signed in or fixtures: `source()`'s answer, read without
+    /// cloning it or building the visitor client.
+    pub fn live_or_fixtures(&self) -> bool {
+        matches!(
+            self.source.read_or_recover().as_ref(),
+            Some(Source::Live(_) | Source::Fixtures(_))
+        )
+    }
+
     pub fn set(&self, source: Source) {
         *self.source.write_or_recover() = Some(source);
     }

@@ -24,7 +24,6 @@ use featherplay_ytm::ApiError;
 
 use super::streams::Streams;
 use super::{Controller, Msg};
-use crate::catalog::Source;
 
 /// Videos whose answer is kept, oldest dropped first.
 const KNOWN: usize = 256;
@@ -180,10 +179,7 @@ impl Controller {
     /// Signed-out watch playlists omit counterparts, so learning or looking up as a guest
     /// would cache false "none"s across a later sign-in.
     fn catalog_has_counterparts(&self) -> bool {
-        matches!(
-            self.ui.catalog.source(),
-            Source::Live(_) | Source::Fixtures(_)
-        )
+        self.ui.catalog.live_or_fixtures()
     }
 
     /// Whether song-version lookups can return a counterpart: "Prefer song versions" is on
@@ -203,9 +199,10 @@ impl Controller {
     /// Whether `t` is a music video whose song version is still unknown and worth waiting
     /// on before resolving the video's own stream.
     pub(super) fn waiting_for_song_version(&self, t: &Track) -> bool {
-        self.can_look_up_song_versions()
+        self.settings.prefer_song_versions
             && t.video_type == VideoType::MusicVideo
             && t.counterpart.is_none()
+            && self.catalog_has_counterparts()
             && !self.song_versions.is_known(&t.id)
     }
 
