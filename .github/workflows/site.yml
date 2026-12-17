@@ -59,6 +59,11 @@ jobs:
       - name: Weight budget
         run: pnpm budget
 
+      # Both song sets (the film's and the copyright-free one) build, fit the budget and keep
+      # to their own names; each builds into its own folder, so dist/ stays as built above.
+      - name: Song sets
+        run: pnpm sets
+
       # Chromium only (the tests' one browser), cached by Playwright's version; the system
       # libraries it needs are installed either way.
       - name: Playwright version
