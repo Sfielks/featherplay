@@ -123,7 +123,7 @@ fn take(text: PWSTR) -> Option<String> {
 }
 
 fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(Some(0)).collect()
+    text.encode_utf16().chain([0]).collect()
 }
 
 /// Windows' proxy settings for this user ("Automatically detect settings", "Use setup
