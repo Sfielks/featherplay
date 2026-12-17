@@ -8,8 +8,14 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../crates/controller/src/controller.rs:883
+#: ../../crates/controller/src/controller.rs:889
 msgid "No sound output found. Connect speakers or headphones."
+msgstr ""
+
+#: ../../crates/controller/src/controller.rs:894
+msgid ""
+"The sound output didn't open. Press play to try again, or pick another "
+"output device in Settings."
 msgstr ""
 
 #: ../../crates/controller/src/controller/account.rs:365
@@ -163,67 +169,67 @@ msgstr ""
 msgid "Details"
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:137
+#: ../../crates/core/src/failure.rs:141
 msgid "Getting ready to play: downloading helpers (one time)…"
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:142
+#: ../../crates/core/src/failure.rs:146
 msgid "Some songs here can't play right now. featherplay skips them."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:150
+#: ../../crates/core/src/failure.rs:154
 msgid "Verify your age on YouTube to play songs for adults."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:152
+#: ../../crates/core/src/failure.rs:156
 msgid "Sign in to play songs marked for adults."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:161
+#: ../../crates/core/src/failure.rs:165
 msgid "Songs can't play: DNS reroutes YouTube."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:167
+#: ../../crates/core/src/failure.rs:171
 msgid "Look up directly"
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:188
+#: ../../crates/core/src/failure.rs:192
 msgid "Songs can't play. featherplay is updating its helpers."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:190
+#: ../../crates/core/src/failure.rs:194
 msgid "Songs can't play. featherplay may need an update."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:191
+#: ../../crates/core/src/failure.rs:195
 msgid "This song isn't available."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:192
+#: ../../crates/core/src/failure.rs:196
 msgid "Couldn't play this song. Check your connection."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:194
+#: ../../crates/core/src/failure.rs:198
 msgid "Couldn't download helpers. Check VPN or proxy."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:197
+#: ../../crates/core/src/failure.rs:201
 msgid "Your antivirus may have blocked the helpers."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:200
+#: ../../crates/core/src/failure.rs:204
 msgid "A helper download arrived damaged."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:203
+#: ../../crates/core/src/failure.rs:207
 msgid "Couldn't save helpers. Is the disk full?"
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:206
+#: ../../crates/core/src/failure.rs:210
 msgid "YouTube wants a sign-in. Sign in or change VPN/proxy."
 msgstr ""
 
-#: ../../crates/core/src/failure.rs:209
+#: ../../crates/core/src/failure.rs:213
 msgid "YouTube blocked this network. Try another VPN or proxy."
 msgstr ""
 
