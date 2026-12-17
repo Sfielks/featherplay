@@ -317,7 +317,13 @@ impl Controller {
             song.like = *like;
         }
         // Current (if still resolving) and upcoming entries play the song now.
-        self.input(Input::SongVersion { video, song });
+        self.input(Input::SongVersion {
+            video: video.clone(),
+            song,
+        });
+        // A current video that couldn't switch (seeked during the lookup) still waits on the
+        // resolve deferred for the lookup: it plays as the video.
+        self.resume_deferred_video(video);
         // And a click on the card or row that asked plays it: its stream ahead too.
         self.streams.hint(&id, SystemTime::now());
         self.start_hints();
@@ -550,6 +556,41 @@ mod tests {
         let fx = player.handle(Input::Toggle);
         assert!(fx.contains(&Effect::Play), "resume plays the loaded video");
         assert_eq!(player.status(), &Status::Loading);
+    }
+
+    /// A seek during the lookup keeps the video from switching to the song found; its
+    /// deferred resolve must still run, or it stays in `Loading`.
+    #[test]
+    fn a_video_seeked_during_the_lookup_still_resolves_when_a_song_is_found() {
+        use featherplay_core::player::PlaybackPrefs;
+
+        let mut player = Player::new(PlaybackPrefs {
+            prefer_song_versions: true,
+            skip_non_music_in_radio: true,
+            scrobble_other_media: false,
+            list_end: Default::default(),
+            skip_disliked: true,
+            crossfade: None,
+            fade_on_skip: false,
+            speed_percent: 100,
+        });
+        let streams = Streams::default();
+        player.handle(play(typed("v", VideoType::MusicVideo)));
+        player.handle(Input::SeekTo(Duration::from_secs(30)));
+        let song = typed("s", VideoType::Song);
+        player.handle(Input::SongVersion {
+            video: id("v"),
+            song,
+        });
+        assert_eq!(
+            player.resolving(),
+            Some(&id("v")),
+            "it switched after a seek"
+        );
+        assert!(
+            should_resume_deferred(&player, &streams, &id("v")),
+            "the video's deferred resolve isn't resumed"
+        );
     }
 
     #[test]

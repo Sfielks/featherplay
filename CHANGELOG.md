@@ -246,6 +246,9 @@ Notable changes to featherplay, newest first. The format follows
   unavailable and skipped** one after another, each skip asking again and making the lockout
   longer: featherplay asks again for the same song after a pause, and stops on it if the limit
   holds, without updating yt-dlp for it.
+- **Seeking a music video while featherplay looks up its song version no longer leaves it
+  loading forever**: when the song version can't take over (you've already moved in the
+  video), the video itself plays.
 
 ## [0.10.2] - 2026-12-14
 
