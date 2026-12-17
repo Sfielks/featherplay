@@ -122,6 +122,7 @@ mod library_filter;
 mod library_refresh;
 mod library_saves;
 mod list_text_measure;
+mod listen_together;
 mod live_resize;
 mod lyrics_arrive;
 mod lyrics_backdrop;

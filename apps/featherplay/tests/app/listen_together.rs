@@ -1,0 +1,260 @@
+//! Listen together's window part on the offscreen platform (no window is shown, no relay is
+//! reached: the scene keeps the actions): Start a room opens the share sheet; Join a room looks
+//! the code up and joins only from the confirm, which ignores a second link while open; the
+//! pill opens the room's details, where the host removes someone and locks the room; a guest
+//! of a room only the host controls has no Previous or Next.
+
+use featherplay::app;
+use featherplay::controller::{
+    Action, TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent,
+};
+use featherplay::snapshot::Scene;
+use featherplay::ui::{PlayOn, Together};
+use featherplay_integrations::together::socket::Peek;
+use featherplay_integrations::together::{Control, Member, RoomSettings};
+use slint::{ComponentHandle, LogicalPosition};
+
+use crate::support::{self, label};
+
+/// The centre of the visible element named `name`, the lowest one if several are.
+fn centre(scene: &Scene, name: &str) -> Option<LogicalPosition> {
+    label::rects(scene, name)
+        .iter()
+        .map(|r| LogicalPosition::new(r.origin.x + r.width() / 2.0, r.origin.y + r.height() / 2.0))
+        .reduce(|low, c| if c.y > low.y { c } else { low })
+}
+
+fn click(scene: &Scene, name: &str) {
+    let at = centre(scene, name).unwrap_or_else(|| panic!("no {name:?} to press"));
+    support::click(scene, at);
+    scene.settle();
+}
+
+fn playing() -> Scene {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    scene.play(false).expect("player");
+    scene.settle();
+    scene
+}
+
+fn member(id: &str, name: &str, host: bool) -> Member {
+    Member {
+        id: id.into(),
+        name: name.into(),
+        host,
+    }
+}
+
+/// A room open with `members`, this PC `you`.
+fn room(host: bool, you: &str, members: Vec<Member>, control: Control) -> TogetherView {
+    TogetherView {
+        phase: TogetherPhase::Open,
+        code: Some("ABCD-2345".into()),
+        link: Some("https://featherplay.candygoogy.dev/join/ABCD-2345".into()),
+        host,
+        you: Some(you.into()),
+        members,
+        settings: RoomSettings {
+            control,
+            ..RoomSettings::default()
+        },
+        host_away: false,
+        following: true,
+        catching_up: false,
+        sitting_out: None,
+        other_copy: false,
+        cant_hear: Vec::new(),
+        suggest_lock: false,
+    }
+}
+
+fn show(scene: &Scene, view: TogetherView) {
+    app::on_event(UiEvent::Together(Some(Box::new(view))));
+    scene.settle();
+}
+
+fn ask(host: &str) -> UiEvent {
+    UiEvent::TogetherNotice(TogetherNotice::Ask(Peek {
+        code: "ABCD-2345".into(),
+        host: Some(host.into()),
+        members: 2,
+        locked: false,
+    }))
+}
+
+#[test]
+fn start_a_room_opens_the_share_sheet_with_the_link_once_the_room_has_one() {
+    let scene = playing();
+    scene.take_actions();
+    click(&scene, "Play on");
+    click(&scene, "Start a room");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Start))),
+        "{sent:?}"
+    );
+    let together = scene.ui.global::<Together>();
+    assert!(together.get_share_open(), "no share sheet");
+
+    show(
+        &scene,
+        room(true, "m1", vec![member("m1", "Tess", true)], Control::Host),
+    );
+    assert!(
+        centre(&scene, "ABCD-2345").is_some(),
+        "the code isn't shown"
+    );
+    click(&scene, "Everyone");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter().any(|a| matches!(
+            a,
+            Action::Together(TogetherAction::Settings(s)) if s.control == Control::Everyone
+        )),
+        "{sent:?}"
+    );
+    click(&scene, "Done");
+    assert!(!together.get_share_open());
+    // The pill stays, on every page.
+    assert_eq!(together.get_pill_label().as_str(), "Room open");
+    assert!(centre(&scene, "Listen together").is_some(), "no pill");
+}
+
+#[test]
+fn a_join_goes_through_the_confirm_which_ignores_a_second_link() {
+    let scene = playing();
+    click(&scene, "Play on");
+    click(&scene, "Join a room");
+    let together = scene.ui.global::<Together>();
+    assert_eq!(together.get_join(), 1, "no Join box");
+    together.set_join_text("featherplay.candygoogy.dev/join/ABCD-2345".into());
+    scene.settle();
+    scene.take_actions();
+    click(&scene, "Join");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Look(_)))),
+        "{sent:?}"
+    );
+    assert!(
+        !sent
+            .iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Join(_)))),
+        "joined without asking: {sent:?}"
+    );
+
+    app::on_event(ask("Alex"));
+    scene.settle();
+    assert_eq!(together.get_join(), 2, "no confirm");
+    assert_eq!(together.get_ask_title().as_str(), "Join Alex's room?");
+    // A page opening links again while the question is open: dropped.
+    app::on_event(ask("Mallory"));
+    scene.settle();
+    assert_eq!(together.get_ask_title().as_str(), "Join Alex's room?");
+
+    click(&scene, "Join");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Join(c)) if c == "ABCD-2345")),
+        "{sent:?}"
+    );
+    assert_eq!(together.get_join(), 0);
+}
+
+#[test]
+fn a_wrong_code_says_so_in_the_join_box() {
+    let scene = playing();
+    click(&scene, "Play on");
+    click(&scene, "Join a room");
+    app::on_event(UiEvent::TogetherNotice(TogetherNotice::NoRoom));
+    scene.settle();
+    let together = scene.ui.global::<Together>();
+    assert_eq!(together.get_join(), 1);
+    assert!(
+        together
+            .get_join_error()
+            .starts_with("No room with that code"),
+        "{}",
+        together.get_join_error()
+    );
+}
+
+#[test]
+fn the_pill_opens_the_details_where_the_host_removes_and_locks() {
+    let scene = playing();
+    let members = vec![
+        member("m1", "Tess", true),
+        member("m2", "Sam", false),
+        member("m3", "Guest 3", false),
+    ];
+    show(&scene, room(true, "m1", members.clone(), Control::Host));
+    let together = scene.ui.global::<Together>();
+    assert_eq!(together.get_pill_label().as_str(), "3 listening");
+    click(&scene, "Listen together");
+    assert!(together.get_details_open(), "no details");
+    scene.take_actions();
+    click(&scene, "Remove Sam");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Remove(id)) if id == "m2")),
+        "{sent:?}"
+    );
+    // The host can't remove themselves.
+    assert!(centre(&scene, "Remove Tess").is_none());
+
+    let mut view = room(true, "m1", members, Control::Host);
+    view.suggest_lock = true;
+    show(&scene, view);
+    assert!(
+        label::shows(&scene, "Lock the room to keep them out"),
+        "no lock suggestion"
+    );
+    // The switch, right of its label.
+    let switch = label::rects(&scene, "Lock the room")
+        .into_iter()
+        .max_by(|a, b| a.origin.x.total_cmp(&b.origin.x))
+        .expect("no Lock the room");
+    let c = switch.center();
+    support::click(&scene, LogicalPosition::new(c.x, c.y));
+    scene.settle();
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Settings(s)) if s.locked)),
+        "{sent:?}"
+    );
+}
+
+/// The bar's button named `name` shows (the window is 800 px tall, the bar at its foot).
+fn in_bar(scene: &Scene, name: &str) -> bool {
+    label::rects(scene, name).iter().any(|r| r.origin.y > 640.0)
+}
+
+#[test]
+fn a_guest_of_a_host_only_room_has_no_previous_or_next() {
+    let scene = playing();
+    assert!(in_bar(&scene, "Previous"));
+    let members = vec![member("m1", "Alex", true), member("m2", "Tess", false)];
+    show(&scene, room(false, "m2", members.clone(), Control::Host));
+    assert_eq!(
+        scene.ui.global::<Together>().get_pill_label().as_str(),
+        "With Alex"
+    );
+    assert!(!in_bar(&scene, "Previous"), "Previous shows");
+    assert!(!in_bar(&scene, "Next"), "Next shows");
+    // Everyone may skip: they're back.
+    show(&scene, room(false, "m2", members, Control::Everyone));
+    assert!(in_bar(&scene, "Next"), "Next is still hidden");
+
+    // Leaving closes everything the room had open.
+    scene.ui.global::<Together>().set_details_open(true);
+    app::on_event(UiEvent::Together(None));
+    scene.settle();
+    let together = scene.ui.global::<Together>();
+    assert!(!together.get_in_room() && !together.get_details_open());
+    assert!(!scene.ui.global::<PlayOn>().get_open());
+}
