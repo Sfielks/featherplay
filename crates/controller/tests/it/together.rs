@@ -666,3 +666,63 @@ async fn a_guest_sits_out_a_song_by_an_artist_they_blocked() {
     host.quit().await;
     guest.quit().await;
 }
+
+/// A host and a guest in one room on `relay`, the guest following.
+async fn room_of_two(relay: &FakeRelay, resolver: impl Fn() -> Arc<FakeResolver>) -> (Side, Side) {
+    let host = Side::start("Ed", &relay.url, resolver()).await;
+    let guest = Side::start("Fa", &relay.url, resolver()).await;
+    host.send(Action::Together(TogetherAction::Start));
+    wait_until("the host's room open", || {
+        host.view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
+    })
+    .await;
+    guest.send(Action::Together(TogetherAction::Join(CODE.into())));
+    wait_until("the guest in the room", || {
+        guest
+            .view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
+    })
+    .await;
+    (host, guest)
+}
+
+fn tone() -> (StreamServer, u64) {
+    let data = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/tests/fixtures/tone-10s-frag.m4a"),
+    )
+    .expect("the tone fixture");
+    let len = data.len() as u64;
+    (StreamServer::start(data, true, None), len)
+}
+
+/// The host pauses right after a seek, within the gap between its sends: no tick runs while
+/// paused, and the pause still reaches the room when the gap ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hosts_pause_right_after_a_seek_reaches_the_room() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
+    host.send(Action::Play {
+        tracks: vec![song(1)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest playing with the host", || in_step(&host, &guest)).await;
+    host.send(Action::SeekTo(Duration::from_secs(1)));
+    host.send(Action::Toggle);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while guest.state().is_some_and(|s| s.playing) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !guest.state().unwrap().playing,
+        "the guest paused with the host"
+    );
+    host.quit().await;
+    guest.quit().await;
+}

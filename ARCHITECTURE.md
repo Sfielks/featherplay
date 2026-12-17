@@ -618,7 +618,9 @@ featherplay. Three parts:
 - **The controller** (`crates/controller/src/controller/together.rs`): `Action::Together`
   in, `UiEvent::Together` (the room) and `UiEvent::TogetherNotice` (toasts, "Join Ana's
   room?") out; socket events come back as `Msg::Together`. The host sends its state when it
-  changes (checked after each state push and tick), never as a tick; a guest plays the room's
+  changes (checked after each state push and tick), never as a tick, at most every 300 ms
+  (`HOST_GAP`; a change within it is sent when it ends, from a one-off timer in the loop,
+  `Together::due`, as no tick runs while paused); a guest plays the room's
   song with the host's queue behind it and seeks past 1.5 s of drift, loading another song
   at most every 2 s (`LOAD_GAP`, so song changes can't drive its YouTube requests). While a guest, the
   speed, skip silence, crossfade, autoplay and SponsorBlock follow the room

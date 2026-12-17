@@ -332,6 +332,13 @@ fn host_drifted(sent: &Sent, position: Duration, at: Instant) -> bool {
     position.abs_diff(projected) > HOST_DRIFT
 }
 
+/// While the host's last send (`sent_at`) is less than `HOST_GAP` before `now`: when the gap
+/// ends, for a change to be sent then.
+pub(super) fn host_gap_end(sent_at: Instant, now: Instant) -> Option<Instant> {
+    let end = sent_at + HOST_GAP;
+    (now < end).then_some(end)
+}
+
 /// Whether the host's state now (`now_state`) needs sending after `sent`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn host_should_send(sent: Option<&Sent>, now_state: &Sent) -> bool {
@@ -486,6 +493,9 @@ pub(super) struct Room {
     /// A guest: when it last loaded the room's song, and whether a load waits for `LOAD_GAP`.
     loaded: Option<Instant>,
     load_waiting: bool,
+    /// A check held back until then, which runs without the tick (the tick stops while
+    /// paused): the host's change within `HOST_GAP` of its last send.
+    due: Option<Instant>,
     /// When the connection dropped, and how many tries since.
     lost: Option<(Instant, u32)>,
 }
@@ -585,6 +595,11 @@ impl Together {
     /// A guest's song change waits for `LOAD_GAP`: ticks until it loads, even when paused.
     pub fn load_waiting(&self) -> bool {
         self.room.as_ref().is_some_and(|r| r.load_waiting)
+    }
+
+    /// When a held-back check runs (`Room::due`).
+    pub fn due(&self) -> Option<Instant> {
+        self.room.as_ref()?.due
     }
 }
 
@@ -733,6 +748,7 @@ impl Controller {
                     seeked: None,
                     loaded: None,
                     load_waiting: false,
+                    due: None,
                     lost: None,
                 });
             }
@@ -1017,22 +1033,21 @@ impl Controller {
     }
 
     /// The host: sends its state when it changed (`host_should_send`). Called after every
-    /// change the window is shown and on each tick.
+    /// change the window is shown and on each tick. A change within `HOST_GAP` of the last
+    /// send is held until the gap ends (`Room::due`), so a pause right after a skip still
+    /// reaches the room when no tick follows it.
     pub(super) fn together_host_check(&mut self) {
-        let Some(room) = self.together.room.as_ref() else {
+        let Some(room) = self.together.room.as_mut() else {
             return;
         };
-        if !room.view.host || room.view.phase != Phase::Open {
+        if !room.view.host {
+            return;
+        }
+        room.due = None;
+        if room.view.phase != Phase::Open {
             return;
         }
         let now = Instant::now();
-        if room
-            .sent
-            .as_ref()
-            .is_some_and(|s| now.saturating_duration_since(s.at) < HOST_GAP)
-        {
-            return;
-        }
         let queue = self.player.queue();
         let current = queue.current();
         let upcoming = queue.upcoming();
@@ -1050,6 +1065,10 @@ impl Controller {
                 .all(|(a, b)| a == &b.id.0)
             && !host_drifted(sent, position, now)
         {
+            return;
+        }
+        if let Some(end) = room.sent.as_ref().and_then(|s| host_gap_end(s.at, now)) {
+            room.due = Some(end);
             return;
         }
         let snapshot = Sent {
@@ -1258,6 +1277,14 @@ impl Controller {
             Err(e) => log!("listen together: details of {}: {e}", id.0),
         }
         self.together_fill();
+    }
+
+    /// A held-back check's time came (`Together::due`).
+    pub(super) fn together_due(&mut self) {
+        if let Some(room) = self.together.room.as_mut() {
+            room.due = None;
+        }
+        self.together_tick();
     }
 
     /// A guest's tick: corrects drift while following.
@@ -1767,6 +1794,15 @@ mod tests {
             ..later(15_000, 5)
         };
         assert!(host_should_send(Some(&sent), &next));
+    }
+
+    #[test]
+    fn a_change_within_the_hosts_gap_waits_for_its_end() {
+        let t0 = Instant::now();
+        let end = t0 + HOST_GAP;
+        assert_eq!(host_gap_end(t0, t0 + Duration::from_millis(50)), Some(end));
+        assert_eq!(host_gap_end(t0, end), None);
+        assert_eq!(host_gap_end(t0, end + Duration::from_secs(1)), None);
     }
 
     #[test]

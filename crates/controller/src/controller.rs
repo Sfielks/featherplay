@@ -307,6 +307,10 @@ impl Controller {
             // A search while the Play on menu is open, a speaker's state while on one.
             let speakers_due = self.speakers.due();
             let speakers_at = speakers_due.map_or_else(tokio::time::Instant::now, Into::into);
+            // A room's held-back check (a host's change within its send gap); no timer
+            // otherwise.
+            let together_due = self.together.due();
+            let together_at = together_due.map_or_else(tokio::time::Instant::now, Into::into);
             tokio::select! {
                 pressed = &mut ctrl_c, if ctrl_c_live => {
                     if let Err(e) = pressed {
@@ -336,6 +340,9 @@ impl Controller {
                 }
                 _ = tokio::time::sleep_until(speakers_at), if speakers_due.is_some() => {
                     self.speakers_due();
+                }
+                _ = tokio::time::sleep_until(together_at), if together_due.is_some() => {
+                    self.together_due();
                 }
                 Some(msg) = self.rx.recv() => self.message(msg),
                 cmd = self.ui.commands.recv() => {
