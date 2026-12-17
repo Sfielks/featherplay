@@ -221,6 +221,9 @@ Notable changes to featherplay, newest first. The format follows
   featherplay starts on the defaults as before, but first renames the file to
   `<name>.broken-<date>-<time>` next to it and says so in the log, so your settings, lyrics
   choices and blocked artists can be put back.
+- **A proxy's user name and password in `settings.toml` are no longer lost when the
+  credential store refuses them** (Linux without a working keyring): they stay in the file,
+  and the proxy keeps using them, instead of being dropped at start and then saved away.
 
 ## [0.10.2] - 2026-12-14
 

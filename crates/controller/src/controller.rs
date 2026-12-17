@@ -191,7 +191,8 @@ pub struct Controller {
 type Boxed<T> = Pin<Box<dyn Future<Output = T>>>;
 
 impl Controller {
-    /// Loads the settings (unless already loaded) and the session; `run` then plays. Both are
+    /// Loads the settings (unless already loaded: then their proxy is applied too, with
+    /// `apply_startup_proxy`) and the session; `run` then plays. Both are
     /// boxed here so the loop's code is compiled once, in this crate: a future is compiled in
     /// each crate that polls it, and the app's copies of the loop and its tasks cost ~150 KB
     /// of the exe.

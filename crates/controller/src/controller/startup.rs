@@ -78,7 +78,8 @@ fn signed_player(catalog: Catalog) -> featherplay_streams::SignedPlayer {
 impl Controller {
     /// Applies `settings.proxy` at startup, migrating any legacy plaintext `user:pass@`
     /// credentials out of `settings.toml` into the system credential store
-    /// (`SecretKey::ProxyAuth`).
+    /// (`SecretKey::ProxyAuth`); while the store refuses them they stay in the settings.
+    /// Once per start: `start` doesn't apply settings passed to it again.
     pub fn apply_startup_proxy(settings: &mut Settings, paths: &Paths) {
         apply_startup_proxy_with(
             settings,
@@ -94,6 +95,9 @@ impl Controller {
         settings: Option<Settings>,
     ) -> Result<Controller, String> {
         let paths = Paths::resolve();
+        // Settings passed in were loaded by the app, which applied their proxy already
+        // (`apply_startup_proxy`): once, so a migration that failed isn't undone here.
+        let proxy_applied = settings.is_some();
         let mut settings = settings.unwrap_or_else(|| Settings::load(&paths));
         if paths.state == paths.cache {
             log!(
@@ -110,7 +114,9 @@ impl Controller {
             );
         }
         // Apply the custom proxy before the first request (and before `summary()` logs it).
-        Self::apply_startup_proxy(&mut settings, &paths);
+        if !proxy_applied {
+            Self::apply_startup_proxy(&mut settings, &paths);
+        }
         // The proxy the HTTP clients and yt-dlp go through, and where it came from. A proxy
         // script or auto-detection is asked from here on, in the background, and logs its
         // answer itself (`featherplay_proxy`).
@@ -495,15 +501,19 @@ fn apply_startup_proxy_with(
         Ok(Some((clean, Some(auth)))) => {
             // Legacy or hand-edited `settings.toml` with plaintext `user:pass@`:
             // move credentials into the OS credential store and scrub `settings.proxy`.
+            // When the store refuses them they stay where they are: scrubbed, the next
+            // save would write them away, and the store wouldn't have them either.
             let stored = match set_auth(&auth) {
                 Ok(()) => true,
                 Err(e) => {
-                    log!("proxy: couldn't migrate credentials to the credential store: {e}");
+                    log!(
+                        "proxy: couldn't move the credentials to the credential store ({e}); left in settings.toml"
+                    );
                     false
                 }
             };
-            settings.proxy = clean.clone();
             if stored {
+                settings.proxy = clean.clone();
                 match save_settings(settings) {
                     Ok(()) => {
                         log!(
@@ -619,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_migration_strips_in_memory_credentials_even_when_store_fails() {
+    fn startup_migration_keeps_the_credentials_in_the_settings_when_the_store_fails() {
         let _lock = PROXY_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -641,7 +651,10 @@ mod tests {
             },
         );
 
-        assert_eq!(settings.proxy, "socks5://127.0.0.1:1080");
+        assert_eq!(
+            settings.proxy, "socks5://bob:hunter2@127.0.0.1:1080",
+            "a later save would lose them"
+        );
         assert!(
             !*saved.borrow(),
             "don't overwrite settings.toml if migration failed"
@@ -649,5 +662,18 @@ mod tests {
         let active = featherplay_proxy::custom().expect("active proxy for this run");
         assert!(active.has_auth());
         assert_eq!(active.to_string(), "socks5://127.0.0.1:1080");
+
+        // Applied again (another start with the store still refusing): the same.
+        apply_startup_proxy_with(
+            &mut settings,
+            || None,
+            |_| Err("no keyring".into()),
+            |_| panic!("no save"),
+        );
+        assert!(
+            featherplay_proxy::custom()
+                .expect("active proxy")
+                .has_auth()
+        );
     }
 }
