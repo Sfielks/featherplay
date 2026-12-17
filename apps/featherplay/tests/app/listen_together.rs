@@ -3,9 +3,9 @@
 //! the code up and joins only from the confirm, which ignores a second link while open; the
 //! pill opens the room's details, where the host picks who controls, removes someone and
 //! locks the room; a guest of a room only the host controls has no Previous or Next, but has
-//! them back once the room is lost; while the host is away, the details count its wait down;
-//! a guest sitting a song out is told when they rejoin, and why in a toast; a following
-//! guest's Up next has Save but no Clear.
+//! them back once the room is lost, whose details then say so; while the host is away, the
+//! details count its wait down; a guest sitting a song out is told when they rejoin, and why
+//! in a toast; a following guest's Up next has Save but no Clear.
 
 use featherplay::app;
 use featherplay::controller::{
@@ -372,6 +372,9 @@ fn a_guest_in_a_lost_room_plays_alone_with_every_control() {
     view.phase = TogetherPhase::Lost;
     show(&scene, view);
     assert!(!scene.ui.global::<Together>().get_controls_hidden());
+    // The details say the room is lost, not that only Alex controls it.
+    let summary = scene.ui.global::<Together>().get_summary();
+    assert_eq!(summary.as_str(), "Lost the room. Your music keeps playing.");
     assert!(in_bar(&scene, "Previous"), "Previous is still hidden");
     assert!(in_bar(&scene, "Next"), "Next is still hidden");
 }

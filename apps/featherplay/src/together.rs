@@ -469,6 +469,11 @@ fn texts(view: &TogetherView, host: &str, now: Instant) -> Texts {
 }
 
 fn summary_text(view: &TogetherView, host: &str, now: Instant) -> String {
+    // A lost room plays alone: who controls it no longer says anything (a guest has every
+    // control back), the lost room's own words do.
+    if view.phase == TogetherPhase::Lost {
+        return tr!("Lost the room. Your music keeps playing.").to_string();
+    }
     if view.host_away {
         return match view.host_due {
             Some(due) => tr!(
@@ -707,7 +712,11 @@ fn ask_for_snapshot(ctx: &Rc<Ctx>, host: &str, members: u32) {
 mod tests {
     use std::time::Duration;
 
-    use super::{clip_name, initial, minutes};
+    use std::time::Instant;
+
+    use featherplay_integrations::together::{Member, RoomSettings};
+
+    use super::{TogetherPhase, TogetherView, clip_name, initial, minutes, summary_text};
 
     #[test]
     fn the_hosts_wait_counts_down_in_minutes_and_seconds() {
@@ -732,5 +741,44 @@ mod tests {
         assert_eq!(initial("sam"), "S");
         assert_eq!(initial("  ✨ émile"), "É");
         assert_eq!(initial("✨"), "?");
+    }
+
+    /// A lost room's details say it's lost, not who could pause and skip in it (its guest has
+    /// every control back).
+    #[test]
+    fn a_lost_rooms_details_say_so_instead_of_who_controls() {
+        let member = |id: &str, name: &str, host: bool| Member {
+            id: id.into(),
+            name: name.into(),
+            host,
+        };
+        let mut view = TogetherView {
+            phase: TogetherPhase::Open,
+            code: Some("ABCD-2345".into()),
+            link: None,
+            host: false,
+            you: Some("m2".into()),
+            members: vec![member("m1", "Alex", true), member("m2", "Ana", false)],
+            settings: RoomSettings::default(),
+            host_away: false,
+            host_due: None,
+            following: true,
+            catching_up: false,
+            sitting_out: None,
+            other_copy: false,
+            cant_hear: Vec::new(),
+            suggest_lock: false,
+            rejoin_due: None,
+        };
+        let now = Instant::now();
+        assert_eq!(
+            summary_text(&view, "Alex", now),
+            "2 listening · Only Alex can pause and skip"
+        );
+        view.phase = TogetherPhase::Lost;
+        assert_eq!(
+            summary_text(&view, "Alex", now),
+            "Lost the room. Your music keeps playing."
+        );
     }
 }
