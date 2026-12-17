@@ -1,10 +1,18 @@
 <!--
-  Pictures in .github/readme/: offscreen `--snapshot` renders with the demo fixtures (free-licence
-  songs, our own covers, a made-up account), except the hero and the lyrics tile, which show the
-  lyrics' glow and so are captures of the real window, drawn with the graphics card, playing a
-  Creative Commons song from a test account. Both are made by a script kept outside the repo. MadeWithSlint-logo-*.svg: Slint's badge,
-  unmodified (CC BY-ND 4.0), as its licence asks. The older pictures in that folder stay for the
-  site, the release notes and the social preview, but aren't shown here.
+  Pictures in .github/readme/: songs from the film Cosmic Princess Kaguya! and around it, as on
+  the website. The hero and the lyrics tile are captures of the real window (frosted glass and
+  the lyrics' glow need the graphics card) on a test account; the other tiles are offscreen
+  `--snapshot` renders of the demo fixtures with those six songs and covers swapped in, a
+  made-up account. Made by scripts kept outside the repo. MadeWithSlint-logo-*.svg: Slint's
+  badge, unmodified (CC BY-ND 4.0), as its licence asks. The older pictures in that folder stay
+  for the site, the release notes and the social preview, but aren't shown here.
+
+  Swapping to copyright-free pictures: .github/readme-free/ has every picture this README shows,
+  with the same file names and framing, made from the demo fixtures' free-licence songs and our
+  own covers (offscreen renders). Replace ".github/readme/" with ".github/readme-free/" in this
+  file, then swap the credit line under Features for the one in the comment above it (marked
+  "Songs:"), and drop the line under the figures that says whose the songs and covers are. The
+  alt texts name no songs, so they fit both sets.
 
   The three figures under the pitch and the How light? table are the same measurement: change
   them together, with site/src/data/numbers.ts.
@@ -38,12 +46,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset=".github/readme/hero-lyrics-light.png">
-    <img src=".github/readme/hero-lyrics-dark.png" width="100%" alt="featherplay's window playing Code Monkey by Jonathan Coulton: the cover on the left, synced lyrics beside it with the line being sung glowing and the lines around it softly blurred, the player bar along the bottom.">
+    <img src=".github/readme/hero-lyrics-dark.png" width="100%" alt="featherplay's Now playing: the song's cover large on the left, Up next beside it with the songs to come, the frosted player bar along the bottom.">
   </picture>
 </p>
 
 <p align="center">
-  <sub>While a song plays: <b>56 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.049 %</b> CPU</sub>
+  <sub>While a song plays: <b>56 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.049 %</b> CPU</sub><br>
+  <sub><i>Songs and covers in these pictures belong to their owners; featherplay isn't connected with them.</i></sub>
 </p>
 
 featherplay plays your YouTube Music library, playlists, search and radio in one small native
@@ -151,7 +160,7 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-lyrics.png" width="100%" alt="Now playing Code Monkey with synced lyrics: the line being sung glows, the lines around it are softly blurred.">
+      <img src=".github/readme/tile-lyrics.png" width="100%" alt="Now playing with synced lyrics beside the cover: the line being sung glows, the lines around it fade.">
       <h3>Lyrics, up close</h3>
       Synced lyrics from LRCLIB or YouTube Music, in the cover's colour. Click a line to jump
       there. Word-by-word timing, a translation, Latin letters for other scripts, karaoke one
@@ -167,7 +176,7 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-windows.png" width="100%" alt="The tray's mini player: synced lyrics, with their romanization and translation, above the song and its controls.">
+      <img src=".github/readme/tile-windows.png" width="100%" alt="The tray's mini player: synced lyrics above the song and its controls.">
       <h3>Fits into Windows</h3>
       Media keys, the Windows media overlay and taskbar buttons. A click on the tray icon opens
       a mini player with lyrics, and closing the window can keep it playing there. Narrows to
@@ -183,7 +192,7 @@ featherplay isn't code-signed yet, so SmartScreen may warn you the first time. C
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src=".github/readme/tile-sound.png" width="100%" alt="The equalizer, open over Settings: five bands from 60 Hz to 12 kHz, each set to its own level.">
+      <img src=".github/readme/tile-sound.png" width="100%" alt="The equalizer, open over Settings: five bands from 60 Hz to 12 kHz, each set to its own level, with the song playing in the bar below.">
       <h3>Shape the sound</h3>
       An equalizer with presets or five bands of your own, Even out loudness, Match song
       volumes, Skip silence, Crossfade (never inside an album), and speed from 0.5× to 2× at
@@ -256,7 +265,10 @@ seconds; songs of one album play with no gap.
 [What featherplay does](docs/features.md) has every feature, with its keys and where its
 setting is.
 
-<sub>The top picture and the lyrics tile show "Code Monkey" by [Jonathan Coulton](https://www.jonathancoulton.com/), shared under a Creative Commons non-commercial licence, with its own cover and its lyrics from LRCLIB. The songs in the other pictures are free to share: "California Lullabye", "Invisible Light" and "She Dreams in Blue" by [Josh Woodward](https://www.joshwoodward.com/) (lyrics too), "Origami" and "In This Moment" by [Scott Buckley](https://www.scottbuckley.com.au/), all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); "Watching Seabirds Soar (Harmony)" by [DoKashiteru feat. Snowflake](https://ccmixter.org/files/DoKashiteru/24925), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Their cover art is featherplay's own, and the account is a made-up one.</sub>
+<!-- Songs: the line for .github/readme/. For .github/readme-free/ use instead:
+<sub>The songs in the pictures are free to share: "California Lullabye", "Invisible Light" and "She Dreams in Blue" by [Josh Woodward](https://www.joshwoodward.com/) (lyrics too), "Origami" and "In This Moment" by [Scott Buckley](https://www.scottbuckley.com.au/), all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); "Watching Seabirds Soar (Harmony)" by [DoKashiteru feat. Snowflake](https://ccmixter.org/files/DoKashiteru/24925), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Their cover art is featherplay's own, and the account is a made-up one.</sub>
+-->
+<sub>The pictures show songs from the film *Cosmic Princess Kaguya!* (2026) and around it: "Ex-Otogibanashi", "ray (CPK! Version)" and "World is Mine (CPK! Remix)" by ryo (supercell) and the film's cast, "メルト 10th ANNIVERSARY MIX" by ryo (supercell) × やなぎなぎ, and "君の知らない物語" by supercell, with their releases' covers and lyrics from LRCLIB. Songs and covers belong to their owners; featherplay isn't connected with them. The account in the tiles is a made-up one.</sub>
 
 ## The first run
 
