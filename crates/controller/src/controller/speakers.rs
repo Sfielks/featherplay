@@ -152,8 +152,14 @@ pub(super) enum SpeakerMsg {
     Started(u64, Result<(StreamServer, Option<u8>), String>),
     /// The transport's state, or that the speaker didn't answer (`true`: unreachable).
     State(u64, Result<String, bool>),
-    /// A pause (`true`) or play went through: for a play, whether the stream was set again.
-    Transport(u64, bool, Result<bool, String>),
+    /// A pause (`true`) or play went through: for a play, whether the stream was set again
+    /// and the stream's fetch count before `resume` ran.
+    Transport {
+        no: u64,
+        pause: bool,
+        fetches_before: u32,
+        result: Result<bool, String>,
+    },
     VolumeSet(u64),
 }
 
@@ -245,6 +251,22 @@ impl Session {
         self.server
             .as_ref()
             .is_some_and(|server| server.fetches() == self.fetches_at)
+    }
+
+    /// A play went through: if the stream was set again, the fetch count taken before
+    /// `resume` is the baseline (a fast speaker may fetch before the SOAP reply returns),
+    /// and the speaker has `FETCH_WITHIN` to fetch it.
+    fn resumed(&mut self, set_again: bool, fetches_before: u32, now: Instant) {
+        if set_again {
+            self.fetches_at = fetches_before;
+            self.seen_playing = false;
+        }
+        if !self.paused {
+            self.next_poll = Some(now + POLL);
+            if set_again {
+                self.fetch_by = Some(now + FETCH_WITHIN);
+            }
+        }
     }
 
     /// The speaker's volume read as it took the stream: a volume set meanwhile wins (and is
@@ -383,8 +405,13 @@ impl Controller {
             SpeakerMsg::State(no, state) if no == self.speakers.session_no => {
                 self.speaker_state(state);
             }
-            SpeakerMsg::Transport(no, pause, result) if no == self.speakers.session_no => {
-                self.speaker_transport(pause, result);
+            SpeakerMsg::Transport {
+                no,
+                pause,
+                fetches_before,
+                result,
+            } if no == self.speakers.session_no => {
+                self.speaker_transport(pause, fetches_before, result);
             }
             SpeakerMsg::VolumeSet(no) if no == self.speakers.session_no => {
                 if let Some(s) = self.speakers.session.as_mut() {
@@ -395,7 +422,7 @@ impl Controller {
             // From a session that's over.
             SpeakerMsg::Started(..)
             | SpeakerMsg::State(..)
-            | SpeakerMsg::Transport(..)
+            | SpeakerMsg::Transport { .. }
             | SpeakerMsg::VolumeSet(_) => {}
         }
     }
@@ -425,6 +452,7 @@ impl Controller {
         s.paused_sent = s.paused;
         let pause = s.paused;
         let (url, format): (String, Format) = (server.url().to_owned(), server.format());
+        let fetches_before = server.fetches();
         let connected = s.out.listening();
         let renderer = s.renderer.clone();
         let tx = self.tx.clone();
@@ -435,11 +463,21 @@ impl Controller {
                 renderer.resume(&url, format, connected).await
             };
             let result = result.map_err(|e| e.to_string());
-            let _ = tx.send(Msg::Speakers(SpeakerMsg::Transport(no, pause, result)));
+            let _ = tx.send(Msg::Speakers(SpeakerMsg::Transport {
+                no,
+                pause,
+                fetches_before,
+                result,
+            }));
         });
     }
 
-    fn speaker_transport(&mut self, pause: bool, result: Result<bool, String>) {
+    fn speaker_transport(
+        &mut self,
+        pause: bool,
+        fetches_before: u32,
+        result: Result<bool, String>,
+    ) {
         let Some(s) = self.speakers.session.as_mut() else {
             return;
         };
@@ -453,19 +491,14 @@ impl Controller {
                 return;
             }
             Ok(set_again) => {
-                if set_again && let Some(server) = &s.server {
+                if set_again {
                     log!(
                         "speakers: {} had let the stream go: set again",
                         s.renderer.name()
                     );
-                    s.fetches_at = server.fetches();
-                    s.seen_playing = false;
                 }
-                if !pause && !s.paused {
-                    s.next_poll = Some(Instant::now() + POLL);
-                    if set_again {
-                        s.fetch_by = Some(Instant::now() + FETCH_WITHIN);
-                    }
+                if !pause {
+                    s.resumed(set_again, fetches_before, Instant::now());
                 }
             }
         }
@@ -909,6 +942,104 @@ mod tests {
             }
         });
         (control, heard)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_fast_speaker_fetching_during_resume_is_not_called_unfetched() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let control = format!("http://{}/c", listener.local_addr().unwrap());
+        let stream_url: Arc<Mutex<Option<String>>> = Arc::default();
+        let held = Arc::clone(&stream_url);
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let held = Arc::clone(&held);
+                std::thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !request.ends_with(b"Envelope>") {
+                        match conn.read(&mut buf) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let raw = String::from_utf8_lossy(&request);
+                    let action = raw
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("soapaction").then_some(v)
+                        })
+                        .and_then(|v| v.split('#').nth(1))
+                        .map(|a| a.trim().trim_matches('"').to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if action == "setavtransporturi"
+                        && let Some((_, rest)) = raw.split_once("<CurrentURI>")
+                        && let Some((uri, _)) = rest.split_once("</CurrentURI>")
+                    {
+                        *held.lock().unwrap() = Some(uri.to_owned());
+                    }
+                    if action == "play"
+                        && let Some(uri) = held.lock().unwrap().clone()
+                    {
+                        // Fetch the stream before answering Play, as a fast LAN renderer does.
+                        let parsed = reqwest::Url::parse(&uri).unwrap();
+                        let mut s = std::net::TcpStream::connect((
+                            parsed.host_str().unwrap(),
+                            parsed.port().unwrap(),
+                        ))
+                        .unwrap();
+                        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        let _ = write!(s, "GET {} HTTP/1.1\r\nHost: x\r\n\r\n", parsed.path());
+                        let mut head = [0u8; 12];
+                        let _ = s.read_exact(&mut head);
+                    }
+                    let inner = if action == "gettransportinfo" {
+                        "<CurrentTransportState>STOPPED</CurrentTransportState>"
+                    } else {
+                        ""
+                    };
+                    let body = format!(
+                        "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\">\
+                         <s:Body><u:{action}Response xmlns:u=\"urn:x\">{inner}</u:{action}Response>\
+                         </s:Body></s:Envelope>"
+                    );
+                    let _ = write!(
+                        conn,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nConnection: close\r\n\
+                         Content-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+
+        let listen: featherplay_speakers::Listen = Arc::new(|| tokio::sync::mpsc::channel(1).1);
+        let server = StreamServer::start([127, 0, 0, 1].into(), Format::Wav, listen).unwrap();
+        let speaker = renderer(&control);
+        let fetches_before = server.fetches();
+        let set_again = speaker
+            .resume(server.url(), Format::Wav, false)
+            .await
+            .unwrap();
+        assert!(set_again, "a stopped speaker has the stream set again");
+        assert_eq!(
+            server.fetches(),
+            fetches_before + 1,
+            "the speaker fetched before Play even returned"
+        );
+        let mut s = session();
+        s.server = Some(server);
+        let now = Instant::now();
+        s.resumed(set_again, fetches_before, now);
+        assert!(
+            !s.unfetched(now + FETCH_WITHIN),
+            "a fetch during resume satisfies the fetch deadline"
+        );
+        // Without a fetch, the baseline taken before resume still catches an unfetched stream.
+        let fetches_now = s.server.as_ref().unwrap().fetches();
+        s.resumed(true, fetches_now, now);
+        assert!(s.unfetched(now + FETCH_WITHIN));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
