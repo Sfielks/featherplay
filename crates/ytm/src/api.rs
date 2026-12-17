@@ -863,14 +863,7 @@ impl YtMusic {
             params: None,
             country: None,
         };
-        self.read_account(
-            &Post::of(&query),
-            Need::Account,
-            page::PAGE_URL,
-            &query::SWITCHER,
-            |raw| convert::history(&raw),
-        )
-        .await
+        convert::history(&self.account_read(&Post::of(&query)).await?)
     }
 
     /// The signed-in account's name, handle and photo, from the account menu.
@@ -893,7 +886,6 @@ impl YtMusic {
                     Need::Account,
                     page::PAGE_URL,
                     &Post::of(&AccountMenuQuery),
-                    Ok,
                 )
                 .await?;
             convert::accounts(&raw, &self.identity)
@@ -956,7 +948,7 @@ impl YtMusic {
 
     /// A signed-in read that YouTube Music can serve with the catalogue alone.
     async fn raw_account<Q: Query<BrowserToken>>(&self, query: &Q) -> Result<String, ApiError> {
-        self.read_account(query, Need::Catalogue, page::PAGE_URL, &query::SWITCHER, Ok)
+        self.read_account(query, Need::Catalogue, page::PAGE_URL, &query::SWITCHER)
             .await
     }
 
@@ -965,14 +957,13 @@ impl YtMusic {
     /// (`refresh`). A second refusal is checked with `check`, another account request: a
     /// signed-out session is `AuthExpired`; a signed-in one makes an account read (`need`)
     /// a refused request, and hands a catalogue read the reply, as before any check.
-    async fn read_account<Q: Query<BrowserToken>, C: Query<BrowserToken>, T>(
+    async fn read_account<Q: Query<BrowserToken>, C: Query<BrowserToken>>(
         &self,
         query: &Q,
         need: Need,
         page_url: &str,
         check: &C,
-        parse: fn(String) -> Result<T, ApiError>,
-    ) -> Result<T, ApiError> {
+    ) -> Result<String, ApiError> {
         let (client, token) = self.account()?;
         let raw = client.raw_json_query::<Q>(query).await.map_err(map_error)?;
         if http::denied(&raw) {
@@ -986,7 +977,7 @@ impl YtMusic {
         } else if !(self.is_resumed() && refused(&raw))
             || !matches!(self.refresh().await, Ok(Some(fresh)) if fresh != token.client_version())
         {
-            return parse(raw);
+            return Ok(raw);
         }
         let raw = self
             .account()?
@@ -995,11 +986,11 @@ impl YtMusic {
             .await
             .map_err(map_error)?;
         if !http::denied(&raw) {
-            return parse(raw);
+            return Ok(raw);
         }
         match (self.check_account(check).await, need) {
             (Some(false), _) => Err(ApiError::AuthExpired),
-            (_, Need::Catalogue) => parse(raw),
+            (_, Need::Catalogue) => Ok(raw),
             (Some(true), Need::Account) => Err(refusal()),
             // Not the check's usual answer: the session stays, and so does the read's error.
             (None, Need::Account) => Err(ApiError::Network(format!(
@@ -1027,37 +1018,44 @@ impl YtMusic {
         self.write_to(query, page::PAGE_URL, &query::SWITCHER).await
     }
 
-    async fn write_to<Q: Query<BrowserToken>, C: Query<BrowserToken>>(
+    async fn write_to<Q: Query<BrowserToken>>(
         &self,
         query: Q,
         page_url: &str,
-        check: &C,
+        check: &query::AccountSwitcherQuery<'_>,
     ) -> Result<Q::Output, ApiError> {
-        let result = self.account()?.0.query(query).await.map_err(map_error);
-        self.checked(result, page_url, check).await
+        match self.account()?.0.query(query).await.map_err(map_error) {
+            Err(ApiError::AuthExpired) => Err(self.refused_write(page_url, check).await),
+            result => result,
+        }
     }
 
     /// A write's answer (`write`).
     async fn write_result<T>(&self, result: Result<T, ApiError>) -> Result<T, ApiError> {
-        self.checked(result, page::PAGE_URL, &query::SWITCHER).await
+        match result {
+            Err(ApiError::AuthExpired) => {
+                Err(self.refused_write(page::PAGE_URL, &query::SWITCHER).await)
+            }
+            result => result,
+        }
     }
 
     /// A write's `AuthExpired`, renewed and checked as a read's second refusal is: only a
-    /// signed-out session stays `AuthExpired`. The write is never repeated.
-    async fn checked<T, C: Query<BrowserToken>>(
-        &self,
-        result: Result<T, ApiError>,
-        page_url: &str,
-        check: &C,
-    ) -> Result<T, ApiError> {
-        if !matches!(result, Err(ApiError::AuthExpired)) {
-            return result;
-        }
-        let renewed = self.renew(page_url).await;
-        match self.check_account(check).await {
-            Some(false) => Err(ApiError::AuthExpired),
-            _ => Err(renewed.err().unwrap_or_else(refusal)),
-        }
+    /// signed-out session stays `AuthExpired`. The write is never repeated. Boxed, so one
+    /// copy serves every write's answer type.
+    #[inline(never)]
+    fn refused_write<'a>(
+        &'a self,
+        page_url: &'a str,
+        check: &'a query::AccountSwitcherQuery<'_>,
+    ) -> Pin<Box<dyn Future<Output = ApiError> + Send + 'a>> {
+        Box::pin(async move {
+            let renewed = self.renew(page_url).await;
+            match self.check_account(check).await {
+                Some(false) => ApiError::AuthExpired,
+                _ => renewed.err().unwrap_or_else(refusal),
+            }
+        })
     }
 
     /// An account read for library pages, Liked songs and the like: refused while the
@@ -1065,7 +1063,7 @@ impl YtMusic {
     /// `AuthExpired`. Boxed (`raw_post`).
     #[inline(never)]
     fn account_read<'a>(&'a self, query: &'a Post<'_>) -> Boxed<'a, String> {
-        Box::pin(self.read_account(query, Need::Account, page::PAGE_URL, &query::SWITCHER, Ok))
+        Box::pin(self.read_account(query, Need::Account, page::PAGE_URL, &query::SWITCHER))
     }
 
     /// `raw_account` for a `Post`, which most account requests are. Boxed (`raw_post`).

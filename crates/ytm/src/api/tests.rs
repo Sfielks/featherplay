@@ -538,7 +538,7 @@ async fn a_refused_read_retries_with_the_renewed_header_and_saves_it_once() {
     let (url, reads) = read_twice(REFUSED, "{}");
     let query = AccountSwitcherQuery(&url);
     assert_eq!(
-        api.read_account(&query, Need::Catalogue, &page, &query, Ok)
+        api.read_account(&query, Need::Catalogue, &page, &query)
             .await
             .as_deref(),
         Ok("{}")
@@ -593,7 +593,6 @@ async fn a_second_refusal_ends_the_session_only_if_the_account_check_says_signed
                 need,
                 &page,
                 &AccountSwitcherQuery(&check),
-                Ok,
             )
             .await;
         assert_eq!(got, expected, "{answer:.40}");
@@ -612,7 +611,6 @@ async fn an_unclear_account_check_keeps_the_session() {
             Need::Account,
             &page,
             &AccountSwitcherQuery(&check),
-            Ok,
         )
         .await;
     assert!(
