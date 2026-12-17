@@ -72,7 +72,7 @@ pub use queue::{
 pub use resolver::{ResolveFuture, TestResolver};
 pub use silences::Mark;
 pub use sleep::{SleepAction, SleepKind, SleepState};
-pub use speakers::{LostWhy, Speaker, SpeakerAction, SpeakerKind, SpeakerOutput, SpeakersState};
+pub use speakers::{LostWhy, Speaker, SpeakerAction, SpeakerOutput, SpeakersState};
 pub use together::{Phase as TogetherPhase, SitOut, TogetherAction, TogetherNotice, TogetherView};
 
 use messages::Msg;

@@ -32,8 +32,6 @@ use std::time::{Duration, Instant};
 use featherplay_audio::RemoteOut;
 use featherplay_speakers::{Format, Renderer, StreamServer};
 
-pub use featherplay_speakers::Kind as SpeakerKind;
-
 use super::{Controller, Msg, UiEvent};
 
 /// How often the search runs again while the menu stays open.
@@ -66,7 +64,6 @@ pub struct Speaker {
     /// Stays the same across searches and restarts.
     pub id: String,
     pub name: String,
-    pub kind: SpeakerKind,
 }
 
 /// Where playback goes, for the menu and the bar.
@@ -265,7 +262,6 @@ impl Speakers {
                 .map(|r| Speaker {
                     id: r.id().to_owned(),
                     name: r.name().to_owned(),
-                    kind: r.kind(),
                 })
                 .collect(),
             output: self.output.clone(),

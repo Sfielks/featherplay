@@ -719,7 +719,6 @@ found, whether a search runs, where playback goes, `SpeakerOutput`).
   with no fetch, playback comes back to the PC (`LostWhy::Unfetched`), and
   `LostWhy::message` and `help_page` give the window the likely cause and Windows Security's
   firewall page (`windowsdefender://network/`, where "Allow an app through firewall" is).
-- `speakers::Kind` has one value, `Dlna`; a second kind (Google Cast) would join it there.
 
 ## Target structure
 

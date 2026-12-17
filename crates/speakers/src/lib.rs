@@ -18,8 +18,6 @@
 //!
 //! Every answer comes from a device on the network: only from private, link-local or
 //! loopback addresses, never through a redirect, and read up to a size cap.
-//!
-//! `Kind` leaves room for a second sort of speaker (Google Cast); only DLNA is built.
 
 mod description;
 mod serve;
@@ -40,13 +38,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_DESCRIPTION: usize = 256 * 1024;
 /// The largest SOAP answer read: they hold a value or two.
 const MAX_ANSWER: usize = 64 * 1024;
-
-/// What sort of speaker it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    /// A UPnP AV / DLNA media renderer.
-    Dlna,
-}
 
 /// Why a request to a speaker failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,10 +93,6 @@ impl Renderer {
 
     pub fn name(&self) -> &str {
         &self.inner.desc.name
-    }
-
-    pub fn kind(&self) -> Kind {
-        Kind::Dlna
     }
 
     pub fn addr(&self) -> IpAddr {
@@ -415,15 +402,20 @@ mod tests {
 #[allow(clippy::print_stderr, reason = "a run by hand reports what it found")]
 mod live {
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use bytes::Bytes;
     use tokio::sync::mpsc;
 
     use super::*;
 
+    /// Plays a 440 Hz tone (a quarter of full scale) and reads the volume, then pauses and
+    /// plays again as the controller does: `Pause` and no more feeding, then `resume` after
+    /// `FEATHERPLAY_PAUSE_SECS` (20 by default), which sets the stream again if the renderer
+    /// let its connection go meanwhile.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "needs a renderer on the network"]
-    async fn live_renderer_plays_a_tone() {
+    async fn live_renderer_plays_pauses_and_plays_again() {
         let renderer = match std::env::var("FEATHERPLAY_SPEAKER") {
             Ok(location) => {
                 let http = client();
@@ -440,69 +432,14 @@ mod live {
                 .next()
                 .expect("a renderer on the network"),
         };
-        eprintln!("renderer {} at {}", renderer.name(), renderer.addr());
         let format = renderer.format().await;
-        // A 440 Hz tone, a quarter of full scale, fed in real time as the engine's pump does.
-        let (tx, rx) = mpsc::channel::<Bytes>(50);
-        let rx = Mutex::new(Some(rx));
-        let listen: Listen = Arc::new(move || {
-            rx.lock()
-                .unwrap()
-                .take()
-                .unwrap_or_else(|| mpsc::channel(1).1)
-        });
-        let server = StreamServer::start(renderer.addr(), format, listen).expect("a listener");
-        let feed = tokio::spawn(async move {
-            let mut n = 0u64;
-            let mut tick = tokio::time::interval(Duration::from_millis(40));
-            loop {
-                tick.tick().await;
-                let mut chunk = Vec::with_capacity(1764 * 4);
-                for _ in 0..1764 {
-                    let t = n as f64 / 44_100.0;
-                    let s = ((t * 440.0 * std::f64::consts::TAU).sin() * 8000.0) as i16;
-                    chunk.extend_from_slice(&s.to_le_bytes());
-                    chunk.extend_from_slice(&s.to_le_bytes());
-                    n += 1;
-                }
-                if tx.send(Bytes::from(chunk)).await.is_err() {
-                    return n;
-                }
-            }
-        });
-        renderer.play(server.url(), format).await.expect("it plays");
-        let mut playing = false;
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            if renderer.state().await.as_deref() == Ok("PLAYING") {
-                playing = true;
-                break;
-            }
-        }
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        let volume = renderer.volume().await;
-        eprintln!("format {format:?}, playing {playing}, volume {volume:?}");
-        renderer.stop().await.expect("it stops");
-        drop(server);
-        feed.abort();
-        assert!(playing, "the renderer never said PLAYING");
-        assert!(volume.is_ok(), "its volume: {volume:?}");
-    }
-
-    /// Pause and play again as the controller does: `Pause` and no more feeding, then
-    /// `resume` after `FEATHERPLAY_PAUSE_SECS` (20 by default), which sets the stream
-    /// again if the renderer let its connection go meanwhile.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "needs a renderer on the network"]
-    async fn live_renderer_pauses_and_plays_again() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let renderer = discover()
-            .await
-            .into_iter()
-            .next()
-            .expect("a renderer on the network");
-        let format = renderer.format().await;
-        // As `RemoteOut`: each fetch gets a channel of its own, the feed the latest.
+        eprintln!(
+            "renderer {} at {}, {format:?}",
+            renderer.name(),
+            renderer.addr()
+        );
+        // As `RemoteOut`: each fetch gets a channel of its own, fed in real time as the
+        // engine's pump does, the latest one only.
         let current: Arc<Mutex<Option<mpsc::Sender<Bytes>>>> = Arc::default();
         let listen: Listen = {
             let current = Arc::clone(&current);
@@ -517,13 +454,23 @@ mod live {
         let feed = {
             let (current, feeding) = (Arc::clone(&current), Arc::clone(&feeding));
             tokio::spawn(async move {
+                let mut n = 0u64;
                 let mut tick = tokio::time::interval(Duration::from_millis(40));
                 loop {
                     tick.tick().await;
                     let tx = current.lock().unwrap().clone();
-                    if let Some(tx) = tx.filter(|_| feeding.load(Ordering::Relaxed)) {
-                        let _ = tx.try_send(Bytes::from(vec![0u8; 1764 * 4]));
+                    let Some(tx) = tx.filter(|_| feeding.load(Ordering::Relaxed)) else {
+                        continue;
+                    };
+                    let mut chunk = Vec::with_capacity(1764 * 4);
+                    for _ in 0..1764 {
+                        let t = n as f64 / 44_100.0;
+                        let s = ((t * 440.0 * std::f64::consts::TAU).sin() * 8000.0) as i16;
+                        chunk.extend_from_slice(&s.to_le_bytes());
+                        chunk.extend_from_slice(&s.to_le_bytes());
+                        n += 1;
                     }
+                    let _ = tx.try_send(Bytes::from(chunk));
                 }
             })
         };
@@ -538,7 +485,9 @@ mod live {
         };
         renderer.play(server.url(), format).await.expect("it plays");
         assert!(playing().await, "the renderer never said PLAYING");
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let volume = renderer.volume().await;
+        eprintln!("playing, volume {volume:?}");
         renderer.pause().await.expect("it pauses");
         feeding.store(false, Ordering::Relaxed);
         let secs = std::env::var("FEATHERPLAY_PAUSE_SECS")
@@ -568,6 +517,7 @@ mod live {
         renderer.stop().await.expect("it stops");
         drop(server);
         feed.abort();
+        assert!(volume.is_ok(), "its volume: {volume:?}");
         assert!(again, "the renderer didn't play again");
         assert!(!set_again || after > fetches, "set again but not fetched");
     }
