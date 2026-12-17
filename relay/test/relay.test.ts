@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   DAY_MS,
   FLOOD,
+  IDLE_MS,
   MAX_LENGTH_MS,
   MAX_MEMBERS,
   NAME_MAX,
@@ -19,6 +20,7 @@ import {
   isVideoId,
   newCode,
   normalizeCode,
+  activeAt,
   playState,
 } from "../src/rules";
 
@@ -618,6 +620,35 @@ describe("ending", () => {
     expect((await guest.next("ended")).reason).toBe("host_gone");
   });
 
+  it("isn't idle while the host's long song still plays, and is once it has ended", async () => {
+    const { host, code } = await room();
+    const guest = await connect(code);
+    await guest.next("welcome");
+    const mix = { ...song, duration_ms: 4 * 3600_000 };
+    host.send({ type: "state", track: mix, position_ms: 0, playing: true });
+    await guest.next("state");
+    const sentAgo = async (ms: number) =>
+      runInDurableObject(stub(code), async (instance) => {
+        // The room's own fields, which its type keeps private.
+        const room = instance as unknown as {
+          meta(): Promise<{ stateAt: number }>;
+          saveMeta(meta: unknown): Promise<void>;
+        };
+        const meta = await room.meta();
+        meta.stateAt = Date.now() - ms;
+        await room.saveMeta(meta);
+      });
+    // Nothing sent for over 3 hours, an hour of the song left: kept.
+    await sentAgo(IDLE_MS + 60_000);
+    await runDurableObjectAlarm(stub(code));
+    await settle();
+    expect(guest.has("ended")).toBe(false);
+    // The song ended over 3 hours ago: idle.
+    await sentAgo(mix.duration_ms + IDLE_MS + 60_000);
+    await runDurableObjectAlarm(stub(code));
+    expect((await guest.next("ended")).reason).toBe("idle");
+  });
+
   it("forgets an empty room", async () => {
     const { host, code } = await room();
     host.ws.close(1000, "bye");
@@ -627,6 +658,18 @@ describe("ending", () => {
       if ((await open(code)).status === 404) return;
     }
     throw new Error("the room is still there");
+  });
+});
+
+describe("activeAt", () => {
+  it("counts a playing song of known length to its end, and nothing else", () => {
+    const t = { id: "dQw4w9WgXcQ", duration_ms: 10_000 };
+    expect(activeAt({ track: t, position_ms: 4_000, playing: true }, 100)).toBe(6_100);
+    expect(activeAt({ track: t, position_ms: 4_000, playing: false }, 100)).toBe(100);
+    expect(activeAt({ track: { id: "dQw4w9WgXcQ" }, position_ms: 0, playing: true }, 100)).toBe(100);
+    expect(activeAt({ track: t, position_ms: 20_000, playing: true }, 100)).toBe(100);
+    expect(activeAt({ track: null, position_ms: 0, playing: true }, 100)).toBe(100);
+    expect(activeAt(null, 100)).toBe(100);
   });
 });
 

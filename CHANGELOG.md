@@ -296,6 +296,9 @@ Notable changes to featherplay, newest first. The format follows
 - **A library save stays with the account it was made on**: an album, playlist, song or
   Subscribe saved just before switching accounts could show as saved in the new account's
   library for the rest of the session.
+- **Listen together doesn't end a room as idle during one long song**: a host playing a mix or
+  sleep video over 3 hours long sends nothing until the song changes, and the relay ended the
+  room as "nothing played for hours". It now counts the room as active until the song ends.
 
 ## [0.10.2] - 2026-12-14
 

@@ -169,6 +169,19 @@ export function track(v: unknown, covers: boolean): Record<string, unknown> | nu
   return out;
 }
 
+/** When the host was last known to be active: when it sent its state, or while that state
+ *  plays a song of known length, when the song ends (1x, as the app plays). A host plays a
+ *  long mix or sleep video without sending anything until the song changes, so a room isn't
+ *  idle while its song still plays. */
+export function activeAt(state: Record<string, unknown> | null, stateAt: number): number {
+  if (!state || state.playing !== true) return stateAt;
+  const track = state.track as Record<string, unknown> | null;
+  const duration = track?.duration_ms;
+  const position = state.position_ms;
+  if (typeof duration !== "number" || typeof position !== "number") return stateAt;
+  return stateAt + Math.max(0, duration - position);
+}
+
 /** The host's state as the protocol has it, or null. */
 export function playState(msg: Record<string, unknown>): Record<string, unknown> | null {
   const t = msg.track === null || msg.track === undefined ? null : track(msg.track, true);

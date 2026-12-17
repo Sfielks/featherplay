@@ -43,6 +43,7 @@ import {
   playState,
   isToken,
   addressKey,
+  activeAt,
 } from "./rules";
 
 function json(status: number, body: unknown): Response {
@@ -611,10 +612,10 @@ export class Room extends DurableObject<Env> {
       await this.ctx.storage.deleteAll();
     } else if (!live.some((s) => s.member.host)) {
       await this.end("host_gone");
-    } else if (Date.now() - meta.stateAt >= IDLE_MS) {
+    } else if (Date.now() - activeAt(meta.state, meta.stateAt) >= IDLE_MS) {
       await this.end("idle");
     } else {
-      await this.ctx.storage.setAlarm(meta.stateAt + IDLE_MS);
+      await this.ctx.storage.setAlarm(activeAt(meta.state, meta.stateAt) + IDLE_MS);
     }
   }
 }

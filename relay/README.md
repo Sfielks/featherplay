@@ -22,7 +22,8 @@ minute, or at once past 16 in one second; per IP address (an IPv6 address's
 /64): 20 rooms made, joined or looked at a minute, and after 10 wrong codes in a minute the
 address is turned away for 10 minutes; the host gets 2 minutes to come back (`host_away` says how long, as `grace_ms`, and a
 welcome while the host is away as `host_grace_ms`), an empty room lasts 2 minutes, and a
-room whose host sent nothing for 3 hours ends. The host's token brings it back even while
+room whose host sent nothing for 3 hours ends (counted from the end of the song it's playing,
+so a long mix or sleep video doesn't end it). The host's token brings it back even while
 its old connection still looks open: the new connection takes over. A guest's member token
 does the same for the guest, which keeps its place (counted once) and gets back in when the
 room is locked; the room remembers the last 50 member tokens it gave, until it ends.
