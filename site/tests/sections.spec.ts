@@ -21,6 +21,8 @@ test("the questions people ask, in three groups, before the download", async ({ 
     "Is my account safe with it?",
     "What does it sound like?",
     "Does it work with stream overlays and Stream Deck?",
+    "How does Listen together work?",
+    "Can it play on TVs or network speakers?",
     "Does it run on Linux or macOS?",
     "Is it free?",
     "Some songs won’t play. Why?",
@@ -202,6 +204,10 @@ test("the questions and the sections say what the README says", async ({ page })
     "port 9863",
     "type browse in its filter",
     "right-click the browse request",
+    "a .deb (Ubuntu, Debian), an .rpm (Fedora)",
+    "featherplay's own title bar",
+    "Only the song, position, play or pause",
+    "DLNA",
   ]) {
     expect(q, t).toContain(t);
   }
@@ -209,9 +215,21 @@ test("the questions and the sections say what the README says", async ({ page })
   expect(q).not.toContain("the services you turn on, nothing else");
   // Signing in in a browser: the browser closed by the visitor, then the session read.
   expect(q).toContain("Once it has closed, featherplay opens that profile again without a window");
-  expect(await text("#kept")).toContain("remember");
+  const kept = await text("#kept");
+  expect(kept).toContain("remember");
+  expect(kept).toContain("clears after a minute");
+  for (const t of ["Listen together", "Play on speakers", "Playlist tools", "Listening filters"]) {
+    expect(kept, t).toContain(t);
+  }
+  const lyrics = await text("#lyrics");
+  expect(lyrics).toContain("by tapping");
+  expect(lyrics).toContain("karaoke");
+  const yours = await text("#yours");
+  expect(yours).toContain("Bars or Line visualizer");
+  expect(yours).toContain("80% to 150% zoom");
+  expect(yours).toContain("High contrast");
   const out = await text("[data-out]");
-  expect(out.toLowerCase()).toContain("no server of its own");
+  expect(out.toLowerCase()).toContain("small relay for listen together");
   expect(out).toContain("your own browser, which you close when you're in");
 });
 

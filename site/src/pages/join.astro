@@ -15,7 +15,7 @@ import Icon from "../components/Icon.astro";
 
 const steps = [
   { title: "Download featherplay", line: "A light, native music player" },
-  { title: "Open it and choose Join a room", line: "In the Play on menu, or the song menu" },
+  { title: "Open it and choose Join a room", line: "From Play\u00a0on in the player bar" },
   { title: "Paste the link or type the code", line: "You start at the same second as your friend" },
 ];
 ---
@@ -48,7 +48,7 @@ const steps = [
         <span class="jn-ic" aria-hidden="true"><Icon name="person" size={20} /></span>
         <p class="jn-text">
           <b class="jn-code num" data-join-code>No code here</b>
-          <span class="jn-has">Your room code: type it in featherplay &gt; Join a room</span>
+          <span class="jn-has">Your room code: type it under Play&nbsp;on &gt; Join a room</span>
           <span class="jn-none">Ask your friend for the link or the code</span>
         </p>
         <button class="jn-copy" type="button" data-join-copy aria-label="Copy the code" hidden>
@@ -75,7 +75,7 @@ const steps = [
       </ol>
     </section>
     <p class="jn-foot ink2">
-      The relay passes only the song, the position, play or pause and the names you type. Nothing about your account.
+      The relay passes only the song, the position, play or pause, what’s up next and the names you type. Nothing about your account.
     </p>
   </main>
   <SiteFooter />

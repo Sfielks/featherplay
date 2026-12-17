@@ -22,7 +22,7 @@ import Note from "./Note.astro";
       <div class="cell-piece"><MediaKeys><Note id="keysFirst" arrow="up-left" class="n-keys" /></MediaKeys></div>
     </article>
     <article class="cell c-discord">
-      <div class="cell-text"><h3 class="t-subtitle">Discord status</h3><p>Friends see what you’re playing, with a preview in Settings. Off until you turn it on.</p></div>
+      <div class="cell-text"><h3 class="t-subtitle">Discord status</h3><p>Friends see what you’re playing, with a preview in Settings, and a paused track clears after a minute (or right away). Off until you turn it on.</p></div>
       <div class="cell-piece"><DiscordCard /></div>
     </article>
     <article class="cell c-scrobble">
@@ -56,6 +56,30 @@ import Note from "./Note.astro";
           <TrayTip corner />
         </div>
         </div>
+      </div>
+    </article>
+    <article class="cell c-text">
+      <div class="cell-text">
+        <h3 class="t-subtitle">Listen together</h3>
+        <p>Start a room and send its link or code so friends hear the same song at the same moment, each from their own featherplay. Nothing connects until you join.</p>
+      </div>
+    </article>
+    <article class="cell c-text">
+      <div class="cell-text">
+        <h3 class="t-subtitle">Play on speakers</h3>
+        <p>Send music to DLNA TVs, AV receivers and network speakers, with the equalizer and sound shaping still on it, or switch to another output on this PC.</p>
+      </div>
+    </article>
+    <article class="cell c-text">
+      <div class="cell-text">
+        <h3 class="t-subtitle">Playlist tools</h3>
+        <p>Find songs in any playlist, sort by title, artist or date added, select several to play next, add to a playlist or remove with Undo, and save Up next.</p>
+      </div>
+    </article>
+    <article class="cell c-text">
+      <div class="cell-text">
+        <h3 class="t-subtitle">Listening filters</h3>
+        <p>Block an artist from any song or artist menu (with Undo) or skip explicit songs in Settings. Lists dim them, playlists pass over them, and a song you pick still plays.</p>
       </div>
     </article>
   </div>
@@ -199,6 +223,13 @@ import Note from "./Note.astro";
     grid-column: span 12;
     grid-template-rows: auto;
     grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  }
+  .c-text {
+    grid-column: span 6;
+    grid-template-rows: auto;
+  }
+  .c-text .cell-text p {
+    max-width: 44ch;
   }
   /* The two steps beside each other wherever they fit, the arrow between them pointing on;
      stacked where they don't, the arrow turned to point down (a size container: the cell's
@@ -353,7 +384,8 @@ import Note from "./Note.astro";
     .c-keys,
     .c-sponsor,
     .c-discord,
-    .c-scrobble {
+    .c-scrobble,
+    .c-text {
       grid-column: span 12;
     }
     .c-tray {

@@ -65,4 +65,6 @@ test("/join: the card names the friend's room, with the code from the link", asy
   const card = page.getByRole("region", { name: "Your room" });
   await expect(card).toBeVisible();
   await expect(card.locator("[data-join-code]")).toHaveText("ABCD-2345");
+  await expect(card).toContainText(/From Play\son in the player bar/);
+  await expect(card).not.toContainText("song menu");
 });

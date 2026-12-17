@@ -32,7 +32,7 @@ export const faqGroups: FaqGroup[] = [
         q: "Does it run on Linux or macOS?",
         a: [
           "**Windows is the main one.** featherplay is built on Windows’ own parts there: the media overlay, the taskbar buttons, the notification area and Credential Manager. That’s a lot of what keeps it light.",
-          "**There’s also an experimental Linux build:** an AppImage and a .tar.gz, for x86_64 and aarch64, on glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later). Automatic tests run it on Ubuntu, Debian, Fedora and Arch, but few people have used it on a real desktop yet, so reports help. There’s no macOS version.",
+          "**There’s also an experimental Linux build:** an AppImage, a .deb (Ubuntu, Debian), an .rpm (Fedora) and a .tar.gz, for x86_64 and aarch64, on glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later). It comes with featherplay’s own title bar (or your desktop’s frame in *Settings > Window*) and follows your desktop’s light or dark style. Automatic tests run it on Ubuntu, Debian, Fedora and Arch, but few people have used it on a real desktop yet, so reports help. macOS can be built from source, with no download yet.",
         ],
         link: { href: links.linux, text: "Linux: the steps and the known limits" },
       },
@@ -78,9 +78,10 @@ export const faqGroups: FaqGroup[] = [
         id: "connects",
         q: "What does it connect to?",
         a: [
-          "featherplay sends no telemetry and has no server of its own. It connects to YouTube Music and Google for your music, covers, streams and sign-in, and to GitHub to fetch yt-dlp and Deno in the background on the first run and to update yt-dlp. Only when GitHub can’t be reached, it fetches them from this site and from Deno’s download server instead (on Linux, yt-dlp comes from GitHub only for now).",
+          "featherplay sends no telemetry. Its only server is the small relay for *Listen together*, which nothing connects to until you start or join a room; the rest is a static website. It connects to YouTube Music and Google for your music, covers, streams and sign-in, and to GitHub to fetch yt-dlp and Deno in the background on the first run, to update yt-dlp and to check for featherplay updates. Only when GitHub can’t be reached, it fetches the helpers from this site and from Deno’s download server instead (on Linux, yt-dlp comes from GitHub only for now).",
           "With Lyrics timed by the word on (it’s off by default), and while lyrics are on screen, Unison (Better Lyrics’ community lyrics) gets the song’s YouTube video ID, and for a music video it has nothing for, the title, artist, album and length, and Lyrictified, an independent lyrics service, gets only the song’s title. LRCLIB gets the song’s title, artist, album and length, only while lyrics are on screen, and in Choose other lyrics the words you search for. Google Translate gets the lyric lines on screen only while Translate or Romanize is on (for a song already in the language it translates into, only its first eight lines). SponsorBlock, on by default, is asked only about music videos and uploads (songs have nothing to skip), by the first four characters of a hash of the video’s ID, so it doesn’t learn which video you play.",
           "Last.fm and ListenBrainz hear from it only if you connect them, and Discord only if you turn on the status, through the Discord app on your own PC. Google’s or Cloudflare’s DNS over HTTPS is asked only with Look up YouTube directly on, and only for YouTube’s server names.",
+          "In a *Listen together* room, the relay passes only the song, its position, play or pause, the host’s next few songs, the room’s settings and the names you type (nothing about your account, no audio and no chat) and deletes it when the room ends. For *Play on*, featherplay searches for DLNA speakers on your local network only while the Play on menu is open (off in *Settings > Sound > Find speakers on the network*), and streams only on your local network while a speaker plays.",
         ],
       },
     ],
@@ -93,7 +94,7 @@ export const faqGroups: FaqGroup[] = [
         id: "from-pear",
         q: "I use Pear Desktop. What carries over?",
         a: [
-          "Most of Pear’s plugins are settings in featherplay: the scrobbler (Last.fm and ListenBrainz), taskbar media controls, shortcuts and media keys, SponsorBlock, Discord status, synced lyrics and notifications are built in. Its local API uses the routes and WebSocket of Pear’s API Server, so overlays and Stream Deck plugins made for Pear work with it too. featherplay never shows the video, so if you watch the music videos, use YouTube Music itself.",
+          "Most of Pear’s plugins are settings in featherplay: the scrobbler (Last.fm and ListenBrainz), taskbar media controls, shortcuts and media keys, SponsorBlock, Discord status, synced lyrics, a player bar visualizer, Listen together and notifications are built in. Its local API uses the routes and WebSocket of Pear’s API Server, so overlays and Stream Deck plugins made for Pear work with it too. featherplay never shows the video, so if you watch the music videos, use YouTube Music itself.",
         ],
         link: { href: links.comingFromPear, text: "Plugin by plugin, in the README" },
       },
@@ -102,6 +103,22 @@ export const faqGroups: FaqGroup[] = [
         a: [
           "Yes, once you turn on the local API in *Settings > Local API*. It uses the port, routes and WebSocket of Pear Desktop’s API Server, with a token from Settings, so overlays, Stream Deck plugins and scripts on your PC can see what’s playing and control it.",
           "Amuse support, a switch in the same place, answers the Amuse now-playing widget on port 9863. It only reads, and it has no token, so while it’s on, any app on your PC can see what’s playing. Of websites, only the Amuse widget’s page can.",
+        ],
+      },
+      {
+        id: "listen-together",
+        q: "How does Listen together work?",
+        a: [
+          "Start a room from *Play on* in the player bar (or *Listen together…* in a song’s menu) and send its link or code. Friends open the link or type the code under *Play on > Join a room*, confirm the prompt, and hear the same song at the same moment, each from their own featherplay.",
+          "Only the song, position, play or pause, the host’s next few songs, the room’s settings and the names you type go through featherplay’s relay: no audio, no chat and nothing about your account. Nothing connects until you start or join a room, and the relay deletes the room when it ends.",
+        ],
+      },
+      {
+        id: "speakers",
+        q: "Can it play on TVs or network speakers?",
+        a: [
+          "Yes, on speakers, TVs and AV receivers that speak DLNA. Open *Play on* in the player bar to pick one, or switch between this PC’s own outputs. featherplay sends its own audio stream over your local network, so the equalizer, *Even out loudness*, *Skip silence* and SponsorBlock still apply (a few seconds behind).",
+          "Speakers are searched for only while the Play on menu is open, and *Settings > Sound > Find speakers on the network* turns the search off.",
         ],
       },
       {
@@ -127,7 +144,7 @@ export const faqGroups: FaqGroup[] = [
         a: [
           "**Installed:** uninstall it from *Settings > Apps*. That removes everything featherplay keeps: settings, cache, the helpers, the sign-in window’s data, its entries in Credential Manager and its entry for starting when you sign in.",
           "**Portable:** turn off *Start when you sign in to Windows* if it’s on, delete the exe and its two folders, %APPDATA%\\featherplay and %LOCALAPPDATA%\\featherplay, then remove the Windows Credentials whose names end in .featherplay in Credential Manager.",
-          "**Linux:** turn off Start when you log in if it’s on, then delete the AppImage, or the unpacked .tar.gz and what you installed from it in ~/.local, and the folders ~/.config/featherplay, ~/.cache/featherplay and ~/.local/state/featherplay. Then remove the items whose names end in @featherplay from your keyring.",
+          "**Linux:** turn off *Show in the app menu* and *Start when you log in* if they’re on, then remove the package (apt remove featherplay or dnf remove featherplay), delete the AppImage, or remove the unpacked .tar.gz and what you installed from it in ~/.local. Delete ~/.config/featherplay, ~/.cache/featherplay and ~/.local/state/featherplay, then remove the items whose names end in @featherplay from your keyring.",
         ],
       },
       {
