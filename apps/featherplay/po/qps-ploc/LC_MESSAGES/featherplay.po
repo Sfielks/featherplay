@@ -276,9 +276,10 @@ msgid "Like"
 msgstr "[Like]"
 
 #: ../../crates/platform/src/common/tray.rs:206
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524 ui/pages/home/hero.slint:600
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:524 ui/pages/home/hero.slint:600 ui/parts/buttons.slint:24
+#: ../../crates/platform/src/common/tray.rs:206 src/play_on.rs:211
+#: ../../crates/platform/src/common/tray.rs:206 src/play_on.rs:211 ui/pages/home/hero.slint:535
+#: ../../crates/platform/src/common/tray.rs:206 src/play_on.rs:211 ui/pages/home/hero.slint:535 ui/pages/home/hero.slint:1016
+#: ../../crates/platform/src/common/tray.rs:206 src/play_on.rs:211 ui/pages/home/hero.slint:535 ui/pages/home/hero.slint:1016
 msgid "Pause"
 msgstr "[Pause]"
 
@@ -541,23 +542,23 @@ msgstr "[the music service said no]"
 msgid "Sign in"
 msgstr "[Sign in]"
 
-#: src/app.rs:803
+#: src/app.rs:804
 msgid "Signed in, but Windows couldn't save it for next time."
 msgstr "[Signed in, but Windows couldn't save it for next time.]"
 
-#: src/app.rs:805
+#: src/app.rs:806
 msgid "Signed in, but the login keychain didn't save it for next time."
 msgstr "[Signed in, but the login keychain didn't save it for next time.]"
 
-#: src/app.rs:807
+#: src/app.rs:808
 msgid "Signed in, but the keyring didn't save it for next time."
 msgstr "[Signed in, but the keyring didn't save it for next time.]"
 
-#: src/app.rs:809
+#: src/app.rs:810
 msgid "Signed in for now: no keyring is running to save it."
 msgstr "[Signed in for now: no keyring is running to save it.]"
 
-#: src/app.rs:854 ui/pages/about.slint:376
+#: src/app.rs:855 ui/pages/about.slint:376
 msgid "Copy diagnostics"
 msgstr "[Copy diagnostics]"
 
@@ -1045,16 +1046,16 @@ msgstr "[Up next]"
 msgid "Same as the app ({})"
 msgstr "[Same as the app ({})]"
 
-#: src/pages/settings.rs:611
+#: src/pages/settings.rs:617
 msgid "Shortcuts forgot what you played"
 msgstr "[Shortcuts forgot what you played]"
 
-#: src/pages/settings.rs:1064
+#: src/pages/settings.rs:1070
 msgid ""
 "Enter a 17 to 20 digit Discord application ID, or leave blank for default."
 msgstr "[Enter a 17 to 20 digit Discord application ID, or leave blank for default.]"
 
-#: src/pages/settings.rs:1165
+#: src/pages/settings.rs:1171
 msgid ""
 "Enter a username or password, or click Remove to clear saved credentials."
 msgstr "[Enter a username or password, or click Remove to clear saved credentials.]"
@@ -3561,53 +3562,57 @@ msgctxt "weekday initial"
 msgid "S"
 msgstr "[S]"
 
-#: src/play_on.rs:132
+#: src/play_on.rs:134
 msgid "Network speaker"
 msgstr "[Network speaker]"
 
-#: src/play_on.rs:197
+#: src/play_on.rs:199
 msgid "Playing on {}. It's a few seconds behind."
 msgstr "[Playing on {}. It's a few seconds behind.]"
 
-#: src/play_on.rs:204
+#: src/play_on.rs:210
+msgid "{} stopped answering. Playing on this PC."
+msgstr "[{} stopped answering. Playing on this PC.]"
+
+#: src/play_on.rs:221
 msgid "{} stopped answering. Paused on this PC."
 msgstr "[{} stopped answering. Paused on this PC.]"
 
-#: src/play_on.rs:205 ui/pages/home/hero.slint:535
-#: src/play_on.rs:205 ui/pages/home/hero.slint:535 ui/pages/home/hero.slint:1011
+#: src/play_on.rs:222 ui/pages/home/hero.slint:535
+#: src/play_on.rs:222 ui/pages/home/hero.slint:535 ui/pages/home/hero.slint:1011
 msgid "Resume"
 msgstr "[Resume]"
 
-#: src/play_on.rs:210
+#: src/play_on.rs:229
 msgid "Couldn't reach {}. Still playing here."
 msgstr "[Couldn't reach {}. Still playing here.]"
 
 #. "Change" opens the list of browsers, to sign in with another one.
-#: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119
-#: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:715
-#: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:715 ui/pages/sign_in.slint:225
-#: src/play_on.rs:211 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:715 ui/pages/sign_in.slint:225 ui/together.slint:853
+#: src/play_on.rs:230 ui/pages/settings/lyrics.slint:119
+#: src/play_on.rs:230 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:715
+#: src/play_on.rs:230 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:715 ui/pages/sign_in.slint:225
+#: src/play_on.rs:230 ui/pages/settings/lyrics.slint:119 ui/pages/settings/window.slint:715 ui/pages/sign_in.slint:225 ui/together.slint:853
 msgid "Why?"
 msgstr "[Why?]"
 
-#: src/play_on.rs:219
+#: src/play_on.rs:238
 msgid "Playing on this PC"
 msgstr "[Playing on this PC]"
 
-#: src/play_on.rs:285
+#: src/play_on.rs:336
 msgid "Open firewall settings"
 msgstr "[Open firewall settings]"
 
-#: src/play_on.rs:307
+#: src/play_on.rs:358
 msgid "The speaker wouldn't play featherplay."
 msgstr "[The speaker wouldn't play featherplay.]"
 
-#: src/play_on.rs:310
+#: src/play_on.rs:361
 msgid ""
 "The speaker couldn't reach featherplay. Windows Firewall may be blocking it."
 msgstr "[The speaker couldn't reach featherplay. Windows Firewall may be blocking it.]"
 
-#: src/play_on.rs:314
+#: src/play_on.rs:365
 msgid ""
 "The speaker couldn't reach featherplay. A firewall on this PC may be "
 "blocking it."
