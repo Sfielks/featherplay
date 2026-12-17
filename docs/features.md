@@ -21,6 +21,11 @@ Every feature, with its keys and where its setting is. The
 - On playlists of your own, reorder songs by dragging them (click, `Ctrl`+click, `Shift`+click
   or `Ctrl+A` to move several together) or with `Alt+Up` and `Alt+Down` (`Alt+Home` and
   `Alt+End` to the top or end).
+- Every playlist has **Find** (`Ctrl+F`: titles, artists and albums, the match lit, "2 of
+  24") and a sort pill (Custom order, Title, Artist, Date added) under its header. Picking
+  songs (click, `Ctrl`+click, `Shift`+click) brings a bar with Play next, Add to playlist and,
+  on your own playlists, Remove, which takes them out at once with an Undo toast. Up next's
+  **Save** keeps the queue as a new playlist (Private, Unlisted or Public).
 - Search (`Ctrl+K`) filters by songs, videos (with uploads that aren't catalogue songs, such
   as many game soundtracks; they play as songs), albums, artists and playlists, and opens any
   YouTube or YouTube Music link you paste.
