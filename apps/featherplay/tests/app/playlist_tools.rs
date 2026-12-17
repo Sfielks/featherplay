@@ -109,6 +109,15 @@ fn find_keeps_the_rows_holding_the_words_and_ctrl_f_takes_the_keys() {
     assert!(kept.iter().all(|id| all.contains(id)));
     assert_eq!(data.get_found(), format!("{} of {}", kept.len(), all.len()));
     assert!(!data.get_own_order(), "found rows can't be dragged");
+    // The words light where a row shows them.
+    let lit = data.get_lit();
+    assert_eq!(lit.row_count(), kept.len());
+    assert!(
+        lit.iter().all(|r| [r.title.hit, r.artist.hit, r.album.hit]
+            .iter()
+            .any(|h| h.to_lowercase() == "discovery")),
+        "nothing lit"
+    );
 
     // Nothing holds it: the list stays, and Find with it.
     data.set_find("zzzz nothing".into());
@@ -119,6 +128,7 @@ fn find_keeps_the_rows_holding_the_words_and_ctrl_f_takes_the_keys() {
 
     label::press(&scene, "Clear filter");
     assert_eq!(ids(&scene), all);
+    assert_eq!(data.get_lit().row_count(), 0);
     assert!(data.get_own_order());
 }
 

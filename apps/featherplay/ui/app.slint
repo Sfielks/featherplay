@@ -72,7 +72,7 @@ export { Toast, ToastTone } from "toast.slint";
 
 export { LibraryData } from "pages/library.slint";
 
-export { Grid, CardLine } from "pages/content.slint";
+export { Grid, CardLine, LitRow, LitText } from "pages/content.slint";
 
 export { ExploreData, MoodData, ChartArtistRow, MoodTile, MoodGroup } from "pages/explore.slint";
 
@@ -654,7 +654,7 @@ export component AppWindow inherits Window {
                     return reject;
                 }
                 Shortcuts.used(ShortcutKind.select-all);
-                if Nav.page == PageKind.playlist && PlaylistData.editable && !root.overlay-open {
+                if Nav.page == PageKind.playlist && PlaylistData.tools && !root.overlay-open {
                     PlaylistData.pick-all();
                 }
                 return accept;
@@ -737,7 +737,7 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 // Then the rows picked on a playlist.
-                if Nav.page == PageKind.playlist && PlaylistData.editable && PlaylistData.unpick() {
+                if Nav.page == PageKind.playlist && PlaylistData.tools && PlaylistData.unpick() {
                     keys.focus();
                     return accept;
                 }
@@ -1315,7 +1315,7 @@ export component AppWindow inherits Window {
             visible: self.opacity > 0 && !self.waiting;
             focus-released => { keys.focus(); }
         }
-        // Made only on an own playlist's page: hidden elsewhere, its layout would still be
+        // Made only on a playlist's page with its tools: hidden elsewhere, its layout would still be
         // worked out on every page.
         if Nav.page == PageKind.playlist && PlaylistData.tools: SelectionBar {
             x: (root.width - self.width) / 2;

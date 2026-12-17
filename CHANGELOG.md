@@ -8,15 +8,18 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Added
 
-- **Playlist tools** in your own playlists: Find (Ctrl+F; title, artist and album, "2 of 24")
-  and a sort pill (Custom order, Title, Artist, Date added, which then shows in the album's
-  column) under the header; dragging works in Custom order with Find empty. Picking songs
-  (click, Ctrl, Shift) brings a bar in the toast's place: Play next, Add to playlist, Remove,
-  and × (icons with tips in a narrow window). Remove takes the songs out at once with an Undo
-  toast. Up next's header gets Save beside Clear: a dialog named from "Playing from", Private,
+- **Playlist tools** on every playlist: Find (Ctrl+F; title, artist and album, the match lit,
+  "2 of 24") and a sort pill (Custom order, Title, Artist, Date added, which then shows in the
+  album's column) under the header; dragging works in your own, in Custom order with Find
+  empty. Picking songs (click, Ctrl, Shift) brings a bar in the toast's place: Play next, Add
+  to playlist, Remove, and × (someone else's playlist: Play next, Add to queue, Add to
+  playlist; icons with tips in a narrow window); a toast waits behind it with its time
+  stopped. Remove takes the songs out at once, the rows below gliding up, with an Undo toast
+  that works for as long as it shows (hovering holds it). Up next's header gets Save beside Clear: a dialog named from "Playing from", Private,
   Unlisted or Public, then a toast with View. The engine below: remove one or several songs at
-  once from an owned playlist (`ACTION_REMOVE_VIDEO`) with a 5-second Undo hold in the controller
-  (flushed immediately on leaving the page, switching accounts, or closing the app; a playlist
+  once from an owned playlist (`ACTION_REMOVE_VIDEO`), held in the controller while the Undo
+  toast shows, 30 s at most (flushed immediately when the toast goes, on leaving the page,
+  switching accounts, or closing the app; a playlist
   opened again meanwhile shows without them, and a refused removal goes back in place even
   after a later one), local find (as Library's filter: styled titles match as shown) and
   view-only sort (Custom order, Title, Artist, Date added when carried by the response), picking

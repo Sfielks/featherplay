@@ -1,4 +1,5 @@
-//! Picking and moving songs on one of the account's own playlists (`TrackList::editable`).
+//! Picking songs on a playlist's page (with its tools, `tools::on`), and moving them on one of
+//! the account's own (`TrackList::editable`).
 //! A click picks a row, Ctrl+click adds or drops one, Shift+click picks the range from the
 //! row clicked last; Esc lets them go, and so does leaving the page or loading it again.
 //! Ctrl+A picks them all, and a click on empty space lets them go. Alt+Up and Alt+Down move
@@ -116,8 +117,9 @@ fn ends(picked: &[usize]) -> (usize, Option<(usize, usize)>) {
 
 /// Row `i` clicked, with Ctrl or Shift held or not.
 pub fn pick(ctx: &Ctx, i: usize, ctrl: bool, shift: bool) {
+    let tools = super::tools::on(ctx);
     let now = with_list(|l| {
-        if !l.editable {
+        if !tools {
             return None;
         }
         let picked: Vec<bool> = (0..l.rows.len()).map(|k| l.rows.selected(k)).collect();
@@ -136,8 +138,9 @@ pub fn pick(ctx: &Ctx, i: usize, ctrl: bool, shift: bool) {
 
 /// Ctrl+A: every row picked.
 pub fn pick_all(ctx: &Ctx) {
+    let tools = super::tools::on(ctx);
     let n = with_list(|l| {
-        l.editable.then(|| {
+        tools.then(|| {
             show_picked(l, |_| true);
             l.rows.len()
         })

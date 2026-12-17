@@ -109,7 +109,8 @@ fn clicks_pick_rows_ctrl_adds_shift_picks_a_range_and_esc_lets_go() {
     keys(&scene, &[Key::Escape.into()]);
     assert_eq!(picked(&scene), Vec::<usize>::new());
 
-    // Someone else's playlist (the recorded mix) picks nothing.
+    // Someone else's playlist (the recorded mix) picks rows for its bar (Play next, Add to
+    // queue, Add to playlist), which has no Remove.
     scene.ctx.navigate(
         Place::Playlist(PlaylistId(
             "RDTMAK5uy_FIXTURE_MIX_100000000000000000000".into(),
@@ -119,7 +120,10 @@ fn clicks_pick_rows_ctrl_adds_shift_picks_a_range_and_esc_lets_go() {
     scene.settle();
     assert!(!scene.ui.global::<PlaylistData>().get_editable());
     click_row(&scene, 1, None);
-    assert_eq!(picked(&scene), Vec::<usize>::new());
+    assert_eq!(picked(&scene), [1]);
+    scene.settle();
+    assert!(label::find(&scene, "Add to queue").is_some());
+    assert!(label::find(&scene, "Remove").is_none());
 }
 
 #[test]

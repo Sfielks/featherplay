@@ -50,3 +50,32 @@ fn plain_text_is_borrowed() {
     assert!(matches!(plain("Around the World"), Cow::Borrowed(_)));
     assert!(matches!(plain("Beyoncé"), Cow::Borrowed(_)));
 }
+
+#[test]
+fn found_is_where_the_title_first_holds_the_words_as_shown() {
+    use featherplay_core::text::found;
+    let q = |s: &str| -> Vec<char> { featherplay_core::text::folded(s).collect() };
+    assert_eq!(found("One More Time", &q("more")), Some(4..8));
+    assert_eq!(found("Discovery, Discovery", &q("disc")), Some(0..4));
+    // Styled letters and capitals match as they show.
+    assert_eq!(found("𝐃𝐚 Funk", &q("da")), Some(0..8));
+    assert_eq!(found("Café", &q("CAFÉ")), Some(0..5));
+    assert_eq!(found("Aerodynamic", &q("xyz")), None);
+    assert_eq!(found("Anything", &[]), None);
+}
+
+proptest::proptest! {
+    /// `found` agrees with `holds`, and its span lies on the title's char boundaries and
+    /// holds the words itself.
+    #[test]
+    fn found_agrees_with_holds(title in "\\PC{0,24}", word in "\\PC{1,4}") {
+        use featherplay_core::text::{folded, found, holds};
+        let query: Vec<char> = folded(&word).collect();
+        let span = found(&title, &query);
+        proptest::prop_assert_eq!(span.is_some(), holds(&title, &query));
+        if let Some(r) = span {
+            proptest::prop_assert!(title.is_char_boundary(r.start) && title.is_char_boundary(r.end));
+            proptest::prop_assert!(holds(&title[r], &query));
+        }
+    }
+}

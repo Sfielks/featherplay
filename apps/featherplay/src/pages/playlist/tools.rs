@@ -1,5 +1,6 @@
-//! Find, sort, pick several and remove, on one of the account's own playlists
-//! (`PlaylistData.tools`). The page keeps the whole playlist as loaded (`Whole`); its rows
+//! Find, sort and pick several on a playlist's page (`PlaylistData.tools`), and remove on one
+//! of the account's own (`PlaylistData.editable`): someone else's bar offers Play next, Add to
+//! queue and Add to playlist instead. The page keeps the whole playlist as loaded (`Whole`); its rows
 //! (`TrackList`) show those Find keeps, in the sort's order (`visible_order`), and only that
 //! view's own order, whole, lets rows move (`shows_own_order`).
 //!
@@ -19,6 +20,7 @@ use featherplay_controller::playlist_tools::{
 };
 use featherplay_controller::stats::Now;
 use featherplay_core::model::{PlaylistId, Track, TrackId};
+use featherplay_core::text::{folded, found};
 use featherplay_core::{tr, trn};
 use featherplay_ytm::EntryId;
 use featherplay_ytm::PlaylistPrivacy;
@@ -31,7 +33,9 @@ use crate::controller::{Action, PlaylistAction, PlaylistEvent, QueueAction};
 use crate::pages::ahead;
 use crate::pages::content::TrackList;
 use crate::router::Page;
-use crate::ui::{ChoiceMenu, PlaylistData, PlaylistDialog, PlaylistMenu};
+use crate::ui::{
+    ChoiceMenu, LitRow, LitText, PlaylistData, PlaylistDialog, PlaylistMenu, TrackRow,
+};
 
 /// The playlist shown, whole, as loaded: what Find and the sort show a view of.
 #[derive(Default)]
@@ -76,7 +80,9 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_remove_picked(move || remove_picked(&c));
     let c = ctx.clone();
-    data.on_play_next_picked(move || play_next_picked(&c));
+    data.on_play_next_picked(move || play_next_picked(&c, false));
+    let c = ctx.clone();
+    data.on_queue_picked(move || play_next_picked(&c, true));
     let menu = ui.global::<PlaylistMenu>();
     let c = ctx.clone();
     menu.on_ask_save_queue(move || ask_save_queue(&c));
@@ -84,8 +90,14 @@ pub fn init(ctx: &Rc<Ctx>) {
     menu.on_save_queue(move |name, privacy| save_queue(&c, &name, privacy));
 }
 
+/// The page shown has the playlist tools: its rows can be picked.
+pub fn on(ctx: &Ctx) -> bool {
+    ctx.window()
+        .is_some_and(|ui| ui.global::<PlaylistData>().get_tools())
+}
+
 /// A playlist page opens: Find is empty, the sort is the playlist's own order, no tools until
-/// its first page says it's the account's.
+/// its first page is in.
 pub fn opened(data: &PlaylistData) {
     WHOLE.with_borrow_mut(|w| *w = Whole::default());
     data.set_tools(false);
@@ -261,6 +273,11 @@ fn show_view(ctx: &Ctx, l: &mut TrackList) {
     } else {
         tr!("{} of {}", order.len(), total).into()
     });
+    data.set_lit(if find.trim().is_empty() {
+        ModelRc::default()
+    } else {
+        lit_rows(&data.get_tracks(), &find)
+    });
     data.set_own_order(shows_own_order(&find, sort, SortDirection::Ascending));
     data.set_dates(if sort == PlaylistSort::DateAdded {
         let today = Now::current().today();
@@ -271,6 +288,32 @@ fn show_view(ctx: &Ctx, l: &mut TrackList) {
     } else {
         ModelRc::default()
     });
+}
+
+/// Find's match in each row's title, artist line and album, to light.
+fn lit_rows(rows: &ModelRc<TrackRow>, find: &str) -> ModelRc<LitRow> {
+    let words: Vec<Vec<char>> = find
+        .split_whitespace()
+        .map(|w| folded(w).collect())
+        .collect();
+    let lit = |text: &str| {
+        let span = (words.iter())
+            .filter_map(|w| found(text, w))
+            .min_by_key(|r| r.start);
+        span.map_or_else(LitText::default, |r| LitText {
+            before: text[..r.start].into(),
+            hit: text[r.clone()].into(),
+            after: text[r.end..].into(),
+        })
+    };
+    let lit: Vec<LitRow> = (rows.iter())
+        .map(|r| LitRow {
+            title: lit(&r.title),
+            artist: lit(&r.artist),
+            album: lit(&r.album),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(lit))
 }
 
 /// When a song was added (`at`, seconds since 1970), as the Date added column says it:
@@ -307,8 +350,9 @@ pub fn picked_ids() -> Vec<TrackId> {
     .unwrap_or_default()
 }
 
-/// The selection bar's Play next: the songs picked, in the order shown, after the one playing.
-fn play_next_picked(ctx: &Rc<Ctx>) {
+/// The selection bar's Play next: the songs picked, in the order shown, after the one playing;
+/// or its Add to queue (`queue`), at the end of Up next.
+fn play_next_picked(ctx: &Rc<Ctx>, queue: bool) {
     let tracks: Vec<Track> = with_list(|l| {
         let tracks = l.tracks();
         (0..l.rows.len())
@@ -320,10 +364,15 @@ fn play_next_picked(ctx: &Rc<Ctx>) {
     if tracks.is_empty() {
         return;
     }
-    let n = tracks.len();
-    ctx.send(Action::Queue(QueueAction::PlayNextAll(tracks)));
+    let songs = crate::pages::content::songs(tracks.len());
     reorder::unpick(ctx);
-    ctx.toast(&tr!("Playing next: {}", crate::pages::content::songs(n)));
+    if queue {
+        ctx.send(Action::Queue(QueueAction::Enqueue(tracks)));
+        ctx.toast(&tr!("Added to queue: {}", songs));
+    } else {
+        ctx.send(Action::Queue(QueueAction::PlayNextAll(tracks)));
+        ctx.toast(&tr!("Playing next: {}", songs));
+    }
 }
 
 /// The selection bar's Remove: the rows go at once, the toast offers Undo, and the write
@@ -566,7 +615,9 @@ fn save_queue(ctx: &Rc<Ctx>, name: &str, privacy: i32) {
     }));
 }
 
-/// `--snapshot tools-*`: Find holding text (`find`), sorted by Date added (`sorted`), rows picked (`picked`), rows removed (`removed`), Up next's Save (`save`).
+/// `--snapshot tools-*`: Find holding text (`find`), sorted by Date added (`sorted`), rows
+/// picked (`picked`; on someone else's playlist, `readonly`), rows removed (`removed`), Up
+/// next's Save (`save`); the sort's menu open (`sort-menu`) is snapshot.rs's.
 pub fn show_for_snapshot(ctx: &Rc<Ctx>, which: &str) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<PlaylistData>();
@@ -579,7 +630,7 @@ pub fn show_for_snapshot(ctx: &Rc<Ctx>, which: &str) {
             data.set_sort(3);
             reshow(ctx);
         }
-        "picked" | "removed" => {
+        "picked" | "removed" | "readonly" => {
             for (i, ctrl) in [(1, false), (2, true), (4, true)] {
                 reorder::pick(ctx, i, ctrl, false);
             }

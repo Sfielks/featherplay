@@ -261,6 +261,48 @@ export component AccountGate inherits Rectangle {
     }
 }
 
+// A line with Find's match in it: the text before, the match, the text after.
+export struct LitText { before: string, hit: string, after: string }
+// A row's title, artist line and album, each with its match ("" `hit`: none).
+export struct LitRow { title: LitText, artist: LitText, album: LitText }
+
+// A line with Find's match lit in the accent (the accent rule's one exception, the board's
+// call for Find of 2026-12-17), over the plain line it stands in for; the line after it
+// elides.
+component LitLine inherits HorizontalLayout {
+    in property <LitText> lit;
+    in property <length> font-size;
+    in property <int> font-weight;
+    in property <color> color;
+    Body {
+        text: root.lit.before;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        horizontal-stretch: 0;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Body {
+        text: root.lit.hit;
+        font-size: root.font-size;
+        font-weight: 700;
+        color: Theme.accent;
+        horizontal-stretch: 0;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Body {
+        text: root.lit.after;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        color: root.color;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
 // Song row with a cover, for playlists, Liked, search and an artist's top songs: cover, title
 // and artist, the album (when there's room), like and menu on hover, the duration.
 // Double-click plays; right-click or the menu button asks for the song menu.
@@ -270,6 +312,9 @@ export component SongListRow inherits Rectangle {
     // When the song was added ("Nov 30"), shown in the album's place: a playlist sorted by
     // Date added. "" shows the album.
     in property <string> added;
+    // Find's match in the title, the artist line and the album, lit (a playlist's Find).
+    in property <LitRow> lit;
+    property <bool> album-lit: root.lit.album.hit != "" && root.added == "";
     // Keeps the heart of liked rows shown; lists of liked songs show it on hover only.
     in property <bool> show-liked: true;
     // One of the account's own playlists: a click picks the row (`picked`, with Ctrl or
@@ -416,22 +461,44 @@ export component SongListRow inherits Rectangle {
                 }
             }
         }
-        VerticalLayout {
+        lines := VerticalLayout {
             x: root.text-x;
             width: parent.width - self.x - root.right-w - root.album-col - (root.album-col > 0 ? 16px : 0px);
             alignment: center;
             spacing: 1px;
-            Body {
+            title := Body {
                 text: root.track.title;
                 font-weight: 600;
-                color: Theme.text1.transparentize(1 - root.alpha);
+                // Lit, the line over it shows the words; this one keeps their room.
+                color: root.lit.title.hit != "" ? transparent : Theme.text1.transparentize(1 - root.alpha);
             }
-            Body {
+            artist := Body {
                 property <bool> why: root.refused && root.hovered;
                 text: self.why ? @tr("YouTube won't play this song in featherplay right now") : root.track.artist;
                 font-size: Theme.t-meta;
-                color: self.why ? Theme.text2 : Theme.text2.transparentize(1 - root.alpha);
+                color: self.why ? Theme.text2 : root.lit.artist.hit != "" ? transparent : Theme.text2.transparentize(1 - root.alpha);
             }
+        }
+        // Made only on a row Find lights.
+        if root.lit.title.hit != "": LitLine {
+            x: lines.x + title.x;
+            y: lines.y + title.y;
+            width: title.width;
+            height: title.height;
+            lit: root.lit.title;
+            font-size: Theme.t-body;
+            font-weight: 600;
+            color: Theme.text1.transparentize(1 - root.alpha);
+        }
+        if root.lit.artist.hit != "" && !artist.why: LitLine {
+            x: lines.x + artist.x;
+            y: lines.y + artist.y;
+            width: artist.width;
+            height: artist.height;
+            lit: root.lit.artist;
+            font-size: Theme.t-meta;
+            font-weight: 400;
+            color: Theme.text2.transparentize(1 - root.alpha);
         }
         if root.album-w > 0: Rectangle {
             x: root.album-x;
@@ -448,8 +515,16 @@ export component SongListRow inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.added != "" ? root.added : root.track.album;
-                color: (album-ta.has-hover ? Theme.text1 : Theme.text2).transparentize(1 - root.alpha);
+                color: root.album-lit ? transparent : (album-ta.has-hover ? Theme.text1 : Theme.text2).transparentize(1 - root.alpha);
                 vertical-alignment: center;
+            }
+            if root.album-lit: LitLine {
+                width: parent.width;
+                height: parent.height;
+                lit: root.lit.album;
+                font-size: Theme.t-body;
+                font-weight: 400;
+                color: (album-ta.has-hover ? Theme.text1 : Theme.text2).transparentize(1 - root.alpha);
             }
             // Only the text itself is a link.
             album-ta := TouchArea {

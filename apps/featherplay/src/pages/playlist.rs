@@ -425,12 +425,7 @@ fn show(
     let (mut list, model) = TrackList::new(playlist.tracks, ctx);
     list.entries = playlist.entries;
     list.editable = playlist.editable;
-    tools::shown(
-        ctx,
-        &mut list,
-        playlist.added,
-        playlist.editable && from.is_none(),
-    );
+    tools::shown(ctx, &mut list, playlist.added, from.is_none());
     data.set_editable(playlist.editable);
     // Someone else's: neither the account's own nor Liked songs, nor an artist's list. Signed
     // out the page has no toggle, and the bookmark asks to sign in.
