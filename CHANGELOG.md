@@ -134,6 +134,9 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **On Linux, the window now carries featherplay's app ID** (`dev.candygoogy.featherplay`), so
+  docks and app switchers show its icon and match it to its menu entry; before, Wayland got no
+  app ID and X11 the binary's name.
 - **Fewer unexpected sign-outs**: featherplay saves the session cookies YouTube Music renews
   when it loads the site, and checks the account before asking you to sign in again after a
   refused request, Home, search and album pages and the history included.

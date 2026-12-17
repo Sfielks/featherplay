@@ -1171,6 +1171,13 @@ pub fn run(opts: Options, app: AppOptions) -> ExitCode {
         log!("featherplay: UI backend: {e}");
         return ExitCode::FAILURE;
     }
+    // Linux: every window's Wayland app ID and X11 class is the desktop entry's name, so the
+    // desktop matches the windows to the entry (its icon, the app's place in the dock).
+    // Without it, Wayland has none and X11 gets the binary's name.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = slint::set_xdg_app_id(featherplay_platform::APP_ID) {
+        log!("featherplay: app ID: {e}");
+    }
     // Titles in styled Unicode or rarer Han otherwise draw as boxes.
     if let Err(e) = crate::fonts::add() {
         log!("fallback fonts: {e}");
