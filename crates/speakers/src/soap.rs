@@ -30,14 +30,21 @@ impl Format {
         }
     }
 
+    /// The `contentfeatures.dlna.org` header value for the stream.
+    pub fn features_header(self) -> &'static str {
+        match self {
+            Format::Wav => FEATURES,
+            Format::L16 => L16_FEATURES,
+        }
+    }
+
     /// The `protocolInfo` the metadata and the stream's headers give: an HTTP stream that
     /// can't seek (`DLNA.ORG_OP=00`), in streaming mode, with no length.
-    pub fn protocol_info(self) -> String {
-        let pn = match self {
-            Format::Wav => "",
-            Format::L16 => "DLNA.ORG_PN=LPCM;",
-        };
-        format!("http-get:*:{}:{pn}{}", self.mime(), FEATURES)
+    pub fn protocol_info(self) -> &'static str {
+        match self {
+            Format::Wav => WAV_PROTOCOL_INFO,
+            Format::L16 => L16_PROTOCOL_INFO,
+        }
     }
 
     /// The format to send to a renderer whose `GetProtocolInfo` sink list is `sink`: WAV
@@ -46,23 +53,36 @@ impl Format {
         let Some(sink) = sink else {
             return Format::Wav;
         };
-        let mimes: Vec<String> = sink
-            .split(',')
-            .filter_map(|p| p.split(':').nth(2))
-            .map(|m| m.trim().to_ascii_lowercase())
-            .collect();
-        let has = |m: &str| mimes.iter().any(|x| x.starts_with(m));
-        if !has("audio/wav") && !has("audio/x-wav") && has("audio/l16") {
-            Format::L16
-        } else {
-            Format::Wav
+        let mut has_l16 = false;
+        for entry in sink.split(',') {
+            let Some(mime) = entry.split(':').nth(2).map(str::trim) else {
+                continue;
+            };
+            if starts_ignore_ascii_case(mime, "audio/wav")
+                || starts_ignore_ascii_case(mime, "audio/x-wav")
+            {
+                return Format::Wav;
+            }
+            if starts_ignore_ascii_case(mime, "audio/l16") {
+                has_l16 = true;
+            }
         }
+        if has_l16 { Format::L16 } else { Format::Wav }
     }
+}
+
+fn starts_ignore_ascii_case(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
 }
 
 /// DLNA's flags for a live stream: no seeking, streaming transfer mode, DLNA 1.5.
 pub const FEATURES: &str =
     "DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+const L16_FEATURES: &str =
+    "DLNA.ORG_PN=LPCM;DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+const WAV_PROTOCOL_INFO: &str = "http-get:*:audio/wav:DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+const L16_PROTOCOL_INFO: &str = "http-get:*:audio/L16;rate=44100;channels=2:DLNA.ORG_PN=LPCM;DLNA.ORG_OP=00;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 
 /// A request: the `SOAPACTION` header and the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,18 +94,41 @@ pub struct Request {
 /// `action` of `service` (its full type) with these arguments, in order. Values are
 /// escaped here.
 pub fn request(service: &str, action: &str, args: &[(&str, &str)]) -> Request {
-    let mut inner = String::new();
+    let mut action_hdr = String::with_capacity(service.len() + action.len() + 3);
+    action_hdr.push('"');
+    action_hdr.push_str(service);
+    action_hdr.push('#');
+    action_hdr.push_str(action);
+    action_hdr.push('"');
+
+    const PREFIX: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
+         <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
+         s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:";
+    const SUFFIX: &str = "></s:Body></s:Envelope>";
+    let args_len: usize = args.iter().map(|(n, v)| n.len() * 2 + v.len() + 5).sum();
+    let mut body = String::with_capacity(
+        PREFIX.len() + action.len() * 2 + service.len() + args_len + SUFFIX.len() + 20,
+    );
+    body.push_str(PREFIX);
+    body.push_str(action);
+    body.push_str(" xmlns:u=\"");
+    body.push_str(service);
+    body.push_str("\">");
     for (name, value) in args {
-        inner.push_str(&format!("<{name}>{}</{name}>", escape(value)));
+        body.push('<');
+        body.push_str(name);
+        body.push('>');
+        push_escaped(&mut body, value);
+        body.push_str("</");
+        body.push_str(name);
+        body.push('>');
     }
+    body.push_str("</u:");
+    body.push_str(action);
+    body.push_str(SUFFIX);
     Request {
-        action: format!("\"{service}#{action}\""),
-        body: format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
-             <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-             s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
-             <u:{action} xmlns:u=\"{service}\">{inner}</u:{action}></s:Body></s:Envelope>"
-        ),
+        action: action_hdr,
+        body,
     }
 }
 
@@ -148,17 +191,22 @@ pub fn protocol_info(service: &str) -> Request {
 /// The DIDL-Lite metadata for the stream: one music item, its resource the stream. The
 /// title is the app's, as the stream goes on across songs.
 pub fn didl(url: &str, format: Format) -> String {
-    format!(
-        "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
+    const HEAD: &str = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
          xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
          xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
          <item id=\"featherplay\" parentID=\"0\" restricted=\"1\">\
          <dc:title>featherplay</dc:title>\
          <upnp:class>object.item.audioItem.musicTrack</upnp:class>\
-         <res protocolInfo=\"{}\">{}</res></item></DIDL-Lite>",
-        escape(&format.protocol_info()),
-        escape(url)
-    )
+         <res protocolInfo=\"";
+    const TAIL: &str = "</res></item></DIDL-Lite>";
+    let info = format.protocol_info();
+    let mut out = String::with_capacity(HEAD.len() + info.len() + url.len() + TAIL.len() + 2);
+    out.push_str(HEAD);
+    push_escaped(&mut out, info);
+    out.push_str("\">");
+    push_escaped(&mut out, url);
+    out.push_str(TAIL);
+    out
 }
 
 /// What an answer says: the named value, or the fault.
@@ -223,9 +271,8 @@ pub fn parse_answer(xml: &str) -> Option<Answer> {
     ))
 }
 
-/// Escapes text for XML content and attribute values.
-pub fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+/// Appends `text` escaped for XML content and attribute values into `out`.
+fn push_escaped(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -236,7 +283,6 @@ pub fn escape(text: &str) -> String {
             c => out.push(c),
         }
     }
-    out
 }
 
 #[cfg(test)]

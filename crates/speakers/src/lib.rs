@@ -280,14 +280,18 @@ async fn read_capped(
     if response.content_length().is_some_and(|n| n > max as u64) {
         return Err(None);
     }
-    let mut body = Vec::new();
+    let cap = response
+        .content_length()
+        .map_or(0, |n| (n as usize).min(max));
+    let mut body = Vec::with_capacity(cap);
     while let Some(chunk) = response.chunk().await.map_err(Some)? {
         if body.len() + chunk.len() > max {
             return Err(None);
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8_lossy(&body).into_owned())
+    Ok(String::from_utf8(body)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// An address on the local network: private, link-local or this PC's own. Speakers are

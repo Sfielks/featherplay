@@ -68,10 +68,14 @@ fn read_device(device: Node, base: &Url, location: &Url) -> Option<Description> 
         })
         .collect();
     let find = |name: &str| {
-        let prefix = format!("urn:schemas-upnp-org:service:{name}:");
         services
             .iter()
-            .find(|s| s.kind.starts_with(&prefix))
+            .find(|s| {
+                s.kind
+                    .strip_prefix("urn:schemas-upnp-org:service:")
+                    .and_then(|rest| rest.strip_prefix(name))
+                    .is_some_and(|rest| rest.starts_with(':'))
+            })
             .cloned()
     };
     let transport = find("AVTransport")?;
@@ -93,11 +97,29 @@ fn read_device(device: Node, base: &Url, location: &Url) -> Option<Description> 
 
 /// A name as the list shows it: no control characters, spaces joined, `MAX_NAME` at most.
 fn clean_name(raw: &str) -> String {
-    let words: Vec<&str> = raw
-        .split(|c: char| c.is_whitespace() || c.is_control())
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.join(" ").chars().take(MAX_NAME).collect()
+    let mut out = String::with_capacity(raw.len().min(MAX_NAME * 4));
+    let mut chars = 0usize;
+    let mut pending_space = false;
+    for c in raw.chars() {
+        if c.is_whitespace() || c.is_control() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if pending_space {
+            if chars >= MAX_NAME {
+                break;
+            }
+            out.push(' ');
+            chars += 1;
+            pending_space = false;
+        }
+        if chars >= MAX_NAME {
+            break;
+        }
+        out.push(c);
+        chars += 1;
+    }
+    out
 }
 
 fn same_host(a: &Url, b: &Url) -> bool {

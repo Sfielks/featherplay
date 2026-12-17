@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use hyper::body::{Body, Frame, Incoming};
+use hyper::header::HeaderValue;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
@@ -23,7 +24,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::soap::{FEATURES, Format};
+use crate::soap::Format;
 
 /// Connections served at once: a renderer uses one or two.
 const MAX_CONNECTIONS: usize = 4;
@@ -99,9 +100,9 @@ struct Shared {
 /// The address of this PC that the system routes to `to` from: a UDP socket "connected"
 /// there (which sends nothing) is bound to it.
 fn local_address_towards(to: IpAddr) -> io::Result<IpAddr> {
-    let any: SocketAddr = match to {
-        IpAddr::V4(_) => "0.0.0.0:0".parse().expect("an address"),
-        IpAddr::V6(_) => "[::]:0".parse().expect("an address"),
+    let any = match to {
+        IpAddr::V4(_) => SocketAddr::from(([0, 0, 0, 0], 0)),
+        IpAddr::V6(_) => SocketAddr::from(([0u16; 8], 0)),
     };
     let probe = UdpSocket::bind(any)?;
     probe.connect(SocketAddr::new(to, 1900))?;
@@ -110,9 +111,15 @@ fn local_address_towards(to: IpAddr) -> io::Result<IpAddr> {
 
 /// 16 bytes from the system's CSPRNG, as 32 hex digits.
 fn token() -> io::Result<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    Ok(out)
 }
 
 /// Takes connections until aborted; the connections are this task's own (`JoinSet`), so
@@ -172,10 +179,6 @@ fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
         _ => return status(StatusCode::METHOD_NOT_ALLOWED),
     };
     let format = shared.format;
-    let features = match format {
-        Format::Wav => FEATURES.to_owned(),
-        Format::L16 => format!("DLNA.ORG_PN=LPCM;{FEATURES}"),
-    };
     let body = if head {
         Pcm::Empty
     } else {
@@ -188,16 +191,16 @@ fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
     };
     let mut r = Response::new(body);
     let h = r.headers_mut();
-    h.insert("content-type", format.mime().parse().expect("a header"));
-    h.insert("cache-control", "no-cache".parse().expect("a header"));
-    h.insert("accept-ranges", "none".parse().expect("a header"));
+    h.insert("content-type", HeaderValue::from_static(format.mime()));
+    h.insert("cache-control", HeaderValue::from_static("no-cache"));
+    h.insert("accept-ranges", HeaderValue::from_static("none"));
     h.insert(
         "transfermode.dlna.org",
-        "Streaming".parse().expect("a header"),
+        HeaderValue::from_static("Streaming"),
     );
     h.insert(
         "contentfeatures.dlna.org",
-        features.parse().expect("a header"),
+        HeaderValue::from_static(format.features_header()),
     );
     r
 }
@@ -210,25 +213,67 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// A WAV header for an endless stream: 16-bit stereo PCM at 44.1 kHz, its sizes the
 /// largest there are, as no length is known.
-fn wav_header() -> Bytes {
+const WAV_HEADER: [u8; 44] = {
     const RATE: u32 = 44_100;
     const CHANNELS: u16 = 2;
     const BITS: u16 = 16;
-    let mut h = Vec::with_capacity(44);
-    h.extend_from_slice(b"RIFF");
-    h.extend_from_slice(&u32::MAX.to_le_bytes());
-    h.extend_from_slice(b"WAVEfmt ");
-    h.extend_from_slice(&16u32.to_le_bytes());
-    // PCM.
-    h.extend_from_slice(&1u16.to_le_bytes());
-    h.extend_from_slice(&CHANNELS.to_le_bytes());
-    h.extend_from_slice(&RATE.to_le_bytes());
-    h.extend_from_slice(&(RATE * u32::from(CHANNELS) * u32::from(BITS) / 8).to_le_bytes());
-    h.extend_from_slice(&(CHANNELS * BITS / 8).to_le_bytes());
-    h.extend_from_slice(&BITS.to_le_bytes());
-    h.extend_from_slice(b"data");
-    h.extend_from_slice(&(u32::MAX - 36).to_le_bytes());
-    Bytes::from(h)
+    const BYTE_RATE: [u8; 4] = (RATE * (CHANNELS as u32) * (BITS as u32) / 8).to_le_bytes();
+    const ALIGN: [u8; 2] = (CHANNELS * BITS / 8).to_le_bytes();
+    const MAX: [u8; 4] = u32::MAX.to_le_bytes();
+    const DATA: [u8; 4] = (u32::MAX - 36).to_le_bytes();
+    const CH: [u8; 2] = CHANNELS.to_le_bytes();
+    const R: [u8; 4] = RATE.to_le_bytes();
+    const B: [u8; 2] = BITS.to_le_bytes();
+    [
+        b'R',
+        b'I',
+        b'F',
+        b'F',
+        MAX[0],
+        MAX[1],
+        MAX[2],
+        MAX[3],
+        b'W',
+        b'A',
+        b'V',
+        b'E',
+        b'f',
+        b'm',
+        b't',
+        b' ',
+        16,
+        0,
+        0,
+        0,
+        1,
+        0,
+        CH[0],
+        CH[1],
+        R[0],
+        R[1],
+        R[2],
+        R[3],
+        BYTE_RATE[0],
+        BYTE_RATE[1],
+        BYTE_RATE[2],
+        BYTE_RATE[3],
+        ALIGN[0],
+        ALIGN[1],
+        B[0],
+        B[1],
+        b'd',
+        b'a',
+        b't',
+        b'a',
+        DATA[0],
+        DATA[1],
+        DATA[2],
+        DATA[3],
+    ]
+};
+
+fn wav_header() -> Bytes {
+    Bytes::from_static(&WAV_HEADER)
 }
 
 /// A response's body: nothing, or the live mix.
@@ -262,7 +307,7 @@ impl Body for Pcm {
                     return Poll::Ready(Some(Ok(Frame::data(h))));
                 }
                 chunks.poll_recv(cx).map(|chunk| {
-                    chunk.map(|c| Ok(Frame::data(if *big_endian { swap_bytes(&c) } else { c })))
+                    chunk.map(|c| Ok(Frame::data(if *big_endian { swap_bytes(c) } else { c })))
                 })
             }
         }
@@ -273,13 +318,26 @@ impl Body for Pcm {
     }
 }
 
-/// 16-bit samples with their bytes swapped: little-endian to big-endian.
-fn swap_bytes(le: &[u8]) -> Bytes {
-    let mut out = Vec::with_capacity(le.len());
-    for [a, b] in le.as_chunks::<2>().0 {
-        out.extend_from_slice(&[*b, *a]);
+/// 16-bit samples with their bytes swapped: little-endian to big-endian. Swaps in place
+/// when the chunk has a single owner (the normal case from `RemoteOut`).
+fn swap_bytes(le: Bytes) -> Bytes {
+    match le.try_into_mut() {
+        Ok(mut buf) => {
+            let even = buf.len() & !1;
+            for pair in buf[..even].as_chunks_mut::<2>().0 {
+                pair.swap(0, 1);
+            }
+            buf.truncate(even);
+            buf.freeze()
+        }
+        Err(le) => {
+            let mut out = Vec::with_capacity(le.len() & !1);
+            for [a, b] in le.as_chunks::<2>().0 {
+                out.extend_from_slice(&[*b, *a]);
+            }
+            Bytes::from(out)
+        }
     }
-    Bytes::from(out)
 }
 
 #[cfg(test)]
@@ -303,7 +361,15 @@ mod tests {
 
     #[test]
     fn l16_swaps_each_sample() {
-        assert_eq!(&swap_bytes(&[1, 2, 3, 4])[..], &[2, 1, 4, 3]);
+        // Owned buffer (swapped in place) and static/shared buffer (copied).
+        assert_eq!(
+            &swap_bytes(Bytes::from(vec![1, 2, 3, 4]))[..],
+            &[2, 1, 4, 3]
+        );
+        assert_eq!(
+            &swap_bytes(Bytes::from_static(&[1, 2, 3, 4]))[..],
+            &[2, 1, 4, 3]
+        );
     }
 
     /// The server answers its path with the WAV header and the mix, and nothing else.
