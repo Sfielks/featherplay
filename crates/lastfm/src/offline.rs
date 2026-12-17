@@ -11,6 +11,10 @@ use crate::client::MAX_BATCH;
 /// Last.fm rejects scrobbles with timestamps older than this.
 const MAX_AGE_S: i64 = 14 * 86_400;
 
+/// The most scrobbles a queue keeps; past it the oldest go. Two months of all-day listening,
+/// a few MB of JSON.
+pub const MAX_QUEUED: usize = 20_000;
+
 /// One scrobble waiting to be sent. `timestamp` is the UTC Unix time the track started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingScrobble {
@@ -26,7 +30,9 @@ pub struct PendingScrobble {
 }
 
 /// An offline scrobble queue, stored as JSON: Last.fm's at `{config}/scrobble-queue.json`,
-/// ListenBrainz's at `{config}/listenbrainz-queue.json`. Both follow Last.fm's limits.
+/// ListenBrainz's at `{config}/listenbrainz-queue.json`. Both keep at most `MAX_QUEUED`;
+/// only Last.fm's drops what is older than Last.fm takes (`take_batch`), since ListenBrainz
+/// takes listens of any age (`take_batch_any_age`).
 #[derive(Debug, Default)]
 pub struct OfflineQueue {
     items: Vec<PendingScrobble>,
@@ -42,14 +48,22 @@ impl OfflineQueue {
         Self { items }
     }
 
+    /// Queues `s` last; past `MAX_QUEUED` the oldest-queued go.
     pub fn push(&mut self, s: PendingScrobble) {
         self.items.push(s);
+        let over = self.items.len().saturating_sub(MAX_QUEUED);
+        self.items.drain(..over);
     }
 
     /// Drops scrobbles older than 14 days at `now` (Unix seconds), then removes and
     /// returns the oldest-queued ones, at most 50.
     pub fn take_batch(&mut self, now: i64) -> Vec<PendingScrobble> {
         self.items.retain(|s| now - s.timestamp <= MAX_AGE_S);
+        self.take_batch_any_age()
+    }
+
+    /// Removes and returns the oldest-queued scrobbles, at most 50, whatever their age.
+    pub fn take_batch_any_age(&mut self) -> Vec<PendingScrobble> {
         let n = self.items.len().min(MAX_BATCH);
         self.items.drain(..n).collect()
     }

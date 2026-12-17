@@ -12,6 +12,11 @@
 //! goes to `{config}/lastfm-refused.json` (`Refused`), so a restart doesn't ask again, and
 //! Last.fm's scrobbles queue offline meanwhile. Saving a key of the user's own
 //! takes that key off the list.
+//!
+//! A session Last.fm ended (error 9) or a token ListenBrainz refuses stops that service's
+//! calls the same way for this run (`Fate::SignedOut`): its scrobbles keep queueing, and the
+//! Settings card says to connect again. Last.fm's queue keeps 14 days (all Last.fm takes),
+//! ListenBrainz's any age; both at most `MAX_QUEUED`.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -194,6 +199,18 @@ enum Fate {
     Drop,
     /// Queued, and the key gets no more calls.
     KeyRefused,
+    /// Queued, and no more calls: the session or token is no longer valid, and connecting
+    /// again fixes it.
+    SignedOut,
+}
+
+/// What a reply changed that the Settings card shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum News {
+    /// Last.fm refused the key just now.
+    KeyRefused(KeyRefusal),
+    /// The service ended the session (Last.fm) or refused the token (ListenBrainz).
+    SignedOut(Service),
 }
 
 /// On failure: what becomes of the batch, and the error text.
@@ -221,6 +238,8 @@ impl Client {
 fn lastfm_failure(e: LastFmError) -> (Fate, String) {
     let fate = if e.is_key_refused() {
         Fate::KeyRefused
+    } else if matches!(e, LastFmError::Api { code: 9, .. }) {
+        Fate::SignedOut
     } else if retryable(&e) {
         Fate::Retry
     } else {
@@ -230,7 +249,10 @@ fn lastfm_failure(e: LastFmError) -> (Fate, String) {
 }
 
 fn lb_failure(e: featherplay_listenbrainz::ListenBrainzError) -> (Fate, String) {
-    let fate = if e.retryable() {
+    use featherplay_listenbrainz::ListenBrainzError;
+    let fate = if matches!(e, ListenBrainzError::InvalidToken) {
+        Fate::SignedOut
+    } else if e.retryable() {
         Fate::Retry
     } else {
         Fate::Drop
@@ -271,6 +293,8 @@ struct Sender {
     flushing: bool,
     /// The service refused the key: scrobbles only queue, and nothing is sent.
     refused: bool,
+    /// The service ended the session or refused the token: as `refused`, for this run.
+    signed_out: bool,
     reply: Reply,
 }
 
@@ -289,14 +313,20 @@ impl Sender {
             path,
             flushing: false,
             refused: false,
+            signed_out: false,
             reply,
         }
     }
 
-    /// A failure is only logged, except a refused API key which stops further calls too:
-    /// now playing isn't queued.
+    /// Nothing is sent: the key is refused, or the session or token is no longer valid.
+    fn stopped(&self) -> bool {
+        self.refused || self.signed_out
+    }
+
+    /// A failure is only logged, except a refused API key or an ended session, which stop
+    /// further calls too: now playing isn't queued.
     fn now_playing(&self, s: PendingScrobble) {
-        if self.refused {
+        if self.stopped() {
             return;
         }
         let (client, reply, service, name) = (
@@ -307,7 +337,7 @@ impl Sender {
         );
         crate::task::spawn_detached(async move {
             if let Err((fate, e)) = client.now_playing(&s).await {
-                if fate == Fate::KeyRefused {
+                if matches!(fate, Fate::KeyRefused | Fate::SignedOut) {
                     reply(Sent {
                         service,
                         batch: Vec::new(),
@@ -321,9 +351,9 @@ impl Sender {
         });
     }
 
-    /// Sends `s`, or queues it while the key is refused.
+    /// Sends `s`, or queues it while nothing is sent.
     fn scrobble(&mut self, s: PendingScrobble) {
-        if self.refused {
+        if self.stopped() {
             self.queue.push(s);
             self.save();
         } else {
@@ -332,10 +362,14 @@ impl Sender {
     }
 
     fn flush(&mut self) {
-        if self.flushing || self.refused {
+        if self.flushing || self.stopped() {
             return;
         }
-        let batch = self.queue.take_batch(unix(SystemTime::now()));
+        let batch = match self.service {
+            Service::Lastfm => self.queue.take_batch(unix(SystemTime::now())),
+            // ListenBrainz takes listens of any age.
+            Service::ListenBrainz => self.queue.take_batch_any_age(),
+        };
         if batch.is_empty() {
             return;
         }
@@ -348,9 +382,9 @@ impl Sender {
         self.send(batch, true);
     }
 
-    /// A failed batch goes (back) into the queue. `true` when this reply is the first to
-    /// say the key is refused.
-    fn sent(&mut self, sent: Sent) -> bool {
+    /// A failed batch goes (back) into the queue. `Some` when this reply is the first to
+    /// say the key is refused or the session ended.
+    fn sent(&mut self, sent: Sent) -> Option<Fate> {
         let name = self.service.name();
         if sent.flush {
             self.flushing = false;
@@ -364,20 +398,23 @@ impl Sender {
                     self.flush();
                 }
             }
-            Err((Fate::KeyRefused, e)) => {
-                if sent.batch.is_empty() {
-                    log!("{name} refused the API key ({e}); no more calls with it");
+            Err((fate @ (Fate::KeyRefused | Fate::SignedOut), e)) => {
+                let what = if fate == Fate::KeyRefused {
+                    "refused the API key"
                 } else {
-                    log!(
-                        "{name} refused the API key ({e}); {} queued, no more calls with it",
-                        sent.batch.len()
-                    );
-                    for s in sent.batch {
-                        self.queue.push(s);
-                    }
-                    self.save();
-                }
-                return !std::mem::replace(&mut self.refused, true);
+                    "ended the session"
+                };
+                log!(
+                    "{name} {what} ({e}); {} queued, no more calls this run",
+                    sent.batch.len()
+                );
+                self.keep(sent.batch, sent.flush);
+                let flag = if fate == Fate::KeyRefused {
+                    &mut self.refused
+                } else {
+                    &mut self.signed_out
+                };
+                return (!std::mem::replace(flag, true)).then_some(fate);
             }
             Err((Fate::Drop, e)) => {
                 // A permanent rejection would otherwise block the queue for 14 days. The
@@ -396,18 +433,26 @@ impl Sender {
                     "{name} scrobble failed ({e}); {} queued for later",
                     sent.batch.len()
                 );
-                if sent.flush {
-                    // The oldest, so back at the front, in order.
-                    self.queue.put_back(sent.batch);
-                } else {
-                    for s in sent.batch {
-                        self.queue.push(s);
-                    }
-                }
-                self.save();
+                self.keep(sent.batch, sent.flush);
             }
         }
-        false
+        None
+    }
+
+    /// Queues a batch that wasn't taken, and saves the queue. A batch from the queue goes
+    /// back at the front, where the oldest are, in order.
+    fn keep(&mut self, batch: Vec<PendingScrobble>, from_queue: bool) {
+        if batch.is_empty() {
+            return;
+        }
+        if from_queue {
+            self.queue.put_back(batch);
+        } else {
+            for s in batch {
+                self.queue.push(s);
+            }
+        }
+        self.save();
     }
 
     fn send(&self, batch: Vec<PendingScrobble>, flush: bool) {
@@ -488,7 +533,7 @@ impl Scrobblers {
 
     /// Whether either enabled service has scrobbles waiting in its offline queue to retry.
     pub fn has_pending(&self) -> bool {
-        self.senders().any(|s| !s.refused && !s.queue.is_empty())
+        self.senders().any(|s| !s.stopped() && !s.queue.is_empty())
     }
 
     /// `track` started; `alt` is its stream's alternates (default if unknown).
@@ -536,17 +581,30 @@ impl Scrobblers {
         }
     }
 
-    /// A request's outcome; `Some` when it's the first to say Last.fm refused the key.
-    pub fn sent(&mut self, sent: Sent) -> Option<KeyRefusal> {
-        let sender = match sent.service {
+    /// A request's outcome; `Some` when it's the first to say Last.fm refused the key, or
+    /// that a service ended the session.
+    pub fn sent(&mut self, sent: Sent) -> Option<News> {
+        let service = sent.service;
+        let sender = match service {
             Service::Lastfm => self.lastfm.as_mut(),
             Service::ListenBrainz => self.listenbrainz.as_mut(),
         };
-        if !sender.is_some_and(|s| s.sent(sent)) {
-            return None;
+        match sender.and_then(|s| s.sent(sent))? {
+            Fate::SignedOut => Some(News::SignedOut(service)),
+            _ => {
+                let (fp, source) = self.lastfm_key.clone()?;
+                Some(News::KeyRefused(self.refuse(fp, source, true)))
+            }
         }
-        let (fp, source) = self.lastfm_key.clone()?;
-        Some(self.refuse(fp, source, true))
+    }
+
+    /// Whether `service` ended the session or refused the token this run.
+    pub fn signed_out(&self, service: Service) -> bool {
+        let sender = match service {
+            Service::Lastfm => self.lastfm.as_ref(),
+            Service::ListenBrainz => self.listenbrainz.as_ref(),
+        };
+        sender.is_some_and(|s| s.signed_out)
     }
 
     /// Last.fm refused the key with `fingerprint` (the sign-in's calls, or a scrobble's):
@@ -858,10 +916,10 @@ mod tests {
         let refusal = s.sent(sent);
         assert_eq!(
             refusal,
-            Some(KeyRefusal {
+            Some(News::KeyRefused(KeyRefusal {
                 builtin: true,
                 tell: true
-            })
+            }))
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(queued(&paths), 1, "the refused scrobble stays queued");
@@ -903,10 +961,10 @@ mod tests {
         let refusal = s.sent(sent);
         assert_eq!(
             refusal,
-            Some(KeyRefusal {
+            Some(News::KeyRefused(KeyRefusal {
                 builtin: true,
                 tell: true
-            })
+            }))
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(queued(&paths), 0, "now playing is not queued");
@@ -918,6 +976,38 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(queued(&paths), 1);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The session was revoked on last.fm: the scrobble stays queued, nothing more is sent
+    /// this run, and the Settings card hears it once.
+    #[tokio::test]
+    async fn an_ended_session_keeps_the_scrobbles_and_stops_the_calls() {
+        let home = crate::test_home("lastfm-session-ended");
+        let paths = Paths::from_home(&home);
+        let (url, calls) = stub_server(
+            "403 Forbidden",
+            "application/json",
+            r#"{"message":"Invalid session key - Please re-authenticate","error":9}"#,
+        );
+        let (mut s, rx) = connected(&paths, "k", KeySource::User, &url);
+
+        s.scrobble(&track(1), SystemTime::now());
+        let (sent, _rx) = tokio::task::spawn_blocking(move || (rx.recv().unwrap(), rx))
+            .await
+            .unwrap();
+        assert_eq!(s.sent(sent), Some(News::SignedOut(Service::Lastfm)));
+        assert!(s.signed_out(Service::Lastfm) && !s.signed_out(Service::ListenBrainz));
+        assert_eq!(queued(&paths), 1);
+
+        s.now_playing(&track(2), Alternates::default());
+        s.scrobble(&track(2), SystemTime::now());
+        s.flush();
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(queued(&paths), 2);
+        assert!(!s.has_pending(), "no retries while signed out");
+        assert!(s.lastfm_waiting().is_none(), "not a refused key");
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -945,7 +1035,10 @@ mod tests {
         // Saved again as the user's own: off the list; the
         // built-in key stays on it. The file has fingerprints only.
         s.forgive(" user-key ");
-        assert!(!s.forgive_fingerprint(&fingerprint("user-key")), "already off");
+        assert!(
+            !s.forgive_fingerprint(&fingerprint("user-key")),
+            "already off"
+        );
         let stored = Refused::load(&paths);
         assert!(!stored.has(&fingerprint("user-key")));
         assert!(stored.has(&fingerprint("built-in")));
@@ -1018,7 +1111,10 @@ mod tests {
         let mut kept = OfflineQueue::load(&path);
         assert_eq!(kept.len(), 120);
         let first = kept.take_batch(unix(SystemTime::now()));
-        assert_eq!(first[0].track, "Song 0", "the failed batch went to the back");
+        assert_eq!(
+            first[0].track, "Song 0",
+            "the failed batch went to the back"
+        );
         assert!(s.has_pending());
         let _ = std::fs::remove_dir_all(home);
     }

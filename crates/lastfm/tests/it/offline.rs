@@ -74,3 +74,25 @@ fn offline_drops_old_and_batches_50() {
     assert!(returned.iter().all(|s| now - s.timestamp < 14 * DAY));
     assert!(queue.is_empty());
 }
+
+#[test]
+fn listenbrainz_batches_keep_old_listens_and_the_queue_is_capped() {
+    let now = 1_800_000_000;
+    let mut queue = OfflineQueue::default();
+    queue.push(pending(0, now - 90 * DAY));
+    assert_eq!(
+        queue.take_batch_any_age().len(),
+        1,
+        "a 90-day-old listen is kept"
+    );
+
+    for i in 0..featherplay_lastfm::MAX_QUEUED as i64 + 5 {
+        queue.push(pending(i, now));
+    }
+    assert_eq!(queue.len(), featherplay_lastfm::MAX_QUEUED);
+    assert_eq!(
+        queue.take_batch_any_age()[0],
+        pending(5, now),
+        "the oldest went"
+    );
+}

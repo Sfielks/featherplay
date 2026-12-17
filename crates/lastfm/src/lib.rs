@@ -7,5 +7,5 @@ mod offline;
 mod sign;
 
 pub use client::{LastFm, LastFmError, MAX_BATCH};
-pub use offline::{OfflineQueue, PendingScrobble};
+pub use offline::{MAX_QUEUED, OfflineQueue, PendingScrobble};
 pub use sign::api_sig;

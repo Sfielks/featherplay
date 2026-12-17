@@ -12,63 +12,75 @@ msgstr ""
 msgid "No sound output found. Connect speakers or headphones."
 msgstr "[No sound output found. Connect speakers or headphones.]"
 
-#: ../../crates/controller/src/controller/account.rs:355
+#: ../../crates/controller/src/controller/account.rs:365
 msgid "Your API key is saved. Connect to sign in to Last.fm with it."
 msgstr "[Your API key is saved. Connect to sign in to Last.fm with it.]"
 
-#: ../../crates/controller/src/controller/account.rs:357
+#: ../../crates/controller/src/controller/account.rs:367
 msgid "Using featherplay's API key again. Connect to sign in."
 msgstr "[Using featherplay's API key again. Connect to sign in.]"
 
-#: ../../crates/controller/src/controller/account.rs:358
+#: ../../crates/controller/src/controller/account.rs:368
 msgid "Your API key is removed. Last.fm needs one to connect."
 msgstr "[Your API key is removed. Last.fm needs one to connect.]"
 
-#: ../../crates/controller/src/controller/account.rs:366
+#: ../../crates/controller/src/controller/account.rs:376
 msgid "Saving the API key failed: {}"
 msgstr "[Saving the API key failed: {}]"
 
-#: ../../crates/controller/src/controller/account.rs:377
+#: ../../crates/controller/src/controller/account.rs:387
 msgid "Connected as {}. Listens go to your ListenBrainz profile."
 msgstr "[Connected as {}. Listens go to your ListenBrainz profile.]"
 
-#: ../../crates/controller/src/controller/account.rs:493
+#: ../../crates/controller/src/controller/account.rs:472
+msgid ""
+"Last.fm ended featherplay's session, so your scrobbles are kept here for "
+"now. Connect again to send them."
+msgstr "[Last.fm ended featherplay's session, so your scrobbles are kept here for now. Connect again to send them.]"
+
+#: ../../crates/controller/src/controller/account.rs:476
+msgid ""
+"ListenBrainz refused your token, so your listens are kept here for now. Add "
+"a new token to send them."
+msgstr "[ListenBrainz refused your token, so your listens are kept here for now. Add a new token to send them.]"
+
+#: ../../crates/controller/src/controller/account.rs:527
 msgid "The browser didn't open: {}"
 msgstr "[The browser didn't open: {}]"
 
-#: ../../crates/controller/src/controller/account.rs:525
+#: ../../crates/controller/src/controller/account.rs:559
 msgid "Saving the session failed: {}"
 msgstr "[Saving the session failed: {}]"
 
-#: ../../crates/controller/src/controller/account.rs:531
+#: ../../crates/controller/src/controller/account.rs:565
 msgid ""
 "Last.fm hasn't been approved yet. Approve featherplay in the browser, then "
 "try again."
 msgstr "[Last.fm hasn't been approved yet. Approve featherplay in the browser, then try again.]"
 
-#: ../../crates/controller/src/controller/account.rs:536
+#: ../../crates/controller/src/controller/account.rs:570
 msgid "That approval expired. Connect again."
 msgstr "[That approval expired. Connect again.]"
 
-#: ../../crates/controller/src/controller/account.rs:593
+#: ../../crates/controller/src/controller/account.rs:627
 msgid "Saving the token failed: {}"
 msgstr "[Saving the token failed: {}]"
 
-#: ../../crates/controller/src/controller/account.rs:626
+#: ../../crates/controller/src/controller/account.rs:660
 msgid ""
 "ListenBrainz didn't accept that token. Copy it again from listenbrainz.org/"
 "settings."
 msgstr "[ListenBrainz didn't accept that token. Copy it again from listenbrainz.org/settings.]"
 
-#: ../../crates/controller/src/controller/account.rs:631
+#: ../../crates/controller/src/controller/account.rs:665
 msgid "Couldn't reach ListenBrainz. Check the connection and try again."
 msgstr "[Couldn't reach ListenBrainz. Check the connection and try again.]"
 
-#: ../../crates/controller/src/controller/account.rs:652
+#: ../../crates/controller/src/controller/account.rs:686
 msgid "Couldn't reach Last.fm. Check the connection and try again."
 msgstr "[Couldn't reach Last.fm. Check the connection and try again.]"
 
-#: ../../crates/controller/src/controller/account.rs:654
+#: ../../crates/controller/src/controller/account.rs:688
 msgid "Last.fm said: {0} ({1})"
 msgstr "[Last.fm said: {0} ({1})]"
 
@@ -120,13 +132,13 @@ msgstr "[{} radio]"
 msgid "Autoplay"
 msgstr "[Autoplay]"
 
-#: ../../crates/controller/src/scrobbler.rs:90
+#: ../../crates/controller/src/scrobbler.rs:95
 msgid ""
 "Last.fm refused featherplay's key. Add your own API key under API settings, "
 "or use ListenBrainz below."
 msgstr "[Last.fm refused featherplay's key. Add your own API key under API settings, or use ListenBrainz below.]"
 
-#: ../../crates/controller/src/scrobbler.rs:93
+#: ../../crates/controller/src/scrobbler.rs:98
 msgid ""
 "Last.fm refused this API key. Check it under API settings, or use "
 "ListenBrainz below."

@@ -208,6 +208,11 @@ Notable changes to featherplay, newest first. The format follows
   401 to 403 without Last.fm's own error code counted as Last.fm refusing the API key, and
   with featherplay's built-in key nothing cleared it. Only Last.fm's own refusals count now,
   and Connect asks Last.fm again with a key it refused before.
+- **A Last.fm session or ListenBrainz token that stops working now shows in Settings**: when
+  Last.fm ends featherplay's session, or ListenBrainz refuses the token, its row says so and
+  offers Connect or Add token, and the scrobbles wait for it instead of being retried in vain
+  until they aged out. ListenBrainz's queue keeps listens of any age (up to 20,000), since
+  ListenBrainz takes them.
 
 ## [0.10.2] - 2026-12-14
 

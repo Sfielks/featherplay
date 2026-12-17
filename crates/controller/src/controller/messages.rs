@@ -12,7 +12,7 @@ use super::{
     Controller, UiEvent, account, client, no_sound_output, notice, playing_from, source,
     stream_info, streams,
 };
-use crate::scrobbler::Sent;
+use crate::scrobbler::{News, Sent};
 use crate::updates;
 
 /// Results of background work.
@@ -301,8 +301,10 @@ impl Controller {
                 return;
             }
             Msg::Scrobbled(sent) => {
-                if let Some(refusal) = self.scrobblers.sent(sent) {
-                    self.key_refused(refusal);
+                match self.scrobblers.sent(sent) {
+                    Some(News::KeyRefused(refusal)) => self.key_refused(refusal),
+                    Some(News::SignedOut(service)) => self.scrobbler_signed_out(service),
+                    None => {}
                 }
                 return;
             }

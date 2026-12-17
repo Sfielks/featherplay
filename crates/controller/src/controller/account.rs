@@ -49,8 +49,8 @@ use super::{Controller, Msg, UiEvent};
 use crate::catalog::Source;
 use crate::presence::{self, Presence};
 use crate::scrobbler::{
-    KeyRefusal, KeySource, LastfmKeys, Scrobblers, build_keys, fingerprint, key_refused_text,
-    lastfm_keys,
+    KeyRefusal, KeySource, LastfmKeys, Scrobblers, Service, build_keys, fingerprint,
+    key_refused_text, lastfm_keys,
 };
 
 /// A cookie header. Its `Debug` never shows the value.
@@ -327,23 +327,31 @@ impl Controller {
                 listenbrainz,
             } => {
                 if self.account.lastfm_token.is_none() {
-                    let status = if lastfm_session {
-                        LastfmStatus::SignedIn
+                    if self.scrobblers.signed_out(Service::Lastfm) {
+                        self.scrobbler_signed_out(Service::Lastfm);
                     } else {
-                        LastfmStatus::SignedOut
-                    };
-                    self.lastfm_event(status, None);
+                        let status = if lastfm_session {
+                            LastfmStatus::SignedIn
+                        } else {
+                            LastfmStatus::SignedOut
+                        };
+                        self.lastfm_event(status, None);
+                    }
                 }
                 (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LastfmKeys {
                     custom: custom_keys,
                 }));
                 self.account.listenbrainz = listenbrainz;
-                let lb = if listenbrainz {
-                    ListenBrainzStatus::SignedIn
+                if self.scrobblers.signed_out(Service::ListenBrainz) {
+                    self.scrobbler_signed_out(Service::ListenBrainz);
                 } else {
-                    ListenBrainzStatus::SignedOut
-                };
-                self.listenbrainz_event(lb, None);
+                    let lb = if listenbrainz {
+                        ListenBrainzStatus::SignedIn
+                    } else {
+                        ListenBrainzStatus::SignedOut
+                    };
+                    self.listenbrainz_event(lb, None);
+                }
             }
             AccountMsg::LastfmKeysSaved(Ok(custom)) => {
                 log!(
@@ -452,6 +460,21 @@ impl Controller {
         self.refusal_notice();
         if refusal.tell {
             (self.ui.events)(UiEvent::LastfmKeyRefused);
+        }
+    }
+
+    /// `service` ended the session (Last.fm) or refused the token (ListenBrainz): its row
+    /// shows it signed out, with what to do; its scrobbles wait in its queue.
+    pub(super) fn scrobbler_signed_out(&self, service: Service) {
+        match service {
+            Service::Lastfm => self.lastfm_event(
+                LastfmStatus::SignedOut,
+                Some(tr!("Last.fm ended featherplay's session, so your scrobbles are kept here for now. Connect again to send them.").into()),
+            ),
+            Service::ListenBrainz => self.listenbrainz_event(
+                ListenBrainzStatus::SignedOut,
+                Some(tr!("ListenBrainz refused your token, so your listens are kept here for now. Add a new token to send them.").into()),
+            ),
         }
     }
 
