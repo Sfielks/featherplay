@@ -59,3 +59,10 @@ test("/credits credits the handwriting's face, with its licence beside the font"
   expect(res.status()).toBe(200);
   expect(await res.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
 });
+
+test("/join: the card names the friend's room, with the code from the link", async ({ page }) => {
+  await page.goto("/join#ABCD-2345");
+  const card = page.getByRole("region", { name: "Your room" });
+  await expect(card).toBeVisible();
+  await expect(card.locator("[data-join-code]")).toHaveText("ABCD-2345");
+});
