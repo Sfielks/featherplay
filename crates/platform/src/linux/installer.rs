@@ -15,12 +15,25 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Waits for the process `$1` to end, a tenth of a second at a time and 30 s at most, then
-/// runs the rest of its arguments. A program that outlives the wait starts anyway, and then
-/// finds the old copy still running (`instance`).
-const WAIT_THEN_RUN: &str = r#"pid=$1; shift; n=0
-while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
-exec "$@""#;
+/// Waits for the process `$1` to end, then runs the rest of its arguments: a tenth of a second
+/// at a time for the first `fast` tenths, then a second at a time for `slow` seconds more. A
+/// copy started while the old one still runs hands over to it (`instance`) and exits, and if
+/// the old one then quits (a slow last save on a stalled disk), no featherplay is left: so the
+/// wait goes on for minutes, at a second a step once it's long. A program that outlives even
+/// that starts anyway.
+fn wait_then_run(fast: u32, slow: u32) -> String {
+    format!(
+        r#"pid=$1; shift; n=0
+while kill -0 "$pid" 2>/dev/null && [ "$n" -lt {fast} ]; do sleep 0.1; n=$((n + 1)); done
+n=0
+while kill -0 "$pid" 2>/dev/null && [ "$n" -lt {slow} ]; do sleep 1; n=$((n + 1)); done
+exec "$@""#
+    )
+}
+
+/// `wait_then_run`'s waits: 30 s in tenths, then 4.5 minutes in seconds.
+const WAIT_FAST: u32 = 300;
+const WAIT_SLOW: u32 = 270;
 
 /// The AppImage this process runs from, if it can be replaced: the runtime's `APPIMAGE`, an
 /// absolute path to a file in a folder this user may write, with this program inside the
@@ -156,7 +169,7 @@ fn unescape(field: &str) -> Vec<u8> {
 }
 
 /// Starts the program `command()` names, with its arguments and environment, once this
-/// process has ended (`WAIT_THEN_RUN`), so that it doesn't find this copy still running. It
+/// process has ended (`wait_then_run`), so that it doesn't find this copy still running. It
 /// runs in a process group of its own, which outlives this one and the terminal it was
 /// started from.
 pub fn start_setup(command: impl Fn() -> Command) -> io::Result<()> {
@@ -164,9 +177,13 @@ pub fn start_setup(command: impl Fn() -> Command) -> io::Result<()> {
 }
 
 fn start_after(pid: u32, command: &Command) -> io::Result<()> {
+    start_after_waiting(pid, command, WAIT_FAST, WAIT_SLOW)
+}
+
+fn start_after_waiting(pid: u32, command: &Command, fast: u32, slow: u32) -> io::Result<()> {
     let mut sh = Command::new("/bin/sh");
     sh.arg("-c")
-        .arg(WAIT_THEN_RUN)
+        .arg(wait_then_run(fast, slow))
         .arg("featherplay-restart")
         .arg(pid.to_string())
         .arg(command.get_program())
@@ -308,6 +325,46 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(fs::read_to_string(&mark).unwrap(), "after");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Past the quick wait the old copy is still waited for, a second at a time, so the new one
+    /// doesn't start into it; and past the long one it starts anyway.
+    #[test]
+    fn the_program_waits_on_past_the_quick_wait() {
+        let dir = scratch("start-after-long");
+        let mark = dir.join("started");
+        let command = || {
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c").arg(r#": > "$1""#).arg("sh").arg(&mark);
+            command
+        };
+        let mut waited = Command::new("sleep").arg("30").spawn().unwrap();
+        // 0.2 s quick, then up to 5 s more.
+        start_after_waiting(waited.id(), &command(), 2, 5).unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(
+            !mark.exists(),
+            "started after the quick wait, into the old copy"
+        );
+        waited.kill().unwrap();
+        waited.wait().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !mark.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(mark.exists(), "didn't start once the old copy ended");
+
+        fs::remove_file(&mark).unwrap();
+        let mut stuck = Command::new("sleep").arg("30").spawn().unwrap();
+        start_after_waiting(stuck.id(), &command(), 1, 1).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !mark.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(mark.exists(), "didn't start after the long wait");
+        stuck.kill().unwrap();
+        stuck.wait().unwrap();
         fs::remove_dir_all(&dir).unwrap();
     }
 }

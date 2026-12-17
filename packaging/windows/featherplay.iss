@@ -434,6 +434,39 @@ begin
   Result := '';
 end;
 
+// An update featherplay started has quit featherplay, and only an install that finishes
+// starts it again (the second [Run] entry). One that stops before that (a file it can't
+// replace, a full disk: silent, it answers its own Abort) starts the copy that's still
+// installed, which then tells of the update that didn't install and offers Try again
+// (crates/controller/src/updates.rs), rather than leaving no featherplay at all.
+var
+  UpdateFinished: Boolean;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssDone then
+    UpdateFinished := True;
+end;
+
+procedure DeinitializeSetup();
+var
+  Exe: String;
+  Code: Integer;
+begin
+  if UpdateFinished or not Relaunch() then
+    Exit;
+  try
+    Exe := ExpandConstant('{app}\featherplay.exe');
+  except
+    Exit;
+  end;
+  if FileExists(Exe) then begin
+    Log('The update didn''t finish; starting the installed featherplay again.');
+    if not ShellExec('', Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code) then
+      Log('Starting it failed: ' + SysErrorMessage(Code));
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   case CurUninstallStep of

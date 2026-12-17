@@ -717,14 +717,17 @@ signature (`SHA256SUMS.txt.minisig`) by one of the two public keys built into th
 signature's trusted comment must name that version. If anything is missing or wrong, the
 release is only announced, never installed. "Restart to update" runs the setup silently
 with `/RELAUNCH`. The setup closes featherplay and starts the new version
-(`packaging/windows/featherplay.iss`). A Scoop install is told the Scoop command instead.
+(`packaging/windows/featherplay.iss`); a setup that stops before it finishes starts the copy
+still installed (`DeinitializeSetup`), which tells of the update that didn't install. A Scoop
+install is told the Scoop command instead.
 
 On Linux, a copy that runs from an AppImage (the runtime's `APPIMAGE`, in a folder the user
 may write: `platform::installer::appimage`) takes the installed copy's place. It downloads
 the release's `featherplay-<arch>.AppImage` and checks it the same way. "Restart to update"
 writes it beside the running AppImage, flushes it, gives it the old file's permissions and
 renames it over the old one (`platform::installer::replace_file`), then starts it once
-featherplay has quit. A copy from the `.tar.gz` only announces a new version, with the
+featherplay has quit (waiting up to 5 minutes for that: started while the old copy still
+runs, it would hand over to it and exit). A copy from the `.tar.gz` only announces a new version, with the
 release's page. A copy the `.deb` or `.rpm` installed, which a package manager owns and the
 app can't replace, downloads the newer package of its own format and architecture
 (`install::package_name`) the same way, into `{cache}/updates/`, and offers "Install update"

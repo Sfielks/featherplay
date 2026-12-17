@@ -312,6 +312,11 @@ Notable changes to featherplay, newest first. The format follows
 - **A position past the song's end from Windows' media controls no longer skips the song**: an
   app or a Stream Deck plugin asking for a negative position made featherplay jump to the end
   and start the next song. Such a request is now ignored.
+- **An update that doesn't finish no longer leaves you without featherplay**: on Windows, a
+  setup that stopped partway (a file it couldn't replace, a full disk) left nothing running;
+  it now starts the copy still installed, which says the update didn't install and offers Try
+  again. On Linux, the new AppImage waits for the old copy to quit for up to 5 minutes, not
+  30 seconds, so a slow last save doesn't leave neither running.
 
 ## [0.10.2] - 2026-12-14
 
