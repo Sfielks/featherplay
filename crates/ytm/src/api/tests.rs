@@ -358,6 +358,19 @@ async fn no_page_is_asked_for_once_the_reader_has_stopped() {
     assert_eq!(follow_mix(true).await, ["page 5", "1 pages"]);
 }
 
+/// Liked songs' later pages are the account's own, as its first page is: an account read,
+/// so a guest is told to sign in without a request (a catalogue read would send one).
+#[tokio::test]
+async fn liked_songs_pages_after_the_first_are_account_reads() {
+    let (_, rest) =
+        convert::playlist_first(&mix_pages()[0], &PlaylistId("VLLM".into())).expect("first page");
+    let guest = YtMusic::guest().unwrap();
+    let read = guest
+        .playlist_rest(rest.expect("more pages"), |_| ControlFlow::Continue(()))
+        .await;
+    assert_eq!(read, Err(ApiError::SignInRequired));
+}
+
 /// A move goes as the web player sends a dragged song: `ACTION_MOVE_VIDEO_BEFORE` with the
 /// entry and the one it now comes before, or no successor for the end of the list; several
 /// moves are that many actions, in order, in one request, to the bare playlist id.

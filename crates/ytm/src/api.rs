@@ -536,8 +536,24 @@ impl YtMusic {
         let query = playlist_query(id);
         let base = Post::of(&query);
         let base = &base;
-        let fetch = move |token: String| self.raw_post(base.next(token));
+        let liked = convert::bare_playlist_id(&id.0) == "LM";
+        let fetch = move |token: String| self.playlist_page(base, liked, token);
         follow_playlist(first, rest, fetch, &mut each).await
+    }
+
+    /// A playlist page after the first, by its continuation `token`: Liked songs' (`liked`)
+    /// as an account read, as its first page is (`playlist_first`), any other's as a
+    /// catalogue read. Boxed (`raw_post`).
+    fn playlist_page<'a>(
+        &'a self,
+        base: &'a Post<'a>,
+        liked: bool,
+        token: String,
+    ) -> Boxed<'a, String> {
+        if !liked {
+            return self.raw_post(base.next(token));
+        }
+        Box::pin(async move { self.account_read(&base.next(token)).await })
     }
 
     /// A playlist's first page, one request: its header and songs, and where the list goes
@@ -579,7 +595,8 @@ impl YtMusic {
         let query = playlist_query(rest.id());
         let base = Post::of(&query);
         let base = &base;
-        let fetch = move |token: String| self.raw_post(base.next(token));
+        let liked = convert::bare_playlist_id(&rest.id().0) == "LM";
+        let fetch = move |token: String| self.playlist_page(base, liked, token);
         follow_rest(rest, fetch, &mut each).await
     }
 
