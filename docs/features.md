@@ -109,7 +109,9 @@ Every feature, with its keys and where its setting is. The
   after the one lit). One click moves the lines; a second on a line 30 seconds or more away
   also sets their speed (up to 20 % slower or faster), and more clicks even out a click a
   little early or late; clicking a line again replaces its click. The bar shows the fit
-  ("2.2 s later · 5 % slower"); Done or `Esc` ends it, Reset puts the song back on time.
+  ("2.2 s later · 5 % slower"); Done or `Esc` ends it, as does leaving the full view
+  (another page, the cover view, karaoke or leaving immersive mode), the clicks kept. Reset
+  puts the song back on time.
   The fit is kept for the song, the menu's half-second steps still move it, and every place
   the lines show follows it (the mini player, desktop lyrics, karaoke, words timed by the
   word). A version's words shown untimed because they were timed for the original can be

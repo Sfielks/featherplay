@@ -219,3 +219,28 @@ fn a_versions_untimed_lines_show_timed_once_synced_by_tapping() {
         "{choice:?} vs {offset}"
     );
 }
+
+#[test]
+fn tapping_ends_when_the_full_view_leaves_the_screen_and_keeps_the_taps() {
+    fixture_lyrics();
+    let scene = scene(LyricsState::Synced);
+    let data = scene.ui.global::<LyricsData>();
+
+    // Another page: the mode ends as on Done, the tap kept for the song.
+    start_tapping(&scene);
+    seek_to(&scene, 12.02);
+    press(&scene, "Line 1 sung here");
+    scene.open("home").expect("home");
+    advance_ms(&scene, 300);
+    assert!(!data.get_tap_mode(), "still tapping on another page");
+    assert!(saved(&scene, |c| c.tapped).tapped, "the tap wasn't kept");
+
+    // Back on the full view, then the cover view: it ends too.
+    scene.open("now-playing").expect("now playing");
+    scene.settle();
+    assert!(data.get_shown(), "Now playing didn't open on the lyrics");
+    start_tapping(&scene);
+    data.invoke_toggle_view();
+    advance_ms(&scene, 300);
+    assert!(!data.get_tap_mode(), "still tapping on the cover view");
+}
