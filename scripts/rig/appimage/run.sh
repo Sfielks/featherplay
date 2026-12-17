@@ -2,7 +2,8 @@
 # The AppImage rig's tests, run as an unprivileged user inside a distribution's container
 # (container.sh), or directly on a Linux machine. Each run gets a fresh $HOME, so the app
 # uses its default XDG folders. Every AppImage starts with --appimage-extract-and-run (no
-# FUSE) and --timing (`first_frame_ms=<n>` on stderr once the window has drawn).
+# FUSE), and every copy with --timing (`first_frame_ms=<n>` on stderr once the window has
+# drawn).
 #
 #   start    the release AppImage, signed out and offline: the first frame, then SIGTERM;
 #            exit code 0 and the close line in its log.
@@ -17,6 +18,10 @@
 #            (update.txt), and it must quit with 0, the file must be the newer AppImage (its
 #            sha256, its mode, executable), and the newer version must start from it; then
 #            SIGTERM.
+#   package  the copy the .deb or .rpm installed (container.sh installs it as root first;
+#            not a default test): `featherplay --version`, then as `start`, from the PATH;
+#            its log must say it's a package's copy (the updater links to the newer
+#            package instead of replacing itself).
 #
 # Results: one PASS/FAIL/SKIP line per test in $OUT/results.txt, and every log in $OUT. The
 # exit code is 1 if anything failed.
@@ -26,7 +31,8 @@
 # server/ and keys/ (release.sh), scripts/ (this folder), tone-10s.m4a, and fixtures/ (the
 # recorded API responses, crates/ytm/tests/fixtures: the test build looks for them in the
 # source tree it was built from unless FEATHERPLAY_FIXTURES_DIR names them).
-# Set RIG_TESTS to run only some ("start play update"); container.sh sets RIG_OFFLINE=1.
+# Set RIG_TESTS to run only some, or the package test too ("start play update package");
+# container.sh sets RIG_OFFLINE=1.
 set -uo pipefail
 
 rig=${RIG:-/rig}
@@ -88,6 +94,7 @@ say "display $DISPLAY; sound: ${sound:-none}"
 
 cleanup() {
     pkill -TERM -u "$(id -u)" -f '/appimage_extracted_[0-9a-f]*/AppRun' 2>/dev/null
+    pkill -TERM -u "$(id -u)" -x featherplay 2>/dev/null
     [ -n "${server_pid:-}" ] && kill "$server_pid" 2>/dev/null
     [ -n "$null_module" ] && pa unload-module "$null_module" 2>/dev/null
     [ -n "$pulse" ] && kill "$pulse" 2>/dev/null
@@ -111,17 +118,23 @@ fresh_home() {
 # The log of the run whose home is $1.
 log_of() { find "$1" -name featherplay.log -print -quit 2>/dev/null; }
 
-# start <test> <home> <AppImage> [VAR=value...]: starts it in the background; sets RT (the
-# AppImage runtime's pid, whose exit code is the app's) and APP (the program's pid).
+# start <test> <home> <AppImage or program> [VAR=value...]: starts it in the background;
+# sets RT (the AppImage runtime's pid, whose exit code is the app's) and APP (the program's
+# pid). A program that isn't an AppImage is both.
 start() {
     local t=$1 h=$2 img=$3
     shift 3
     # Nothing of an earlier run's.
     rm -f "$out/$t".* "$out/$t"-*
-    env HOME="$h" "$@" "$img" --appimage-extract-and-run --timing \
-        >"$out/$t.stdout" 2>"$out/$t.stderr" &
+    local args=(--timing)
+    [[ $img == *.AppImage ]] && args=(--appimage-extract-and-run --timing)
+    env HOME="$h" "$@" "$img" "${args[@]}" >"$out/$t.stdout" 2>"$out/$t.stderr" &
     RT=$!
     APP=
+    if [[ $img != *.AppImage ]]; then
+        APP=$RT
+        return
+    fi
     for _ in $(seq 100); do
         APP=$(pgrep -P "$RT" | head -1)
         [ -n "$APP" ] && break
@@ -206,6 +219,43 @@ test_start() {
         result FAIL start "exit code 0, but no close line in the log"
     else
         result PASS start "first frame in $ms ms, signed out${RIG_OFFLINE:+ with no network}; SIGTERM: exit 0"
+    fi
+}
+
+# ----- package -------------------------------------------------------------------------
+
+test_package() {
+    local bin h ms ff code version kind
+    bin=$(command -v featherplay) || { result FAIL package "no featherplay on the PATH"; return; }
+    version=$("$bin" --version 2>&1)
+    if ! [[ $version =~ ^featherplay\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        result FAIL package "--version printed '$version'"
+        return
+    fi
+    h=$(fresh_home package)
+    start package "$h" "$bin"
+    ms=$(first_frame package)
+    ff=$?
+    if [ "$ff" != 0 ]; then
+        stop
+        code=$?
+        keep package "$h"
+        result FAIL package "$(no_frame "$ff" "$code") (package.stderr, package.log)"
+        return
+    fi
+    sleep 2
+    stop
+    code=$?
+    keep package "$h"
+    kind=$(sed -n 's/.*updates: this copy is //p' "$out/package.log" 2>/dev/null | head -1)
+    if [ "$code" != 0 ]; then
+        result FAIL package "first frame in $ms ms, but exit code $code after SIGTERM"
+    elif ! grep -q "$closed" "$out/package.log" 2>/dev/null; then
+        result FAIL package "exit code 0, but no close line in the log"
+    elif [[ $kind != Package* ]]; then
+        result FAIL package "the updater took it for '$kind', not a package's copy"
+    else
+        result PASS package "$bin ($version, $kind): first frame in $ms ms; SIGTERM: exit 0"
     fi
 }
 

@@ -4,7 +4,8 @@ name: Release
 # Cargo.toml (fat LTO, one codegen unit, strip, opt-level "z", the audio crates at 3) and the
 # `gpu` feature (the GPU renderer, Windows only), check
 # their size budget, package a per-user installer for each with Inno Setup, build the Linux
-# AppImage and .tar.gz (experimental; x86_64, and aarch64 tested automatically only), and
+# AppImage, .tar.gz, .deb and .rpm (experimental; x86_64, and aarch64 tested automatically
+# only), and
 # attach them all to a draft GitHub Release with their SHA256 checksums. Publishing the
 # draft stays a manual step.
 #
@@ -20,8 +21,8 @@ name: Release
 #   build-arm64  the ARM64 exe, built natively on windows-11-arm after test-arm64
 #   test-linux   the Linux suite, on ubuntu-24.04 and ubuntu-24.04-arm (the `ci` profile, as
 #                CI's `linux` job)
-#   build-linux  the AppImage and the .tar.gz, on ubuntu-22.04 and ubuntu-22.04-arm after
-#                test-linux
+#   build-linux  the AppImage, the .tar.gz, the .deb and the .rpm, on ubuntu-22.04 and
+#                ubuntu-22.04-arm after test-linux
 #   package      the x64 exe, both installers (Inno runs on x64 only), the checksums
 #   publish      the draft release, from package's artifact (tags only)
 #
@@ -36,6 +37,10 @@ name: Release
 #   featherplay-x86_64.tar.gz                the same program as a plain archive
 #   featherplay-aarch64.AppImage             Linux, aarch64 (experimental, tested automatically
 #   featherplay-aarch64.tar.gz               only: CI's ARM64 runner, never by hand)
+#   featherplay_<version>_amd64.deb          the same program as a Debian/Ubuntu package, x86_64;
+#   featherplay_<version>_arm64.deb          and aarch64 (packaging/linux/build-packages.sh).
+#   featherplay-<version>.x86_64.rpm         Packages can't replace themselves: the app links to
+#   featherplay-<version>.aarch64.rpm        the newer one instead (updates/install.rs, `package`)
 #   <each of the above>.sha256               its `sha256sum` line (Scoop's autoupdate reads featherplay.exe.sha256)
 #   featherplay-<arch>.AppImage.zsync        for AppImageUpdate, which each AppImage's update
 #                                            information points to (x86_64 and aarch64)
@@ -318,7 +323,9 @@ jobs:
           persist-credentials: false
 
       # The headers the build needs (as in ci.yml), the checkers for the desktop entry and
-      # the metadata, and patchelf (build-linux.sh's AppImage libraries).
+      # the metadata, patchelf (build-linux.sh's AppImage libraries), and rpm for rpmbuild
+      # (build-packages.sh; the image's dpkg-deb makes the .deb). Their versions are the
+      # image's, which the run's log prints.
       - name: System packages
         run: |
           sudo apt-get update
@@ -326,7 +333,9 @@ jobs:
             pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
             libxi-dev libasound2-dev libdbus-1-dev \
-            desktop-file-utils appstream patchelf
+            desktop-file-utils appstream patchelf rpm
+          dpkg-deb --version | head -1
+          rpmbuild --version
 
       # Native to the runner, as in test-linux.
       - name: Rust toolchain
@@ -362,6 +371,8 @@ jobs:
             target/linux/featherplay-${{ matrix.arch }}.AppImage
             target/linux/featherplay-${{ matrix.arch }}.AppImage.zsync
             target/linux/featherplay-${{ matrix.arch }}.tar.gz
+            target/linux/featherplay_*.deb
+            target/linux/featherplay-*.${{ matrix.arch }}.rpm
           if-no-files-found: error
           retention-days: 7
 
@@ -468,7 +479,7 @@ jobs:
           name: featherplay-arm64-exe
           path: target/aarch64-pc-windows-msvc/release
 
-      # Every architecture's AppImage, .zsync and .tar.gz, from build-linux.
+      # Every architecture's AppImage, .zsync, .tar.gz, .deb and .rpm, from build-linux.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: featherplay-linux-*
@@ -511,19 +522,24 @@ jobs:
           cp "$ARM64_EXE" dist/featherplay-arm64.exe
           cp "target/installer/$setup" "target/installer/$setup_arm64" dist/
           cp target/linux/featherplay-*.AppImage target/linux/featherplay-*.AppImage.zsync \
-            target/linux/featherplay-*.tar.gz dist/
+            target/linux/featherplay-*.tar.gz target/linux/featherplay_*.deb \
+            target/linux/featherplay-*.rpm dist/
           cp THIRD_PARTY.md dist/
           cd dist
           linux=()
           zsync=()
           for arch in x86_64 aarch64; do
-            for f in "featherplay-$arch.AppImage" "featherplay-$arch.tar.gz" "featherplay-$arch.AppImage.zsync"; do
+            deb_arch=amd64
+            [ "$arch" = aarch64 ] && deb_arch=arm64
+            deb="featherplay_${VERSION}_$deb_arch.deb"
+            rpm="featherplay-$VERSION.$arch.rpm"
+            for f in "featherplay-$arch.AppImage" "featherplay-$arch.tar.gz" "featherplay-$arch.AppImage.zsync" "$deb" "$rpm"; do
               if [ ! -f "$f" ]; then
                 echo "::error::build-linux's $f is missing"
                 exit 1
               fi
             done
-            linux+=("featherplay-$arch.AppImage" "featherplay-$arch.tar.gz")
+            linux+=("featherplay-$arch.AppImage" "featherplay-$arch.tar.gz" "$deb" "$rpm")
             zsync+=("featherplay-$arch.AppImage.zsync")
           done
           files=(featherplay.exe "$setup" featherplay-arm64.exe "$setup_arm64" "${linux[@]}")
@@ -549,8 +565,9 @@ jobs:
             echo "Linux (experimental), for Ubuntu 22.04, Debian 12, Fedora 36 or newer:"
             echo
             echo "- \`featherplay-x86_64.AppImage\`: for x86_64 PCs. Make it executable and run it. It updates itself."
+            echo "- \`featherplay_${VERSION}_amd64.deb\` (Ubuntu, Debian) and \`featherplay-$VERSION.x86_64.rpm\` (Fedora): the same program as a package, installed with \`sudo apt install ./featherplay_${VERSION}_amd64.deb\` or \`sudo dnf install ./featherplay-$VERSION.x86_64.rpm\`. They tell you about updates and link to the newer package."
             echo "- \`featherplay-x86_64.tar.gz\`: the same program as plain files, with a README on installing it. It tells you about updates but doesn't install them."
-            echo "- \`featherplay-aarch64.AppImage\` and \`featherplay-aarch64.tar.gz\`: the same two for 64-bit ARM (aarch64). Experimental, tested automatically only."
+            echo "- \`featherplay-aarch64.AppImage\`, \`featherplay_${VERSION}_arm64.deb\`, \`featherplay-$VERSION.aarch64.rpm\` and \`featherplay-aarch64.tar.gz\`: the same for 64-bit ARM (aarch64). Experimental, tested automatically only."
             echo
             echo "SHA256:"
             echo
@@ -596,7 +613,8 @@ jobs:
           setup="featherplay-setup-$version.exe"
           setup_arm64="featherplay-setup-$version-arm64.exe"
           linux=()
-          for f in dist/featherplay-*.AppImage dist/featherplay-*.tar.gz; do
+          for f in dist/featherplay-*.AppImage dist/featherplay-*.tar.gz dist/featherplay_*.deb \
+            dist/featherplay-*.rpm; do
             linux+=("$f" "$f.sha256")
           done
           linux+=(dist/featherplay-*.AppImage.zsync)

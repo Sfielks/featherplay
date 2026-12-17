@@ -61,7 +61,10 @@ Windows `check` job runs the debug frame-cost tests too, since `Cargo.toml` and 
 changed). Its Linux rigs include `linux-rig-appimage.yml`'s `bare` job: the release AppImage on a bare
 Ubuntu 22.04 with no network, D-Bus or keyring, as the AppImage catalog tests it, which must
 show its window within 30 s. A red `bare` usually means the AppImage needs a library it
-doesn't carry (`bundled` in `packaging/linux/build-linux.sh`).
+doesn't carry (`bundled` in `packaging/linux/build-linux.sh`). Its `distros` jobs also
+install the `.deb` on Ubuntu and Debian and the `.rpm` on Fedora, start them and remove
+them (`scripts/rig/appimage/package.sh`); a red one there usually means a dependency's name
+(`build-packages.sh`) doesn't exist on that distribution.
 
 ## 3. Tag
 
@@ -86,9 +89,14 @@ which fails if the binary is over 37 MB or needs a glibc newer than 2.35), and c
 - `featherplay-x86_64.tar.gz` and `featherplay-x86_64.tar.gz.sha256` (Linux)
 - `featherplay-aarch64.AppImage` and `featherplay-aarch64.AppImage.sha256` (Linux, ARM64)
 - `featherplay-aarch64.tar.gz` and `featherplay-aarch64.tar.gz.sha256` (Linux, ARM64)
+- `featherplay_X.Y.Z_amd64.deb` and `featherplay-X.Y.Z.x86_64.rpm`, each with its `.sha256`
+  (Linux packages, `packaging/linux/build-packages.sh`)
+- `featherplay_X.Y.Z_arm64.deb` and `featherplay-X.Y.Z.aarch64.rpm`, each with its `.sha256`
+  (Linux packages, ARM64)
 - `featherplay-x86_64.AppImage.zsync`, for AppImageUpdate (the AppImage's update information points to it)
 - `featherplay-aarch64.AppImage.zsync`, the same for the ARM64 AppImage
-- `SHA256SUMS.txt`, covering all eight, the two `.zsync` files and `THIRD_PARTY.md`
+- `SHA256SUMS.txt`, covering all twelve, the two `.zsync` files and `THIRD_PARTY.md`, so
+  the signature in step 4 covers the packages as it does the rest
 - `THIRD_PARTY.md`
 
 Its signature, `SHA256SUMS.txt.minisig`, comes from your PC in step 4.
@@ -137,7 +145,12 @@ On Linux (WSL will do), run the AppImage once: `chmod +x featherplay-x86_64.AppI
 should start, play, and quit from its window. Its own binary should find the libraries it
 carries: after `./featherplay-x86_64.AppImage --appimage-extract`,
 `readelf -d squashfs-root/usr/bin/featherplay` shows the RUNPATH `$ORIGIN/../lib`, and
-`squashfs-root/usr/lib/` holds the libraries `build-linux.sh` bundles with patchelf. The aarch64 files are tested by the workflow
+`squashfs-root/usr/lib/` holds the libraries `build-linux.sh` bundles with patchelf. Then the
+package: `sudo apt install ./featherplay_X.Y.Z_amd64.deb`, `featherplay --version`, start it
+from the app list (a `featherplay://` link opens it: `xdg-mime query default
+x-scheme-handler/featherplay` names `dev.candygoogy.featherplay.desktop`), and `sudo apt
+purge featherplay` leaves nothing in `/usr`. The `.rpm` gets no hand check: the workflow's
+Fedora rig installs it (`rpm -qlp` and `rpm -qpR` show its files and dependencies). The aarch64 files are tested by the workflow
 only (the release notes say so); there's no hand check for them.
 
 ### Sign it
@@ -178,7 +191,9 @@ Make one commit with these changes, and push it after publishing (step 5):
   is. The table's header names the version that was measured. If you measured again, update
   that version, the table's figures, the note's dates, the three figures under the pitch and
   `site/src/data/numbers.ts` together; they must match.
-- `site/src/data/release.ts`: `version`, and each file's size in bytes, from the draft.
+- `site/src/data/release.ts`: `version`, and each file's size in bytes, from the draft. The
+  first release with the `.deb` and `.rpm` also sets `deb` and `rpm` there (null until then),
+  which brings their links into the Linux row.
 - The site tests that pin the version and sizes: `site/tests/unit/data.test.ts`,
   `site/tests/seo.spec.ts`, `site/tests/numbers.spec.ts` (the portable exe's size) and
   `site/tests/bar.spec.ts` (the Download flyout's link, written as a regular expression:

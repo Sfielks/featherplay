@@ -6,13 +6,14 @@ name: Linux rig (AppImage)
 #   gh workflow run linux-rig-appimage.yml --ref <branch>
 #
 # Jobs, each for x86_64 and aarch64 (GitHub's ARM64 runners):
-#   build-release  the release AppImage, as release.yml's build-linux makes it (ubuntu-22.04,
-#                  so glibc 2.35 at most), but without the build keys
+#   build-release  the release AppImage, .deb and .rpm, as release.yml's build-linux makes them
+#                  (ubuntu-22.04, so glibc 2.35 at most), but without the build keys
 #   build-test     the test AppImage twice, the crate's version and that version bumped (patch
 #                  + 1, in Cargo.toml only), with the `perf-harness` feature (the scripted
 #                  window and the recorded fixtures) and `update-test-server` (updates from
 #                  127.0.0.1 with a key given at run time); without LTO, to build faster.
-#                  Neither feature is ever on in a published build.
+#                  Neither feature is ever on in a published build. No packages here
+#                  (NO_PACKAGES): the update test is the AppImage's.
 #   distros        each AppImage in Ubuntu 22.04, Ubuntu 24.04, Debian stable, Fedora and Arch
 #                  containers (Arch has no arm64 image: x86_64 only), as
 #                  scripts/rig/appimage/container.sh runs them: the runtime packages a desktop
@@ -20,7 +21,12 @@ name: Linux rig (AppImage)
 #                  tests of run.sh: start (first frame, SIGTERM, exit 0), play (to a
 #                  PulseAudio null sink), update (from release.sh's local release, signed
 #                  with a key made for the run: downloaded, verified, replaced in place,
-#                  restarted into the newer version).
+#                  restarted into the newer version). On Ubuntu and Debian the .deb, on
+#                  Fedora the .rpm, is installed with apt or dnf (package.sh: its
+#                  dependencies and recommends, its files, the featherplay:// handler),
+#                  started from the PATH (run.sh's `package` test: --version, first frame,
+#                  SIGTERM, known as a package's copy), and removed: nothing may be left
+#                  outside the user's home.
 #   bare           the release AppImage (x86_64) as the AppImage catalog tests one, in
 #                  scripts/rig/appimage/bare.sh: an Ubuntu 22.04 container with only the
 #                  libraries the AppImage excludelist expects a system to have and the
@@ -71,7 +77,7 @@ jobs:
             pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
             libxi-dev libasound2-dev libdbus-1-dev \
-            desktop-file-utils appstream patchelf
+            desktop-file-utils appstream patchelf rpm
 
       - name: Rust toolchain
         shell: bash
@@ -101,7 +107,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rig-appimage-release-${{ matrix.arch }}
-          path: target/linux/featherplay-${{ matrix.arch }}.AppImage
+          path: |
+            target/linux/featherplay-${{ matrix.arch }}.AppImage
+            target/linux/featherplay_*.deb
+            target/linux/featherplay-*.rpm
           if-no-files-found: error
           retention-days: 3
 
@@ -120,6 +129,7 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       FEATURES: perf-harness,update-test-server
+      NO_PACKAGES: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
