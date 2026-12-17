@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use featherplay_core::filters::ListenFilters;
+use featherplay_core::filters::{ListenFilters, same_artist};
 use featherplay_core::model::{ArtistId, ArtistRef, Track};
 use featherplay_core::tr;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -29,7 +29,10 @@ pub fn init(ctx: &Rc<Ctx>) {
         FILTERS.with_borrow(|f| {
             if !f.artists.is_empty() {
                 let (id, name) = row_artist_parts(&artist_id, &artist);
-                if (id.is_some() || !name.is_empty()) && f.blocks_parts(id, name) {
+                // The first name, or the whole line: a name with a comma ("Tyler, The Creator").
+                if (id.is_some() || !name.is_empty())
+                    && (f.blocks_parts(id, name) || f.blocks_parts(id, artist.trim()))
+                {
                     return tr!("Skipped: you blocked this artist").into();
                 }
             }
@@ -46,7 +49,7 @@ pub fn init(ctx: &Rc<Ctx>) {
             .and_then(|t| main_artist(&t))
             .or_else(|| {
                 let row = c.window()?.global::<SongMenu>().get_track();
-                row_artist(&row.artist_id, &row.artist)
+                menu_row_artist(&row)
             });
         if let Some(artist) = artist {
             block(&c, artist, on);
@@ -108,9 +111,7 @@ pub fn unblock_at(ctx: &Rc<Ctx>, i: i32) {
 /// The song menu opens on `row` (`track` when remembered): Block artist names its main
 /// artist, or Unblock artist when they're blocked.
 pub fn menu_opened(menu: &SongMenu, row: &TrackRow, track: Option<&Track>) {
-    let artist = track
-        .and_then(main_artist)
-        .or_else(|| row_artist(&row.artist_id, &row.artist));
+    let artist = track.and_then(main_artist).or_else(|| menu_row_artist(row));
     let blocked = artist
         .as_ref()
         .is_some_and(|a| FILTERS.with_borrow(|f| f.blocks(a)));
@@ -138,12 +139,79 @@ fn row_artist_parts<'a>(artist_id: &'a str, artist: &'a str) -> (Option<&'a str>
     (id, name)
 }
 
-/// A row's main artist from its first artist's channel (`artist-id`) and its artists'
-/// names ("A, B": the first of them).
-fn row_artist(artist_id: &str, artist: &str) -> Option<ArtistRef> {
-    let (id, name) = row_artist_parts(artist_id, artist);
-    (id.is_some() || !name.is_empty()).then(|| ArtistRef {
-        id: id.map(|s| ArtistId(s.to_string())),
-        name: name.to_string(),
+/// The song menu's row's main artist, its channel's name looked for in the songs remembered.
+fn menu_row_artist(row: &TrackRow) -> Option<ArtistRef> {
+    FILTERS.with_borrow(|f| {
+        row_artist(
+            f,
+            &row.artist_id,
+            &row.artist,
+            crate::song_menu::artist_name,
+        )
     })
+}
+
+/// A row's main artist from its artists' channel (`artist-id`) and names (`artist`, "A, B"):
+/// a blocked artist it is (by the channel, or without one on either side by the whole line,
+/// so a name with a comma, "Tyler, The Creator", isn't cut), else the channel named as
+/// `named` finds it, else the line's first name ("A, B": A).
+fn row_artist(
+    f: &ListenFilters,
+    artist_id: &str,
+    artist: &str,
+    named: impl FnOnce(&ArtistId) -> Option<String>,
+) -> Option<ArtistRef> {
+    let id = (!artist_id.is_empty()).then(|| ArtistId(artist_id.to_string()));
+    let whole = ArtistRef {
+        id: id.clone(),
+        name: artist.trim().to_string(),
+    };
+    if let Some(b) = f.artists.iter().find(|b| same_artist(b, &whole)) {
+        return Some(b.clone());
+    }
+    let name = id.as_ref().and_then(named).unwrap_or_else(|| {
+        artist
+            .split(", ")
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    });
+    (id.is_some() || !name.is_empty()).then_some(ArtistRef { id, name })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn artist(id: Option<&str>, name: &str) -> ArtistRef {
+        ArtistRef {
+            id: id.map(|i| ArtistId(i.into())),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn a_row_artist_with_a_comma_in_the_name_is_found_whole() {
+        let mut f = ListenFilters::default();
+        // No channel known anywhere: "A, B" is two artists, the first the main one.
+        assert_eq!(
+            row_artist(&f, "", "A, B", |_| None),
+            Some(artist(None, "A"))
+        );
+        // A channel: named as the songs remembered name it, not split.
+        let named = |_: &ArtistId| Some("Tyler, The Creator".to_string());
+        assert_eq!(
+            row_artist(&f, "UCt", "Tyler, The Creator", named),
+            Some(artist(Some("UCt"), "Tyler, The Creator"))
+        );
+        // Blocked by channel: a row with it is, named as blocked.
+        f.block(artist(Some("UCt"), "Tyler, The Creator"));
+        let row = row_artist(&f, "UCt", "Tyler, The Creator, Kali Uchis", |_| None);
+        assert_eq!(row, Some(artist(Some("UCt"), "Tyler, The Creator")));
+        assert!(f.blocks(&row.expect("an artist")));
+        // A row without a channel whose whole line names a blocked artist: that one.
+        let row = row_artist(&f, "", "Tyler, The Creator", |_| None);
+        assert!(f.blocks(&row.expect("an artist")));
+    }
 }

@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId};
+use featherplay_core::model::{ArtistId, LikeStatus, PlaylistId, Track, TrackId};
 use featherplay_core::tr;
 use slint::{ComponentHandle, Model};
 
@@ -143,6 +143,16 @@ pub fn share(tracks: Vec<Track>) -> Vec<Rc<Track>> {
 /// A remembered track, by id.
 pub fn find(id: &str) -> Option<Track> {
     KNOWN.with(|k| k.borrow().get(id).map(|t| Track::clone(&t.0)))
+}
+
+/// The name a remembered song gives the artist with channel `id`, if one has them.
+pub fn artist_name(id: &ArtistId) -> Option<String> {
+    KNOWN.with_borrow(|k| {
+        k.iter()
+            .flat_map(|t| &t.0.artists)
+            .find(|a| a.id.as_ref() == Some(id))
+            .map(|a| a.name.clone())
+    })
 }
 
 /// A rating made here, for the remembered track: its rows and the pages shown again from
