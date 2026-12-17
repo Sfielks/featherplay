@@ -532,18 +532,24 @@ fn karaoke_draws_a_mirrored_horizon_and_gives_way_to_the_controls() {
     scene.settle();
     let data = scene.ui.global::<BarScope>();
     assert_eq!(data.get_place(), BarScopePlace::Horizon);
-    // One side's worth: 46 % of the width, at a 9 px slot.
-    assert_eq!(data.get_bars().row_count(), 80);
+    // One side's worth: 46 % of the width, at a 14 px slot.
+    assert_eq!(data.get_bars().row_count(), 52);
 
-    // Under the line, between 4 % and 96 % of the width, 76 px at most over the hairline.
+    // Under the line, between 4 % and 96 % of the width, as tall as 8.5 % of the stage at most
+    // (75 px here) over the hairline.
     let px = bars_drawn(&scene);
     let foot = h - scene.ui.global::<Theme>().get_bar_inset();
+    let tallest = h * 0.085;
     all_within(
         "the horizon",
         &px,
         (w * 0.04, w * 0.96),
-        (foot - 3.0 - 76.0, foot),
+        (foot - 3.0 - tallest - 1.0, foot),
         2000,
+    );
+    assert!(
+        px.iter().any(|p| foot - p.1 > tallest * 0.8),
+        "the bars don't rise to the stage's floor height"
     );
     // Mirrored about the centre: as much drawn either side, tall in the middle (the bass)
     // and low toward the ends.
