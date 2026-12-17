@@ -146,51 +146,55 @@ impl Shown {
     /// place, so the list keeps its rows and its scroll; anything more builds it again. A
     /// song still in the list keeps its cover wherever it moved. Returns whether it changed.
     fn follow(rows: &UpNext, upcoming: &SharedTracks) -> bool {
-        {
+        let m = upcoming.len();
+        let (n, prefix, suffix, filled) = {
             // The same tracks (a new position, a pause): nothing to look at.
             let tracks = rows.tracks.borrow();
-            if rows.order.borrow().is_none()
-                && tracks.len() == upcoming.len()
+            let order = rows.order.borrow();
+            if order.is_none()
+                && tracks.len() == m
                 && std::ptr::eq(tracks.as_ptr(), upcoming.as_ptr())
             {
                 return false;
             }
-        }
-        let n = rows.row_count();
-        let (prefix, suffix) = {
-            let tracks = rows.tracks.borrow();
-            let shown = || (0..n).filter_map(|k| rows.at(k)).map(|j| &tracks[j].id);
-            let prefix = shown()
+            let n = order.as_ref().map_or(tracks.len(), Vec::len);
+            let track_at = |k: usize| -> Option<&Track> {
+                let j = match order.as_deref() {
+                    Some(o) => *o.get(k)?,
+                    None => k,
+                };
+                tracks.get(j)
+            };
+            let prefix = (0..n)
+                .filter_map(track_at)
                 .zip(upcoming.iter())
-                .take_while(|(a, t)| **a == t.id)
+                .take_while(|(a, t)| a.id == t.id)
                 .count();
-            let m = upcoming.len();
-            let suffix = shown()
+            let suffix = (0..n)
                 .rev()
+                .filter_map(track_at)
                 .zip(upcoming.iter().rev())
                 .take(n.min(m) - prefix)
-                .take_while(|(a, t)| **a == t.id)
+                .take_while(|(a, t)| a.id == t.id)
                 .count();
-            (prefix, suffix)
-        };
-        let m = upcoming.len();
-        // The same songs, but some with details they lacked (a cover a Listen together room
-        // didn't send, filled in later): those rows are drawn again and their covers asked
-        // for again (a row without a cover counted as asked).
-        let filled: Vec<usize> = if prefix == n && n == m {
-            let tracks = rows.tracks.borrow();
-            (0..n)
-                .filter(|&k| {
-                    rows.at(k).is_some_and(|j| {
-                        let (was, now) = (&tracks[j], &upcoming[k]);
-                        was.thumbnail != now.thumbnail
-                            || was.album != now.album
-                            || was.artists != now.artists
+            // The same songs, but some with details they lacked (a cover a Listen together room
+            // didn't send, filled in later): those rows are drawn again and their covers asked
+            // for again (a row without a cover counted as asked).
+            let filled: Vec<usize> = if prefix == n && n == m {
+                (0..n)
+                    .filter(|&k| {
+                        track_at(k).is_some_and(|was| {
+                            let now = &upcoming[k];
+                            was.thumbnail != now.thumbnail
+                                || was.album != now.album
+                                || was.artists != now.artists
+                        })
                     })
-                })
-                .collect()
-        } else {
-            Vec::new()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (n, prefix, suffix, filled)
         };
         // The same songs: shown from the new tracks (the old ones are let go of), as they are.
         *rows.tracks.borrow_mut() = upcoming.clone();
