@@ -61,23 +61,6 @@ export component PlaylistMenuLayer inherits Rectangle {
         PlaylistMenu.ask(d);
         // The dialog takes the keys; the window's get them back when it closes.
     }
-    function copy-link() {
-        clip.select-all();
-        clip.copy();
-        clip.clear-selection();
-        PlaylistMenu.copied(PlaylistMenu.item.id);
-        root.close();
-    }
-
-    // Copy link goes through this: the platform's clipboard, as a copy from a field.
-    clip := TextInput {
-        width: 0;
-        height: 0;
-        visible: false;
-        read-only: true;
-        single-line: true;
-        text: PlaylistMenu.link;
-    }
 
     TouchArea {
         visible: PlaylistMenu.open;
@@ -245,7 +228,10 @@ export component PlaylistMenuLayer inherits Rectangle {
                     keyed: keys.at == 4 + root.radio;
                     icon: MenuIcons.link;
                     label: @tr("Copy link");
-                    clicked => { root.copy-link(); }
+                    clicked => {
+                        PlaylistMenu.copy-link(PlaylistMenu.item.id);
+                        root.close();
+                    }
                 }
                 MenuItem {
                     visible: PlaylistMenu.kind != PlaylistKind.liked;

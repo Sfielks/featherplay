@@ -129,9 +129,6 @@ pub fn init(ctx: &Rc<Ctx>) {
             Kind::Playlist => kind(&id, owned),
         });
         menu.set_pinned(sidebar::is_pinned(entry, &id));
-        // Each kind its own: an album's or an artist's page isn't a playlist.
-        let to = crate::share::item(menu.get_item().kind, &id);
-        menu.set_link(featherplay_controller::link::share_link(&to).into());
     });
     let c = ctx.clone();
     menu.on_open_item(move |id| {
@@ -176,7 +173,11 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     menu.on_start_radio(move |id| start_radio(&c, &id));
     let c = ctx.clone();
-    menu.on_copied(move |_| c.toast(tr!("Link copied")));
+    menu.on_copy_link(move |id| {
+        let Some(ui) = c.window() else { return };
+        let kind = ui.global::<PlaylistMenu>().get_item().kind;
+        crate::share::copy(&c, &crate::share::item(kind, &id));
+    });
 
     menu.on_named(|name| named(&name));
     let c = ctx.clone();

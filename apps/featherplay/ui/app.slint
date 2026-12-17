@@ -1419,12 +1419,11 @@ export component AppWindow inherits Window {
         }
 
         // Listen together's room details, from the title bar's pill.
-        RoomLayer {
+        if Together.details-open: RoomLayer {
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
-            visible: Together.details-open;
             right: top-bar.x + top-bar.room-right;
             top: top-bar.y + top-bar.room-bottom;
             closed => { keys.focus(); }

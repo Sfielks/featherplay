@@ -26,8 +26,6 @@ export global PlaylistMenu {
     out property <CardItem> item;
     // Set by Rust when the menu opens (`opened`), before the panel lays out.
     in property <PlaylistKind> kind;
-    // The playlist's link, for Copy link; set with `kind`.
-    in property <string> link;
     // The entry is pinned to the top of the sidebar's list; set with `kind`.
     in property <bool> pinned;
     out property <length> anchor-x;
@@ -59,8 +57,8 @@ export global PlaylistMenu {
     callback start-radio(string);
     callback play-next(string);
     callback add-to-queue(string);
-    // The link is on the clipboard.
-    callback copied(string);
+    // Copy link: the item's link on the clipboard (`src/share.rs`).
+    callback copy-link(string);
     // An album or artist's Open.
     callback open-item(string);
     // Pin, or Unpin.

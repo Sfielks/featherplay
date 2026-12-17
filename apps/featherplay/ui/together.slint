@@ -447,171 +447,152 @@ export component RoomLayer inherits Rectangle {
     in property <length> right;
     in property <length> top;
     callback closed();
-    property <bool> open: Together.details-open;
-    property <bool> entered: false;
-    changed open => {
-        if self.open {
-            root.entered = false;
-            if Theme.fading {
-                enter.running = true;
-            } else {
-                root.entered = true;
-            }
-        } else {
-            enter.running = false;
-            root.entered = false;
-        }
-    }
+    property <bool> entered: !Theme.fading;
     enter := Timer {
         interval: 1ms;
-        running: false;
+        running: Theme.fading && !root.entered;
         triggered => {
             self.running = false;
             root.entered = true;
         }
     }
     // The keyboard's places: Rejoin or Catch up when shown (`lead`), Copy invite link, the
-    // host's two switches, then Leave or End.
+    // host's choice and two switches, then Leave or End.
     property <int> lead: Together.phase == 3 || (!Together.host && !Together.following) ? 1 : 0;
     property <int> key-rows: root.lead + 2 + (Together.host ? 3 : 0);
-    // Only while open; the keys start here once the details' rows exist.
-    if root.open: details := Rectangle {
-        width: root.width;
-        height: root.height;
-        init => { keys.start(); }
-        // The keys go back to the pill (`MenuKeys.finish`).
-        function close-to(by-key: bool) {
-            keys.finish(true, by-key);
-            Together.details-open = false;
-            root.closed();
+    init => { keys.start(); }
+    // The keys go back to the pill (`MenuKeys.finish`).
+    function close-to(by-key: bool) {
+        keys.finish(true, by-key);
+        Together.details-open = false;
+        root.closed();
+    }
+    function close() {
+        root.close-to(keys.at >= 0);
+    }
+    Timer {
+        interval: 1s;
+        running: Together.host-away;
+        triggered => { Together.away-tick(); }
+    }
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.close-to(false);
+            }
         }
-        function close() {
-            details.close-to(keys.at >= 0);
+        scroll-event(e) => {
+            root.close-to(false);
+            accept
         }
-        Timer {
-            interval: 1s;
-            running: Together.host-away;
-            triggered => { Together.away-tick(); }
-        }
-        TouchArea {
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down {
-                    details.close-to(false);
+    }
+    Rectangle {
+        property <length> dy: root.entered ? 0px : -Theme.nudge;
+        width: min(320px, root.width - 16px);
+        height: min(lay.preferred-height, root.height - self.y - 8px);
+        x: max(8px, min(root.right - self.width, root.width - self.width - 8px));
+        y: root.top + Theme.s2 + self.dy;
+        border-radius: Theme.r-l;
+        backdrop-blur: Theme.glass-blur;
+        background: Theme.frosted ? Theme.glass-menu : Theme.menu;
+        border-width: 1px;
+        border-color: Theme.frosted ? Theme.glass-edge : Theme.card-edge;
+        opacity: root.entered ? 1 : 0;
+        transform-scale: root.entered ? 1 : (Theme.moving ? 0.98 : 1);
+        animate opacity, transform-scale, dy { duration: root.entered ? Theme.t-menu : 0ms; easing: Curves.ease-out; }
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.cover-shadow;
+        accessible-role: groupbox;
+        accessible-label: Together.title;
+        clip: true;
+        TouchArea { }
+        keys := MenuKeys {
+            rows: root.key-rows;
+            escape => { root.close-to(true); }
+            lay := VerticalLayout {
+                padding: 8px;
+                spacing: 0px;
+                VerticalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
+                    Body {
+                        text: Together.title;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Body {
+                        text: Together.summary;
+                        font-size: Theme.t-meta;
+                        color: Theme.text2;
+                        wrap: word-wrap;
+                    }
                 }
-            }
-            scroll-event(e) => {
-                details.close-to(false);
-                accept
-            }
-        }
-        Rectangle {
-            property <length> dy: root.entered ? 0px : -Theme.nudge;
-            width: min(320px, root.width - 16px);
-            height: min(lay.preferred-height, root.height - self.y - 8px);
-            x: max(8px, min(root.right - self.width, root.width - self.width - 8px));
-            y: root.top + Theme.s2 + self.dy;
-            border-radius: Theme.r-l;
-            backdrop-blur: Theme.glass-blur;
-            background: Theme.frosted ? Theme.glass-menu : Theme.menu;
-            border-width: 1px;
-            border-color: Theme.frosted ? Theme.glass-edge : Theme.card-edge;
-            opacity: root.entered ? 1 : 0;
-            transform-scale: root.entered ? 1 : (Theme.moving ? 0.98 : 1);
-            animate opacity, transform-scale, dy { duration: root.entered ? Theme.t-menu : 0ms; easing: Curves.ease-out; }
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: Theme.cover-shadow;
-            accessible-role: groupbox;
-            accessible-label: Together.title;
-            clip: true;
-            TouchArea { }
-            keys := MenuKeys {
-                rows: root.key-rows;
-                escape => { details.close-to(true); }
-                lay := VerticalLayout {
-                    padding: 8px;
+                for p in Together.people: PersonRow {
+                    person: p;
+                    can-remove: Together.host;
+                }
+                Divider { }
+                DetailRow {
+                    visible: Together.phase == 3;
+                    height: self.visible ? 36px : 0px;
+                    icon: Together.lost-icon;
+                    label: @tr("Rejoin");
+                    keyed: keys.at == 0;
+                    clicked => {
+                        Together.rejoin();
+                        root.close();
+                    }
+                }
+                DetailRow {
+                    visible: !Together.host && !Together.following && Together.phase != 3;
+                    height: self.visible ? 36px : 0px;
+                    icon: "M8 5.5 V18.5 L18.5 12 Z";
+                    label: @tr("Catch up");
+                    keyed: keys.at == 0;
+                    clicked => {
+                        Together.catch-up();
+                        root.close();
+                    }
+                }
+                DetailRow {
+                    icon: MenuIcons.link;
+                    label: Together.copied ? @tr("Copied") : @tr("Copy invite link");
+                    end: Together.code;
+                    keyed: keys.at == root.lead;
+                    clicked => { Together.copy-link(); }
+                }
+                if Together.host: VerticalLayout {
                     spacing: 0px;
-                    VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 6px;
-                        padding-bottom: 6px;
-                        spacing: 2px;
-                        Body {
-                            text: Together.title;
-                            font-weight: 700;
-                            overflow: elide;
-                        }
-                        Body {
-                            text: Together.summary;
-                            font-size: Theme.t-meta;
-                            color: Theme.text2;
-                            wrap: word-wrap;
-                        }
+                    ControlRow {
+                        keyed: keys.at == root.lead + 1;
                     }
-                    for p in Together.people: PersonRow {
-                        person: p;
-                        can-remove: Together.host;
+                    SwitchRow {
+                        label: @tr("Skip songs someone can't hear");
+                        detail: Together.skip-unplayable ? @tr("On: skipped when most can't hear it") : @tr("Off: they sit it out and rejoin");
+                        checked: Together.skip-unplayable;
+                        keyed: keys.at == root.lead + 2;
+                        toggled(on) => { Together.set-skip(on); }
                     }
-                    Divider { }
-                    DetailRow {
-                        visible: Together.phase == 3;
-                        height: self.visible ? 36px : 0px;
-                        icon: Together.lost-icon;
-                        label: @tr("Rejoin");
-                        keyed: keys.at == 0;
-                        clicked => {
-                            Together.rejoin();
-                            details.close();
-                        }
+                    SwitchRow {
+                        label: @tr("Lock the room");
+                        detail: Together.suggest-lock ? @tr("Lock the room to keep them out") : @tr("No one new can join");
+                        checked: Together.locked;
+                        keyed: keys.at == root.lead + 3;
+                        toggled(on) => { Together.set-lock(on); }
                     }
-                    DetailRow {
-                        visible: !Together.host && !Together.following && Together.phase != 3;
-                        height: self.visible ? 36px : 0px;
-                        icon: "M8 5.5 V18.5 L18.5 12 Z";
-                        label: @tr("Catch up");
-                        keyed: keys.at == 0;
-                        clicked => {
-                            Together.catch-up();
-                            details.close();
-                        }
-                    }
-                    DetailRow {
-                        icon: MenuIcons.link;
-                        label: Together.copied ? @tr("Copied") : @tr("Copy invite link");
-                        end: Together.code;
-                        keyed: keys.at == root.lead;
-                        clicked => { Together.copy-link(); }
-                    }
-                    if Together.host: VerticalLayout {
-                        spacing: 0px;
-                        ControlRow {
-                            keyed: keys.at == root.lead + 1;
-                        }
-                        SwitchRow {
-                            label: @tr("Skip songs someone can't hear");
-                            detail: Together.skip-unplayable ? @tr("On: skipped when most can't hear it") : @tr("Off: they sit it out and rejoin");
-                            checked: Together.skip-unplayable;
-                            keyed: keys.at == root.lead + 2;
-                            toggled(on) => { Together.set-skip(on); }
-                        }
-                        SwitchRow {
-                            label: @tr("Lock the room");
-                            detail: Together.suggest-lock ? @tr("Lock the room to keep them out") : @tr("No one new can join");
-                            checked: Together.locked;
-                            keyed: keys.at == root.lead + 3;
-                            toggled(on) => { Together.set-lock(on); }
-                        }
-                    }
-                    Divider { }
-                    DetailRow {
-                        icon: Together.leave-icon;
-                        label: Together.host ? @tr("End the room") : @tr("Leave the room");
-                        keyed: keys.at == root.key-rows - 1;
-                        clicked => {
-                            Together.leave();
-                            details.close();
-                        }
+                }
+                Divider { }
+                DetailRow {
+                    icon: Together.leave-icon;
+                    label: Together.host ? @tr("End the room") : @tr("Leave the room");
+                    keyed: keys.at == root.key-rows - 1;
+                    clicked => {
+                        Together.leave();
+                        root.close();
                     }
                 }
             }
