@@ -190,8 +190,10 @@ fn update_clicked(ctx: &Rc<Ctx>, primary: bool) {
         (Banner::InstallFailed, false) => open_log_folder(),
         // Not the release page: its files are what couldn't be verified.
         (Banner::Unverified, true) => updates::open(ctx, updates::SITE),
-        // "Get it", "What's new", "Get it on GitHub": the release's page.
-        (Banner::Get | Banner::CannotInstall, true)
+        // "Get it": a package's copy downloads the newer package; any other, as below.
+        (Banner::Get, true) => updates::open(ctx, release.get_it(status.kind)),
+        // "What's new", "Get it on GitHub": the release's page.
+        (Banner::CannotInstall, true)
         | (
             Banner::Get
             | Banner::Downloading

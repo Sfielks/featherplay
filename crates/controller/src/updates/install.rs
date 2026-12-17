@@ -13,8 +13,9 @@
 //! `featherplay-<arch>.AppImage` is downloaded and checked the same way, and "Restart to
 //! update" puts it in place of the AppImage this copy runs from (a new file beside it,
 //! flushed, renamed over it) and starts it once featherplay has quit. Only a copy that runs
-//! from an AppImage it may replace does this; one from the .tar.gz, or a distribution's
-//! package, is only told about a newer release.
+//! from an AppImage it may replace does this; one from the .tar.gz, or from the .deb or
+//! .rpm, is only told about a newer release (a package's copy with a link to the newer
+//! package: `package`).
 //!
 //! Downloads come only from the project's release files on GitHub (`DOWNLOADS`), over
 //! HTTPS, following redirects only to GitHub's asset hosts. `SHA256SUMS.txt` must carry a
@@ -192,6 +193,68 @@ pub fn installed() -> bool {
 #[cfg(target_os = "macos")]
 pub fn installed() -> bool {
     false
+}
+
+/// A package of featherplay that the system's package manager installed
+/// (packaging/linux/build-packages.sh). Its copy can't replace itself: "Get it" downloads
+/// the newer package instead of opening the release page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Package {
+    Deb,
+    Rpm,
+}
+
+/// The package's file name for `version` on `arch`: `featherplay_0.11.0_amd64.deb` or
+/// `featherplay-0.11.0.x86_64.rpm` (and `arm64`, `aarch64`). None for other architectures,
+/// or for a version that isn't digits and dots.
+pub fn package_name(package: Package, version: &str, arch: &str) -> Option<String> {
+    let deb_arch = match arch {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    if !plain_version(version) {
+        return None;
+    }
+    Some(match package {
+        Package::Deb => format!("featherplay_{version}_{deb_arch}.deb"),
+        Package::Rpm => format!("featherplay-{version}.{arch}.rpm"),
+    })
+}
+
+/// The package `exe` came with: a `featherplay` beside which, at
+/// `<prefix>/share/featherplay/package`, the package left its format (`deb` or `rpm`, for
+/// `<prefix>/bin/featherplay`). None for any other copy, the AppImage's included, and for a
+/// marker that says anything else.
+pub fn package_at(exe: &Path) -> Option<Package> {
+    if exe.file_name()? != "featherplay" {
+        return None;
+    }
+    let prefix = exe.parent()?.parent()?;
+    let marker = prefix.join("share").join("featherplay").join("package");
+    // A line, not a file to read through: the marker is 4 bytes.
+    let mut text = String::new();
+    std::fs::File::open(marker)
+        .ok()?
+        .take(16)
+        .read_to_string(&mut text)
+        .ok()?;
+    match text.trim() {
+        "deb" => Some(Package::Deb),
+        "rpm" => Some(Package::Rpm),
+        _ => None,
+    }
+}
+
+/// The package this process came with (`package_at`), on Linux; never elsewhere.
+pub fn package() -> Option<Package> {
+    if cfg!(target_os = "linux") {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| package_at(&exe))
+    } else {
+        None
+    }
 }
 
 /// Whether `exe` is the copy Scoop installed (`packaging/scoop/featherplay.json`): Scoop
@@ -1021,6 +1084,44 @@ pub(super) mod tests {
         left.sort();
         assert_eq!(left, ["featherplay-setup-0.2.0.exe", "install.log"]);
         std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    /// A package's copy is known by the marker beside its binary, and nothing else is.
+    #[test]
+    fn a_package_is_known_by_its_marker() {
+        let root = crate::test_home("updates-package");
+        let exe = root.join("usr").join("bin").join("featherplay");
+        let marker = root
+            .join("usr")
+            .join("share")
+            .join("featherplay")
+            .join("package");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(package_at(&exe), None, "no marker");
+        let cases: [(&[u8], Option<Package>); 6] = [
+            (b"deb\n", Some(Package::Deb)),
+            (b"rpm\n", Some(Package::Rpm)),
+            (b"rpm", Some(Package::Rpm)),
+            (b"tar\n", None),
+            (b"", None),
+            (b"deb deb deb deb deb", None),
+        ];
+        for (text, want) in cases {
+            std::fs::write(&marker, text).unwrap();
+            assert_eq!(
+                package_at(&exe),
+                want,
+                "{:?}",
+                String::from_utf8_lossy(text)
+            );
+        }
+        std::fs::write(&marker, b"deb\n").unwrap();
+        // Only a `featherplay` beside it: not a renamed copy, not another program.
+        let other = exe.with_file_name("featherplay-dev");
+        assert_eq!(package_at(&other), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

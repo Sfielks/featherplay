@@ -675,8 +675,15 @@ may write: `platform::installer::appimage`) takes the installed copy's place. It
 the release's `featherplay-<arch>.AppImage` and checks it the same way. "Restart to update"
 writes it beside the running AppImage, flushes it, gives it the old file's permissions and
 renames it over the old one (`platform::installer::replace_file`), then starts it once
-featherplay has quit. A copy from the `.tar.gz` or a distribution's package only announces
-a new version. `packaging/linux/build-linux.sh` makes both Linux files. The AppImage also
+featherplay has quit. A copy from the `.tar.gz` only announces a new version, with the
+release's page. So does a copy the `.deb` or `.rpm` installed, which a package manager owns
+and the app can't replace, but its "Get it" downloads the newer package of its own format
+(`Release::get_url`): `updates::Kind::Package` is detected by the marker the package puts
+beside its binary, `<prefix>/share/featherplay/package` saying `deb` or `rpm`
+(`install::package_at`). `packaging/linux/build-linux.sh` makes the Linux files, and
+`build-packages.sh` the two packages from the same staged files with `dpkg-deb` and
+`rpmbuild` (no maintainer scripts: the distributions' triggers refresh the desktop database
+and the icon cache). The AppImage also
 carries, in `usr/lib/`, the libraries the window loads that the AppImage excludelist doesn't
 expect every system to have (libxkbcommon, libxkbcommon-x11, libxcb-xkb, libXcursor, libXi,
 libXrender, libXfixes, libXext), copied from the build image. `patchelf` gives the AppImage's

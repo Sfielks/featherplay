@@ -10,10 +10,12 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use featherplay_controller::updates::install::{
-    self, Keys, Ready, SignatureError, is_installed, is_scoop, parse_sums, update_name, verify_sums,
+    self, Keys, Package, Ready, SignatureError, is_installed, is_scoop, package_name, parse_sums,
+    update_name, verify_sums,
 };
 use featherplay_controller::updates::{
-    Asset, CheckError, Release, Stamp, classify, is_newer, may_request, parse_issue, parse_release,
+    Asset, CheckError, Kind, Release, Stamp, classify, is_newer, may_request, parse_issue,
+    parse_release,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
@@ -535,6 +537,90 @@ fn the_update_file_is_picked_by_os_and_architecture() {
     ];
     for (label, os, version, arch, want) in cases {
         assert_eq!(update_name(os, version, arch).as_deref(), want, "{label}");
+    }
+}
+
+/// The packages' file names, as build-packages.sh makes them: Debian's architecture names
+/// in the .deb's, the kernel's in the .rpm's.
+#[test]
+fn a_package_is_named_for_its_format_and_architecture() {
+    let cases = [
+        (
+            Package::Deb,
+            "0.11.0",
+            "x86_64",
+            Some("featherplay_0.11.0_amd64.deb"),
+        ),
+        (
+            Package::Deb,
+            "0.11.0",
+            "aarch64",
+            Some("featherplay_0.11.0_arm64.deb"),
+        ),
+        (
+            Package::Rpm,
+            "0.11.0",
+            "x86_64",
+            Some("featherplay-0.11.0.x86_64.rpm"),
+        ),
+        (
+            Package::Rpm,
+            "0.11.0",
+            "aarch64",
+            Some("featherplay-0.11.0.aarch64.rpm"),
+        ),
+        (Package::Deb, "0.11.0", "riscv64", None),
+        (Package::Rpm, "../0.11.0", "x86_64", None),
+    ];
+    for (package, version, arch, want) in cases {
+        let name = package_name(package, version, arch);
+        assert_eq!(name.as_deref(), want, "{package:?} {version} {arch}");
+    }
+}
+
+/// "Get it" downloads a package's copy the newer package of its own format; every other
+/// copy, or a package's when the release has no such file, gets the release's page.
+#[test]
+fn get_it_leads_a_package_to_its_newer_package() {
+    let mut r = release("0.11.0");
+    r.assets = [
+        "featherplay-x86_64.AppImage",
+        "featherplay_0.11.0_amd64.deb",
+        "featherplay-0.11.0.x86_64.rpm",
+        "featherplay_0.11.0_arm64.deb",
+    ]
+    .iter()
+    .map(|n| Asset {
+        name: (*n).into(),
+        url: format!("{}v0.11.0/{n}", install::DOWNLOADS),
+    })
+    .collect();
+    let page = r.url.clone();
+    let file = |n: &str| format!("{}v0.11.0/{n}", install::DOWNLOADS);
+    let cases = [
+        (
+            Kind::Package(Package::Deb),
+            "x86_64",
+            file("featherplay_0.11.0_amd64.deb"),
+        ),
+        (
+            Kind::Package(Package::Rpm),
+            "x86_64",
+            file("featherplay-0.11.0.x86_64.rpm"),
+        ),
+        (
+            Kind::Package(Package::Deb),
+            "aarch64",
+            file("featherplay_0.11.0_arm64.deb"),
+        ),
+        // No aarch64 .rpm in this release: its page.
+        (Kind::Package(Package::Rpm), "aarch64", page.clone()),
+        (Kind::Portable, "x86_64", page.clone()),
+        (Kind::Installed, "x86_64", page.clone()),
+        (Kind::Scoop, "x86_64", page.clone()),
+    ];
+    for (kind, arch, want) in cases {
+        assert_eq!(r.get_url(kind, arch), want, "{kind:?} on {arch}");
     }
 }
 

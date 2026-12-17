@@ -89,6 +89,25 @@ pub struct Release {
     pub assets: Vec<Asset>,
 }
 
+impl Release {
+    /// Where "Get it" leads a copy of `kind` on `arch` (`std::env::consts::ARCH`): a
+    /// package's copy to the newer package of its own format, when the release has one;
+    /// every other copy (and a package's, without one) to the release's page.
+    pub fn get_url(&self, kind: Kind, arch: &str) -> &str {
+        let Kind::Package(package) = kind else {
+            return &self.url;
+        };
+        install::package_name(package, &self.version, arch)
+            .and_then(|name| self.assets.iter().find(|a| a.name == name))
+            .map_or(&self.url, |a| &a.url)
+    }
+
+    /// `get_url` for this machine.
+    pub fn get_it(&self, kind: Kind) -> &str {
+        self.get_url(kind, std::env::consts::ARCH)
+    }
+}
+
 /// A file attached to a release: its name and its download URL.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asset {
@@ -437,10 +456,13 @@ impl Trigger {
 /// How this copy is updated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
-    /// A portable exe, a dev build, or on Linux the .tar.gz's copy or a package's: told
-    /// about a newer release, with its page.
+    /// A portable exe, a dev build, or on Linux the .tar.gz's copy: told about a newer
+    /// release, with its page.
     #[default]
     Portable,
+    /// On Linux, the copy a .deb or .rpm installed: told about a newer release, with its
+    /// package of the same format to download (`Release::get_url`).
+    Package(install::Package),
     /// The installer's copy (winget's too), or on Linux an AppImage: downloads the setup
     /// (the AppImage), restarts into it.
     Installed,
@@ -449,11 +471,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// This process's: the installer's uninstall key (on Linux, the AppImage it runs from),
-    /// or Scoop's folder.
+    /// This process's: the installer's uninstall key (on Linux, the AppImage it runs from,
+    /// or the package it came with), or Scoop's folder.
     pub fn detect() -> Kind {
         if install::installed() {
             Kind::Installed
+        } else if let Some(package) = install::package() {
+            Kind::Package(package)
         } else if install::scoop() {
             Kind::Scoop
         } else {
@@ -835,7 +859,7 @@ pub async fn help(cache: PathBuf, install_on: bool) -> (Option<Help>, Option<Rel
             url: if unverified {
                 SITE.into()
             } else {
-                r.url.clone()
+                r.get_it(status().kind).to_string()
             },
             restart,
         };

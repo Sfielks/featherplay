@@ -57,6 +57,9 @@ pub fn arm(cache: PathBuf) {
     CACHE.with(|c| *c.borrow_mut() = Some(cache));
     ARMED.with(|a| a.set(true));
     let kind = Kind::detect();
+    // Which copy this is (the installer's, an AppImage, a package's…) decides what an update
+    // does: in the log, for reports and the rigs.
+    log!("updates: this copy is {kind:?}");
     edit_status(|s| s.kind = kind);
 }
 
@@ -182,7 +185,7 @@ fn show(ctx: &Ctx, notice: &Notice) {
             TOAST_FOR,
         ),
         Notice::Out(release) => {
-            let url = release.url.clone();
+            let url = release.get_it(status().kind).to_string();
             toast::show_for(
                 ctx,
                 ToastTone::Neutral,
