@@ -411,7 +411,7 @@ mod tests {
         let mut bus = Bus::new(controls.clone(), 2, RATE);
         let mut out = vec![0f32; input.len()];
         bus.fill(from(input.clone().into_iter()), &mut out);
-        for (o, i) in out.chunks_exact(2).zip(input.chunks_exact(2)) {
+        for (o, i) in out.as_chunks::<2>().0.iter().zip(input.as_chunks::<2>().0) {
             let mid = 0.5 * (i[0] + i[1]);
             assert_eq!((o[0], o[1]), (mid, mid));
         }
