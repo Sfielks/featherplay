@@ -119,6 +119,10 @@ fn settings_defaults_when_missing() {
             keep_listening_stats: true,
             lyrics_size: LyricsSize::Medium,
             card_size: CardSize::Standard,
+            zoom: 100,
+            reduce_motion: featherplay_store::ReduceMotion::System,
+            mono: false,
+            balance: 0,
             main_window: None,
         }
     );
@@ -245,6 +249,10 @@ fn every_setting_changed() -> Settings {
         keep_listening_stats: false,
         lyrics_size: LyricsSize::Large,
         card_size: CardSize::Compact,
+        zoom: 130,
+        reduce_motion: featherplay_store::ReduceMotion::On,
+        mono: true,
+        balance: -3,
         main_window: Some(WindowPlace {
             width: 1101.33,
             height: 744.67,

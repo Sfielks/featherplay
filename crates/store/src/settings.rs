@@ -321,6 +321,20 @@ pub struct Settings {
     /// (the default) or Large. A value this build doesn't know loads as Standard.
     #[serde(deserialize_with = "lenient")]
     pub card_size: CardSize,
+    /// The whole window's zoom in percent (Settings > Accessibility, Ctrl+Shift+= and -): one
+    /// of [`Settings::ZOOMS`], 100 by default. Anything else loads as 100.
+    #[serde(deserialize_with = "lenient_zoom")]
+    pub zoom: u8,
+    /// Reduce motion (Settings > Accessibility): System follows the desktop's animation
+    /// switch; On and Off override it. A value this build doesn't know loads as System.
+    #[serde(deserialize_with = "lenient")]
+    pub reduce_motion: ReduceMotion,
+    /// Both channels in each ear (Settings > Accessibility), on the master bus, so speakers too.
+    pub mono: bool,
+    /// Left/right balance in tenths, -10 (left only) to 10 (right only), 0 centred. Anything
+    /// outside loads as 0.
+    #[serde(deserialize_with = "lenient_balance")]
+    pub balance: i8,
     /// Where the main window was left (`[main_window]`), saved as it's moved, resized,
     /// maximised and closed. `None` (the first run, a file from before 0.4.1, or a table
     /// this build can't read) opens it at its own size where the desktop puts it.
@@ -360,6 +374,33 @@ pub enum CardSize {
 impl CardSize {
     /// Every size, smallest first, as Settings and Library show them.
     pub const ALL: [CardSize; 3] = [CardSize::Compact, CardSize::Standard, CardSize::Large];
+}
+
+/// The Reduce motion setting (`Settings::reduce_motion`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReduceMotion {
+    /// Follows the desktop's animation switch (Windows' "Animation effects").
+    #[default]
+    System,
+    /// Motion off, whatever the desktop says: fades stay, short.
+    On,
+    /// Motion on, whatever the desktop says.
+    Off,
+}
+
+impl ReduceMotion {
+    /// Every choice, in the order Settings shows them.
+    pub const ALL: [ReduceMotion; 3] = [ReduceMotion::System, ReduceMotion::On, ReduceMotion::Off];
+
+    /// Whether the window moves, given the desktop's own switch.
+    pub fn motion(self, system: bool) -> bool {
+        match self {
+            ReduceMotion::System => system,
+            ReduceMotion::On => false,
+            ReduceMotion::Off => true,
+        }
+    }
 }
 
 /// The Equalizer setting: off, one of three presets, or the user's own bands.
@@ -720,6 +761,10 @@ impl Default for Settings {
             keep_listening_stats: true,
             lyrics_size: LyricsSize::Medium,
             card_size: CardSize::Standard,
+            zoom: Settings::ZOOM,
+            reduce_motion: ReduceMotion::System,
+            mono: false,
+            balance: 0,
             main_window: None,
         }
     }
@@ -890,6 +935,19 @@ where
 
 fn lenient_volume_step<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     lenient_u8_choice(d, &Settings::VOLUME_STEPS, Settings::VOLUME_STEP)
+}
+
+fn lenient_zoom<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    lenient_u8_choice(d, &Settings::ZOOMS, Settings::ZOOM)
+}
+
+fn lenient_balance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i8, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(value
+        .as_integer()
+        .and_then(|n| i8::try_from(n).ok())
+        .filter(|n| (-Settings::BALANCE_MAX..=Settings::BALANCE_MAX).contains(n))
+        .unwrap_or(0))
 }
 
 fn lenient_crossfade<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
@@ -1069,6 +1127,12 @@ impl Settings {
     pub const LOCAL_API_MIN_PORT: u16 = 1024;
     /// The volume steps Settings offers, in percent.
     pub const VOLUME_STEPS: [u8; 4] = [1, 2, 5, 10];
+    /// The zooms Settings and Ctrl+Shift+= and - step through, in percent.
+    pub const ZOOMS: [u8; 8] = [80, 90, 100, 110, 120, 130, 140, 150];
+    /// The zoom by default: the system's scale factor as it is.
+    pub const ZOOM: u8 = 100;
+    /// The balance's furthest step either way, in tenths (one side only).
+    pub const BALANCE_MAX: i8 = 10;
     /// The default volume step, in percent: the wheel's step before it was a setting.
     pub const VOLUME_STEP: u8 = 5;
     /// The crossfades Settings offers, in seconds; 0 is off.
@@ -1166,6 +1230,41 @@ mod tests {
         let dbg = format!("{o:?}");
         assert!(!dbg.contains("123456789012345678"), "{dbg}");
         assert!(dbg.contains("<custom>"), "{dbg}");
+    }
+
+    #[test]
+    fn accessibility_settings_default_roundtrip_and_fall_back_leniently() {
+        let s = Settings::default();
+        assert_eq!(
+            (s.zoom, s.reduce_motion, s.mono, s.balance),
+            (100, ReduceMotion::System, false, 0)
+        );
+        let s: Settings =
+            toml::from_str("zoom = 130\nreduce_motion = \"on\"\nmono = true\nbalance = -4\n")
+                .unwrap();
+        assert_eq!(
+            (s.zoom, s.reduce_motion, s.mono, s.balance),
+            (130, ReduceMotion::On, true, -4)
+        );
+        let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        for bad in [
+            "zoom = 125",
+            "zoom = 300",
+            "zoom = \"big\"",
+            "reduce_motion = \"maybe\"",
+            "balance = 11",
+            "balance = -128",
+        ] {
+            let s: Settings = toml::from_str(&format!("volume = 0.5\n{bad}\n")).unwrap();
+            assert_eq!(
+                (s.zoom, s.reduce_motion, s.balance),
+                (100, ReduceMotion::System, 0),
+                "{bad}"
+            );
+        }
+        assert!(!ReduceMotion::On.motion(true) && ReduceMotion::Off.motion(false));
+        assert!(ReduceMotion::System.motion(true) && !ReduceMotion::System.motion(false));
     }
 
     #[test]
