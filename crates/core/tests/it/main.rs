@@ -10,6 +10,7 @@
 mod autoplay;
 mod crossfade;
 mod failure;
+mod filters;
 mod i18n;
 mod player;
 mod queue;

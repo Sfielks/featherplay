@@ -30,6 +30,7 @@ fn track(i: usize) -> Track {
         thumbnail: None,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

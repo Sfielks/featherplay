@@ -1325,6 +1325,7 @@ mod tests {
             thumbnail: None,
             like: featherplay_core::model::LikeStatus::Indifferent,
             counterpart: None,
+            explicit: false,
             library: None,
         }
     }

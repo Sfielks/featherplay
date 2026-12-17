@@ -2,6 +2,7 @@
 //! the scrobble rules, and what a signed-in session's cookies look like. No I/O.
 
 pub mod failure;
+pub mod filters;
 pub mod i18n;
 pub mod model;
 pub mod player;

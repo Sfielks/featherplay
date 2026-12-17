@@ -396,6 +396,7 @@ pub(super) fn track_of(r: &RoomTrack) -> Track {
         thumbnail: r.thumbnail.clone(),
         like: featherplay_core::model::LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

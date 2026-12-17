@@ -42,6 +42,7 @@ pub(crate) fn track(i: usize) -> Track {
         thumbnail: Some(url(i)),
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

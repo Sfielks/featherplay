@@ -87,6 +87,7 @@ fn saves_subscriptions_and_links() {
         thumbnail: None,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     };
     featherplay::song_menu::remember(std::slice::from_ref(&tokenless));

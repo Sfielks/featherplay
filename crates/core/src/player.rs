@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
 use crate::failure::{FailKind, Failure, StopCause, stop_cause};
+use crate::filters::ListenFilters;
 pub use crate::model::ListEnd;
 use crate::model::{LikeStatus, RepeatMode, Session, SessionPosition, Track, TrackId, VideoType};
 use crate::queue::{BackAction, Queue};
@@ -141,6 +142,10 @@ pub enum Input {
     /// remembers), or played it after all (`false`). Moving on passes over the tracks it
     /// refuses, as over disliked ones: one the user starts directly is still tried.
     SetRefused(TrackId, bool),
+    /// The listening filters changed (a blocked artist, "Skip explicit songs"). Moving on
+    /// passes over the tracks they pick, as over disliked ones; one the user starts
+    /// directly still plays.
+    SetFilters(ListenFilters),
     /// The sleep timer: when the current song ends, move on to the next one paused instead
     /// of playing it, with no crossfade into it (`true`); once used, or `false`, songs play
     /// on as usual.
@@ -339,6 +344,8 @@ pub struct Player {
     failures: Vec<FailKind>,
     /// The play ids YouTube refuses (`Input::SetRefused`).
     refused: HashSet<TrackId>,
+    /// `Input::SetFilters`.
+    filters: ListenFilters,
     /// Moving on passed over a refused song, or one failed so (`Effect::SongsRefused`);
     /// `told_refused`: the window was told this queue.
     passed_refused: bool,
@@ -394,6 +401,7 @@ impl Player {
             announced: false,
             failures: Vec::new(),
             refused: HashSet::new(),
+            filters: ListenFilters::default(),
             passed_refused: false,
             told_refused: false,
             expired_retries: 0,
@@ -649,6 +657,13 @@ impl Player {
                     self.refused.remove(&id)
                 };
                 if changed {
+                    // The next track may be another one now.
+                    self.replan_preload(&mut out);
+                }
+            }
+            Input::SetFilters(filters) => {
+                if filters != self.filters {
+                    self.filters = filters;
                     // The next track may be another one now.
                     self.replan_preload(&mut out);
                 }
@@ -1686,12 +1701,12 @@ impl Player {
     /// Moves on to the next track (the end of one, Next, a failure, a continuation), past
     /// the ones `passed_over` picks. Returns whether it moved.
     fn move_on(&mut self) -> bool {
-        let (prefs, refused) = (self.prefs, &self.refused);
+        let (prefs, refused, filters) = (self.prefs, &self.refused, &self.filters);
         let passed = Cell::new(false);
         let moved = self
             .queue
             .advance_past(|t| {
-                let over = passed_over(prefs, refused, t);
+                let over = passed_over(prefs, refused, filters, t);
                 if over && refused.contains(played_as(prefs, t)) {
                     passed.set(true);
                 }
@@ -1709,7 +1724,7 @@ impl Player {
     pub fn ahead(&self, n: usize) -> Vec<TrackId> {
         let prefs = self.prefs;
         self.queue
-            .peek_ahead_past(n, |t| passed_over(prefs, &self.refused, t))
+            .peek_ahead_past(n, |t| passed_over(prefs, &self.refused, &self.filters, t))
             .into_iter()
             .map(|t| play_id(prefs, t))
             .collect()
@@ -1719,7 +1734,7 @@ impl Player {
     fn next_track(&self) -> Option<&Track> {
         let prefs = self.prefs;
         self.queue
-            .peek_next_past(|t| passed_over(prefs, &self.refused, t))
+            .peek_next_past(|t| passed_over(prefs, &self.refused, &self.filters, t))
     }
 
     fn set_status(&mut self, status: Status, out: &mut Vec<Effect>) {
@@ -1780,9 +1795,16 @@ fn same_album(a: &Track, b: &Track) -> bool {
 }
 
 /// Moving on passes over `t`: the user disliked it, and "Skip songs I've disliked" is on;
-/// or YouTube refuses to play it (`refused`: play ids).
-fn passed_over(prefs: PlaybackPrefs, refused: &HashSet<TrackId>, t: &Track) -> bool {
-    (prefs.skip_disliked && t.like == LikeStatus::Dislike) || refused.contains(played_as(prefs, t))
+/// or YouTube refuses to play it (`refused`: play ids), or the listening filters pick it.
+fn passed_over(
+    prefs: PlaybackPrefs,
+    refused: &HashSet<TrackId>,
+    filters: &ListenFilters,
+    t: &Track,
+) -> bool {
+    (prefs.skip_disliked && t.like == LikeStatus::Dislike)
+        || refused.contains(played_as(prefs, t))
+        || filters.why(t).is_some()
 }
 
 /// Radio and continuations drop user uploads and podcast episodes.

@@ -24,6 +24,7 @@ fn track(id: &str) -> Track {
         thumbnail: Some(format!("https://example.invalid/{id}.jpg")),
         like: LikeStatus::Like,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

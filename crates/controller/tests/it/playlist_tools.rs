@@ -48,6 +48,7 @@ fn track(id: &str, title: &str) -> Track {
         thumbnail: None,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

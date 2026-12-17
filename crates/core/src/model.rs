@@ -70,6 +70,11 @@ pub struct Track {
     /// queue's state for the window, the session) holds the same ones, not another copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<Arc<LibraryToggle>>,
+    /// YouTube Music marks the song explicit (its row's `MUSIC_EXPLICIT_BADGE`). False where
+    /// the answer carries no badges (Home cards, some top songs) and in what earlier
+    /// versions saved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub explicit: bool,
 }
 
 /// Whether a song is in the account's library, and the two feedback tokens its row carries:

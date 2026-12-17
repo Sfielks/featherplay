@@ -313,6 +313,7 @@ mod tests {
                 LikeStatus::Indifferent
             },
             counterpart: None,
+            explicit: false,
             library: None,
         })
     }

@@ -1153,6 +1153,7 @@ mod tests {
         video.video_type = VideoType::MusicVideo;
         let song = Track {
             counterpart: Some(Box::new(video)),
+            explicit: false,
             library: None,
             ..track("s", &[], 1)
         };

@@ -22,6 +22,7 @@ pub fn track(s: &str) -> Track {
         thumbnail: None,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

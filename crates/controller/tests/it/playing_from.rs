@@ -22,6 +22,7 @@ fn track(id: &str, album: Option<(&str, &str)>) -> Track {
         thumbnail: None,
         like: LikeStatus::Indifferent,
         counterpart: None,
+        explicit: false,
         library: None,
     }
 }

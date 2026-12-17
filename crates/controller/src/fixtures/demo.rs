@@ -184,6 +184,7 @@ impl Demo {
                 LikeStatus::Indifferent
             },
             counterpart: None,
+            explicit: false,
             library: None,
         }
     }
