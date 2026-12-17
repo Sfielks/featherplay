@@ -447,9 +447,17 @@ fn clean_up_context(
     window_bytes: u64,
 ) {
     use std::sync::atomic::Ordering::Relaxed;
-    let unused = std::time::Duration::from_millis(UNUSED_FOR_MS.load(Relaxed));
+    // featherplay patch (GPU, change 75): a compaction the app asked for (`compact_soon`) runs
+    // at once and lets go of the spares unused for `ASKED_UNUSED`, not `UNUSED_FOR_MS`.
+    let asked = COMPACT_ASKED.swap(false, Relaxed);
+    let unused = if asked {
+        ASKED_UNUSED
+    } else {
+        std::time::Duration::from_millis(UNUSED_FOR_MS.load(Relaxed))
+    };
     let now = std::time::Instant::now();
-    if cleaned.get().is_some_and(|at| now.duration_since(at) < CLEAN_UP_EVERY.min(unused)) {
+    if !asked && cleaned.get().is_some_and(|at| now.duration_since(at) < CLEAN_UP_EVERY.min(unused))
+    {
         return;
     }
     cleaned.set(Some(now));
@@ -460,6 +468,10 @@ fn clean_up_context(
     );
     let freed = before.saturating_sub(gr_context.resource_cache_usage().resource_bytes);
     GPU_SCRATCH_FREED.fetch_add(freed as u64, Relaxed);
+    // featherplay patch (GPU, change 75): counted since the last compaction, so spares that go a
+    // few at a time (the textures a view switch made, aging out over several seconds) still add
+    // up to one; counted per clean-up, a run of them under a window's worth each never did.
+    let since = FREED_SINCE_COMPACTION.fetch_add(freed as u64, Relaxed) + freed as u64;
     // featherplay patch (GPU, change 44): the textures let go of leave Skia's heaps with
     // holes the D3D12 driver keeps committed, pinned by what still lives there (covers,
     // the glyph atlas): after a run of resizes, 130 MB more than Skia counts, until the
@@ -467,11 +479,31 @@ fn clean_up_context(
     // its heaps with it; the next frames make again what they need (glyphs, uploads).
     // Skia lets go of what the frames still in flight used once it sees them done, at a
     // submission: synced here, as nothing may be drawn for a while.
-    if freed as u64 >= window_bytes {
+    if asked || since >= window_bytes {
         gr_context.free_gpu_resources();
         let _ = gr_context.flush_submit_and_sync_cpu();
+        FREED_SINCE_COMPACTION.store(0, Relaxed);
         GPU_COMPACTIONS.fetch_add(1, Relaxed);
     }
+}
+
+/// featherplay patch (GPU, change 75): a compaction asked for (`compact_soon`) and not run yet.
+static COMPACT_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// featherplay patch (GPU, change 75): the spares' bytes let go of since the last compaction.
+static FREED_SINCE_COMPACTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// featherplay patch (GPU, change 75): an asked-for compaction lets go of the spare textures
+/// unused this long: what the frames of the view shown draw with is used every frame it moves
+/// in, and a still one makes again what it needs in the whole frame after the compaction.
+const ASKED_UNUSED: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// featherplay patch (GPU, change 75): asks the GPU surface's next frame (an empty one does)
+/// to compact Skia's memory now: the spare textures unused for a second go, everything Skia
+/// holds unused with them, and the frame after lets go of and moves what the renderer keeps
+/// (changes 44, 65 and 67), so the D3D12 heaps a view's switch opened are given back. The app
+/// asks a moment after a heavy view (Now playing, its lyrics, immersive mode) opens or closes,
+/// and asks for a frame.
+pub fn compact_soon() {
+    COMPACT_ASKED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// featherplay patch (GPU, change 44): how many times Skia's GPU memory was compacted after a

@@ -578,6 +578,14 @@ export component AppWindow inherits Window {
         running: Immersive.active && Immersive.controls && !root.overlay-open;
         triggered => { Immersive.hide-controls(); }
     }
+    // Now playing, its full lyrics view and immersive mode draw far more than a page does: at 4K
+    // a switch to or from one makes textures enough that the GPU opens a heap for them, given
+    // back only once its memory is compacted. Rust has that done a moment after each switch
+    // (`memory::view_changed`) rather than whenever enough spares age out.
+    property <int> view-weight: !Frame.full-page ? 0 : Immersive.active ? 3 : LyricsData.shown ? 2 : 1;
+    changed view-weight => {
+        Frame.view-changed();
+    }
     property <float> immersive-chrome: !Immersive.active || Immersive.controls ? 1 : 0;
     animate immersive-chrome { duration: Theme.t-fast; easing: Curves.ease-out; }
 

@@ -163,6 +163,11 @@ Notable changes to featherplay, newest first. The format follows
   a 60 Hz screen's work at 240 Hz, and at 4K some came out unevenly. They take as long as before
   and a click answers as fast; screens at 120 Hz and below are unchanged.
 
+- **Less memory while the lyrics view is open on the GPU renderer**: at 4K it held about 130 MB
+  more for its first 10 seconds (around 415 MB in Task Manager's details), and sometimes kept it
+  after you left. That memory now goes a second and a half after Now playing, its lyrics view or
+  immersive mode opens or closes (about 290 MB).
+
 - **On Linux, a first start follows your desktop's light or dark style** (Appearance: System)
   instead of opening dark; an existing setting stays as it is.
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport

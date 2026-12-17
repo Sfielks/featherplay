@@ -388,3 +388,60 @@ fn after_a_compaction_the_kept_textures_go_and_the_window_is_drawn_the_same() {
         "the next line changed {changed} of {lyrics_side} pixels: no lyrics drawn"
     );
 }
+
+/// A switch to or from Now playing's full lyrics view makes textures enough that, at 4K, Skia's
+/// allocator opened another heap (128 MB) for them, given back only by a compaction, which
+/// came once enough spares had aged out: 8-11 s into the view in the app at 4K 150 %
+/// (2026-12-17, 414-416 MB private for that long, then 287-289). The app asks for one 1.5 s
+/// after each switch (`memory::view_changed`, the renderer's change 75): this checks it comes
+/// then, opening the view and leaving it, and not before.
+#[test]
+fn a_switch_to_or_from_the_lyrics_view_compacts_the_gpus_memory_soon_after() {
+    use featherplay::ui::LyricsData;
+    if !offscreen::draw_on_gpu() {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    }
+    crate::support::long_lyrics();
+    let scene = scene_at(1920, 1245, 1.5, "home", true);
+    let w = scene.ui.window();
+    frames(w, 30, |_| offscreen::advance(FRAME_60));
+    let compactions =
+        || i_slint_renderer_skia::wgpu_30_surface::GPU_COMPACTIONS.load(Ordering::Relaxed);
+    let let_go = || i_slint_renderer_skia::BLURS_LET_GO_AFTER_COMPACTION.load(Ordering::Relaxed);
+    // The spares age out only after a minute here, so none but an asked-for compaction runs.
+    i_slint_renderer_skia::wgpu_30_surface::keep_spare_textures_for(Duration::from_secs(60));
+    let switch_and_wait = |what: &str, switch: &dyn Fn()| {
+        let (before, let_go_before) = (compactions(), let_go());
+        switch();
+        // 1.25 s of frames (each 16.7 ms on the clock, and 4.2 ms to present): too soon.
+        frames(w, 60, |_| offscreen::advance(FRAME_60));
+        assert_eq!(
+            compactions(),
+            before,
+            "{what}: compacted before the switch settled"
+        );
+        // Past 1.5 s, the next frame compacts and the one after lets go of the kept textures.
+        frames(w, 30, |_| offscreen::advance(FRAME_60));
+        assert!(compactions() > before, "{what}: no compaction 1.9 s after");
+        assert!(
+            let_go() > let_go_before,
+            "{what}: the kept textures weren't let go of"
+        );
+    };
+    switch_and_wait("opening the lyrics view", &|| {
+        scene.open("now-playing").expect("now playing");
+        let lyrics = scene.ui.global::<LyricsData>();
+        if !lyrics.get_shown() {
+            lyrics.invoke_toggle_view();
+        }
+    });
+    assert!(
+        scene.ui.global::<LyricsData>().get_shown(),
+        "no lyrics view"
+    );
+    switch_and_wait("back to Home", &|| {
+        scene.open("home").expect("home");
+    });
+    i_slint_renderer_skia::wgpu_30_surface::keep_spare_textures_for(Duration::from_secs(8));
+}

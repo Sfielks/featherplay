@@ -1,7 +1,7 @@
 # Vendored: i-slint-renderer-skia 1.19.1
 
-This is the crate as published on crates.io, with sixty-eight changes. They keep the numbers they
-had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 74 came after); 1, 2, 3, 20, 21 and 23
+This is the crate as published on crates.io, with sixty-nine changes. They keep the numbers they
+had on 1.18.1 (26, 27 and 28 are new with 1.19, 29 to 75 came after); 1, 2, 3, 20, 21 and 23
 went with 1.19 (see the end). The workspace `Cargo.toml` swaps it in with `[patch.crates-io]`.
 
 4. `software_surface.rs`: `PRESENTED_PIXELS`, a process-wide count of the physical pixels the
@@ -1119,6 +1119,32 @@ Change 74 quantises easing depth-of-field blur sigmas and skips the DoF dirty pr
     (`mini_dof_blur_quantisation_reuses_cached_blurs_and_keeps_resting_sigmas`), `lyrics_blur.rs`
     (GPU 100/150/200 %), `lyrics_view.rs`, `lyrics_fades.rs`.
 
+Change 75 gives back the heap a heavy view's switch opens, soon and every time (2026-12-17):
+
+75. `wgpu_30_surface.rs` (`compact_soon`, `COMPACT_ASKED`, `ASKED_UNUSED`,
+    `FREED_SINCE_COMPACTION`, in `clean_up_context`), marked `featherplay patch (GPU, change 75)`.
+    At 4K 150 %, opening Now playing's full lyrics view from Home made textures enough (the lines'
+    blurs easing in, while Home's spares were still kept) that Skia's allocator opened another
+    heap, 128 MB (private 276 to 414-419 MB, dedicated GPU memory 212 to 341). Changes 44 and 67
+    gave it back once a clean-up let go of a window's worth of spares at once (32 MB at 4K),
+    8-11 s into the view; when the spares aged out over several clean-ups none ever did, and the
+    heap stayed through the next views (426-434 MB back on Home after immersive mode and the
+    lyrics view). Now:
+    - The spares let go of are counted since the last compaction, not per clean-up, so a run of
+      small ones adds up to one.
+    - The app can ask for a compaction (`compact_soon`): the next frame's clean-up, an empty frame
+      too, runs at once, lets go of the spares unused for a second (`ASKED_UNUSED`) and compacts
+      whatever it freed; the frame after lets go of and moves what the renderer keeps, as after
+      any compaction (change 67). featherplay asks 1.5 s after Now playing, its full lyrics view or
+      immersive mode opens or closes (`apps/featherplay/src/memory.rs`, `view_changed`).
+    Release, maximised at 3840x2088 at 150 % on the measuring desktop, the owner's settings,
+    playing (`measurements/r1214-85`): the lyrics view 3-7 s after opening 289 MB private against
+    414-419 before; back on Home after immersive mode and the lyrics view 297 against 427-434;
+    the longest paint in those seconds 9.5 ms (3.2-30 ms before, a busy machine). Test:
+    `gpu_memory.rs` (`a_switch_to_or_from_the_lyrics_view_compacts_the_gpus_memory_soon_after`:
+    with the spares kept a minute, opening the lyrics view and going back to Home each compact
+    1.5-1.9 s after, not sooner, and the kept textures go in the frame after).
+
 ## Dropped on the move to 1.19 (2026-11-25)
 
 - **1.** `wgpu-30` out of the default features: featherplay's `slint` feature is now
@@ -1184,6 +1210,7 @@ featherplay uses.
 | 43 a GPU frame's rectangles without a stencil | Neutral | No | Taken only on a GPU canvas; software clips as before. |
 | 44 Skia's GPU heaps compacted | Windows | By the `gpu` feature, as 29 | The window's wgpu surface and the GPU's device. |
 | 45 an idle GPU window's kept frame let go of | Windows | By the `gpu` feature, as 29 | The window's wgpu surface. |
+| 75 compactions counted over clean-ups, and asked for after a heavy view's switch | Windows | By the `gpu` feature, as 29 | The window's wgpu surface; the app's call does nothing without one. |
 | 46 offscreen GPU screen remade after release, `is_cover_on_gpu` | Windows | By the `gpu` feature, as 29 | `new_screen` is wgpu's; `is_cover_on_gpu` is neutral and returns false without a GPU texture. |
 | 47 `GLYPH_SCRATCH` reused in `draw_glyph_run` | Neutral | No | Per-run glyph scratch buffers, the same everywhere. |
 | 48 `SHADOW_MASKS` `is_gpu` key, skip `draw_cached_ring` on GPU | Neutral | No | `is_gpu_canvas` is gated as change 22 and returns false in software-only builds. |
@@ -1287,9 +1314,10 @@ licence, which allows modified copies).
    layer cache on a scale change (`layer_scale.rs` checks it), change 69 unless the new font cache
    lets go of unused typefaces itself (`fonts_let_go.rs` checks it), change 72 (`lyrics_blur.rs`
    checks it), change 73 (`PRESENTED_FRAMES` and `present_counter_for_new_windows`, read by
-   `apps/featherplay/src/memory.rs`), and change 74
+   `apps/featherplay/src/memory.rs`), change 74
    (`mini_dof_blur_quantisation_reuses_cached_blurs_and_keeps_resting_sigmas` and
-   `lyrics_blur.rs` check it).
+   `lyrics_blur.rs` check it), and change 75 (`compact_soon`, called by
+   `apps/featherplay/src/memory.rs`; `gpu_memory.rs` checks it).
 4. Bump the `=x.y.z` pins in the workspace `Cargo.toml`, check `cargo tree -i wgpu-core`
    prints nothing without the `gpu` feature, build (Windows and Linux, see Platforms) and measure the release exe.
 

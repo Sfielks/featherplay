@@ -712,6 +712,7 @@ pub fn wire(ctx: &Rc<Ctx>, ui: &AppWindow) {
             wheel::rested(&ui, slint::LogicalPosition::new(x, y));
         }
     });
+    ui.global::<Frame>().on_view_changed(memory::view_changed);
     let c = ctx.clone();
     ui.global::<Frame>().on_toggle_mini(move |x, y| {
         if let Some(ui) = c.window() {

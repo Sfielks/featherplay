@@ -22,6 +22,13 @@
 //! cloaked until that frame (`restore_starts`, at most `FIRST_FRAME_WAIT`), and it's painted its
 //! ground meanwhile, which shows if the frame is late (`restored`).
 //!
+//! On the GPU, a switch to or from Now playing, its full lyrics view or immersive mode makes
+//! textures enough at 4K that Skia's allocator opens another heap for them (128 MB), given back
+//! only when its memory is compacted. The renderer does that once enough spare textures have
+//! aged out (8 s unused), which took 8-11 s after the lyrics view opened (2026-12-17, 4K 150 %:
+//! 414-416 MB private, then 287-289); `view_changed` asks for it `COMPACT_AFTER_VIEW` after each
+//! switch instead (`vendor/i-slint-renderer-skia/VENDORED.md`, change 75).
+//!
 //! While sound plays, the private bytes, UI-thread CPU time and presented frames go to the log
 //! once a minute (`tick`, on a timer of its own that runs only while sound plays, so nothing
 //! runs for it while paused).
@@ -62,6 +69,10 @@ pub const FIRST_FRAME_WAIT: Duration = Duration::from_millis(250);
 /// gives `Action::TrimMemory` on the controller thread and idle cover-decode workers time to
 /// drop their allocations before returning freed heap pages to the OS.
 const COMPACT_AFTER_TRIM: Duration = Duration::from_secs(2);
+/// How long after Now playing, its full lyrics view or immersive mode opened or closed the GPU's
+/// memory is compacted (`view_changed`): the switch's animations are over (a quarter of a
+/// second), and the spares it left have gone a second unused, which the compaction looks for.
+const COMPACT_AFTER_VIEW: Duration = Duration::from_millis(1500);
 
 thread_local! {
     /// The window shows nothing (minimised or in the tray).
@@ -77,6 +88,8 @@ thread_local! {
     static KEEP_TIMER: Timer = Timer::default();
     /// Compacts process heaps once D3D12's asynchronous teardown finishes after `let_go_of_kept`.
     static COMPACT_TIMER: Timer = Timer::default();
+    /// Compacts the GPU's memory `COMPACT_AFTER_VIEW` after a heavy view's switch.
+    static VIEW_TIMER: Timer = Timer::default();
     /// The GPU surface and its device went while the window was hidden (`let_go_of_kept`),
     /// and the way back hasn't started making the device again yet (`restoring`).
     static DEVICE_GONE: Cell<bool> = const { Cell::new(false) };
@@ -225,6 +238,27 @@ fn let_go_of_kept() {
         mb(before),
         mb(private_bytes())
     );
+}
+
+/// Now playing, its full lyrics view or immersive mode opened or closed (`Frame.view-changed`):
+/// a GPU window's memory is compacted once the switch settles, in the next frame, asked for
+/// here. A later switch puts it off again; a hidden window lets go of more anyway (`hidden`).
+pub fn view_changed() {
+    if !crate::app::gpu_may_draw() {
+        return;
+    }
+    VIEW_TIMER.with(|t| {
+        t.start(TimerMode::SingleShot, COMPACT_AFTER_VIEW, || {
+            if is_hidden() {
+                return;
+            }
+            #[cfg(feature = "gpu")]
+            i_slint_renderer_skia::wgpu_30_surface::compact_soon();
+            if let Some(ui) = Ctx::get().and_then(|ctx| ctx.window()) {
+                ui.window().request_redraw();
+            }
+        });
+    });
 }
 
 /// The GPU surface and device went while hidden (`true`), or a new hide starts (`false`).
