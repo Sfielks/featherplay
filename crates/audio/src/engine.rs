@@ -345,47 +345,34 @@ impl AudioEngine {
         let (tx, rx) = mpsc::channel();
         let controls = Arc::new(Controls::new());
         let status = Arc::new(Mutex::new(Status::default()));
-        let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+        // Made here, so a failure is the caller's at once, with no answer to wait for from
+        // the thread; the thread then only opens the device and runs.
+        let mut engine = Engine::new(
+            tx.clone(),
+            controls.clone(),
+            status.clone(),
+            tmp_dir,
+            null,
+            read_timeout,
+            runtime,
+            on_event,
+        )?;
         let device = device.map(str::to_owned);
         let thread = std::thread::Builder::new()
             .name("featherplay-audio".into())
-            .spawn({
-                let (tx, controls, status) = (tx.clone(), controls.clone(), status.clone());
-                move || {
-                    let mut engine = match Engine::new(
-                        tx,
-                        controls,
-                        status,
-                        tmp_dir,
-                        null,
-                        read_timeout,
-                        runtime,
-                        on_event,
-                    ) {
-                        Ok(e) => e,
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(e));
-                            return;
-                        }
-                    };
-                    // The caller goes on while the device opens (~60 ms the first time in
-                    // a process, 2026-11-27): what it sends next waits in the queue.
-                    let _ = ready_tx.send(Ok(()));
-                    // Nothing to play on yet (the speakers are off), or a device that doesn't
-                    // open now (a broken driver, the audio service stopped, a virtual
-                    // machine's audio): start with no output, as after a lost device.
-                    // `play()` opens one once it can and reports what's wrong until then, so
-                    // the app still starts.
-                    if engine.open_output(device.clone()).is_err() {
-                        engine.device = device;
-                    }
-                    engine.run(rx);
+            .spawn(move || {
+                // The caller goes on while the device opens (~60 ms the first time in a
+                // process, 2026-11-27): what it sends meanwhile waits in the queue.
+                // Nothing to play on yet (the speakers are off), or a device that doesn't
+                // open now (a broken driver, the audio service stopped, a virtual machine's
+                // audio): start with no output, as after a lost device. `play()` opens one
+                // once it can and reports what's wrong until then, so the app still starts.
+                if engine.open_output(device.clone()).is_err() {
+                    engine.device = device;
                 }
+                engine.run(rx);
             })
             .map_err(|e| format!("audio thread: {e}"))?;
-        ready_rx
-            .recv()
-            .map_err(|_| "audio thread exited".to_string())??;
         Ok(AudioEngine {
             tx,
             controls,
