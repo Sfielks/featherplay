@@ -181,7 +181,7 @@ fn the_card_shows_the_account_picture_while_signed_in() {
     // Art for every fixture thumbnail, so the fixture account has a photo, as the sidebar's
     // account row shows it.
     crate::support::fixture_covers();
-    let scene = settings(1568, 4300);
+    let scene = settings(1568, 4500);
     assert!(
         shown(&scene, "Your profile picture").is_some(),
         "the card's avatar isn't the account's picture"
@@ -293,7 +293,7 @@ fn the_card_sits_beside_the_options_from_the_default_window_size_up() {
     // 1280 wide is the size the window opens at: the page is 1040 px past the sidebar. And
     // at every width from there up, the ones where the section index has come in and taken
     // its room from the column too, and 1568, the wide window of the snapshots.
-    let height = 4700;
+    let height = 4900;
     let scene = settings(1280, height);
     let w = scene.ui.window();
     for width in (1280..=1600).step_by(20).chain([1568]) {
