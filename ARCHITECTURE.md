@@ -647,7 +647,10 @@ featherplay. Three parts:
   keep them on their own music when it's back) and it's tried further apart, up to a minute
   (`retry_delay`), until it's back, or the relay has no such room any more
   (`TogetherNotice::Gone`, "The room ended"), or the user leaves. A try still waiting when
-  the room is left or tried again sees its outbox closed and doesn't connect. The test `tests/it/together.rs` runs two controllers in one room on a
+  the room is left or tried again sees its outbox closed and doesn't connect. A host leaving
+  while it isn't connected says so on a socket of its own (`together_leave_alone`), so the
+  guests' room ends then rather than after the relay's wait for the host, and quitting waits
+  up to `LEAVE_WAIT` (1.5 s, after the saves) for the leave to go out (`together_left`). The test `tests/it/together.rs` runs two controllers in one room on a
   stand-in relay (hyper's upgrade and the socket's own frames, `relay_side`, feature
   `test-support`).
 - **Join links** (`apps/featherplay/src/instance.rs`): the Windows installer registers

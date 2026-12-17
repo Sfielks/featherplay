@@ -68,6 +68,8 @@ pub const RECONNECT: Duration = Duration::from_secs(30);
 const SAME_LENGTH: Duration = Duration::from_secs(4);
 /// The relay's largest state message, in characters.
 const MAX_STATE: usize = 2000;
+/// Quitting, how long the room's leave may take to reach the relay (`together_left`).
+pub(super) const LEAVE_WAIT: Duration = Duration::from_millis(1500);
 
 /// What the window asks of rooms.
 #[derive(Clone, Debug, PartialEq)]
@@ -506,6 +508,8 @@ pub(super) struct Room {
     /// The host's token, or this guest's member token, sent again on a reconnect.
     token: Option<String>,
     out: mpsc::UnboundedSender<ClientMsg>,
+    /// The task of the socket `out` goes to.
+    socket: Option<tokio::task::JoinHandle<()>>,
     view: TogetherView,
     /// The host's last state sent.
     sent: Option<Sent>,
@@ -589,6 +593,9 @@ pub(super) struct Together {
     look: u64,
     /// How long a lost connection is tried again quickly (`RECONNECT`; shorter in tests).
     reconnect: Duration,
+    /// The socket telling the relay this featherplay left (`together_leave`), which quitting
+    /// waits for.
+    leaving: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Default for Together {
@@ -601,6 +608,7 @@ impl Default for Together {
             filling: false,
             look: 0,
             reconnect: RECONNECT,
+            leaving: None,
         }
     }
 }
@@ -777,6 +785,7 @@ impl Controller {
                     code: code.clone(),
                     token: code.as_ref().and_then(|c| self.together.member_token(c)),
                     out,
+                    socket: None,
                     view: TogetherView {
                         phase: Phase::Connecting,
                         code: code.as_ref().map(|c| c.to_string()),
@@ -811,7 +820,7 @@ impl Controller {
         self.together_show();
         let name = self.settings.listen_together_name.clone();
         let tx = self.tx.clone();
-        crate::task::spawn_detached(async move {
+        let task = crate::task::spawn_boxed(async move {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
@@ -825,6 +834,9 @@ impl Controller {
             })
             .await;
         });
+        if let Some(room) = self.together.room.as_mut() {
+            room.socket = Some(task);
+        }
     }
 
     fn together_send(&self, msg: ClientMsg) {
@@ -840,12 +852,57 @@ impl Controller {
             return;
         };
         if told {
-            let _ = room.out.send(ClientMsg::Leave);
+            self.together.leaving = if room.view.phase == Phase::Open {
+                // The open socket says it, then closes.
+                let _ = room.out.send(ClientMsg::Leave);
+                room.socket
+            } else {
+                self.together_leave_alone(&room)
+            };
         }
         self.together.generation += 1;
-        drop(room);
         self.together_timing();
         (self.ui.events)(UiEvent::Together(None));
+    }
+
+    /// A host leaving a room it isn't connected to (reconnecting, lost): a socket of its own
+    /// says so, so the guests' room ends now rather than after the relay's wait for the host.
+    /// A guest's going was heard when its connection dropped.
+    fn together_leave_alone(&self, room: &Room) -> Option<tokio::task::JoinHandle<()>> {
+        let (Some(code), Some(token), Some(relay)) =
+            (room.code.clone(), room.token.clone(), self.relay())
+        else {
+            return None;
+        };
+        if !room.view.host {
+            return None;
+        }
+        let (out, outbox) = mpsc::unbounded_channel();
+        let _ = out.send(ClientMsg::Leave);
+        drop(out);
+        let target = Target::Join {
+            code,
+            token: Some(token),
+        };
+        let name = self.settings.listen_together_name.clone();
+        Some(crate::task::spawn_boxed(socket::run(
+            relay,
+            target,
+            name,
+            outbox,
+            |_| {},
+        )))
+    }
+
+    /// Quitting: waits until `by` at most for the room's leave to reach the relay
+    /// (`together_leave`), so a host's room ends at once rather than after the relay's wait.
+    pub(super) async fn together_left(&mut self, by: Instant) {
+        let Some(task) = self.together.leaving.take() else {
+            return;
+        };
+        if tokio::time::timeout_at(by.into(), task).await.is_err() {
+            log!("listen together: leaving the room took too long; quitting anyway");
+        }
     }
 
     pub(super) fn together_peeked(&mut self, look: u64, result: Result<Peek, Refusal>) {

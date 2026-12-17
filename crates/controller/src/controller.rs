@@ -383,8 +383,9 @@ impl Controller {
             }
             self.sleep_check();
         }
-        // Quitting leaves the room (a host's ends).
+        // Quitting leaves the room (a host's ends): the relay's word is waited for below.
         self.together_leave(true);
+        let left_by = Instant::now() + together::LEAVE_WAIT;
         self.audio.pause();
         self.speakers_quit().await;
         if let Some(listen) = self.player.leave() {
@@ -398,6 +399,7 @@ impl Controller {
         if !crate::task::writes_done(QUIT_WRITES).await {
             log!("quit: saves still running after {QUIT_WRITES:?}; not waiting longer");
         }
+        self.together_left(left_by).await;
         // After the saves: a dead network holds this up to its cap, and a system shutdown
         // may not wait that long.
         self.flush_playlist_removal_now().await;

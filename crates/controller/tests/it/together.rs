@@ -62,6 +62,10 @@ struct Room {
     gone: bool,
     /// Connections made to the relay, answered or not.
     connections: u32,
+    /// The host's tries to come back are answered 503, as its network can't reach the relay.
+    refuse_host: bool,
+    /// Those tries.
+    host_tries: u32,
 }
 
 impl Room {
@@ -157,6 +161,14 @@ impl FakeRelay {
     fn connections(&self) -> u32 {
         self.room.lock().unwrap().connections
     }
+
+    fn refuse_host(&self, refuse: bool) {
+        self.room.lock().unwrap().refuse_host = refuse;
+    }
+
+    fn host_tries(&self) -> u32 {
+        self.room.lock().unwrap().host_tries
+    }
 }
 
 fn json(status: StatusCode, body: String) -> Response<String> {
@@ -192,7 +204,15 @@ fn answer(mut req: Request<Incoming>, room: Shared) -> Response<String> {
     let host = match path.as_str() {
         "/v1/rooms/new" => true,
         p if p == format!("/v1/rooms/{CODE}") && !gone => {
-            param(&query, "token").as_deref() == Some(HOST_TOKEN)
+            let host = param(&query, "token").as_deref() == Some(HOST_TOKEN);
+            let mut r = room.lock().unwrap();
+            if host && r.host_tries < u32::MAX {
+                r.host_tries += 1;
+                if r.refuse_host {
+                    return json(StatusCode::SERVICE_UNAVAILABLE, String::new());
+                }
+            }
+            host
         }
         _ => return json(StatusCode::NOT_FOUND, r#"{"error":"no_room"}"#.into()),
     };
@@ -1036,5 +1056,40 @@ async fn a_lost_room_back_on_the_relay_is_rejoined_without_pulling_a_paused_gues
     guest.send(Action::Together(TogetherAction::CatchUp));
     wait_until("the guest caught up", || in_step(&host, &guest)).await;
     host.quit().await;
+    guest.quit().await;
+}
+
+/// The host's connection drops and it can't get back. It quits while a try waits: the relay
+/// hears it leave at once, so the guest's room ends rather than waiting for the host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_quitting_while_it_cant_reach_its_room_ends_it_at_once() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
+    relay.refuse_host(true);
+    relay.drop_host();
+    wait_until("the guest waiting for the host", || {
+        guest.view().is_some_and(|v| v.host_away)
+    })
+    .await;
+    // Tried after 1, 2 and 4 s: the next try waits 8 s.
+    wait_until("the host's third try", || relay.host_tries() >= 3).await;
+    relay.refuse_host(false);
+    let quit = Instant::now();
+    host.quit().await;
+    wait_until("the guest told the room ended", || {
+        guest
+            .heard(|n| matches!(n, TogetherNotice::Ended { reason, .. } if reason == "host_left"))
+            .is_some()
+    })
+    .await;
+    assert!(
+        quit.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        quit.elapsed()
+    );
     guest.quit().await;
 }
