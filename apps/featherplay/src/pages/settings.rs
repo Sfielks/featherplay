@@ -477,6 +477,12 @@ pub fn set_listen_together_defaults(everyone: bool, skip_unplayable: bool) {
     });
 }
 
+/// Playback carries on through the fallback output device when the active one disappears
+/// ("Keep playing when the output device changes", Sound).
+pub fn keep_playing_on_device_change() -> bool {
+    SETTINGS.with(|s| s.borrow().keep_playing_on_output_device_change)
+}
+
 /// Play on lists the speakers on the network ("Find speakers on the network", Sound).
 pub fn find_speakers() -> bool {
     SETTINGS.with(|s| s.borrow().find_speakers)

@@ -97,7 +97,8 @@ Notable changes to featherplay, newest first. The format follows
   featherplay (Windows Firewall, most likely) hands back to this PC with that reason. Speakers are searched for only while the menu is open, and a menu taller than the window scrolls.
   While a speaker plays, the button becomes a chip with its name, the volume slider sets the
   speaker's volume, and a toast says once that it's a few seconds behind; a speaker that
-  goes away leaves a toast with Resume, and one the firewall kept off says so in the menu,
+  goes away leaves a toast with Resume (or plays on here with Keep playing when the output
+  device changes, with Pause on the toast), and one the firewall kept off says so in the menu,
   with a link to the firewall's settings. In a narrow window the bar shows a lit icon and
   the speaker's name under the song. The full bar now needs 1000 px instead of 960 before
   it starts giving up groups. Settings › Sound has two new switches, both on by default:

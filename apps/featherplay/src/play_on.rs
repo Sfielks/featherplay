@@ -201,12 +201,29 @@ pub fn apply(ctx: &Ctx, state: SpeakersState) {
         SpeakerOutput::Lost {
             name,
             why: LostWhy::Gone,
-        } => toast::show_with(
-            ctx,
-            &tr!("{} stopped answering. Paused on this PC.", name),
-            tr!("Resume"),
-            |c| c.send(Action::Toggle),
-        ),
+        } => {
+            let still_playing =
+                settings::keep_playing_on_device_change() && SHOWN.with(|s| s.borrow().playing);
+            if still_playing {
+                toast::show_with(
+                    ctx,
+                    &tr!("{} stopped answering. Playing on this PC.", name),
+                    tr!("Pause"),
+                    |c| {
+                        if SHOWN.with(|s| s.borrow().playing) {
+                            c.send(Action::Toggle);
+                        }
+                    },
+                );
+            } else {
+                toast::show_with(
+                    ctx,
+                    &tr!("{} stopped answering. Paused on this PC.", name),
+                    tr!("Resume"),
+                    |c| c.send(Action::Toggle),
+                );
+            }
+        }
         SpeakerOutput::Lost { name, .. } => toast::show_with(
             ctx,
             &tr!("Couldn't reach {}. Still playing here.", name),

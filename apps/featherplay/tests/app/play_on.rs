@@ -390,3 +390,53 @@ fn keep_awake_runs_only_while_music_plays_on_a_speaker() {
     scene.settle();
     assert!(!featherplay::play_on::keeping_awake());
 }
+
+#[test]
+fn a_speaker_gone_with_keep_playing_on_says_playing_and_offers_pause() {
+    let scene = playing();
+    scene
+        .ui
+        .global::<featherplay::ui::SettingsData>()
+        .invoke_toggled(featherplay::ui::SettingKey::KeepPlayingOnDeviceChange, true);
+    scene.settle();
+    app::on_event(speakers(SpeakerOutput::Playing {
+        id: "uuid:living".into(),
+        name: "Living room".into(),
+        volume: None,
+    }));
+    app::on_event(speakers(SpeakerOutput::Lost {
+        name: "Living room".into(),
+        why: LostWhy::Gone,
+    }));
+    scene.settle();
+    assert_eq!(
+        scene.ui.global::<Toast>().get_text().as_str(),
+        "Living room stopped answering. Playing on this PC."
+    );
+    scene.take_actions();
+    click(&scene, "Pause");
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter().any(|a| matches!(a, Action::Toggle)),
+        "Pause should toggle playback off while playing: {sent:?}"
+    );
+
+    // If playback already paused before Pause is pressed, it does not accidentally resume.
+    app::on_event(speakers(SpeakerOutput::Playing {
+        id: "uuid:living".into(),
+        name: "Living room".into(),
+        volume: None,
+    }));
+    app::on_event(speakers(SpeakerOutput::Lost {
+        name: "Living room".into(),
+        why: LostWhy::Gone,
+    }));
+    scene.sound(false).expect("paused");
+    scene.settle();
+    scene.take_actions();
+    click(&scene, "Pause");
+    assert!(
+        scene.take_actions().is_empty(),
+        "Pause while already paused must not unpause"
+    );
+}
