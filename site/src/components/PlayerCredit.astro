@@ -4,7 +4,8 @@
 // Rendered for the song every player starts on; src/demo/credit.ts keeps it on the current one.
 // The separators carry their own even spacing (margins, not the font's narrow spaces, so
 // every gap is the same at every width) and there's no whitespace between the parts: a line
-// may break only after a separator (<wbr>), so it can end with one but never start with one.
+// may break only after a separator (<wbr>), so it can end with one but never start with one
+// (a word joiner before each "·": the film's name ends in "!", after which a line could break).
 // Screen readers hear a comma there instead of the dot (the parts would run together).
 import { demoStart, film, songById } from "../data/songs";
 interface Props {
@@ -18,7 +19,7 @@ const song = songById(demoStart.songId)!;
 
 <p class:list={["credit", className]} data-credit>
   <span class="visually-hidden">Music: </span>
-  {!compact && <><span data-credit-text><b data-credit-title>“{song.title}”</b> by <span data-credit-artist>{song.artist}</span></span><span class="dot" aria-hidden="true">·</span><span class="visually-hidden">, </span><wbr /></>}<span data-credit-film>from <i>{film}</i></span><span class="dot" aria-hidden="true">·</span><span class="visually-hidden">, </span><wbr /><span data-credit-owners>belongs to its owners</span><span class="dot" aria-hidden="true">·</span><span class="visually-hidden">, </span><wbr /><a data-credit-all href={`/credits#${song.id}`}>Credits</a>
+  {!compact && <><span data-credit-text><b data-credit-title>“{song.title}”</b> by <span data-credit-artist>{song.artist}</span></span>&#8288;<span class="dot" aria-hidden="true">·</span><span class="visually-hidden">, </span><wbr /></>}<span data-credit-film>from <i>{film}</i></span>&#8288;<span class="dot" aria-hidden="true">·</span><span class="visually-hidden">, </span><wbr /><span data-credit-owners>belongs to its owners</span>&#8288;<span class="dot" aria-hidden="true">·</span><span class="visually-hidden">, </span><wbr /><a data-credit-all href={`/credits#${song.id}`}>Credits</a>
 </p>
 
 <style>
