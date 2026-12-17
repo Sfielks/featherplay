@@ -52,7 +52,7 @@ async fn a_manual_check_on_the_installed_copy_downloads_the_setup() {
 
     // "Check for updates" off: the click asks all the same.
     let running = Running::begin(true).expect("no run going");
-    let remote = Remote::local(&base, true);
+    let remote = Remote::local(&base, Kind::Installed);
     let found = run(
         running,
         cache.to_path_buf(),
@@ -98,7 +98,7 @@ async fn an_appimage_is_replaced_by_the_signed_release() {
     std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     let running = Running::begin(true).expect("no run going");
-    let remote = Remote::local(&base, true);
+    let remote = Remote::local(&base, Kind::Installed);
     let found = run(
         running,
         cache.to_path_buf(),
@@ -142,7 +142,7 @@ async fn an_unsigned_release_is_refused_for_good_and_said() {
     let base = github(false);
 
     let running = Running::begin(true).expect("no run going");
-    let remote = Remote::local(&base, true);
+    let remote = Remote::local(&base, Kind::Installed);
     let found = run(
         running,
         cache.to_path_buf(),
@@ -286,5 +286,201 @@ fn the_banner_says_where_the_update_is() {
     ];
     for (label, status, want) in cases {
         assert_eq!(status.banner(true), want, "{label}");
+    }
+    // A package's copy: "Install update" once its package is there, and after the click the
+    // line says the installer has it. Featherplay doesn't quit, so no "Starting…".
+    let package = |stamp: Stamp| Status {
+        stamp,
+        kind: Kind::Package(install::Package::Deb),
+        ..Status::default()
+    };
+    let cases = [
+        ("downloaded", package(downloaded()), Banner::Install),
+        (
+            "handed to the installer",
+            Status {
+                handed: true,
+                ..package(downloaded())
+            },
+            Banner::Handed,
+        ),
+        (
+            "while it opens",
+            Status {
+                restarting: true,
+                ..package(downloaded())
+            },
+            Banner::Install,
+        ),
+        (
+            "downloading",
+            Status {
+                downloading: true,
+                ..package(found())
+            },
+            Banner::Downloading,
+        ),
+        (
+            "a refused download",
+            package({
+                let mut s = found();
+                s.fetch_tried("9.0.0", at, true);
+                s
+            }),
+            Banner::CannotInstall,
+        ),
+    ];
+    for (label, status, want) in cases {
+        assert_eq!(status.banner(true), want, "package: {label}");
+    }
+    // Automatic installs off: the package is only linked, as before.
+    assert_eq!(package(downloaded()).banner(false), Banner::Get);
+}
+
+/// The release files of 9.0.0 with packages: `SHA256SUMS.txt` lists them (`SETUP`'s
+/// sha256), signed for `featherplay v9.0.0` with its own test key
+/// (`tests/fixtures/signing/packages/`, whose secret key wasn't kept).
+#[cfg(any(windows, target_os = "linux"))]
+mod packages {
+    use super::*;
+    use install::Package;
+
+    const SUMS: &[u8] = include_bytes!("../../tests/fixtures/signing/packages/SHA256SUMS.txt");
+    const SIG: &[u8] = include_bytes!("../../tests/fixtures/signing/packages/main.minisig");
+    const UNKNOWN: &[u8] = include_bytes!("../../tests/fixtures/signing/unknown.minisig");
+
+    fn package_name(package: Package) -> String {
+        install::package_name(package, "9.0.0", std::env::consts::ARCH).expect("x64 or ARM64")
+    }
+
+    /// GitHub's reply listing the package and the checksums, and the files: `sig` as the
+    /// checksums' signature, `body` as the package.
+    fn github(package: Package, sig: &'static [u8], body: &'static [u8]) -> String {
+        let name = package_name(package);
+        let reply = {
+            let file = |n: &str| {
+                format!(
+                    r#"{{"name":"{n}","browser_download_url":"{}v9.0.0/{n}"}}"#,
+                    install::DOWNLOADS
+                )
+            };
+            let files = [&name, install::SUMS, install::SUMS_SIG].map(file);
+            format!(
+                r#"{{"tag_name":"v9.0.0","html_url":"{PAGES}releases/tag/v9.0.0","assets":[{}]}}"#,
+                files.join(",")
+            )
+        };
+        let path = format!("/{name}");
+        serve(move |p| match p {
+            "/latest" => (200, reply.clone().into_bytes()),
+            "/SHA256SUMS.txt" => (200, SUMS.to_vec()),
+            "/SHA256SUMS.txt.minisig" => (200, sig.to_vec()),
+            p if p == path => (200, body.to_vec()),
+            _ => (404, Vec::new()),
+        })
+    }
+
+    fn remote(base: &str, package: Package) -> Remote {
+        Remote {
+            keys: Keys::from_pub(&[include_str!(
+                "../../tests/fixtures/signing/packages/test-packages.pub"
+            )]),
+            ..Remote::local(base, Kind::Package(package))
+        }
+    }
+
+    async fn manual_run(cache: &std::path::Path, remote: Remote) -> Found {
+        let running = Running::begin(true).expect("no run going");
+        run(
+            running,
+            cache.to_path_buf(),
+            Trigger::Manual,
+            false,
+            true,
+            remote,
+        )
+        .await
+    }
+
+    /// A package's copy downloads the newer package of its own kind and architecture,
+    /// checked against the signed checksums, and offers "Install update"; the next start of
+    /// the newer version deletes it.
+    #[tokio::test]
+    async fn a_package_copy_downloads_its_package_and_offers_to_install_it() {
+        for package in [Package::Deb, Package::Rpm] {
+            let cache = crate::test_home(&format!("updates-package-{package:?}"));
+            let base = github(package, SIG, SETUP);
+
+            let found = manual_run(&cache, remote(&base, package)).await;
+
+            let ready = found
+                .ready
+                .clone()
+                .expect("the package downloaded and checked");
+            assert_eq!(ready.file, package_name(package), "{package:?}");
+            assert!(ready.verified(&cache));
+            let about = Status {
+                stamp: Stamp::load(&stamp_path(&cache)),
+                kind: Kind::Package(package),
+                ..Status::default()
+            };
+            assert_eq!(about.banner(true), Banner::Install, "{package:?}");
+            assert_eq!(about.ready(true), Some(&ready));
+            assert_eq!(
+                Notice::of(&found, Trigger::Startup),
+                Some(Notice::Ready("9.0.0".into()))
+            );
+
+            // The update installed: this version is 9.0.0's (as the stamp's latest is no
+            // longer newer), and the run removes the package.
+            let path = ready.path(&cache).unwrap();
+            let mut stamp = Stamp::load(&stamp_path(&cache));
+            if let Some(r) = stamp.latest.as_mut() {
+                r.version = CURRENT.into();
+            }
+            stamp.save(&stamp_path(&cache)).unwrap();
+            let found = manual_run(&cache, remote("http://127.0.0.1:9", package)).await;
+            assert_eq!(found.ready, None);
+            assert!(!path.exists(), "{package:?}: removed once installed");
+            assert_eq!(Stamp::load(&stamp_path(&cache)).ready, None);
+            std::fs::remove_dir_all(&cache).unwrap();
+        }
+    }
+
+    /// Checksums signed with an unknown key, or a package that doesn't match them: nothing
+    /// to install, nothing left in the folder.
+    #[tokio::test]
+    async fn a_bad_signature_or_sha256_never_offers_the_package() {
+        let cases: [(&str, &'static [u8], &'static [u8]); 2] = [
+            ("unknown key", UNKNOWN, SETUP),
+            ("sha256 mismatch", SIG, b"another package"),
+        ];
+        for (label, sig, body) in cases {
+            let cache = crate::test_home("updates-package-refused");
+            let base = github(Package::Deb, sig, body);
+
+            let found = manual_run(&cache, remote(&base, Package::Deb)).await;
+
+            assert_eq!(found.ready, None, "{label}");
+            let about = Status {
+                stamp: Stamp::load(&stamp_path(&cache)),
+                kind: Kind::Package(Package::Deb),
+                ..Status::default()
+            };
+            assert!(about.ready(true).is_none(), "{label}");
+            assert!(
+                matches!(
+                    about.banner(true),
+                    Banner::Unverified | Banner::CannotInstall
+                ),
+                "{label}: {:?}",
+                about.banner(true)
+            );
+            let left: Vec<_> = std::fs::read_dir(cache.join("updates"))
+                .map(|d| d.flatten().map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            assert!(left.is_empty(), "{label}: left behind {left:?}");
+            std::fs::remove_dir_all(&cache).unwrap();
+        }
     }
 }

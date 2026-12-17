@@ -732,6 +732,7 @@ pub fn wire(ctx: &Rc<Ctx>, ui: &AppWindow) {
     account_picker::init(ctx);
     crate::age_note::init(ctx);
     crate::lastfm_note::init(ctx);
+    updates::init(ctx);
     toast::init(ctx);
     refused::init(ctx);
     crate::filters::init(ctx);
@@ -835,7 +836,8 @@ pub fn on_event(ev: UiEvent) {
         UiEvent::Discord(status) => pages::settings::discord_changed(&ctx, status),
         // Songs stopped playing: an error toast.
         UiEvent::Stopped { text, help } => match help {
-            // A setup downloaded for the newer release: the banner's "Restart to update".
+            // A setup downloaded for the newer release: the banner's "Restart to update"
+            // (a package's: "Install update").
             Some(help) if help.restart => {
                 toast::show_error_with(&ctx, text, help.label, updates::restart);
             }

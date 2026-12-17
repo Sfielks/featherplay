@@ -1,0 +1,77 @@
+// A .deb or .rpm copy's "Install update" found no installer for packages on the desktop, or
+// the installer wouldn't open it: the command that installs the downloaded package by hand,
+// with Copy, in Settings' dialog card over the whole window (`src/updates.rs`), laid out as
+// the share sheet's link row.
+import { Dialog } from "pages/settings/dialog.slint";
+import { Theme } from "theme.slint";
+import { Body, Pill } from "parts.slint";
+
+export global PackageSheet {
+    // Shown over the window.
+    in-out property <bool> open;
+    // Why the installer didn't take it, and what the command does.
+    in property <string> detail;
+    // `sudo apt install /…/featherplay_0.11.0_amd64.deb`, as Copy puts it on the clipboard.
+    in property <string> command;
+    // Copy was just clicked: its label says Copied for a moment.
+    in property <bool> copied;
+    callback copy();
+}
+
+export component PackageSheetLayer inherits Rectangle {
+    callback closed();
+    Dialog {
+        init => { self.focus-keys(); }
+        width: root.width;
+        height: root.height;
+        // The sheet's title: the update is installed by typing a command.
+        title: @tr("Install the update in a terminal");
+        detail: PackageSheet.detail;
+        // Closes the sheet.
+        ok-label: @tr("Done");
+        // One primary: Copy (house style rule 4); Done is tonal.
+        ok-solid: false;
+        cancel-label: "";
+        ok => {
+            PackageSheet.open = false;
+            root.closed();
+        }
+        cancel => {
+            PackageSheet.open = false;
+            root.closed();
+        }
+        HorizontalLayout {
+            spacing: Theme.s2;
+            Rectangle {
+                horizontal-stretch: 1;
+                min-height: cmd.preferred-height + 20px;
+                border-radius: Theme.r-m;
+                background: Theme.field;
+                accessible-role: text;
+                accessible-label: PackageSheet.command;
+                cmd := Text {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    text: PackageSheet.command;
+                    font-family: "DejaVu Sans Mono";
+                    font-size: Theme.t-meta;
+                    color: Theme.text1;
+                    wrap: char-wrap;
+                    vertical-alignment: center;
+                    accessible-role: none;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                Pill {
+                    height: 32px;
+                    solid: true;
+                    label: PackageSheet.copied ? @tr("Copied") : @tr("Copy");
+                    alt-label: @tr("Copy");
+                    clicked => { PackageSheet.copy(); }
+                }
+            }
+        }
+    }
+}

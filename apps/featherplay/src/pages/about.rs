@@ -116,6 +116,8 @@ fn banner_state(banner: Banner) -> UpdateState {
         Banner::Scoop => UpdateState::Scoop,
         Banner::Starting => UpdateState::Starting,
         Banner::Unverified => UpdateState::Unverified,
+        Banner::Install => UpdateState::Install,
+        Banner::Handed => UpdateState::Handed,
     }
 }
 
@@ -185,7 +187,10 @@ fn update_clicked(ctx: &Rc<Ctx>, primary: bool) {
         return;
     };
     match (status.banner(pages::settings::install_updates()), primary) {
-        (Banner::Ready | Banner::InstallFailed, true) => updates::restart(ctx),
+        // A package's "Install update" hands it to the installer, as `restart` decides.
+        (Banner::Ready | Banner::InstallFailed | Banner::Install | Banner::Handed, true) => {
+            updates::restart(ctx);
+        }
         (Banner::DownloadFailed, true) => updates::retry_download(ctx),
         (Banner::InstallFailed, false) => open_log_folder(),
         // Not the release page: its files are what couldn't be verified.
@@ -199,7 +204,9 @@ fn update_clicked(ctx: &Rc<Ctx>, primary: bool) {
             | Banner::Downloading
             | Banner::Ready
             | Banner::DownloadFailed
-            | Banner::Scoop,
+            | Banner::Scoop
+            | Banner::Install
+            | Banner::Handed,
             false,
         ) => updates::open(ctx, &release.url),
         _ => {}

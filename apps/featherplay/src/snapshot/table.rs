@@ -282,6 +282,11 @@ pub const PAGES: &[&str] = &[
     "about-update-failed-install",
     "about-update-scoop",
     "about-update-starting",
+    // A .deb copy with its newer package downloaded: Install update; after the click (the
+    // installer has it); and the sheet with the command when there's no installer.
+    "about-update-package",
+    "about-update-package-handed",
+    "about-update-package-sheet",
     // The album after songs kept failing to play: the toast saying featherplay may need an
     // update, with Get it; or the one while the helpers update.
     "album-stopped",

@@ -13,9 +13,15 @@
 //! `featherplay-<arch>.AppImage` is downloaded and checked the same way, and "Restart to
 //! update" puts it in place of the AppImage this copy runs from (a new file beside it,
 //! flushed, renamed over it) and starts it once featherplay has quit. Only a copy that runs
-//! from an AppImage it may replace does this; one from the .tar.gz, or from the .deb or
-//! .rpm, is only told about a newer release (a package's copy with a link to the newer
-//! package: `package`).
+//! from an AppImage it may replace does this; one from the .tar.gz is only told about a
+//! newer release.
+//!
+//! A copy the .deb or .rpm installed (`package`) can't replace itself, and featherplay never
+//! asks for root: the newer package of the same kind and architecture (`package_name`) is
+//! downloaded and checked the same way, then "Install update" hands it to the desktop's
+//! installer (`open_package`: GNOME Software, Discover, …), which replaces featherplay; the
+//! next start is the new version. With no installer for packages, or one that won't open
+//! it, the app shows the command that installs it (`install_command`).
 //!
 //! Downloads come only from the project's release files on GitHub (`DOWNLOADS`), over
 //! HTTPS, following redirects only to GitHub's asset hosts. `SHA256SUMS.txt` must carry a
@@ -26,6 +32,7 @@
 //! version is never downloaded, and never installed unsigned instead. A setup whose sha256
 //! doesn't match is deleted and the release is only announced.
 
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -118,11 +125,13 @@ fn plain_version(version: &str) -> bool {
         && !version.contains("..")
 }
 
-/// Whether `file` is named like a setup or an AppImage (`update_name`), and nothing else: no
-/// path, no other characters.
+/// Whether `file` is named like a setup, an AppImage (`update_name`) or a package
+/// (`package_name`), and nothing else: no path, no other characters.
 fn update_file(file: &str) -> bool {
     let named = (file.starts_with(SETUP_PREFIX) && file.ends_with(".exe"))
-        || (file.starts_with(APPIMAGE_PREFIX) && file.ends_with(APPIMAGE_SUFFIX));
+        || (file.starts_with(APPIMAGE_PREFIX) && file.ends_with(APPIMAGE_SUFFIX))
+        || (file.starts_with("featherplay_") && file.ends_with(".deb"))
+        || (file.starts_with("featherplay-") && file.ends_with(".rpm"));
     named
         && !file.contains("..")
         && file
@@ -196,8 +205,9 @@ pub fn installed() -> bool {
 }
 
 /// A package of featherplay that the system's package manager installed
-/// (packaging/linux/build-packages.sh). Its copy can't replace itself: "Get it" downloads
-/// the newer package instead of opening the release page.
+/// (packaging/linux/build-packages.sh). Its copy can't replace itself: the newer package is
+/// downloaded and handed to the desktop's installer (`open_package`), or, with automatic
+/// installs off, "Get it" downloads it in the browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Package {
     Deb,
@@ -255,6 +265,132 @@ pub fn package() -> Option<Package> {
     } else {
         None
     }
+}
+
+/// The MIME types a desktop may file `package` under: shared-mime-info's name, then its
+/// older alias, which some desktops' defaults still name.
+pub fn package_mime_types(package: Package) -> [&'static str; 2] {
+    match package {
+        Package::Deb => ["application/vnd.debian.binary-package", "application/x-deb"],
+        Package::Rpm => ["application/x-rpm", "application/x-redhat-package-manager"],
+    }
+}
+
+/// Desktop entries that open a package without installing it: archive managers, which show
+/// its files. Their ids without `.desktop`, lower case, or the last part of a reverse-DNS id
+/// (`org.gnome.FileRoller`).
+const ARCHIVE_MANAGERS: &[&str] = &[
+    "file-roller",
+    "fileroller",
+    "ark",
+    "engrampa",
+    "xarchiver",
+    "squeeze",
+    "lxqt-archiver",
+    "xarchive",
+];
+
+/// Whether the desktop entry `id` (`org.gnome.Software.desktop`) installs a package it's
+/// given: any entry but an archive manager (`ARCHIVE_MANAGERS`, PeaZip's), so an installer
+/// featherplay has never heard of still counts.
+pub fn installs_packages(id: &str) -> bool {
+    let id = id.trim().to_ascii_lowercase();
+    let id = id.strip_suffix(".desktop").unwrap_or(&id);
+    if id.is_empty() || id.contains(|c: char| c.is_whitespace() || c == '/') {
+        return false;
+    }
+    let last = id.rsplit('.').next().unwrap_or(id);
+    let archiver = |name: &str| ARCHIVE_MANAGERS.contains(&name) || name.starts_with("peazip");
+    !archiver(id) && !archiver(last)
+}
+
+/// The installer among the desktop's defaults for a package's MIME types
+/// (`package_mime_types`, in order), if one installs packages (`installs_packages`).
+pub fn pick_handler(defaults: &[String]) -> Option<&str> {
+    defaults
+        .iter()
+        .map(|d| d.trim())
+        .find(|d| installs_packages(d))
+}
+
+/// `word` as one word for a POSIX shell: as it is when it has only letters, digits and
+/// `/._-+`, else in single quotes, a quote inside as `'\''`.
+pub fn shell_quote(word: &str) -> Cow<'_, str> {
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-+".contains(&b));
+    if plain {
+        Cow::Borrowed(word)
+    } else {
+        Cow::Owned(format!("'{}'", word.replace('\'', r"'\''")))
+    }
+}
+
+/// The command that installs the downloaded package at `path` by hand, for a desktop with no
+/// installer for it: `sudo apt install /…/featherplay_0.11.0_amd64.deb`, or `sudo dnf install`
+/// for the .rpm. apt takes a file only as a path with a slash in it, so a relative one
+/// starts with `./`; the path is quoted as one word (`shell_quote`).
+pub fn install_command(package: Package, path: &str) -> String {
+    let tool = match package {
+        Package::Deb => "sudo apt install",
+        Package::Rpm => "sudo dnf install",
+    };
+    let path: Cow<str> = if path.starts_with('/') {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(format!("./{path}"))
+    };
+    format!("{tool} {}", shell_quote(&path))
+}
+
+/// Why `open_package` didn't hand the package on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenError {
+    /// The downloaded package is gone, or no longer matches its sha256.
+    Gone(String),
+    /// Nothing on the desktop installs packages of its kind.
+    NoInstaller,
+    /// The installer was there, but opening the package with it failed.
+    Failed(String),
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OpenError::Gone(e) | OpenError::Failed(e) => f.write_str(e),
+            OpenError::NoInstaller => f.write_str("no installer for packages on this desktop"),
+        }
+    }
+}
+
+/// Hands the downloaded package (checked again first) to the desktop's installer: the
+/// default app for its MIME type, if that installs packages (`pick_handler`), opened with
+/// `gio open` (`xdg-open` where there's no gio). Arguments only, no shell, and never root:
+/// the installer asks for what it needs. featherplay keeps running.
+#[cfg(target_os = "linux")]
+pub fn open_package(cache: &Path, ready: &Ready, package: Package) -> Result<(), OpenError> {
+    use featherplay_platform::open;
+
+    let path = checked(cache, ready).map_err(OpenError::Gone)?;
+    let defaults: Vec<String> = package_mime_types(package)
+        .iter()
+        .filter_map(|mime| open::default_app(mime))
+        .collect();
+    let Some(handler) = pick_handler(&defaults) else {
+        log!("update: no installer for packages (defaults: {defaults:?})");
+        return Err(OpenError::NoInstaller);
+    };
+    log!("update: opening the package with {handler}");
+    open::with_default_app(&path).map_err(OpenError::Failed)
+}
+
+/// No package is installed outside Linux: the file is checked, and the command offered, as
+/// on a desktop with no installer (the app's tests).
+#[cfg(not(target_os = "linux"))]
+pub fn open_package(cache: &Path, ready: &Ready, _package: Package) -> Result<(), OpenError> {
+    checked(cache, ready).map_err(OpenError::Gone)?;
+    Err(OpenError::NoInstaller)
 }
 
 /// Whether `exe` is the copy Scoop installed (`packaging/scoop/featherplay.json`): Scoop
@@ -378,11 +514,16 @@ pub struct Plan {
 /// The release's file for `os` and `arch` (`update_name`) and its `SHA256SUMS.txt`, if it
 /// has both. A missing signature is still a plan: `fetch` refuses it, and says so.
 pub fn plan(release: &Release, os: &str, arch: &str) -> Option<Plan> {
-    let name = update_name(os, &release.version, arch)?;
+    plan_named(release, &update_name(os, &release.version, arch)?)
+}
+
+/// The release's file `name` (a setup, an AppImage or a package) and its checksums, if it
+/// has both.
+pub fn plan_named(release: &Release, name: &str) -> Option<Plan> {
     let find = |name: &str| release.assets.iter().find(|a| a.name == name).cloned();
     Some(Plan {
         version: release.version.clone(),
-        setup: find(&name)?,
+        setup: find(name)?,
         sums: find(SUMS)?,
         sig: find(SUMS_SIG),
     })
@@ -735,7 +876,6 @@ pub fn install_log_tail(cache: &Path, n: usize) -> Vec<String> {
 }
 
 /// The downloaded file's path, once it's checked again.
-#[cfg(any(windows, target_os = "linux"))]
 fn checked(cache: &Path, ready: &Ready) -> Result<PathBuf, String> {
     let path = ready
         .path(cache)
@@ -1063,6 +1203,8 @@ pub(super) mod tests {
             "featherplay-setup-0.2.0.exe",
             "featherplay-setup-0.2.0.exe.part",
             "featherplay-x86_64.AppImage.part",
+            "featherplay_0.1.9_amd64.deb",
+            "featherplay-0.1.9.x86_64.rpm.part",
             "install.log",
         ] {
             std::fs::write(dir.join(f), b"x").unwrap();
@@ -1125,6 +1267,143 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_package_is_kept_under_its_own_name() {
+        let cache = Path::new("/cache");
+        for package in [Package::Deb, Package::Rpm] {
+            for arch in ["x86_64", "aarch64"] {
+                let file = package_name(package, "0.11.0", arch).unwrap();
+                let r = Ready {
+                    version: "0.11.0".into(),
+                    file: file.clone(),
+                    sha256: String::new(),
+                    signed: true,
+                };
+                assert_eq!(r.path(cache), Some(cache.join("updates").join(&file)));
+            }
+        }
+    }
+
+    /// The desktop's default counts unless it's an archive manager, which would show the
+    /// package's files; the first default that installs wins.
+    #[test]
+    fn an_installer_is_any_default_but_an_archive_manager() {
+        let pick = |defaults: &[&str]| {
+            let defaults: Vec<String> = defaults.iter().map(|d| d.to_string()).collect();
+            pick_handler(&defaults).map(str::to_string)
+        };
+        for installer in [
+            "org.gnome.Software.desktop",
+            "gnome-software-local-file-packagekit.desktop",
+            "snap-store_ubuntu-software-local-file.desktop",
+            "org.kde.discover.desktop",
+            "gdebi.desktop",
+            "qapt-deb-installer.desktop",
+            "captain.desktop",
+            "some-new-installer.desktop",
+        ] {
+            assert_eq!(pick(&[installer]).as_deref(), Some(installer));
+        }
+        for archiver in [
+            "org.gnome.FileRoller.desktop",
+            "file-roller.desktop",
+            "org.kde.ark.desktop",
+            "engrampa.desktop",
+            "xarchiver.desktop",
+            "peazip-extract-here.desktop",
+            "",
+            "two words.desktop",
+        ] {
+            assert_eq!(pick(&[archiver]), None, "{archiver:?}");
+        }
+        assert_eq!(
+            pick(&["org.gnome.FileRoller.desktop", "org.gnome.Software.desktop"]).as_deref(),
+            Some("org.gnome.Software.desktop"),
+            "the alias's installer"
+        );
+        assert_eq!(pick(&[]), None);
+    }
+
+    #[test]
+    fn the_command_installs_the_downloaded_package_by_its_path() {
+        let cases = [
+            (
+                Package::Deb,
+                "/home/sam/.cache/featherplay/updates/featherplay_0.11.0_amd64.deb",
+                "sudo apt install /home/sam/.cache/featherplay/updates/featherplay_0.11.0_amd64.deb",
+            ),
+            (
+                Package::Rpm,
+                "/home/sam/My cache/featherplay-0.11.0.x86_64.rpm",
+                "sudo dnf install '/home/sam/My cache/featherplay-0.11.0.x86_64.rpm'",
+            ),
+            (
+                Package::Deb,
+                "/home/o'neil/featherplay_0.11.0_amd64.deb",
+                r"sudo apt install '/home/o'\''neil/featherplay_0.11.0_amd64.deb'",
+            ),
+            (
+                Package::Deb,
+                "featherplay_0.11.0_amd64.deb",
+                "sudo apt install ./featherplay_0.11.0_amd64.deb",
+            ),
+            (
+                Package::Rpm,
+                "/tmp/$(reboot)/`id`;x.rpm",
+                "sudo dnf install '/tmp/$(reboot)/`id`;x.rpm'",
+            ),
+        ];
+        for (package, path, want) in cases {
+            assert_eq!(install_command(package, path), want);
+        }
+    }
+
+    /// The words a POSIX shell reads from `line`: blanks split them, single quotes hold
+    /// anything but a quote, and a backslash outside them escapes the next character. None
+    /// for an unclosed quote, or anything the shell would expand or treat as an operator.
+    fn shell_words(line: &str) -> Option<Vec<String>> {
+        let mut words = Vec::new();
+        let mut word: Option<String> = None;
+        let mut chars = line.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                ' ' => words.extend(word.take()),
+                '\'' => {
+                    let w = word.get_or_insert_with(String::new);
+                    loop {
+                        match chars.next()? {
+                            '\'' => break,
+                            c => w.push(c),
+                        }
+                    }
+                }
+                '\\' => word.get_or_insert_with(String::new).push(chars.next()?),
+                c if "$`\"*?[]#~=%;&|<>(){}!\t\n".contains(c) => return None,
+                c => word.get_or_insert_with(String::new).push(c),
+            }
+        }
+        words.extend(word);
+        Some(words)
+    }
+
+    proptest::proptest! {
+        /// Whatever the path (spaces, quotes, `$()`, backticks, any Unicode), the command is
+        /// four words to a shell, the last exactly the path (with `./` before a relative
+        /// one): nothing in it runs, expands or splits.
+        #[test]
+        fn the_command_quotes_any_path_as_one_word(
+            path in proptest::string::string_regex("[ -~é€\u{3000}-\u{30ff}\t\n]{0,40}").unwrap(),
+            rpm: bool,
+        ) {
+            let package = if rpm { Package::Rpm } else { Package::Deb };
+            let line = install_command(package, &path);
+            let words = shell_words(&line).expect("parses as plain words");
+            let tool = if rpm { "dnf" } else { "apt" };
+            let want = if path.starts_with('/') { path.clone() } else { format!("./{path}") };
+            proptest::prop_assert_eq!(words, vec!["sudo".to_string(), tool.into(), "install".into(), want]);
+        }
+    }
+
+    #[test]
     fn a_stamp_naming_another_file_has_no_path() {
         let cache = Path::new("D:/cache");
         for file in [
@@ -1136,6 +1415,10 @@ pub(super) mod tests {
             "featherplay-x86_64 .AppImage",
             "../featherplay-x86_64.AppImage",
             "other.AppImage",
+            "featherplay_0.2.0_amd64.deb/../../x.deb",
+            "featherplay_0.2.0 amd64.deb",
+            "other_0.2.0_amd64.deb",
+            "featherplay-0.2.0.x86_64.rpm;rm",
         ] {
             let r = Ready {
                 version: "0.2.0".into(),

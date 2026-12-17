@@ -39,6 +39,7 @@ import { ToastView } from "toast.slint";
 import { CloseDialog, CloseChoice } from "close_dialog.slint";
 import { AgeNote, AgeNoteLayer } from "age_note.slint";
 import { LastfmNote, LastfmNoteLayer } from "lastfm_note.slint";
+import { PackageSheet, PackageSheetLayer } from "package_sheet.slint";
 import { Shortcuts, ShortcutKind } from "shortcuts.slint";
 import { SideTipLayer } from "bar_tip.slint";
 import { Immersive, ImmersiveMenu, ImmersiveMenuLayer, LyricsMenu, LyricsMenuLayer, LyricsChoose, LyricsChooseLayer, LyricsResetLayer } from "lyrics_menu.slint";
@@ -117,6 +118,7 @@ export { CloseChoice } from "close_dialog.slint";
 export { AgeNote } from "age_note.slint";
 
 export { LastfmNote } from "lastfm_note.slint";
+export { PackageSheet } from "package_sheet.slint";
 
 export component AppWindow inherits Window {
     // Puts `text` on the clipboard (Copy link in the menus, `src/share.rs`).
@@ -517,7 +519,7 @@ export component AppWindow inherits Window {
     }
 
     // A menu, a popup or a dialog is open over the window: the transport keys and Ctrl+/ wait.
-    property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || PlayOn.open || Together.details-open || Together.share-open || Together.join != 0 || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
+    property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || PackageSheet.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || PlayOn.open || Together.details-open || Together.share-open || Together.join != 0 || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
 
     // A zoom change closes the menus and popups: they were placed for the old zoom (a menu
     // keeps the window coordinates it opened at), and reopened they sit at their button again.
@@ -754,7 +756,7 @@ export component AppWindow inherits Window {
             // Not under a dialog.
             if (e.text == Key.UpArrow || e.text == Key.DownArrow) && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
                 Shortcuts.used(ShortcutKind.volume);
-                if !CloseChoice.open && !AgeNote.open && !LastfmNote.open && SettingsData.dialog == SettingsDialog.none && !AlbumMenu.dialog {
+                if !CloseChoice.open && !AgeNote.open && !LastfmNote.open && !PackageSheet.open && SettingsData.dialog == SettingsDialog.none && !AlbumMenu.dialog {
                     bottom-bar.step-volume(e.text == Key.UpArrow);
                 }
                 return accept;
@@ -1592,6 +1594,15 @@ export component AppWindow inherits Window {
 
         // Last.fm refused featherplay's built-in key (src/lastfm_note.rs): once, the two ways on.
         if LastfmNote.open: LastfmNoteLayer {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            closed => { keys.focus(); }
+        }
+
+        // A package's "Install update" found no installer (src/updates.rs): the command.
+        if PackageSheet.open: PackageSheetLayer {
             x: 0;
             y: 0;
             width: root.width;

@@ -18,7 +18,7 @@ export struct Credit {
     full-text: string,
 }
 
-// The banner's state (the design board's B1-B9).
+// The banner's state (the design boards' B1-B11).
 export enum UpdateState {
     // No newer release: no banner.
     none,
@@ -42,6 +42,11 @@ export enum UpdateState {
     // The release's checksums weren't signed for it with featherplay's keys: nothing was
     // downloaded; "Get it" opens the website.
     unverified,
+    // A .deb or .rpm copy, its newer package downloaded and checked: "Install update" hands
+    // it to the desktop's installer.
+    install,
+    // The installer has it: "Install update" again, in case it was closed.
+    handed,
 }
 
 export global AboutData {
@@ -145,15 +150,18 @@ component UpdateBanner inherits Rectangle {
         : root.state == UpdateState.install-failed ? @tr("You still have {}. The log folder has the details.", AboutData.version)
         : root.state == UpdateState.starting ? @tr("Starting the update…")
         : root.state == UpdateState.unverified ? @tr("This update couldn't be verified. Download it from featherplay.candygoogy.dev.")
+        : root.state == UpdateState.install ? @tr("You have {}. The update is downloaded, and your system's installer puts it in place.", AboutData.version)
+        : root.state == UpdateState.handed ? @tr("Your system's installer has the update. The new version starts next time you open featherplay.")
         : @tr("You have {}.", AboutData.version);
     property <string> primary: root.state == UpdateState.get || root.state == UpdateState.cannot-install || root.state == UpdateState.unverified ? @tr("Get it")
         : root.state == UpdateState.ready ? @tr("Restart to update")
+        : root.state == UpdateState.install || root.state == UpdateState.handed ? @tr("Install update")
         : root.state == UpdateState.download-failed || root.state == UpdateState.install-failed ? @tr("Try again")
         : root.state == UpdateState.scoop ? @tr("Copy command")
         : "";
     property <string> secondary: root.state == UpdateState.download-failed ? @tr("Get it on GitHub")
         : root.state == UpdateState.install-failed ? @tr("Open log folder")
-        : root.state == UpdateState.get || root.state == UpdateState.downloading || root.state == UpdateState.ready || root.state == UpdateState.scoop ? @tr("What's new")
+        : root.state == UpdateState.get || root.state == UpdateState.downloading || root.state == UpdateState.ready || root.state == UpdateState.scoop || root.state == UpdateState.install || root.state == UpdateState.handed ? @tr("What's new")
         : "";
     border-radius: Theme.r-l;
     background: Theme.selected;

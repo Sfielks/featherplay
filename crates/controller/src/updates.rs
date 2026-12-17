@@ -21,7 +21,10 @@
 //! update" in the toast and the banner, at every start until it's clicked. If the update
 //! doesn't install (the setup fails silently), the next start says so. A copy Scoop
 //! installed is told the Scoop command instead; Scoop updates it. On Linux a copy that runs
-//! from an AppImage is the installed copy, and the release's AppImage its setup.
+//! from an AppImage is the installed copy, and the release's AppImage its setup. A copy the
+//! .deb or .rpm installed downloads the newer package the same way, and offers "Install
+//! update" instead: the desktop's installer puts it in place (`install::open_package`), while
+//! featherplay keeps playing.
 //!
 //! The triggers, the toasts and "Restart to update" are the app's (its `updates` module,
 //! which re-exports this one); About's banner and row are redrawn through the callback it
@@ -121,7 +124,8 @@ pub struct Help {
     /// The toast's button: "Get it", "Restart to update" or "Details".
     pub label: &'static str,
     pub url: String,
-    /// The button starts the downloaded setup ("Restart to update") instead of opening `url`.
+    /// The button starts the downloaded setup ("Restart to update"), or opens the package
+    /// ("Install update"), instead of opening `url`.
     pub restart: bool,
 }
 
@@ -277,32 +281,32 @@ pub fn now_unix() -> u64 {
 }
 
 /// Where a run asks: GitHub, or in tests a server on 127.0.0.1; the keys a release's
-/// checksums must be signed with; and whether this is the installed copy, which downloads
-/// setups.
+/// checksums must be signed with; and which copy this is: the installed copy downloads
+/// setups, a package's copy packages (`Kind::downloads`).
 pub struct Remote {
     latest: String,
     origin: Origin,
     keys: Keys,
-    installed: bool,
+    kind: Kind,
     /// Tests: the release files' URLs (`install::DOWNLOADS…`) are fetched from here instead.
     #[cfg(any(test, feature = "update-test-server"))]
     files: Option<String>,
 }
 
 impl Remote {
-    /// GitHub, with featherplay's own keys, for this copy (`installed`: it's the installed
-    /// copy). A build with the `update-test-server` feature asks the test server instead,
-    /// when one is named (`test_server`).
-    pub fn github(installed: bool) -> Remote {
+    /// GitHub, with featherplay's own keys, for this copy (`kind`). A build with the
+    /// `update-test-server` feature asks the test server instead, when one is named
+    /// (`test_server`).
+    pub fn github(kind: Kind) -> Remote {
         #[cfg(feature = "update-test-server")]
-        if let Some(remote) = Remote::test_server(installed) {
+        if let Some(remote) = Remote::test_server(kind) {
             return remote;
         }
         Remote {
             latest: LATEST.to_string(),
             origin: Origin::github(),
             keys: Keys::release(),
-            installed,
+            kind,
             #[cfg(any(test, feature = "update-test-server"))]
             files: None,
         }
@@ -314,7 +318,7 @@ impl Remote {
     /// files at `{base}/<name>`. `FEATHERPLAY_UPDATE_KEY` names the minisign `.pub` file
     /// whose key alone may sign its checksums. Both, or GitHub as usual; 127.0.0.1 only.
     #[cfg(feature = "update-test-server")]
-    fn test_server(installed: bool) -> Option<Remote> {
+    fn test_server(kind: Kind) -> Option<Remote> {
         let base = std::env::var("FEATHERPLAY_UPDATE_SERVER").ok()?;
         let key = std::env::var_os("FEATHERPLAY_UPDATE_KEY")?;
         let base = base.trim_end_matches('/');
@@ -333,19 +337,19 @@ impl Remote {
             latest: format!("{base}/latest"),
             origin: Origin::local(),
             keys,
-            installed,
+            kind,
             files: Some(base.to_string()),
         })
     }
 
     // Its tests download a release's setup, which macOS has none of yet.
     #[cfg(all(test, any(windows, target_os = "linux")))]
-    fn local(base: &str, installed: bool) -> Remote {
+    fn local(base: &str, kind: Kind) -> Remote {
         Remote {
             latest: format!("{base}/latest"),
             origin: Origin::local(),
             keys: install::tests::test_keys(),
-            installed,
+            kind,
             files: Some(base.to_string()),
         }
     }
@@ -471,6 +475,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether this copy downloads the newer release's file for "Install updates
+    /// automatically": the installer's copy (or AppImage) its setup, a package's copy its
+    /// package.
+    pub fn downloads(self) -> bool {
+        matches!(self, Kind::Installed | Kind::Package(_))
+    }
+
+    /// The release file that updates this copy, for `version` on `arch`: the setup or
+    /// AppImage (`install::update_name`), or the package of its own format.
+    pub fn update_name(self, version: &str, arch: &str) -> Option<String> {
+        match self {
+            Kind::Package(package) => install::package_name(package, version, arch),
+            _ => install::update_name(std::env::consts::OS, version, arch),
+        }
+    }
+
     /// This process's: the installer's uninstall key (on Linux, the AppImage it runs from,
     /// or the package it came with), or Scoop's folder.
     pub fn detect() -> Kind {
@@ -502,6 +522,9 @@ pub struct Status {
     pub restarting: bool,
     /// The setup couldn't be started: it's offered as a page to open instead (B5).
     pub launch_failed: bool,
+    /// A package's copy: "Install update" handed the package to the desktop's installer
+    /// this session (B11).
+    pub handed: bool,
     pub kind: Kind,
 }
 
@@ -529,13 +552,19 @@ pub enum Banner {
     /// B9: the release's checksums weren't signed for it with featherplay's keys: nothing
     /// downloaded; "Get it" opens the website, not the release page.
     Unverified,
+    /// B10: a package's copy, its newer package downloaded and checked: "Install update"
+    /// hands it to the desktop's installer.
+    Install,
+    /// B11: the installer has it ("Install update" again, in case it was closed).
+    Handed,
 }
 
 impl Status {
-    /// The setup "Restart to update" starts: downloaded and checked for the newer release,
-    /// on the installed copy with "Install updates automatically" on.
+    /// The setup "Restart to update" starts (the package "Install update" opens):
+    /// downloaded and checked for the newer release, on a copy that downloads it, with
+    /// "Install updates automatically" on.
     pub fn ready(&self, install_on: bool) -> Option<&Ready> {
-        let usable = self.kind == Kind::Installed && install_on && !self.launch_failed;
+        let usable = self.kind.downloads() && install_on && !self.launch_failed;
         self.stamp.pending(CURRENT).filter(|_| usable)
     }
 
@@ -543,7 +572,8 @@ impl Status {
         let Some(newer) = self.stamp.newer(CURRENT) else {
             return Banner::None;
         };
-        if self.restarting {
+        let package = matches!(self.kind, Kind::Package(_));
+        if self.restarting && !package {
             return Banner::Starting;
         }
         let ready = self.ready(install_on).is_some();
@@ -553,13 +583,20 @@ impl Status {
         if self.kind == Kind::Scoop {
             return Banner::Scoop;
         }
+        if ready && package {
+            return if self.handed {
+                Banner::Handed
+            } else {
+                Banner::Install
+            };
+        }
         if ready {
             return Banner::Ready;
         }
         if self.launch_failed {
             return Banner::CannotInstall;
         }
-        if self.kind != Kind::Installed || !install_on {
+        if !self.kind.downloads() || !install_on {
             return Banner::Get;
         }
         if self.downloading {
@@ -654,9 +691,9 @@ fn changed_elsewhere() {
 }
 
 /// The run behind every trigger. With `check_on` (the setting; ignored when a click asked)
-/// it asks GitHub if a check is due and allowed (`may_request`); then, on the installed copy
-/// with `install_on`, it checks a setup downloaded earlier, or downloads the newer
-/// release's if that's due (`Stamp::to_fetch`). Setups no longer pending are deleted. A
+/// it asks GitHub if a check is due and allowed (`may_request`); then, on a copy that
+/// downloads updates (`Kind::downloads`) with `install_on`, it checks a setup (or package)
+/// downloaded earlier, or downloads the newer release's if that's due (`Stamp::to_fetch`). Setups no longer pending are deleted. A
 /// release is marked announced; it's returned to announce only at startup or on resume, as
 /// a click is answered in About and `help` makes its own toast.
 ///
@@ -730,7 +767,7 @@ async fn run_here(
     let mut ready = None;
     let mut downloaded = false;
     let mut unverified = false;
-    if install_on && remote.installed && (check_on || trigger.clicked()) {
+    if install_on && remote.kind.downloads() && (check_on || trigger.clicked()) {
         if let Some(r) = stamp.pending(CURRENT).cloned() {
             if r.verified(&cache) {
                 ready = Some(r);
@@ -746,11 +783,15 @@ async fn run_here(
         let due = stamp.to_fetch(CURRENT, now, trigger.clicked()).cloned();
         if let (None, Some(release)) = (&ready, due) {
             changed = true;
-            match install::plan(&release, std::env::consts::OS, std::env::consts::ARCH) {
+            let name = remote
+                .kind
+                .update_name(&release.version, std::env::consts::ARCH);
+            match name.and_then(|name| install::plan_named(&release, &name)) {
                 None => {
                     log!(
-                        "update: {} has no setup for {}; announcing it only",
+                        "update: {} has no file for this {:?} copy on {}; announcing it only",
                         release.version,
+                        remote.kind,
                         std::env::consts::ARCH
                     );
                     stamp.fetch_tried(&release.version, now, true);
@@ -808,7 +849,7 @@ async fn run_here(
         .map(str::to_string);
     let mut next_due = stamp.check_due_at();
     if install_on
-        && remote.installed
+        && remote.kind.downloads()
         && let Some(at) = stamp.fetch_due_at(CURRENT)
     {
         next_due = next_due.min(at);
@@ -843,15 +884,19 @@ pub async fn help(cache: PathBuf, install_on: bool) -> (Option<Help>, Option<Rel
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
-    let remote = Remote::github(install::installed());
+    let kind = Kind::detect();
+    let remote = Remote::github(kind);
     let found = run_here(running, cache, Trigger::Help, true, install_on, remote).await;
     if let Some(r) = found.newer {
-        // A setup downloaded and checked: the banner's "Restart to update". One that
-        // couldn't be verified: the website, not the release page.
+        // A setup downloaded and checked: the banner's "Restart to update" (a package's:
+        // "Install update"). One that couldn't be verified: the website, not the release
+        // page.
         let restart = found.ready.is_some();
         let unverified = status().stamp.unverified(CURRENT);
         let help = Help {
-            label: if restart {
+            label: if restart && matches!(kind, Kind::Package(_)) {
+                tr!("Install update")
+            } else if restart {
                 tr!("Restart to update")
             } else {
                 tr!("Get it")
@@ -886,7 +931,8 @@ pub async fn help(cache: PathBuf, install_on: bool) -> (Option<Help>, Option<Rel
 pub enum Notice {
     /// "featherplay 0.2.0 is out", with "Get it" (or, for Scoop's copy, "View": About).
     Out(Release),
-    /// "featherplay 0.2.0 is ready to install", with "Restart to update".
+    /// "featherplay 0.2.0 is ready to install", with "Restart to update" (a package's copy:
+    /// "Install update").
     Ready(String),
     /// "The update to 0.2.0 didn't install", with "Try again".
     InstallFailed(String),

@@ -12,11 +12,13 @@ use std::time::Duration;
 use featherplay::app::{self, Ctx, NativeWindow};
 use featherplay::controller::UiEvent;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{AboutData, Frame, Toast, UpdateState};
-use featherplay::updates::install::Ready;
+use featherplay::ui::{AboutData, Frame, PackageSheet, Toast, UpdateState};
+use featherplay::updates::install::{Package, Ready};
 use featherplay::updates::{Found, Kind, Notice, Release, Trigger};
 use featherplay::{offscreen, pages, updates};
 use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer};
+
+use crate::support::{self, label};
 
 fn release() -> Release {
     Release {
@@ -296,4 +298,79 @@ fn resuming_playback_runs_a_check_once_when_one_is_due() {
     scene.sound(false).expect("paused");
     scene.sound(true).expect("playing");
     assert_eq!(RUNS.with(Cell::get), 1, "once, until the run sets the next");
+}
+
+/// A .deb copy's newer package, downloaded and checked: About and the toast offer Install
+/// update; the click hands it on, and with no installer for packages (as on Windows, where
+/// `open_package` always says so) the sheet shows the command, which Copy copies and Done
+/// closes. featherplay keeps running.
+#[test]
+fn a_package_copy_offers_install_update_and_the_command_without_an_installer() {
+    // `restart` needs the cache `arm` gives; no run starts, and no request is made.
+    updates::run_with(|_, _| {}, u64::MAX);
+    let cache = support::own_home().join("package-cache");
+    let file = "featherplay_9.2.0_amd64.deb";
+    std::fs::create_dir_all(cache.join("updates")).unwrap();
+    std::fs::write(
+        cache.join("updates").join(file),
+        b"not really a setup, but bytes to check",
+    )
+    .unwrap();
+    updates::arm(cache);
+    let scene = Scene::new(1100, 760, true, false).expect("scene");
+    scene.ui.show().expect("show");
+    scene.open("about").expect("about");
+    scene.settle();
+    let about = scene.ui.global::<AboutData>();
+    updates::set_status(&scene.ctx, |s| {
+        s.kind = Kind::Package(Package::Deb);
+        s.stamp.latest = Some(release());
+        s.stamp.ready = Some(Ready {
+            version: "9.2.0".into(),
+            file: file.into(),
+            // That of the bytes above.
+            sha256: "d97ba7be48e7e9803fec79c1fe203b487bdddb19f37bb8bf5318157352fd55d7".into(),
+            signed: true,
+        });
+    });
+    scene.settle();
+    assert_eq!(about.get_update_state(), UpdateState::Install);
+    assert!(label::shows(&scene, "Install update"));
+
+    label::press(&scene, "Install update");
+
+    let sheet = scene.ui.global::<PackageSheet>();
+    assert!(sheet.get_open(), "no installer: the sheet");
+    let command = sheet.get_command().to_string();
+    assert!(command.starts_with("sudo apt install "), "{command}");
+    assert!(command.contains(file), "{command}");
+    assert!(label::shows(&scene, "Install the update in a terminal"));
+    assert!(label::shows(&scene, &command), "the command is read out");
+    assert!(sheet.get_detail().contains(".deb"));
+    label::press(&scene, "Copy");
+    assert!(sheet.get_copied(), "Copy says Copied");
+    label::press(&scene, "Done");
+    assert!(!sheet.get_open());
+    let quit = scene
+        .take_actions()
+        .iter()
+        .any(|a| matches!(a, featherplay::controller::Action::Quit));
+    assert!(!quit, "featherplay keeps running");
+    // The banner still offers it: closing the sheet changed nothing.
+    assert_eq!(about.get_update_state(), UpdateState::Install);
+}
+
+/// The toast at a start with the package downloaded says Install update, not Restart.
+#[test]
+fn a_package_copys_toast_says_install_update() {
+    let scene = Scene::new(1100, 760, true, false).expect("scene");
+    scene.ui.show().expect("show");
+    scene.open("home").expect("home");
+    scene.settle();
+    updates::set_status(&scene.ctx, |s| s.kind = Kind::Package(Package::Rpm));
+    updates::tell(&scene.ctx, Notice::Ready("9.2.0".into()));
+    scene.settle();
+    let toast = scene.ui.global::<Toast>();
+    assert!(toast.get_open());
+    assert_eq!(toast.get_action().as_str(), "Install update");
 }
