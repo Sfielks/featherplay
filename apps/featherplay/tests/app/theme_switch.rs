@@ -243,3 +243,51 @@ fn without_motion_a_switch_while_a_cover_is_analysed_recolours_at_once_then_fade
         "the new cover's tint crossfades: {light:?} to {next:?}, {midway:?} after 160 ms"
     );
 }
+
+/// Appearance System follows the platform's colour scheme as Slint's backends hand it over
+/// (the context's, which the freedesktop portal's watcher sets on Linux): dark, light, no
+/// preference (light), and back, each change crossfading to rest with the window and the open
+/// mini player on the scheme's theme.
+#[test]
+fn system_follows_the_platform_colour_scheme_both_ways() {
+    use i_slint_core::items::ColorScheme;
+    let scene = Scene::new(W, H, false, true).expect("scene");
+    let theme = scene.ui.global::<Theme>();
+    theme.set_motion(true);
+    featherplay::pages::settings::apply_theme(&scene.ctx, featherplay_store::ThemeMode::System);
+    scene.ui.show().expect("show");
+    let mini = mini::create(&scene.ctx).expect("mini player");
+    mini.show().expect("show");
+    scene.settle();
+    let w = scene.ui.window();
+    offscreen::freeze_clock();
+    frames(w, 100, |_| {});
+    let context = i_slint_core::window::WindowInner::from_pub(w).context();
+    // The sidebar's ground, clear of its rows and of the bar.
+    let side_y = H - theme.get_bar_clear() as u32 - 40;
+    let ground = || offscreen::shown_row(w, side_y).expect("row")[8];
+    for scheme in [
+        ColorScheme::Dark,
+        ColorScheme::Light,
+        ColorScheme::Dark,
+        ColorScheme::Unknown,
+        ColorScheme::Dark,
+    ] {
+        context.set_color_scheme(scheme);
+        frames(w, 100, |_| {});
+        let dark = scheme == ColorScheme::Dark;
+        assert!(theme.get_follow_system(), "{scheme:?}: System let go");
+        assert_eq!(theme.get_dark(), dark, "{scheme:?}: the window's theme");
+        assert!(!theme.get_switching(), "{scheme:?}: the switch didn't end");
+        assert_eq!(
+            ground(),
+            rgba(theme.get_surface()),
+            "{scheme:?}: the window doesn't show the theme at rest"
+        );
+        assert_eq!(
+            mini.global::<Theme>().get_dark(),
+            dark,
+            "{scheme:?}: the mini player's theme"
+        );
+    }
+}
