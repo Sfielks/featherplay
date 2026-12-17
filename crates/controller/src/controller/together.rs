@@ -423,7 +423,6 @@ impl Together {
     pub fn is_guest(&self) -> bool {
         self.room.as_ref().is_some_and(|r| !r.view.host)
     }
-
 }
 
 /// A transport press, from the window or the integrations.

@@ -11,7 +11,7 @@ import {
   newCode,
   normalizeCode,
   playState,
-} from "../src/index";
+} from "../src/rules";
 
 /** A socket with the messages it got, and a wait for the next one of a type. */
 class Client {

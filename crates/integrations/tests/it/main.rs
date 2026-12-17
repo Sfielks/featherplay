@@ -12,3 +12,4 @@ mod discord;
 mod hotkeys_parse;
 mod local_api;
 mod sponsorblock;
+mod together;
