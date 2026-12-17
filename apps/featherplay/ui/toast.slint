@@ -90,6 +90,8 @@ export component ToastView inherits Rectangle {
     visible: self.opacity > 0;
     accessible-role: text;
     accessible-label: Toast.text;
+    // Screen readers say each toast as it comes, without cutting in.
+    accessible-live-region: polite;
     animate opacity { duration: root.open ? Theme.t-toast : Theme.t-fast; easing: Curves.ease-out; }
 
     card := Rectangle {

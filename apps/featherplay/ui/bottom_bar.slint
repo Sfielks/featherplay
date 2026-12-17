@@ -1214,6 +1214,8 @@ export component BottomBar inherits Rectangle {
         background: Player.has-track ? Theme.state(ota.pressed, ota.has-hover) : transparent;
         accessible-role: button;
         accessible-label: Player.has-track ? @tr("Now playing: {}", Player.title) : @tr("Nothing playing");
+        // Screen readers say each new song as it starts, without cutting in.
+        accessible-live-region: polite;
         accessible-action-default => { Nav.toggle-now-playing(); }
         animate background { duration: Theme.t-hover; }
         ota := TouchArea {
