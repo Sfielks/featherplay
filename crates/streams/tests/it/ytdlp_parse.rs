@@ -79,6 +79,22 @@ fn parse_unavailable_maps_error() {
     ));
 }
 
+/// yt-dlp's rate-limit and no-answer lines are the way to YouTube failing, not the song:
+/// never `Unavailable` (kept as gone, skipped), never `ToolFailed` (an update run).
+#[test]
+fn a_rate_limit_or_no_answer_is_a_network_error() {
+    let lines = [
+        "WARNING: [youtube] x: Some formats may be missing\nERROR: [youtube] dQw4w9WgXcQ: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay between video requests to avoid exceeding the rate limit.",
+        "ERROR: [youtube] dQw4w9WgXcQ: Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)",
+        "ERROR: [youtube] dQw4w9WgXcQ: Unable to download API page: <urlopen error [Errno 11001] getaddrinfo failed> (caused by TransportError('<urlopen error [Errno 11001] getaddrinfo failed>'))",
+        "ERROR: [youtube] dQw4w9WgXcQ: Unable to download webpage: The read operation timed out (caused by TransportError('The read operation timed out'))",
+    ];
+    for stderr in lines {
+        let e = classify_failure(1, stderr);
+        assert!(matches!(e, ResolveError::Network(_)), "{stderr}: {e:?}");
+    }
+}
+
 /// High quality picked Opus: the mime is WebM's, from the URL or else from the extension.
 #[test]
 fn parse_reports_webm_for_format_251() {

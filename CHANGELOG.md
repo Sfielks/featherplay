@@ -242,6 +242,10 @@ Notable changes to featherplay, newest first. The format follows
   sleep, or Wi-Fi dropping) counted the song as gone. featherplay now asks again for the same
   song after a few seconds, a few times, and then stops on it with "Check your connection"
   instead of moving on.
+- **When YouTube rate-limits yt-dlp ("try again later"), songs are no longer marked
+  unavailable and skipped** one after another, each skip asking again and making the lockout
+  longer: featherplay asks again for the same song after a pause, and stops on it if the limit
+  holds, without updating yt-dlp for it.
 
 ## [0.10.2] - 2026-12-14
 

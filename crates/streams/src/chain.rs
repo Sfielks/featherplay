@@ -993,6 +993,11 @@ impl Chain {
         by_song: bool,
     ) -> Option<Result<ResolvedStream, ResolveError>> {
         if let Two::Failed(e) = &two {
+            if let ResolveError::Network(m) = e {
+                // A rate limit or no answer: the default clients would only ask again.
+                log::info!("resolve {} [embedded]: no way to YouTube: {m}", id.0);
+                return Some(Err(e.clone()));
+            }
             if let Some(m) = ytdlp_age_check(e) {
                 log::info!("resolve {} [embedded]: age-restricted", id.0);
                 return Some(self.signed_step(s, id, false, m).await);

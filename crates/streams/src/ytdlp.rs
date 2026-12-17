@@ -119,9 +119,32 @@ pub fn parse_ytdlp_json(json: &str, now: SystemTime) -> Result<ResolvedStream, R
     })
 }
 
-/// Maps a failed yt-dlp run to `Unavailable` when its `ERROR:` line says the video can't be played,
-/// else to `ToolFailed` (extraction broke, network, bot check), which an update may fix.
+/// Maps a failed yt-dlp run to `Network` when its `ERROR:` line says YouTube rate-limited this
+/// address ("This content isn't available, try again later. The current session has been
+/// rate-limited", HTTP 429) or no answer came (a timeout, a refused or cut connection, a name
+/// that didn't resolve); to `Unavailable` when it says the video can't be played; else to
+/// `ToolFailed` (extraction broke, bot check), which an update may fix. The rate-limit
+/// check comes first: its line says "available" too, and skipping on would ask again for
+/// each next song, deepening the lockout.
 pub fn classify_failure(code: i32, stderr: &str) -> ResolveError {
+    const ROUTE_SIDE: &[&str] = &[
+        "try again later",
+        "rate-limited",
+        "rate limited",
+        "rate-limit",
+        "http error 429",
+        "too many requests",
+        "timed out",
+        "urlopen error",
+        "connection reset",
+        "connection refused",
+        "connection aborted",
+        "remote end closed connection",
+        "network is unreachable",
+        "temporary failure in name resolution",
+        "getaddrinfo failed",
+        "name or service not known",
+    ];
     const UNPLAYABLE: &[&str] = &[
         "unavailable",
         "not available",
@@ -136,6 +159,9 @@ pub fn classify_failure(code: i32, stderr: &str) -> ResolveError {
     ];
     if let Some(line) = stderr.lines().rev().find(|l| l.starts_with("ERROR:")) {
         let l = line.to_ascii_lowercase();
+        if ROUTE_SIDE.iter().any(|p| l.contains(p)) {
+            return ResolveError::Network(line.trim_start_matches("ERROR:").trim().to_string());
+        }
         // A missing format (251 or 140) usually means signature solving broke, not that the
         // track has none: yt-dlp says "Requested format is not available" for either.
         let tool_side = l.contains("http error") || l.contains("requested format");
