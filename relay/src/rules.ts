@@ -30,6 +30,10 @@ export const MAX_LENGTH_MS = 24 * 3600_000;
 export const NAME_MAX = 24;
 /** How long an address that tried too many wrong codes is turned away. */
 export const BLOCK_S = 600;
+/** How often the salt of address hashes changes (at 00:00 UTC). */
+export const DAY_MS = 24 * 3600_000;
+/** Removed members' tokens a room keeps at most. */
+export const MAX_REMOVED = 50;
 
 /** No I, L or O, no 0 or 1: they read as one another. */
 export const LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -74,6 +78,11 @@ export function cleanName(raw: string | null): string {
 /** A YouTube video id: exactly 11 of `A-Z a-z 0-9 _ -`. */
 export function isVideoId(v: unknown): v is string {
   return typeof v === "string" && /^[A-Za-z0-9_-]{11}$/.test(v);
+}
+
+/** A token as the relay makes them (host and member tokens): 32 hex digits. */
+export function isToken(v: unknown): v is string {
+  return typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
 }
 
 export function count(v: unknown): number | null {

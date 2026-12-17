@@ -5,7 +5,8 @@
 //
 // GET /v1/rooms/new?protocol=1&name=...          a new room, its creator the host (WebSocket)
 // GET /v1/rooms/<CODE>?protocol=1&name=...       join a room (WebSocket)
-// GET /v1/rooms/<CODE>?protocol=1&token=...      the host coming back after a lost connection
+// GET /v1/rooms/<CODE>?protocol=1&token=...      the host coming back after a lost connection,
+//                                                or a guest with its member token
 // GET /v1/rooms/<CODE>/peek?protocol=1           the host's name and the head count, so the
 //                                                app can ask "Join Ana's room?" first
 //
@@ -30,13 +31,15 @@ import {
   STRIKES,
   FLOOD,
   BLOCK_S,
+  DAY_MS,
+  MAX_REMOVED,
   newCode,
   normalizeCode,
   cleanName,
   isVideoId,
   clampPosition,
   playState,
-  count,
+  isToken,
   addressKey,
 } from "./rules";
 
@@ -47,6 +50,21 @@ function json(status: number, body: unknown): Response {
 async function sha256(text: string): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** This isolate's copy of the day's salt (`Salt`), until the day ends. */
+let salt: { day: number; value: string } | null = null;
+
+/**
+ * The key an address counts under for the limits and the block: a hash of the address (an
+ * IPv6 address's /64) with the day's salt, so what's stored is never the address itself, and
+ * the same address keeps its key only until the salt changes at 00:00 UTC.
+ */
+async function addressHash(env: Env, ip: string): Promise<string> {
+  if (salt?.day !== Math.floor(Date.now() / DAY_MS)) {
+    salt = await (env.SALT as DurableObjectNamespace<Salt>).getByName("salt").today();
+  }
+  return sha256(`${salt.value}:${addressKey(ip)}`);
 }
 
 /** The cache entry that turns an address away after too many wrong codes (per location). */
@@ -68,10 +86,10 @@ export default {
       return json(426, { error: "protocol" });
     }
     // Per address (an IPv6 address's /64): rooms made and rooms tried, and wrong codes. Only a
-    // hash of the address is used, for the room's removed list and the block; local runs have
+    // salted hash of the address is used, and only here (rooms never see it); local runs have
     // no address.
     const ip = req.headers.get("CF-Connecting-IP");
-    const ipHash = ip ? await sha256(`featherplay-relay:${addressKey(ip)}`) : "local";
+    const ipHash = ip ? await addressHash(env, ip) : "local";
     if (ip) {
       if (await caches.default.match(blockKey(ipHash))) {
         return json(429, { error: "rate_limited" });
@@ -83,14 +101,14 @@ export default {
     if (m[1] === "new" && !peek) {
       for (let tries = 0; tries < 4; tries++) {
         const code = newCode();
-        const res = await rooms.getByName(code).fetch(forRoom(req, code, "create", ipHash));
+        const res = await rooms.getByName(code).fetch(forRoom(req, code, "create"));
         if (res.status !== 409) return res;
       }
       return json(503, { error: "busy" });
     }
     const code = normalizeCode(decodeURIComponent(m[1]));
     const res = code
-      ? await rooms.getByName(code).fetch(forRoom(req, code, peek ? "peek" : "join", ipHash))
+      ? await rooms.getByName(code).fetch(forRoom(req, code, peek ? "peek" : "join"))
       : json(404, { error: "no_room" });
     if (res.status === 404 && ip) {
       const { success } = await env.FAIL_LIMIT.limit({ key: ipHash });
@@ -105,12 +123,28 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-function forRoom(req: Request, code: string, op: string, ipHash: string): Request {
+function forRoom(req: Request, code: string, op: string): Request {
   const r = new Request(req);
   r.headers.set("x-room-code", code);
   r.headers.set("x-room-op", op);
-  r.headers.set("x-room-client", ipHash);
   return r;
+}
+
+/**
+ * The day's random salt for address hashes, one for the whole relay so the limits hold
+ * within a day. A new day's first ask replaces it, so yesterday's is gone; it's never sent
+ * anywhere but the relay's own isolates, and never logged.
+ */
+export class Salt extends DurableObject<Env> {
+  async today(): Promise<{ day: number; value: string }> {
+    const day = Math.floor(Date.now() / DAY_MS);
+    const kept = await this.ctx.storage.get<{ day: number; value: string }>("salt");
+    if (kept?.day === day) return kept;
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const fresh = { day, value: [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("") };
+    await this.ctx.storage.put("salt", fresh);
+    return fresh;
+  }
 }
 
 interface Settings {
@@ -128,15 +162,19 @@ interface Meta {
   stateAt: number;
   nextId: number;
   nextGuest: number;
-  /** Hashes of the addresses the host removed: they can't come back to this room. */
+  /** Member tokens of the people the host removed: their featherplay can't come back with
+   *  them (a fresh join can, unless the room is locked). */
   removed: string[];
+  /** Who reported the current song unplayable (member ids, one report each). */
+  reports: { track: string; from: string[] } | null;
 }
 /** Kept on each socket, through hibernation. */
 interface Member {
   id: string;
   name: string;
   host: boolean;
-  client: string;
+  /** The guest's member token (the host's is the room's host token). */
+  token?: string;
   /** The socket's message window: its start and count, and windows overrun. */
   win: number;
   count: number;
@@ -145,9 +183,11 @@ interface Member {
   gone?: boolean;
 }
 
+/** A host or member token: 128 random bits, as hex. */
 function token(): string {
-  const b = crypto.getRandomValues(new Uint8Array(18));
-  return btoa(String.fromCharCode(...b)).replace(/[+/=]/g, "");
+  return [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 const COMMANDS = ["toggle", "next", "previous", "seek"];
@@ -207,7 +247,6 @@ export class Room extends DurableObject<Env> {
     const url = new URL(req.url);
     const op = req.headers.get("x-room-op");
     const code = req.headers.get("x-room-code") ?? "";
-    const client = req.headers.get("x-room-client") ?? "local";
     let meta = await this.meta();
     if (op === "peek") {
       if (!meta) return json(404, { error: "no_room" });
@@ -231,16 +270,20 @@ export class Room extends DurableObject<Env> {
         nextId: 1,
         nextGuest: 2,
         removed: [],
+        reports: null,
       };
     } else if (!meta) {
       return json(404, { error: "no_room" });
     }
     // The token brings the host back, also while its old connection still looks open (after
     // a network change the relay may not have heard it drop): the new one takes over.
-    const tokenOk = op !== "create" && url.searchParams.get("token") === meta.hostToken;
+    const given = url.searchParams.get("token");
+    const tokenOk = op !== "create" && given === meta.hostToken;
     const asHost = op === "create" || tokenOk;
+    // A guest keeps the member token it had in this room (a reconnect); anyone else gets one.
+    const memberToken = asHost ? undefined : isToken(given) ? given : token();
     if (!asHost) {
-      if (meta.removed.includes(client)) return json(403, { error: "removed" });
+      if (meta.removed.includes(memberToken!)) return json(403, { error: "removed" });
       if (meta.settings.locked) return json(403, { error: "locked" });
       if (this.sockets().length >= MAX_MEMBERS) return json(403, { error: "full" });
     }
@@ -263,7 +306,15 @@ export class Room extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client_, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server);
-    const member: Member = { id, name, host: asHost, client, win: 0, count: 0, strikes: 0 };
+    const member: Member = {
+      id,
+      name,
+      host: asHost,
+      token: memberToken,
+      win: 0,
+      count: 0,
+      strikes: 0,
+    };
     server.serializeAttachment(member);
     this.send(server, {
       type: "welcome",
@@ -271,6 +322,7 @@ export class Room extends DurableObject<Env> {
       code: meta.code,
       you: id,
       host_token: asHost ? meta.hostToken : undefined,
+      member_token: memberToken,
       members: this.members(),
       settings: meta.settings,
       state: meta.state ? { ...meta.state, age_ms: Date.now() - meta.stateAt } : null,
@@ -332,6 +384,9 @@ export class Room extends DurableObject<Env> {
         if (!state) return this.send(ws, { type: "error", code: "bad_message" });
         meta.state = state;
         meta.stateAt = now;
+        if (meta.reports && meta.reports.track !== (state.track as { id: string } | null)?.id) {
+          meta.reports = null;
+        }
         await this.ctx.storage.put("meta", meta);
         this.broadcast({ type: "state", ...state, age_ms: 0 }, ws);
         return;
@@ -354,8 +409,10 @@ export class Room extends DurableObject<Env> {
         );
         if (!target) return;
         const them = target.deserializeAttachment() as Member;
-        if (!meta.removed.includes(them.client)) meta.removed.push(them.client);
-        await this.ctx.storage.put("meta", meta);
+        if (them.token && !meta.removed.includes(them.token)) {
+          meta.removed = [...meta.removed, them.token].slice(-MAX_REMOVED);
+          await this.ctx.storage.put("meta", meta);
+        }
         this.send(target, { type: "ended", reason: "removed" });
         target.close(1000, "removed");
         return this.gone(target, them);
@@ -378,9 +435,26 @@ export class Room extends DurableObject<Env> {
         return;
       }
       case "cant_play": {
-        if (me.host || !isVideoId(msg.track)) return;
+        // Counted per song, one report per guest, and only for the song playing now; the
+        // host's featherplay skips when more than half of the guests can't play it, so one
+        // guest can't skip songs for everyone.
+        const current = (meta.state?.track as { id?: string } | null)?.id;
+        if (me.host || !isVideoId(msg.track) || msg.track !== current) return;
+        if (meta.reports?.track !== current) meta.reports = { track: current, from: [] };
+        if (meta.reports.from.includes(me.id)) return;
+        meta.reports.from.push(me.id);
+        await this.ctx.storage.put("meta", meta);
         const host = this.host();
-        if (host) this.send(host, { type: "cant_play", from: me.id, track: msg.track });
+        if (!host) return;
+        const guests = this.members().filter((m) => !m.host);
+        const reports = guests.filter((m) => meta.reports!.from.includes(m.id)).length;
+        this.send(host, {
+          type: "cant_play",
+          from: me.id,
+          track: current,
+          reports,
+          guests: guests.length,
+        });
         return;
       }
       case "leave": {

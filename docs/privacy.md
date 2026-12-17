@@ -63,9 +63,12 @@ from YouTube yourself, so a guest's plays go in their own History as usual.
 
 The relay keeps a room's last state for whoever joins next and deletes everything when the room
 ends. It writes no logs: Cloudflare counts requests, nothing more. Against abuse it uses a hash
-of your IP address, never stored after the room ends: to limit how many rooms one address makes
-or tries, to turn away an address that guesses codes, and to keep someone the host removed out
-of that room. Like any website, Cloudflare sees your IP address while you're connected.
+of your IP address mixed with a random value that changes every day (so what it keeps isn't
+your address, and can't be matched from one day to the next): to limit how many rooms one
+address makes or tries, and to turn away an address that guesses codes. Rooms never see your
+address: when the host removes someone, the relay keeps out that person's featherplay by a
+random token it gave it for that room, not by address. Like any website, Cloudflare sees your
+IP address while you're connected.
 
 ## The helpers
 

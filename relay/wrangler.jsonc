@@ -9,10 +9,17 @@
   // Nothing is logged: no request logs, no traces. Cloudflare's own request counts stay.
   "observability": { "enabled": false },
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+    // SALT: one object holding the day's random salt for address hashes.
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "SALT", "class_name": "Salt" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
-  // Per IP address (hashed) and Cloudflare location: rooms made, joined or looked at, 20 a
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Salt"] }
+  ],
+  // Per IP address (hashed with the day's salt) and Cloudflare location: rooms made, joined or looked at, 20 a
   // minute; wrong codes, 10 a minute, after which the address is turned away for 10 minutes.
   "ratelimits": [
     { "name": "OPEN_LIMIT", "namespace_id": "4201", "simple": { "limit": 20, "period": 60 } },

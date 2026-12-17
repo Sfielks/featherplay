@@ -1,8 +1,9 @@
-import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import {
+  DAY_MS,
   FLOOD,
   MAX_LENGTH_MS,
   MAX_MEMBERS,
@@ -207,6 +208,8 @@ describe("opening", () => {
     const guest = await connect(w.code.toLowerCase().replace("-", ""), "&name=%E2%80%AE%20Bo");
     const g = await guest.next("welcome");
     expect(g.host_token).toBeUndefined();
+    expect(g.member_token).toMatch(/^[0-9a-f]{32}$/);
+    expect(w.member_token).toBeUndefined();
     expect(g.members.map((m: any) => m.name)).toEqual(["Host", "Bo"]);
     const third = await connect(w.code);
     expect((await third.next("welcome")).members.map((m: any) => m.name)).toEqual([
@@ -318,7 +321,7 @@ describe("in a room", () => {
     expect(host.has("control")).toBe(false);
   });
 
-  it("lets the host remove someone, who can't come back, and lock the room", async () => {
+  it("removes someone by their member token, not their address, and locks the room", async () => {
     const { host, code } = await room();
     const ip = { "CF-Connecting-IP": "203.0.113.7" };
     const troll = await connect(code, "&name=Troll", ip);
@@ -326,14 +329,59 @@ describe("in a room", () => {
     await host.next("members");
     host.send({ type: "remove", id: w.you });
     expect((await troll.next("ended")).reason).toBe("removed");
-    const again = await open(code, "", ip);
+    // Their featherplay coming back with its token is turned away...
+    const again = await open(code, `&token=${w.member_token}`, ip);
     expect(again.status).toBe(403);
     expect(await again.json()).toEqual({ error: "removed" });
+    // ...but a friend behind the same router gets in, and keeps a token of their own.
+    const friend = await connect(code, "&name=Bo", ip);
+    const f = await friend.next("welcome");
+    expect(f.member_token).not.toBe(w.member_token);
+    friend.ws.close();
+    await settle();
+    const back = await connect(code, `&token=${f.member_token}`, ip);
+    expect((await back.next("welcome")).member_token).toBe(f.member_token);
     host.send({ type: "settings", locked: true });
     await host.next("settings");
     const locked = await open(code);
     expect(locked.status).toBe(403);
     expect(await locked.json()).toEqual({ error: "locked" });
+  });
+
+  it("counts one report per guest for the playing song, so one guest can't skip it", async () => {
+    const { host, code } = await room();
+    const guests: Client[] = [];
+    for (let i = 0; i < 3; i++) {
+      guests.push(await connect(code));
+      await guests[i].next("welcome");
+      await host.next("members");
+    }
+    host.send({ type: "state", track: song, position_ms: 0, playing: true });
+    await guests[0].next("state");
+    const [griefer, second] = guests;
+    for (let i = 0; i < 3; i++) griefer.send({ type: "cant_play", track: song.id });
+    griefer.send({ type: "cant_play", track: "aaaaaaaaaaa" });
+    const first = await host.next("cant_play");
+    expect([first.reports, first.guests]).toEqual([1, 3]);
+    await settle();
+    expect(host.has("cant_play")).toBe(false);
+    // Coming back as someone new doesn't count twice: only guests here now count.
+    griefer.ws.close();
+    await host.next("members");
+    const again = await connect(code);
+    await again.next("welcome");
+    await host.next("members");
+    again.send({ type: "cant_play", track: song.id });
+    expect((await host.next("cant_play")).reports).toBe(1);
+    second.send({ type: "cant_play", track: song.id });
+    const most = await host.next("cant_play");
+    expect([most.reports, most.guests]).toEqual([2, 3]);
+    // A new song starts the count again.
+    host.send({ type: "state", track: { ...song, id: "aaaaaaaaaaa" }, position_ms: 0, playing: true });
+    await second.next("state");
+    await nextWindow();
+    second.send({ type: "cant_play", track: "aaaaaaaaaaa" });
+    expect((await host.next("cant_play")).reports).toBe(1);
   });
 
   it("refuses messages that aren't the protocol's, and drops unknown ones", async () => {
@@ -444,5 +492,24 @@ describe("ending", () => {
       if ((await open(code)).status === 404) return;
     }
     throw new Error("the room is still there");
+  });
+});
+
+describe("address hashes", () => {
+  it("salts them with a random salt that changes with the day", async () => {
+    const salt = env.SALT.getByName("salt");
+    const today = await salt.today();
+    expect(today.value).toMatch(/^[0-9a-f]{64}$/);
+    expect(await salt.today()).toEqual(today);
+    // Yesterday's salt is replaced, not kept next to the new one.
+    await runInDurableObject(salt, (_, state) =>
+      state.storage.put("salt", { day: today.day - 1, value: today.value }),
+    );
+    const fresh = await salt.today();
+    expect(fresh.day).toBe(Math.floor(Date.now() / DAY_MS));
+    expect(fresh.value).not.toBe(today.value);
+    await runInDurableObject(salt, async (_, state) => {
+      expect([...(await state.storage.list()).keys()]).toEqual(["salt"]);
+    });
   });
 });
