@@ -226,6 +226,8 @@ Notable changes to featherplay, newest first. The format follows
   and the proxy keeps using them, instead of being dropped at start and then saved away.
 - **A settings change whose save was refused is saved again** with the next change or at quit,
   instead of lost when another program (an antivirus or a sync tool) held the file just then.
+- **Blocking an artist just before quitting sticks**: quit now waits (up to 3 s) for the saves
+  still queued, so the block, a play just counted or a song's silences aren't lost with it.
 
 ## [0.10.2] - 2026-12-14
 

@@ -88,6 +88,17 @@ pub fn write_in_order(write: impl FnOnce() + Send + 'static) {
     write_boxed(Box::new(write));
 }
 
+/// Waits until every save given before it has run, for at most `limit`: at quit, so a
+/// save still queued (an artist blocked just before) isn't lost with the process. `false`
+/// when the limit came first.
+pub async fn writes_done(limit: std::time::Duration) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    write_in_order(move || {
+        let _ = tx.send(());
+    });
+    matches!(tokio::time::timeout(limit, rx).await, Ok(Ok(())))
+}
+
 /// `write_in_order`, compiled once rather than for each save.
 fn write_boxed(write: Write) {
     static WRITER: OnceLock<Option<Sender<Write>>> = OnceLock::new();
@@ -113,7 +124,18 @@ fn write_boxed(write: Write) {
 mod tests {
     use std::sync::{Arc, Mutex, mpsc};
 
-    use super::{blocking, blocking_on, spawn_on, write_in_order};
+    use super::{blocking, blocking_on, spawn_on, write_in_order, writes_done};
+
+    /// At quit, a save still queued behind a slow one has run when `writes_done` says so.
+    #[tokio::test]
+    async fn writes_done_waits_for_the_saves_given_before() {
+        let done = Arc::new(Mutex::new(false));
+        write_in_order(|| std::thread::sleep(std::time::Duration::from_millis(200)));
+        let marked = done.clone();
+        write_in_order(move || *marked.lock().unwrap() = true);
+        assert!(writes_done(std::time::Duration::from_secs(10)).await);
+        assert!(*done.lock().unwrap());
+    }
 
     /// A job's own value comes back through the box; a job that panics is the `JoinError`.
     #[tokio::test]

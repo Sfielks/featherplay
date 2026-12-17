@@ -88,6 +88,8 @@ use crate::scrobbler::Scrobblers;
 const TICK: Duration = Duration::from_millis(250);
 /// How often the offline scrobble queue is retried (the first run is at startup).
 const FLUSH_SCROBBLES: Duration = Duration::from_secs(5 * 60);
+/// The longest quit waits for the saves still queued: a few small files, fsynced.
+const QUIT_WRITES: Duration = Duration::from_secs(3);
 
 /// The rows on screen resolved ahead of a click at most (`Action::Prepare`), the top first.
 pub const PREPARE_ROWS: usize = 12;
@@ -388,6 +390,11 @@ impl Controller {
         self.persist_now();
         self.settings_file.flush();
         self.save_streams(true);
+        // The saves still queued on the saves' thread (filters, plays, silences): the
+        // process ends when this returns.
+        if !crate::task::writes_done(QUIT_WRITES).await {
+            log!("quit: saves still running after {QUIT_WRITES:?}; not waiting longer");
+        }
         // After the saves: a dead network holds this up to its cap, and a system shutdown
         // may not wait that long.
         self.flush_playlist_removal_now().await;
