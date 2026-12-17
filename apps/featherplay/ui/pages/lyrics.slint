@@ -820,6 +820,21 @@ export component LyricLine inherits Rectangle {
     property <length> glow-sigma: root.mini ? (Theme.dark ? 6.0px : 3.5px) : (Theme.dark ? 8.5px : 5.0px);
     property <length> halo: LyricsData.effects ? (root.mini ? 8px : 12px) : 0px;
     property <length> glow-pad: root.mini ? 24px : 32px;
+    // Where the sung glow is, in the lyrics' milliseconds: the words' clock (`progress`, every
+    // 16 ms) in steps of two of its ticks, on the line being sung. Each step draws the line's glow
+    // again and blurs it, as one image the line's size plus its halo: in karaoke about
+    // 2900 x 350 px at 4K, 60 times a second while a line timed by the word was sung
+    // (2026-12-17). The glow is a step ahead (`+ 32`), so it is never behind the words and
+    // fills the last one when the clock stops; under its 12 px blur the step doesn't show,
+    // and the words' own fill keeps the clock. Set only when it moves (a `changed` handler),
+    // so the ticks between mark nothing.
+    property <int> progress-now: root.on-screen && root.lit == 0 ? LyricsData.progress : -1;
+    property <int> glow-at: -1;
+    changed progress-now => {
+        if root.progress-now < root.glow-at || root.progress-now - root.glow-at >= 32 {
+            root.glow-at = root.progress-now;
+        }
+    }
     // The line as a screen reader finds it, in its layout slot: hidden with a karaoke line
     // that isn't showing, so no empty button is left in the tree. First, so it comes before
     // the line's own texts.
@@ -908,7 +923,7 @@ export component LyricLine inherits Rectangle {
                 border-radius: 1px;
             }
             Rectangle {
-                background: rgba(0, 0, 0, 0 * (root.on-screen && root.lit == 0 ? LyricsData.progress : 0));
+                background: rgba(0, 0, 0, 0 * (root.on-screen && root.lit == 0 ? root.glow-at : 0));
             }
             Rectangle {
                 x: root.glow-pad;
@@ -926,7 +941,7 @@ export component LyricLine inherits Rectangle {
                             text: part.text;
                             size: root.size;
                             live: root.on-screen && root.lit == 0;
-                            live-fill: root.on-screen && root.lit == 0 ? clamp((LyricsData.progress - part.start) / max(part.end - part.start, 1), 0, 1) : (root.lit < 0 ? 1 : 0);
+                            live-fill: root.on-screen && root.lit == 0 ? clamp((root.glow-at + 32 - part.start) / max(part.end - part.start, 1), 0, 1) : (root.lit < 0 ? 1 : 0);
                             glow-color: root.glow-color;
                         }
                     }

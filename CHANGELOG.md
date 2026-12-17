@@ -201,6 +201,10 @@ Notable changes to featherplay, newest first. The format follows
   visualizer and the playing mark's little wave stepped on two clocks of their own, out of
   step, so the window drew about 60 frames a second instead of 30, and at 4K once a second
   one frame around both (from the top of the window to its foot). They now step together.
+- **Half the work while a line timed by the word is sung**, with the lyrics' effects on: its
+  glow was drawn again and blurred at every step of the words' clock, 60 times a second, over
+  the whole line (in karaoke at 4K about 2900 by 350 pixels). It now moves in steps of 32 ms,
+  which its blur hides; the words' own fill keeps the smooth clock.
 - **The mini player's lyrics use about 40 % less CPU when moving to the next line** (with visual
   effects on at 240 Hz, and about 30 % less at 60 Hz): easing blurs now step in fine increments
   that reuse their cached image between steps, blurred lines fade their brightness through the
