@@ -243,6 +243,19 @@ sys.exit(0 if views and all(v.get("shell") == "xdg_shell" for v in views) else 1
 EOF
     }
     check "the window is a native Wayland one (xdg_shell)" native
+    # The desktop matches windows to the desktop entry by their app ID.
+    app_id() {
+      python3 - "$out/sway-tree.json" <<'EOF'
+import json, sys
+def walk(n):
+    yield n
+    for c in n.get("nodes", []) + n.get("floating_nodes", []):
+        yield from walk(c)
+views = [n for n in walk(json.load(open(sys.argv[1]))) if n.get("pid")]
+sys.exit(0 if views and all(v.get("app_id") == "dev.candygoogy.featherplay" for v in views) else 1)
+EOF
+    }
+    check "the window's app ID is the desktop entry's" app_id
   fi
   check "MPRIS Quit" python3 "$here/checks.py" mpris-quit "$app_pid"
 fi
