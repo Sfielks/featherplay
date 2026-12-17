@@ -1,7 +1,7 @@
 // Draws every small live piece on the page from the one player store (the replica's,
 // src/demo/replica.ts): the media controls, the tray's tooltip, the Discord status, scrobbling,
 // SponsorBlock, the lyric card, the first screen's play button, and the system's own media
-// controls (Media Session). One sound, one clock: none of them keeps time of its own.
+// controls (Media Session). One clock: none of them keeps time of its own.
 //
 // The store speaks on every frame while a song plays; each piece works only when something it
 // shows has changed (the song, play or pause, a jump, the second, the line). Progress lines run
@@ -177,7 +177,7 @@ export function bindPieces(player: Player): void {
     hopTimer = window.setTimeout(() => sponsors.forEach((s) => delete s.dataset.hop), 1900);
   };
 
-  // ---- The first screen's play button: "Play a song", then Pause and Play ----
+  // ---- The first screen's play button: "Try the player", then Pause and Play ----
   const toggles = $$("[data-play-toggle]");
   let started = false;
   for (const t of toggles) t.hidden = false;
@@ -205,7 +205,7 @@ export function bindPieces(player: Player): void {
     set("seekto", (d) => d.seekTime != null && player.seek(d.seekTime * 1000));
   }
 
-  let last: { song?: string; playing?: boolean; jumps?: number; retimes?: number; second?: number } = {};
+  let last: { song?: string; playing?: boolean; jumps?: number; second?: number } = {};
   // A part showing (a flyout opening, a section rendering): its lines start from where the
   // song is.
   let resync = false;
@@ -262,23 +262,20 @@ export function bindPieces(player: Player): void {
     s?.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && again());
   }
 
-  // The media keys wait for a song played (the visitor's own keys reach the page once it has
-  // played, and still while it is paused; not while it is muted): until then, their note and
-  // the play key ask for one (MediaKeys.astro, Kept.astro). The demo's songs have no sound, so
-  // playing counts; a browser may still keep the hardware keys from a page that plays nothing.
+  // The media keys wait for a song played: until then, their note and the play key ask for one
+  // (MediaKeys.astro, Kept.astro).
   const keyStages = $$("[data-keys-stage]");
   let idle: boolean | null = null;
-  let heard = false;
+  let played = false;
   const render = (s: PlayerState) => {
     const song = s.song;
     if (!song) return;
-    if (s.playing && !s.muted) heard = true;
-    const nowIdle = !heard || s.muted;
-    if (nowIdle !== idle) for (const k of keyStages) k.toggleAttribute("data-idle", (idle = nowIdle));
+    if (s.playing) played = true;
+    if (!played !== idle) for (const k of keyStages) k.toggleAttribute("data-idle", (idle = !played));
     const songChanged = song.id !== last.song;
     const playChanged = s.playing !== last.playing;
-    // A jump, or the clock set back to the sound: the progress lines start again from here.
-    const jumped = s.jumps !== last.jumps || s.retimes !== last.retimes;
+    // A jump: the progress lines start again from here.
+    const jumped = s.jumps !== last.jumps;
     const second = Math.floor(s.positionMs / 1000);
     const secondChanged = second !== last.second;
     if (s.playing) started = true;
@@ -312,7 +309,7 @@ export function bindPieces(player: Player): void {
       if (ms) ms.playbackState = s.playing ? "playing" : "paused";
     }
     if (playChanged || songChanged) {
-      const label = s.playing ? "Pause" : started ? "Play" : "Play a song";
+      const label = s.playing ? "Pause" : started ? "Play" : "Try the player";
       for (const t of toggles) {
         const text = t.querySelector("[data-play-toggle-text]");
         if (text) text.textContent = label;
@@ -422,7 +419,7 @@ export function bindPieces(player: Player): void {
       }
     }
 
-    last = { song: song.id, playing: s.playing, jumps: s.jumps, retimes: s.retimes, second };
+    last = { song: song.id, playing: s.playing, jumps: s.jumps, second };
   };
   player.subscribe(render);
 }

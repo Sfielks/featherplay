@@ -17,7 +17,6 @@ import {
 import { setGlow } from "./glow";
 import { runLine } from "./lines";
 import { followLyrics } from "./follow";
-import { bindAudio } from "./audio";
 import { bindCredits } from "./credit";
 import { rendered } from "./bind-pieces";
 import { lineItems, markLines } from "./lyric-lines";
@@ -647,7 +646,7 @@ function bindReplica(root: HTMLElement, player: Player) {
       // compositor: one linear animation from here to the song's end, started again only when
       // the song, play, the place or the page shown changes. Nothing is restyled or laid out
       // per frame, and a line that isn't rendered (a page not shown) waits for its page.
-      const run = `${song.id}|${s.playing}|${s.jumps}|${s.retimes}|${view}`;
+      const run = `${song.id}|${s.playing}|${s.jumps}|${view}`;
       if (run !== last.run) {
         const fraction = Math.min(1, s.positionMs / song.durationMs);
         const left = Math.max(0, song.durationMs - s.positionMs);
@@ -896,7 +895,6 @@ export function bindReplicas(): Player | null {
       toastHeld = false;
     }
   });
-  bindAudio(player);
   bindCredits(player);
   return player;
 }

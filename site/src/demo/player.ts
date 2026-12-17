@@ -1,8 +1,7 @@
 // The demo's one player store. Every place on the page that shows featherplay (the window,
 // the pieces, the lyric card, Make it yours, the Download card) reads and drives this.
 // Time is a clock that runs on animation frames while a song plays and the page is
-// visible, and stands still otherwise. Sound, where a song has a clip, is a separate
-// listener (src/demo/audio.ts) that follows this clock; the store itself is silent.
+// visible, and stands still otherwise. The demo plays no sound.
 
 import { lyricsProvider, type Song } from "../data/songs";
 
@@ -37,7 +36,7 @@ export type PlayerState = {
   disliked: string[];
   shuffle: boolean;
   repeat: Repeat;
-  /** 0..1, as the app's volume slider; `muted` is the mute button (and the page's sound switch). */
+  /** 0..1, as the app's volume slider; `muted` is the mute button. */
   volume: number;
   muted: boolean;
   /** The Up next panel beside a browse page (Now playing always has it), and its tab. */
@@ -58,12 +57,9 @@ export type PlayerState = {
   toast: Toast | null;
   /**
    * Counts the times the position jumped (a seek, another song, a restart), not the clock's
-   * ticks: the sound follows the clock and re-syncs only when this changes.
+   * ticks: what draws progress from the clock starts again only when this changes.
    */
   jumps: number;
-  /** Counts the times the clock was set back to the sound (a clip that started late or
-   *  stalled): what draws progress from the clock starts again from the new place. */
-  retimes: number;
 };
 
 export type Player = {
@@ -109,16 +105,7 @@ export type Player = {
   subscribe(fn: (s: PlayerState) => void): () => void;
   /** Call when the page's visibility changes (the default wiring does it for you). */
   visibilityChanged(): void;
-  /**
-   * What the visitor actually hears: the clip's position in ms, or null when nothing is
-   * sounding (not loaded yet, paused, seeking, refused). While it answers, the clock keeps
-   * to it, so the lyrics and the bar never run ahead of a clip that started late or stalled.
-   */
-  followSound(source: (() => number | null) | null): void;
 };
-
-/** How far the clock may drift from the sound before it's pulled back to it. */
-export const SOUND_DRIFT_MS = 120;
 
 export type PlayerOptions = {
   now?: () => number;
@@ -145,8 +132,8 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
   const hasDom = typeof window !== "undefined" && typeof document !== "undefined";
   const now = options.now ?? (() => performance.now());
   // The clock's next step: by default only when something it shows can change (the next lyric
-  // line, the next whole second, the song's end; four times a second at least, to keep to the
-  // sound), not every animation frame: what moves smoothly with it (the progress lines, the
+  // line, the next whole second, the song's end; four times a second at least), not every
+  // animation frame: what moves smoothly with it (the progress lines, the
   // thumb) runs on the compositor, so the page rests between steps. Tests give it frames.
   const raf =
     options.raf ??
@@ -182,7 +169,6 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
     history: first ? [first.id] : [],
     toast: null,
     jumps: 0,
-    retimes: 0,
   };
 
   const listeners = new Set<(s: PlayerState) => void>();
@@ -198,8 +184,6 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
   let toastId = 0;
   let undoTo: { song: Song; positionMs: number } | null = null;
 
-  let sound: (() => number | null) | null = null;
-
   const running = () => state.playing && state.song !== null && visible();
 
   const stopClock = () => {
@@ -211,16 +195,6 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
     frame = null;
     if (!running() || !state.song) return;
     state.positionMs = base + (now() - since);
-    // Keep to the sound: a clip that started late, stalled or was held up runs the show.
-    const heard = sound?.();
-    if (heard != null && Math.abs(heard - state.positionMs) > SOUND_DRIFT_MS) {
-      base = heard;
-      since = now();
-      state.positionMs = heard;
-      // Not a jump (the sound isn't sent back to itself), but the progress lines run on from
-      // here, not from where the clock had them.
-      state.retimes++;
-    }
     if (state.positionMs >= state.song.durationMs) {
       // The song ended: again (repeat one), or on to the next, as the app's queue would.
       if (state.repeat === "one") {
@@ -515,9 +489,6 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
       fn(state);
       return () => listeners.delete(fn);
     },
-    followSound(source) {
-      sound = source;
-    },
     visibilityChanged() {
       if (!state.playing) return;
       if (visible()) {
@@ -537,7 +508,7 @@ export function createPlayer(songs: Song[], options: PlayerOptions = {}): Player
 }
 
 /** How long until something the clock shows can change at `ms` into `song`: the next lyric
- *  line, the next whole second or the song's end, and 250 ms at most (to keep to the sound). */
+ *  line, the next whole second or the song's end, and 250 ms at most. */
 export function nextEventDelay(song: Song, ms: number, nudgeMs = 0): number {
   let d = Math.min(250, 1000 - (Math.floor(ms) % 1000), song.durationMs - ms);
   for (const l of song.lyrics) {

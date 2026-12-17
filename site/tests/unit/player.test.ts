@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlayer, currentLineIndex, formatTime, lineNow, lyricsSource, nextEventDelay, SOUND_DRIFT_MS } from "../../src/demo/player";
+import { createPlayer, currentLineIndex, formatTime, lineNow, lyricsSource, nextEventDelay } from "../../src/demo/player";
 import { timingLabel } from "../../src/demo/lyric-options";
 import { songs } from "../../src/data/songs";
 
@@ -51,34 +51,6 @@ describe("player", () => {
     p.resume();
     vi.advanceTimersByTime(500);
     expect(p.state.positionMs).toBeGreaterThan(after1s + 400);
-  });
-
-  it("the clock keeps to the sound while a clip is sounding, and runs alone when it isn't", () => {
-    const p = createPlayer(songs, frames());
-    let heard: number | null = null;
-    p.followSound(() => heard);
-    p.play(withLyrics.id);
-    // Nothing sounding yet (the clip is loading): the clock runs on its own.
-    vi.advanceTimersByTime(1500);
-    expect(p.state.positionMs).toBeGreaterThan(1400);
-    // The clip starts late, at 0: the clock goes back to it, and the line is the clip's.
-    heard = 0;
-    vi.advanceTimersByTime(20);
-    expect(p.state.positionMs).toBeLessThan(SOUND_DRIFT_MS);
-    // Small differences (frame timing) are left alone.
-    heard = p.state.positionMs + SOUND_DRIFT_MS / 2;
-    const before = p.state.positionMs;
-    vi.advanceTimersByTime(16);
-    expect(p.state.positionMs - before).toBeLessThan(40);
-    // The sound stops answering: the clock carries on from where it was.
-    heard = null;
-    const at = p.state.positionMs;
-    vi.advanceTimersByTime(1000);
-    expect(p.state.positionMs).toBeGreaterThan(at + 900);
-    // And following the sound never counts as a jump (the clip isn't sent back to itself), but
-    // it is counted, so what draws the progress from the clock starts again from there.
-    expect(p.state.jumps).toBe(1);
-    expect(p.state.retimes).toBe(1);
   });
 
   it("time stands still while the page is hidden", () => {

@@ -19,7 +19,7 @@ import Note from "./Note.astro";
   <div class="cells">
     <article class="cell c-keys">
       <div class="cell-text"><h3 class="t-subtitle">Media keys</h3><p>Play, pause and skip from your keyboard, the Windows media overlay or the taskbar.</p></div>
-      <div class="cell-piece"><MediaKeys><Note id="keysFirst" arrow="up-left" class="n-keys n-keys-first" /><Note id="keys" arrow="up-left" class="n-keys n-keys-own" /></MediaKeys></div>
+      <div class="cell-piece"><MediaKeys><Note id="keysFirst" arrow="up-left" class="n-keys" /></MediaKeys></div>
     </article>
     <article class="cell c-discord">
       <div class="cell-text"><h3 class="t-subtitle">Discord status</h3><p>Friends see what you’re playing, with a preview in Settings. Off until you turn it on.</p></div>
@@ -103,10 +103,9 @@ import Note from "./Note.astro";
     left: 50%;
     top: calc(100% + 2.75rem);
   }
-  /* The visitor's own keys reach the page only while a song plays with sound: until then the
-     note asks for a song first (bind-pieces.ts marks the keys data-idle). */
-  .c-keys :global([data-keys-stage][data-idle] .n-keys-own),
-  .c-keys :global([data-keys-stage]:not([data-idle]) .n-keys-first) {
+  /* The note asks for a song first and goes once one has played (bind-pieces.ts marks the keys
+     data-idle until then). */
+  .c-keys :global([data-keys-stage]:not([data-idle]) .n-keys) {
     display: none;
   }
   @media (width >= 760px) {

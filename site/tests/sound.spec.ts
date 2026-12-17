@@ -3,23 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { songs } from "../src/data/songs";
 
 // The demo's songs are from the film Cosmic Princess Kaguya! and aren't ours to share as sound:
-// the demo plays silently. Nothing loads under /music/, no audio element ever starts, the Sound
-// switch stays hidden, and the playing song's credit sits by the controls.
-
-/** Records every audio element the page plays, so a test can ask whether it's sounding. */
-async function watchAudio(page: Page) {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __audio: HTMLMediaElement[] };
-    w.__audio = [];
-    const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
-      if (!w.__audio.includes(this)) w.__audio.push(this);
-      return play.call(this);
-    };
-  });
-}
-const sounding = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __audio: HTMLMediaElement[] }).__audio.some((a) => !a.paused));
+// the demo plays silently and has no sound code. Nothing loads under /music/, and the playing
+// song's credit sits by the controls.
 
 function musicRequests(page: Page) {
   const urls: string[] = [];
@@ -45,8 +30,7 @@ test("nothing under /music/ loads before the first press of play, even scrolling
   expect(music).toEqual([]);
 });
 
-test("pressing play plays silently: the clock runs, no clip loads, and the Sound switch stays hidden", async ({ page }) => {
-  await watchAudio(page);
+test("pressing play plays silently: the clock runs, no clip loads, no audio element is made", async ({ page }) => {
   const music = musicRequests(page);
   await page.goto("/");
   const first = songs[0];
@@ -59,29 +43,15 @@ test("pressing play plays silently: the clock runs, no clip loads, and the Sound
   const time = page.locator("[data-window] [data-replica] [data-bar-time]");
   const before = await time.textContent();
   await expect.poll(() => time.textContent(), { timeout: 3000 }).not.toBe(before);
-  expect(await sounding(page)).toBe(false);
   expect(music).toEqual([]);
-  await expect(page.locator("[data-stage] [data-sound]")).toBeHidden();
+  expect(await page.locator("audio").count()).toBe(0);
   // Another song: its credit.
   await page.locator("[data-window] [data-replica]").getByRole("button", { name: "Next", exact: true }).click();
   await expect(heroCredit(page)).toContainText(`“${songs[1].title}” by ${songs[1].artist}`);
   expect(music).toEqual([]);
 });
 
-test("a hidden tab pauses the demo", async ({ page }) => {
-  await page.goto("/");
-  await heroPlay(page).click();
-  await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "true");
-  await page.evaluate(() => {
-    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
-    Object.defineProperty(document, "hidden", { value: true, configurable: true });
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "false");
-});
-
 test("scrolling on down the page keeps the song playing, as the app plays on in the tray", async ({ page }) => {
-  await watchAudio(page);
   await page.goto("/");
   await heroPlay(page).click();
   await page.locator("#download").scrollIntoViewIfNeeded();
@@ -109,16 +79,14 @@ test("the built site ships no sound: no clips, no raw downloads, no unused lyric
   expect(existsSync(new URL("music/", dist))).toBe(false);
 });
 
-test("every player carries the same line, the (hidden) sound switch then the credit", async ({ page }) => {
+test("the first screen's player carries the credit line, and no sound switch", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   const lines = page.locator("[data-now-playing]");
   // The first screen's player; the other players on the page share its song.
   await expect(lines).toHaveCount(1);
-  for (const line of await lines.all()) {
-    await expect(line.locator("[data-sound]")).toHaveCount(1);
-    await expect(line.locator("[data-credit]")).toHaveCount(1);
-  }
+  await expect(lines.locator("[data-credit]")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Sound", exact: true })).toHaveCount(0);
 });
 
 for (const theme of ["dark", "light"]) {
