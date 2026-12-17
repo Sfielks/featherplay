@@ -95,6 +95,13 @@ const settle = () => new Promise((r) => setTimeout(r, 150));
 /** Past the relay's one-second message window. */
 const nextWindow = () => new Promise((r) => setTimeout(r, 1100));
 
+/** Out of the last seconds of a minute: the address limits count in wall-clock minutes, and a
+ *  test's tries mustn't straddle two. */
+async function clearOfMinuteEdge() {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < 5_000) await new Promise((r) => setTimeout(r, left + 100));
+}
+
 const song = { id: "dQw4w9WgXcQ", title: "Song", artists: ["Band"], duration_ms: 200000 };
 
 describe("codes, names and fields", () => {
@@ -243,7 +250,8 @@ describe("opening", () => {
     expect(none.status).toBe(404);
   });
 
-  it("turns away an address after too many wrong codes", async () => {
+  it("turns away an address after too many wrong codes", { timeout: 15_000 }, async () => {
+    await clearOfMinuteEdge();
     const headers = { "CF-Connecting-IP": "198.51.100.9" };
     const statuses: number[] = [];
     for (let i = 0; i < 13; i++) {
@@ -257,7 +265,8 @@ describe("opening", () => {
     expect(statuses.at(-1)).toBe(429);
   });
 
-  it("answers a code with broken percent-encoding like any wrong code, and counts it", async () => {
+  it("answers a code with broken percent-encoding like any wrong code, and counts it", { timeout: 15_000 }, async () => {
+    await clearOfMinuteEdge();
     const headers = { "CF-Connecting-IP": "198.51.100.23" };
     const bad = await exports.default.fetch("https://relay.test/v1/rooms/%E0%A4%A?protocol=1", {
       headers: { Upgrade: "websocket" },
@@ -275,7 +284,8 @@ describe("opening", () => {
     expect(statuses.at(-1)).toBe(429);
   });
 
-  it("counts wrong codes from one IPv6 /64 together, whichever address of it tries", async () => {
+  it("counts wrong codes from one IPv6 /64 together, whichever address of it tries", { timeout: 15_000 }, async () => {
+    await clearOfMinuteEdge();
     const statuses: number[] = [];
     for (let i = 0; i < 13; i++) {
       const headers = { "CF-Connecting-IP": `2001:db8:7:7::${(i + 1).toString(16)}` };
