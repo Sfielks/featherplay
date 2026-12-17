@@ -1535,8 +1535,8 @@ msgctxt "search keywords"
 msgid "lyrics, translation, language, target"
 msgstr "[lyrics, translation, language, target]"
 
-#: src/pages/settings/search.rs:417 ui/pages/now_playing.slint:1518
-#: src/pages/settings/search.rs:417 ui/pages/now_playing.slint:1518
+#: src/pages/settings/search.rs:417 ui/pages/now_playing.slint:1519
+#: src/pages/settings/search.rs:417 ui/pages/now_playing.slint:1519
 msgid "Romanize"
 msgstr "[Romanize]"
 
@@ -4516,7 +4516,7 @@ msgstr "[These lines were timed for another version]"
 msgid "Exit immersive mode"
 msgstr "[Exit immersive mode]"
 
-#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1539
+#: ui/lyrics_menu.slint:484 ui/pages/now_playing.slint:1540
 msgid "Immersive mode"
 msgstr "[Immersive mode]"
 
@@ -4540,8 +4540,8 @@ msgstr "[Soft glow on sung words and blurred background lines]"
 msgid "The line being sung, over other apps"
 msgstr "[The line being sung, over other apps]"
 
-#: ui/lyrics_menu.slint:543 ui/pages/lyrics.slint:1396
-#: ui/lyrics_menu.slint:543 ui/pages/lyrics.slint:1396
+#: ui/lyrics_menu.slint:543 ui/pages/lyrics.slint:1402
+#: ui/lyrics_menu.slint:543 ui/pages/lyrics.slint:1402
 msgid "Choose other lyrics…"
 msgstr "[Choose other lyrics…]"
 
@@ -4566,8 +4566,8 @@ msgid "Karaoke"
 msgstr "[Karaoke]"
 
 #: ui/lyrics_menu.slint:696
-msgid "One line at a time, centred, no cover"
-msgstr "[One line at a time, centred, no cover]"
+msgid "The line sung large, the next one below, no cover"
+msgstr "[The line sung large, the next one below, no cover]"
 
 #: ui/lyrics_menu.slint:697
 msgid "Needs synced lyrics"
@@ -4649,8 +4649,8 @@ msgstr "[Synced unavailable]"
 msgid "Not synced"
 msgstr "[Not synced]"
 
-#: ui/mini_player.slint:195 ui/pages/lyrics.slint:879
-#: ui/mini_player.slint:195 ui/pages/lyrics.slint:879
+#: ui/mini_player.slint:195 ui/pages/lyrics.slint:885
+#: ui/mini_player.slint:195 ui/pages/lyrics.slint:885
 msgid "Instrumental"
 msgstr "[Instrumental]"
 
@@ -5287,23 +5287,23 @@ msgstr "[Searched YouTube Music. LRCLIB is off in Settings.]"
 msgid "Click each line as you hear it start"
 msgstr "[Click each line as you hear it start]"
 
-#: ui/pages/lyrics.slint:829
+#: ui/pages/lyrics.slint:833
 msgid "Marks this line as starting now"
 msgstr "[Marks this line as starting now]"
 
-#: ui/pages/lyrics.slint:829
+#: ui/pages/lyrics.slint:833
 msgid "Plays from this line"
 msgstr "[Plays from this line]"
 
-#: ui/pages/lyrics.slint:1401 ui/pages/lyrics.slint:1418
+#: ui/pages/lyrics.slint:1407 ui/pages/lyrics.slint:1424
 msgid "Use the automatic match"
 msgstr "[Use the automatic match]"
 
-#: ui/pages/lyrics.slint:1428
+#: ui/pages/lyrics.slint:1434
 msgid "Search LRCLIB yourself"
 msgstr "[Search LRCLIB yourself]"
 
-#: ui/pages/lyrics.slint:1932 ui/pages/lyrics.slint:1952
+#: ui/pages/lyrics.slint:1942 ui/pages/lyrics.slint:1962
 msgid "Next: {}"
 msgstr "[Next: {}]"
 
@@ -5332,35 +5332,35 @@ msgstr "[Playing from]"
 msgid "Back"
 msgstr "[Back]"
 
-#: ui/pages/now_playing.slint:1518
+#: ui/pages/now_playing.slint:1519
 msgid "Translate to {}"
 msgstr "[Translate to {}]"
 
-#: ui/pages/now_playing.slint:1519
+#: ui/pages/now_playing.slint:1520
 msgid "· This song is already in {}"
 msgstr "[· This song is already in {}]"
 
-#: ui/pages/now_playing.slint:1519
+#: ui/pages/now_playing.slint:1520
 msgid "· A line in {} under each line"
 msgstr "[· A line in {} under each line]"
 
-#: ui/pages/now_playing.slint:1519
+#: ui/pages/now_playing.slint:1520
 msgid "· The lines in Latin letters"
 msgstr "[· The lines in Latin letters]"
 
-#: ui/pages/now_playing.slint:1540
+#: ui/pages/now_playing.slint:1541
 msgid "Immersive: Karaoke"
 msgstr "[Immersive: Karaoke]"
 
-#: ui/pages/now_playing.slint:1540
+#: ui/pages/now_playing.slint:1541
 msgid "Immersive: Regular full screen"
 msgstr "[Immersive: Regular full screen]"
 
-#: ui/pages/now_playing.slint:1541
+#: ui/pages/now_playing.slint:1542
 msgid "· Choose a mode, or exit"
 msgstr "[· Choose a mode, or exit]"
 
-#: ui/pages/now_playing.slint:1541
+#: ui/pages/now_playing.slint:1542
 msgid "· Choose a full screen mode"
 msgstr "[· Choose a full screen mode]"
 
