@@ -38,7 +38,9 @@ struct Shown {
     /// The code the confirm would join.
     asked: Option<String>,
     /// Join's box was cancelled while its code was being looked up: the answer, when it
-    /// comes, opens no confirm and says no error.
+    /// comes, opens no confirm and says no error. Only the latest lookup's answer ever
+    /// comes (the controller drops an earlier one's), so this is about that one: a new
+    /// lookup clears it.
     look_dropped: bool,
 }
 

@@ -19,8 +19,9 @@ use crate::updates;
 pub(super) enum Msg {
     /// A listen-together socket's event, with its connection's number (`together.rs`).
     Together(u64, Box<featherplay_integrations::together::socket::Event>),
-    /// Who hosts a room, asked before joining.
+    /// Who hosts a room, asked before joining, with its lookup's number.
     TogetherPeek(
+        u64,
         Result<
             featherplay_integrations::together::socket::Peek,
             featherplay_integrations::together::socket::Refusal,
@@ -91,8 +92,8 @@ impl Controller {
                 self.together_event(generation, *event);
                 return;
             }
-            Msg::TogetherPeek(result) => {
-                self.together_peeked(result);
+            Msg::TogetherPeek(look, result) => {
+                self.together_peeked(look, result);
                 return;
             }
             Msg::TogetherCopies(song, counterpart, found) => {

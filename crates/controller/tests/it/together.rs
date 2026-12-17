@@ -30,6 +30,8 @@ use crate::midstream_refusal::{FakeResolver, StreamServer, quiet_settings};
 use crate::test_home;
 
 const CODE: &str = "ABCD-2345";
+/// A room the stand-in has none of, whose lookup it answers slowly.
+const SLOW_CODE: &str = "WXYZ-6789";
 const HOST_TOKEN: &str = "0123456789abcdef0123456789abcdef";
 /// How long the stand-in waits for a host whose connection dropped (the relay's two minutes).
 const GRACE_MS: u64 = 120_000;
@@ -92,9 +94,14 @@ impl FakeRelay {
             while let Ok((conn, _)) = listener.accept().await {
                 let room = shared.clone();
                 tokio::spawn(async move {
-                    let service = hyper::service::service_fn(move |req| {
+                    let service = hyper::service::service_fn(move |req: Request<Incoming>| {
                         let room = room.clone();
-                        async move { Ok::<_, Infallible>(answer(req, room)) }
+                        async move {
+                            if req.uri().path().contains(SLOW_CODE) {
+                                tokio::time::sleep(Duration::from_millis(800)).await;
+                            }
+                            Ok::<_, Infallible>(answer(req, room))
+                        }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
                         .serve_connection(TokioIo::new(conn), service)
@@ -822,6 +829,39 @@ async fn a_paused_room_leaves_no_state_behind() {
     .await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!guest.view().unwrap().catching_up, "nothing to catch up to");
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// A lookup asked before another, and answered after it, is dropped: the latest one's answer
+/// stands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_earlier_lookups_late_answer_is_dropped() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let resolver = || Arc::new(FakeResolver::new(server.base.clone(), len));
+    let host = Side::start("Gi", &relay.url, resolver()).await;
+    let guest = Side::start("Ha", &relay.url, resolver()).await;
+    host.send(Action::Together(TogetherAction::Start));
+    wait_until("the host's room open", || {
+        host.view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
+    })
+    .await;
+    guest.send(Action::Together(TogetherAction::Look(SLOW_CODE.into())));
+    guest.send(Action::Together(TogetherAction::Look(CODE.into())));
+    wait_until("the latest lookup's answer", || {
+        guest
+            .heard(|n| matches!(n, TogetherNotice::Ask(_)))
+            .is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        guest.heard(|n| *n == TogetherNotice::NoRoom),
+        None,
+        "the earlier lookup's answer came through"
+    );
     host.quit().await;
     guest.quit().await;
 }

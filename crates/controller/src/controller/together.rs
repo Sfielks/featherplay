@@ -565,6 +565,10 @@ pub(super) struct Together {
     bare: VecDeque<TrackId>,
     /// One of them is being looked up.
     filling: bool,
+    /// The latest code looked up (`TogetherAction::Look`), by number: only its answer is
+    /// told, so a slower one asked before it (then cancelled in the window) can't take its
+    /// place.
+    look: u64,
 }
 
 /// Rooms whose member tokens are kept at most.
@@ -689,6 +693,8 @@ impl Controller {
     }
 
     fn together_look(&mut self, input: &str) {
+        self.together.look += 1;
+        let look = self.together.look;
         let (Some(relay), Some(code)) = (self.relay(), RoomCode::parse(input)) else {
             let notice = if self.relay().is_none() {
                 TogetherNotice::Unavailable
@@ -700,7 +706,7 @@ impl Controller {
         let tx = self.tx.clone();
         crate::task::spawn_detached(async move {
             let result = socket::peek(&relay, &code).await;
-            let _ = tx.send(Msg::TogetherPeek(result));
+            let _ = tx.send(Msg::TogetherPeek(look, result));
         });
     }
 
@@ -794,7 +800,11 @@ impl Controller {
         (self.ui.events)(UiEvent::Together(None));
     }
 
-    pub(super) fn together_peeked(&mut self, result: Result<Peek, Refusal>) {
+    pub(super) fn together_peeked(&mut self, look: u64, result: Result<Peek, Refusal>) {
+        if look != self.together.look {
+            log!("listen together: an earlier lookup's answer, dropped");
+            return;
+        }
         match result {
             Ok(peek) => self.together_notice(TogetherNotice::Ask(peek)),
             Err(r) => self.together_notice(refusal_notice(&r)),
