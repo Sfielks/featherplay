@@ -1124,13 +1124,7 @@ async fn fetch(
     let name = file_name(&sized);
     let cache = disk.clone();
     let key = name.clone();
-    let hit = off_thread(move || {
-        let Some(bytes) = cache.read(&key) else {
-            return Ok(None);
-        };
-        decode_timed(&bytes, width, height, shape).map(Some)
-    })
-    .await??;
+    let hit = off_thread(move || cache.decoded(&key, width, height, shape)).await??;
     if let Some(decoded) = hit {
         return Ok(decoded);
     }
@@ -1444,6 +1438,9 @@ struct DiskCache {
     /// and serve immediate reads before the atomic rename completes.
     writing: Mutex<HashMap<String, Arc<[u8]>>>,
     index: Mutex<Option<Index>>,
+    /// Files whose bytes wouldn't decode and were deleted to be fetched again, by name: each
+    /// is retried once a run, so a cover that keeps coming back broken isn't fetched in a loop.
+    retried: Mutex<HashSet<String>>,
 }
 
 /// Removes an in-flight key from `DiskCache::in_flight` when its download finishes, cancels,
@@ -1518,7 +1515,52 @@ impl DiskCache {
             in_flight: Mutex::new(HashMap::new()),
             writing: Mutex::new(HashMap::new()),
             index: Mutex::new(None),
+            retried: Mutex::new(HashSet::new()),
         }
+    }
+
+    /// The cover saved as `name`, decoded; `Ok(None)` on a miss. A saved file that won't
+    /// decode (cut short or zero-filled by a crash or power loss while it was written) is
+    /// deleted and counts as a miss, so it's downloaded again, once a run: a second failure is
+    /// an error and the file stays.
+    fn decoded(
+        &self,
+        name: &str,
+        width: u32,
+        height: u32,
+        shape: Shape,
+    ) -> Result<Option<SharedPixelBuffer<Rgba8Pixel>>, String> {
+        let Some(bytes) = self.read(name) else {
+            return Ok(None);
+        };
+        match decode_timed(&bytes, width, height, shape) {
+            Ok(decoded) => Ok(Some(decoded)),
+            Err(e) if self.discard(name) => {
+                log!("covers: {name}: {e}; fetching it again");
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Deletes the saved `name` and drops it from the index, if this run hasn't already;
+    /// says whether it did.
+    fn discard(&self, name: &str) -> bool {
+        if !self
+            .retried
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(name.to_owned())
+        {
+            return false;
+        }
+        let _ = std::fs::remove_file(self.dir.join(name));
+        if let Some(index) = self.index().as_mut()
+            && let Some((size, _)) = index.files.remove(name)
+        {
+            index.total -= size;
+        }
+        true
     }
 
     /// Downloads `url` under `name`, deduplicating concurrent requests for the same cache key
@@ -2055,6 +2097,41 @@ mod disk_tests {
             assert_eq!(idx.total, 11);
         }
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A saved cover that won't decode is deleted and reads as a miss, so it's fetched again;
+    /// the same name failing again in the run is an error and isn't deleted a second time.
+    #[test]
+    fn broken_file_is_dropped_and_refetched_once_a_run() {
+        let Some(dir) = crate::testing::scratch("covers-broken-refetch") else {
+            return;
+        };
+        let cache = DiskCache::new(dir.clone());
+        cache.write("broken.img", &[0u8; 64]);
+        let before = cache.index().as_ref().map(|i| i.total);
+        assert_eq!(before, Some(64));
+
+        let first = cache.decoded("broken.img", 60, 60, Shape::Centre);
+        assert!(matches!(first, Ok(None)), "first failure reads as a miss");
+        assert!(
+            !dir.join("broken.img").exists(),
+            "the broken file is deleted"
+        );
+        assert_eq!(
+            cache.index().as_ref().map(|i| (i.files.len(), i.total)),
+            Some((0, 0))
+        );
+
+        cache.write("broken.img", &[0u8; 64]);
+        let second = cache.decoded("broken.img", 60, 60, Shape::Centre);
+        assert!(second.is_err(), "a second failure in the run is an error");
+        assert!(dir.join("broken.img").exists(), "and the file stays");
+
+        assert!(matches!(
+            cache.decoded("missing.img", 60, 60, Shape::Centre),
+            Ok(None)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

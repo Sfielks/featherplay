@@ -271,6 +271,10 @@ Notable changes to featherplay, newest first. The format follows
   either way.
 - **A slow "Start radio" no longer replaces what you played after asking for it**: its
   answer is dropped when another song, list or radio was started meanwhile.
+- **A cover saved broken is fetched again**: a cover file cut short or zero-filled by a crash or
+  power loss while it was written showed no cover on every start until the covers folder was
+  deleted by hand. featherplay now deletes a saved cover that won't decode and downloads it
+  again, once a run.
 
 ## [0.10.2] - 2026-12-14
 
