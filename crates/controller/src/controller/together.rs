@@ -232,6 +232,13 @@ pub(super) fn guest_plan(
     };
     let expected = follow.expected(now);
     if local.current.as_ref() != Some(wanted) {
+        // Over by the host's clock (a host gone quiet): the guest's queue, the host's next
+        // songs, plays on until the host says where it is, rather than the song's end
+        // loading again each `LOAD_GAP`.
+        let len = follow.state.track.as_ref().and_then(|t| t.duration_ms);
+        if follow.state.playing && len.is_some_and(|l| expected >= Duration::from_millis(l)) {
+            return Plan::Nothing;
+        }
         if !load_ok {
             return Plan::Wait;
         }
@@ -1439,6 +1446,26 @@ mod tests {
             guest_plan(&f, None, &local(Some(ID), true, 0), now, true, true),
             Plan::Play(false)
         );
+    }
+
+    /// A host gone quiet near a song's end: the guest who moved on plays on, and one still
+    /// on the song stays.
+    #[test]
+    fn a_song_over_by_the_hosts_clock_isnt_loaded_again() {
+        let now = Instant::now();
+        let f = follow(199_000, true, now);
+        let id = TrackId(ID.into());
+        let later = now + Duration::from_secs(5);
+        let next = local(Some("bbbbbbbbbbb"), true, 1000);
+        assert_eq!(
+            guest_plan(&f, Some(&id), &next, later, true, true),
+            Plan::Nothing
+        );
+        let paused = follow(199_000, false, now);
+        assert!(matches!(
+            guest_plan(&paused, Some(&id), &next, later, true, true),
+            Plan::Load { .. }
+        ));
     }
 
     #[test]
