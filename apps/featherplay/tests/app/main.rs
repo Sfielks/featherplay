@@ -234,6 +234,7 @@ mod smoothness;
 mod song_menu_place;
 mod song_row_hover;
 mod space_play;
+mod spinner_frames;
 mod start_show_order;
 mod start_with_system;
 mod startup_session;

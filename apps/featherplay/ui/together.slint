@@ -5,7 +5,7 @@
 // itself is the controller's (`controller/together.rs`); `src/together.rs` fills `Together`
 // and listens to it.
 import { Theme, Icons, Curves } from "theme.slint";
-import { Body, Display, Icon, Pill, TextLink } from "parts.slint";
+import { Body, Display, Icon, Mark, Pill, TextLink } from "parts.slint";
 import { Divider, MenuIcons } from "song_menu.slint";
 import { Dialog } from "pages/settings/dialog.slint";
 import { Field, Segmented, Switch } from "pages/settings/rows.slint";
@@ -141,10 +141,21 @@ component Face inherits Rectangle {
 }
 
 // The turning ring of a connection under way, still without motion. Shared with `play_on.slint`.
+// It turns in steps on a clock of its own at the playing mark's rate (`Mark.step`, 30 fps),
+// not with `animation-tick()`, which redrew it at the display's rate (240 times a second at
+// 240 Hz) for as long as a room reconnected or Play on searched (2026-12-17). The clock lives
+// only while a spinner shows (each use is an `if`) and rests while the window is minimized or
+// in the tray.
 export component Spinner inherits Rectangle {
     width: 16px;
     height: 16px;
-    property <float> t: Theme.moving ? mod(animation-tick() / 1ms, 900) / 900 : 0;
+    property <int> frame;
+    property <float> t: Theme.moving ? mod(root.frame * (Mark.step / 1ms), 900) / 900 : 0;
+    Timer {
+        interval: Mark.step;
+        running: Theme.moving && !Together.window-away;
+        triggered => { root.frame += 1; }
+    }
     Icon {
         width: 16px;
         height: 16px;
