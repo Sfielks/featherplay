@@ -366,6 +366,33 @@ describe("in a room", () => {
     expect(await locked.json()).toEqual({ error: "locked" });
   });
 
+  it("lets a removed or leaving guest go at once, and hears nothing more from them", { timeout: 10_000 }, async () => {
+    const { host, code } = await room();
+    host.send({ type: "state", track: song, position_ms: 0, playing: true });
+    const guests: Client[] = [];
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      guests.push(await connect(code));
+      ids.push((await guests[i].next("welcome")).you);
+      await host.next("members");
+    }
+    const [removed, leaving, stays] = guests;
+    const removedId = ids[0];
+    await nextWindow();
+    host.send({ type: "remove", id: removedId });
+    expect((await stays.next("members")).members).toHaveLength(3);
+    leaving.send({ type: "leave" });
+    leaving.send({ type: "cant_play", track: song.id });
+    expect((await stays.next("members")).members).toHaveLength(2);
+    const peek = await exports.default.fetch(`https://relay.test/v1/rooms/${code}/peek?protocol=1`);
+    expect(((await peek.json()) as { members: number }).members).toBe(2);
+    // Their sockets closing later doesn't tell the room again.
+    for (let i = 0; i < 20 && !(removed.closed && leaving.closed); i++) await settle();
+    await settle();
+    expect(stays.has("members"), "members again").toBe(false);
+    expect(host.has("cant_play"), "cant_play").toBe(false);
+  });
+
   it("counts one report per guest for the playing song, so one guest can't skip it", async () => {
     const { host, code } = await room();
     const guests: Client[] = [];

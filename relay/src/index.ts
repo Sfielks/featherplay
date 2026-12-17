@@ -197,7 +197,7 @@ interface Member {
   token?: string;
   /** Windows overrun (kept across hibernation). */
   strikes: number;
-  /** Taken over by the host's new connection: no longer in the room. */
+  /** No longer in the room: removed, left, or taken over by a new connection. */
   gone?: boolean;
 }
 
@@ -375,6 +375,8 @@ export class Room extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const me = ws.deserializeAttachment() as Member;
+    // Someone removed, left or taken over, and a room that ended: nothing more is heard.
+    if (me.gone || this.ended) return;
     const now = Date.now();
     let w = this.windows.get(ws);
     if (!w || now - w.win >= WINDOW_MS) {
@@ -453,8 +455,7 @@ export class Room extends DurableObject<Env> {
           await this.saveMeta(meta);
         }
         this.send(target, { type: "ended", reason: "removed" });
-        target.close(1000, "removed");
-        return this.gone(target, them);
+        return this.leave(target, them, "removed");
       }
       case "control": {
         // Guests' presses go to the host only when the host lets everyone control.
@@ -504,8 +505,7 @@ export class Room extends DurableObject<Env> {
       }
       case "leave": {
         if (me.host) return this.end("host_left");
-        ws.close(1000, "left");
-        return this.gone(ws, me);
+        return this.leave(ws, me, "left");
       }
       default:
         // Unknown types are dropped.
@@ -528,6 +528,20 @@ export class Room extends DurableObject<Env> {
     if (hasHost) return undefined;
     const at = await this.ctx.storage.getAlarm();
     return at === null ? undefined : Math.max(0, at - Date.now());
+  }
+
+  /**
+   * `ws` (`me`) is out of the room now, removed or leaving: marked gone before its socket
+   * closes, so it stops counting at once and its close isn't told to the room a second time.
+   */
+  private leave(ws: WebSocket, me: Member, reason: string) {
+    ws.serializeAttachment({ ...me, gone: true });
+    try {
+      ws.close(1000, reason);
+    } catch {
+      // Closed already.
+    }
+    return this.gone(ws, me);
   }
 
   /** `ws` (`me`) left or dropped: tell the others, and wait for a host or the empty room. */
