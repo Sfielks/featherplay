@@ -1,12 +1,13 @@
 // The player bar: a rounded panel floating over the bottom of the window,
 // `Theme.bar-inset` in from its edges (app.slint places it). The track on the left; in the
 // middle the transport around the round play button, with the time, the seek line and the
-// length under it; Lyrics (the microphone), "Not for me" (a thumbs-down), like, volume and
-// the Up next button on the right, and before them the sleep timer's button while its
-// setting is on, and where the desktop has no tray, the mini player's button first. It reads
+// length under it; Lyrics (the microphone), "Not for me" (a thumbs-down), like, Play on
+// (`play_on.slint`), volume and the Up next button on the right, and before them the sleep
+// timer's button while its setting is on, and where the desktop has no tray, the mini
+// player's button first. It reads
 // and drives the `Player` global; `src/bar.rs` connects that to the controller. The
 // transport, the mini player, the sleep timer, Lyrics, "Not for me" and the speed pill share
-// one tooltip (`BarTip`): the name, then the shortcut. Below 960 px the bar gives up the speed
+// one tooltip (`BarTip`): the name, then the shortcut. Below 1000 px the bar gives up the speed
 // pill, the volume's slider (to a popup from its button) and the extra buttons in turn
 // (`show-speed`); below about 666, the volume's button (to the Up next sheet), then Shuffle and
 // Repeat (to the sheet too), Not for me and the times (`show-order`). The wheel anywhere over
@@ -28,6 +29,7 @@ import { NowPlayingData, FieldPiece } from "pages/now_playing.slint";
 import { Chips } from "pages/content.slint";
 import { SettingsData } from "pages/settings/data.slint";
 import { Sleep, SleepButton } from "sleep_timer.slint";
+import { PlayOn, PlayOnButton } from "play_on.slint";
 import { BarScope, BarScopeMode, BarScopePlace, BarScopeView } from "bar_scope.slint";
 import { Immersive } from "lyrics_menu.slint";
 
@@ -435,8 +437,9 @@ component VolumeSlider inherits Rectangle {
         visible: self.opacity > 0;
         animate opacity { duration: root.tip ? Theme.t-fast : Theme.t-linger; easing: Curves.ease-out; }
         animate x { duration: ta.pressed ? 0ms : Theme.t-step; easing: Curves.ease-out; }
+        // On a speaker, it names whose volume it is: "Living room · 30 %".
         value := Body {
-            text: @tr("{} %", round(Player.volume * 100));
+            text: PlayOn.state != 0 ? @tr("{} · {} %", PlayOn.name, round(Player.volume * 100)) : @tr("{} %", round(Player.volume * 100));
             font-size: Theme.t-meta;
             font-weight: 600;
             color: Theme.text1;
@@ -912,10 +915,11 @@ export component BottomBar inherits Rectangle {
     // player's, the sleep timer's and Lyrics). A group goes once keeping it would bring the
     // time row within 8 px of the title's 80 px. Counted from the buttons' fixed sizes (the
     // sleep timer's idle 36 px), not from the layout, so what shows never feeds back into
-    // the count. From 960 px wide everything still shows.
+    // the count. From 1000 px wide everything still shows.
     property <length> fit-x: 84px + 80px + 8px + 280px + 12px;
-    // Not for me, like and Up next, each 36 px, and the gaps either side of the volume.
-    property <length> core-w: 3 * 36px + 3 * 4px;
+    // Not for me, like, Play on and Up next, each 36 px, and the gaps either side of the
+    // volume.
+    property <length> core-w: 4 * 36px + 4 * 4px;
     property <length> volume-w: 36px + 4px + 88px + 4px + 8px;
     property <length> extras-w: (LyricsData.on ? 40px : 0px) + (SettingsData.has-tray ? 0px : 40px) + (SettingsData.sleep-timer ? 40px : 0px);
     property <length> pill-w: speed-pill.width + 4px;
@@ -936,9 +940,10 @@ export component BottomBar inherits Rectangle {
     // middle column's least is the whole transport (240 px) while it has Shuffle and Repeat,
     // then a 200 px time row (an 88 px line).
     // `title-room`: the cover, the title's 112 px and the 16 px before the middle column;
-    // `narrow-r`: the right-hand group with Not for me, like and Up next.
+    // `narrow-r`: the right-hand group with Not for me, like and Up next, and Play on while
+    // a speaker plays (narrow, its button shows only then, lit).
     property <length> title-room: 84px + 112px + 16px;
-    property <length> narrow-r: root.end-gap + 3 * 36px + 2 * 4px;
+    property <length> narrow-r: root.end-gap + 3 * 36px + 2 * 4px + (PlayOn.state != 0 ? 40px : 0px);
     out property <bool> volume-button: !root.squeezed;
     out property <bool> show-order: self.width - root.narrow-r - 12px - 240px - root.title-room >= 0;
     property <bool> show-dislike: root.show-order || self.width - root.narrow-r - 12px - 200px - root.title-room >= 0;
@@ -982,7 +987,7 @@ export component BottomBar inherits Rectangle {
     property <length> lane-x: 84px + root.lane-title + 20px + 280px + 24px;
     property <bool> lane: BarScope.mode != BarScopeMode.off && self.width - root.end-gap - root.core-w - root.volume-w - root.extras-w - 24px - root.lane-x >= 160px;
     // The middle column (the transport, the time and the line), and what's left either side
-    // for the title: it stays clear of the buttons on the right at 960 px, every group in.
+    // for the title: it stays clear of the buttons on the right at 1000 px, every group in.
     // The speed pill, while it shows, sits just left of the right-hand group, which then
     // takes its room too.
     property <length> right-w: actions.preferred-width + (root.show-speed ? root.pill-w : 0px);
@@ -990,7 +995,7 @@ export component BottomBar inherits Rectangle {
     property <length> anchor: root.show-speed ? speed-pill.x : actions.x;
     // The time row is 320 px at least, and the title 80 px from x 84, 16 px before it. Only
     // when the right-hand group leaves less (Linux without a tray, with the speed pill and the
-    // sleep timer at 960 px, or a narrower bar) does the time row give up to
+    // sleep timer at 1000 px, or a narrower bar) does the time row give up to
     // 40 px. Centred, it keeps the title's 180 px on the left as well as the group's room on
     // the right.
     // Narrow (`squeezed`), the middle column keeps to its least (the whole transport while it
@@ -1008,10 +1013,18 @@ export component BottomBar inherits Rectangle {
     property <length> sleep-short-w: sleep-short.preferred-width + Sleep.pill-pad;
     out property <string> sleep-text: !Sleep.running ? "" : (root.sleep-long-w <= root.sleep-room ? Sleep.long-text : (root.sleep-short-w <= root.sleep-room ? Sleep.short-text : ""));
     property <length> sleep-w: root.sleep-text == "" ? 36px : (root.sleep-text == Sleep.long-text ? root.sleep-long-w : root.sleep-short-w);
+    // Play on: its button, with the 4 px gap before it, unless the bar is squeezed and no
+    // speaker plays; while one does, the chip with its name (elided past 140 px) where the
+    // bar keeps its volume slider, else the lit glyph alone.
+    property <bool> show-play-on: !root.squeezed || PlayOn.state != 0;
+    property <bool> play-on-chip: PlayOn.playing && root.show-volume;
+    property <length> play-on-w: !root.show-play-on ? 0px : (root.play-on-chip ? min(play-on-name.preferred-width, 140px) + PlayOn.pill-pad : 36px);
+    // Where the Play on popup centres (in the bar).
+    out property <length> play-on-centre: actions.x + tail.x + likes.x + play-on.x + play-on.width / 2;
     // Where the sleep timer's popup centres (in the bar).
     out property <length> sleep-centre: actions.x + (SettingsData.has-tray ? 0px : 40px) + root.sleep-w / 2;
     // The middle column's left edge: centred on the bar, unless that would run it into the
-    // right-hand group (a bar near 960 px with the speed pill, or Linux's mini player
+    // right-hand group (a bar near 1000 px with the speed pill, or Linux's mini player
     // button, or a bar that gave groups up), then shifted left to stay 12 px clear of it; and
     // no further left than the title's 80 px, 16 px before it, while there's room for that.
     // Narrow, it sits 12 px from the right-hand group, and the title takes the rest; without
@@ -1233,20 +1246,22 @@ export component BottomBar inherits Rectangle {
             font-weight: 600;
             color: Player.has-track ? BarField.text1 : Theme.text3;
         }
-        // The artist links to the artist's page, underlined on hover.
+        // The artist links to the artist's page, underlined on hover. On a speaker with no
+        // room for the Play on chip (a narrow bar), it reads the speaker's name instead.
         artist := Rectangle {
-            property <bool> link: Player.artist-id != "";
+            property <bool> speaker: PlayOn.state != 0 && !root.play-on-chip;
+            property <bool> link: Player.artist-id != "" && !self.speaker;
             visible: root.titled;
             x: 76px;
             y: parent.height / 2 + 3px;
             width: min(root.left-w, artist-text.preferred-width);
             height: artist-text.preferred-height;
             accessible-role: button;
-            accessible-label: Player.artist;
+            accessible-label: self.speaker ? PlayOn.name : Player.artist;
             accessible-action-default => { Nav.open-artist(Player.artist-id); }
             artist-text := Body {
                 width: parent.width;
-                text: Player.artist;
+                text: artist.speaker ? PlayOn.name : Player.artist;
                 font-size: Theme.t-meta;
                 color: ata.has-hover && artist.link ? BarField.text1 : BarField.text2;
             }
@@ -1389,6 +1404,12 @@ export component BottomBar inherits Rectangle {
         font-size: Theme.t-meta;
         font-weight: 600;
     }
+    play-on-name := Body {
+        visible: false;
+        text: PlayOn.name;
+        font-size: Theme.t-meta;
+        font-weight: 600;
+    }
     sleep-short := Body {
         visible: false;
         text: Sleep.short-text;
@@ -1498,11 +1519,12 @@ export component BottomBar inherits Rectangle {
         // the sleep timer.
         tail := HorizontalLayout {
             spacing: 4px;
-            // Lyrics (not there with lyrics off in Settings), Not for me and like, 4 px apart;
-            // gone, Lyrics or Not for me takes its gap with it.
-            Rectangle {
+            // Lyrics (not there with lyrics off in Settings), Not for me, like and Play on, 4 px
+            // apart; gone, Lyrics, Not for me or Play on takes its gap with it.
+            likes := Rectangle {
                 property <length> lyrics-w: LyricsData.on && root.show-extras ? 40px : 0px;
-                width: self.lyrics-w + (root.show-dislike ? 76px : 36px);
+                property <length> play-on-room: root.play-on-w > 0 ? root.play-on-w + 4px : 0px;
+                width: self.lyrics-w + (root.show-dislike ? 76px : 36px) + self.play-on-room;
                 LyricsButton {
                     x: 0;
                     visible: parent.lyrics-w > 0;
@@ -1519,8 +1541,18 @@ export component BottomBar inherits Rectangle {
                     }
                 }
                 LikeButton {
-                    x: parent.width - 36px;
+                    x: parent.width - parent.play-on-room - 36px;
                     tint: Player.liked ? BarField.text1 : BarField.text2;
+                }
+                // It grows to the left, so the volume and Up next stay put.
+                play-on := PlayOnButton {
+                    x: parent.width - root.play-on-w;
+                    width: root.play-on-w;
+                    visible: root.show-play-on;
+                    chip: root.play-on-chip;
+                    quiet: BarField.text2;
+                    ink: BarField.text1;
+                    above: (Theme.bar-h - 36px) / 2 + Theme.s2;
                 }
             }
             // The volume, its button and slider, then Up next; where the slider doesn't fit, its

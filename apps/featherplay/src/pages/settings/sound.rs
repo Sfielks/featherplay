@@ -192,6 +192,7 @@ pub(super) fn set_devices(ctx: &Ctx, names: Vec<String>) {
     if menu.get_open() && menu.get_setting() == SettingId::OutputDevice {
         menu.invoke_close(false);
     }
+    crate::play_on::devices_shown(ctx, &labels);
     let data = ui.global::<SettingsData>();
     data.set_devices(ModelRc::new(VecModel::from(labels)));
     data.set_device_details(ModelRc::new(VecModel::from(details)));

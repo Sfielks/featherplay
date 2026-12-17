@@ -603,6 +603,68 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         crate::sleep::show_for_snapshot(ctx, state, open);
         settle();
     }
+    // Play on: the popup searching, with two speakers found, connecting to one; playing on
+    // it with the bar's chip and the delay's toast, and with the popup open; back on This PC
+    // because the firewall kept the speaker off (the popup on its hint), or because the
+    // speaker went away (the toast with Resume).
+    if let Some(which) = o.page.strip_prefix("play-on-") {
+        use crate::controller::{LostWhy, Speaker, SpeakerOutput, SpeakersState};
+        let speakers = vec![
+            Speaker {
+                id: "uuid:living".into(),
+                name: "Living room".into(),
+            },
+            Speaker {
+                id: "uuid:bedroom".into(),
+                name: "Bedroom TV".into(),
+            },
+        ];
+        let living = || "Living room".to_string();
+        let (searching, output, open) = match which {
+            "menu" => (true, SpeakerOutput::ThisPc, true),
+            "connecting" => (false, SpeakerOutput::Connecting { name: living() }, true),
+            "casting" | "casting-menu" => (
+                false,
+                SpeakerOutput::Playing {
+                    name: living(),
+                    volume: Some(30),
+                },
+                which == "casting-menu",
+            ),
+            "firewall" => (
+                false,
+                SpeakerOutput::Lost {
+                    name: living(),
+                    why: LostWhy::Unfetched,
+                },
+                true,
+            ),
+            "gone" => (
+                false,
+                SpeakerOutput::Lost {
+                    name: living(),
+                    why: LostWhy::Gone,
+                },
+                false,
+            ),
+            _ => (false, SpeakerOutput::ThisPc, true),
+        };
+        let found = if which == "menu" {
+            Vec::new()
+        } else {
+            speakers
+        };
+        crate::play_on::show_for_snapshot(
+            ctx,
+            SpeakersState {
+                searching,
+                speakers: found,
+                output,
+            },
+            open,
+        );
+        settle();
+    }
     if let Some(text) = o.page.strip_prefix("settings-search-") {
         let text = match text {
             "none" => "weather",

@@ -303,7 +303,7 @@ The frame lays itself out by the window's width (`apps/featherplay/ui/app.slint`
 480 px: the full sidebar, the icon rail below 1100 px and a drawer from the top bar's menu
 button below 560; Up next as a panel beside the page, or a sheet above the bar where the
 rail, the panel and a page's least width don't fit side by side (under 952 px). The player
-bar gives up its groups in turn below 960 px (`apps/featherplay/ui/bottom_bar.slint`).
+bar gives up its groups in turn below 1000 px (`apps/featherplay/ui/bottom_bar.slint`).
 `apps/featherplay/ui/README.md` has the widths and the rules.
 
 On Windows the window draws its own title bar: the row at its top (`apps/featherplay/ui/top_bar.slint`)
@@ -679,10 +679,16 @@ the controller's state.
 
 ## Play on speakers
 
-featherplay plays on DLNA (UPnP AV) renderers on the local network. The window has no part
-of it yet: the controller takes `Action::Speakers` (`SpeakerAction`: start and stop the
-search, connect, disconnect) and sends `UiEvent::Speakers` (`SpeakersState`: the speakers
-found, whether a search runs, where playback goes, `SpeakerOutput`).
+featherplay plays on DLNA (UPnP AV) renderers on the local network. The window's part is
+the bar's Play on button and its popup (`apps/featherplay/ui/play_on.slint`,
+`apps/featherplay/src/play_on.rs`): the controller takes `Action::Speakers` (`SpeakerAction`:
+start and stop the search, connect, disconnect) and sends `UiEvent::Speakers`
+(`SpeakersState`: the speakers found, whether a search runs, where playback goes,
+`SpeakerOutput`), from which the window fills the popup, the bar's chip and the toasts. The
+popup's search starts when it opens and stops when it closes. Its Listen together items
+send `TogetherAction::Start` for Start a room; Join a room is a stand-in (`join_room` in
+`play_on.rs`) until the Join dialog replaces it. The hints and toasts are the window's own
+translated texts; `LostWhy::message` stays the log's.
 
 - **Finding them** (`crates/speakers/src/ssdp.rs`, `description.rs`): an SSDP `M-SEARCH`
   for `MediaRenderer:1` from a port of its own, answers read for 2.5 s, then each device

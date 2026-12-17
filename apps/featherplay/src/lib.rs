@@ -59,6 +59,7 @@ pub mod pages;
 pub mod palettes;
 #[cfg(feature = "perf-harness")]
 pub mod perf;
+pub mod play_on;
 pub mod playlist_menu;
 pub mod popup;
 pub mod prepare;

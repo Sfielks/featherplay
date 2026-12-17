@@ -346,7 +346,7 @@ fn under_about_1050_px_the_layout_stays_and_it_runs_along_the_bars_foot() {
 fn the_speed_pill_narrows_the_lane_but_never_switches_the_layout() {
     // Just over the lane's least room: whether the lane shows is counted without the pills,
     // so one coming or going can't make the bar flicker between its layouts.
-    let scene = Scene::new(1060, 800, true, false).expect("scene");
+    let scene = Scene::new(1100, 800, true, false).expect("scene");
     scene.open("home").expect("page");
     scene.settle();
     visualizer::show_still(&scene.ui, BarVisualizer::Blocks);

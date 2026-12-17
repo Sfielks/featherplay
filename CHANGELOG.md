@@ -39,13 +39,21 @@ Notable changes to featherplay, newest first. The format follows
   the registration. The portable copies (the exe, Scoop) don't register; paste the link into
   the Join box instead.
 
-- **Play on speakers, the engine** (its Play on menu comes in a later version): featherplay
+- **Play on speakers**: a Play on button in the bar, between like and the volume, opens a menu
+  with this PC's output devices, the speakers on your network and Listen together's Start a
+  room and Join a room. featherplay
   finds DLNA speakers on the network (TVs, AV receivers, network speakers) and plays on one.
   The speaker gets featherplay's own sound as an uncompressed stream, so the equalizer, Even
   out loudness, Skip silence and SponsorBlock's skips all reach it, a few seconds late. The PC
   goes quiet meanwhile, the speaker keeps its own volume, a pause pauses the speaker too, and
   if it goes away playback pauses and comes back to this PC. A speaker that can't reach
   featherplay (Windows Firewall, most likely) hands back to this PC with that reason. Speakers are searched for only while the menu is open.
+  While a speaker plays, the button becomes a chip with its name, the volume slider sets the
+  speaker's volume, and a toast says once that it's a few seconds behind; a speaker that
+  goes away leaves a toast with Resume, and one the firewall kept off says so in the menu,
+  with a link to the firewall's settings. In a narrow window the bar shows a lit icon and
+  the speaker's name under the song. The full bar now needs 1000 px instead of 960 before
+  it starts giving up groups.
 
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,

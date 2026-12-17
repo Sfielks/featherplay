@@ -1,9 +1,9 @@
 //! The bar's mini player button, on the offscreen platform (no window is shown): it's there
 //! only while the desktop has no tray (`SettingsData.has-tray`: always on Windows, on Linux
 //! while a StatusNotifierWatcher shows the icon), and a click on it opens the mini player,
-//! another closes it, as a click on the tray icon does; Ctrl+M too. At 960 px, the narrowest
+//! another closes it, as a click on the tray icon does; Ctrl+M too. At 1000 px, the narrowest
 //! bar that keeps every group, a three-digit sleep timer still shows its minutes. The bar
-//! with everything in it at 960 px is `bar_narrow.rs`'s.
+//! with everything in it at 1000 px is `bar_narrow.rs`'s.
 
 use std::time::Duration;
 
@@ -98,12 +98,12 @@ fn span(scene: &Scene, name: &str) -> Option<(f32, f32)> {
         .map(|r| (r.min_x(), r.max_x()))
 }
 
-/// The bar at 960 px (the narrowest that keeps every group) on Windows (a tray, so no mini
+/// The bar at 1000 px (the narrowest that keeps every group) on Windows (a tray, so no mini
 /// player button) with the sleep timer running for `minutes`: (Repeat's right edge, where the
 /// right-hand side starts (the sleep timer's pill), the title's right edge, the time row's
 /// left edge).
 fn narrow_bar(minutes: u32) -> (Scene, [f32; 4]) {
-    const NARROW: u32 = 960;
+    const NARROW: u32 = 1000;
     let scene = Scene::new(NARROW, H, true, false).expect("scene");
     scene.play(false).expect("player");
     scene.settle();
@@ -127,7 +127,7 @@ fn narrow_bar(minutes: u32) -> (Scene, [f32; 4]) {
     (scene, [repeat_end, right_start, title_end, time_start])
 }
 
-/// On Windows at 960 px, a three-digit time left still shows on the pill (the
+/// On Windows at 1000 px, a three-digit time left still shows on the pill (the
 /// shorter form), and the bar keeps its spacing.
 #[test]
 fn at_the_narrowest_window_a_three_digit_sleep_timer_shows_its_minutes() {

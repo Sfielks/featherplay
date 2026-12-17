@@ -169,6 +169,7 @@ mod np_transition;
 mod page_ahead;
 mod paused_idle;
 mod pin_anywhere;
+mod play_on;
 mod playing_frames;
 mod playing_mark;
 mod playing_mark_rows;

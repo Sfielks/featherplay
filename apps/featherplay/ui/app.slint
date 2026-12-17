@@ -10,6 +10,7 @@ import { Sidebar } from "sidebar.slint";
 import { TopBar, TopBarData, CaptionButtons } from "top_bar.slint";
 import { BottomBar, SpeedLayer, VolumeLayer, VolumeRow } from "bottom_bar.slint";
 import { Sleep, SleepLayer } from "sleep_timer.slint";
+import { PlayOn, PlayOnLayer } from "play_on.slint";
 import { QueuePanel } from "queue_panel.slint";
 import { HomePage, ShortcutMoreLayer, HomeData } from "pages/home.slint";
 import { LibraryPage } from "pages/library.slint";
@@ -54,6 +55,7 @@ export { QueueData } from "queue_panel.slint";
 export { Tooltips } from "bar_tip.slint";
 export { ChoiceMenu } from "choice_menu.slint";
 export { Sleep } from "sleep_timer.slint";
+export { PlayOn, PlayOnSpeaker } from "play_on.slint";
 export { BarScope, BarScopeMode, BarScopePlace } from "bar_scope.slint";
 export { Shortcuts, ShortcutKind, ShortcutRow } from "shortcuts.slint";
 
@@ -493,7 +495,7 @@ export component AppWindow inherits Window {
     }
 
     // A menu, a popup or a dialog is open over the window: the transport keys and Ctrl+/ wait.
-    property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
+    property <bool> overlay-open: CloseChoice.open || AgeNote.open || LastfmNote.open || SettingsData.dialog != SettingsDialog.none || AlbumMenu.open || AlbumMenu.dialog || SongMenu.open || PlaylistMenu.open || PlaylistMenu.dialog != PlaylistDialog.none || ItemMenu.open || AccountMenu.open || AccountPicker.open || Player.speed-open || Sleep.open || PlayOn.open || Frame.volume-open || root.drawer-shown || LyricsMenu.open || ImmersiveMenu.open || LyricsChoose.open || LyricsData.reset-asked || ChoiceMenu.open;
 
     // Full-screen controls behave like a video player's: entering and every real pointer move
     // gives them three seconds. A popup pauses the countdown, so it never loses its opener.
@@ -1344,6 +1346,18 @@ export component AppWindow inherits Window {
             visible: Sleep.open;
             bottom: root.bar-top;
             anchor: bottom-bar.x + bottom-bar.sleep-centre;
+            closed => { keys.focus(); }
+        }
+
+        // The bar's Play on popup, from its button.
+        PlayOnLayer {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            visible: PlayOn.open;
+            bottom: root.bar-top;
+            anchor: bottom-bar.x + bottom-bar.play-on-centre;
             closed => { keys.focus(); }
         }
 

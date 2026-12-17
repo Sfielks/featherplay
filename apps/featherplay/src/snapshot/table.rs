@@ -195,6 +195,16 @@ pub const PAGES: &[&str] = &[
     // left) and the popup open; Home running with 135 min left, beside the speed pill at
     // 1.25x too (at `--size 960x800`, the narrowest bar that keeps every group); Home fading
     // out. Settings with its switch on, and found by searching "sleep timer".
+    // Play on (`play_on.rs`): its popup searching ("Looking for speakers…"), with two
+    // speakers found, connecting to one; playing on it (the bar's chip, the delay's toast),
+    // and with the popup open; the firewall's hint; the speaker gone (Resume).
+    "play-on-menu",
+    "play-on-found",
+    "play-on-connecting",
+    "play-on-casting",
+    "play-on-casting-menu",
+    "play-on-firewall",
+    "play-on-gone",
     "sleep-popup",
     "sleep-running",
     "sleep-long",
@@ -499,8 +509,20 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "album-stopped-updating" => Page::Album {
             id: f.library_albums().map_err(e)?.remove(0).id,
         },
-        "playlist" | "tools-find" | "tools-sorted" | "tools-sort-menu" | "tools-picked"
-        | "tools-removed" | "tools-save" => Page::Playlist {
+        "playlist"
+        | "tools-find"
+        | "tools-sorted"
+        | "tools-sort-menu"
+        | "tools-picked"
+        | "tools-removed"
+        | "tools-save"
+        | "play-on-menu"
+        | "play-on-found"
+        | "play-on-connecting"
+        | "play-on-casting"
+        | "play-on-casting-menu"
+        | "play-on-firewall"
+        | "play-on-gone" => Page::Playlist {
             id: f.library_playlists().map_err(e)?.remove(0).id,
         },
         "playlist-other" | "playlist-other-saved" | "tools-readonly" => Page::Playlist {

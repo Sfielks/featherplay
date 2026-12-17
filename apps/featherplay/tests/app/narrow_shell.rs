@@ -233,7 +233,7 @@ fn up_next_is_the_panel_down_to_952_px_and_a_sheet_below() {
 
 #[test]
 fn the_bar_gives_up_its_groups_in_order_and_nothing_overlaps() {
-    let scene = home(960);
+    let scene = home(1000);
     let theme = scene.ui.global::<Theme>();
     let player = scene.ui.global::<Player>();
     let data = scene.ui.global::<SettingsData>();
@@ -241,7 +241,7 @@ fn the_bar_gives_up_its_groups_in_order_and_nothing_overlaps() {
     let title = player.get_title().to_string();
     let elapsed = player.get_elapsed().to_string();
 
-    // First, the worst case for room from 960 down to 640 px: Linux without a tray (the mini
+    // First, the worst case for room from 1000 down to 640 px: Linux without a tray (the mini
     // player's button), the sleep timer on (its crescent, or running: its wider pill) and the
     // speed at 1.25x (its pill).
     let (orig_tray, orig_sleep, orig_speed) = (
@@ -263,10 +263,10 @@ fn the_bar_gives_up_its_groups_in_order_and_nothing_overlaps() {
         "Mute",
     ];
     for (width, running, shown) in [
-        (960, Some(24), &right[..]),
-        (960, None, &right[..]),
+        (1000, Some(24), &right[..]),
+        (1000, None, &right[..]),
         (
-            800,
+            840,
             None,
             &["Mini player", "Sleep timer", "Lyrics", "Not for me"][..],
         ),

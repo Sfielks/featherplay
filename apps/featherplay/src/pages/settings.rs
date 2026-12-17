@@ -718,7 +718,17 @@ pub fn open(ctx: &Rc<Ctx>) {
     ctx.send(Action::Account(AccountAction::LastfmStatus));
     ctx.send(Action::Account(AccountAction::DiscordCheck));
     ctx.send(Action::Account(AccountAction::LocalApiCheck));
-    ctx.load_for_page(
+    load_devices(ctx);
+}
+
+/// This PC's output devices, read again off the UI thread, for Output device's menu and the
+/// Play on popup (`play_on.rs`).
+pub fn load_devices(ctx: &Rc<Ctx>) {
+    if ctx.catalog.fixtures().is_some() {
+        set_devices(ctx, FIXTURE_DEVICES.iter().map(|d| d.to_string()).collect());
+        return;
+    }
+    ctx.load(
         |_| async {
             featherplay_controller::task::blocking(featherplay_audio::output_devices)
                 .await
@@ -726,6 +736,11 @@ pub fn open(ctx: &Rc<Ctx>) {
         },
         |ctx, _, names| set_devices(ctx, names),
     );
+}
+
+/// The Play on popup picked This PC's device `i`, as Output device's menu does.
+pub fn pick_output_device(ctx: &Ctx, i: i32) {
+    pick_device(ctx, i);
 }
 
 /// The controller's state changed: the accent follows the cover, and the Discord preview

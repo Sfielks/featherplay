@@ -1,0 +1,268 @@
+//! Play on (`PlayOn` in ui/play_on.slint): the bar's button and its popup, which plays on
+//! This PC's output devices or on a speaker on the network, and opens Listen together. The
+//! speakers are the controller's (`controller/speakers.rs`): the popup asks it to search
+//! while open, to play on a speaker or to come back (`Action::Speakers`), and it answers
+//! with `UiEvent::Speakers`, from which this module fills the popup and the bar and says
+//! in a toast what changed: playing on a speaker (with its delay, the first time), the
+//! speaker gone (with Resume), one that couldn't be reached (with Why?, which opens the popup
+//! on the reason), and back on This PC when asked.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use featherplay_core::tr;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::app::Ctx;
+use crate::controller::{
+    Action, LostWhy, SpeakerAction, SpeakerOutput, SpeakersState, TogetherAction,
+};
+use crate::pages::settings;
+use crate::toast;
+use crate::ui::{PlayOn, PlayOnSpeaker};
+
+#[derive(Default)]
+struct Shown {
+    state: Option<SpeakersState>,
+    /// The delay was said once this run.
+    told_delay: bool,
+    /// The user picked a device of this PC while on a speaker: "Playing on this PC" follows.
+    asked_back: bool,
+}
+
+thread_local! {
+    static SHOWN: RefCell<Shown> = RefCell::default();
+}
+
+pub fn init(ctx: &Rc<Ctx>) {
+    let Some(ui) = ctx.window() else { return };
+    let play_on = ui.global::<PlayOn>();
+    let c = ctx.clone();
+    play_on.on_toggled(move |open| {
+        if open {
+            settings::load_devices(&c);
+            c.send(Action::Speakers(SpeakerAction::StartDiscovery));
+        } else {
+            c.send(Action::Speakers(SpeakerAction::StopDiscovery));
+        }
+    });
+    let c = ctx.clone();
+    play_on.on_pick_device(move |i| {
+        if casting() {
+            SHOWN.with(|s| s.borrow_mut().asked_back = true);
+            c.send(Action::Speakers(SpeakerAction::Disconnect));
+        }
+        settings::pick_output_device(&c, i);
+    });
+    let c = ctx.clone();
+    play_on.on_pick_speaker(move |i| {
+        let pick = SHOWN.with(|s| {
+            let s = s.borrow();
+            let state = s.state.as_ref()?;
+            let speaker = state.speakers.get(usize::try_from(i).ok()?)?;
+            let on_it = match &state.output {
+                SpeakerOutput::Connecting { name } | SpeakerOutput::Playing { name, .. } => {
+                    *name == speaker.name
+                }
+                _ => false,
+            };
+            (!on_it).then(|| speaker.id.clone())
+        });
+        if let Some(id) = pick {
+            c.send(Action::Speakers(SpeakerAction::Connect(id)));
+        }
+    });
+    play_on.on_help(|| {
+        let page = SHOWN.with(|s| match s.borrow().state.as_ref().map(|s| &s.output) {
+            Some(SpeakerOutput::Lost { why, .. }) => why.help_page(),
+            _ => None,
+        });
+        if let Some(page) = page
+            && let Err(e) = featherplay_platform::open::url(page)
+        {
+            log!("play on: opening {page}: {e}");
+        }
+    });
+    let c = ctx.clone();
+    play_on.on_start_room(move || start_room(&c));
+    let c = ctx.clone();
+    play_on.on_join_room(move || join_room(&c));
+}
+
+/// Start a room. Stand-in until Listen together's share sheet: the room starts at once.
+fn start_room(ctx: &Ctx) {
+    ctx.send(Action::Together(TogetherAction::Start));
+}
+
+/// Join a room. Stand-in until Listen together's Join dialog, which replaces this: nothing
+/// to type a code in yet, so nothing is sent.
+fn join_room(_ctx: &Ctx) {
+    log!("play on: Join a room has no dialog yet");
+}
+
+/// Playing on a speaker, or being handed to one.
+fn casting() -> bool {
+    SHOWN.with(|s| {
+        matches!(
+            s.borrow().state.as_ref().map(|s| &s.output),
+            Some(SpeakerOutput::Connecting { .. } | SpeakerOutput::Playing { .. })
+        )
+    })
+}
+
+/// The controller's news: the popup's rows, the bar's chip and a toast for what changed.
+pub fn apply(ctx: &Ctx, state: SpeakersState) {
+    let (before, told_delay, asked_back) = SHOWN.with(|s| {
+        let mut s = s.borrow_mut();
+        let before = s.state.replace(state.clone()).map(|s| s.output);
+        (before, s.told_delay, s.asked_back)
+    });
+    show(ctx, &state);
+    if before.as_ref() == Some(&state.output) {
+        return;
+    }
+    match &state.output {
+        SpeakerOutput::Playing { name, .. }
+            if !told_delay && !matches!(before, Some(SpeakerOutput::Playing { .. })) =>
+        {
+            SHOWN.with(|s| s.borrow_mut().told_delay = true);
+            toast::show(ctx, &tr!("Playing on {}. It's a few seconds behind.", name));
+        }
+        SpeakerOutput::Lost {
+            name,
+            why: LostWhy::Gone,
+        } => toast::show_with(
+            ctx,
+            &tr!("{} stopped answering. Paused on this PC.", name),
+            tr!("Resume"),
+            |c| c.send(Action::Toggle),
+        ),
+        SpeakerOutput::Lost { name, .. } => toast::show_with(
+            ctx,
+            &tr!("Couldn't reach {}. Still playing here.", name),
+            tr!("Why?"),
+            |c| {
+                if let Some(ui) = c.window() {
+                    ui.global::<PlayOn>().set_open(true);
+                }
+            },
+        ),
+        SpeakerOutput::ThisPc if asked_back => {
+            toast::show(ctx, tr!("Playing on this PC"));
+        }
+        _ => {}
+    }
+    if matches!(
+        state.output,
+        SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. }
+    ) {
+        SHOWN.with(|s| s.borrow_mut().asked_back = false);
+    }
+}
+
+/// Fills `PlayOn` from `state`.
+fn show(ctx: &Ctx, state: &SpeakersState) {
+    let Some(ui) = ctx.window() else { return };
+    let play_on = ui.global::<PlayOn>();
+    let (code, name) = match &state.output {
+        SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. } => (0, ""),
+        SpeakerOutput::Connecting { name } => (1, name.as_str()),
+        SpeakerOutput::Playing { name, .. } => (2, name.as_str()),
+    };
+    let mut rows: Vec<PlayOnSpeaker> = state
+        .speakers
+        .iter()
+        .map(|s| PlayOnSpeaker {
+            name: s.name.as_str().into(),
+            tv: reads_as_tv(&s.name),
+            state: if code != 0 && s.name == name { code } else { 0 },
+        })
+        .collect();
+    // The speaker in use stays listed when a search no longer finds it.
+    if code != 0 && !state.speakers.iter().any(|s| s.name == name) {
+        rows.push(PlayOnSpeaker {
+            name: name.into(),
+            tv: reads_as_tv(name),
+            state: code,
+        });
+    }
+    let (hint, action) = match &state.output {
+        SpeakerOutput::Lost { why, .. } if *why != LostWhy::Gone => (
+            hint(*why),
+            if why.help_page().is_some() {
+                tr!("Open firewall settings")
+            } else {
+                ""
+            },
+        ),
+        _ => ("", ""),
+    };
+    play_on.set_state(code);
+    play_on.set_name(name.into());
+    play_on.set_searching(state.searching);
+    play_on.set_speakers(ModelRc::new(VecModel::from(rows)));
+    play_on.set_hint(hint.into());
+    play_on.set_hint_action(action.into());
+}
+
+/// Why a speaker went back to This PC, under the network's list.
+fn hint(why: LostWhy) -> &'static str {
+    match why {
+        LostWhy::Gone => "",
+        LostWhy::Refused => tr!("The speaker wouldn't play featherplay."),
+        #[cfg(windows)]
+        LostWhy::Unfetched => {
+            tr!("The speaker couldn't reach featherplay. Windows Firewall may be blocking it.")
+        }
+        #[cfg(not(windows))]
+        LostWhy::Unfetched => {
+            tr!("The speaker couldn't reach featherplay. A firewall on this PC may be blocking it.")
+        }
+    }
+}
+
+/// A speaker named like a television ("Bedroom TV") gets the screen glyph.
+fn reads_as_tv(name: &str) -> bool {
+    name.split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case("tv") || w.eq_ignore_ascii_case("television"))
+}
+
+/// Settings › Sound › Output device's choices were shown: which ones read as headphones,
+/// for their glyph in the popup.
+pub fn devices_shown(ctx: &Ctx, labels: &[SharedString]) {
+    let Some(ui) = ctx.window() else { return };
+    let phones: Vec<bool> = labels
+        .iter()
+        .map(|l| {
+            let l = l.to_lowercase();
+            ["headphone", "headset", "earbud", "airpods"]
+                .iter()
+                .any(|w| l.contains(w))
+        })
+        .collect();
+    ui.global::<PlayOn>()
+        .set_headphones(ModelRc::new(VecModel::from(phones)));
+}
+
+/// `--snapshot`: the popup and the bar in `state`, the popup open or not, and the toast its
+/// change from This PC brings.
+pub fn show_for_snapshot(ctx: &Rc<Ctx>, state: SpeakersState, open: bool) {
+    settings::load_devices(ctx);
+    apply(ctx, state);
+    if let Some(ui) = ctx.window() {
+        ui.global::<PlayOn>().set_open(open);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reads_as_tv;
+
+    #[test]
+    fn only_a_name_with_tv_as_a_word_reads_as_a_tv() {
+        assert!(reads_as_tv("Bedroom TV"));
+        assert!(reads_as_tv("[TV] Samsung 7 Series"));
+        assert!(!reads_as_tv("Living room"));
+        assert!(!reads_as_tv("Tvål speaker"));
+    }
+}
