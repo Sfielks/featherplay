@@ -21,10 +21,6 @@ use crate::linux::bus;
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
-/// The desktop entry the notifications name as theirs (the `desktop-entry` hint), so the
-/// desktop can show the app's icon and per-app settings for them.
-const DESKTOP_ENTRY: &str = crate::APP_ID;
-
 /// The server's ID of the last notification shown, which the next one replaces; 0 for none.
 static LAST: AtomicU32 = AtomicU32::new(0);
 
@@ -76,7 +72,12 @@ pub fn notify(title: &str, text: &str) {
     };
     let hints = HashMap::from([
         ("suppress-sound", Value::from(true)),
-        ("desktop-entry", Value::from(DESKTOP_ENTRY)),
+        // The desktop entry the notifications name as theirs, so the desktop can show the
+        // app's icon and per-app settings for them.
+        (
+            "desktop-entry",
+            Value::from(crate::linux::identity::desktop_entry()),
+        ),
     ]);
     let no_actions: &[&str] = &[];
     // The server's default time on screen, as the Windows toast's short duration is.

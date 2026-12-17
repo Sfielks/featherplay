@@ -31,8 +31,6 @@ use crate::window::Handle;
 
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-/// The desktop entry the widget takes the icon and name from.
-const DESKTOP_ENTRY: &str = crate::APP_ID;
 /// The track ID MPRIS gives "no track".
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 /// The slowest and fastest playback speeds (the store's `Settings::SPEEDS`).
@@ -167,7 +165,8 @@ impl Root {
 
     #[zbus(property)]
     fn desktop_entry(&self) -> &str {
-        DESKTOP_ENTRY
+        // The desktop entry the widget takes the icon and name from.
+        crate::linux::identity::desktop_entry()
     }
 
     #[zbus(property)]
