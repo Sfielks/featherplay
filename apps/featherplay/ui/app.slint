@@ -5,6 +5,7 @@ import "fonts/manrope/Manrope-Variable.ttf";
 import { Theme, Curves, Icons } from "theme.slint";
 import { Nav, PageKind, Frame, PageTop } from "nav.slint";
 import { Mark, Bands, Icon } from "parts.slint";
+import { BarScope } from "bar_scope.slint";
 import { Player } from "player.slint";
 import { Sidebar } from "sidebar.slint";
 import { TopBar, TopBarData, CaptionButtons } from "top_bar.slint";
@@ -484,9 +485,14 @@ export component AppWindow inherits Window {
     property <bool> up-next-tab: NowPlayingData.tab == 0 || (NowPlayingData.tab == 2 && (LyricsData.shown || !LyricsData.on));
     property <bool> up-next-shown: root.up-next-tab && (root.panel-shown || root.sheet-shown || (Nav.page == PageKind.now-playing && Frame.side-shown && !Immersive.active));
     property <bool> marks-shown: root.up-next-shown || ((Nav.page != PageKind.explore && Nav.page != PageKind.mood && Nav.page != PageKind.settings && Nav.page != PageKind.about && Nav.page != PageKind.sign-in) && (Mark.rows || (Nav.page == PageKind.home && HomeData.playing-tile)));
+    // While the visualizer's clock runs (`BarScope.clock`), it steps the mark when this says so
+    // (`mark-armed`, src/visualizer.rs) and this one rests: two 30 fps clocks out of step drew
+    // 60 frames a second, and where the mark and the bars fell in one frame, the box around
+    // both (4.8 Mpx at 4K) once a second (2026-12-17).
+    out property <bool> mark-armed: Player.playing && !Player.loading && Theme.moving && !root.minimized && !Frame.hidden && root.marks-shown && !root.overlay-open;
     Timer {
         interval: Mark.step;
-        running: Player.playing && !Player.loading && Theme.moving && !root.minimized && !Frame.hidden && root.marks-shown && !root.overlay-open;
+        running: root.mark-armed && !BarScope.clock;
         triggered => { Mark.frame += 1; }
     }
     // The Lyrics tab's lines are timed only while it's on screen (pages/lyrics.slint).

@@ -50,6 +50,9 @@ export global BarScope {
     in property <[float]> points;
     in property <bool> line-on;
     in property <float> line-alpha: 1;
+    // Rust's 30 fps clock runs: it steps the playing mark too (`Mark.frame`), so the bars and
+    // the mark change in the same frames, and the mark's own clock (`AppWindow`) rests.
+    in property <bool> clock;
     // The bar is visible (false while immersive mode hides it). Rust draws nothing then.
     in-out property <bool> room: true;
     callback room-changed();

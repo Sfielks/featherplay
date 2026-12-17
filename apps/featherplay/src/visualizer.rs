@@ -27,7 +27,7 @@ use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::app::Ctx;
 use crate::pages::settings;
-use crate::ui::{AppWindow, BarScope, BarScopeMode, BarScopePlace, Theme};
+use crate::ui::{AppWindow, BarScope, BarScopeMode, BarScopePlace, Mark, Theme};
 
 /// One frame: 30 fps, the playing mark's rate.
 const FRAME: Duration = Duration::from_millis(33);
@@ -296,6 +296,8 @@ struct State {
     /// Sound is coming out (`PlayerState::audible`).
     audible: Cell<bool>,
     timer: Timer,
+    /// Ticks since the start (`ticks`).
+    ticks: Cell<u32>,
     /// When the clock last ticked, for how far the bars fall; none until it ticks after a start.
     last: Cell<Option<Instant>>,
     scope: RefCell<Option<Scope>>,
@@ -307,6 +309,7 @@ thread_local! {
         setting: Cell::new(BarVisualizer::Off),
         audible: Cell::new(false),
         timer: Timer::default(),
+        ticks: Cell::new(0),
         last: Cell::new(None),
         scope: RefCell::default(),
         shapes: RefCell::default(),
@@ -369,7 +372,7 @@ fn refresh(ctx: &Rc<Ctx>) {
     let state = STATE.with(Rc::clone);
     let mode = drawn(&ui, state.setting.get());
     // The clock starts again below (`wake`) if something draws.
-    rest(&state);
+    rest(&ui, &state);
     if mode == BarVisualizer::Off {
         // The scope holds an FFT and its buffers: dropped while nothing draws.
         state.scope.borrow_mut().take();
@@ -504,12 +507,20 @@ fn wake(ctx: &Rc<Ctx>) {
         let Some(ctx) = weak.upgrade() else { return };
         tick(&ctx);
     });
+    ui.global::<BarScope>().set_clock(true);
 }
 
 /// Stops the clock and the tap; the analysis keeps where its bars were, for a quick return.
-fn rest(state: &State) {
+/// The playing mark's own clock takes over.
+fn rest(ui: &AppWindow, state: &State) {
     state.timer.stop();
     set_scope(false);
+    ui.global::<BarScope>().set_clock(false);
+}
+
+/// The clock's ticks so far, for tests: the playing mark steps on them while it runs.
+pub fn ticks() -> u32 {
+    STATE.with(|s| s.ticks.get())
 }
 
 fn tick(ctx: &Rc<Ctx>) {
@@ -518,7 +529,7 @@ fn tick(ctx: &Rc<Ctx>) {
     // In the tray or minimised on Windows (`memory::hidden`), nothing shows: the clock stops,
     // and comes back with the window (`showing`).
     if crate::memory::is_hidden() {
-        rest(&state);
+        rest(&ui, &state);
         return;
     }
     // Minimised where nothing says so when the window comes back (Linux and macOS have no
@@ -535,9 +546,16 @@ fn tick(ctx: &Rc<Ctx>) {
         set_scope(true);
         state.last.set(None);
     }
+    state.ticks.set(state.ticks.get().wrapping_add(1));
+    // One clock for the bars and the playing mark (`AppWindow.mark-armed`): two out of step
+    // drew twice the frames.
+    if ui.get_mark_armed() {
+        let mark = ui.global::<Mark>();
+        mark.set_frame(mark.get_frame().wrapping_add(1));
+    }
     let mut scope = state.scope.borrow_mut();
     let Some(scope) = scope.as_mut() else {
-        rest(&state);
+        rest(&ui, &state);
         return;
     };
     let now = Instant::now();
@@ -588,7 +606,7 @@ fn tick(ctx: &Rc<Ctx>) {
     shapes.show_for(&ui, mode);
     // At rest after a pause: the clock waits for the next sound (`player_changed`).
     if !moving && !state.audible.get() {
-        rest(&state);
+        rest(&ui, &state);
     }
 }
 

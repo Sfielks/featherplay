@@ -259,6 +259,7 @@ mod upnext_cover;
 mod upnext_play_next;
 mod upnext_rows;
 mod upnext_slide;
+mod visualizer_frames;
 mod volume_hover;
 mod volume_keys;
 mod volume_wheel;
