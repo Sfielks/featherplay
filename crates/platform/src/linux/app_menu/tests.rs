@@ -134,7 +134,8 @@ fn add_refresh_and_remove_leave_nothing_behind() {
     menu.remove_for_tests();
 }
 
-/// The .tar.gz's entry (no mark) is the user's: on, but never rewritten for an AppImage.
+/// The .tar.gz's entry (no mark) is the user's: another app's, never rewritten or removed
+/// for an AppImage.
 #[test]
 fn the_archives_entry_is_left_alone() {
     let menu = AppMenu::for_tests("app-menu-archive");
@@ -143,8 +144,9 @@ fn the_archives_entry_is_left_alone() {
     fs::create_dir_all(menu.applications()).unwrap();
     fs::write(menu.entry_file(), PACKAGED).unwrap();
     let image = Path::new("/home/u/featherplay.AppImage");
-    assert_eq!(menu.state(image), State::On);
+    assert_eq!(menu.state(image), State::ByOtherApp(menu.entry_file()));
     assert!(!menu.refresh(image, &dir).unwrap());
+    menu.remove().unwrap();
     assert_eq!(fs::read_to_string(menu.entry_file()).unwrap(), PACKAGED);
     menu.remove_for_tests();
 }

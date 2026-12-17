@@ -118,6 +118,11 @@ impl AppMenu {
             .join(format!("{}.desktop", crate::APP_ID))
     }
 
+    /// Whether featherplay's entry is one it wrote for an AppImage.
+    fn marked(&self) -> bool {
+        fs::read_to_string(self.entry_file()).is_ok_and(|t| key(&t, MARK) == Some("true"))
+    }
+
     fn applications(&self) -> PathBuf {
         self.data_home.join("applications")
     }
@@ -126,10 +131,16 @@ impl AppMenu {
         self.data_home.join("icons").join("hicolor")
     }
 
-    /// Whether the AppImage at `image` is in the app menu, and by whom.
+    /// Whether the AppImage at `image` is in the app menu, and by whom. An entry under
+    /// featherplay's name without the mark is the .tar.gz's, the user's own: another app's.
     pub fn state(&self, image: &Path) -> State {
-        if self.entry_file().is_file() {
-            return State::On;
+        let file = self.entry_file();
+        if file.is_file() {
+            return if self.marked() {
+                State::On
+            } else {
+                State::ByOtherApp(file)
+            };
         }
         match self.other_entry(image) {
             Some(file) => State::ByOtherApp(file),
@@ -153,11 +164,14 @@ impl AppMenu {
     }
 
     /// Takes featherplay's entry and icons away, and the links' default if it names the entry.
-    /// Another app's entry stays. What adding made and is left empty goes too: the icon
+    /// Another app's entry stays, and so does the .tar.gz's (no mark) with its icons. What adding made and is left empty goes too: the icon
     /// folders, a `mimeapps.list` that named only featherplay, the desktop's cache of links'
     /// handlers when it lists none.
     pub fn remove(&self) -> Result<(), String> {
         let file = self.entry_file();
+        if file.is_file() && !self.marked() {
+            return Ok(());
+        }
         match fs::remove_file(&file) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
