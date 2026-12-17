@@ -259,6 +259,8 @@ describe("release", () => {
     ]);
     expect(linux.appImage).toBe(linux.files[0]);
     expect(linux.appImageArm).toBe(linux.files[2]);
+    // v0.10.2 has no packages yet: none linked.
+    expect([linux.deb, linux.rpm]).toEqual([null, null]);
     for (const f of linux.files)
       expect(f.url).toBe(`https://github.com/candygoogy/featherplay/releases/download/v${release.version}/${f.name}`);
     expect(linux.page).toBe(`https://github.com/candygoogy/featherplay/releases/tag/v${release.version}`);
@@ -295,7 +297,7 @@ describe("colour helpers", () => {
   });
 });
 
-import { downloadOptions, heroPicks } from "../../src/data/release";
+import { downloadOptions, heroPicks, linuxPackages } from "../../src/data/release";
 describe("the download's options", () => {
   const file = { name: "f", bytes: 10_485_760, sizeMB: 10, url: "https://example.org/" };
   const base = { version: "1.0.0", url: "https://example.org/", sizeMB: 10, linux: null };
@@ -336,7 +338,7 @@ describe("the download's options", () => {
     expect(figures[0].downloadMB).toBe(release.installer!.sizeMB);
   });
   it("the first screen's Download: the installer on Windows, each machine's AppImage on Linux, each naming the other system", () => {
-    const linux = { appImage: { ...file, name: "x64" }, appImageArm: { ...file, name: "arm" }, files: [], page: "https://example.org/" };
+    const linux = { appImage: { ...file, name: "x64" }, appImageArm: { ...file, name: "arm" }, files: [], page: "https://example.org/", deb: null, rpm: null };
     const picks = heroPicks({ ...base, installer: { ...file, name: "setup" }, portable: file, linux });
     expect(picks.map((p) => [p.os, p.file.name, p.also])).toEqual([
       ["windows", "setup", "Linux"],
@@ -346,6 +348,17 @@ describe("the download's options", () => {
     // No aarch64 build: an Arm machine goes to the section; no Linux build: Windows alone.
     expect(heroPicks({ ...base, installer: null, portable: file, linux: { ...linux, appImageArm: null } }).map((p) => p.os)).toEqual(["windows", "linux"]);
     expect(heroPicks({ ...base, installer: null, portable: file })).toEqual([{ os: "windows", file, also: null }]);
+  });
+  it("the Linux row's packages: the .deb for Ubuntu and Debian, then the .rpm for Fedora, those the release has", () => {
+    const linux = { appImage: file, appImageArm: null, files: [], page: "https://example.org/", deb: null, rpm: null };
+    expect(linuxPackages(linux)).toEqual([]);
+    const deb = { ...file, name: "featherplay_1.0.0_amd64.deb" };
+    const rpm = { ...file, name: "featherplay-1.0.0.x86_64.rpm" };
+    expect(linuxPackages({ ...linux, deb, rpm }).map((p) => [p.label, p.systems, p.file.name])).toEqual([
+      [".deb", "Ubuntu and Debian", "featherplay_1.0.0_amd64.deb"],
+      [".rpm", "Fedora", "featherplay-1.0.0.x86_64.rpm"],
+    ]);
+    expect(linuxPackages({ ...linux, rpm }).map((p) => p.label)).toEqual([".rpm"]);
   });
   it("can offer the installer alone", () => {
     expect(downloadOptions({ ...base, installer: file, portable: null }).map((x) => x.id)).toEqual(["installer"]);

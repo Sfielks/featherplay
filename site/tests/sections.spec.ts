@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { downloadOptions, release, sizeLabel } from "../src/data/release";
+import { downloadOptions, linuxPackages, release, sizeLabel } from "../src/data/release";
 import { laidOut } from "./helpers";
 
 // The questions, the download and the footer (Questions.astro, DownloadSection.astro,
@@ -262,6 +262,15 @@ test("Linux has its own row outside the Windows card: experimental, the AppImage
   await expect(linux.getByRole("link", { name: "release page" })).toHaveAttribute("href", release.linux!.page);
   await expect(linux.getByRole("link", { name: "README" })).toHaveAttribute("href", "https://github.com/candygoogy/featherplay#linux-experimental");
   await expect(linux).toContainText("glibc 2.35");
+  // The packages, once the release has them (release.ts's deb and rpm), link straight to
+  // their files; until then the row names none.
+  const packages = linuxPackages(release.linux!);
+  await expect(linux.locator("[data-package]")).toHaveCount(packages.length);
+  for (const p of packages) {
+    await expect(linux.getByRole("link", { name: p.label, exact: true })).toHaveAttribute("href", p.file.url);
+    await expect(linux).toContainText(`the ${p.label} for ${p.systems}`);
+  }
+  if (packages.length === 0) await expect(linux).not.toContainText(".deb");
 });
 
 test("the footer: its link columns, the unofficial line, the version and what it runs on; the music credits only as a link", async ({ page }) => {

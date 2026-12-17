@@ -9,9 +9,11 @@
 // download card (Download.astro) and every size on the page read from here.
 //
 // The experimental Linux build (from 0.3.0): an AppImage and a .tar.gz for x86_64 and for
-// aarch64 (release.yml's build-linux). The card offers the x86_64 AppImage and points to the
-// release page for the rest; the first screen's Download gets the aarch64 AppImage where the
-// page can tell it runs on one. Its links read `version` as the Windows files' do.
+// aarch64 (release.yml's build-linux), and from the release after 0.10.2 a .deb and an .rpm
+// too. The card offers the x86_64 AppImage, links the x86_64 packages beside it once
+// `deb` and `rpm` are set, and points to the release page for the rest; the first screen's
+// Download gets the aarch64 AppImage where the page can tell it runs on one. Its links read
+// `version` as the Windows files' do.
 
 import { links } from "./links";
 
@@ -46,6 +48,10 @@ export type LinuxBuild = {
   files: ReleaseFile[];
   /** This version's release page, with the .tar.gz and the aarch64 files. */
   page: string;
+  /** The x86_64 .deb (Ubuntu, Debian), or null while the release has none. */
+  deb: ReleaseFile | null;
+  /** The x86_64 .rpm (Fedora), or null while the release has none. */
+  rpm: ReleaseFile | null;
 };
 
 const releases = links.releases;
@@ -66,7 +72,18 @@ const linuxFiles = [
   file("featherplay-aarch64.AppImage", 16_296_456),
   file("featherplay-aarch64.tar.gz", 16_275_295),
 ];
-const linux: LinuxBuild | null = { appImage: linuxFiles[0], appImageArm: linuxFiles[2], files: linuxFiles, page: `${releases}/tag/v${version}` };
+// v0.10.2 has no packages: set these, with their sizes, with the first release that does:
+// file(`featherplay_${version}_amd64.deb`, <bytes>) and file(`featherplay-${version}.x86_64.rpm`, <bytes>).
+const deb: ReleaseFile | null = null;
+const rpm: ReleaseFile | null = null;
+const linux: LinuxBuild | null = {
+  appImage: linuxFiles[0],
+  appImageArm: linuxFiles[2],
+  files: [...linuxFiles, ...[deb, rpm].filter((f): f is ReleaseFile => f != null)],
+  page: `${releases}/tag/v${version}`,
+  deb,
+  rpm,
+};
 
 export const release: Release = {
   version,
@@ -125,6 +142,15 @@ export type HeroPick = {
   /** The other system there is a build for, named under the button ("Also for Linux"). */
   also: "Windows" | "Linux" | null;
 };
+
+/** The Linux row's packages, each with the systems it's for: the .deb, then the .rpm, those
+ *  the release has. */
+export function linuxPackages(l: LinuxBuild): { file: ReleaseFile; label: string; systems: string }[] {
+  const out: { file: ReleaseFile; label: string; systems: string }[] = [];
+  if (l.deb) out.push({ file: l.deb, label: ".deb", systems: "Ubuntu and Debian" });
+  if (l.rpm) out.push({ file: l.rpm, label: ".rpm", systems: "Fedora" });
+  return out;
+}
 
 /** What the first screen's Download gets on each system it can tell: the installer (else the
  *  exe) on Windows, the AppImage for the machine on Linux. A system with no file isn't listed. */
