@@ -505,11 +505,9 @@ export component LyricLine inherits Rectangle {
     in property <bool> hot;
     // How far the line has faded in (the full view's toggle), through its colour.
     in property <float> reveal: 1;
-    // Karaoke draws one line at a time: the one being sung, fading out and the next in on a
-    // line change, so at rest only it shows.
+    // Karaoke draws one line at a time, its text and extras centred: the one being sung,
+    // fading out and the next in on a line change, so at rest only it shows.
     in property <bool> karaoke: false;
-    // The line's text and its extras centred, as karaoke draws it.
-    in property <bool> centered: false;
     // The line is on screen: hidden, its colour steps at once (nothing animates out of sight).
     in property <bool> on-screen: true;
     // Line distance from the current line (0 while current or before the first line), and
@@ -724,7 +722,7 @@ export component LyricLine inherits Rectangle {
     // instead of an `opacity` here, avoiding a save-layer on every line near an edge.
     Rectangle {
         y: root.shift;
-        transform-origin: { x: root.centered ? self.width / 2 : root.pad-side, y: self.height / 2 };
+        transform-origin: { x: root.karaoke ? self.width / 2 : root.pad-side, y: self.height / 2 };
         transform-scale: root.zoom;
         Rectangle {
             border-radius: root.mini ? 7px : Theme.r-m;
@@ -735,7 +733,7 @@ export component LyricLine inherits Rectangle {
         // At most as tall as the row and the padding of the lines on either side of it: the
         // side tab's Small size has rows of 10 px. Centred in karaoke.
         if root.gap && root.current-line && !root.plain && !root.mini && root.shown-k > 0: Rectangle {
-            x: root.centered ? (parent.width - self.width) / 2 : Theme.s3;
+            x: root.karaoke ? (parent.width - self.width) / 2 : Theme.s3;
             y: (parent.height - self.height) / 2;
             width: gap-cue.preferred-width;
             height: min(20px, parent.height + root.size / 3);
@@ -794,7 +792,7 @@ export component LyricLine inherits Rectangle {
                 FlexboxLayout {
                     spacing-horizontal: 0px;
                     spacing-vertical: 0px;
-                    alignment: root.centered ? center : start;
+                    alignment: root.karaoke ? center : start;
                     cross-axis-alignment: CrossAxisAlignment.start;
                     for word in root.words: HorizontalLayout {
                         padding-right: word.space ? root.space : 0px;
@@ -841,7 +839,7 @@ export component LyricLine inherits Rectangle {
                 font-size: root.size;
                 font-weight: Theme.lyric-weight;
                 color: root.glow-color;
-                horizontal-alignment: root.centered ? center : left;
+                horizontal-alignment: root.karaoke ? center : left;
                 wrap: word-wrap;
                 overflow: clip;
             }
@@ -900,7 +898,7 @@ export component LyricLine inherits Rectangle {
                     FlexboxLayout {
                         spacing-horizontal: 0px;
                         spacing-vertical: 0px;
-                        alignment: root.centered ? center : start;
+                        alignment: root.karaoke ? center : start;
                         cross-axis-alignment: CrossAxisAlignment.start;
                         for word[wi] in root.words: HorizontalLayout {
                             // The space after the word is its own room at its end, not an element.
@@ -938,7 +936,7 @@ export component LyricLine inherits Rectangle {
                         font-size: root.main-size;
                         font-weight: root.main-weight;
                         color: root.heavy-k > 0 ? transparent : root.drawn-ink.transparentize(1 - root.text-reveal);
-                        horizontal-alignment: root.centered ? center : left;
+                        horizontal-alignment: root.karaoke ? center : left;
                         wrap: word-wrap;
                         overflow: clip;
                     }
@@ -955,7 +953,7 @@ export component LyricLine inherits Rectangle {
                         font-size: root.main-size;
                         font-weight: root.main-weight;
                         color: root.drawn-ink.transparentize(1 - root.text-reveal);
-                        horizontal-alignment: root.centered ? center : left;
+                        horizontal-alignment: root.karaoke ? center : left;
                         wrap: word-wrap;
                         overflow: clip;
                         stroke: self.color.transparentize(1 - root.heavy-k);
@@ -980,7 +978,7 @@ export component LyricLine inherits Rectangle {
                             font-size: root.extra-font;
                             font-weight: 400;
                             color: root.romaji-ink.transparentize(1 - root.text-reveal * root.extras-in);
-                            horizontal-alignment: root.centered ? center : left;
+                            horizontal-alignment: root.karaoke ? center : left;
                             wrap: word-wrap;
                             overflow: clip;
                         }
@@ -989,7 +987,7 @@ export component LyricLine inherits Rectangle {
                             font-size: root.extra-font;
                             font-weight: 500;
                             color: root.trans-ink.transparentize(1 - root.text-reveal * root.extras-in);
-                            horizontal-alignment: root.centered ? center : left;
+                            horizontal-alignment: root.karaoke ? center : left;
                             wrap: word-wrap;
                             overflow: clip;
                         }
@@ -1702,7 +1700,6 @@ export component SyncedLines inherits Rectangle {
                 waiting: root.waiting;
                 mini: root.mini;
                 karaoke: root.karaoke;
-                centered: root.karaoke;
                 show-extras: root.karaoke || !root.mini || (i == LyricsData.current && !root.no-focus);
                 size: root.size;
                 level: root.no-focus ? (i <= LyricsData.current ? -1 : 1) : (i == LyricsData.current ? 0 : (i < LyricsData.current ? -1 : 1));
