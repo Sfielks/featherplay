@@ -42,7 +42,8 @@ the rest is a static website. It connects to:
   skip). It asks by the first four characters of a hash of the video's ID, so the server
   doesn't learn which video you play;
 - **Google's or Cloudflare's DNS over HTTPS**, only with Look up YouTube directly on, and only
-  for YouTube's server names;
+  for YouTube's server names, and not while a `socks4://` or `socks5://` custom proxy is set
+  (those lookups would go around the proxy, so the system looks the names up instead);
 - **Last.fm and ListenBrainz**, only if you connect them;
 - **Discord**, only if you turn on the status, through the Discord app on your own PC;
 - **featherplay's relay** for Listen together, only while you're in a room you started or

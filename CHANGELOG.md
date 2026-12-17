@@ -258,6 +258,10 @@ Notable changes to featherplay, newest first. The format follows
   session**: started before Wi-Fi was up, or since moved to another network or off a proxy,
   featherplay checks again when songs are refused, so the toast that offers the setting can
   show, and Copy diagnostics says what the DNS does now.
+- **Look up YouTube directly no longer sends lookups around a `socks5://` or `socks4://`
+  custom proxy**: through those, the names are looked up on this PC, and the DNS over HTTPS
+  requests went straight to Google or Cloudflare. With such a proxy the system looks the names
+  up, as without the setting; `socks5h://` and `socks4a://` proxies look them up themselves.
 
 ## [0.10.2] - 2026-12-14
 

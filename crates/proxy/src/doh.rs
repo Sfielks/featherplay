@@ -15,8 +15,12 @@
 //! takes the system's answer; the failure is logged once, and neither service is asked
 //! again for `REST`.
 //!
-//! A proxy needs nothing here: reqwest asks a resolver only for the hosts it connects to
-//! itself, and through a proxy that's the proxy's host, which isn't YouTube's.
+//! An HTTP proxy, or a SOCKS one that looks names up itself (`socks4a://`, `socks5h://`),
+//! needs nothing here: reqwest asks a resolver only for the hosts it connects to itself, and
+//! through such a proxy that's the proxy's host, which isn't YouTube's. Through a
+//! `socks4://` or `socks5://` proxy reqwest looks the target up here, and the services'
+//! client goes direct, around the proxy: there the setting gives way to the system's
+//! lookups, and the log says so once (`resolves_locally`).
 //!
 //! The two routes can't be mixed: a stream URL is tied to the address that asked for it, and
 //! googlevideo refuses it (HTTP 403) from another. yt-dlp runs as a process of its own, on
@@ -272,6 +276,8 @@ pub(crate) struct Doh {
     resting: Mutex<Option<Instant>>,
     /// A failure was logged.
     told: AtomicBool,
+    /// The log said once that a SOCKS proxy keeps lookups off DNS over HTTPS.
+    told_socks: AtomicBool,
 }
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -288,6 +294,7 @@ impl Doh {
             yt_dlp: Mutex::default(),
             resting: Mutex::new(None),
             told: AtomicBool::new(false),
+            told_socks: AtomicBool::new(false),
         })
     }
 
@@ -341,6 +348,15 @@ impl Doh {
         if !self.wanted(&lower) {
             if self.on.load(Ordering::Relaxed) && is_youtube(&lower) {
                 log::info!("dns: {lower} looked up by the system, as yt-dlp's stream URL was");
+            }
+            return self.by_system(host).await;
+        }
+        if crate::custom_proxy().is_some_and(|c| resolves_locally(&c.raw)) {
+            if !self.told_socks.swap(true, Ordering::Relaxed) {
+                log::info!(
+                    "dns: a SOCKS proxy that doesn't look names up itself is set, so YouTube's \
+                     hosts are looked up by the system, not over HTTPS around the proxy"
+                );
             }
             return self.by_system(host).await;
         }
@@ -404,6 +420,12 @@ impl Doh {
             .downcast::<io::Result<Vec<SocketAddr>>>()
             .expect("the job's own type")
     }
+}
+
+/// Whether reqwest looks up the targets of requests through proxy `url` with the client's
+/// own resolver: `socks4://` and `socks5://` (their `a`/`h` forms leave it to the proxy).
+fn resolves_locally(url: &Url) -> bool {
+    matches!(url.scheme(), "socks4" | "socks5")
 }
 
 /// The addresses with port 0, as a resolver gives them (the connection sets the port).
@@ -695,6 +717,16 @@ mod tests {
             asked.load(Ordering::SeqCst) > before,
             "rested after an answer"
         );
+    }
+
+    #[test]
+    fn only_socks_proxies_without_remote_names_resolve_here() {
+        let locally = |u: &str| resolves_locally(&Url::parse(u).unwrap());
+        assert!(locally("socks5://127.0.0.1:1080"));
+        assert!(locally("socks4://127.0.0.1:1080"));
+        assert!(!locally("socks5h://127.0.0.1:1080"));
+        assert!(!locally("socks4a://127.0.0.1:1080"));
+        assert!(!locally("http://127.0.0.1:7890"));
     }
 
     #[tokio::test]
