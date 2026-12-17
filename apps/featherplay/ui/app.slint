@@ -418,6 +418,24 @@ export component AppWindow inherits Window {
     property <bool> rise-cut;
     // The key that navigates is held (an auto-repeat).
     property <bool> key-held;
+    // A menu opened from the page while it still rises (its first `t-page`) was placed in
+    // window coordinates read at the click, up to `Theme.rise` below where its button lands
+    // (2026-12-17: the song menu's foot over Home's + by 7 px). The page lands at once and the
+    // menus opened from pages go up by the rise that was left, onto their button. Not the song
+    // menu from Up next, which doesn't rise.
+    property <bool> page-menu-open: SongMenu.open || ItemMenu.open || PlaylistMenu.open || AlbumMenu.open || ChoiceMenu.open;
+    property <length> menu-shift;
+    property <length> song-menu-shift: SongMenu.queue-index >= 0 ? 0px : root.menu-shift;
+    changed page-menu-open => {
+        if root.page-menu-open {
+            root.menu-shift = root.rise-cut ? 0px : root.page-rise;
+            if root.menu-shift > 0px {
+                enter.running = false;
+                root.entered = true;
+                root.rise-cut = true;
+            }
+        }
+    }
     changed page => { root.page-changed(); }
     changed page-id => { root.page-changed(); }
     function page-changed() {
@@ -1421,20 +1439,20 @@ export component AppWindow inherits Window {
         // The song menu, over everything while open.
         SongMenuLayer {
             x: 0;
-            y: 0;
+            y: -root.song-menu-shift;
             width: root.width;
-            height: root.height;
-            bottom-limit: root.bar-top;
+            height: root.height + root.song-menu-shift;
+            bottom-limit: root.bar-top + root.song-menu-shift;
             closed => { keys.focus(); }
         }
 
         // Settings' choice menu, from a setting's dropdown. The dropdown takes the keys back.
         ChoiceMenuLayer {
             x: 0;
-            y: 0;
+            y: -root.menu-shift;
             width: root.width;
-            height: root.height;
-            bottom-limit: root.bar-top;
+            height: root.height + root.menu-shift;
+            bottom-limit: root.bar-top + root.menu-shift;
         }
 
         // Now playing's lyrics menu, from the ⋯ beside the Lyrics pill, and "Choose other
@@ -1473,18 +1491,18 @@ export component AppWindow inherits Window {
         // The sidebar's playlist menu, over everything while open, and its dialogs.
         PlaylistMenuLayer {
             x: 0;
-            y: 0;
+            y: -root.menu-shift;
             width: root.width;
-            height: root.height;
-            bottom-limit: root.bar-top;
+            height: root.height + root.menu-shift;
+            bottom-limit: root.bar-top + root.menu-shift;
             closed => { keys.focus(); }
         }
         ItemMenuLayer {
             x: 0;
-            y: 0;
+            y: -root.menu-shift;
             width: root.width;
-            height: root.height;
-            bottom-limit: root.bar-top;
+            height: root.height + root.menu-shift;
+            bottom-limit: root.bar-top + root.menu-shift;
             closed => { keys.focus(); }
         }
         // Home's "N more" Shortcuts, over everything while open.
@@ -1508,10 +1526,10 @@ export component AppWindow inherits Window {
         // The album page's ⋯ menu, over everything while open, and its confirmation.
         AlbumMenuLayer {
             x: 0;
-            y: 0;
+            y: -root.menu-shift;
             width: root.width;
-            height: root.height;
-            bottom-limit: root.bar-top;
+            height: root.height + root.menu-shift;
+            bottom-limit: root.bar-top + root.menu-shift;
             closed => { keys.focus(); }
         }
         if AlbumMenu.dialog: AlbumDialogLayer {

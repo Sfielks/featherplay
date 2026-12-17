@@ -554,3 +554,50 @@ fn the_card_shows_no_time_and_the_clock_repaints_none_of_it() {
         }
     }
 }
+
+/// A menu opened while the page still rises (Home's 8 px over its first 200 ms, with
+/// motion) ends at its button once the page lands, not 8 px into it: opened upward from the
+/// band's +, the song menu's foot is the button's top (61b's real-window check at 150 %).
+#[test]
+fn a_menu_opened_as_the_page_rises_ends_at_its_button() {
+    let _pump = offscreen::install().expect("platform");
+    let ui = window(863.0);
+    offscreen::resize(ui.window(), 863, 485);
+    let w = ui.window();
+    let data = ui.global::<HomeData>();
+    let menu = ui.global::<SongMenu>();
+    data.set_resume(true);
+    data.set_track(row("t1"));
+    menu.set_signed_in(true);
+    menu.set_playlists(ModelRc::new(VecModel::from(vec![CardItem {
+        title: "Playlist".into(),
+        ..Default::default()
+    }])));
+    let theme = ui.global::<Theme>();
+    theme.set_still(false);
+    theme.set_motion(true);
+    let nav = ui.global::<Nav>();
+    nav.set_page(featherplay::ui::PageKind::Library);
+    support::run_for(w, 600);
+    nav.set_page(featherplay::ui::PageKind::Home);
+    support::run_for(w, 16);
+    let button = |name: &str| {
+        label::shown_where(w, |_, l| l == name)
+            .first()
+            .map(label::rect)
+            .unwrap_or_else(|| panic!("no {name:?}"))
+    };
+    let rising = button("Add to playlist");
+    band_click(&ui, "Add to playlist", PointerEventButton::Left);
+    support::run_for(w, 600);
+    let landed = button("Add to playlist");
+    assert!(rising.min_y() > landed.min_y(), "the page wasn't rising");
+    let panel = button("Song menu");
+    assert!(menu.get_open() && menu.get_choosing());
+    assert!(
+        (panel.max_y() - landed.min_y()).abs() < 0.5,
+        "the menu ends at {} over the button at {}",
+        panel.max_y(),
+        landed.min_y()
+    );
+}
