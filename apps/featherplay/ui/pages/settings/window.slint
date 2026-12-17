@@ -1,6 +1,7 @@
 // Settings' Window section, by topic: Start and close (starting when the user signs in,
 // closing, the tray), Look and language (the appearance, the title bar and the window's
-// background on Windows, the language, the accent and its custom colour), Performance (what draws the window, Windows only), Notifications and hints (notifications, tooltips, the search's
+// background on Windows, the language, the accent and its custom colour), Accessibility
+// (zoom, motion, contrast, mono and balance: `accessibility.slint`), Performance (what draws the window, Windows only), Notifications and hints (notifications, tooltips, the search's
 // suggestions), Keyboard (the shortcuts, the global hotkeys and the quick search's key); and
 // the Home group after it.
 import { Theme, Appearance, Curves } from "../../theme.slint";
@@ -10,6 +11,7 @@ import { Chips } from "../content.slint";
 import { SettingId, SettingKey, SettingsData, SettingsDialog, SettingsSearch, ThemeCard } from "data.slint";
 import { ExpandRow, ExpanderBody, ExpandSwitch, Field, Group, DropdownRow, Rows, Segmented, SettingRow, Switch, Topic, ToggleRow } from "rows.slint";
 import { QuickKeyRows } from "quick_key.slint";
+import { AccessibilityTopic } from "accessibility.slint";
 
 // An accent: a dot of its colour, ringed in `text1` when it's the one picked.
 component Swatch inherits Rectangle {
@@ -812,11 +814,12 @@ export component WindowSection inherits Group {
             }
             if SettingsData.accent == SettingsData.accents.length + 1 && !SettingsSearch.hit(SettingId.accent).hidden: CustomPicker { }
         }
+        AccessibilityTopic { }
         // What draws the window: the graphics card (the default) or the processor, switched
         // live. Windows only: the Linux build draws with the processor.
         if SettingsData.on-windows: Topic {
             heading: @tr("Performance");
-            topic: 20;
+            topic: 21;
             Rectangle {
                 min-height: draw-with.min-height;
                 preferred-height: draw-with.preferred-height;
@@ -892,7 +895,7 @@ export component WindowSection inherits Group {
         }
         Topic {
             heading: @tr("Notifications and hints");
-            topic: 21;
+            topic: 22;
             if SettingsData.has-notifications: ToggleRow {
                 divider: false;
                 label: @tr("Track notifications");
@@ -919,7 +922,7 @@ export component WindowSection inherits Group {
         }
         Topic {
             heading: @tr("Keyboard");
-            topic: 22;
+            topic: 23;
             SettingRow {
                 divider: false;
                 label: @tr("Keyboard shortcuts");
@@ -994,7 +997,7 @@ export component HomeSection inherits Group {
     section: 6;
     found: !SettingsSearch.active || HomeRows.found > 0;
     if root.made >= 4: Topic {
-        topic: 23;
+        topic: 24;
         ToggleRow {
             divider: false;
             label: @tr("Shortcuts");

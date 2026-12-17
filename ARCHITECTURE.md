@@ -233,8 +233,11 @@ In order, from the decoded samples to the device:
 6. **The master bus** (`crates/audio/src/dsp/mod.rs`): the **equalizer**
    (`crates/audio/src/dsp/eq.rs`, `crates/audio/src/dsp/biquad.rs`), the **compressor**
    for "Even out loudness" (`crates/audio/src/dsp/compressor.rs`), the volume, and a safety
-   **limiter** (`crates/audio/src/dsp/limiter.rs`) while the equalizer or compressor is on.
-   After it, while the player bar's visualizer draws, the bus writes the mix as mono into the
+   **limiter** (`crates/audio/src/dsp/limiter.rs`) while the equalizer or compressor is on,
+   then **Mono** and the left/right **balance** (Settings > Window > Accessibility;
+   `Bus::stereo_step`), which only mix or lower the first two channels, gliding to a change
+   over 256 frames; centred and not mono they leave the samples untouched. Every output has a
+   bus, so they reach Play on's speakers too. After it, while the player bar's visualizer draws, the bus writes the mix as mono into the
    visualizer's tap (`crates/audio/src/scope.rs`: a ring of atomics, the volume taken back
    out); off, the tap is one relaxed load per block. The window reads the ring through a
    `Scope` (a lazily initialized FFT into pitch-spaced bands with high-frequency tilt that rise
@@ -437,8 +440,10 @@ featherplay (app) ─┬─ controller ─┬─ lastfm ────── proxy
                    └─ core
 ```
 
-The vendored crates are `vendor/i-slint-backend-winit` (3 active changes: no SVG renderer; one
-menu-event handler for Slint's menus and the tray's), `vendor/i-slint-renderer-skia` (renderer
+The vendored crates are `vendor/i-slint-backend-winit` (4 active changes: no SVG renderer; one
+menu-event handler for Slint's menus and the tray's; Windows' animation switch left to the app;
+the whole-window zoom, Slint's scale factor times Settings' Zoom, `apply_zoom` moving the open
+windows), `vendor/i-slint-renderer-skia` (renderer
 changes for the software surface, no SVG renderer, changes 16 and 22 keeping Skia's GPU
 backend out of a build without the GPU renderer, change 29 for the Windows build's `gpu`
 feature (drawing the main window on Direct3D 12 through wgpu, or in software by the setting

@@ -399,6 +399,13 @@ fn close_later(give_back: bool) {
 }
 
 /// The theme flipped or the cover's colours moved: the open box follows.
+/// The whole-window zoom changed (Settings > Accessibility): the box follows.
+pub fn zoom_changed() {
+    if let Some(quick) = BOX.with_borrow(Clone::clone) {
+        i_slint_backend_winit::apply_zoom(quick.ui.window());
+    }
+}
+
 pub fn theme_changed(ctx: &Ctx) {
     let Some(quick) = BOX.with_borrow(Clone::clone) else {
         return;

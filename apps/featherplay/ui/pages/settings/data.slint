@@ -55,6 +55,9 @@ export enum SettingKey {
     frosted-glass,
     // On: the processor draws the window instead of the graphics card.
     drawing,
+    // On: the high contrast colour theme for the appearance shown.
+    high-contrast,
+    mono,
 }
 
 // The Discord connection, live from the presence worker.
@@ -247,6 +250,11 @@ export enum SettingId {
     card-size,
     language,
     accent,
+    zoom,
+    reduce-motion,
+    high-contrast,
+    mono,
+    balance,
     draw-with,
     notifications,
     tooltips,
@@ -466,6 +474,13 @@ export global SettingsData {
     in-out property <bool> frosted-glass: true;
     // Settings › Window › Card size: 0 Compact, 1 Standard, 2 Large.
     in-out property <int> card-size: 1;
+    // Accessibility: the zoom in percent, Reduce motion (0 System, 1 On, 2 Off), High
+    // contrast, Mono and the balance in tenths (-10 left only to 10 right only).
+    in-out property <int> zoom: 100;
+    in-out property <int> reduce-motion: 0;
+    in-out property <bool> high-contrast;
+    in-out property <bool> mono;
+    in-out property <int> balance: 0;
     // The player bar's visualizer: 0 Off, 1 Bars, 2 Line (`BarVisualizer::ALL`).
     in-out property <int> bar-visualizer: 0;
     // Draw with: the processor picked (`processor-draws`), or the graphics card; and the
@@ -585,6 +600,12 @@ export global SettingsData {
     callback pick-appearance(Appearance);
     callback pick-backdrop(int);
     callback pick-card-size(int);
+    // -1 a step out, 1 a step in, 0 back to 100%.
+    callback step-zoom(int);
+    // The same from the keys (Ctrl+Shift+=, - and 0): a toast says the zoom reached.
+    callback zoom-by-key(int);
+    callback pick-reduce-motion(int);
+    callback pick-balance(int);
     callback pick-bar-visualizer(int);
     // "Open Windows settings" under Background: Windows' Colors page.
     callback open-colour-settings();

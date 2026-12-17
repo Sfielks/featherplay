@@ -1,0 +1,262 @@
+// Window's Accessibility card: the whole window's zoom (also Ctrl+Shift+= and -, Ctrl+Shift+0
+// back to 100%), Reduce motion (System follows the desktop's switch), High contrast (the high
+// contrast colour theme for the appearance shown), and on the master bus, so on speakers too,
+// Mono and the left/right balance. Applied by `src/pages/settings/accessibility.rs`.
+import { Theme, Curves } from "../../theme.slint";
+import { Body, KeyReveal, TextLink } from "../../parts.slint";
+import { SettingId, SettingKey, SettingsData } from "data.slint";
+import { Segmented, SettingRow, Topic, ToggleRow } from "rows.slint";
+
+// A round step button (− or +): Tab gives it the keys and the ring, Enter presses it.
+component StepButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> name;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: !root.enabled ? Theme.over(0.031, 0.031)
+        : ta.pressed ? Theme.over(0.141, 0.122) : ta.has-hover ? Theme.over(0.11, 0.094) : Theme.over(0.071, 0.063);
+    animate background { duration: Theme.t-hover; }
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    property <bool> ring;
+    key-reveal := KeyReveal { }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => {
+            root.ring = reason == FocusReason.tab-navigation;
+            if root.ring {
+                key-reveal.show();
+            }
+        }
+        focus-lost => { root.ring = false; }
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.ring = true;
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Body {
+        text: root.glyph;
+        font-size: 18px;
+        color: root.enabled ? Theme.text1 : Theme.text3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Rectangle {
+        visible: fs.has-focus && root.ring;
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: self.height / 2;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+}
+
+// The zoom: − the value + and, away from 100%, Reset.
+component ZoomStepper inherits HorizontalLayout {
+    spacing: 4px;
+    alignment: end;
+    StepButton {
+        glyph: "−";
+        name: @tr("Zoom out");
+        enabled: SettingsData.zoom > 80;
+        clicked => { SettingsData.step-zoom(-1); }
+    }
+    Body {
+        min-width: 56px;
+        text: @tr("{}%", SettingsData.zoom);
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    StepButton {
+        glyph: "+";
+        name: @tr("Zoom in");
+        enabled: SettingsData.zoom < 150;
+        clicked => { SettingsData.step-zoom(1); }
+    }
+    if SettingsData.zoom != 100: Rectangle {
+        width: reset.width + 8px;
+        reset := TextLink {
+            x: 8px;
+            y: (parent.height - self.height) / 2;
+            text: @tr("Reset");
+            font-weight: 400;
+            reveal: true;
+            clicked => { SettingsData.step-zoom(0); }
+        }
+    }
+}
+
+// The balance: L, a track with a centre tick and a thumb, R. Steps of a tenth; the arrows
+// move it, Home or a double click centres it.
+component BalanceSlider inherits HorizontalLayout {
+    spacing: 10px;
+    alignment: end;
+    property <int> value: SettingsData.balance;
+    function set(v: int) {
+        if v != root.value {
+            SettingsData.pick-balance(max(-10, min(10, v)));
+        }
+    }
+    Body {
+        text: @tr("balance" => "L");
+        color: Theme.text2;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    Rectangle {
+        width: 200px;
+        height: 32px;
+        accessible-role: slider;
+        accessible-label: @tr("Balance");
+        accessible-value: root.value == 0 ? @tr("Centre") : root.value < 0 ? @tr("{}% left", -root.value * 10) : @tr("{}% right", root.value * 10);
+        accessible-value-minimum: -10;
+        accessible-value-maximum: 10;
+        accessible-value-step: 1;
+        accessible-action-increment => { root.set(root.value + 1); }
+        accessible-action-decrement => { root.set(root.value - 1); }
+        property <bool> ring;
+        key-reveal := KeyReveal { }
+        fs := FocusScope {
+            focus-gained(reason) => {
+                parent.ring = reason == FocusReason.tab-navigation;
+                if parent.ring {
+                    key-reveal.show();
+                }
+            }
+            focus-lost => { parent.ring = false; }
+            key-pressed(e) => {
+                if e.text == Key.LeftArrow || e.text == Key.DownArrow {
+                    root.set(root.value - 1);
+                    return accept;
+                }
+                if e.text == Key.RightArrow || e.text == Key.UpArrow {
+                    root.set(root.value + 1);
+                    return accept;
+                }
+                if e.text == Key.Home {
+                    root.set(0);
+                    return accept;
+                }
+                reject
+            }
+        }
+        track := Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.over(0.18, 0.18);
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 2px;
+            height: 12px;
+            background: Theme.text3;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            function at(x: length) -> int {
+                return round(max(-1, min(1, (x - 8px) / (self.width - 16px) * 2 - 1)) * 10);
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    fs.focus();
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.set(self.at(self.mouse-x));
+                }
+            }
+            clicked => { root.set(self.at(self.mouse-x)); }
+            double-clicked => { root.set(0); }
+        }
+        thumb := Rectangle {
+            x: 8px + (root.value + 10) / 20 * (parent.width - 16px) - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: ta.pressed ? 18px : 16px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: ta.has-hover || ta.pressed ? Theme.text1 : Theme.text1.mix(Theme.text2, 0.7);
+            animate x { duration: ta.pressed ? 0ms : Theme.t-step; easing: Curves.ease-out; }
+            animate width { duration: Theme.t-hover; }
+        }
+        Rectangle {
+            visible: fs.has-focus && parent.ring;
+            x: thumb.x - 4px;
+            y: thumb.y - 4px;
+            width: thumb.width + 8px;
+            height: thumb.height + 8px;
+            border-radius: self.height / 2;
+            border-width: 2px;
+            border-color: Theme.accent;
+        }
+    }
+    Body {
+        text: @tr("balance" => "R");
+        color: Theme.text2;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+export component AccessibilityTopic inherits Topic {
+    heading: @tr("Accessibility");
+    topic: 20;
+    SettingRow {
+        divider: false;
+        label: @tr("Zoom");
+        search: SettingId.zoom;
+        detail: @tr("Makes everything in featherplay larger or smaller. Ctrl+Shift+= and Ctrl+Shift+− zoom too; Ctrl+Shift+0 resets.");
+        ZoomStepper { }
+    }
+    SettingRow {
+        label: @tr("Reduce motion");
+        search: SettingId.reduce-motion;
+        detail: SettingsData.on-windows ? @tr("On keeps short fades and drops movement and scaling. System follows Windows' animation effects.")
+            : @tr("On keeps short fades and drops movement and scaling. System follows your desktop's animations.");
+        Segmented {
+            labels: [@tr("reduce motion" => "System"), @tr("reduce motion" => "On"), @tr("reduce motion" => "Off")];
+            active: SettingsData.reduce-motion;
+            selected(i) => { SettingsData.pick-reduce-motion(i); }
+        }
+    }
+    ToggleRow {
+        label: @tr("High contrast");
+        search: SettingId.high-contrast;
+        detail: @tr("Black and white with strong edges and a bright focus ring. Light or dark follows Appearance.");
+        key: SettingKey.high-contrast;
+        checked: SettingsData.high-contrast;
+    }
+    ToggleRow {
+        label: @tr("Mono");
+        search: SettingId.mono;
+        detail: @tr("Plays both channels in each ear, for one earbud or hearing on one side. Speakers too.");
+        key: SettingKey.mono;
+        checked: SettingsData.mono;
+    }
+    SettingRow {
+        label: @tr("Balance");
+        search: SettingId.balance;
+        detail: @tr("Moves the sound toward the left or the right.");
+        BalanceSlider { }
+    }
+}

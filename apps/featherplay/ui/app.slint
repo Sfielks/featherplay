@@ -596,6 +596,16 @@ export component AppWindow inherits Window {
                 }
                 return accept;
             }
+            // The whole window's zoom a step in or out (Ctrl+Shift+=, Ctrl+Shift+-), or back to
+            // 100% (Ctrl+Shift+0). With Shift the keys may come as "+", "_" and ")".
+            if e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && !e.modifiers.meta
+                && (e.text == "=" || e.text == "+" || e.text == "-" || e.text == "_" || e.text == "0" || e.text == ")") {
+                Shortcuts.used(e.text == "0" || e.text == ")" ? ShortcutKind.zoom-reset : ShortcutKind.zoom);
+                if !e.repeat || (e.text != "0" && e.text != ")") {
+                    SettingsData.zoom-by-key(e.text == "0" || e.text == ")" ? 0 : e.text == "-" || e.text == "_" ? -1 : 1);
+                }
+                return accept;
+            }
             // The lyrics' text size a step larger or smaller (Ctrl+= or Ctrl++, Ctrl+-), while
             // lyrics show. Not under a menu or a dialog.
             if e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta && (e.text == "=" || e.text == "+" || e.text == "-") {

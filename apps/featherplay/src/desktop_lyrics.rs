@@ -510,6 +510,11 @@ pub fn set_turning(length: Option<std::time::Duration>) {
 }
 
 /// The theme flipped: the strip takes the panel's inks for it.
+/// The whole-window zoom changed (Settings > Accessibility): the strip follows.
+pub fn zoom_changed() {
+    with_strip(|strip| i_slint_backend_winit::apply_zoom(strip.ui.window()));
+}
+
 pub fn theme_changed(ctx: &Ctx) {
     let Some(main) = ctx.window() else { return };
     with_strip(|strip| {

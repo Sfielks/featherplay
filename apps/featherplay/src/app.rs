@@ -1350,6 +1350,9 @@ fn run_window(
 ) -> Result<(), String> {
     let hotkeys = settings.hotkeys.clone();
     let saved_place = settings.main_window;
+    let reduce_motion = settings.reduce_motion;
+    // Before any window is made: each opens at the zoom (Settings > Accessibility).
+    pages::settings::zoom_at_start(settings.zoom);
     pages::settings::read_at_start(settings);
     // Before the window is made: its attributes are set then.
     crate::autostart::prepare(start);
@@ -1365,7 +1368,7 @@ fn run_window(
     i_slint_renderer_skia::gpu_for_new_windows(false);
     let ui = ui?;
     ui.global::<Theme>()
-        .set_motion(window::animations_enabled());
+        .set_motion(reduce_motion.motion(window::animations_enabled()));
     wheel::install(&ui);
     let covers = Covers::new(
         catalog.runtime().clone(),

@@ -8,6 +8,13 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Added
 
+- **Accessibility** in Settings > Window: whole-window **Zoom** from 80% to 150%
+  (`Ctrl+Shift+=`, `Ctrl+Shift+-`, `Ctrl+Shift+0`; the mini player, desktop lyrics and quick
+  search follow, and the window keeps its size on screen), a **Reduce motion** switch (System,
+  On, Off) over Windows' animation effects, a **High contrast** theme (dark and light, every
+  text level 7:1, also in the Theme gallery), and **Mono** and left/right **Balance** on the
+  master bus, so on Play on's speakers too. Screen readers announce song changes and toasts.
+
 - **Playlist tools** on every playlist: Find (Ctrl+F; title, artist and album, the match lit,
   "2 of 24") and a sort pill (Custom order, Title, Artist, Date added, which then shows in the
   album's column) under the header; dragging works in your own, in Custom order with Find

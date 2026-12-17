@@ -231,6 +231,8 @@ pub const PAGES: &[&str] = &[
     "settings-search-cross",
     "settings-search-volume",
     "settings-search-dark",
+    // Window's Accessibility card alone: every row of it is found by "accessibility".
+    "settings-search-accessibility",
     "settings-search-none",
     // The cards' expanders found: "fade" with the sleep timer on opens it on its Fade out;
     // "tray" finds the close button's row by its line; "keep playing" by a choice in its
@@ -664,6 +666,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "settings-search-cross"
         | "settings-search-volume"
         | "settings-search-dark"
+        | "settings-search-accessibility"
         | "settings-search-none"
         | "settings-search-fade"
         | "settings-search-tray"

@@ -20,6 +20,8 @@
 //!   (`window::restored_bounds`). Elsewhere only a window on screen and not maximised says
 //!   where it is, so a maximised one keeps the bounds saved before it, and Wayland, which tells
 //!   no app where its windows are, keeps the size alone (the compositor places it).
+//! - **Zoom** (Settings > Accessibility): the place is kept in the desktop's logical pixels,
+//!   without the zoom, so a start at another zoom opens the window at the same size on screen.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -75,7 +77,7 @@ pub fn restore(ui: &AppWindow) -> bool {
         return false;
     };
     let w = ui.window();
-    w.set_size(LogicalSize::new(open.size.0 as f32, open.size.1 as f32));
+    w.set_size(unzoomed(open.size));
     if let Some((x, y)) = open.position {
         w.set_position(PhysicalPosition::new(x, y));
         ASKED.set(Some((x, y)));
@@ -87,7 +89,7 @@ pub fn restore(ui: &AppWindow) -> bool {
     if open.maximised {
         if cfg!(windows) {
             if let Some(max) = rules::maximised(&open, &monitors, frame(), window::frame_insets) {
-                w.set_size(LogicalSize::new(max.size.0 as f32, max.size.1 as f32));
+                w.set_size(unzoomed(max.size));
                 w.set_position(PhysicalPosition::new(max.position.0, max.position.1));
                 NORMAL.set(Some(max.normal));
             }
@@ -116,7 +118,7 @@ pub fn opening_scale(
     monitors: &[Monitor],
 ) -> Option<f32> {
     let (min, _) = layout(ui);
-    rules::opening_scale(saved, monitors, min, frame())
+    rules::opening_scale(saved, monitors, min, frame()).map(|s| s * zoom() as f32)
 }
 
 /// The main window has been made (its handle is known), hidden: one to open maximised is
@@ -268,7 +270,7 @@ fn current(ctx: &Ctx, ui: &AppWindow, quitting: bool) -> Option<WindowPlace> {
             width: preferred.0,
             height: preferred.1,
             position: None,
-            scale: f64::from(w.scale_factor()),
+            scale: f64::from(w.scale_factor()) / zoom(),
             maximised: true,
             monitor: None,
         });
@@ -286,7 +288,7 @@ fn current(ctx: &Ctx, ui: &AppWindow, quitting: bool) -> Option<WindowPlace> {
     Some(rules::place_of(
         position,
         (size.width, size.height),
-        w.scale_factor(),
+        w.scale_factor() / zoom() as f32,
         false,
         &monitors,
     ))
@@ -306,20 +308,32 @@ fn as_asked(at: (i32, i32)) -> (i32, i32) {
     (at.0 - dx, at.1 - dy)
 }
 
-/// The window's least and preferred inner size, logical pixels, as its layout says
-/// (`ui/app.slint`).
+/// The window's least and preferred inner size, the desktop's logical pixels (the zoom's
+/// included), as its layout says (`ui/app.slint`).
 fn layout(ui: &AppWindow) -> ((f64, f64), (f64, f64)) {
     let component = WindowInner::from_pub(ui.window()).component();
     let component = ItemTreeRc::borrow_pin(&component);
     let h = component.as_ref().layout_info(Orientation::Horizontal);
     let v = component.as_ref().layout_info(Orientation::Vertical);
+    let z = zoom();
     (
-        (f64::from(h.min), f64::from(v.min)),
+        (f64::from(h.min) * z, f64::from(v.min) * z),
         (
-            f64::from(h.preferred_bounded()),
-            f64::from(v.preferred_bounded()),
+            f64::from(h.preferred_bounded()) * z,
+            f64::from(v.preferred_bounded()) * z,
         ),
     )
+}
+
+/// The whole window's zoom (Settings > Accessibility): a Slint logical pixel in the desktop's.
+fn zoom() -> f64 {
+    f64::from(i_slint_backend_winit::zoom())
+}
+
+/// A size in the desktop's logical pixels as the window's own (Slint's, the zoom's out).
+fn unzoomed(size: (f64, f64)) -> LogicalSize {
+    let z = zoom();
+    LogicalSize::new((size.0 / z) as f32, (size.1 / z) as f32)
 }
 
 /// The frame round the window at scale 1, logical pixels.

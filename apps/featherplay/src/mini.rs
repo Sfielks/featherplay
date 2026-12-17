@@ -850,6 +850,13 @@ fn dismiss(why: &str) {
 /// The theme flipped (`follow::theme_changed`, once the main window's switch has started):
 /// the open mini player takes the new theme with the switch where the main window has it,
 /// its border too, rather than at the player's next change.
+/// The whole-window zoom changed (Settings > Accessibility): the mini player follows.
+pub fn zoom_changed() {
+    if let Some(mini) = MINI.with_borrow(Clone::clone) {
+        i_slint_backend_winit::apply_zoom(mini.ui.window());
+    }
+}
+
 pub fn theme_changed(ctx: &Rc<Ctx>) {
     let Some(mini) = MINI.with_borrow(Clone::clone) else {
         return;

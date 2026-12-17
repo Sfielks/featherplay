@@ -108,6 +108,8 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
     SETTINGS.with(|s| s.borrow_mut().colour_theme = theme);
     ui.global::<SettingsData>()
         .set_colour_theme(colour_theme_index(theme));
+    ui.global::<SettingsData>()
+        .set_high_contrast(theme.high_contrast());
     palettes::apply(&ui, theme);
     show_theme_note(&ui.global::<SettingsData>());
     apply_theme(ctx, SETTINGS.with(|s| s.borrow().theme));
@@ -135,7 +137,7 @@ pub fn apply_colour_theme(ctx: &Ctx, theme: ColourTheme) {
 
 /// A colour theme picked. From the Default to a theme, the accent becomes the theme's own
 /// (`theme_accent`); the user's accent stays as it is, and shows again under the Default.
-fn pick_colour_theme(ctx: &Rc<Ctx>, theme: ColourTheme) {
+pub(super) fn pick_colour_theme(ctx: &Rc<Ctx>, theme: ColourTheme) {
     let (was, theme_accent) = SETTINGS.with(|s| {
         let s = s.borrow();
         (s.colour_theme, s.theme_accent)

@@ -1,0 +1,114 @@
+//! Settings › Window › Accessibility: Zoom by its buttons and by Ctrl+Shift+= and 0, Reduce
+//! motion over the desktop's switch, High contrast picking the theme for the appearance shown,
+//! Mono, and the balance slider by the screen reader's increment, each saved.
+
+use featherplay::controller::{AccountAction, Action, Change};
+use featherplay::snapshot::Scene;
+use featherplay::ui::{SettingsData, Theme};
+use featherplay_store::{ColourTheme, ReduceMotion};
+use i_slint_core::accessibility::AccessibilityAction;
+use i_slint_core::items::AccessibleRole;
+use slint::platform::{Key, WindowEvent};
+use slint::{ComponentHandle, SharedString};
+
+use crate::support::{self, label};
+
+/// Presses `keys` together, then lets them go.
+fn chord(scene: &Scene, keys: &[SharedString]) {
+    let w = scene.ui.window();
+    for k in keys {
+        w.dispatch_event(WindowEvent::KeyPressed { text: k.clone() });
+    }
+    for k in keys.iter().rev() {
+        w.dispatch_event(WindowEvent::KeyReleased { text: k.clone() });
+    }
+    scene.settle();
+}
+
+/// Flips the switch named `name` as a screen reader would.
+fn flip(scene: &Scene, name: &str) {
+    label::shown_where(scene, |item, l| {
+        l == name && item.accessible_role() == AccessibleRole::Switch
+    })
+    .into_iter()
+    .next()
+    .unwrap_or_else(|| panic!("no {name:?} switch"))
+    .accessible_action(&AccessibilityAction::Default);
+    scene.settle();
+}
+
+#[test]
+fn the_card_zooms_reduces_motion_and_sets_contrast_mono_and_balance() {
+    let scene = Scene::new(1920, 1600, true, false).expect("scene");
+    scene.open("settings").expect("settings");
+    scene.settle();
+    support::settle_settings(&scene);
+    label::press(&scene, "Window");
+    scene.settle();
+    scene.take_actions();
+    let data = scene.ui.global::<SettingsData>();
+    let theme = scene.ui.global::<Theme>();
+
+    label::press(&scene, "Zoom in");
+    scene.settle();
+    assert_eq!(data.get_zoom(), 110);
+    assert_eq!(i_slint_backend_winit::zoom(), 1.1);
+    let (ctrl, shift): (SharedString, SharedString) = (Key::Control.into(), Key::Shift.into());
+    chord(&scene, &[ctrl.clone(), shift.clone(), "=".into()]);
+    assert_eq!(data.get_zoom(), 120, "Ctrl+Shift+= zooms in");
+    chord(&scene, &[ctrl.clone(), shift.clone(), "0".into()]);
+    assert_eq!(data.get_zoom(), 100, "Ctrl+Shift+0 resets");
+    assert_eq!(i_slint_backend_winit::zoom(), 1.0);
+
+    theme.set_motion(true);
+    data.invoke_pick_reduce_motion(1);
+    scene.settle();
+    assert!(!theme.get_motion(), "Reduce motion On stops the motion");
+
+    let was_dark = theme.get_dark();
+    flip(&scene, "High contrast");
+    assert!(theme.get_high_contrast() && theme.get_themed() && data.get_high_contrast());
+    assert_eq!(theme.get_dark(), was_dark, "the appearance shown stays");
+
+    flip(&scene, "Mono");
+    assert!(data.get_mono());
+
+    let slider = label::shown_where(&scene, |item, l| {
+        l == "Balance" && item.accessible_role() == AccessibleRole::Slider
+    })
+    .into_iter()
+    .next()
+    .expect("the balance slider");
+    slider.accessible_action(&AccessibilityAction::Increment);
+    scene.settle();
+    assert_eq!(data.get_balance(), 1);
+
+    let saved: Vec<Change> = scene
+        .take_actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Account(AccountAction::Set(c)) => Some(c),
+            _ => None,
+        })
+        .collect();
+    let has = |want: &Change| {
+        saved
+            .iter()
+            .any(|c| format!("{c:?}") == format!("{want:?}"))
+    };
+    for want in [
+        Change::Zoom(110),
+        Change::Zoom(120),
+        Change::Zoom(100),
+        Change::ReduceMotion(ReduceMotion::On),
+        Change::ColourTheme(if was_dark {
+            ColourTheme::HighContrastDark
+        } else {
+            ColourTheme::HighContrastLight
+        }),
+        Change::Mono(true),
+        Change::Balance(1),
+    ] {
+        assert!(has(&want), "{want:?} not saved: {saved:?}");
+    }
+}

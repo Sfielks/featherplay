@@ -59,6 +59,7 @@ unsafe extern "system" fn D3DCompile(
 }
 
 mod accent_marks;
+mod accessibility;
 mod account_menu;
 mod account_picker;
 mod age_note;

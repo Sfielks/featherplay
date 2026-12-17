@@ -148,6 +148,10 @@ All off until you turn them on, except Match song volumes.
   through, in a slow turn.
 - Songs of one album played in order join with no gap, as on the record.
 - Playback speed from 0.5× to 2×, at the same pitch (Settings > Playback, and the bar).
+- **Mono** plays both channels in each ear, for one earbud or hearing on one side, and
+  **Balance** moves the sound toward the left or the right in steps of 10% (Settings > Window >
+  Accessibility). Both work on the master bus, so on speakers through Play on too, and glide in
+  over a few milliseconds rather than jumping.
 
 ## Fits into Windows
 
@@ -159,7 +163,8 @@ All off until you turn them on, except Match song volumes.
 - `Space` plays and pauses (outside text fields), `Ctrl+Left` and `Ctrl+Right` change song,
   `Ctrl+S` shuffles, `Ctrl+R` steps through Repeat, `Up` and `Down` set the volume, `Ctrl+B`
   folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+L` shows or hides lyrics, `Ctrl+=`
-  and `Ctrl+-` make them larger or smaller, `Ctrl+Shift+L` turns desktop lyrics on or off,
+  and `Ctrl+-` make them larger or smaller, `Ctrl+Shift+=` and `Ctrl+Shift+-` zoom the whole
+  window in or out (`Ctrl+Shift+0` back to 100%), `Ctrl+Shift+L` turns desktop lyrics on or off,
   `Alt+Up` and `Alt+Down` reorder selected songs in your own playlists, and `Alt+Left` and
   `Alt+Right` (or the mouse's side buttons) move between pages. `Ctrl+/` lists them all, and
   the player's buttons name theirs when you point at them.
@@ -229,12 +234,22 @@ All off until you turn them on, except Match song volumes.
   centre with bass in the middle and fading out well before the corners), and gives way to the
   bar's own when they come back.
   It reads the sound only while it draws: a song plays and the window shows.
+- **Accessibility** (Settings > Window): **Zoom** scales everything in featherplay from 80% to
+  150% in steps of 10 (also `Ctrl+Shift+=`, `Ctrl+Shift+-` and `Ctrl+Shift+0`, with a toast
+  saying the zoom): text, sidebar, rows and the player bar together, the mini player, the
+  desktop lyrics and the quick search with them. The window keeps its size on screen and lays
+  out again, so a large zoom on a small screen brings the narrow layouts. **Reduce motion**
+  (System, On, Off) overrides Windows' animation effects for featherplay: On keeps short fades
+  and drops movement and scaling, as the window does with them off. **High contrast** picks the
+  High contrast theme for the appearance shown (black and white, every text level 7:1 or more,
+  twice-as-strong edges and hover, a yellow or deep blue accent for marks and the focus ring);
+  both also sit in the Theme gallery. Screen readers announce each new song and each toast.
 - **Card size** (Compact, Standard or Large, in Settings > Window and in the view switch on
   Library's Playlists, Albums and Artists tabs) sets card density across Library, Search and artist discographies,
   adjusting column count to the window width.
 - **Themes** (Settings > Window > Theme; by [babaruh](https://github.com/babaruh),
   [#28](https://github.com/candygoogy/featherplay/pull/28)): Default, Catppuccin Mocha and
-  Latte, Dracula, Nord, and Gruvbox Dark and Light set every colour in the window, each light
+  Latte, Dracula, Nord, Gruvbox Dark and Light, and High contrast dark and light set every colour in the window, each light
   or dark as it is, with its own accent. Every text level and the accent stay at 4.5:1 on
   every surface; the song's cover still colours the player bar and Now playing, toned toward
   the theme. Your own themes are a TOML file each in the themes folder; see

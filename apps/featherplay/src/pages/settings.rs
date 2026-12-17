@@ -40,6 +40,7 @@ use crate::ui::{
 };
 use crate::{desktop_lyrics, follow, language, lyrics, shell, updates};
 
+mod accessibility;
 mod discord;
 mod local_api;
 mod lyrics_size;
@@ -52,6 +53,7 @@ mod sound;
 mod startup;
 mod window;
 
+pub use accessibility::{step_zoom, zoom_at_start};
 pub use discord::{Preview, PreviewTime, discord_changed, discord_preview, step_minutes};
 pub use local_api::{local_api_changed, mask, parse_port, show_local_api_for_snapshot};
 pub use lyrics_size::{pick_lyrics_size, reset_lyrics, show_lyrics_resettable};
@@ -624,6 +626,14 @@ pub fn init(ctx: &Rc<Ctx>) {
     let c = ctx.clone();
     data.on_pick_card_size(move |i| pick_card_size(&c, i));
     let c = ctx.clone();
+    data.on_step_zoom(move |step| accessibility::step_zoom(&c, step, false));
+    let c = ctx.clone();
+    data.on_zoom_by_key(move |step| accessibility::step_zoom(&c, step, true));
+    let c = ctx.clone();
+    data.on_pick_reduce_motion(move |i| accessibility::pick_reduce_motion(&c, i));
+    let c = ctx.clone();
+    data.on_pick_balance(move |b| accessibility::pick_balance(&c, b));
+    let c = ctx.clone();
     data.on_pick_bar_visualizer(move |i| pick_bar_visualizer(&c, i));
     let c = ctx.clone();
     data.on_open_colour_settings(move || open_colour_settings(&c));
@@ -870,6 +880,7 @@ fn show_shell(ctx: &Ctx) {
     show_translation_targets(ctx);
     show_lyrics_size(ctx, s.lyrics_size);
     show_card_size(ctx, s.card_size);
+    accessibility::show(ctx, &s);
     ui.global::<LibraryData>()
         .set_view(i32::from(s.library_list_view));
     data.set_bar_visualizer(bar_visualizer_index(s.bar_visualizer));
@@ -949,6 +960,7 @@ fn show(ctx: &Ctx) {
     data.set_backdrop(crate::backdrop::index(s.backdrop));
     data.set_frosted_glass(s.frosted_glass);
     show_card_size(ctx, s.card_size);
+    accessibility::show(ctx, &s);
     data.set_bar_visualizer(bar_visualizer_index(s.bar_visualizer));
     data.set_lyrics_effects(s.lyrics_effects);
     data.set_processor_draws(s.renderer == Renderer::Software);
@@ -1439,6 +1451,15 @@ fn toggled(ctx: &Rc<Ctx>, key: SettingKey, on: bool) {
             data.set_lyrics_word_timed(on);
             commit(ctx, Change::LyricsWordTimed(on));
             lyrics::setting_changed(ctx);
+            return;
+        }
+        SettingKey::HighContrast => {
+            data.set_high_contrast(on);
+            accessibility::high_contrast(ctx, on);
+            return;
+        }
+        SettingKey::Mono => {
+            accessibility::mono(ctx, on);
             return;
         }
     };

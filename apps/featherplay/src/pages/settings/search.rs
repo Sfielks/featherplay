@@ -41,10 +41,10 @@ pub const MAX_SUGGESTED: usize = 3;
 const SECTIONS: usize = 8;
 /// The cards by topic, in the page's order (`Topic.topic` in the .slint files), and the first
 /// card of each group, Home's included: Playback 0–5 (Listen together its last), Sound 6–7,
-/// Lyrics 8–10, Scrobbling 11–13 (Stats its last), Discord 14–16, Local API 17, Window 18–22,
-/// Home 23, Account 24.
-const TOPICS: usize = 25;
-const GROUP_LEADS: [usize; 9] = [0, 6, 8, 11, 14, 17, 18, 23, 24];
+/// Lyrics 8–10, Scrobbling 11–13 (Stats its last), Discord 14–16, Local API 17, Window 18–23
+/// (Accessibility 20), Home 24, Account 25.
+const TOPICS: usize = 26;
+const GROUP_LEADS: [usize; 9] = [0, 6, 8, 11, 14, 17, 18, 24, 25];
 
 /// The card row `id` is on.
 fn topic(id: SettingId) -> usize {
@@ -91,11 +91,12 @@ fn topic(id: SettingId) -> usize {
         | S::CardSize
         | S::Language
         | S::Accent => 19,
-        S::DrawWith => 20,
-        S::Notifications | S::Tooltips | S::SettingsInSuggestions => 21,
-        S::Shortcuts | S::Hotkeys | S::QuickSearch => 22,
-        S::HomeShortcuts | S::ShortcutSuggestions | S::ForgetSuggestions => 23,
-        S::Account | S::PlayHistory | S::CheckForUpdates | S::InstallUpdates | S::About => 24,
+        S::Zoom | S::ReduceMotion | S::HighContrast | S::Mono | S::Balance => 20,
+        S::DrawWith => 21,
+        S::Notifications | S::Tooltips | S::SettingsInSuggestions => 22,
+        S::Shortcuts | S::Hotkeys | S::QuickSearch => 23,
+        S::HomeShortcuts | S::ShortcutSuggestions | S::ForgetSuggestions => 24,
+        S::Account | S::PlayHistory | S::CheckForUpdates | S::InstallUpdates | S::About => 25,
     }
 }
 
@@ -729,6 +730,45 @@ fn table() -> Vec<Row> {
             tr!("search keywords" => "colour, color"),
         ),
         row(
+            SettingId::Zoom,
+            6,
+            tr!("Zoom"),
+            &[],
+            tr!("search keywords" => "zoom, scale, size, bigger, smaller, larger, text size, accessibility, low vision"),
+        ),
+        row(
+            SettingId::ReduceMotion,
+            6,
+            tr!("Reduce motion"),
+            &[
+                tr!("reduce motion" => "System"),
+                tr!("reduce motion" => "On"),
+                tr!("reduce motion" => "Off"),
+            ],
+            tr!("search keywords" => "animation, animations, motion, movement, vestibular, accessibility"),
+        ),
+        row(
+            SettingId::HighContrast,
+            6,
+            tr!("High contrast"),
+            &[],
+            tr!("search keywords" => "contrast, colours, colors, black, white, theme, accessibility, low vision"),
+        ),
+        row(
+            SettingId::Mono,
+            6,
+            tr!("Mono"),
+            &[],
+            tr!("search keywords" => "mono, stereo, one ear, earbud, hearing, channels, accessibility, sound"),
+        ),
+        row(
+            SettingId::Balance,
+            6,
+            tr!("Balance"),
+            &[],
+            tr!("search keywords" => "balance, left, right, pan, stereo, hearing, ear, accessibility, sound"),
+        ),
+        row(
             SettingId::DrawWith,
             6,
             tr!("Draw with"),
@@ -1211,6 +1251,22 @@ impl View {
             S::Accent => tr!(
                 "From the cover takes the colour of the song that's playing, and a plain grey when the art has none."
             ),
+            S::Zoom => tr!(
+                "Makes everything in featherplay larger or smaller. Ctrl+Shift+= and Ctrl+Shift+− zoom too; Ctrl+Shift+0 resets."
+            ),
+            S::ReduceMotion if win => tr!(
+                "On keeps short fades and drops movement and scaling. System follows Windows' animation effects."
+            ),
+            S::ReduceMotion => tr!(
+                "On keeps short fades and drops movement and scaling. System follows your desktop's animations."
+            ),
+            S::HighContrast => tr!(
+                "Black and white with strong edges and a bright focus ring. Light or dark follows Appearance."
+            ),
+            S::Mono => tr!(
+                "Plays both channels in each ear, for one earbud or hearing on one side. Speakers too."
+            ),
+            S::Balance => tr!("Moves the sound toward the left or the right."),
             S::DrawWith => {
                 tr!("Graphics card scrolls and animates most smoothly. Processor uses less memory.")
             }
