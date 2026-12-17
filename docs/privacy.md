@@ -95,7 +95,7 @@ token and your proxy's user name and password are kept in Windows Credential Man
 
 | | Windows | Linux |
 |---|---|---|
-| Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue, scrobbles waiting to be sent, the lyrics' timing and picks per song | `%APPDATA%\featherplay` | `~/.config/featherplay` |
+| Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue, scrobbles waiting to be sent, the lyrics' timing and picks per song, the artists you blocked | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
 | Covers, the library's pages, the helpers, quick search's last picks (on Windows, compiled GPU shaders and the sign-in window's data too) | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |

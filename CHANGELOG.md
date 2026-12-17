@@ -15,6 +15,16 @@ Notable changes to featherplay, newest first. The format follows
   text level 7:1, also in the Theme gallery), and **Mono** and left/right **Balance** on the
   master bus, so on Play on's speakers too. Screen readers announce song changes and toasts.
 
+- **Listening filters**: Block artist in the song menu and the artist page's ⋯ menu, with an
+  Undo toast, and Skip explicit songs (off by default) in Settings > Playback > What plays.
+  Moving on (a song's end, Next, radio and autoplay, Up next, playlists) passes over the
+  songs whose main artist is blocked, or explicit ones with the switch on, as it passes over
+  disliked songs; lists show them dimmed, saying why on hover, and a song you pick still
+  plays. A radio whose next batch is all filtered stops rather than fetching more. Blocked
+  artists lists them to unblock; they're kept in `filters.json`, on this PC only. A guest in
+  a Listen together room sits out the host's song by an artist they blocked. Songs now carry
+  YouTube Music's explicit badge from lists, search, albums and the radio panel.
+
 - **Playlist tools** on every playlist: Find (Ctrl+F; title, artist and album, the match lit,
   "2 of 24") and a sort pill (Custom order, Title, Artist, Date added, which then shows in the
   album's column) under the header; dragging works in your own, in Custom order with Find

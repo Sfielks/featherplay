@@ -121,6 +121,12 @@ Every feature, with its keys and where its setting is. The
 - "Not for me" skips a song and dislikes it on YouTube Music; press it again to take the
   dislike off. Disliked songs are passed over when the queue moves on, but play when you pick
   one (Skip songs I've disliked, in Settings > Playback).
+- Block artist, in a song's menu or the artist page's ⋯ menu (with Undo), skips the songs
+  where that artist is the main one, never a featured credit, in radio, autoplay, Up next and
+  playlists; lists show them dimmed, and a song you pick still plays. Skip explicit songs
+  does the same for songs YouTube Music marks explicit. Both are in Settings > Playback >
+  What plays, where Blocked artists lists them to unblock. Nothing is sent to YouTube. In a
+  Listen together room, a guest sits out the host's song by an artist they blocked.
 - Songs YouTube won't play right now show dimmed, say why when you point at them, and are
   skipped, with one notice for the queue.
 - If the output device you picked goes away, playback pauses and moves to the default one;
