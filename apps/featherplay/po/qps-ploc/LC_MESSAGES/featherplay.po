@@ -3628,6 +3628,10 @@ msgstr "[Listen together isn't available right now]"
 msgid "Waiting for {} to come back…"
 msgstr "[Waiting for {} to come back…]"
 
+#: src/together.rs:412
+msgid "Waiting for {} to come back… {}"
+msgstr "[Waiting for {} to come back… {}]"
+
 #: src/together.rs:315
 msgid "You, host"
 msgstr "[You, host]"

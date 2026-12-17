@@ -2,7 +2,8 @@
 //! reached: the scene keeps the actions): Start a room opens the share sheet; Join a room looks
 //! the code up and joins only from the confirm, which ignores a second link while open; the
 //! pill opens the room's details, where the host removes someone and locks the room; a guest
-//! of a room only the host controls has no Previous or Next.
+//! of a room only the host controls has no Previous or Next; while the host is away, the
+//! details count its wait down.
 
 use featherplay::app;
 use featherplay::controller::{
@@ -59,6 +60,7 @@ fn room(host: bool, you: &str, members: Vec<Member>, control: Control) -> Togeth
             ..RoomSettings::default()
         },
         host_away: false,
+        host_due: None,
         following: true,
         catching_up: false,
         sitting_out: None,
@@ -230,6 +232,31 @@ fn the_pill_opens_the_details_where_the_host_removes_and_locks() {
 }
 
 /// The bar's button named `name` shows (the window is 800 px tall, the bar at its foot).
+/// The relay's wait for a host who dropped, counted down in the details from the moment the
+/// controller kept (each `away-tick`, which their timer sends once a second while open).
+#[test]
+fn the_details_count_the_hosts_wait_down() {
+    let scene = playing();
+    let members = vec![member("m1", "Alex", true), member("m2", "Tess", false)];
+    let mut view = room(false, "m2", members, Control::Host);
+    view.host_away = true;
+    view.host_due = Some(std::time::Instant::now() + std::time::Duration::from_millis(1200));
+    show(&scene, view);
+    click(&scene, "Listen together");
+    let together = scene.ui.global::<Together>();
+    assert!(together.get_details_open() && together.get_host_away());
+    assert_eq!(
+        together.get_summary().as_str(),
+        "Waiting for Alex to come back… 0:02"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    together.invoke_away_tick();
+    assert_eq!(
+        together.get_summary().as_str(),
+        "Waiting for Alex to come back… 0:00"
+    );
+}
+
 fn in_bar(scene: &Scene, name: &str) -> bool {
     label::rects(scene, name).iter().any(|r| r.origin.y > 640.0)
 }

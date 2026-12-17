@@ -326,6 +326,7 @@ export class Room extends DurableObject<Env> {
       members: this.members(),
       settings: meta.settings,
       state: meta.state ? { ...meta.state, age_ms: Date.now() - meta.stateAt } : null,
+      host_grace_ms: await this.hostGrace(asHost),
     });
     this.broadcast({ type: "members", members: this.members() }, server);
     return new Response(null, { status: 101, webSocket: client_ });
@@ -478,6 +479,13 @@ export class Room extends DurableObject<Env> {
     await this.gone(ws, ws.deserializeAttachment() as Member);
   }
 
+  /** While no host is here: how long until the alarm ends the room (`host_gone`), in ms. */
+  private async hostGrace(asHost: boolean): Promise<number | undefined> {
+    if (asHost || this.host()) return undefined;
+    const at = await this.ctx.storage.getAlarm();
+    return at === null ? undefined : Math.max(0, at - Date.now());
+  }
+
   /** `ws` (`me`) left or dropped: tell the others, and wait for a host or the empty room. */
   private async gone(ws: WebSocket, me: Member) {
     if (me.gone) return;
@@ -488,7 +496,7 @@ export class Room extends DurableObject<Env> {
     }
     this.broadcast({ type: "members", members: this.members(ws) }, ws);
     if (me.host && !this.host(ws)) {
-      this.broadcast({ type: "host_away" }, ws);
+      this.broadcast({ type: "host_away", grace_ms: HOST_GRACE_MS }, ws);
       await this.ctx.storage.setAlarm(Date.now() + HOST_GRACE_MS);
     }
   }

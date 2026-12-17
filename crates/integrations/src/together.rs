@@ -199,6 +199,9 @@ pub fn is_video_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// The longest wait for a host the app believes (the relay's is two minutes).
+pub const MAX_GRACE_MS: u64 = 15 * 60 * 1000;
+
 /// A song's length at most, and so a position's when the length isn't known (the relay's rule).
 pub const MAX_LENGTH_MS: u64 = 24 * 3600 * 1000;
 
@@ -318,6 +321,9 @@ pub struct Welcome {
     pub settings: RoomSettings,
     #[serde(default)]
     pub state: Option<RoomState>,
+    /// While the host is away: how long the relay still waits for it, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_grace_ms: Option<u64>,
 }
 
 /// What the relay sends.
@@ -349,8 +355,11 @@ pub enum RelayMsg {
         #[serde(default)]
         guests: u32,
     },
-    /// The host's connection dropped; the room waits two minutes for it.
-    HostAway,
+    /// The host's connection dropped; the room waits `grace_ms` for it (two minutes).
+    HostAway {
+        #[serde(default)]
+        grace_ms: Option<u64>,
+    },
     /// The room is over (`host_left`: the host ended it; `host_gone`: the host didn't come
     /// back; `idle`: nothing played for hours; `removed`: the host removed this person):
     /// the relay closes the socket next.
@@ -417,6 +426,7 @@ impl RelayMsg {
         Some(match self {
             RelayMsg::Welcome(mut w) => {
                 w.members = w.members.into_iter().map(Member::checked).collect();
+                w.host_grace_ms = w.host_grace_ms.map(|g| g.min(MAX_GRACE_MS));
                 w.state = match w.state {
                     Some(s) => Some(RoomState {
                         play: s.play.checked()?,
@@ -434,6 +444,9 @@ impl RelayMsg {
                 age_ms: s.age_ms,
             }),
             RelayMsg::CantPlay { ref track, .. } if !is_video_id(track) => return None,
+            RelayMsg::HostAway { grace_ms } => RelayMsg::HostAway {
+                grace_ms: grace_ms.map(|g| g.min(MAX_GRACE_MS)),
+            },
             other => other,
         })
     }
@@ -534,6 +547,17 @@ mod tests {
             Some(RelayMsg::Unknown)
         );
         assert_eq!(read_message("pong"), None);
+        assert_eq!(
+            read_message(r#"{"type":"host_away"}"#),
+            Some(RelayMsg::HostAway { grace_ms: None })
+        );
+        assert_eq!(
+            read_message(r#"{"type":"host_away","grace_ms":99999999999}"#)
+                .and_then(RelayMsg::checked),
+            Some(RelayMsg::HostAway {
+                grace_ms: Some(MAX_GRACE_MS)
+            })
+        );
         assert_eq!(
             read_message(r#"{"type":"control","from":"m2","action":"next"}"#),
             Some(RelayMsg::Control {

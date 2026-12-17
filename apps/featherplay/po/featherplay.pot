@@ -3628,6 +3628,10 @@ msgstr ""
 msgid "Waiting for {} to come back…"
 msgstr ""
 
+#: src/together.rs:412
+msgid "Waiting for {} to come back… {}"
+msgstr ""
+
 #: src/together.rs:315
 msgid "You, host"
 msgstr ""

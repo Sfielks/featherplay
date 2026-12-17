@@ -24,7 +24,8 @@
 //!
 //! The connection: lost, it's tried again for `RECONNECT` (the music keeps playing), then
 //! the room is "lost" and Rejoin tries once more. When the host goes, the relay waits two
-//! minutes for it; when the room ends, guests keep playing with the room's queue.
+//! minutes for it and says how long it still waits (`TogetherView::host_due`, which the window
+//! counts down); when the room ends, guests keep playing with the room's queue.
 
 use std::time::{Duration, Instant};
 
@@ -117,8 +118,11 @@ pub struct TogetherView {
     pub you: Option<String>,
     pub members: Vec<Member>,
     pub settings: RoomSettings,
-    /// The host's connection dropped: "Waiting for Alex to come back…".
+    /// The host's connection dropped: "Waiting for Alex to come back… 1:52".
     pub host_away: bool,
+    /// While the host is away: when the relay ends the room if it isn't back (as the relay
+    /// said it, so the window counts down without asking).
+    pub host_due: Option<Instant>,
     /// A guest: follows the host (false after their own Pause or picking other music: Catch
     /// up).
     pub following: bool,
@@ -616,6 +620,7 @@ impl Controller {
                         members: Vec::new(),
                         settings: RoomSettings::default(),
                         host_away: false,
+                        host_due: None,
                         following: true,
                         catching_up: false,
                         sitting_out: None,
@@ -746,6 +751,9 @@ impl Controller {
                     .map(|m| m.name.clone())
                     .collect();
                 room.view.host_away = room.view.host_away && !members.iter().any(|m| m.host);
+                if !room.view.host_away {
+                    room.view.host_due = None;
+                }
                 room.view.members = members;
                 self.together_show();
                 for name in joined {
@@ -822,9 +830,10 @@ impl Controller {
                     self.input(Input::Next);
                 }
             }
-            RelayMsg::HostAway => {
+            RelayMsg::HostAway { grace_ms } => {
                 if let Some(room) = self.together.room.as_mut() {
                     room.view.host_away = true;
+                    room.view.host_due = grace_ms.map(due_in);
                 }
                 self.together_show();
             }
@@ -866,6 +875,7 @@ impl Controller {
         room.view.host = host;
         room.view.you = Some(w.you);
         room.view.host_away = !w.members.iter().any(|m| m.host);
+        room.view.host_due = w.host_grace_ms.filter(|_| room.view.host_away).map(due_in);
         room.view.members = w.members;
         room.view.settings = w.settings;
         room.lost = None;
@@ -1253,6 +1263,11 @@ impl Controller {
     fn together_notice(&self, notice: TogetherNotice) {
         (self.ui.events)(UiEvent::TogetherNotice(notice));
     }
+}
+
+/// The moment `ms` from now.
+fn due_in(ms: u64) -> Instant {
+    Instant::now() + Duration::from_millis(ms)
 }
 
 fn refusal_notice(r: &Refusal) -> TogetherNotice {

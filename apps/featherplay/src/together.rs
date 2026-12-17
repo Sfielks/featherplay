@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use featherplay_core::tr;
 use featherplay_integrations::together::{Control, RoomSettings};
@@ -90,6 +90,8 @@ pub fn init(ctx: &Rc<Ctx>) {
     });
     let c = ctx.clone();
     t.on_name_committed(move |name| name_committed(&c, &name));
+    let c = ctx.clone();
+    t.on_away_tick(move || away_tick(&c));
     t.on_how_it_works(|| {
         if let Err(e) = featherplay_platform::open::url(PRIVACY) {
             log!("listen together: opening {PRIVACY}: {e}");
@@ -274,8 +276,9 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
     if view.host_away && !before.as_ref().is_some_and(|b| b.host_away) {
         toast::show(ctx, &tr!("Waiting for {} to come back…", host_name));
     }
-    let shown = texts(&view, &host_name);
+    let shown = texts(&view, &host_name, Instant::now());
     t.set_in_room(true);
+    t.set_host_away(view.host_away);
     t.set_phase(match view.phase {
         TogetherPhase::Connecting => 0,
         TogetherPhase::Open => 1,
@@ -330,6 +333,19 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
     t.set_people(ModelRc::new(VecModel::from(people)));
 }
 
+/// Once a second while the details show the host away: the wait counted down.
+fn away_tick(ctx: &Ctx) {
+    let Some(ui) = ctx.window() else { return };
+    let summary = SHOWN.with(|s| {
+        let shown = s.borrow();
+        let view = shown.view.as_ref()?;
+        Some(texts(view, &host_name(view), Instant::now()).summary)
+    });
+    if let Some(summary) = summary {
+        ui.global::<Together>().set_summary(summary.into());
+    }
+}
+
 /// The host's name as the room shows it ("Host" until the relay says).
 fn host_name(view: &TogetherView) -> String {
     view.members
@@ -368,7 +384,8 @@ struct Texts {
     sit_out: String,
 }
 
-fn texts(view: &TogetherView, host: &str) -> Texts {
+/// The words at `now` (the host's wait is counted down to it).
+fn texts(view: &TogetherView, host: &str, now: Instant) -> Texts {
     let n = view.members.len().max(1);
     let pill = match view.phase {
         TogetherPhase::Connecting => tr!("Connecting…").to_string(),
@@ -389,10 +406,14 @@ fn texts(view: &TogetherView, host: &str) -> Texts {
         (Control::Host, true) => tr!("Only you can pause and skip").to_string(),
         (Control::Host, false) => tr!("Only {} can pause and skip", first_name(host)),
     };
-    let summary = if view.host_away {
-        tr!("Waiting for {} to come back…", host)
-    } else {
-        tr!("{} listening · {}", n, who)
+    let summary = match view.host_due.filter(|_| view.host_away) {
+        Some(due) => tr!(
+            "Waiting for {} to come back… {}",
+            host,
+            minutes(due.saturating_duration_since(now))
+        ),
+        None if view.host_away => tr!("Waiting for {} to come back…", host),
+        None => tr!("{} listening · {}", n, who),
     };
     let sit_out = match view.sitting_out {
             Some(SitOut::Looking) => {
@@ -410,6 +431,12 @@ fn texts(view: &TogetherView, host: &str) -> Texts {
         summary,
         sit_out,
     }
+}
+
+/// A wait as "1:52" (whole seconds, rounded up, so it reads 0:00 only at its end).
+fn minutes(left: Duration) -> String {
+    let secs = left.as_millis().div_ceil(1000);
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 /// The room's news: the confirm, the Join box's error, or a toast.
@@ -514,6 +541,7 @@ pub fn snapshot(ctx: &Rc<Ctx>, which: &str) {
         members: vec![member("m1", "Tess", true)],
         settings: RoomSettings::default(),
         host_away: false,
+        host_due: None,
         following: true,
         catching_up: false,
         sitting_out: None,
@@ -590,7 +618,17 @@ fn ask_for_snapshot(ctx: &Rc<Ctx>, host: &str, members: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clip_name, initial};
+    use std::time::Duration;
+
+    use super::{clip_name, initial, minutes};
+
+    #[test]
+    fn the_hosts_wait_counts_down_in_minutes_and_seconds() {
+        assert_eq!(minutes(Duration::from_secs(120)), "2:00");
+        assert_eq!(minutes(Duration::from_millis(151_200)), "2:32");
+        assert_eq!(minutes(Duration::from_millis(400)), "0:01");
+        assert_eq!(minutes(Duration::ZERO), "0:00");
+    }
 
     #[test]
     fn a_name_is_trimmed_and_cut_to_what_the_relay_keeps() {

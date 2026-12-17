@@ -39,9 +39,13 @@ export global Together {
     in property <string> pill-label;
     in property <[RoomPerson]> people;
     // The details' head: "Your room" or "Alex's room", and "3 listening · Only you can pause
-    // and skip" (or "Waiting for Alex to come back…").
+    // and skip" (or "Waiting for Alex to come back… 1:52").
     in property <string> title;
     in property <string> summary;
+    // The host's connection dropped: while the details show it, `away-tick` once a second
+    // counts the summary's wait down (no timer otherwise).
+    in property <bool> host-away;
+    callback away-tick();
     // The room's settings (the host's).
     in property <bool> everyone;
     in property <bool> skip-unplayable;
@@ -375,6 +379,11 @@ export component RoomLayer inherits Rectangle {
             enter.running = false;
             root.entered = false;
         }
+    }
+    Timer {
+        interval: 1s;
+        running: root.open && Together.host-away;
+        triggered => { Together.away-tick(); }
     }
     enter := Timer {
         interval: 1ms;

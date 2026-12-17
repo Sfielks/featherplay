@@ -478,7 +478,12 @@ describe("ending", () => {
     const guest = await connect(code);
     await guest.next("welcome");
     host.ws.close(1001, "gone");
-    await guest.next("host_away");
+    expect((await guest.next("host_away")).grace_ms).toBe(120_000);
+    // Someone joining meanwhile hears how long the room still waits.
+    const late = await connect(code);
+    const grace = (await late.next("welcome")).host_grace_ms;
+    expect(grace).toBeGreaterThan(0);
+    expect(grace).toBeLessThanOrEqual(120_000);
     expect(await runDurableObjectAlarm(stub(code))).toBe(true);
     expect((await guest.next("ended")).reason).toBe("host_gone");
   });
