@@ -591,11 +591,22 @@ impl Scrobblers {
     /// The user saved `key` as their own: it's tried again, even if Last.fm refused it
     /// before (it may work again).
     pub fn forgive(&mut self, key: &str) {
-        let fp = fingerprint(key);
-        if self.refused.has(&fp) {
-            self.refused.keys.retain(|k| *k != fp);
-            self.refused.save();
+        self.forgive_fingerprint(&fingerprint(key));
+    }
+
+    /// Last.fm took the key with `fp` again (a sign-in's call): off the list, and if it's
+    /// the connected key's, its sender sends again. `true` when it was on the list.
+    pub fn forgive_fingerprint(&mut self, fp: &str) -> bool {
+        if !self.refused.has(fp) {
+            return false;
         }
+        self.refused.keys.retain(|k| k != fp);
+        self.refused.save();
+        let same = self.lastfm_key.as_ref().is_some_and(|(k, _)| k == fp);
+        if let Some(sender) = self.lastfm.as_mut().filter(|_| same) {
+            sender.refused = false;
+        }
+        true
     }
 
     /// The scrobbles waiting in Last.fm's queue while its key is refused; `None` when
@@ -934,6 +945,7 @@ mod tests {
         // Saved again as the user's own: off the list; the
         // built-in key stays on it. The file has fingerprints only.
         s.forgive(" user-key ");
+        assert!(!s.forgive_fingerprint(&fingerprint("user-key")), "already off");
         let stored = Refused::load(&paths);
         assert!(!stored.has(&fingerprint("user-key")));
         assert!(stored.has(&fingerprint("built-in")));
@@ -1078,6 +1090,10 @@ mod tests {
         // Refusing the active key stops retries, so the 5-min timer stays gated off.
         s.refuse(fingerprint("k"), KeySource::User, true);
         assert!(!s.has_pending(), "refused key does not schedule retries");
+
+        // Connect found the key working again: the queue is sent again.
+        assert!(s.forgive_fingerprint(&fingerprint("k")));
+        assert!(s.has_pending() && s.lastfm_waiting().is_none());
         let _ = std::fs::remove_dir_all(home);
     }
 }

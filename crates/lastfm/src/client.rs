@@ -52,16 +52,17 @@ impl fmt::Display for LastFmError {
 
 impl LastFmError {
     /// Last.fm refuses the API key itself, so no call with it can succeed: an invalid (10)
-    /// or suspended (26) key, an error that names the key or a paid plan, or HTTP 401, 402
-    /// or 403 without an error code. An invalid session key (9) isn't the API key: signing
-    /// in again fixes it. Today an unknown key gets HTTP 403 with
+    /// or suspended (26) key, or an error that names the key or a paid plan. An invalid
+    /// session key (9) isn't the API key: signing in again fixes it. Today an unknown key
+    /// gets HTTP 403 with
     /// `{"error":10,"message":"Invalid API key - You must be granted a valid key by last.fm"}`.
+    /// A bare HTTP 401 to 403 without Last.fm's error code isn't a refusal: a proxy's block
+    /// page or an edge rule answers that way, and it passes.
     pub fn is_key_refused(&self) -> bool {
         match self {
             Self::Api { code: 10 | 26, .. } => true,
             Self::Api { code: 9, .. } => false,
             Self::Api { message, .. } => names_key_or_plan(message),
-            Self::Status(status) => matches!(status, 401..=403),
             _ => false,
         }
     }
@@ -335,9 +336,6 @@ mod tests {
             api(4, "Paid tier required for API access"),
             api(8, "Payment required"),
             api(6, "Invalid api_key"),
-            LastFmError::Status(401),
-            LastFmError::Status(402),
-            LastFmError::Status(403),
         ] {
             assert!(e.is_key_refused(), "{e}");
         }
@@ -350,6 +348,10 @@ mod tests {
             api(6, "Track not found: a problem with the provided parameters"),
             LastFmError::Status(500),
             LastFmError::Status(429),
+            // A proxy's block page or an edge rule, not Last.fm.
+            LastFmError::Status(401),
+            LastFmError::Status(402),
+            LastFmError::Status(403),
             LastFmError::BadResponse("HTTP 200: not json".into()),
             LastFmError::NotSignedIn,
         ] {

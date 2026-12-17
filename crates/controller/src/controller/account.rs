@@ -14,8 +14,8 @@
 //!   A new sign-in starts on the session's own identity. Last.fm and ListenBrainz stay.
 //! - Last.fm: `get_token`, the approval page in the default browser, then `get_session`
 //!   when the user says they approved it; the key goes to `set_secret(LastfmSession)`. A key
-//!   Last.fm refused (`scrobbler::Refused`) isn't tried, and one it refuses now goes on that
-//!   list. When a connected built-in key is refused, the window says so until it reports it
+//!   Last.fm refused (`scrobbler::Refused`) gets no scrobbles, and one it refuses now goes
+//!   on that list; Connect asks once with it anyway, and a key that works again comes off. When a connected built-in key is refused, the window says so until it reports it
 //!   showed it (`UiEvent::LastfmKeyRefused`, `LastfmRefusalShown`).
 //! - Last.fm API settings: the user's own key and secret go to `set_secret(LastfmApiKey,
 //!   LastfmApiSecret)` and replace the build's (`scrobbler::pick_keys`). Saving or removing
@@ -184,6 +184,8 @@ pub(super) enum AccountMsg {
     LastfmSession(Result<(), (String, bool)>),
     /// Last.fm refused the key with this fingerprint, from this source, while signing in.
     LastfmKeyRefused(String, KeySource),
+    /// Last.fm took the key with this fingerprint while signing in: off the refused list.
+    LastfmKeyAccepted(String),
 }
 
 /// The account's own state in the controller.
@@ -410,6 +412,12 @@ impl Controller {
                 let refusal = self.scrobblers.refuse(fp, source, false);
                 self.key_refused(refusal);
             }
+            AccountMsg::LastfmKeyAccepted(fp) => {
+                if self.scrobblers.forgive_fingerprint(&fp) {
+                    log!("Last.fm: the API key refused before works again");
+                    self.refusal_notice();
+                }
+            }
             AccountMsg::LastfmSession(Err((why, keep))) => {
                 log!("Last.fm: no session: {why}");
                 if keep {
@@ -470,11 +478,11 @@ impl Controller {
                 return;
             };
             let fp = fingerprint(&keys.key);
-            if refused.contains(&fp) {
-                log!("Last.fm: the API key was refused before; not asking");
-                let why = key_refused_text(keys.source).into();
-                let _ = tx.send(Msg::Account(AccountMsg::LastfmToken(Err(why))));
-                return;
+            // A key refused before is asked once more on this click: what refused it may
+            // have passed (a proxy's block page, a key Last.fm restored).
+            let was_refused = refused.contains(&fp);
+            if was_refused {
+                log!("Last.fm: the API key was refused before; asking again");
             }
             let asked = async {
                 let client = LastFm::new(&keys.key, &keys.secret, None)?;
@@ -484,6 +492,9 @@ impl Controller {
             .await;
             let result = match asked {
                 Ok((url, token)) => {
+                    if was_refused {
+                        let _ = tx.send(Msg::Account(AccountMsg::LastfmKeyAccepted(fp)));
+                    }
                     let opened =
                         crate::task::blocking(move || featherplay_platform::open::url(&url))
                             .await

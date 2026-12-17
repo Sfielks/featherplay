@@ -204,6 +204,10 @@ Notable changes to featherplay, newest first. The format follows
   without Last.fm's own error code kept nothing before, and a recovering Last.fm could empty a
   day's offline queue in seconds. Such answers now keep the scrobbles queued, in order, for the
   next try five minutes later.
+- **A proxy's or firewall's block page no longer turns Last.fm off for good**: a bare HTTP
+  401 to 403 without Last.fm's own error code counted as Last.fm refusing the API key, and
+  with featherplay's built-in key nothing cleared it. Only Last.fm's own refusals count now,
+  and Connect asks Last.fm again with a key it refused before.
 
 ## [0.10.2] - 2026-12-14
 
