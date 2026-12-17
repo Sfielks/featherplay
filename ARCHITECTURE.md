@@ -671,7 +671,9 @@ featherplay. Three parts:
   sheet after Start a room, Join a room's box, and the confirm. `together.rs` fills the
   `Together` global from `UiEvent::Together` and turns `TogetherNotice` into toasts, the Join
   box's error or the confirm; the confirm drops further `Ask`s while it's open, so a page
-  opening links in a loop can't stack questions. A guest of a room only the host controls
+  opening links in a loop can't stack questions. In a room the tray menu has End the room or
+  Leave the room before Show featherplay (`together::tray_room`, the platform's `RoomMenu`),
+  as the room goes on with the window in the tray. A guest of a room only the host controls
   loses the bar's Shuffle, Previous, Next and Repeat (`Together.controls-hidden`), and
   following the host, Up next's Clear (the room sends its queue again); in a lost room they
   play alone, their controls back and their presses their own (`together_press`, and

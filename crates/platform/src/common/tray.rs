@@ -47,6 +47,9 @@ pub struct MenuState {
     pub desktop_lyrics: DesktopLyricsMenu,
     /// The sleep timer's submenu; `None` while its setting is off.
     pub sleep: Option<SleepMenu>,
+    /// While in a Listen together room: its entry, so a window closed to the tray still says
+    /// the room goes on, and leaves it.
+    pub room: Option<RoomMenu>,
     /// The language the labels are in (`i18n::selected`): a change sets the entries whose
     /// words never change otherwise, such as Quit.
     pub language: &'static str,
@@ -74,6 +77,22 @@ impl DesktopLyricsMenu {
     }
 }
 
+/// Listen together's entry while in a room: End the room for its host, else Leave the room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoomMenu {
+    pub host: bool,
+}
+
+impl RoomMenu {
+    pub fn label(self) -> &'static str {
+        if self.host {
+            tr!("End the room")
+        } else {
+            tr!("Leave the room")
+        }
+    }
+}
+
 /// What the sleep timer's submenu shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SleepMenu {
@@ -96,6 +115,8 @@ pub enum TrayChoice {
     DesktopLyrics,
     /// The shown strip locked (clicks go through it) or unlocked.
     LockDesktopLyrics,
+    /// Leave the Listen together room (the host ends it).
+    LeaveRoom,
     Show,
     Quit,
     /// The sleep timer's submenu: pause in 15, 30, 45 or 60 minutes, at the end of the song
@@ -111,7 +132,7 @@ pub enum TrayChoice {
 }
 
 impl TrayChoice {
-    const ALL: [TrayChoice; 17] = [
+    const ALL: [TrayChoice; 18] = [
         TrayChoice::PlayPause,
         TrayChoice::Previous,
         TrayChoice::Next,
@@ -119,6 +140,7 @@ impl TrayChoice {
         TrayChoice::NotForMe,
         TrayChoice::DesktopLyrics,
         TrayChoice::LockDesktopLyrics,
+        TrayChoice::LeaveRoom,
         TrayChoice::Show,
         TrayChoice::Quit,
         TrayChoice::Sleep15,
@@ -141,6 +163,7 @@ impl TrayChoice {
             TrayChoice::NotForMe => "not-for-me",
             TrayChoice::DesktopLyrics => "desktop-lyrics",
             TrayChoice::LockDesktopLyrics => "lock-desktop-lyrics",
+            TrayChoice::LeaveRoom => "leave-room",
             TrayChoice::Show => "show",
             TrayChoice::Quit => "quit",
             TrayChoice::Sleep15 => "sleep-15",

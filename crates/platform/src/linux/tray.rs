@@ -220,6 +220,10 @@ impl ksni::Tray for Item {
             }
             menu.push(MenuItem::Separator);
         }
+        if let Some(room) = self.state.room {
+            menu.push(item(TrayChoice::LeaveRoom, room.label(), true));
+            menu.push(MenuItem::Separator);
+        }
         menu.push(item(TrayChoice::Show, tr!("Show featherplay"), true));
         menu.push(item(TrayChoice::Quit, tr!("Quit"), true));
         menu

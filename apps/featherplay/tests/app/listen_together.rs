@@ -5,17 +5,19 @@
 //! locks the room; a guest of a room only the host controls has no Previous or Next, but has
 //! them back once the room is lost, whose details then say so; while the host is away, the
 //! details count its wait down; a guest sitting a song out is told when they rejoin, and why
-//! in a toast; a following guest's Up next has Save but no Clear. The pill shows left of the
-//! window buttons in every layout, over Up next and on Now playing too.
+//! in a toast; a following guest's Up next has Save but no Clear; in a room, the tray menu
+//! offers to end or leave it. The pill shows left of the window buttons in every layout, over
+//! Up next and on Now playing too.
 
-use featherplay::app;
 use featherplay::controller::{
     Action, SitOut, TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent,
 };
 use featherplay::snapshot::Scene;
 use featherplay::ui::{PlayOn, Toast, Together};
+use featherplay::{app, shell, together};
 use featherplay_integrations::together::socket::Peek;
 use featherplay_integrations::together::{Control, Member, RoomSettings};
+use featherplay_platform::tray::{RoomMenu, TrayChoice};
 use slint::{ComponentHandle, LogicalPosition};
 
 use crate::support::{self, label};
@@ -510,4 +512,39 @@ fn the_pill_shows_left_of_the_window_buttons_in_every_layout() {
     }
     frame.set_queue_open(false);
     frame.set_sidebar_collapsed(false);
+}
+
+/// In a room the tray menu has End the room (the host) or Leave the room, so a window closed
+/// to the tray still says the room goes on; the entry leaves it, and goes with the room.
+#[test]
+fn the_tray_menu_offers_to_end_or_leave_the_room_while_in_one() {
+    let scene = playing();
+    assert_eq!(together::tray_room(), None);
+    show(
+        &scene,
+        room(true, "m1", vec![member("m1", "Tess", true)], Control::Host),
+    );
+    assert_eq!(
+        together::tray_room().map(RoomMenu::label),
+        Some("End the room")
+    );
+    let guests = vec![member("m1", "Alex", true), member("m2", "Tess", false)];
+    show(&scene, room(false, "m2", guests, Control::Host));
+    assert_eq!(
+        together::tray_room().map(RoomMenu::label),
+        Some("Leave the room")
+    );
+
+    scene.take_actions();
+    shell::tray_choice(TrayChoice::LeaveRoom);
+    scene.settle();
+    let sent = scene.take_actions();
+    assert!(
+        sent.iter()
+            .any(|a| matches!(a, Action::Together(TogetherAction::Leave))),
+        "{sent:?}"
+    );
+    app::on_event(UiEvent::Together(None));
+    scene.settle();
+    assert_eq!(together::tray_room(), None);
 }

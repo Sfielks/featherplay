@@ -75,7 +75,8 @@ Notable changes to featherplay, newest first. The format follows
   every join asks "Join Alex's room?" first. In a room, a pill left of the window buttons
   shows who's listening, on every page, and opens the room's details: the people, Copy
   invite link, who can pause and skip, Remove someone, Lock the room, Skip songs someone
-  can't hear, End or Leave. A guest's Shuffle, Previous, Next and Repeat hide while only the
+  can't hear, End or Leave; the tray menu has End or Leave the room too, as the room goes on
+  with the window in the tray. A guest's Shuffle, Previous, Next and Repeat hide while only the
   host controls (and Up next's Clear while following the host), Now playing says when a
   sat-out song ends and, under Why?, why it's sat out, and a lost connection keeps the music
   playing with a Rejoin, the guest's own controls back meanwhile, and is tried again until

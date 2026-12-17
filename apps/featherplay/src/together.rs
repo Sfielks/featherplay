@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use featherplay_core::{tr, trn};
 use featherplay_integrations::together::{Control, RoomSettings};
+use featherplay_platform::tray::RoomMenu;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::app::Ctx;
@@ -23,7 +24,7 @@ use crate::controller::{
 };
 use crate::pages::settings;
 use crate::toast;
-use crate::ui::{PlayOn, RoomPerson, Together};
+use crate::ui::{PlayOn, Player, RoomPerson, Together};
 
 /// What friends read about the relay ("How it works").
 const PRIVACY: &str = "https://github.com/candygoogy/featherplay/blob/main/docs/privacy.md";
@@ -308,6 +309,7 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
         t.set_sit_out_line(SharedString::new());
         t.set_sat_out(false);
         t.set_rejoin_counting(false);
+        crate::shell::set_tray_menu(&ui.global::<Player>());
         return;
     };
     let was_host_away = SHOWN.with(|s| s.borrow().view.as_ref().is_some_and(|b| b.host_away));
@@ -381,6 +383,13 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
         .collect();
     t.set_people(ModelRc::new(VecModel::from(people)));
     SHOWN.with(|s| s.borrow_mut().view = Some(view));
+    crate::shell::set_tray_menu(&ui.global::<Player>());
+}
+
+/// The tray menu's room entry: End the room or Leave the room while in one, so a window
+/// closed to the tray still says the room goes on.
+pub fn tray_room() -> Option<RoomMenu> {
+    SHOWN.with(|s| s.borrow().view.as_ref().map(|v| RoomMenu { host: v.host }))
 }
 
 /// A countdown's moment, not reached yet: its timer runs until then.

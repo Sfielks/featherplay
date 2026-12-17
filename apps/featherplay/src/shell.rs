@@ -19,7 +19,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{ComponentHandle, Timer, TimerMode};
 
 use crate::app::{self, Ctx};
-use crate::controller::SleepAction;
+use crate::controller::{Action, SleepAction, TogetherAction};
 use crate::pages::settings;
 use crate::sleep;
 use crate::ui::Player;
@@ -293,6 +293,7 @@ pub fn tray_choice(choice: TrayChoice) {
         TrayChoice::NotForMe => crate::not_for_me::from_tray(&ctx),
         TrayChoice::DesktopLyrics => crate::desktop_lyrics::toggle(&ctx),
         TrayChoice::LockDesktopLyrics => crate::desktop_lyrics::toggle_lock(&ctx),
+        TrayChoice::LeaveRoom => ctx.send(Action::Together(TogetherAction::Leave)),
         TrayChoice::Show => app::show_window(&ctx),
         TrayChoice::Quit => ctx.quit(),
         TrayChoice::Sleep15 => sleep::from_tray(&ctx, SleepAction::Minutes(15)),
@@ -307,7 +308,8 @@ pub fn tray_choice(choice: TrayChoice) {
 }
 
 /// Sets the tray icon's menu for the main window's player: the song, Pause or Play, Like;
-/// the desktop lyrics' entries; and the sleep timer's submenu while its setting is on.
+/// the desktop lyrics' entries; the sleep timer's submenu while its setting is on; and in a
+/// Listen together room, End or Leave the room.
 pub fn set_tray_menu(player: &Player) {
     let state = MenuState {
         title: player.get_title().into(),
@@ -317,6 +319,7 @@ pub fn set_tray_menu(player: &Player) {
         liked: player.get_liked(),
         desktop_lyrics: crate::desktop_lyrics::menu_state(),
         sleep: sleep::menu(),
+        room: crate::together::tray_room(),
         language: featherplay_core::i18n::selected(),
     };
     INTEGRATIONS.with(|i| {

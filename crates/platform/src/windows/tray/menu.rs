@@ -2,7 +2,8 @@
 //! right click). A grey first line names the song, then Pause or Play, Previous, Next; Like
 //! (checked when liked) and Not for me; while its setting is on, the sleep timer's submenu;
 //! while lyrics are on, Desktop lyrics (checked while the strip shows) and, while it shows,
-//! Lock or Unlock desktop lyrics; Show featherplay and Quit. The labels follow the player
+//! Lock or Unlock desktop lyrics; in a Listen together room, End the room or Leave the room;
+//! Show featherplay and Quit. The labels follow the player
 //! (`TrayMenu::show`), and the menu opens in the taskbar's light or dark mode
 //! (`in_taskbar_mode`).
 
@@ -19,7 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCSTR, w};
 
-use crate::common::tray::{DesktopLyricsMenu, Labels, MenuState, SleepLabels, TrayChoice, labels};
+use crate::common::tray::{
+    DesktopLyricsMenu, Labels, MenuState, RoomMenu, SleepLabels, TrayChoice, labels,
+};
 use crate::windows::taskbar::light_taskbar;
 
 /// The menu and the entries whose labels follow the player.
@@ -43,6 +46,11 @@ pub struct TrayMenu {
     desktop_end: PredefinedMenuItem,
     /// The group as it's in the menu now.
     desktop_shown: RefCell<DesktopLyricsMenu>,
+    /// Listen together's entry and its separator, put in before Show featherplay while in a
+    /// room, and the room as it's in the menu now.
+    room: MenuItem,
+    room_end: PredefinedMenuItem,
+    room_shown: RefCell<Option<RoomMenu>>,
     show: MenuItem,
     quit: MenuItem,
     /// The language the fixed entries (Previous, Show featherplay, Quit…) are in.
@@ -84,6 +92,9 @@ impl TrayMenu {
             ),
             desktop_end: PredefinedMenuItem::separator(),
             desktop_shown: RefCell::new(DesktopLyricsMenu::default()),
+            room: item(TrayChoice::LeaveRoom, tr!("Leave the room"), true),
+            room_end: PredefinedMenuItem::separator(),
+            room_shown: RefCell::new(None),
             show: item(TrayChoice::Show, tr!("Show featherplay"), true),
             quit: item(TrayChoice::Quit, tr!("Quit"), true),
             language: RefCell::new(featherplay_core::i18n::selected()),
@@ -118,6 +129,7 @@ impl TrayMenu {
             self.show_language(s);
         }
         self.show_desktop_lyrics(s.desktop_lyrics);
+        self.show_room(s.room);
         let new = labels(s);
         // A click on Like flips the check by itself, whether or not the like then goes
         // through: the player has the last word.
@@ -162,6 +174,38 @@ impl TrayMenu {
         if let Some(label) = s.desktop_lyrics.lock_label() {
             self.lock.set_text(label);
         }
+        if let Some(room) = s.room {
+            self.room.set_text(room.label());
+        }
+    }
+
+    /// Puts Listen together's entry in, just before Show featherplay, or takes it out, and
+    /// sets its label.
+    fn show_room(&self, new: Option<RoomMenu>) {
+        let mut old = self.room_shown.borrow_mut();
+        if *old == new {
+            return;
+        }
+        match (old.is_some(), new) {
+            (true, None) => {
+                let _ = self.menu.remove(&self.room);
+                let _ = self.menu.remove(&self.room_end);
+            }
+            (false, Some(_)) => {
+                let at = self
+                    .menu
+                    .items()
+                    .iter()
+                    .position(|i| i.id() == self.show.id())
+                    .unwrap_or(0);
+                let _ = self.menu.insert_items(&[&self.room, &self.room_end], at);
+            }
+            _ => {}
+        }
+        if let Some(room) = new {
+            self.room.set_text(room.label());
+        }
+        *old = new;
     }
 
     /// Puts the desktop lyrics' group in or takes it out, and sets its check and lock label.
@@ -323,6 +367,53 @@ pub fn app_mode(light_taskbar: bool, high_contrast: bool) -> AppMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::tray::SleepMenu;
+
+    /// In a room, End the room (or Leave the room) comes just before Show featherplay, after
+    /// the sleep timer and desktop lyrics' groups, and goes with the room.
+    #[test]
+    fn the_rooms_entry_comes_before_show_featherplay_while_in_a_room() {
+        let menu = TrayMenu::new().expect("a menu");
+        let ids = |m: &TrayMenu| -> Vec<String> {
+            m.menu.items().iter().map(|i| i.id().0.clone()).collect()
+        };
+        let mut s = MenuState {
+            has_track: true,
+            desktop_lyrics: DesktopLyricsMenu {
+                offered: true,
+                on: true,
+                locked: false,
+            },
+            sleep: Some(SleepMenu::default()),
+            room: Some(RoomMenu { host: true }),
+            ..MenuState::default()
+        };
+        menu.show(&s);
+        let shown = ids(&menu);
+        let at = shown
+            .iter()
+            .position(|id| id == TrayChoice::LeaveRoom.id())
+            .expect("the room's entry");
+        assert_eq!(&shown[at + 2..], ["show", "quit"]);
+        assert!(
+            at > shown
+                .iter()
+                .position(|id| id == "lock-desktop-lyrics")
+                .unwrap()
+        );
+        assert_eq!(menu.room.text(), "End the room");
+
+        s.room = Some(RoomMenu { host: false });
+        menu.show(&s);
+        assert_eq!(menu.room.text(), "Leave the room");
+        assert_eq!(ids(&menu).len(), shown.len());
+
+        s.room = None;
+        menu.show(&s);
+        let left = ids(&menu);
+        assert_eq!(left.len(), shown.len() - 2);
+        assert!(!left.iter().any(|id| id == TrayChoice::LeaveRoom.id()));
+    }
 
     #[test]
     fn the_menu_follows_the_taskbar_unless_high_contrast_keeps_the_system_colours() {
