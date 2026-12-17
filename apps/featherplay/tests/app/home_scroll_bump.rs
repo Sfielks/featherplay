@@ -17,7 +17,11 @@
 //!
 //! Every pass down makes the rows again (the `ListView` drops the ones it scrolled past), so
 //! each frame keeps its cheapest of three passes, as the smoothness benchmark does; the next
-//! page loads in the first.
+//! page loads in the first. A frame where it starts loading or lands is held to what it costs
+//! over the same frame in the later passes (the same scroll, nothing loading): the page may
+//! start or land on a frame where a shelf enters, as heavy as two median frames on its own in
+//! a debug build, and which frame that is depends on when the answer comes, so on the
+//! machine's load.
 
 use crate::support;
 use crate::support::{cpu, home_at, quantile};
@@ -31,8 +35,8 @@ use slint::{ComponentHandle, LogicalPosition};
 /// for the present.
 const WORST_MS: f64 = 12.0;
 /// A frame where the next page starts loading or lands may cost at most this many median
-/// frames of the same pass, in any build.
-const MORE_TIMES_MEDIAN: f64 = 2.0;
+/// frames of the first pass over the same frame in the later passes, in any build.
+const MORE_OVER_MEDIANS: f64 = 1.0;
 /// Passes down Home.
 const PASSES: usize = 3;
 /// Wheel events a pass: 2 notches every 32 ms, past the end of the long Home.
@@ -85,10 +89,9 @@ fn scrolling_down_a_4k_home_has_no_bump() {
 
     let first = scroll_down(&scene, at);
     // The frames where the next page's row came or went.
-    let more: Vec<f64> = first
-        .windows(2)
-        .filter(|p| p[0].more != p[1].more)
-        .map(|p| p[1].cpu())
+    let more: Vec<usize> = (first.windows(2).enumerate())
+        .filter(|(_, p)| p[0].more != p[1].more)
+        .map(|(i, _)| i + 1)
         .collect();
     let first_painted: Vec<f64> = first
         .iter()
@@ -96,16 +99,22 @@ fn scrolling_down_a_4k_home_has_no_bump() {
         .map(Timed::cpu)
         .collect();
     let first_median = quantile(&first_painted, 0.5);
-    let mut cheapest: Vec<f64> = first.iter().map(Timed::cpu).collect();
     let painted: Vec<bool> = first.iter().map(|f| f.damaged > 0).collect();
+    // Each frame's cheapest in the later passes, where nothing loads.
+    let mut later = vec![f64::INFINITY; first.len()];
     for _ in 1..PASSES {
         // Back to the top, then down again.
         let _ = support::wheel_run(w, at, 20, 16.0);
         scene.settle();
-        for (best, f) in cheapest.iter_mut().zip(scroll_down(&scene, at)) {
+        for (best, f) in later.iter_mut().zip(scroll_down(&scene, at)) {
             *best = best.min(f.cpu());
         }
     }
+    let cheapest: Vec<f64> = (first.iter().zip(&later))
+        .map(|(f, l)| f.cpu().min(*l))
+        .collect();
+    // What the next page's frames cost over the same frames when nothing loads.
+    let over: Vec<f64> = more.iter().map(|&i| first[i].cpu() - later[i]).collect();
     let frames: Vec<f64> = cheapest
         .iter()
         .zip(&painted)
@@ -123,15 +132,16 @@ fn scrolling_down_a_4k_home_has_no_bump() {
     heaviest.sort_by(|a, b| b.1.total_cmp(&a.1));
     heaviest.truncate(6);
     println!(
-        "4K 150 % scroll down Home, ms of CPU a frame (cheapest of {PASSES} passes): median {median:.2}, p95 {:.2}, worst {worst:.2}, {} frames; first pass: median {first_median:.2}, next page {more:.2?}; heaviest (frame, ms) {heaviest:.2?}",
+        "4K 150 % scroll down Home, ms of CPU a frame (cheapest of {PASSES} passes): median {median:.2}, p95 {:.2}, worst {worst:.2}, {} frames; first pass: median {first_median:.2}, next page {:.2?}, over the later passes {over:.2?}; heaviest (frame, ms) {heaviest:.2?}",
         quantile(&frames, 0.95),
-        frames.len()
+        frames.len(),
+        more.iter().map(|&i| first[i].cpu()).collect::<Vec<_>>()
     );
     assert!(!more.is_empty(), "the scroll never asked for the next page");
-    for ms in &more {
+    for ms in &over {
         assert!(
-            *ms <= MORE_TIMES_MEDIAN * first_median,
-            "a frame where the next page loads or lands costs {ms:.2} ms, over {MORE_TIMES_MEDIAN} × the pass's median {first_median:.2}"
+            *ms <= MORE_OVER_MEDIANS * first_median,
+            "a frame where the next page loads or lands costs {ms:.2} ms over the same frame with nothing loading, over {MORE_OVER_MEDIANS} × the first pass's median {first_median:.2}"
         );
     }
     if !cfg!(debug_assertions) {
