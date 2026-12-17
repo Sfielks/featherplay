@@ -28,8 +28,9 @@
 //! bridge to the app (web messages and host objects off). Chromium encrypts the cookie
 //! values with the user's DPAPI key. Sign out deletes the whole profile.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::SyncSender;
 use std::time::Duration;
 
@@ -448,8 +449,11 @@ fn create_webview(
     let (ends_at, opens_here) = (page.ends_at, page.opens_here);
     let folder = HSTRING::from(profile.as_os_str());
     let browser_args = proxy.map(|p| format!("--proxy-server={p}"));
+    // `wait_for_async_operation` returns once its completion closure has run, on this thread
+    // (it pumps this thread's messages until then), so a cell hands over the result.
     let env = {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let got = Rc::new(Cell::new(None));
+        let tx = got.clone();
         CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
             // SAFETY: a null browser folder picks the installed runtime. `folder` is moved
             // into this closure, so the string its pointer reads outlives the call;
@@ -471,8 +475,9 @@ fn create_webview(
             }),
             Box::new(move |hr, env| {
                 hr?;
-                tx.send(env.ok_or_else(|| windows::core::Error::from(E_POINTER)))
-                    .ok();
+                tx.set(Some(
+                    env.ok_or_else(|| windows::core::Error::from(E_POINTER)),
+                ));
                 Ok(())
             }),
         )
@@ -482,13 +487,14 @@ fn create_webview(
                 format!("{e:?}")
             )
         })?;
-        rx.recv()
-            .map_err(|_| "WebView2 environment channel closed".to_string())?
+        got.take()
+            .ok_or_else(|| "WebView2 environment channel closed".to_string())?
     }
     .map_err(|e| format!("WebView2 environment: {e}"))?;
 
     let controller = {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let got = Rc::new(Cell::new(None));
+        let tx = got.clone();
         let env2 = env.clone();
         CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
             // SAFETY: `env2` is a live, reference-counted environment and `handler` a live
@@ -500,14 +506,13 @@ fn create_webview(
             }),
             Box::new(move |hr, c| {
                 hr?;
-                tx.send(c.ok_or_else(|| windows::core::Error::from(E_POINTER)))
-                    .ok();
+                tx.set(Some(c.ok_or_else(|| windows::core::Error::from(E_POINTER))));
                 Ok(())
             }),
         )
         .map_err(|e| format!("WebView2 controller: {e:?}"))?;
-        rx.recv()
-            .map_err(|_| "WebView2 controller channel closed".to_string())?
+        got.take()
+            .ok_or_else(|| "WebView2 controller channel closed".to_string())?
     }
     .map_err(|e| format!("WebView2 controller: {e}"))?;
 
