@@ -153,7 +153,9 @@ impl AppMenu {
     }
 
     /// Takes featherplay's entry and icons away, and the links' default if it names the entry.
-    /// Another app's entry stays.
+    /// Another app's entry stays. What adding made and is left empty goes too: the icon
+    /// folders, a `mimeapps.list` that named only featherplay, the desktop's cache of links'
+    /// handlers when it lists none.
     pub fn remove(&self) -> Result<(), String> {
         let file = self.entry_file();
         match fs::remove_file(&file) {
@@ -173,7 +175,28 @@ impl AppMenu {
             }
         }
         self.after_change(false);
+        if self.run_tools {
+            let cache = self.applications().join("mimeinfo.cache");
+            if fs::read_to_string(&cache).is_ok_and(|t| only_headers(&t)) {
+                let _ = fs::remove_file(cache);
+            }
+        }
+        self.remove_empty_folders();
         failed.map_or(Ok(()), Err)
+    }
+
+    /// The icon folders, and the applications folder, where they're empty now (`remove_dir`
+    /// leaves any that isn't).
+    fn remove_empty_folders(&self) {
+        if let Ok(sizes) = fs::read_dir(self.icons()) {
+            for size in sizes.flatten() {
+                let _ = fs::remove_dir(size.path().join("apps"));
+                let _ = fs::remove_dir(size.path());
+            }
+        }
+        let _ = fs::remove_dir(self.icons());
+        let _ = fs::remove_dir(self.data_home.join("icons"));
+        let _ = fs::remove_dir(self.applications());
     }
 
     /// Points featherplay's AppImage entry, if it's there, at `image` (it moved), and writes
@@ -351,17 +374,26 @@ fn starts(text: &str, image: &str) -> bool {
 }
 
 /// Removes featherplay's entry from the links' default in the `mimeapps.list` at `list`,
-/// leaving any other app it names; a file that doesn't name it isn't written.
+/// leaving any other app it names; a file that doesn't name it isn't written, and one left
+/// with nothing but group headers is deleted.
 fn forget_default(list: &Path) -> io::Result<()> {
     let text = match fs::read_to_string(list) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    if let Some(changed) = without_default(&text) {
-        fs::write(list, changed)?;
+    match without_default(&text) {
+        Some(changed) if only_headers(&changed) => fs::remove_file(list),
+        Some(changed) => fs::write(list, changed),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Whether a desktop file holds nothing but group headers, blank lines and comments.
+fn only_headers(text: &str) -> bool {
+    text.lines()
+        .map(str::trim)
+        .all(|l| l.is_empty() || l.starts_with('#') || (l.starts_with('[') && l.ends_with(']')))
 }
 
 /// `text` (a `mimeapps.list`) without featherplay's entry in any `x-scheme-handler/featherplay`

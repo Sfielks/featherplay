@@ -111,11 +111,26 @@ fn add_refresh_and_remove_leave_nothing_behind() {
     menu.remove().unwrap();
     assert_eq!(menu.state(moved), State::Off);
     assert_eq!(files(&menu.data_home), Vec::<String>::new());
+    assert!(
+        !menu.data_home.join("icons").exists(),
+        "no empty folders left"
+    );
     assert_eq!(
         fs::read_to_string(&list).unwrap(),
         "[Default Applications]\nx-scheme-handler/https=firefox.desktop\n"
     );
     menu.remove().unwrap();
+
+    // A list that named only featherplay goes with it.
+    menu.add(image, &dir).unwrap();
+    fs::write(
+        &list,
+        format!("[Default Applications]\nx-scheme-handler/featherplay={id}.desktop\n\n[Added Associations]\n"),
+    )
+    .unwrap();
+    menu.remove().unwrap();
+    assert!(!list.exists());
+    assert!(!menu.applications().exists());
     menu.remove_for_tests();
 }
 
