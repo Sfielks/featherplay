@@ -429,7 +429,7 @@ impl Controller {
         }
         let unfetched = !gone
             && s.started.is_some_and(|t| t.elapsed() >= FETCH_WITHIN)
-            && s.server.as_ref().is_some_and(|server| !server.fetched());
+            && s.server.as_ref().is_some_and(|server| server.fetches() == 0);
         if gone {
             log!("speakers: {} went away", s.renderer.name());
             self.leave_speaker(Some(LostWhy::Gone));

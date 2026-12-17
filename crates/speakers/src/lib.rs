@@ -16,6 +16,9 @@
 //!   transport's state, which the app polls while playing to notice the speaker going away)
 //!   and RenderingControl (the speaker's own volume).
 //!
+//! Every answer comes from a device on the network: only from private, link-local or
+//! loopback addresses, never through a redirect, and read up to a size cap.
+//!
 //! `Kind` leaves room for a second sort of speaker (Google Cast); only DLNA is built.
 
 mod description;
@@ -35,6 +38,8 @@ pub use soap::Format;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 /// The largest device description read.
 const MAX_DESCRIPTION: usize = 256 * 1024;
+/// The largest SOAP answer read: they hold a value or two.
+const MAX_ANSWER: usize = 64 * 1024;
 
 /// What sort of speaker it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +187,9 @@ impl Renderer {
             .send()
             .await
             .map_err(unreachable)?;
-        let text = response.text().await.map_err(unreachable)?;
+        let text = read_capped(response, MAX_ANSWER)
+            .await
+            .map_err(|e| e.map_or(Error::Garbled, unreachable))?;
         match soap::parse_answer(&text) {
             Some(soap::Answer::Fault(code, text)) => Err(Error::Refused(code, text)),
             Some(answer) => Ok(answer),
@@ -191,18 +198,21 @@ impl Renderer {
     }
 }
 
-/// The client for speakers: straight to them, never through a proxy.
+/// The client for speakers: straight to them, never through a proxy, and never redirected
+/// (a redirect could point anywhere, this PC included).
 pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(REQUEST_TIMEOUT)
         .build()
         .unwrap_or_default()
 }
 
 /// Searches the network for media renderers (about 2.5 s) and reads their descriptions.
-/// Each one once, by name. A description whose host isn't the address that answered is
-/// passed over, so an answer can't send featherplay to fetch from elsewhere.
+/// Each one once, by name. A description whose host isn't the address that answered, or
+/// an answer from outside the local network, is passed over, so an answer can't send
+/// featherplay to fetch from elsewhere.
 pub async fn discover() -> Vec<Renderer> {
     let answers = match ssdp::search(ssdp::MEDIA_RENDERER).await {
         Ok(a) => a,
@@ -214,7 +224,7 @@ pub async fn discover() -> Vec<Renderer> {
     let http = client();
     let fetches: Vec<_> = answers
         .into_iter()
-        .filter(|(a, from)| location_host(&a.location) == Some(*from))
+        .filter(|(a, from)| on_lan(*from) && location_host(&a.location) == Some(*from))
         .map(|(a, from)| {
             let http = http.clone();
             tokio::spawn(async move {
@@ -239,15 +249,38 @@ pub async fn discover() -> Vec<Renderer> {
 
 async fn fetch_description(http: &reqwest::Client, location: &str) -> Option<String> {
     let response = http.get(location).send().await.ok()?;
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|n| n > MAX_DESCRIPTION as u64)
-    {
+    if !response.status().is_success() {
         return None;
     }
-    let bytes = response.bytes().await.ok()?;
-    (bytes.len() <= MAX_DESCRIPTION).then(|| String::from_utf8_lossy(&bytes).into_owned())
+    read_capped(response, MAX_DESCRIPTION).await.ok()
+}
+
+/// A response's body as text, if it is `max` bytes at most: read as it comes, so a device
+/// that sends on and on is cut off at `max`. `Err(None)`: it was longer.
+async fn read_capped(
+    mut response: reqwest::Response,
+    max: usize,
+) -> Result<String, Option<reqwest::Error>> {
+    if response.content_length().is_some_and(|n| n > max as u64) {
+        return Err(None);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(Some)? {
+        if body.len() + chunk.len() > max {
+            return Err(None);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// An address on the local network: private, link-local or this PC's own. Speakers are
+/// found there only.
+fn on_lan(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_link_local() || a.is_loopback(),
+        IpAddr::V6(a) => a.is_loopback() || a.is_unicast_link_local() || a.is_unique_local(),
+    }
 }
 
 /// The IP address a `LOCATION` URL names, if it names one.
@@ -272,6 +305,77 @@ mod tests {
         );
         assert_eq!(location_host("http://speaker.local/d.xml"), None);
         assert_eq!(location_host("nonsense"), None);
+    }
+
+    #[test]
+    fn only_local_addresses_are_on_the_lan() {
+        for ip in [
+            "192.168.1.20",
+            "10.0.0.5",
+            "172.31.82.190",
+            "169.254.3.4",
+            "127.0.0.1",
+            "fe80::1",
+            "fd00::5",
+        ] {
+            assert!(on_lan(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["203.0.113.9", "8.8.8.8", "100.64.0.1", "2001:db8::1"] {
+            assert!(!on_lan(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    /// A tiny HTTP server on loopback that gives every connection `answer`, then closes.
+    fn answering(answer: Vec<u8>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(&answer);
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed() {
+        let target = answering(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n<root/>".to_vec());
+        let redirect = answering(
+            format!("HTTP/1.1 302 Found\r\nLocation: {target}/d.xml\r\nContent-Length: 0\r\n\r\n")
+                .into_bytes(),
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let got = rt.block_on(fetch_description(&client(), &format!("{redirect}/d.xml")));
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn an_answer_past_the_cap_is_cut_off() {
+        // No length given: read until the cap, then given up on.
+        let mut answer = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        answer.extend(std::iter::repeat_n(b'x', MAX_ANSWER + 1));
+        let url = answering(answer);
+        let short = answering(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let http = client();
+            let long = http.get(&url).send().await.unwrap();
+            assert!(matches!(read_capped(long, MAX_ANSWER).await, Err(None)));
+            let short = http.get(&short).send().await.unwrap();
+            assert_eq!(
+                read_capped(short, MAX_ANSWER).await.ok().as_deref(),
+                Some("ok")
+            );
+        });
     }
 }
 

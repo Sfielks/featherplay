@@ -1,14 +1,15 @@
 //! The stream a speaker fetches: an HTTP/1.1 listener on the address that reaches it (not
 //! every interface), under a path with a random token, that answers `GET` and `HEAD` for
-//! that one path. Each `GET` takes the mix over (`listen`), so a renderer that probes and
-//! then connects again gets the sound on its second connection. Dropped, it stops listening.
+//! that one path (its token compared in constant time). Each `GET` takes the mix over
+//! (`listen`), so a renderer that probes and then connects again gets the sound on its
+//! second connection. Dropped, it stops listening and closes every connection it serves.
 
 use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener as StdListener, UdpSocket};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 
 use crate::soap::{FEATURES, Format};
 
@@ -28,12 +29,13 @@ use crate::soap::{FEATURES, Format};
 const MAX_CONNECTIONS: usize = 4;
 /// How long a client has to send a request's head.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// The largest request head read: hyper's smallest buffer.
+const MAX_HEAD: usize = 8 * 1024;
 
 /// Gives a new listener of the mix: chunks of 16-bit little-endian stereo PCM at 44.1 kHz.
 pub type Listen = Arc<dyn Fn() -> mpsc::Receiver<Bytes> + Send + Sync>;
 
-/// The running stream. Dropping it stops the listener; a renderer's open connection ends
-/// when the mix stops being sent to it.
+/// The running stream. Dropping it stops the listener and ends its connections.
 pub struct StreamServer {
     url: String,
     shared: Arc<Shared>,
@@ -59,7 +61,7 @@ impl StreamServer {
             path,
             format,
             listen,
-            fetched: AtomicBool::new(false),
+            fetches: AtomicU32::new(0),
         });
         let task = tokio::spawn(accept(listener, Arc::clone(&shared)));
         Ok(StreamServer { url, shared, task })
@@ -70,10 +72,14 @@ impl StreamServer {
         &self.url
     }
 
-    /// The stream has been fetched (a `GET` of its path). A speaker that says it plays but
-    /// never fetches is most likely kept off this PC by a firewall.
-    pub fn fetched(&self) -> bool {
-        self.shared.fetched.load(Ordering::Relaxed)
+    pub fn format(&self) -> Format {
+        self.shared.format
+    }
+
+    /// How many times the stream has been fetched (a `GET` of its path). A speaker that says
+    /// it plays but never fetches is most likely kept off this PC by a firewall.
+    pub fn fetches(&self) -> u32 {
+        self.shared.fetches.load(Ordering::Relaxed)
     }
 }
 
@@ -87,7 +93,7 @@ struct Shared {
     path: String,
     format: Format,
     listen: Listen,
-    fetched: AtomicBool,
+    fetches: AtomicU32,
 }
 
 /// The address of this PC that the system routes to `to` from: a UDP socket "connected"
@@ -109,9 +115,14 @@ fn token() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Takes connections until aborted; the connections are this task's own (`JoinSet`), so
+/// aborting it ends them too.
 async fn accept(listener: TcpListener, shared: Arc<Shared>) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let mut connections = JoinSet::new();
     loop {
+        // Reaps the finished ones, so the set holds only open connections.
+        while connections.try_join_next().is_some() {}
         let stream = match listener.accept().await {
             Ok((stream, from)) => {
                 log::info!("speakers: stream connection from {}", from.ip());
@@ -126,7 +137,7 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             continue;
         };
         let shared = Arc::clone(&shared);
-        tokio::spawn(async move {
+        connections.spawn(async move {
             let _slot = slot;
             let service = service_fn(move |req| {
                 let reply = answer(&req, &shared);
@@ -134,8 +145,10 @@ async fn accept(listener: TcpListener, shared: Arc<Shared>) {
             });
             let _ = http1::Builder::new()
                 .keep_alive(false)
+                .auto_date_header(false)
                 .timer(TokioTimer::new())
                 .header_read_timeout(HEAD_TIMEOUT)
+                .max_buf_size(MAX_HEAD)
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         });
@@ -150,7 +163,7 @@ fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
         *r.status_mut() = code;
         r
     };
-    if req.uri().path() != shared.path {
+    if !same(req.uri().path().as_bytes(), shared.path.as_bytes()) {
         return status(StatusCode::NOT_FOUND);
     }
     let head = match *req.method() {
@@ -166,7 +179,7 @@ fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
     let body = if head {
         Pcm::Empty
     } else {
-        shared.fetched.store(true, Ordering::Relaxed);
+        shared.fetches.fetch_add(1, Ordering::Relaxed);
         Pcm::Live {
             header: (format == Format::Wav).then(wav_header),
             chunks: (shared.listen)(),
@@ -187,6 +200,12 @@ fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
         features.parse().expect("a header"),
     );
     r
+}
+
+/// `a == b`, in a time that depends on their lengths only: the path's token can't be found
+/// a byte at a time by timing the answers.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// A WAV header for an endless stream: 16-bit stereo PCM at 44.1 kHz, its sizes the
@@ -323,7 +342,7 @@ mod tests {
         let mut wrong = String::new();
         get("/nope/stream.wav").read_to_string(&mut wrong).unwrap();
         assert!(wrong.starts_with("HTTP/1.1 404"), "{wrong}");
-        assert!(!server.fetched());
+        assert_eq!(server.fetches(), 0);
         let mut s = get(url.path());
         tx.blocking_send(Bytes::from_static(&[7, 0, 8, 0])).unwrap();
         drop(tx);
@@ -337,7 +356,49 @@ mod tests {
         );
         assert!(text.contains("RIFF"), "the header");
         assert!(got.windows(4).any(|w| w == [7, 0, 8, 0]), "the mix");
-        assert!(server.fetched());
+        assert_eq!(server.fetches(), 1);
         drop(server);
+    }
+
+    #[test]
+    fn paths_compare_whole() {
+        assert!(same(b"/ab/stream.wav", b"/ab/stream.wav"));
+        assert!(!same(b"/ab/stream.wav", b"/ac/stream.wav"));
+        assert!(!same(b"/ab", b"/ab/stream.wav"));
+        assert!(!same(b"", b"/"));
+    }
+
+    /// Stopping the stream closes a speaker's open connection, though the mix's sender
+    /// lives on (the engine holds it until its output moves back to a device).
+    #[test]
+    fn dropping_the_server_ends_open_connections() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (tx, rx) = mpsc::channel(4);
+        let rx = std::sync::Mutex::new(Some(rx));
+        let listen: Listen = Arc::new(move || {
+            rx.lock()
+                .unwrap()
+                .take()
+                .unwrap_or_else(|| mpsc::channel(1).1)
+        });
+        let server = rt
+            .block_on(async { StreamServer::start([127, 0, 0, 1].into(), Format::Wav, listen) })
+            .unwrap();
+        let url = reqwest::Url::parse(server.url()).unwrap();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", url.port().unwrap())).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(s, "GET {} HTTP/1.1\r\nHost: x\r\n\r\n", url.path()).unwrap();
+        let mut head = [0u8; 12];
+        s.read_exact(&mut head).unwrap();
+        assert_eq!(&head, b"HTTP/1.1 200");
+        drop(server);
+        let mut rest = Vec::new();
+        s.read_to_end(&mut rest)
+            .expect("the connection ends instead of hanging");
+        drop(tx);
     }
 }

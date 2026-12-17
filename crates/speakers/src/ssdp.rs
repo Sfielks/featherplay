@@ -16,6 +16,9 @@ pub const MEDIA_RENDERER: &str = "urn:schemas-upnp-org:device:MediaRenderer:1";
 const MX: u64 = 2;
 /// How often the search is sent: UDP may lose one.
 const SENDS: u32 = 2;
+/// The most devices one search takes: a home has a few; a device that answers again and
+/// again under new names doesn't get a description fetched for each.
+const MAX_ANSWERS: usize = 32;
 
 /// The search, as the spec words it.
 pub fn search_request(target: &str) -> String {
@@ -95,6 +98,7 @@ pub async fn search(target: &str) -> std::io::Result<Vec<(Answer, IpAddr)>> {
         match tokio::time::timeout_at(wake, socket.recv_from(&mut buf)).await {
             Ok(Ok((n, from))) => {
                 if let Some(answer) = parse_answer(&buf[..n])
+                    && found.len() < MAX_ANSWERS
                     && !found.iter().any(|(a, _)| a.usn == answer.usn)
                 {
                     found.push((answer, from.ip()));
