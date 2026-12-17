@@ -205,6 +205,9 @@ pub struct Settings {
     /// When the queue moves on (a track ends, Next, autoplay), pass over songs the user
     /// disliked (on by default). One the user starts directly still plays.
     pub skip_disliked: bool,
+    /// When the queue moves on, pass over songs YouTube Music marks explicit, and show
+    /// them dimmed in lists (off by default). One the user starts directly still plays.
+    pub skip_explicit: bool,
     /// The audio format streams are asked for: `High` (the default) prefers Opus, `Standard`
     /// always takes AAC. Files from before the setting, and a value this build doesn't know,
     /// load as `High`. Applies from the next stream resolved.
@@ -748,6 +751,7 @@ impl Default for Settings {
             language: "system".into(),
             volume_step: Settings::VOLUME_STEP,
             skip_disliked: true,
+            skip_explicit: false,
             streaming_quality: StreamingQuality::High,
             tray_click_opens_window: false,
             start_in_tray: false,

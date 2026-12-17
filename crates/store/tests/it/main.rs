@@ -7,6 +7,7 @@
     reason = "tests report skips and measurements"
 )]
 
+mod filters;
 mod home;
 mod library_cache;
 mod lyrics_choices;

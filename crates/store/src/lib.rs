@@ -3,6 +3,7 @@
 
 mod atomic;
 pub mod desktop_lyrics;
+pub mod filters;
 pub mod library_cache;
 pub mod lyrics_choices;
 pub mod paths;
@@ -15,6 +16,7 @@ pub mod window_place;
 
 pub use atomic::write as write_atomic;
 pub use desktop_lyrics::{DesktopLyrics, StripPlace, StripSize};
+pub use filters::BlockedArtists;
 pub use library_cache::{LibraryCache, LibraryList};
 pub use lyrics_choices::{LyricsChoice, LyricsChoices, LyricsPick};
 pub use paths::Paths;
