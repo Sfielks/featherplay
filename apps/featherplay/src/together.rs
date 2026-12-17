@@ -318,9 +318,10 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
     if view.host_away && !was_host_away {
         toast::show(ctx, &tr!("Waiting for {} to come back…", host_name));
     }
-    let shown = texts(&view, host_name, Instant::now());
+    let now = Instant::now();
+    let shown = texts(&view, host_name, now);
     t.set_in_room(true);
-    t.set_host_away(view.host_away);
+    t.set_host_away(view.host_away && still_to_come(view.host_due, now));
     t.set_phase(match view.phase {
         TogetherPhase::Connecting => 0,
         TogetherPhase::Open => 1,
@@ -347,7 +348,9 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
     t.set_looking(view.sitting_out == Some(SitOut::Looking));
     t.set_sit_out_line(shown.sit_out.into());
     t.set_sat_out(view.sitting_out == Some(SitOut::NoCopy));
-    t.set_rejoin_counting(view.sitting_out == Some(SitOut::NoCopy) && view.rejoin_due.is_some());
+    t.set_rejoin_counting(
+        view.sitting_out == Some(SitOut::NoCopy) && still_to_come(view.rejoin_due, now),
+    );
     let people: Vec<RoomPerson> = view
         .members
         .iter()
@@ -378,30 +381,45 @@ pub fn apply(ctx: &Ctx, view: Option<TogetherView>) {
     SHOWN.with(|s| s.borrow_mut().view = Some(view));
 }
 
-/// Once a second while the details show the host away: the wait counted down.
+/// A countdown's moment, not reached yet: its timer runs until then.
+fn still_to_come(due: Option<Instant>, now: Instant) -> bool {
+    due.is_some_and(|d| d > now)
+}
+
+/// Once a second while the details show the host away: the wait counted down, its timer
+/// stopped at 0:00 (the relay's next word, or the room's end, comes as a new view).
 fn away_tick(ctx: &Ctx) {
     let Some(ui) = ctx.window() else { return };
+    let now = Instant::now();
     let summary = SHOWN.with(|s| {
         let shown = s.borrow();
         let view = shown.view.as_ref()?;
-        Some(summary_text(view, host_name(view), Instant::now()))
+        Some((
+            summary_text(view, host_name(view), now),
+            still_to_come(view.host_due, now),
+        ))
     });
-    if let Some(summary) = summary {
-        ui.global::<Together>().set_summary(summary.into());
+    if let Some((summary, counting)) = summary {
+        let t = ui.global::<Together>();
+        t.set_summary(summary.into());
+        t.set_host_away(t.get_host_away() && counting);
     }
 }
 
 /// Once a second while a guest sits a song out with the host's song end known: the line's
-/// "in 2:31" counted down.
+/// "in 2:31" counted down, its timer stopped at 0:00 (a host gone quiet).
 fn sit_out_tick(ctx: &Ctx) {
     let Some(ui) = ctx.window() else { return };
+    let now = Instant::now();
     let line = SHOWN.with(|s| {
         let shown = s.borrow();
         let view = shown.view.as_ref()?;
-        Some(sit_out_text(view, Instant::now()))
+        Some((sit_out_text(view, now), still_to_come(view.rejoin_due, now)))
     });
-    if let Some(line) = line {
-        ui.global::<Together>().set_sit_out_line(line.into());
+    if let Some((line, counting)) = line {
+        let t = ui.global::<Together>();
+        t.set_sit_out_line(line.into());
+        t.set_rejoin_counting(t.get_rejoin_counting() && counting);
     }
 }
 

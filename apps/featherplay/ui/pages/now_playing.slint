@@ -317,6 +317,7 @@ export component LyricsWatch {
     // `catching-up` are set before Rust updates `current`/`instrumental` on restore.
     changed shown => {
         NowPlayingData.window-away = !self.shown;
+        Together.window-away = !self.shown;
         root.back = self.shown;
         if (self.shown && self.main-live) {
             LyricsData.catching-up = true;
@@ -356,6 +357,7 @@ export component LyricsWatch {
     init => {
         LyricsData.shown = self.showing;
         NowPlayingData.window-away = !self.shown;
+        Together.window-away = !self.shown;
     }
     // Syncing by tapping lasts while its bar shows over the full view: another page, the
     // view closed (the cover, or the lyrics in the side tab), karaoke, or immersive mode left

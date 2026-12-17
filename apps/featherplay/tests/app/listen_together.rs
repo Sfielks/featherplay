@@ -311,6 +311,7 @@ fn the_details_count_the_hosts_wait_down() {
         together.get_summary().as_str(),
         "Waiting for Alex to come back… 0:00"
     );
+    assert!(!together.get_host_away(), "the timer runs on past 0:00");
 }
 
 fn in_bar(scene: &Scene, name: &str) -> bool {
@@ -420,6 +421,22 @@ fn a_guest_sitting_a_song_out_is_told_when_they_rejoin_and_why() {
     assert!(
         line.starts_with("You'll rejoin at the next song, in 2:") && !line.ends_with("2:31."),
         "{line}"
+    );
+    assert!(together.get_rejoin_counting());
+    // The host's song end passed without word from it: the line stops at 0:00.
+    view.rejoin_due = Some(std::time::Instant::now() + std::time::Duration::from_millis(100));
+    show(&scene, view.clone());
+    assert!(together.get_rejoin_counting());
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    together.invoke_sit_out_tick();
+    assert!(
+        together.get_sit_out_line().ends_with("in 0:00."),
+        "{}",
+        together.get_sit_out_line()
+    );
+    assert!(
+        !together.get_rejoin_counting(),
+        "the timer runs on past 0:00"
     );
 
     // The host paused: no countdown, the same promise.

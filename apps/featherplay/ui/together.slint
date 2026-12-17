@@ -43,8 +43,9 @@ export global Together {
     // and skip" (or "Waiting for Alex to come back… 1:52").
     in property <string> title;
     in property <string> summary;
-    // The host's connection dropped: while the details show it, `away-tick` once a second
-    // counts the summary's wait down (no timer otherwise).
+    // The host's connection dropped and the relay's wait for it still runs: while the details
+    // show it on screen, `away-tick` once a second counts the summary's wait down (no timer
+    // otherwise; Rust turns it off at 0:00).
     in property <bool> host-away;
     callback away-tick();
     // The room's settings (the host's).
@@ -59,12 +60,15 @@ export global Together {
     // whether another copy is still being looked for (a spinner beside it). Once no copy was
     // found (`sat-out`), "Sitting this one out" heads the line and its Why? says the reason
     // in a toast (`sit-out-why`); while `rejoin-counting` the line's "in 2:31" is counted down
-    // by `sit-out-tick` once a second.
+    // by `sit-out-tick` once a second, on screen only (Rust turns it off at 0:00).
     in property <string> sit-out-line;
     in property <bool> sat-out;
     in property <bool> looking;
     in property <bool> rejoin-counting;
     callback sit-out-tick();
+    // The window is minimized or hidden in the tray (set with `NowPlayingData.window-away`):
+    // the countdowns' timers stop.
+    in-out property <bool> window-away;
     callback sit-out-why();
     // The saved defaults, for Settings: who controls, skipping, the relay when a config file
     // set another one ("" for the built-in one).
@@ -470,9 +474,16 @@ export component RoomLayer inherits Rectangle {
     function close() {
         root.close-to(keys.at >= 0);
     }
+    // Back on screen, the wait is counted at once rather than a second later.
+    property <bool> counting: Together.host-away && !Together.window-away;
+    changed counting => {
+        if self.counting {
+            Together.away-tick();
+        }
+    }
     Timer {
         interval: 1s;
-        running: Together.host-away;
+        running: root.counting;
         triggered => { Together.away-tick(); }
     }
     TouchArea {
@@ -814,9 +825,16 @@ export component RoomDialogs inherits Rectangle {
 // has no room for it above the bar in a 760 px window).
 export component SitOutLine inherits HorizontalLayout {
     spacing: Theme.s2;
+    // Back on screen, the line is counted at once rather than a second later.
+    property <bool> counting: Together.rejoin-counting && !Together.window-away;
+    changed counting => {
+        if self.counting {
+            Together.sit-out-tick();
+        }
+    }
     Timer {
         interval: 1s;
-        running: Together.rejoin-counting;
+        running: root.counting;
         triggered => { Together.sit-out-tick(); }
     }
     VerticalLayout {
