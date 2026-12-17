@@ -11,7 +11,7 @@ import { TopBar, TopBarData, CaptionButtons } from "top_bar.slint";
 import { BottomBar, SpeedLayer, VolumeLayer, VolumeRow } from "bottom_bar.slint";
 import { Sleep, SleepLayer } from "sleep_timer.slint";
 import { PlayOn, PlayOnLayer } from "play_on.slint";
-import { Together, RoomLayer, RoomDialogs } from "together.slint";
+import { Together, RoomLayer, RoomDialogs, RoomPill } from "together.slint";
 import { QueuePanel } from "queue_panel.slint";
 import { HomePage, ShortcutMoreLayer, HomeData } from "pages/home.slint";
 import { LibraryPage } from "pages/library.slint";
@@ -1045,6 +1045,7 @@ export component AppWindow inherits Window {
             menu-pressed(by-key) => { root.toggle-sidebar(by-key); }
             area-h: root.bar-top;
             settings: Nav.page == PageKind.settings;
+            room-w: room-pill.width;
             submitted(q) => {
                 root.navigate-by-key(false);
                 Nav.search(q);
@@ -1309,6 +1310,17 @@ export component AppWindow inherits Window {
                     background: Theme.side-panel.transparentize(root.card-k);
                 }
             }
+        }
+
+        // In a room, its pill at its place in the row at the window's top (`TopBar.room-x`),
+        // after Up next, which runs up under the row's right end beside the page. Under the
+        // drawer's scrim, which covers the row below `drawer-below`, it goes.
+        room-pill := RoomPill {
+            x: top-bar.x + top-bar.room-x;
+            y: top-bar.y + top-bar.room-y;
+            visible: Together.in-room && top-bar.visible && !(root.drawer && root.drawer-shown);
+            opacity: top-bar.opacity;
+            compact: top-bar.room-compact;
         }
 
         bottom-bar := BottomBar {

@@ -5,7 +5,8 @@
 //! locks the room; a guest of a room only the host controls has no Previous or Next, but has
 //! them back once the room is lost, whose details then say so; while the host is away, the
 //! details count its wait down; a guest sitting a song out is told when they rejoin, and why
-//! in a toast; a following guest's Up next has Save but no Clear.
+//! in a toast; a following guest's Up next has Save but no Clear. The pill shows left of the
+//! window buttons in every layout, over Up next and on Now playing too.
 
 use featherplay::app;
 use featherplay::controller::{
@@ -447,4 +448,66 @@ fn a_guest_sitting_a_song_out_is_told_when_they_rejoin_and_why() {
         "You'll rejoin at the next song."
     );
     assert!(!together.get_rejoin_counting());
+}
+
+/// The room's pill in the row at the window's top.
+fn pill(scene: &Scene) -> Option<label::LogicalRect> {
+    label::shown_where(scene, |item, l| {
+        l == "Listen together"
+            && item.accessible_role() == i_slint_core::items::AccessibleRole::Button
+            && label::rect(item).origin.y < 40.0
+    })
+    .first()
+    .map(label::rect)
+}
+
+#[test]
+fn the_pill_shows_left_of_the_window_buttons_in_every_layout() {
+    let scene = playing();
+    show(
+        &scene,
+        room(
+            false,
+            "m2",
+            vec![member("m1", "Host", true), member("m2", "Guest 2", false)],
+            Control::Host,
+        ),
+    );
+    let frame = scene.ui.global::<featherplay::ui::Frame>();
+    let caption = scene
+        .ui
+        .global::<featherplay::ui::Theme>()
+        .get_caption_strip();
+    for (width, height) in [(800, 700), (1100, 800), (1568, 980), (2560, 1440)] {
+        support::resize(scene.ui.window(), width, height);
+        for page in ["home", "now-playing"] {
+            scene.open(page).expect("page");
+            for panel in [false, true] {
+                for folded in [false, true] {
+                    frame.set_queue_open(panel);
+                    frame.set_sidebar_collapsed(folded);
+                    scene.settle();
+                    let at = format!("{width} px, {page}, panel {panel}, folded {folded}");
+                    let r = pill(&scene).unwrap_or_else(|| panic!("no pill: {at}"));
+                    let right = width as f32 - if support::OWN_BAR { caption } else { 0.0 };
+                    assert!(r.max_x() <= right, "{at}: over the window buttons: {r:?}");
+                    // Drawn, not covered: its fill near its right end against the row's ground
+                    // just above it.
+                    let shot = scene.ui.window().take_snapshot().expect("snapshot");
+                    let px = |x: f32, y: f32| {
+                        let p = shot.as_slice()[y as usize * shot.width() as usize + x as usize];
+                        [p.r, p.g, p.b, p.a]
+                    };
+                    let (x, y) = (r.max_x() - 4.0, r.origin.y + r.height() / 2.0);
+                    let (fill, above) = (px(x, y), px(x, r.origin.y - 3.0));
+                    assert!(
+                        support::dist(fill, above) > 24,
+                        "{at}: covered, {fill:?} on {above:?} at {r:?}"
+                    );
+                }
+            }
+        }
+    }
+    frame.set_queue_open(false);
+    frame.set_sidebar_collapsed(false);
 }

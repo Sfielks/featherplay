@@ -656,7 +656,8 @@ featherplay. Three parts:
   the controller gets `TogetherAction::Look`, never a join, so the window asks "Join Ana's
   room?" first. Scoop's portable copy registers nothing.
 - **The window** (`apps/featherplay/ui/together.slint`, `apps/featherplay/src/together.rs`):
-  the title bar's room pill on every page (`RoomPill` in `TopBar`, the faces alone where the
+  the title bar's room pill on every page (`RoomPill`, placed by `TopBar` and drawn by
+  app.slint after Up next, which runs up under the row's right end; the faces alone where the
   window is narrow), its details (`RoomLayer`: people, who can't hear the song, Copy invite
   link, the host's switches, Remove, End or Leave), and the dialogs (`RoomDialogs`): the share
   sheet after Start a room, Join a room's box, and the confirm. `together.rs` fills the

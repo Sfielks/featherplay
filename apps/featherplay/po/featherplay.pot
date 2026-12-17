@@ -4201,7 +4201,7 @@ msgstr ""
 msgid "Copy link"
 msgstr ""
 
-#: ui/app.slint:1211
+#: ui/app.slint:1212
 msgid "Close Up next"
 msgstr ""
 
