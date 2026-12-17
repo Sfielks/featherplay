@@ -1,6 +1,6 @@
 //! Find on a 5,000-song playlist, on the offscreen platform with fixture data (nothing goes
 //! out): the page is the fixtures' own playlist grown to 5,000 songs (shown again through
-//! Back, as the page kept it).
+//! Back, as the page kept it), read without entries as the fixtures' other lists are.
 
 use std::time::{Duration, Instant};
 
@@ -49,7 +49,8 @@ fn big_playlist() -> Scene {
         summary,
         tracks,
         pages: 1,
-        entries: vec![None; SONGS],
+        // Read without entries: Find took one for each row and stopped the app (2026-12-17).
+        entries: Vec::new(),
         added: Vec::new(),
         editable: true,
         saved: None,

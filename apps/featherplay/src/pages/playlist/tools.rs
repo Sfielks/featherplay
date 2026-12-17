@@ -122,6 +122,9 @@ pub fn shown(ctx: &Ctx, l: &mut TrackList, added: Vec<Option<u64>>, tools: bool)
     let mut added = added;
     added.resize(n, None);
     l.added = added.clone();
+    // A list read without entries (the recorded fixtures' other lists) has none to a row: Find's
+    // view takes one for each.
+    l.entries.resize(n, None);
     WHOLE.with_borrow_mut(|w| {
         *w = Whole {
             tracks: l.tracks().clone(),
@@ -149,6 +152,8 @@ pub fn appended(
     let n = more.len();
     let mut added = added;
     added.resize(n, None);
+    let mut entries = entries;
+    entries.resize(n, None);
     let own = own_order(ctx);
     let shared = if own {
         let from = l.rows.len();
