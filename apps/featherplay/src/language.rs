@@ -496,6 +496,7 @@ mod tests {
         "Manrope",
         "Segoe UI Variable Text",
         "Cascadia Mono",
+        "DejaVu Sans Mono",
         "LM",
         "#4390EE",
         "cookie: SID=…; HSID=…; SAPISID=…",
