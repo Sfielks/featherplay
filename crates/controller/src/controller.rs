@@ -18,6 +18,7 @@
 
 mod account;
 mod effects;
+mod filters;
 mod history;
 mod interface;
 mod local_api;
@@ -164,6 +165,8 @@ pub struct Controller {
     silences: Option<silences::TrackSilences>,
     /// The songs scanned before, read on first use.
     silence_cache: Option<silences::SilenceStore>,
+    /// The blocked artists (`filters.rs`), read at the start.
+    blocked: Option<featherplay_store::BlockedArtists>,
     /// The seek bar's marks last sent.
     shown_marks: Option<Vec<Mark>>,
     /// The refused songs' toast has said the network's DNS is why (`refused_toast`).
@@ -236,6 +239,7 @@ impl Controller {
         self.audio.set_crossfade(self.settings.crossfade > 0);
         self.audio.set_speed(playback_speed(&self.settings));
         self.restore_streams();
+        self.restore_filters();
         if self.scrobblers.untold() {
             self.refusal_notice();
             (self.ui.events)(UiEvent::LastfmKeyRefused);
@@ -449,6 +453,7 @@ impl Controller {
                     let _ = tx.send(Msg::Rated(id, status, result));
                 });
             }
+            Action::BlockArtist(artist, on) => self.block_artist(artist, on),
             Action::Rated(id, status) => {
                 self.input(Input::SetLike(id.clone(), status));
                 self.record_like(id, status);

@@ -605,3 +605,60 @@ async fn a_guest_follows_the_host_through_a_room() {
     host.quit().await;
     guest.quit().await;
 }
+
+/// A guest who blocked the host's song's main artist sits it out, as a song they can't play,
+/// while the host plays on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guest_sits_out_a_song_by_an_artist_they_blocked() {
+    let data = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../audio/tests/fixtures/tone-10s-frag.m4a"),
+    )
+    .expect("the tone fixture");
+    let len = data.len() as u64;
+    let server = StreamServer::start(data, true, None);
+    let relay = FakeRelay::start().await;
+    let resolver = || Arc::new(FakeResolver::new(server.base.clone(), len));
+    let host = Side::start("Cy", &relay.url, resolver()).await;
+    let guest = Side::start("Di", &relay.url, resolver()).await;
+    let blocked = featherplay_core::model::ArtistRef {
+        id: None,
+        name: "Blocked Band".into(),
+    };
+    guest.send(Action::BlockArtist(blocked.clone(), true));
+
+    host.send(Action::Together(TogetherAction::Start));
+    wait_until("the host's room open", || {
+        host.view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
+    })
+    .await;
+    guest.send(Action::Together(TogetherAction::Join(CODE.into())));
+    wait_until("the guest in the room", || {
+        guest
+            .view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
+    })
+    .await;
+
+    let mut by_blocked = song(1);
+    by_blocked.artists = vec![blocked];
+    host.send(Action::Play {
+        tracks: vec![by_blocked],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest sitting the song out", || {
+        guest.view().is_some_and(|v| {
+            v.sitting_out == Some(featherplay_controller::controller::SitOut::NoCopy)
+        })
+    })
+    .await;
+    wait_until("the host playing on", || {
+        host.playing_id().as_deref() == Some("songAAAA001")
+    })
+    .await;
+    assert_ne!(guest.playing_id().as_deref(), Some("songAAAA001"));
+    host.quit().await;
+    guest.quit().await;
+}

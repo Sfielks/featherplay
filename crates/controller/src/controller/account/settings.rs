@@ -24,6 +24,8 @@ pub enum Change {
     SkipNonMusicInRadio(bool),
     /// Moving on passes over songs the user disliked.
     SkipDisliked(bool),
+    /// "Skip explicit songs" (`filters.rs`).
+    SkipExplicit(bool),
     Sponsorblock(bool),
     /// `None` is the system default.
     OutputDevice(Option<String>),
@@ -184,6 +186,7 @@ impl Change {
             Change::PreferSongVersions(v) => s.prefer_song_versions = v,
             Change::SkipNonMusicInRadio(v) => s.skip_non_music_in_radio = v,
             Change::SkipDisliked(v) => s.skip_disliked = v,
+            Change::SkipExplicit(v) => s.skip_explicit = v,
             Change::Sponsorblock(v) => s.sponsorblock = v,
             Change::OutputDevice(v) => s.output_device = v,
             Change::KeepPlayingOnOutputDeviceChange(v) => {
@@ -337,6 +340,10 @@ impl Controller {
             Change::Autoplay(_) => self.input(Input::SetPrefs(self.playback_prefs())),
             Change::SkipDisliked(_) | Change::FadeOnSkip(_) => {
                 self.input(Input::SetPrefs(self.playback_prefs()))
+            }
+            Change::SkipExplicit(_) => {
+                self.apply_filters();
+                self.together_check_filters();
             }
             // From the next song's end; the decoders start finding where songs end.
             Change::Crossfade(n) => {

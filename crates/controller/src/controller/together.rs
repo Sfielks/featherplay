@@ -835,6 +835,7 @@ impl Controller {
                     .iter()
                     .find(|m| m.host)
                     .map(|m| m.name.clone());
+                self.together_check_filters();
                 self.together_follow(false, true);
                 if sitting_out {
                     self.together_show();
@@ -1317,6 +1318,33 @@ impl Controller {
         room.view.other_copy = true;
         self.together_follow(true, true);
         self.together_notice(TogetherNotice::OtherCopy);
+    }
+
+    /// A guest whose listening filters skip the room's song (its main artist is blocked
+    /// here) sits it out as they would a song they can't play; the room plays on. The room
+    /// tells artists by name only, and not whether a song is explicit.
+    pub(super) fn together_check_filters(&mut self) {
+        let filters = self.listen_filters();
+        let Some(room) = self.together.room.as_ref() else {
+            return;
+        };
+        if room.view.host || room.view.sitting_out.is_some() || filters.artists.is_empty() {
+            return;
+        }
+        let Some(song) = room.follow.as_ref().and_then(|f| f.state.track.as_ref()) else {
+            return;
+        };
+        let blocked = song.artists.first().is_some_and(|name| {
+            filters.blocks(&featherplay_core::model::ArtistRef {
+                id: None,
+                name: name.clone(),
+            })
+        });
+        if blocked {
+            log!("listen together: sitting out a song by an artist blocked here");
+            let id = song.id.clone();
+            self.together_sit_out(&id);
+        }
     }
 
     fn together_sit_out(&mut self, song: &str) {

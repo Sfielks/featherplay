@@ -6,7 +6,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
-use featherplay_core::model::{LikeStatus, PlaylistId, RepeatMode, Track, TrackId};
+use featherplay_core::model::{ArtistRef, LikeStatus, PlaylistId, RepeatMode, Track, TrackId};
 use featherplay_integrations::UiCommand;
 use featherplay_streams::ResolvedStream;
 use tokio::sync::mpsc;
@@ -64,6 +64,9 @@ pub enum Action {
         track: Track,
         at: Duration,
     },
+    /// The song menu and the artist page: block this artist (`true`), so moving on passes
+    /// over the songs where they're the main artist, or unblock it (`filters.rs`).
+    BlockArtist(ArtistRef, bool),
     /// The song menu: play this track after the current one (`QueueAction::PlayNext`).
     PlayNext(Track),
     /// The song menu: add this track at the end of the queue (`QueueAction::Enqueue`).
@@ -314,6 +317,9 @@ pub enum UiEvent {
     /// The songs YouTube refuses to play now, all of them, each time one comes or goes:
     /// their rows show greyed (`streams.rs`).
     Refused(Vec<TrackId>),
+    /// The listening filters, each time they change and at the start: the rows they pick
+    /// show dimmed, and Settings lists the blocked artists (`filters.rs`).
+    Filters(featherplay_core::filters::ListenFilters),
     /// Bringing the ListenBrainz listens in (`plays.rs`), for Settings › Stats.
     PastListens(PastListens),
     /// Playlist tools: pending removal (Undo toast), removal result, and saved queue.
