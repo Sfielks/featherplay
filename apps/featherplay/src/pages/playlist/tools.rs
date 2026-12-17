@@ -25,7 +25,7 @@ use featherplay_core::{tr, trn};
 use featherplay_ytm::EntryId;
 use featherplay_ytm::PlaylistPrivacy;
 use featherplay_ytm::convert::bare_playlist_id;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelExt, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use super::{OPENED, reorder, with_list};
 use crate::app::Ctx;
@@ -62,6 +62,10 @@ thread_local! {
     static HELD: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(0) };
     static GLIDE: Timer = Timer::default();
+    /// Find's view is to be worked out before the next frame (`find_soon`).
+    static FIND_DUE: Cell<bool> = const { Cell::new(false) };
+    static FIND_RUNS: Cell<u64> = const { Cell::new(0) };
+    static LIT_MADE: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Once at startup: connect Find, the sort and the selection bar.
@@ -69,7 +73,7 @@ pub fn init(ctx: &Rc<Ctx>) {
     let Some(ui) = ctx.window() else { return };
     let data = ui.global::<PlaylistData>();
     let c = ctx.clone();
-    data.on_find_changed(move || reshow(&c));
+    data.on_find_changed(move || find_soon(&c));
     let c = ctx.clone();
     ui.global::<ChoiceMenu>().on_playlist_sort_picked(move |i| {
         if let Some(ui) = c.window() {
@@ -235,7 +239,31 @@ fn sort_of(i: i32) -> PlaylistSort {
 
 /// Find or the sort changed: the rows show the view again.
 fn reshow(ctx: &Rc<Ctx>) {
+    FIND_RUNS.set(FIND_RUNS.get() + 1);
     with_list(|l| show_view(ctx, l));
+}
+
+/// Find's text changed: the view is worked out once the keys already waiting are in (a timer
+/// of no delay, run before the next frame), so keys that come faster than a view of a
+/// 5,000-song playlist is worked out cost one run, not one each. Not on a page opened since.
+fn find_soon(ctx: &Rc<Ctx>) {
+    if FIND_DUE.replace(true) {
+        return;
+    }
+    let (c, opened) = (ctx.clone(), OPENED.with(Cell::get));
+    Timer::single_shot(Duration::ZERO, move || {
+        FIND_DUE.set(false);
+        if OPENED.with(Cell::get) == opened {
+            reshow(&c);
+        }
+    });
+}
+
+/// How many times Find or the sort worked the view out, and how many rows' matches were lit
+/// (`lit_rows`), so far; for tests.
+#[doc(hidden)]
+pub fn find_counts() -> (u64, u64) {
+    (FIND_RUNS.get(), LIT_MADE.get())
 }
 
 /// The rows show what Find keeps of the whole playlist, in the sort's order; the songs picked
@@ -294,13 +322,16 @@ fn show_view(ctx: &Ctx, l: &mut TrackList) {
     });
 }
 
-/// Find's match in each row's title, artist line and album, to light.
+/// Find's match in each row's title, artist line and album, to light: worked out for a row
+/// when Slint asks for it (the rows on screen), from the row as it shows, and again when the
+/// row changes. Lighting every match at each key made 5,000 rows and 15,000 strings for the
+/// first letter typed on a 5,000-song playlist (2026-12-17).
 fn lit_rows(rows: &ModelRc<TrackRow>, find: &str) -> ModelRc<LitRow> {
     let words: Vec<Vec<char>> = find
         .split_whitespace()
         .map(|w| folded(w).collect())
         .collect();
-    let lit = |text: &str| {
+    let lit = move |text: &str| {
         let span = (words.iter())
             .filter_map(|w| found(text, w))
             .min_by_key(|r| r.start);
@@ -310,14 +341,14 @@ fn lit_rows(rows: &ModelRc<TrackRow>, find: &str) -> ModelRc<LitRow> {
             after: text[r.end..].into(),
         })
     };
-    let lit: Vec<LitRow> = (rows.iter())
-        .map(|r| LitRow {
+    ModelRc::new(rows.clone().map(move |r: TrackRow| {
+        LIT_MADE.set(LIT_MADE.get() + 1);
+        LitRow {
             title: lit(&r.title),
             artist: lit(&r.artist),
             album: lit(&r.album),
-        })
-        .collect();
-    ModelRc::new(VecModel::from(lit))
+        }
+    }))
 }
 
 /// When a song was added (`at`, seconds since 1970), as the Date added column says it:

@@ -181,6 +181,7 @@ mod playing_mark;
 mod playing_mark_rows;
 mod playing_mark_tabs;
 mod playlist_delete_page;
+mod playlist_find;
 mod playlist_menu;
 mod playlist_page_menu;
 mod playlist_pages;
