@@ -633,6 +633,82 @@ async fn live_playlist_create_move_then_delete() {
     );
 }
 
+/// Playlist removal on a throwaway playlist: creates it with two songs, reads it, removes
+/// the first song with `ACTION_REMOVE_VIDEO`, reads it again to confirm only the second
+/// remains, then deletes the playlist unconditionally. With `FEATHERPLAY_RECORD_DIR` set,
+/// writes the raw edit answer to `playlist_remove_ok.raw.json` (scrub before committing).
+#[tokio::test]
+#[ignore = "live: needs FEATHERPLAY_COOKIES_FILE; creates, removes a song from, and deletes a throwaway playlist"]
+async fn live_playlist_create_remove_then_delete() {
+    use featherplay_ytm::PlaylistRemove;
+    const NAME: &str = "featherplay test remove (safe to delete)";
+    let yt = connect().await;
+    let songs = [TrackId(SONG.into()), TrackId(RATE_TRACK.into())];
+
+    let id = yt.create_playlist(NAME, &songs).await.expect("create");
+    // From here on, delete exactly once whatever happens in between.
+    let mut made = yt.playlist(&id).await;
+    for wait in [500, 1000, 1500] {
+        if !matches!(made, Err(featherplay_ytm::ApiError::NotFound)) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+        made = yt.playlist(&id).await;
+    }
+    let removed = match &made {
+        Ok(p) if p.entries.len() == 2 => {
+            let first = p.entries[0].clone().expect("an entry");
+            Some(
+                yt.remove_from_playlist_raw(
+                    &id,
+                    &[PlaylistRemove {
+                        entry: first,
+                        track: p.tracks[0].id.clone(),
+                    }],
+                )
+                .await,
+            )
+        }
+        _ => None,
+    };
+    let after = match &removed {
+        Some(Ok(_)) => Some(yt.playlist(&id).await),
+        _ => None,
+    };
+    let deleted = yt.delete_playlist(&id).await;
+
+    deleted.expect("delete: remove the test playlist by hand");
+    let made = made.expect("read after create");
+    let order = |p: &featherplay_ytm::Playlist| -> Vec<String> {
+        p.tracks.iter().map(|t| t.id.0.clone()).collect()
+    };
+    println!(
+        "created: {:?}, editable {}, {} entries, {} added timestamps",
+        order(&made),
+        made.editable,
+        made.entries.iter().flatten().count(),
+        made.added.iter().flatten().count()
+    );
+    assert_eq!(order(&made), [SONG, RATE_TRACK]);
+    let raw = removed
+        .expect("two entries to remove")
+        .expect("remove the first song");
+    if let Some(dir) = std::env::var_os("FEATHERPLAY_RECORD_DIR") {
+        let path = std::path::Path::new(&dir).join("playlist_remove_ok.raw.json");
+        std::fs::write(&path, &raw).expect("write the recording");
+        println!("recorded {} bytes", raw.len());
+    }
+    let after = after
+        .expect("a read after the removal")
+        .expect("read after remove");
+    println!("after the removal: {:?}", order(&after));
+    assert_eq!(
+        order(&after),
+        [RATE_TRACK],
+        "the first song was not removed"
+    );
+}
+
 /// Signed out, with no cookies at all: what the app reads as a visitor. One read each: the
 /// four search tabs, an album, an artist, a public
 /// playlist, Home (its first page and one continuation), a radio, a link's track, lyrics

@@ -428,6 +428,64 @@ async fn a_guest_moves_nothing_and_no_moves_send_nothing() {
         guest.create_playlist("x", &[]).await,
         Err(ApiError::SignInRequired)
     );
+    assert_eq!(
+        guest
+            .create_playlist_with_privacy("x", &[], crate::PlaylistPrivacy::Unlisted)
+            .await,
+        Err(ApiError::SignInRequired)
+    );
+    assert_eq!(guest.remove_from_playlist(&id, &[]).await, Ok(()));
+    let one_remove = [crate::PlaylistRemove {
+        entry: crate::EntryId("A1".into()),
+        track: TrackId("v1".into()),
+    }];
+    assert_eq!(
+        guest.remove_from_playlist(&id, &one_remove).await,
+        Err(ApiError::SignInRequired)
+    );
+}
+
+/// A removal goes as the web player's "Remove from playlist" sends it: `ACTION_REMOVE_VIDEO`
+/// with each row's `setVideoId` and `removedVideoId`, several at once in one request, to the
+/// bare playlist id.
+#[test]
+fn a_removal_names_each_entry_and_video_in_one_request() {
+    use crate::{EntryId, PlaylistRemove};
+    let items = [
+        PlaylistRemove {
+            entry: EntryId("56B44F6D10557CC6".into()),
+            track: TrackId("xJtqXz521mM".into()),
+        },
+        PlaylistRemove {
+            entry: EntryId("289F4A46DF0A30D2".into()),
+            track: TrackId("I1OzfxybATE".into()),
+        },
+    ];
+    let query = query::RemoveFromPlaylist {
+        playlist: convert::bare_playlist_id("VLPLmine"),
+        items: &items,
+    };
+    let post = Post::of(&query);
+    assert_eq!(post.path(), "browse/edit_playlist");
+    assert!(post.params().is_empty());
+    assert_eq!(
+        serde_json::Value::Object(post.header()),
+        serde_json::json!({
+            "playlistId": "PLmine",
+            "actions": [
+                {
+                    "action": "ACTION_REMOVE_VIDEO",
+                    "setVideoId": "56B44F6D10557CC6",
+                    "removedVideoId": "xJtqXz521mM",
+                },
+                {
+                    "action": "ACTION_REMOVE_VIDEO",
+                    "setVideoId": "289F4A46DF0A30D2",
+                    "removedVideoId": "I1OzfxybATE",
+                },
+            ],
+        })
+    );
 }
 
 /// A discography card for album `n`.

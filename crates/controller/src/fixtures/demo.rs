@@ -311,6 +311,7 @@ impl Demo {
                 tracks,
                 pages: 1,
                 entries: Vec::new(),
+                added: Vec::new(),
                 editable: false,
                 saved: None,
             };
@@ -330,6 +331,7 @@ impl Demo {
             tracks: self.tracks(&p.tracks),
             pages: 1,
             entries,
+            added: Vec::new(),
             editable: p.owned,
             saved: (!p.owned).then_some(false),
         }

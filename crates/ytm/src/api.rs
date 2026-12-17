@@ -58,14 +58,15 @@ use self::cookies::Cookies;
 use self::guest::{GuestToken, plausible_version};
 use self::http::{account_client, empty, guest_error, guest_reply, http_client, refused};
 use self::query::{
-    AccountMenuQuery, Browse, HomeQuery, MOBILE_BROWSE_URL, MoveInPlaylist, Post, mobile_browse,
+    AccountMenuQuery, Browse, HomeQuery, MOBILE_BROWSE_URL, MoveInPlaylist, Post,
+    RemoveFromPlaylist, mobile_browse,
 };
 use crate::convert::{self, PlaylistRest, map_error};
 use crate::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
     Charts, HistoryDay, HomeFeed, HomeShelf, Identity, MoodPage, MoodSection, Playlist,
-    PlaylistMove, PlaylistPart, PlaylistSummary, Releases, SearchFilter, SearchResults,
-    SearchSuggestions, SongLyrics,
+    PlaylistMove, PlaylistPart, PlaylistPrivacy, PlaylistRemove, PlaylistSummary, Releases,
+    SearchFilter, SearchResults, SearchSuggestions, SongLyrics,
 };
 
 /// Upper bound on continuation pages for one list (about 100 rows per page).
@@ -506,10 +507,18 @@ impl YtMusic {
         let pages = self
             .playlist_by_page(id, |part| {
                 match (part, &mut whole) {
-                    (PlaylistPart::First(p), _) => whole = Some(p),
-                    (PlaylistPart::More { tracks, entries }, Some(p)) => {
+                    (PlaylistPart::First(p), _) => whole = Some(*p),
+                    (
+                        PlaylistPart::More {
+                            tracks,
+                            entries,
+                            added,
+                        },
+                        Some(p),
+                    ) => {
                         p.tracks.extend(tracks);
                         p.entries.extend(entries);
+                        p.added.extend(added);
                     }
                     (PlaylistPart::More { .. }, None) => {}
                 }
@@ -712,7 +721,24 @@ impl YtMusic {
         title: &str,
         tracks: &[TrackId],
     ) -> Result<PlaylistId, ApiError> {
-        let query = CreatePlaylistQuery::new(title, None, PrivacyStatus::Private);
+        self.create_playlist_with_privacy(title, tracks, PlaylistPrivacy::Private)
+            .await
+    }
+
+    /// Creates a playlist called `title` with `tracks` and `privacy`, returning its id.
+    /// One write.
+    pub async fn create_playlist_with_privacy(
+        &self,
+        title: &str,
+        tracks: &[TrackId],
+        privacy: PlaylistPrivacy,
+    ) -> Result<PlaylistId, ApiError> {
+        let status = match privacy {
+            PlaylistPrivacy::Private => PrivacyStatus::Private,
+            PlaylistPrivacy::Unlisted => PrivacyStatus::Unlisted,
+            PlaylistPrivacy::Public => PrivacyStatus::Public,
+        };
+        let query = CreatePlaylistQuery::new(title, None, status);
         let id = if tracks.is_empty() {
             self.write(query).await
         } else {
@@ -737,14 +763,57 @@ impl YtMusic {
             playlist: convert::bare_playlist_id(&p.0),
             moves,
         };
-        // Sent once, as the other writes are: no refresh-and-again (`raw_account`).
+        self.edit_playlist(&query, "move").await
+    }
+
+    /// Removes songs from one of the account's own playlists (`Playlist::editable`): all of
+    /// `items` in one write. Nothing is sent for none. The service says whether it took them;
+    /// a refusal is a `Parse` error.
+    pub async fn remove_from_playlist(
+        &self,
+        p: &PlaylistId,
+        items: &[PlaylistRemove],
+    ) -> Result<(), ApiError> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let query = RemoveFromPlaylist {
+            playlist: convert::bare_playlist_id(&p.0),
+            items,
+        };
+        self.edit_playlist(&query, "remove").await
+    }
+
+    /// Raw answer of `remove_from_playlist`, for recording a scrubbed fixture. One write.
+    pub async fn remove_from_playlist_raw(
+        &self,
+        p: &PlaylistId,
+        items: &[PlaylistRemove],
+    ) -> Result<String, ApiError> {
+        let query = RemoveFromPlaylist {
+            playlist: convert::bare_playlist_id(&p.0),
+            items,
+        };
         let raw = self
             .account()?
             .0
             .raw_json_query::<Post>(&Post::of(&query))
             .await
             .map_err(map_error)?;
-        self.write_result(convert::edit_outcome(&raw, "move")).await
+        self.write_result(convert::edit_outcome(&raw, "remove"))
+            .await?;
+        Ok(raw)
+    }
+
+    async fn edit_playlist(&self, query: &impl PostQuery, what: &str) -> Result<(), ApiError> {
+        // Sent once, as the other writes are: no refresh-and-again (`raw_account`).
+        let raw = self
+            .account()?
+            .0
+            .raw_json_query::<Post>(&Post::of(query))
+            .await
+            .map_err(map_error)?;
+        self.write_result(convert::edit_outcome(&raw, what)).await
     }
 
     /// Renames one of the account's own playlists. One write.
@@ -1262,7 +1331,7 @@ where
     F: FnMut(String) -> Fut,
     Fut: Future<Output = Result<String, ApiError>>,
 {
-    if each(PlaylistPart::First(first)).is_break() {
+    if each(PlaylistPart::First(Box::new(first))).is_break() {
         return Ok(1);
     }
     match rest {
@@ -1287,8 +1356,14 @@ where
         let page = fetch(rest.token().to_string()).await?;
         let pages = rest.pages() + 1;
         let (rows, next) = rest.read(&page)?;
-        let (tracks, entries) = (rows.tracks, rows.entries);
-        if each(PlaylistPart::More { tracks, entries }).is_break() {
+        let (tracks, entries, added) = (rows.tracks, rows.entries, rows.added);
+        if each(PlaylistPart::More {
+            tracks,
+            entries,
+            added,
+        })
+        .is_break()
+        {
             return Ok(pages);
         }
         match next {

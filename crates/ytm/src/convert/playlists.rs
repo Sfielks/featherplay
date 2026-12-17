@@ -68,13 +68,15 @@ struct Listed {
     by_video: bool,
 }
 
-/// The songs a playlist page lists that weren't listed before, each with its entry, and the
-/// next page's token (`PlaylistPaging::read`).
+/// The songs a playlist page lists that weren't listed before, each with its entry and
+/// added timestamp, and the next page's token (`PlaylistPaging::read`).
 #[derive(Debug, PartialEq)]
 pub struct PageRows {
     pub tracks: Vec<Track>,
     /// One for each of `tracks` (`Playlist::entries`).
     pub entries: Vec<Option<EntryId>>,
+    /// One for each of `tracks` (`Playlist::added`).
+    pub added: Vec<Option<u64>>,
     pub token: Option<String>,
 }
 
@@ -84,6 +86,15 @@ fn entry_of(row: &Value) -> Option<EntryId> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(|s| EntryId(s.to_string()))
+}
+
+/// When a row was added to its playlist (`voteSortValue`, Unix seconds), if it carries one.
+fn added_of(row: &Value) -> Option<u64> {
+    let value = row.pointer("/musicResponsiveListItemRenderer/playlistItemData/voteSortValue")?;
+    value
+        .as_u64()
+        .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+        .filter(|&ts| ts > 0)
 }
 
 impl Listed {
@@ -158,6 +169,7 @@ impl PlaylistPaging {
         let none = || PageRows {
             tracks: vec![],
             entries: vec![],
+            added: vec![],
             token: None,
         };
         let rows = match playlist_rows(v) {
@@ -183,13 +195,20 @@ impl PlaylistPaging {
         } else {
             continuation_token(rows)
         };
-        let (tracks, entries) = new
-            .into_iter()
-            .filter_map(|row| Some((playlist_row(row)?, entry_of(row))))
-            .unzip();
+        let mut tracks = Vec::with_capacity(new.len());
+        let mut entries = Vec::with_capacity(new.len());
+        let mut added = Vec::with_capacity(new.len());
+        for row in new {
+            if let Some(track) = playlist_row(row) {
+                tracks.push(track);
+                entries.push(entry_of(row));
+                added.push(added_of(row));
+            }
+        }
         Ok(PageRows {
             tracks,
             entries,
+            added,
             token,
         })
     }
@@ -242,6 +261,7 @@ pub(crate) fn first_page(
     let PageRows {
         mut tracks,
         entries,
+        added,
         token,
     } = rows?;
     // A show's episodes are its channel's.
@@ -260,6 +280,7 @@ pub(crate) fn first_page(
         tracks,
         pages: 1,
         entries,
+        added,
         editable,
         saved,
     };

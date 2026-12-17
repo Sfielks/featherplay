@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use featherplay_core::model::{AlbumId, ArtistId, ArtistRef, PlaylistId, Track};
+use featherplay_core::model::{AlbumId, ArtistId, ArtistRef, PlaylistId, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
 pub mod api;
@@ -124,12 +124,18 @@ pub struct Playlist {
     #[serde(default)]
     pub pages: usize,
     /// Each song's entry in the list, in the order of `tracks` (`None` where its row names
-    /// none): what a move names (`YtMusic::move_in_playlist`). Empty when the list wasn't
-    /// read with them (Liked songs through `liked_songs`, the recorded fixtures).
+    /// none): what a move or removal names (`YtMusic::move_in_playlist`,
+    /// `YtMusic::remove_from_playlist`). Empty when the list wasn't read with them (Liked
+    /// songs through `liked_songs`, the recorded fixtures).
     #[serde(default)]
     pub entries: Vec<Option<EntryId>>,
+    /// When each song was added (Unix seconds, from `playlistItemData.voteSortValue`), in
+    /// the order of `tracks` (`None` where the reply carries none). Empty when the list
+    /// wasn't read with them.
+    #[serde(default)]
+    pub added: Vec<Option<u64>>,
     /// The account may edit it (its page has the editable header): its own playlists, and
-    /// ones it collaborates on. Only these can have their songs moved.
+    /// ones it collaborates on. Only these can have their songs moved or removed.
     #[serde(default)]
     pub editable: bool,
     /// In the account's library, as the header's save toggle says; `None` where the page has
@@ -151,16 +157,34 @@ pub struct PlaylistMove {
     pub before: Option<EntryId>,
 }
 
+/// Who can see a new playlist (`YtMusic::create_playlist_with_privacy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlaylistPrivacy {
+    #[default]
+    Private,
+    Unlisted,
+    Public,
+}
+
+/// One song removed from a playlist (`YtMusic::remove_from_playlist`): its entry in the
+/// list (`setVideoId`) and its track id (`removedVideoId`), as the web player sends them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistRemove {
+    pub entry: EntryId,
+    pub track: TrackId,
+}
+
 /// A playlist's page as it arrives (`YtMusic::playlist_by_page`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaylistPart {
     /// The first page: the header and its songs (`pages` is 1).
-    First(Playlist),
-    /// A continuation's songs, the ones not listed before, and their entries
-    /// (`Playlist::entries`).
+    First(Box<Playlist>),
+    /// A continuation's songs, the ones not listed before, their entries (`Playlist::entries`)
+    /// and when each was added (`Playlist::added`).
     More {
         tracks: Vec<Track>,
         entries: Vec<Option<EntryId>>,
+        added: Vec<Option<u64>>,
     },
 }
 

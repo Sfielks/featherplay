@@ -285,24 +285,23 @@ impl Fixtures {
         };
         let raw = self.raw(name)?;
         let own = convert::bare_playlist_id(&id.0) == OWN_PLAYLIST;
-        let (mut tracks, mut entries) = if own {
-            let (first, _) = convert::playlist_first(&raw, id)?;
-            (first.tracks, first.entries)
-        } else {
-            (
-                convert::playlist_tracks(std::slice::from_ref(&raw))?,
-                Vec::new(),
-            )
-        };
+        let (first, _) = convert::playlist_first(&raw, id)?;
+        let mut tracks = first.tracks;
+        let mut entries = if own { first.entries } else { Vec::new() };
+        let mut added = first.added;
         self.lengthen(&mut tracks);
         if own {
             entries.resize(tracks.len(), None);
+        }
+        if !added.is_empty() {
+            added.resize(tracks.len(), None);
         }
         Ok(Playlist {
             summary: convert::playlist_summary(&raw, id)?,
             tracks,
             pages: 1,
             entries,
+            added,
             editable: own,
             saved: if own {
                 None
@@ -339,8 +338,13 @@ impl Fixtures {
         while let Some(page) = pages.get(rest.pages()) {
             let read = rest.pages() + 1;
             let (rows, next) = rest.read(page)?;
-            let (tracks, entries) = (rows.tracks, rows.entries);
-            let wanted = each(PlaylistPart::More { tracks, entries }).is_continue();
+            let (tracks, entries, added) = (rows.tracks, rows.entries, rows.added);
+            let wanted = each(PlaylistPart::More {
+                tracks,
+                entries,
+                added,
+            })
+            .is_continue();
             match next {
                 Some(next) if wanted => rest = next,
                 _ => return Ok(read),

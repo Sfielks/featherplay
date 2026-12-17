@@ -7,7 +7,7 @@ use ytmapi_rs::auth::{AuthToken, BrowserToken};
 use ytmapi_rs::parse::{ParseFrom, ProcessedResult};
 use ytmapi_rs::query::{GetMethod, GetQuery, PostMethod, PostQuery, Query};
 
-use crate::{ApiError, PlaylistMove};
+use crate::{ApiError, PlaylistMove, PlaylistRemove};
 
 /// The Home feed's first page (`FEmusic_home`), fetched as raw JSON.
 pub(super) struct HomeQuery;
@@ -157,6 +157,41 @@ impl PostQuery for MoveInPlaylist<'_> {
                     action["movedSetVideoIdSuccessor"] = before.0.as_str().into();
                 }
                 action
+            })
+            .collect();
+        serde_json::Map::from_iter([
+            ("playlistId".to_string(), self.playlist.into()),
+            ("actions".to_string(), actions.into()),
+        ])
+    }
+    fn params(&self) -> Vec<(&str, std::borrow::Cow<'_, str>)> {
+        vec![]
+    }
+    fn path(&self) -> &str {
+        "browse/edit_playlist"
+    }
+}
+
+/// Removes songs from a playlist (`browse/edit_playlist`): one `ACTION_REMOVE_VIDEO`
+/// for each item, in order, as the web player's "Remove from playlist" sends it
+/// (`setVideoId` and `removedVideoId`).
+pub(super) struct RemoveFromPlaylist<'a> {
+    /// The bare id, without `VL`.
+    pub(super) playlist: &'a str,
+    pub(super) items: &'a [PlaylistRemove],
+}
+
+impl PostQuery for RemoveFromPlaylist<'_> {
+    fn header(&self) -> serde_json::Map<String, serde_json::Value> {
+        let actions: Vec<serde_json::Value> = self
+            .items
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "action": "ACTION_REMOVE_VIDEO",
+                    "setVideoId": item.entry.0,
+                    "removedVideoId": item.track.0,
+                })
             })
             .collect();
         serde_json::Map::from_iter([

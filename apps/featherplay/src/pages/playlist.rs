@@ -114,7 +114,7 @@ pub async fn fetch(
     });
     let result = match first.await {
         Ok((first, rest)) => {
-            let wanted = send(PlaylistPart::First(first)).is_continue();
+            let wanted = send(PlaylistPart::First(Box::new(first))).is_continue();
             match rest {
                 Some(rest) if wanted => source.playlist_rest(rest, send).await,
                 _ => Ok(1),
@@ -308,13 +308,14 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                         "playlist: first page, {tracks} tracks in {} ms{read_ahead}",
                         took.as_millis()
                     );
-                    show(ctx, ui, p, place.clone(), from.as_ref(), &arriving);
+                    show(ctx, ui, *p, place.clone(), from.as_ref(), &arriving);
                     ControlFlow::Continue(())
                 }
                 Part::Page(
                     PlaylistPart::More {
                         tracks: more,
                         entries,
+                        ..
                     },
                     _,
                 ) => {
@@ -349,6 +350,7 @@ fn open_with(ctx: &Rc<Ctx>, id: &PlaylistId, from: Option<(&FromArtist, bool)>) 
                                         tracks: l.to_vec(),
                                         pages,
                                         entries: l.entries.clone(),
+                                        added: Vec::new(),
                                         editable: l.editable,
                                         saved,
                                     };

@@ -1646,6 +1646,27 @@ fn a_playlists_first_page_gives_each_songs_entry_and_whether_it_can_be_edited() 
     assert!(theirs.entries.iter().all(Option::is_some));
     let unique: std::collections::HashSet<_> = theirs.entries.iter().collect();
     assert_eq!(unique.len(), theirs.entries.len(), "one entry per row");
+    assert_eq!(
+        own.added,
+        [Some(1789814018), Some(1789814164), Some(1789814436)],
+        "collaborative playlist rows carry voteSortValue timestamps"
+    );
+    assert_eq!(theirs.added.len(), theirs.tracks.len());
+    assert_eq!(
+        theirs.added[..3],
+        [Some(1560015015), Some(1560015046), Some(1560015077)]
+    );
+    let mix_pages: Vec<Value> = serde_json::from_str(&fixture("playlist_mix")).expect("mix");
+    let (mix, _) = convert::playlist_first(
+        &mix_pages[0].to_string(),
+        &PlaylistId("VLRDTMAK5uy_FIXTURE_MIX_100000000000000000000".into()),
+    )
+    .expect("mix first");
+    assert_eq!(mix.added.len(), mix.tracks.len());
+    assert!(
+        mix.added.iter().all(Option::is_none),
+        "mixes carry no date added"
+    );
 }
 
 /// An edit's answer: taken when its status says so, else refused, and an error page is
@@ -1667,6 +1688,29 @@ fn a_playlist_edit_is_taken_only_when_its_status_succeeded() {
     ));
     let denied = json!({ "error": { "code": 403, "status": "PERMISSION_DENIED" } }).to_string();
     assert!(convert::edit_outcome(&denied, "move").is_err());
+    assert_eq!(
+        convert::edit_outcome(&fixture("playlist_remove_ok"), "remove"),
+        Ok(())
+    );
+    assert!(matches!(
+        convert::edit_outcome(&answer("STATUS_FAILED"), "remove"),
+        Err(ApiError::Parse(e)) if e.contains("remove") && e.contains("STATUS_FAILED")
+    ));
+}
+
+proptest::proptest! {
+    /// `edit_outcome` never panics on arbitrary input, and accepts only valid JSON whose
+    /// status is `STATUS_SUCCEEDED` without a top-level `error`.
+    #[test]
+    fn edit_outcome_never_panics_and_accepts_only_succeeded_status(
+        status in "[A-Z_]{0,24}",
+        junk in ".*",
+    ) {
+        let _ = convert::edit_outcome(&junk, "remove");
+        let body = json!({ "status": status }).to_string();
+        let res = convert::edit_outcome(&body, "remove");
+        proptest::prop_assert_eq!(res.is_ok(), status == "STATUS_SUCCEEDED");
+    }
 }
 
 /// A podcast channel (linked from an episode as its "artist") has a picture header that
