@@ -10,15 +10,8 @@ const publicDir = new URL("../../public/", import.meta.url);
 const banned = /youtube|ytm|google/i;
 
 describe("songs", () => {
-  it("has the six free-licence tracks, in order, with unique ids", () => {
-    expect(songs.map((s) => s.id)).toEqual([
-      "california-lullabye",
-      "invisible-light",
-      "she-dreams-in-blue",
-      "watching-seabirds-soar",
-      "origami",
-      "in-this-moment",
-    ]);
+  it("has the six songs from the film, in order, with unique ids", () => {
+    expect(songs.map((s) => s.id)).toEqual(["world-is-mine", "ex-otogibanashi", "melt", "ray", "reply", "hoshifuru-umi"]);
     expect(new Set(songs.map((s) => s.id)).size).toBe(6);
   });
 
@@ -34,42 +27,30 @@ describe("songs", () => {
     }
   });
 
-  it("the three Josh Woodward songs have synced lyrics (7 to 16 lines); the rest show the no-lyrics layout", () => {
+  it("three songs carry a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized; the rest show the no-lyrics layout", () => {
     const withLyrics = songs.filter((s) => s.lyrics.length > 0).map((s) => s.id);
-    expect(withLyrics).toEqual(["california-lullabye", "invisible-light", "she-dreams-in-blue"]);
+    expect(withLyrics).toEqual(["world-is-mine", "ex-otogibanashi", "melt"]);
     for (const s of songs.filter((s) => s.lyrics.length > 0)) {
-      expect(s.artist).toBe("Josh Woodward");
       expect(s.lyrics.length, s.title).toBeGreaterThanOrEqual(7);
       expect(s.lyrics.length, s.title).toBeLessThanOrEqual(16);
+      for (const l of s.lyrics) {
+        expect(l.line, l.line).toMatch(/[\u3040-\u30ff\u4e00-\u9fff]/);
+        // Romanized: Latin letters (macrons allowed), no kana or kanji left in it.
+        expect(l.ro, l.line).toMatch(/^[\p{Script=Latin}\p{P}\s'’“”…0-9-]+$/u);
+        // The standard kanji, not the look-alike radicals some lyric files carry (⽬ for 目).
+        expect(l.line, l.line).not.toMatch(/[\u2e80-\u2fdf]/);
+      }
     }
   });
 
-  it("every song has a clip in both encodings under public/music/", () => {
-    for (const s of songs) {
-      expect(s.clip, s.title).toBeDefined();
-      expect(s.clip!.opus).toBe(`/music/${s.id}.webm`);
-      expect(s.clip!.m4a).toBe(`/music/${s.id}.m4a`);
-      for (const f of [s.clip!.opus, s.clip!.m4a]) expect(existsSync(new URL(f.slice(1), publicDir)), f).toBe(true);
-    }
+  it("no song ships sound: nothing under public/music/ and no clip", () => {
+    for (const s of songs) expect(s.clip, s.title).toBeUndefined();
+    expect(existsSync(new URL("music/", publicDir))).toBe(false);
   });
 
-  it("every song is credited under CC BY (commercial use, no NC, ND or SA), with links", () => {
-    for (const s of songs) {
-      const c = s.credit!;
-      expect(c, s.title).toBeDefined();
-      expect(c.licence).toMatch(/^CC BY [34]\.0$/);
-      expect(c.licenceUrl).toMatch(/^https:\/\/creativecommons\.org\/licenses\/by\/[34]\.0\/$/);
-      expect(c.sourceUrl).toMatch(/^https:\/\//);
-      expect(c.site.url).toMatch(/^https:\/\//);
-      expect(c.site.label).not.toBe("");
-    }
-  });
-
-  it("public/ holds only the web clips: no raw downloads, no unused lyrics", () => {
+  it("public/ holds no raw downloads or unused lyrics", () => {
     const all = readdirSync(publicDir, { recursive: true }).map(String);
-    expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$/i.test(f))).toEqual([]);
-    const music = readdirSync(new URL("music/", publicDir)).sort();
-    expect(music).toEqual(songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
+    expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$|\.lrc$/i.test(f))).toEqual([]);
   });
 
   it("every cover colour gives AA contrast under the glow in both themes", () => {
@@ -81,27 +62,31 @@ describe("songs", () => {
     }
   });
 
-  it("the colours are distinct from each other", () => {
-    const hex = songs.map((s) => s.colour.toLowerCase());
-    expect(new Set(hex).size).toBe(hex.length);
+  it("songs with one cover share its colour, and each cover's colour is its own", () => {
+    const byCover = new Map<string, Set<string>>();
+    for (const s of songs) byCover.set(s.cover, (byCover.get(s.cover) ?? new Set()).add(s.colour.toLowerCase()));
+    for (const [cover, colours] of byCover) expect(colours.size, cover).toBe(1);
+    const each = [...byCover.values()].map((c) => [...c][0]);
+    expect(new Set(each).size).toBe(each.length);
   });
 
-  it("every cover is a webp in public/, at most 25 KB", () => {
+  it("every cover is an AVIF in public/, at most 25 KB, every one used", () => {
     for (const s of songs) {
-      expect(s.cover).toMatch(/^\/covers\/[\w-]+\.webp$/);
+      expect(s.cover).toMatch(/^\/covers\/[\w-]+\.avif$/);
       const file = new URL(s.cover.slice(1), publicDir);
       expect(existsSync(file), s.cover).toBe(true);
       expect(statSync(file).size, s.cover).toBeLessThanOrEqual(25 * 1024);
-      const head = readFileSync(file).subarray(0, 12).toString("latin1");
-      expect(head.startsWith("RIFF") && head.endsWith("WEBP"), s.cover).toBe(true);
+      expect(readFileSync(file).subarray(4, 12).toString("latin1"), s.cover).toBe("ftypavif");
     }
+    const used = new Set(songs.map((s) => s.cover.split("/").pop()));
+    expect(readdirSync(new URL("covers/", publicDir)).sort()).toEqual([...used].sort());
   });
 
   it('no title, artist or line contains "YouTube", "YTM" or "Google"', () => {
     for (const s of songs) {
       expect(s.title).not.toMatch(banned);
       expect(s.artist).not.toMatch(banned);
-      for (const l of s.lyrics) expect(l.line).not.toMatch(banned);
+      for (const l of s.lyrics) expect(`${l.line} ${l.ro ?? ""}`).not.toMatch(banned);
     }
   });
 });

@@ -262,16 +262,17 @@ export function bindPieces(player: Player): void {
     s?.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && again());
   }
 
-  // The media keys wait for a song heard (the visitor's own keys reach the page once it has
-  // played with sound, and still while it is paused; not while it is muted): until then, their
-  // note and the play key ask for one (MediaKeys.astro, Kept.astro).
+  // The media keys wait for a song played (the visitor's own keys reach the page once it has
+  // played, and still while it is paused; not while it is muted): until then, their note and
+  // the play key ask for one (MediaKeys.astro, Kept.astro). The demo's songs have no sound, so
+  // playing counts; a browser may still keep the hardware keys from a page that plays nothing.
   const keyStages = $$("[data-keys-stage]");
   let idle: boolean | null = null;
   let heard = false;
   const render = (s: PlayerState) => {
     const song = s.song;
     if (!song) return;
-    if (s.playing && !s.muted && song.clip) heard = true;
+    if (s.playing && !s.muted) heard = true;
     const nowIdle = !heard || s.muted;
     if (nowIdle !== idle) for (const k of keyStages) k.toggleAttribute("data-idle", (idle = nowIdle));
     const songChanged = song.id !== last.song;

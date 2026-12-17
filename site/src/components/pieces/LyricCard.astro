@@ -35,7 +35,7 @@ const current = currentLineIndex(song, demoStart.positionMs);
         song.lyrics.map((l, i) => (
           <li>
             <button class="lc-line" type="button" data-at={l.atMs} data-state={i < current ? "past" : i === current ? "current" : "next"} data-d={lineDistance(i, current)}>
-              {l.line}
+              <span class="jp" lang="ja">{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
             </button>
           </li>
         ))

@@ -25,7 +25,17 @@ export function lineItems(song: Song, { className, verses = false }: LineOptions
     b.dataset.at = String(l.atMs);
     b.dataset.state = "next";
     b.dataset.d = "0";
-    b.textContent = l.line;
+    const jp = document.createElement("span");
+    jp.className = "jp";
+    jp.lang = "ja";
+    jp.textContent = l.line;
+    b.append(jp);
+    if (l.ro) {
+      const ro = document.createElement("span");
+      ro.className = "ro";
+      ro.textContent = l.ro;
+      b.append(" ", ro);
+    }
     li.append(b);
     return li;
   });

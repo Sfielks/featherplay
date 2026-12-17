@@ -631,10 +631,10 @@ const scripts = [
     position: sticky;
     top: calc(var(--cap-top) + var(--cap-h) + var(--s6));
   }
-  /* Its inks a step brighter than the page's quiet ink: in the dark it lies over the desk's lit
-     corner. */
+  /* Its inks half way from the page's quiet ink to the text: in the dark it lies over the desk's
+     lit corner, which a pale cover (the opening song's teal) lights brightest. */
   .index {
-    --index-ink: color-mix(in srgb, var(--ink2) 72%, var(--text));
+    --index-ink: color-mix(in srgb, var(--ink2) 50%, var(--text));
   }
   .index-h {
     margin-bottom: var(--s3);

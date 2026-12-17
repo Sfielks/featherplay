@@ -52,7 +52,14 @@ const summaryId = `${id}-summary`;
 // The panel's height is left to CSS (cqh, the .lyrics box is a size container), so the phone
 // layout's shorter panel is right too; the script measures it all exactly once it runs.
 const LYRIC = 24;
-const lineH = (i: number) => (2 * LYRIC) / 6 + 32.8 * Math.max(1, Math.ceil((song.lyrics[i].line.length * 11.2) / 688));
+// A Japanese character is a full em wide; its romanization is a row of its own at 0.62 of the
+// size (replica.css .ro), wrapping at about 7 px a character.
+const textW = (t: string) => [...t].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e7f ? LYRIC : 11.2), 0);
+const lineH = (i: number) => {
+  const l = song.lyrics[i];
+  const rows = Math.max(1, Math.ceil(textW(l.line) / 688));
+  return (2 * LYRIC) / 6 + 32.8 * rows + (l.ro ? 20.4 * Math.max(1, Math.ceil((l.ro.length * 7) / 688)) : 0);
+};
 const GAP = LYRIC * 0.18;
 const PAD_TOP = 24;
 const lineTop = (i: number) => PAD_TOP + Array.from({ length: i }, (_, j) => lineH(j) + GAP).reduce((a, b) => a + b, 0);
@@ -63,17 +70,20 @@ const centre = current >= 0 ? lineTop(current) + lineH(current) / 2 : 0;
 // clamp(0, centre - view / 3, list - view / 2): a max under the min resolves to 0, as the app's.
 const linesY = current < 0 ? "0px" : `clamp(0px, ${centre}px - 100cqh / 3, ${listTop}px - 50cqh)`;
 
+// The playlist the demo plays from (made up, of the film's songs).
+const source = "Kaguya on repeat";
 // The sidebar's library, under its three chips (made-up playlists of the demo's songs).
 const playlists: [string, Song][] = [
-  ["Night drives", songs[0]],
-  ["Kitchen radio", songs[1]],
-  ["Coast road", songs[4]],
-  ["Sunday, slowly", songs[3]],
+  [source, songs[0]],
+  ["ryo, then and now", songs[2]],
+  ["Sing-along night", songs[1]],
+  ["Score for studying", songs[3]],
 ];
-// Home's Shortcuts after Liked songs: the playlists, then albums and singles.
+// Home's Shortcuts after Liked songs: the playlists, then each release once.
+const releases = songs.filter((s, i) => songs.findIndex((o) => o.cover === s.cover) === i);
 const shortcuts = [
-  ...playlists.map(([name, s]) => ({ id: s.id, title: name, line: "Playlist · made for the demo", cover: s.cover })),
-  ...songs.slice(0, 5).map((s) => ({ id: s.id, title: s.album?.title ?? s.title, line: s.album ? `Album · ${s.artist}` : `Single · ${s.artist}`, cover: s.cover })),
+  ...playlists.map(([name, s]) => ({ id: s.id, title: name, line: "Playlist", cover: s.cover })),
+  ...releases.map((s) => ({ id: s.id, title: s.album?.title ?? s.title, line: s.album ? `Album · ${s.artist}` : `Single · ${s.artist}`, cover: s.cover })),
 ];
 const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "stats"; label: string }[] = [
   { page: "home", icon: "home", label: "Home" },
@@ -108,7 +118,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
   style={`--song:${song.colour}`}
 >
   <p class="visually-hidden" id={summaryId}>
-    A working demo of featherplay's window, playing short clips of six songs under free licences. You can play and pause, skip, like a
+    A working demo of featherplay's window, playing six songs from the film Cosmic Princess Kaguya! without sound. You can play and pause, skip, like a
     song or mark it not for you, open the lyrics and click a line to jump to it, scroll the lyrics, search, browse the
     sidebar's pages, fold the sidebar to its icons and back, open Up next, Related and the lyrics beside the song, clear Up next, and minimise the window to the tray.
   </p>
@@ -286,15 +296,15 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
               <button class="band-line line-from" type="button" data-act="source">
                 <span class="bl-lead">From</span>
                 <Icon name="playlist" size={16} />
-                <span class="bl-name"><b>Made for the demo</b></span>
+                <span class="bl-name"><b>{source}</b></span>
                 <Icon name="chevronRight" size={16} />
               </button>
               <div class="band-row">
                 <button class="pill solid band-resume" type="button" data-act="toggle">
                   <Icon name="play" size={18} /><span>Resume</span>
                 </button>
-                <button class="pill band-source" type="button" data-act="source" aria-label="Open Made for the demo">
-                  <Icon name="playlist" size={18} /><span>Made for the demo</span><Icon name="chevronRight" size={16} />
+                <button class="pill band-source" type="button" data-act="source" aria-label={`Open ${source}`}>
+                  <Icon name="playlist" size={18} /><span>{source}</span><Icon name="chevronRight" size={16} />
                 </button>
                 <button class="band-round like" type="button" data-act="like" aria-label="Like" aria-pressed="false"><Icon name="heart" size={20} /></button>
                 <button class="band-round" type="button" aria-label="Add to playlist" aria-disabled="true" tabindex="-1"><Icon name="plus" size={20} /></button>
@@ -338,7 +348,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
             </li>
           </ul>
         </div>
-        <h3 class="page-h">Made for the demo</h3>
+        <h3 class="page-h">{source}</h3>
         <ul class="cards">
           {
             songs.map((s) => (
@@ -378,7 +388,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                     </span>
                   </span>
                   <span class="t">{name}</span>
-                  <span class="a">Playlist, made for the demo</span>
+                  <span class="a">Playlist</span>
                 </button>
               </li>
             ))
@@ -446,7 +456,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
              in the room the lyrics' buttons and the pill leave it, and goes under 96 px. -->
         <button class="np-source" type="button" data-act="source">
           <span class="src-l">Playing from</span>
-          <span class="src-t"><span class="src-n">Made for the demo</span><Icon name="chevronRight" size={16} /></span>
+          <span class="src-t"><span class="src-n">{source}</span><Icon name="chevronRight" size={16} /></span>
         </button>
         <!-- Translate, Immersive mode (its menu of full screen modes) and the lyrics menu's ⋯,
              left of the pill while the lyrics show (the demo's lyrics are in English and have
@@ -502,7 +512,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                     data-d={lineDistance(i, current)}
                     aria-current={i === current ? "true" : undefined}
                   >
-                    {l.line}
+                    <span class="jp" lang="ja">{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
                   </button>
                 </li>
               ))
@@ -528,7 +538,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         <!-- "Playing from" and Clear, then the song playing, pinned, and the songs after it. -->
         <div class="from">
           <span class="from-l">Playing from</span>
-          <span class="from-t">Made for the demo</span>
+          <span class="from-t">{source}</span>
           <button class="clear" type="button" data-act="clear" aria-disabled={String(at + 1 >= songs.length)}>Clear</button>
         </div>
         <ul class="rows">
@@ -578,7 +588,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
                 !lite && song.lyrics.map((l, i) => (
                   <li>
                     <button class="line" type="button" data-at={l.atMs} data-state={lineState(i)} data-d={lineDistance(i, current)}>
-                      {l.line}
+                      <span class="jp" lang="ja">{l.line}</span>{l.ro && <> <span class="ro">{l.ro}</span></>}
                     </button>
                   </li>
                 ))

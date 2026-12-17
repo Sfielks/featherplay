@@ -252,3 +252,19 @@ main:focus {
 :root.booting *::after {
   transition: none !important;
 }
+
+/* A lyric line in Japanese with its romanization under it (the app's romanization option):
+   the line in the system's Japanese face, the romanization a smaller row of its own in the
+   line's colour. */
+:lang(ja) {
+  font-family: var(--font-ja);
+}
+:is(.line, .lc-line) .ro {
+  display: block;
+  margin-top: 0.12em;
+  font-family: var(--font);
+  font-size: 0.62em;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.35;
+}

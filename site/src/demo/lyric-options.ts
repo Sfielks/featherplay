@@ -19,7 +19,7 @@ export function timingLabel(ms: number): string {
 }
 
 /** The credit under the lines, with the timing once it was moved (the app's credit_line):
- *  "Lyrics: Josh Woodward, CC BY 4.0 · 0.5 s later for this song". */
+ *  "Lyrics: LRCLIB · 0.5 s later for this song". */
 export function creditLine(song: Song, nudgeMs = 0): string {
   return nudgeMs ? `${lyricsSource(song)} · ${timingLabel(nudgeMs)} for this song` : lyricsSource(song);
 }

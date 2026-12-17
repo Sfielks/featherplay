@@ -4,7 +4,7 @@
 // visible, and stands still otherwise. Sound, where a song has a clip, is a separate
 // listener (src/demo/audio.ts) that follows this clock; the store itself is silent.
 
-import type { Song } from "../data/songs";
+import { lyricsProvider, type Song } from "../data/songs";
 
 /** Now playing (cover or lyrics), or one of the pages the sidebar and the search open. */
 export type View = "home" | "now" | "lyrics" | "search" | "library" | "explore" | "history" | "stats";
@@ -572,9 +572,9 @@ export function lineNow(s: Pick<PlayerState, "song" | "nudges" | "positionMs">):
   return s.song ? currentLineIndex(s.song, s.positionMs - nudgeOf(s)) : -1;
 }
 
-/** The line under a song's lyrics: whose they are, and the licence they're shown under. */
-export function lyricsSource(song: Song): string {
-  return song.credit ? `Lyrics: ${song.artist}, ${song.credit.licence}` : `Lyrics: ${song.artist}`;
+/** The line under a song's lyrics: where they come from, as the app's credit line says it. */
+export function lyricsSource(_song: Song): string {
+  return `Lyrics: ${lyricsProvider}`;
 }
 
 /** Now playing's line under the artist: "album · year", or "" for a track without an album. */

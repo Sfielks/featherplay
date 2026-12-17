@@ -263,6 +263,10 @@
   /* Type: Manrope for the site; the replica's body text is the app's Segoe UI Variable. */
   --font: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-ui: "Segoe UI Variable Text", "Segoe UI", "Manrope", system-ui, sans-serif;
+  /* Japanese lyrics: Manrope for their Latin letters, then the system's own Japanese face
+     (no CJK web font: the browser draws them with what the system has). */
+  --font-ja: "Manrope", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo,
+    "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif;
   --tracking-display: -0.035em;
 
   /* Motion (Curves; one easing family for the whole site). */

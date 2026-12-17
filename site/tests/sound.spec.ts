@@ -2,9 +2,9 @@ import { existsSync, readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { songs } from "../src/data/songs";
 
-// The demo plays real clips under free licences: nothing loads until
-// the visitor presses play, the playing song's credit sits by the controls, and the sound
-// stops when the demo can't be seen.
+// The demo's songs are from the film Cosmic Princess Kaguya! and aren't ours to share as sound:
+// the demo plays silently. Nothing loads under /music/, no audio element ever starts, the Sound
+// switch stays hidden, and the playing song's credit sits by the controls.
 
 /** Records every audio element the page plays, so a test can ask whether it's sounding. */
 async function watchAudio(page: Page) {
@@ -45,65 +45,38 @@ test("nothing under /music/ loads before the first press of play, even scrolling
   expect(music).toEqual([]);
 });
 
-test("pressing play loads the song's clip, and its credit sits by the controls", async ({ page }) => {
+test("pressing play plays silently: the clock runs, no clip loads, and the Sound switch stays hidden", async ({ page }) => {
   await watchAudio(page);
   const music = musicRequests(page);
   await page.goto("/");
   const first = songs[0];
-  // The credit is there for the loaded song from the start, by the laptop's bar.
   await expect(heroCredit(page)).toBeVisible();
   await expect(heroCredit(page)).toContainText(`“${first.title}” by ${first.artist}`);
-  await expect(heroCredit(page).getByRole("link", { name: first.credit!.site.label })).toHaveAttribute("href", first.credit!.site.url);
-  await expect(heroCredit(page).getByRole("link", { name: first.credit!.licence })).toHaveAttribute("href", first.credit!.licenceUrl);
-
+  await expect(heroCredit(page)).toContainText("from Cosmic Princess Kaguya!");
+  await expect(heroCredit(page)).toContainText("belongs to its owners");
   await heroPlay(page).click();
-  await expect.poll(() => music).toContain(first.clip!.opus);
-  await expect.poll(() => sounding(page)).toBe(true);
-  // The sound switch is on, and mutes.
-  const sound = page.locator("[data-stage] [data-sound]");
-  await expect(sound).toBeVisible();
-  await expect(sound).toHaveAttribute("aria-pressed", "true");
-
-  // Another song: its clip, its credit.
+  await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "true");
+  const time = page.locator("[data-window] [data-replica] [data-bar-time]");
+  const before = await time.textContent();
+  await expect.poll(() => time.textContent(), { timeout: 3000 }).not.toBe(before);
+  expect(await sounding(page)).toBe(false);
+  expect(music).toEqual([]);
+  await expect(page.locator("[data-stage] [data-sound]")).toBeHidden();
+  // Another song: its credit.
   await page.locator("[data-window] [data-replica]").getByRole("button", { name: "Next", exact: true }).click();
-  const second = songs[1];
-  await expect.poll(() => music).toContain(second.clip!.opus);
-  await expect(heroCredit(page)).toContainText(`“${second.title}” by ${second.artist}`);
-  // Only the playing song's clip loads, never the others.
-  expect(music.every((u) => u === first.clip!.opus || u === second.clip!.opus)).toBe(true);
+  await expect(heroCredit(page)).toContainText(`“${songs[1].title}” by ${songs[1].artist}`);
+  expect(music).toEqual([]);
 });
 
-test("the Sound switch mutes and unmutes the clip", async ({ page }) => {
-  await watchAudio(page);
+test("a hidden tab pauses the demo", async ({ page }) => {
   await page.goto("/");
   await heroPlay(page).click();
-  const sound = page.locator("[data-stage] [data-sound]");
-  // One icon at a time: the speaker while on, the struck speaker while muted.
-  await expect(sound.locator("svg:visible")).toHaveCount(1);
-  await sound.click();
-  await expect(sound).toHaveAttribute("aria-pressed", "false");
-  await expect(sound.locator("svg:visible")).toHaveCount(1);
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { __audio: HTMLMediaElement[] }).__audio[0]?.muted))
-    .toBe(true);
-  await sound.click();
-  await expect(sound).toHaveAttribute("aria-pressed", "true");
-  await expect
-    .poll(() => page.evaluate(() => (window as unknown as { __audio: HTMLMediaElement[] }).__audio[0]?.muted))
-    .toBe(false);
-});
-
-test("a hidden tab pauses the demo and its sound", async ({ page }) => {
-  await watchAudio(page);
-  await page.goto("/");
-  await heroPlay(page).click();
-  await expect.poll(() => sounding(page)).toBe(true);
+  await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "true");
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     Object.defineProperty(document, "hidden", { value: true, configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect.poll(() => sounding(page)).toBe(false);
   await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "false");
 });
 
@@ -111,77 +84,32 @@ test("scrolling on down the page keeps the song playing, as the app plays on in 
   await watchAudio(page);
   await page.goto("/");
   await heroPlay(page).click();
-  await expect.poll(() => sounding(page)).toBe(true);
   await page.locator("#download").scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
-  expect(await sounding(page)).toBe(true);
   await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "true");
 });
 
-test("the credits page credits all six tracks with their licence links", async ({ page }) => {
+test("the credits page names all six songs, the film, and whose they are", async ({ page }) => {
   await page.goto("/credits");
   const credits = page.locator("[data-music-credits]");
   for (const s of songs) {
-    const quoted = new RegExp(`[“‘]${s.title.replace(/[()]/g, "\\$&")}[”’]`);
-    await expect(credits, s.title).toContainText(quoted);
-    await expect(credits.locator(`a[href="${s.credit!.licenceUrl}"]`).first()).toBeVisible();
+    await expect(credits.locator(`#${s.id}`), s.title).toContainText(`“${s.title}”`);
+    await expect(credits.locator(`#${s.id}`), s.title).toContainText(s.artist);
   }
-  // CC BY 3.0 is the one seabirds track's: once in its row, once in the artists' wording.
-  await expect(credits.locator('a[href="https://creativecommons.org/licenses/by/3.0/"]')).toHaveCount(2);
-  await expect(credits).toContainText("Lyric timings are our own.");
+  await expect(credits).toContainText("Cosmic Princess Kaguya!");
+  await expect(credits).toContainText("Songs and covers belong to their owners; featherplay isn’t connected with them.");
+  await expect(credits.locator('a[href="https://lrclib.net/"]')).toHaveCount(1);
 });
 
-test("the built site ships only the web clips: no raw downloads, no unused lyrics", () => {
+test("the built site ships no sound: no clips, no raw downloads, no unused lyrics", () => {
   const dist = new URL("../dist/", import.meta.url);
   expect(existsSync(dist)).toBe(true);
   const all = readdirSync(dist, { recursive: true }).map(String);
-  expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$/i.test(f))).toEqual([]);
-  expect(readdirSync(new URL("music/", dist)).sort()).toEqual(songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
+  expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$|\.m4a$|\.webm$|\.lrc$/i.test(f))).toEqual([]);
+  expect(existsSync(new URL("music/", dist))).toBe(false);
 });
 
-test("while it plays, the clip is seeked only when the position jumps, not on the clock's ticks", async ({ page }) => {
-  await watchAudio(page);
-  await page.goto("/");
-  await heroPlay(page).click();
-  await expect.poll(() => sounding(page)).toBe(true);
-  // Once the clip is under way (the first placement, applied as its data arrives, is done).
-  await expect
-    .poll(() => page.evaluate(() => {
-      const a = (window as unknown as { __audio: HTMLMediaElement[] }).__audio[0];
-      return a.readyState >= 3 && !a.seeking && a.currentTime > 0;
-    }))
-    .toBe(true);
-  await page.evaluate(() => {
-    const w = window as unknown as { __audio: HTMLMediaElement[]; __seeks: number };
-    w.__seeks = 0;
-    w.__audio[0].addEventListener("seeking", () => w.__seeks++);
-  });
-  await page.waitForTimeout(1500);
-  expect(await page.evaluate(() => (window as unknown as { __seeks: number }).__seeks)).toBe(0);
-  // A click on a line is a jump: one seek.
-  await page.locator("[data-window] [data-lyrics] .line").nth(5).evaluate((b: HTMLElement) => b.click());
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __seeks: number }).__seeks)).toBe(1);
-});
-
-test("when the browser refuses to start the sound, the demo goes on muted and doesn't retry each frame", async ({ page }) => {
-  await page.addInitScript(() => {
-    const w = window as unknown as { __plays: number };
-    w.__plays = 0;
-    HTMLMediaElement.prototype.play = function () {
-      w.__plays++;
-      return Promise.reject(new DOMException("blocked", "NotAllowedError"));
-    };
-  });
-  await page.goto("/");
-  await heroPlay(page).click();
-  const sound = page.locator("[data-stage] [data-sound]");
-  await expect(sound).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("[data-window] [data-replica]")).toHaveAttribute("data-playing", "true");
-  await page.waitForTimeout(800);
-  expect(await page.evaluate(() => (window as unknown as { __plays: number }).__plays)).toBe(1);
-});
-
-test("every player carries the same line, sound then credit", async ({ page }) => {
+test("every player carries the same line, the (hidden) sound switch then the credit", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   const lines = page.locator("[data-now-playing]");
@@ -203,11 +131,14 @@ for (const theme of ["dark", "light"]) {
         const dots = await credit.evaluate((el) =>
           [...el.querySelectorAll<HTMLElement>(".dot")].map((dot) => {
             const box = dot.getBoundingClientRect();
-            const before = dot.previousElementSibling!.getBoundingClientRect();
+            // The part before's last line box (a long title and artist may wrap inside it).
+            const rects = dot.previousElementSibling!.getClientRects();
+            const before = rects[rects.length - 1];
             // The next visible part (past the comma for screen readers and the <wbr>).
             let next = dot.nextElementSibling!;
             while (next.tagName === "WBR" || next.classList.contains("visually-hidden")) next = next.nextElementSibling!;
-            const after = next.getBoundingClientRect();
+            // Its first line box (it may wrap inside itself).
+            const after = next.getClientRects()[0];
             const style = getComputedStyle(dot);
             return {
               text: dot.textContent,

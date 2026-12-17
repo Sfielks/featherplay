@@ -1,20 +1,17 @@
-// The demo's songs: six real tracks under free licences (CC BY), each a
-// short clip that loads only after the visitor presses play (src/demo/audio.ts). The covers
-// are our own art (none of the tracks' artwork is licensed). The lyrics are the artists'
-// own, under the song's licence, shipped only for the three Josh Woodward songs; the timings
-// are ours, relative to the clip's start. Each credit's `sourceUrl` is where its licence
-// is stated.
+// The demo's songs: six from the film Cosmic Princess Kaguya! (2026), as the README's pictures
+// show them. They belong to their owners; featherplay isn't connected with them, and the site
+// says so wherever they show. No sound: the songs aren't ours to share, so the demo plays
+// them silently (the clock, the bar and the lyrics move, nothing loads under /music/). The
+// covers are the releases' own artwork, from Apple's public iTunes Search API, shrunk to
+// 480 px AVIF; titles, artists and lengths from the same source. Three songs carry a short
+// excerpt of their synced lyrics from LRCLIB's public API, with a Hepburn romanization under
+// each line, typed for the site (the app's own romanization may differ in detail).
 
-export type LyricLine = { atMs: number; line: string };
-
-export type Credit = {
-  /** "CC BY 4.0", "CC BY 3.0". */
-  licence: string;
-  licenceUrl: string;
-  /** The track's own page, where the licence is stated. */
-  sourceUrl: string;
-  /** The artist's site, as the short credit by the controls names it. */
-  site: { label: string; url: string };
+export type LyricLine = {
+  atMs: number;
+  line: string;
+  /** The line's romanization, shown under it (the app's romanization option). */
+  ro?: string;
 };
 
 export type Song = {
@@ -22,179 +19,144 @@ export type Song = {
   title: string;
   artist: string;
   /**
-   * The album it's from, as Now playing's third line shows it ("album · year"), the year as
-   * the artist's page gives it. None for a track that isn't on one (a remix upload, a single
-   * of its own): the app leaves the line out for a track without an album.
+   * The release it's from, as Now playing's third line shows it ("album · year"). None for a
+   * track that isn't on one: the app leaves the line out for a track without an album.
    */
   album?: { title: string; year: string };
-  /** Under public/, 600 px webp. */
+  /** Under public/, 480 px AVIF, the release's artwork. */
   cover: string;
-  /** The cover's colour: the glow and the lyrics panel. AA-checked in tests/unit/data.test.ts. */
+  /**
+   * The cover's colour, as the app picks it (follow/colour.rs `dominant`): the glow and the
+   * lyrics panel. Songs with one cover share it. AA-checked in tests/unit/data.test.ts.
+   */
   colour: string;
-  /** The clip's length. */
+  /** The song's length. */
   durationMs: number;
   /** Synced lines; empty shows the app's calm no-lyrics layout. */
   lyrics: LyricLine[];
-  /** The clip, two encodings under public/: Opus in WebM first, AAC for Safari. */
+  /** A clip to play, two encodings under public/: Opus in WebM first, AAC for Safari. None
+   *  of the film's songs has one (src/demo/audio.ts stays quiet without it). */
   clip?: { opus: string; m4a: string };
-  credit?: Credit;
 };
 
-const lines = (pairs: [number, string][]): LyricLine[] => pairs.map(([atMs, line]) => ({ atMs, line }));
+/** The film every song is from, as the credit beside the players names it. */
+export const film = "Cosmic Princess Kaguya!";
+/** Where the lyrics come from, as the app's credit under the lines says it. */
+export const lyricsProvider = "LRCLIB";
 
-const ccBy4 = { licence: "CC BY 4.0", licenceUrl: "https://creativecommons.org/licenses/by/4.0/" };
-const ccBy3 = { licence: "CC BY 3.0", licenceUrl: "https://creativecommons.org/licenses/by/3.0/" };
-const joshWoodward = { label: "joshwoodward.com", url: "https://www.joshwoodward.com/" };
-const scottBuckley = { label: "scottbuckley.com.au", url: "https://www.scottbuckley.com.au/" };
+const lines = (rows: [number, string, string][]): LyricLine[] => rows.map(([atMs, line, ro]) => ({ atMs, line, ro }));
 
-const media = (id: string) => ({
-  cover: `/covers/${id}.webp`,
-  clip: { opus: `/music/${id}.webm`, m4a: `/music/${id}.m4a` },
-});
+const remix = { title: "CPK! Remix", year: "2026" };
+const kaguya = { title: "Cosmic Princess Kaguya!", year: "2026" };
 
 export const songs: Song[] = [
   {
-    id: "california-lullabye",
-    title: "California Lullabye",
-    artist: "Josh Woodward",
-    album: { title: "The Beautiful Machine", year: "2014" },
-    ...media("california-lullabye"),
-    colour: "#E8894A",
-    durationMs: 54_500,
+    id: "world-is-mine",
+    title: "World is Mine (CPK! Remix)",
+    artist: "ryo (supercell), Hatsune Miku",
+    album: remix,
+    cover: "/covers/cpk-remix.avif",
+    colour: "#39A2AD",
+    durationMs: 226_000,
     lyrics: lines([
-      [700, "But distance lost its fight"],
-      [6_200, "When you laid down at night"],
-      [12_010, "Without a map, you chose your heart"],
-      [14_230, "Now we are one, but you're still far from home"],
-      [20_450, "So let me shake away the cloudy skies"],
-      [25_690, "With a California lullabye"],
-      [30_700, "And when you're frozen with desire"],
-      [33_650, "We'll put our toes up to the fire"],
-      [36_440, "And I will sing your cares away"],
-      [42_550, "And when you're frozen with desire"],
-      [44_600, "We'll put our toes up to the fire"],
-      [47_700, "And I will sing your cares away"],
+      [690, "世界で一番おひめさま", "Sekai de ichiban ohimesama"],
+      [4_490, "そういう扱い 心得てよね", "Sō iu atsukai kokoroete yo ne"],
+      [29_090, "その一、いつもと違う髪形に気が付くこと", "Sono ichi, itsumo to chigau kamigata ni ki ga tsuku koto"],
+      [33_820, "その二、ちゃんと靴まで見ること いいね？", "Sono ni, chanto kutsu made miru koto, ii ne?"],
+      [37_530, "その三、わたしの一言には三つの言葉で返事すること", "Sono san, watashi no hitokoto ni wa mittsu no kotoba de henji suru koto"],
+      [42_180, "わかったら 右手がお留守なのをなんとかして！", "Wakattara migite ga orusu na no o nantoka shite!"],
+      [46_450, "別に わがままなんて言ってないんだから", "Betsu ni wagamama nante itte nai n da kara"],
+      [50_540, "キミに心から思って欲しいの かわいいって", "Kimi ni kokoro kara omotte hoshii no, kawaii tte"],
+      [61_600, "世界で一番おひめさま", "Sekai de ichiban ohimesama"],
+      [65_590, "気が付いて ねえねえ 待たせるなんて論外よ", "Ki ga tsuite, nē nē, mataseru nante rongai yo"],
+      [69_930, "わたしを誰だと思ってるの？", "Watashi o dare da to omotteru no?"],
+      [73_780, "もう何だか あまいものが食べたい！", "Mō nandaka amai mono ga tabetai!"],
+      [81_650, "いますぐによ", "Ima sugu ni yo"],
     ]),
-    credit: { ...ccBy4, sourceUrl: "https://www.joshwoodward.com/song/CaliforniaLullabye", site: joshWoodward },
   },
   {
-    id: "invisible-light",
-    title: "Invisible Light",
-    artist: "Josh Woodward",
-    album: { title: "The Wake", year: "2012" },
-    ...media("invisible-light"),
-    colour: "#3E4FA8",
-    durationMs: 59_900,
+    id: "ex-otogibanashi",
+    title: "Ex-Otogibanashi",
+    artist: "ryo (supercell), Kaguya, Yachiyo Runami",
+    album: { title: "Ex-Otogibanashi", year: "2026" },
+    cover: "/covers/ex-otogibanashi.avif",
+    colour: "#BB7388",
+    durationMs: 217_000,
     lyrics: lines([
-      [1_990, "You come, from outer space"],
-      [7_870, "And I, I sprung out from the earth"],
-      [13_500, "We lay down, face to face"],
-      [19_820, "To witness our rebirth"],
-      [25_790, "And I'm not leaving while you're breathing"],
-      [31_800, "I won't run away"],
-      [37_500, "They say it won't last, and you'll move along"],
-      [40_100, "And that we're moving too fast, but I know they're wrong"],
-      [43_700, "Cuz we are like invisible light in the dark"],
-      [49_000, "There is an endless road on the edge of the map"],
-      [52_100, "So let's pack our hats in a burlap sack and go"],
+      [8_140, "今は昔 誰もが知る物語", "Ima wa mukashi, dare mo ga shiru monogatari"],
+      [13_160, "かの有名なかぐや姫はこう言った", "Kano yūmei na Kaguya-hime wa kō itta"],
+      [18_120, "そんな結末ちっとも望んでないし", "Sonna ketsumatsu chitto mo nozonde nai shi"],
+      [23_220, "運命だからってキミそれで頷くの？", "Unmei da kara tte kimi sore de unazuku no?"],
+      [28_330, "誰かの書いたお話じゃない", "Dareka no kaita ohanashi ja nai"],
+      [33_410, "ここにいるキミと私", "Koko ni iru kimi to watashi"],
+      [38_470, "懐かしいような 初めてのような", "Natsukashii yō na, hajimete no yō na"],
+      [43_320, "そんな歌だ これは", "Sonna uta da, kore wa"],
+      [48_530, "キミと今見てるこの景色 何億回思い出したろう", "Kimi to ima miteru kono keshiki, nan'okkai omoidashitarō"],
+      [54_330, "七色きらめいて Ex-Otogibanashi", "Nanairo kirameite Ex-Otogibanashi"],
+      [59_380, "そうよ 私がヒロイン そのハートを射抜いてあげる", "Sō yo, watashi ga hiroin, sono hāto o inuite ageru"],
+      [64_450, "知らないなんて言わせない 名前呼んで 私は誰？", "Shiranai nante iwasenai, namae yonde, watashi wa dare?"],
+      [69_190, "押しも押されぬお姫様", "Oshi mo osarenu ohimesama"],
     ]),
-    credit: { ...ccBy4, sourceUrl: "https://www.joshwoodward.com/song/InvisibleLight", site: joshWoodward },
   },
   {
-    id: "she-dreams-in-blue",
-    title: "She Dreams in Blue",
-    artist: "Josh Woodward",
-    album: { title: "Not Quite Connected", year: "2007" },
-    ...media("she-dreams-in-blue"),
-    colour: "#5B7FB8",
-    durationMs: 60_500,
+    id: "melt",
+    title: "Melt (CPK! Remix)",
+    artist: "ryo (supercell), Hatsune Miku",
+    album: remix,
+    cover: "/covers/cpk-remix.avif",
+    colour: "#39A2AD",
+    durationMs: 270_500,
     lyrics: lines([
-      [970, "The secret wish that none will know"],
-      [3_550, "She keeps it locked up in her pale heart"],
-      [11_870, "Wait for it, it's tired and it's true"],
-      [22_430, "Wait for it, it's all she ever knew"],
-      [33_170, "She dreams in blue"],
-      [43_700, "She dreams in blue"],
-      [51_870, "Wait for it, it's all she ever knew"],
+      [24_300, "朝 目が覚めて", "Asa me ga samete"],
+      [26_860, "真っ先に思い浮かぶ 君のこと", "Massaki ni omoiukabu kimi no koto"],
+      [35_580, "思い切って 前髪を切った", "Omoikitte maegami o kitta"],
+      [40_210, "「どうしたの？」って 聞かれたくて", "“Dō shita no?” tte kikaretakute"],
+      [46_380, "ピンクのスカート お花の髪飾り", "Pinku no sukāto, ohana no kamikazari"],
+      [52_050, "さして 出かけるの", "Sashite dekakeru no"],
+      [54_910, "今日の私は かわいいのよ！", "Kyō no watashi wa kawaii no yo!"],
+      [60_230, "メルト 溶けてしまいそう", "Meruto, tokete shimaisō"],
+      [65_220, "好きだなんて 絶対に言えない…", "Suki da nante zettai ni ienai…"],
+      [71_070, "だけど メルト 目も合わせられない", "Dakedo meruto, me mo awaserarenai"],
+      [76_790, "恋に恋なんてしないわ わたし", "Koi ni koi nante shinai wa watashi"],
+      [82_890, "だって 君のことが… 好きなの", "Datte kimi no koto ga… suki na no"],
     ]),
-    credit: { ...ccBy4, sourceUrl: "https://www.joshwoodward.com/song/SheDreamsinBlue", site: joshWoodward },
   },
   {
-    // Vocals, but no lyrics on the site: they're published only under a licence we can't use.
-    id: "watching-seabirds-soar",
-    title: "Watching Seabirds Soar (Harmony)",
-    artist: "DoKashiteru feat. Snowflake",
-    ...media("watching-seabirds-soar"),
-    colour: "#3F8F92",
-    durationMs: 58_300,
+    id: "ray",
+    title: "ray (CPK! Version)",
+    artist: "Kaguya, Yachiyo Runami",
+    album: kaguya,
+    cover: "/covers/cosmic-princess-kaguya.avif",
+    colour: "#AE6D6A",
+    durationMs: 301_617,
     lyrics: [],
-    credit: {
-      ...ccBy3,
-      sourceUrl: "https://ccmixter.org/files/DoKashiteru/24925",
-      site: { label: "ccmixter.org", url: "https://ccmixter.org/files/DoKashiteru/24925" },
-    },
   },
   {
-    id: "origami",
-    title: "Origami",
-    artist: "Scott Buckley",
-    ...media("origami"),
-    colour: "#D4A23A",
-    durationMs: 56_000,
+    id: "reply",
+    title: "Reply",
+    artist: "KZ, Kaguya",
+    album: kaguya,
+    cover: "/covers/cosmic-princess-kaguya.avif",
+    colour: "#AE6D6A",
+    durationMs: 269_343,
     lyrics: [],
-    credit: { ...ccBy4, sourceUrl: "https://www.scottbuckley.com.au/library/origami/", site: scottBuckley },
   },
   {
-    id: "in-this-moment",
-    title: "In This Moment",
-    artist: "Scott Buckley",
-    ...media("in-this-moment"),
-    colour: "#B98E78",
-    durationMs: 56_000,
+    id: "hoshifuru-umi",
+    title: "Hoshifuru Umi",
+    artist: "Aqu3ra, Yachiyo Runami",
+    album: kaguya,
+    cover: "/covers/cosmic-princess-kaguya.avif",
+    colour: "#AE6D6A",
+    durationMs: 253_441,
     lyrics: [],
-    credit: { ...ccBy4, sourceUrl: "https://www.scottbuckley.com.au/library/in-this-moment/", site: scottBuckley },
   },
 ];
 
 /** Where every player on the page starts: paused in the first song's chorus, on the lyrics. */
-export const demoStart = { songId: songs[0].id, positionMs: 20_600 };
+export const demoStart = { songId: songs[0].id, positionMs: 63_000 };
 
-/**
- * The footer's full credit lines, in each artist's own requested wording (music/README.md),
- * as runs of text and links.
- */
-export type CreditPart = string | { text: string; href: string };
-export const musicCredits: CreditPart[][] = [
-  [
-    "“California Lullabye”, “Invisible Light” and “She Dreams in Blue” by Josh Woodward. Free download: ",
-    { text: "joshwoodward.com", href: "https://www.joshwoodward.com/" },
-    ". Licensed under ",
-    { text: "CC BY 4.0", href: ccBy4.licenceUrl },
-    ".",
-  ],
-  [
-    "“Watching Seabirds Soar (Harmony)” by ",
-    { text: "DoKashiteru", href: "https://ccmixter.org/files/DoKashiteru/24925" },
-    ", featuring “Harmony” by ",
-    { text: "Snowflake", href: "https://ccmixter.org/files/snowflake/24553" },
-    ". Licensed under ",
-    { text: "CC BY 3.0", href: ccBy3.licenceUrl },
-    ".",
-  ],
-  [
-    "‘Origami’ by Scott Buckley - released under ",
-    { text: "CC-BY 4.0", href: ccBy4.licenceUrl },
-    ". ",
-    { text: "www.scottbuckley.com.au", href: "https://www.scottbuckley.com.au/library/origami/" },
-  ],
-  [
-    "‘In This Moment’ by Scott Buckley - released under ",
-    { text: "CC-BY 4.0", href: ccBy4.licenceUrl },
-    ". ",
-    { text: "www.scottbuckley.com.au", href: "https://www.scottbuckley.com.au/library/in-this-moment/" },
-  ],
-];
-export const musicCreditsNote =
-  "All tracks are short excerpts, faded in and out and levelled for the web. Lyric timings are our own.";
+/** The line wherever the songs show: whose they are. */
+export const ownership = "Songs and covers belong to their owners; featherplay isn’t connected with them.";
 
 export const songById = (id: string) => songs.find((s) => s.id === id) ?? null;

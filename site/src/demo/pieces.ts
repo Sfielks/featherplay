@@ -87,6 +87,6 @@ export function mediaMetadataFor(song: Song, origin: string) {
     title: song.title,
     artist: song.artist,
     album: song.album?.title ?? "",
-    artwork: [{ src: new URL(song.cover, origin).href, sizes: "600x600", type: "image/webp" }],
+    artwork: [{ src: new URL(song.cover, origin).href, sizes: "480x480", type: "image/avif" }],
   };
 }

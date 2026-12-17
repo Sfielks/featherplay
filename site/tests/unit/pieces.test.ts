@@ -2,17 +2,17 @@ import { describe, expect, it } from "vitest";
 import { createListen, mediaMetadataFor, scrobbleAfterMs, sponsorPlayhead, trayLines } from "../../src/demo/pieces";
 import { songs } from "../../src/data/songs";
 
-const song = songs[0]; // California Lullabye, 54.5 s
+const song = songs[0]; // World is Mine (CPK! Remix), 3:46
 
 describe("the tray's tooltip", () => {
   it("names the app and nothing playing before a song is loaded", () => {
     expect(trayLines({ song: null, playing: false, positionMs: 0 })).toEqual(["featherplay", "Nothing playing"]);
   });
   it("gives the title, then the artist and where the song is", () => {
-    expect(trayLines({ song, playing: true, positionMs: 20_600 })).toEqual(["California Lullabye", "Josh Woodward, 0:20 of 0:54"]);
+    expect(trayLines({ song, playing: true, positionMs: 20_600 })).toEqual(["World is Mine (CPK! Remix)", "ryo (supercell), Hatsune Miku, 0:20 of 3:46"]);
   });
   it("says where a paused song waits", () => {
-    expect(trayLines({ song, playing: false, positionMs: 20_600 })).toEqual(["California Lullabye", "Josh Woodward, paused at 0:20"]);
+    expect(trayLines({ song, playing: false, positionMs: 20_600 })).toEqual(["World is Mine (CPK! Remix)", "ryo (supercell), Hatsune Miku, paused at 0:20"]);
   });
 });
 
@@ -32,7 +32,7 @@ describe("scrobbling", () => {
     const listen = createListen();
     const r = run(listen, 20_000, 30_000);
     expect(r.heardMs).toBe(10_000);
-    expect(r.progress).toBeCloseTo(10_000 / 27_250, 3);
+    expect(r.progress).toBeCloseTo(10_000 / scrobbleAfterMs(song.durationMs), 3);
     expect(r.scrobbled).toBe(false);
   });
   it("doesn't count a seek forward, nor time paused", () => {
@@ -47,7 +47,7 @@ describe("scrobbling", () => {
     const steps: boolean[] = [];
     let t = 0;
     listen.step({ song, playing: true, positionMs: 0 });
-    while (t < 40_000) {
+    while (t < scrobbleAfterMs(song.durationMs) + 10_000) {
       t += 250;
       steps.push(listen.step({ song, playing: true, positionMs: t }).justScrobbled);
     }
@@ -56,7 +56,7 @@ describe("scrobbling", () => {
   });
   it("starts again on another song, and hands back the one that went before if it was scrobbled", () => {
     const listen = createListen();
-    run(listen, 0, 30_000);
+    run(listen, 0, scrobbleAfterMs(song.durationMs) + 1_000);
     const r = listen.step({ song: songs[1], playing: true, positionMs: 0 });
     expect(r.scrobbled).toBe(false);
     expect(r.heardMs).toBe(0);
@@ -77,13 +77,13 @@ describe("the media session", () => {
   it("gives the song's title, artist, album and its cover from the site", () => {
     const m = mediaMetadataFor(song, "https://featherplay.candygoogy.dev");
     expect(m).toEqual({
-      title: "California Lullabye",
-      artist: "Josh Woodward",
-      album: "The Beautiful Machine",
-      artwork: [{ src: "https://featherplay.candygoogy.dev/covers/california-lullabye.webp", sizes: "600x600", type: "image/webp" }],
+      title: "World is Mine (CPK! Remix)",
+      artist: "ryo (supercell), Hatsune Miku",
+      album: "CPK! Remix",
+      artwork: [{ src: "https://featherplay.candygoogy.dev/covers/cpk-remix.avif", sizes: "480x480", type: "image/avif" }],
     });
   });
   it("leaves the album empty for a track without one", () => {
-    expect(mediaMetadataFor(songs.find((s) => !s.album)!, "https://x").album).toBe("");
+    expect(mediaMetadataFor({ ...songs[0], album: undefined }, "https://x").album).toBe("");
   });
 });

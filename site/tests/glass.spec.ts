@@ -6,7 +6,7 @@ import { textContrast } from "./contrast";
 // first screen's words on the glass itself, at AA over what is really behind them, in both
 // themes, for warm and cool songs.
 
-const SONGS = ["california-lullabye", "invisible-light", "origami", "watching-seabirds-soar"];
+const SONGS = ["world-is-mine", "ex-otogibanashi", "reply", "ray"];
 const pick = async (page: Page, id: string) => {
   await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
   await page.evaluate(() => document.querySelector<HTMLElement>("[data-window] .bar .fp-play")?.click());
@@ -66,7 +66,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await start(page, theme);
     const found: string[] = [];
-    for (const id of ["california-lullabye", "invisible-light"]) {
+    for (const id of ["world-is-mine", "ex-otogibanashi"]) {
       await pick(page, id);
       // The song's flyout from the docked tray icon, over the window.
       await page.evaluate(() => scrollTo(0, 0));
@@ -169,7 +169,7 @@ test("dark: text scrolling through the desk's lit corner stays AA at every place
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page, "dark");
   const found: string[] = [];
-  for (const id of ["california-lullabye", "watching-seabirds-soar"]) {
+  for (const id of ["world-is-mine", "ray"]) {
     await pick(page, id);
     const stageEnd = await page.locator("[data-stage]").evaluate((s) => s.getBoundingClientRect().bottom + scrollY);
     found.push(...(await cornerPass(page, id, stageEnd - 900)));

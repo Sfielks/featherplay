@@ -1,28 +1,28 @@
 ---
-// The music in the demo, credited in full: each track with its cover (our own art), where it
-// comes from and its licence, then each artist's credit in their own requested wording. The
-// players on the home page carry the short credit and link here. Then the two typefaces. A wide
-// screen sets the tracks two to a row and the two credits' parts side by side (as /method uses
-// the width), the text in each at a reading measure.
+// The songs in the demo, credited in full: each with its release's cover and where it comes
+// from, then whose they are and where the covers and lyrics come from. The players on the home
+// page carry the short credit and link here. Then the two typefaces. A wide screen sets the
+// songs two to a row and the two credits' parts side by side (as /method uses the width), the
+// text in each at a reading measure.
 import Base from "../layouts/Base.astro";
 import Bar from "../components/Bar.astro";
 import DeskLite from "../components/DeskLite.astro";
 import SiteFooter from "../components/SiteFooter.astro";
-import { musicCredits, musicCreditsNote, songs } from "../data/songs";
+import { albumLine } from "../demo/player";
+import { film, lyricsProvider, ownership, songs } from "../data/songs";
 ---
 
 <Base
-  title="Music in the featherplay demo: credits"
-  description="The six tracks the featherplay website plays, who made them, where they come from and the licences they're shared under."
+  title="Songs in the featherplay demo: credits"
+  description="The six songs from the film Cosmic Princess Kaguya! that the featherplay website shows, who made them and where their covers and lyrics come from."
   system
 >
   <DeskLite />
   <Bar home={false} />
   <main id="main" tabindex="-1" class="frame doc credits-page" data-music-credits>
-    <h1 class="t-display">Music in the demo</h1>
+    <h1 class="t-display">Songs in the demo</h1>
     <p class="lede t-lede ink2">
-      The players on the home page play short clips of six tracks that their artists share under Creative Commons
-      licences. Thank you to them.
+      The players on the home page show six songs from the film <i>{film}</i>, without sound. {ownership}
     </p>
 
     <ul class="tracks">
@@ -34,13 +34,7 @@ import { musicCredits, musicCreditsNote, songs } from "../data/songs";
               <p class="tk-title">“{s.title}”</p>
               <p class="tk-artist">{s.artist}</p>
             </div>
-            {s.credit && (
-              <p class="tk-links">
-                <a href={s.credit.sourceUrl}>The track</a>
-                <span class="dot" aria-hidden="true">·</span>
-                <a href={s.credit.licenceUrl}>{s.credit.licence}</a>
-              </p>
-            )}
+            <p class="tk-links">{albumLine(s)}</p>
           </li>
         ))
       }
@@ -48,15 +42,19 @@ import { musicCredits, musicCreditsNote, songs } from "../data/songs";
 
     <div class="parts">
     <section class="wording" aria-labelledby="wording-title">
-      <h2 id="wording-title">As the artists ask to be credited</h2>
+      <h2 id="wording-title">Where they come from</h2>
       <ul class="lines">
-        {
-          musicCredits.map((parts) => (
-            <li>{parts.map((p) => (typeof p === "string" ? p : <a href={p.href}>{p.text}</a>))}</li>
-          ))
-        }
+        <li>
+          Every song here is from <i>{film}</i> (2026): songs by ryo (supercell), KZ and Aqu3ra, sung by Hatsune Miku and the
+          film’s cast. {ownership}
+        </li>
+        <li>The covers are the releases’ own artwork; titles, artists and lengths as Apple’s public iTunes Search API lists them.</li>
+        <li>
+          The lyrics are short excerpts from {lyricsProvider}’s public database (<a href="https://lrclib.net/">lrclib.net</a>). The
+          romanization under each line was typed for this site.
+        </li>
       </ul>
-      <p class="note">{musicCreditsNote} The covers are featherplay's own drawings, not the tracks' artwork.</p>
+      <p class="note">The demo plays no sound: its clock, bar and lyrics move as the app’s would.</p>
     </section>
 
     <section class="wording type" id="type" aria-labelledby="type-title">
