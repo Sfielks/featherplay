@@ -12,9 +12,9 @@
 //!   which any home network carries. WAV first: LPCM is the format DLNA requires renderers
 //!   to play, and a WAV header carries the rate and channels itself, so renderers that ignore
 //!   the MIME type's parameters (as many do for `audio/L16`) still play it right.
-//! - **Control** (`Renderer`): SOAP to its AVTransport (set the stream, play, stop, the
-//!   transport's state, which the app polls while playing to notice the speaker going away)
-//!   and RenderingControl (the speaker's own volume).
+//! - **Control** (`Renderer`): SOAP to its AVTransport (set the stream, play, pause, stop,
+//!   the transport's state, which the app polls while playing to notice the speaker going
+//!   away) and RenderingControl (the speaker's own volume).
 //!
 //! Every answer comes from a device on the network: only from private, link-local or
 //! loopback addresses, never through a redirect, and read up to a size cap.
@@ -129,6 +129,35 @@ impl Renderer {
             .await?;
         self.call(avt, soap::play(&avt.kind)).await?;
         Ok(())
+    }
+
+    /// Pauses it. It may keep the stream's connection open meanwhile, or drop it.
+    pub async fn pause(&self) -> Result<(), Error> {
+        let avt = &self.inner.desc.transport;
+        self.call(avt, soap::pause(&avt.kind)).await.map(drop)
+    }
+
+    /// Plays again after `pause`: `Play` while it still holds the stream (`connected`, and
+    /// paused or playing), else the stream at `url` set again, then `Play`, as a renderer
+    /// that dropped the connection, or stopped, would play nothing on a bare `Play`. Also
+    /// when it refuses the bare `Play`. `Ok(true)`: the stream was set again, so it is
+    /// fetched anew.
+    pub async fn resume(&self, url: &str, format: Format, connected: bool) -> Result<bool, Error> {
+        let avt = &self.inner.desc.transport;
+        let state = self.state().await?;
+        if connected
+            && matches!(
+                state.as_str(),
+                "PAUSED_PLAYBACK" | "PLAYING" | "TRANSITIONING"
+            )
+        {
+            match self.call(avt, soap::play(&avt.kind)).await {
+                Ok(_) => return Ok(false),
+                Err(Error::Refused(..)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.play(url, format).await.map(|()| true)
     }
 
     pub async fn stop(&self) -> Result<(), Error> {
@@ -458,6 +487,89 @@ mod live {
         feed.abort();
         assert!(playing, "the renderer never said PLAYING");
         assert!(volume.is_ok(), "its volume: {volume:?}");
+    }
+
+    /// Pause and play again as the controller does: `Pause` and no more feeding, then
+    /// `resume` after `FEATHERPLAY_PAUSE_SECS` (20 by default), which sets the stream
+    /// again if the renderer let its connection go meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "needs a renderer on the network"]
+    async fn live_renderer_pauses_and_plays_again() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let renderer = discover()
+            .await
+            .into_iter()
+            .next()
+            .expect("a renderer on the network");
+        let format = renderer.format().await;
+        // As `RemoteOut`: each fetch gets a channel of its own, the feed the latest.
+        let current: Arc<Mutex<Option<mpsc::Sender<Bytes>>>> = Arc::default();
+        let listen: Listen = {
+            let current = Arc::clone(&current);
+            Arc::new(move || {
+                let (tx, rx) = mpsc::channel(50);
+                *current.lock().unwrap() = Some(tx);
+                rx
+            })
+        };
+        let feeding = Arc::new(AtomicBool::new(true));
+        let server = StreamServer::start(renderer.addr(), format, listen).expect("a listener");
+        let feed = {
+            let (current, feeding) = (Arc::clone(&current), Arc::clone(&feeding));
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(40));
+                loop {
+                    tick.tick().await;
+                    let tx = current.lock().unwrap().clone();
+                    if let Some(tx) = tx.filter(|_| feeding.load(Ordering::Relaxed)) {
+                        let _ = tx.try_send(Bytes::from(vec![0u8; 1764 * 4]));
+                    }
+                }
+            })
+        };
+        let playing = async || {
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if renderer.state().await.as_deref() == Ok("PLAYING") {
+                    return true;
+                }
+            }
+            false
+        };
+        renderer.play(server.url(), format).await.expect("it plays");
+        assert!(playing().await, "the renderer never said PLAYING");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        renderer.pause().await.expect("it pauses");
+        feeding.store(false, Ordering::Relaxed);
+        let secs = std::env::var("FEATHERPLAY_PAUSE_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(20);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        let paused = renderer.state().await;
+        let connected = current
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|tx| !tx.is_closed());
+        let fetches = server.fetches();
+        let set_again = renderer
+            .resume(server.url(), format, connected)
+            .await
+            .expect("it plays again");
+        feeding.store(true, Ordering::Relaxed);
+        let again = playing().await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let after = server.fetches();
+        eprintln!(
+            "after {secs} s paused: state {paused:?}, connected {connected}, set again {set_again}, \
+             fetches {fetches} then {after}, playing again {again}"
+        );
+        renderer.stop().await.expect("it stops");
+        drop(server);
+        feed.abort();
+        assert!(again, "the renderer didn't play again");
+        assert!(!set_again || after > fetches, "set again but not fetched");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

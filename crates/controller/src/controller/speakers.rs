@@ -6,13 +6,18 @@
 //!   search otherwise, and no traffic between searches.
 //! - **Playing on one:** the engine's output becomes the speaker's (`AudioEngine::play_to`),
 //!   so the PC goes quiet, and the speaker is given the stream's URL. The mix stands still
-//!   until the speaker connects, then reaches it a few seconds late (its own buffer). Pauses,
-//!   seeks, skips, the equalizer and SponsorBlock all act on the mix, so they reach it too.
+//!   until the speaker connects, then reaches it a few seconds late (its own buffer). Seeks,
+//!   skips, the equalizer and SponsorBlock all act on the mix, so they reach it too.
+//! - **Pause:** the speaker is paused too (AVTransport `Pause`) and the mix stops being
+//!   sent; nothing is asked of it while paused, so no timer runs. The play sends `Play`, or
+//!   sets the stream again first if the speaker dropped its connection or stopped meanwhile
+//!   (`Renderer::resume`). One request at a time, the latest wish last.
 //! - **Volume:** each output keeps its own. While on a speaker the engine plays at full
 //!   level and the volume slider (`Action::SetVolume`, `PlayerState::volume`) is the
 //!   speaker's own (RenderingControl), not saved in the settings; back on This PC the
 //!   slider is the PC's again.
-//! - **The speaker going away:** while on one its transport's state is asked every `POLL`.
+//! - **The speaker going away:** while playing on one its transport's state is asked every
+//!   `POLL`.
 //!   Two unanswered asks in a row, or a stop the app didn't send, and playback pauses and
 //!   moves back to This PC (`SpeakerOutput::Lost`, for a toast with Resume). A speaker that
 //!   says it plays but hasn't fetched the stream `FETCH_WITHIN` after taking it (Windows
@@ -24,7 +29,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use featherplay_audio::RemoteOut;
-use featherplay_speakers::{Renderer, StreamServer};
+use featherplay_speakers::{Format, Renderer, StreamServer};
 
 pub use featherplay_speakers::Kind as SpeakerKind;
 
@@ -106,6 +111,8 @@ pub(super) enum SpeakerMsg {
     Started(u64, Result<(StreamServer, Option<u8>), String>),
     /// The transport's state, or that the speaker didn't answer (`true`: unreachable).
     State(u64, Result<String, bool>),
+    /// A pause (`true`) or play went through: for a play, whether the stream was set again.
+    Transport(u64, bool, Result<bool, String>),
     VolumeSet(u64),
 }
 
@@ -124,8 +131,16 @@ pub(super) struct Speakers {
 
 struct Session {
     renderer: Renderer,
+    /// The mix's way out, to see whether the speaker still holds the stream.
+    out: RemoteOut,
     /// Serving once the speaker took it.
     server: Option<StreamServer>,
+    /// The stream's fetches when it was last given to the speaker.
+    fetches_at: u32,
+    /// Playback is paused here, the pause sent last, and whether one is on its way.
+    paused: bool,
+    paused_sent: bool,
+    transport_busy: bool,
     /// The speaker's volume, as last set or read.
     volume: Option<u8>,
     /// The volume sent last and whether a set is on its way.
@@ -194,13 +209,13 @@ impl Speakers {
     }
 
     /// When the controller's loop must wake for the speakers: the next search while the
-    /// menu is open, the next state ask while on a speaker. `None`: no timer.
+    /// menu is open, the next state ask while playing on a speaker. `None`: no timer.
     pub(super) fn due(&self) -> Option<Instant> {
         let search = self.next_search.filter(|_| self.open && !self.searching);
         let poll = self
             .session
             .as_ref()
-            .filter(|s| !s.polling)
+            .filter(|s| !s.polling && !s.paused)
             .and_then(|s| s.next_poll);
         match (search, poll) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -292,6 +307,9 @@ impl Controller {
             SpeakerMsg::State(no, state) if no == self.speakers.session_no => {
                 self.speaker_state(state);
             }
+            SpeakerMsg::Transport(no, pause, result) if no == self.speakers.session_no => {
+                self.speaker_transport(pause, result);
+            }
             SpeakerMsg::VolumeSet(no) if no == self.speakers.session_no => {
                 if let Some(s) = self.speakers.session.as_mut() {
                     s.volume_busy = false;
@@ -299,8 +317,85 @@ impl Controller {
                 self.send_speaker_volume();
             }
             // From a session that's over.
-            SpeakerMsg::Started(..) | SpeakerMsg::State(..) | SpeakerMsg::VolumeSet(_) => {}
+            SpeakerMsg::Started(..)
+            | SpeakerMsg::State(..)
+            | SpeakerMsg::Transport(..)
+            | SpeakerMsg::VolumeSet(_) => {}
         }
+    }
+
+    /// Playback paused (`true`) or played here: the speaker follows (`send_speaker_transport`).
+    pub(super) fn speaker_paused(&mut self, paused: bool) {
+        let Some(s) = self.speakers.session.as_mut() else {
+            return;
+        };
+        s.paused = paused;
+        if paused {
+            // No asks while paused: the play finds out whether the speaker is still there.
+            s.next_poll = None;
+        }
+        self.send_speaker_transport();
+    }
+
+    /// Sends the speaker the pause or play last asked for, one request at a time.
+    fn send_speaker_transport(&mut self) {
+        let no = self.speakers.session_no;
+        let Some(s) = self.speakers.session.as_mut() else {
+            return;
+        };
+        let Some(server) = s.server.as_ref() else {
+            return;
+        };
+        if s.transport_busy || s.paused == s.paused_sent {
+            return;
+        }
+        s.transport_busy = true;
+        s.paused_sent = s.paused;
+        let pause = s.paused;
+        let (url, format): (String, Format) = (server.url().to_owned(), server.format());
+        let connected = s.out.listening();
+        let renderer = s.renderer.clone();
+        let tx = self.tx.clone();
+        crate::task::spawn_detached(async move {
+            let result = if pause {
+                renderer.pause().await.map(|()| false)
+            } else {
+                renderer.resume(&url, format, connected).await
+            };
+            let result = result.map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Speakers(SpeakerMsg::Transport(no, pause, result)));
+        });
+    }
+
+    fn speaker_transport(&mut self, pause: bool, result: Result<bool, String>) {
+        let Some(s) = self.speakers.session.as_mut() else {
+            return;
+        };
+        s.transport_busy = false;
+        match result {
+            // A speaker that missed the pause is seen to on the play.
+            Err(e) if pause => log!("speakers: pause: {e}"),
+            Err(e) => {
+                log!("speakers: {} wouldn't play again: {e}", s.renderer.name());
+                self.leave_speaker(Some(LostWhy::Gone));
+                return;
+            }
+            Ok(set_again) => {
+                if set_again && let Some(server) = &s.server {
+                    log!(
+                        "speakers: {} had let the stream go: set again",
+                        s.renderer.name()
+                    );
+                    s.fetches_at = server.fetches();
+                    s.started = Some(Instant::now());
+                    s.seen_playing = false;
+                }
+                if !pause && !s.paused {
+                    s.next_poll = Some(Instant::now() + POLL);
+                }
+            }
+        }
+        self.send_speaker_transport();
     }
 
     /// The volume slider while on a speaker: the speaker's own volume, not saved here.
@@ -370,7 +465,15 @@ impl Controller {
         self.audio.play_to(Some(out.clone()), false);
         self.speakers.session = Some(Session {
             renderer: renderer.clone(),
+            out: out.clone(),
             server: None,
+            fetches_at: 0,
+            paused: matches!(
+                self.player.status(),
+                featherplay_core::player::Status::Paused
+            ),
+            paused_sent: false,
+            transport_busy: false,
             volume: None,
             volume_sent: None,
             volume_busy: false,
@@ -404,8 +507,12 @@ impl Controller {
                 s.started = Some(Instant::now());
                 s.volume = volume;
                 s.volume_sent = volume;
-                s.next_poll = Some(Instant::now() + POLL);
+                if !s.paused {
+                    s.next_poll = Some(Instant::now() + POLL);
+                }
                 self.speakers.output = SpeakerOutput::Playing { name, volume };
+                // Paused meanwhile, or before: the speaker pauses too.
+                self.send_speaker_transport();
                 self.push_speakers();
                 self.push_state();
             }
@@ -421,7 +528,9 @@ impl Controller {
             return;
         };
         s.polling = false;
-        s.next_poll = Some(Instant::now() + POLL);
+        if !s.paused {
+            s.next_poll = Some(Instant::now() + POLL);
+        }
         let was_playing = s.seen_playing;
         let gone = s.heard(state.as_deref().map_err(|&u| u));
         if !was_playing && s.seen_playing {
@@ -429,7 +538,9 @@ impl Controller {
         }
         let unfetched = !gone
             && s.started.is_some_and(|t| t.elapsed() >= FETCH_WITHIN)
-            && s.server.as_ref().is_some_and(|server| server.fetches() == 0);
+            && s.server
+                .as_ref()
+                .is_some_and(|server| server.fetches() == s.fetches_at);
         if gone {
             log!("speakers: {} went away", s.renderer.name());
             self.leave_speaker(Some(LostWhy::Gone));
@@ -524,7 +635,12 @@ mod tests {
                 [192, 168, 1, 20].into(),
                 featherplay_speakers::client(),
             ),
+            out: RemoteOut::new(),
             server: None,
+            fetches_at: 0,
+            paused: false,
+            paused_sent: false,
+            transport_busy: false,
             volume: None,
             volume_sent: None,
             volume_busy: false,
@@ -574,6 +690,9 @@ mod tests {
         s.next_poll = Some(poll);
         sp.session = Some(s);
         assert_eq!(sp.due(), Some(poll));
+        sp.session.as_mut().unwrap().paused = true;
+        assert_eq!(sp.due(), None, "paused on a speaker: no timer");
+        sp.session.as_mut().unwrap().paused = false;
         assert_eq!(
             sp.slider(),
             Some(1.0),

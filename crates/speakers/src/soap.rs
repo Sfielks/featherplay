@@ -107,6 +107,10 @@ pub fn play(service: &str) -> Request {
     request(service, "Play", &[("InstanceID", "0"), ("Speed", "1")])
 }
 
+pub fn pause(service: &str) -> Request {
+    request(service, "Pause", &[("InstanceID", "0")])
+}
+
 pub fn stop(service: &str) -> Request {
     request(service, "Stop", &[("InstanceID", "0")])
 }

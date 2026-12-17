@@ -8,8 +8,9 @@
 //! listener the mix stands still, so the music waits for the speaker to connect. A listener
 //! that reads slower than real time holds the mix back instead of losing samples (the
 //! channel is bounded), and the time it fell behind is not made up in a burst afterwards.
-//! While the engine is paused the listener gets silence, which keeps the speaker's
-//! connection open.
+//! While the output is stopped (`STOP_AFTER` into a pause) the thread sleeps and sends
+//! nothing, waking only to play again: the controller pauses the speaker meanwhile, and sets
+//! the stream again on the play if the speaker dropped its connection.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -62,6 +63,11 @@ impl RemoteOut {
         rx
     }
 
+    /// Someone listens: the speaker holds the stream's connection.
+    pub fn listening(&self) -> bool {
+        self.sender().is_some()
+    }
+
     /// The listener, while its receiver is still there.
     fn sender(&self) -> Option<mpsc::Sender<Bytes>> {
         let mut l = self.listener.lock_or_recover();
@@ -92,6 +98,14 @@ impl Pump {
                 let mut last = Instant::now();
                 let mut owed = 0.0;
                 while !s.load(Ordering::Relaxed) {
+                    if !p.load(Ordering::Relaxed) {
+                        // Stopped: no wakeups until `set_playing(true)` or the drop unparks
+                        // it (a spurious wake loops back here), and no lag owed for the pause.
+                        std::thread::park();
+                        last = Instant::now();
+                        owed = 0.0;
+                        continue;
+                    }
                     let now = Instant::now();
                     match out.sender() {
                         None => owed = 0.0,
@@ -101,11 +115,7 @@ impl Pump {
                             while owed >= 1.0 && tx.capacity() > 0 {
                                 let n = (owed as usize).min(STEP_FRAMES);
                                 let block = &mut samples[..2 * n];
-                                if p.load(Ordering::Relaxed) {
-                                    bus.fill(|b| source.fill(b), block);
-                                } else {
-                                    block.fill(0);
-                                }
+                                bus.fill(|b| source.fill(b), block);
                                 if tx.try_send(le_bytes(block)).is_err() {
                                     break;
                                 }
@@ -127,12 +137,18 @@ impl Pump {
 
     pub fn set_playing(&self, on: bool) {
         self.playing.store(on, Ordering::Relaxed);
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
     }
 }
 
 impl Drop for Pump {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = &self.thread {
+            t.thread().unpark();
+        }
         // As a device's stream: once dropped, nothing reads the mix any more.
         if let Some(t) = self.thread.take() {
             let _ = t.join();

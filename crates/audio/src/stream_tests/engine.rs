@@ -542,3 +542,41 @@ fn engine_plays_to_a_speakers_listener_once_it_listens() {
         "the device plays on from where the speaker was"
     );
 }
+
+/// Paused on a speaker: once the output stops, nothing more is sent (no silence every
+/// step), and the play sends the music again on the same listener.
+#[test]
+fn engine_sends_nothing_to_a_speaker_while_paused() {
+    let engine = crate::AudioEngine::new_null(engine_tmp());
+    let out = crate::RemoteOut::new();
+    engine.play_to(Some(out.clone()), false);
+    engine.load(super::local("tone-10s.m4a"), Duration::ZERO);
+    let mut rx = out.listen();
+    engine.play();
+    let t = Instant::now();
+    while engine.position() == Duration::ZERO {
+        assert!(t.elapsed() < Duration::from_secs(10), "it never played");
+        while rx.try_recv().is_ok() {}
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    engine.pause();
+    // Past `STOP_AFTER` (200 ms in tests) the output has stopped; drain what came before.
+    std::thread::sleep(Duration::from_millis(500));
+    while rx.try_recv().is_ok() {}
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(rx.try_recv().is_err(), "nothing is sent while paused");
+    assert!(out.listening(), "the speaker's connection stays");
+    let at = engine.position();
+    engine.play();
+    let t = Instant::now();
+    while rx.try_recv().is_err() {
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "the play sent nothing"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    while rx.try_recv().is_ok() {}
+    assert!(engine.position() > at, "the music goes on from the pause");
+}

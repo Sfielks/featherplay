@@ -695,18 +695,22 @@ found, whether a search runs, where playback goes, `SpeakerOutput`).
   swaps the engine's output for a `RemoteOut`: the `featherplay-remote` thread runs the
   master bus at 44.1 kHz stereo in real time, but only while the speaker's connection
   listens, and hands 16-bit chunks to it through a bounded channel (a slow reader holds the
-  mix back rather than losing samples). Paused, it sends silence, which keeps the speaker's
-  connection open. `StreamServer` serves them as an endless WAV (DLNA's `audio/L16` when the
+  mix back rather than losing samples). Once the output stops in a pause the thread sleeps
+  and sends nothing until the play. `StreamServer` serves them as an endless WAV (DLNA's `audio/L16` when the
   speaker's `GetProtocolInfo` lists only that) on the address that routes to the speaker,
   at a path with a random token, while the session lasts. PCM, not FLAC: no encoder in the
   exe and no CPU spent, at 1.4 Mbit/s. The speaker's own buffer makes it a few seconds late.
 - **Control** (`crates/speakers/src/soap.rs`, `Renderer` in `lib.rs`): `SetAVTransportURI`
-  with DIDL-Lite metadata, `Play`, `Stop`, `GetTransportInfo`, `GetVolume`/`SetVolume`,
-  straight to the speaker (never through a proxy).
+  with DIDL-Lite metadata, `Play`, `Pause`, `Stop`, `GetTransportInfo`,
+  `GetVolume`/`SetVolume`, straight to the speaker (never through a proxy, never
+  redirected, answers read up to a size cap), and only to speakers whose search answer came
+  from a private, link-local or loopback address.
 - **The controller** (`crates/controller/src/controller/speakers.rs`): each output keeps
   its own volume. On a speaker the engine plays at full level and the volume slider sets the
-  speaker's volume (one request at a time; not saved). While on one it asks the transport's
-  state every 5 s; two unanswered asks, or a stop it didn't send, and playback pauses and
+  speaker's volume (one request at a time; not saved). A pause pauses the speaker too
+  (`Pause`); the play sends `Play`, or sets the stream again first when the speaker let its
+  connection go or stopped meanwhile (`Renderer::resume`). While playing on one it asks the
+  transport's state every 5 s, and not at all while paused; two unanswered asks, or a stop it didn't send, and playback pauses and
   comes back to the PC (`play_to(None, true)`, which sends `AudioEvent::DeviceLost`), with
   `SpeakerOutput::Lost` for the window's toast with Resume.
 - **Windows Firewall:** the stream's listener is featherplay's only one off loopback, so

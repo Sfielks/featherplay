@@ -401,6 +401,11 @@ impl Engine {
                     .get_or_insert_with(|| Instant::now() + STOP_AFTER);
             }
             Msg::Wake => {
+                // A speaker on the network has no device to wake; started early, the remote
+                // output would only queue silence ahead of the music.
+                if self.remote.is_some() {
+                    return;
+                }
                 let idle = self.stopped_long();
                 let paused = self.controls.paused.load(Ordering::SeqCst);
                 if REOPEN_IDLE {

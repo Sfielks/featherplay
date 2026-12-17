@@ -43,8 +43,8 @@ Notable changes to featherplay, newest first. The format follows
   finds DLNA speakers on the network (TVs, AV receivers, network speakers) and plays on one.
   The speaker gets featherplay's own sound as an uncompressed stream, so the equalizer, Even
   out loudness, Skip silence and SponsorBlock's skips all reach it, a few seconds late. The PC
-  goes quiet meanwhile, the speaker keeps its own volume, and if it goes away playback pauses
-  and comes back to this PC. Speakers are searched for only while the menu is open.
+  goes quiet meanwhile, the speaker keeps its own volume, a pause pauses the speaker too, and
+  if it goes away playback pauses and comes back to this PC. Speakers are searched for only while the menu is open.
 
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,

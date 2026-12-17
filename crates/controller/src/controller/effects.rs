@@ -70,10 +70,14 @@ impl Controller {
                     self.joined_unknown();
                 }
             }
-            Effect::Play => self.audio.play(),
+            Effect::Play => {
+                self.audio.play();
+                self.speaker_paused(false);
+            }
             Effect::Pause => {
                 self.crossfade = None;
                 self.audio.pause();
+                self.speaker_paused(true);
             }
             Effect::Seek(to) => {
                 self.crossfade = None;
