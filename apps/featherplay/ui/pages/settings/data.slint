@@ -47,6 +47,8 @@ export enum SettingKey {
     settings-in-suggestions,
     start-with-system,
     start-in-tray,
+    // On: the AppImage is in the desktop's app menu (Linux).
+    app-menu,
     home-shortcuts,
     shortcut-suggestions,
     keep-listening-stats,
@@ -239,6 +241,7 @@ export enum SettingId {
     local-api-token,
     amuse,
     // Window.
+    app-menu,
     start-with-system,
     start-in-tray,
     start-minimised,
@@ -447,6 +450,12 @@ export global SettingsData {
     in property <LocalApiState> amuse-state;
     in property <string> amuse-message;
     // Window.
+    // "Show in the app menu" (a Linux AppImage only): offered, featherplay's entry is there
+    // (read from the files when the page opens), and another app's entry (AppImageLauncher,
+    // Gear Lever) starts this AppImage, so the switch shows on and can't be moved.
+    in property <bool> offer-app-menu: false;
+    in property <bool> in-app-menu;
+    in property <bool> app-menu-by-other;
     // featherplay starts when the user signs in: its entry is there and the system runs it
     // (read from the system when the page opens; off when Windows' Startup apps turned it off).
     in property <bool> start-with-system;

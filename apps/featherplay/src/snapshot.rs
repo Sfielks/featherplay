@@ -940,9 +940,18 @@ fn render(o: &SnapshotOptions) -> Result<(), String> {
         data.set_start_with_system(true);
         data.set_start_in_tray(true);
         // A desktop without a tray is a Linux one, and the rows speak of logging in there.
-        let tray = o.page != "settings-window-no-tray";
+        let tray = !matches!(
+            o.page.as_str(),
+            "settings-window-no-tray" | "settings-window-app-menu-other"
+        );
         data.set_has_tray(tray);
         data.set_on_windows(tray);
+        // A Linux AppImage: "Show in the app menu" on, or another app's entry for it.
+        if !tray {
+            data.set_offer_app_menu(true);
+            data.set_in_app_menu(o.page == "settings-window-no-tray");
+            data.set_app_menu_by_other(o.page == "settings-window-app-menu-other");
+        }
         // As a `gpu` build drawing on the graphics card (offscreen, nothing is).
         data.set_gpu_drawing(true);
         data.set_drawing_adapter("AMD Radeon RX 9070 XT".into());

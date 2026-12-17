@@ -112,6 +112,12 @@ YouTube stream link, each one contains your public IP address.
 under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, or
 `~/.config/autostart/dev.candygoogy.featherplay.desktop` on Linux. Turning it off removes it.
 
+**Show in the app menu** (the Linux AppImage) writes
+`~/.local/share/applications/dev.candygoogy.featherplay.desktop` and the icons
+`~/.local/share/icons/hicolor/*/apps/dev.candygoogy.featherplay.*`, and asks `xdg-mime` to make
+it the handler for `featherplay://` links (a line in `~/.config/mimeapps.list`). Turning it off
+removes all three.
+
 ## Removing featherplay
 
 **Installed, on Windows.** Uninstalling from Settings > Apps removes everything featherplay

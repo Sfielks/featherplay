@@ -27,22 +27,35 @@ exec "$@""#;
 /// runtime's `APPDIR`. A stray `APPIMAGE` (inherited from another AppImage by a copy started
 /// from the .tar.gz, say) doesn't count.
 pub fn appimage() -> Option<PathBuf> {
+    let (image, _) = running_appimage()?;
+    writable(image.parent()?).then_some(image)
+}
+
+/// The AppImage this process runs from and the folder its runtime mounted or extracted it
+/// to (`APPDIR`), whether or not it can be replaced: as `appimage`, without the writable
+/// folder.
+pub fn running_appimage() -> Option<(PathBuf, PathBuf)> {
     let image = PathBuf::from(std::env::var_os("APPIMAGE")?);
     let appdir = PathBuf::from(std::env::var_os("APPDIR")?);
     let exe = std::env::current_exe().ok()?;
-    appimage_at(&image, &appdir, &exe)
+    appimage_in(&image, &appdir, &exe).map(|image| (image, appdir))
 }
 
 /// `appimage` for these paths.
+#[cfg(test)]
 fn appimage_at(image: &Path, appdir: &Path, exe: &Path) -> Option<PathBuf> {
+    appimage_in(image, appdir, exe).filter(|i| i.parent().is_some_and(writable))
+}
+
+/// `running_appimage` for these paths.
+fn appimage_in(image: &Path, appdir: &Path, exe: &Path) -> Option<PathBuf> {
     if !image.is_absolute() || !appdir.is_absolute() {
         return None;
     }
     let appdir = fs::canonicalize(appdir).ok()?;
     let inside = fs::canonicalize(exe).is_ok_and(|e| e.starts_with(&appdir));
     let file = fs::metadata(image).is_ok_and(|m| m.is_file());
-    let folder = image.parent()?;
-    (inside && file && writable(folder)).then(|| image.to_path_buf())
+    (inside && file).then(|| image.to_path_buf())
 }
 
 /// Whether this user may create files in `dir`.

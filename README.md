@@ -314,7 +314,8 @@ chmod +x featherplay-x86_64.AppImage
 ```
 
 It needs FUSE's `fusermount`; without it, add `--appimage-extract-and-run`. In a folder you can
-write to, it updates itself.
+write to, it updates itself. **Show in the app menu** (Settings > Window) puts it in your
+desktop's app list and makes `featherplay://` links open it.
 
 Or install the package for your system, which brings what it needs; it tells you of new
 versions and links to the newer package:

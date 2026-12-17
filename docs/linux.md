@@ -26,8 +26,17 @@ It needs FUSE's `fusermount`, which most desktops have; without it, start it wit
 lack, so it starts there too. In a folder you can write to, it updates itself as the Windows
 installer does. From 0.4.1 it also carries update information, and each release a `.zsync`
 file, so AppImageUpdate and the tools built on it can update it too, downloading only the
-parts that changed. To remove it, turn off **Start when you log in** (Settings > Window) if
-it's on, delete the file and the three folders listed under [Privacy](privacy.md#where-it-keeps-things), then remove the
+parts that changed.
+
+To give it a place in your desktop's app list, with its icon, turn on **Show in the app menu**
+(Settings > Window). That's also what makes `featherplay://` links (an invite to a room) open
+it. The entry points at the AppImage where it is, and follows it the next time you start it
+from somewhere else; turning the switch off takes the entry and the icons away. If
+AppImageLauncher or Gear Lever already added featherplay, the switch says so and leaves their
+entry alone.
+
+To remove it, turn off **Show in the app menu** and **Start when you log in** (Settings >
+Window) if they're on, delete the file and the three folders listed under [Privacy](privacy.md#where-it-keeps-things), then remove the
 items whose names end in `@featherplay` from your keyring (in Seahorse, for example).
 
 **The .deb and the .rpm.** For Ubuntu, Debian and their kin, and for Fedora. Download the
@@ -101,11 +110,12 @@ uses the Mozilla roots it carries.
   desktop's proxy settings.
 - **In WSL**, set `WINIT_X11_SCALE_FACTOR` to Windows' display scale (`2` for 200 %).
 
-**Not yet checked on a real desktop**, only in automatic tests: the tray on KDE and on GNOME
-with the AppIndicator extension; notifications; media keys and the desktop's media widgets
-(MPRIS); global hotkeys, quick search and desktop lyrics on X11; starting at login; title bars
-and scaling on GNOME under Wayland; signing in with the desktop's own browser; the AppImage
-updating itself. If you try one, say how it went.
+**Not yet checked on a real desktop**, only in automatic tests or in WSL: the tray on KDE and
+on GNOME with the AppIndicator extension; notifications; media keys and the desktop's media
+widgets (MPRIS); global hotkeys, quick search and desktop lyrics on X11; starting at login;
+title bars and scaling on GNOME under Wayland; signing in with the desktop's own browser; the
+AppImage updating itself; the app-menu entry and its icon in GNOME's and KDE's launchers. If
+you try one, say how it went.
 
 ## How light, on Linux
 

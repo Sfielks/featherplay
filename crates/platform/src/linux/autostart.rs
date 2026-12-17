@@ -167,10 +167,15 @@ fn entry(exe: &Path) -> String {
     )
 }
 
-/// The `Exec` value for `exe`: its path quoted as the Desktop Entry spec says (inside double
-/// quotes, `"`, `` ` ``, `$` and `\` escaped by a backslash, `%` doubled), the backslashes then
-/// escaped once more as every string value's are, and the flag.
+/// The `Exec` value for `exe`: its path quoted (`quote_exec`) and the flag.
 fn exec(exe: &Path) -> String {
+    format!("{} {FLAG}", quote_exec(exe))
+}
+
+/// `exe` as the program of an `Exec` value: quoted as the Desktop Entry spec says (inside
+/// double quotes, `"`, `` ` ``, `$` and `\` escaped by a backslash, `%` doubled), the
+/// backslashes then escaped once more as every string value's are.
+pub(crate) fn quote_exec(exe: &Path) -> String {
     let mut quoted = String::from("\"");
     for c in exe.to_string_lossy().chars() {
         match c {
@@ -184,11 +189,11 @@ fn exec(exe: &Path) -> String {
         }
     }
     quoted.push('"');
-    format!("{quoted} {FLAG}")
+    quoted
 }
 
 /// A key's value in the entry's `[Desktop Entry]` group.
-fn key<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn key<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let mut in_group = false;
     for line in text.lines() {
         let line = line.trim();

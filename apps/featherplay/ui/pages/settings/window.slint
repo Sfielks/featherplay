@@ -541,8 +541,20 @@ export component WindowSection inherits Group {
         Topic {
             heading: @tr("Start and close");
             topic: 18;
-            SettingRow {
+            // A Linux AppImage only: its entry in the desktop's app menu, which also opens
+            // featherplay links. Another app's entry for it shows the switch on and fixed.
+            if SettingsData.offer-app-menu: ToggleRow {
                 divider: false;
+                label: @tr("Show in the app menu");
+                search: SettingId.app-menu;
+                detail: SettingsData.app-menu-by-other ? @tr("Another app added featherplay to your desktop's apps already. Remove it there.")
+                    : @tr("Adds featherplay and its icon to your desktop's apps, and opens featherplay links with it.");
+                key: SettingKey.app-menu;
+                checked: SettingsData.in-app-menu || SettingsData.app-menu-by-other;
+                enabled: !SettingsData.app-menu-by-other;
+            }
+            SettingRow {
+                divider: SettingsData.offer-app-menu;
                 label: SettingsData.on-windows ? @tr("Start when you sign in to Windows") : @tr("Start when you log in");
                 search: SettingId.start-with-system;
                 detail: SettingsData.on-windows ? @tr("featherplay opens by itself when you sign in. Nothing plays until you press play.")

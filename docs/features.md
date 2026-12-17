@@ -182,6 +182,11 @@ All off until you turn them on, except Match song volumes.
   next as a sheet above the player bar.
 - Song-change notifications and global hotkeys of your own are in Settings > Window. On
   Linux, media keys go through MPRIS, and the tray works where the desktop has one.
+- **Show in the app menu** (Settings > Window, the Linux AppImage only), off by default, adds
+  featherplay and its icon to your desktop's apps and makes it open `featherplay://` links;
+  the entry follows the AppImage if you move it. If AppImageLauncher or Gear Lever already
+  added it, the switch says so and leaves their entry alone. On Linux, a first start follows
+  the desktop's light or dark style (**Appearance**: System).
 - **Draw with** (Settings > Window > Performance, Windows only) switches the main window live
   between your graphics card (Direct3D 12, the default, for smoother scrolling and animation)
   and the processor (less memory); if the graphics card can't be used, it falls back to the

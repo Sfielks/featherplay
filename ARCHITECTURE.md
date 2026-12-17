@@ -513,6 +513,18 @@ Startup apps turn it off in `...\Explorer\StartupApproved\Run`), or
 `--autostart`. Whether it's on is read from there, never kept in the settings, and every
 start repoints an entry left at an old path (`apps/featherplay/src/autostart.rs`).
 
+On Linux, **Show in the app menu** (the AppImage only; `crates/platform/src/linux/app_menu.rs`,
+`apps/featherplay/src/pages/settings/app_menu.rs`) writes
+`$XDG_DATA_HOME/applications/dev.candygoogy.featherplay.desktop` (the packaged entry with the
+AppImage in `Exec` and `TryExec`, marked `X-featherplay-AppImage=true`) and the icons out of the
+AppImage into `$XDG_DATA_HOME/icons/hicolor`, then runs `update-desktop-database` and `xdg-mime`
+(the `featherplay://` handler) where present; off removes them and featherplay's line in
+`mimeapps.list`. As for the autostart entry, it's read from the files, and every start
+repoints a marked entry at a moved AppImage (`app_menu::refresh_entry`). Another app's entry
+whose `Exec` or `TryExec` names the AppImage (AppImageLauncher, Gear Lever) makes the switch
+fixed, and `identity::desktop_entry` gives its name to MPRIS and notifications. The windows
+carry `APP_ID` as their Wayland app ID and X11 class (`slint::set_xdg_app_id` in `app::run`).
+
 ### Credentials
 
 Secrets are kept in Windows Credential Manager under the service `featherplay`

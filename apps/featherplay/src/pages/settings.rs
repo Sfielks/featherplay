@@ -41,6 +41,8 @@ use crate::ui::{
 use crate::{desktop_lyrics, follow, language, lyrics, shell, updates};
 
 mod accessibility;
+#[cfg(target_os = "linux")]
+pub mod app_menu;
 mod discord;
 mod local_api;
 mod lyrics_size;
@@ -761,6 +763,9 @@ pub fn open(ctx: &Rc<Ctx>) {
     crate::pages::stats::show_brought_in(ctx);
     // Windows' Startup apps may have turned featherplay off since; read off the UI thread.
     startup::show(ctx);
+    // The app-menu entry may have been deleted by hand, or another app added one.
+    #[cfg(target_os = "linux")]
+    app_menu::show(ctx);
     if let Some(ui) = ctx.window() {
         // No option is under the pointer yet (one hovered as the page was left is gone).
         unlight(&ui.global::<SettingsData>());
@@ -1320,6 +1325,11 @@ fn toggled(ctx: &Rc<Ctx>, key: SettingKey, on: bool) {
         SettingKey::TrayClickOpensWindow => {
             data.set_tray_click_opens_window(on);
             Change::TrayClickOpensWindow(on)
+        }
+        SettingKey::AppMenu => {
+            #[cfg(target_os = "linux")]
+            app_menu::toggled(ctx, &data, on);
+            return;
         }
         SettingKey::StartWithSystem => {
             startup::toggled(ctx, &data, on);

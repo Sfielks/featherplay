@@ -279,6 +279,9 @@ fn main() -> ExitCode {
             identity::startup();
             // A moved exe or AppImage: its sign-in entry follows it.
             autostart::refresh_entry();
+            // And a moved AppImage's app-menu entry.
+            #[cfg(target_os = "linux")]
+            featherplay::pages::settings::app_menu::refresh_entry();
             let code = app::run(opts, app);
             diagnostics::flush();
             code

@@ -117,6 +117,11 @@ Notable changes to featherplay, newest first. The format follows
   files in `SHA256SUMS.txt`, and installed, started and removed on Ubuntu, Debian and Fedora by
   the Linux rigs. `featherplay --version` prints the version.
 
+- **Show in the app menu** for the Linux AppImage (Settings > Window): adds featherplay and its
+  icon to your desktop's apps and makes it open `featherplay://` links, follows the AppImage
+  when you move it, and removes everything again when turned off. An entry AppImageLauncher
+  or Gear Lever made is detected and left alone, and media controls and notifications name it.
+
 ### Changed
 
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport

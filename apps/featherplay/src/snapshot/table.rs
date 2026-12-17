@@ -166,9 +166,11 @@ pub const PAGES: &[&str] = &[
     "settings-discord",
     // Settings scrolled to the Window group with "Start when you sign in to Windows" on and
     // "Start in the tray" under it; and the same on a Linux desktop with no tray ("Start
-    // when you log in", "Start minimised").
+    // when you log in", "Start minimised"), from an AppImage in the app menu ("Show in the
+    // app menu" on), and with another app's entry for the AppImage (the switch fixed).
     "settings-window",
     "settings-window-no-tray",
+    "settings-window-app-menu-other",
     // As `settings-window` with the graphics card unusable: Performance says the processor
     // draws, its "Why?" open.
     "settings-window-gpu-fallback",
@@ -655,6 +657,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "settings-discord"
         | "settings-window"
         | "settings-window-no-tray"
+        | "settings-window-app-menu-other"
         | "settings-window-gpu-fallback"
         | "settings-window-themes"
         | "settings-lyrics"

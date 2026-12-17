@@ -79,7 +79,8 @@ fn topic(id: SettingId) -> usize {
         S::DiscordPlayButton | S::DiscordLinks | S::DiscordTime | S::DiscordStatusText => 15,
         S::DiscordClear | S::DiscordClearOnPause => 16,
         S::LocalApi | S::LocalApiPort | S::LocalApiToken | S::Amuse => 17,
-        S::StartWithSystem
+        S::AppMenu
+        | S::StartWithSystem
         | S::StartInTray
         | S::StartMinimised
         | S::CloseAction
@@ -613,6 +614,13 @@ fn table() -> Vec<Row> {
         ),
         // Window.
         row(
+            SettingId::AppMenu,
+            6,
+            tr!("Show in the app menu"),
+            &[],
+            tr!("search keywords" => "app menu, launcher, applications, desktop entry, shortcut, icon, links, AppImage, integrate"),
+        ),
+        row(
             SettingId::StartWithSystem,
             6,
             if cfg!(windows) {
@@ -917,6 +925,10 @@ fn section_name(section: usize) -> &'static str {
 /// What the page shows now, as far as which rows there are and what their lines say.
 struct View {
     crossfade: bool,
+    /// A Linux AppImage: "Show in the app menu" is there.
+    offer_app_menu: bool,
+    /// Another app's entry starts this AppImage: the row's line says so.
+    app_menu_by_other: bool,
     start_with_system: bool,
     sleep_timer: bool,
     proxy_error: bool,
@@ -954,6 +966,8 @@ impl View {
     fn read(data: &SettingsData) -> Self {
         Self {
             crossfade: data.get_crossfade() != 0,
+            offer_app_menu: data.get_offer_app_menu(),
+            app_menu_by_other: data.get_app_menu_by_other(),
             start_with_system: data.get_start_with_system(),
             sleep_timer: data.get_sleep_timer(),
             proxy_error: !data.get_proxy_error().is_empty(),
@@ -1010,6 +1024,7 @@ impl View {
             | S::DiscordTime
             | S::DiscordStatusText => self.discord,
             S::LocalApiPort | S::LocalApiToken => self.local_api,
+            S::AppMenu => self.offer_app_menu,
             S::StartInTray => self.start_with_system && self.has_tray,
             S::StartMinimised => self.start_with_system && !self.has_tray,
             S::CloseAction | S::TrayClickOpensWindow => self.has_tray,
@@ -1229,6 +1244,12 @@ impl View {
             ),
             S::Amuse if !self.amuse => tr!(
                 "Lets Amuse show what's playing. It needs no token: any app on this PC can see it, but no website other than Amuse's."
+            ),
+            S::AppMenu if self.app_menu_by_other => tr!(
+                "Another app added featherplay to your desktop's apps already. Remove it there."
+            ),
+            S::AppMenu => tr!(
+                "Adds featherplay and its icon to your desktop's apps, and opens featherplay links with it."
             ),
             S::StartWithSystem if win => tr!(
                 "featherplay opens by itself when you sign in. Nothing plays until you press play."
@@ -1995,6 +2016,8 @@ mod tests {
     fn rows_the_page_doesnt_show_now_are_not_searched() {
         let mut view = View {
             crossfade: false,
+            offer_app_menu: false,
+            app_menu_by_other: false,
             start_with_system: false,
             sleep_timer: false,
             proxy_error: false,
@@ -2040,9 +2063,13 @@ mod tests {
             SettingId::LocalApiPort,
             SettingId::ScrobbleLastfm,
             SettingId::DesktopLyrics,
+            SettingId::AppMenu,
         ] {
             assert!(!view.has(id), "{id:?}");
         }
+        // "Show in the app menu" is there only for an AppImage.
+        view.offer_app_menu = true;
+        assert!(view.has(SettingId::AppMenu));
         assert!(view.has(SettingId::Crossfade));
         assert!(view.has(SettingId::DiscordCustomAppId));
         view.crossfade = true;
