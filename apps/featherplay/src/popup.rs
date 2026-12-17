@@ -462,6 +462,7 @@ pub fn sync_theme(from: &Theme, to: &Theme, appearance: Appearance) {
     // A colour theme's palette, with its own light or dark rather than the setting's.
     to.set_palette(from.get_palette());
     to.set_themed(from.get_themed());
+    to.set_high_contrast(from.get_high_contrast());
     to.set_theme_accent(from.get_theme_accent());
     let appearance = match (from.get_themed(), from.get_dark()) {
         (false, _) => appearance,

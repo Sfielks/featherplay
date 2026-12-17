@@ -228,6 +228,51 @@ const DEFAULT_LIGHT: Def = Def {
     ok: 0x248A3D,
 };
 
+/// High contrast, dark: black grounds, white text at three steps that each hold 7:1 (WCAG
+/// AAA) on every surface, a yellow accent for marks and the focus ring (13:1 and more).
+const HIGH_CONTRAST_DARK: Def = Def {
+    dark: true,
+    ground: 0x000000,
+    sidebar: 0x000000,
+    bar: 0x0A0A0A,
+    card: 0x141414,
+    menu: 0x141414,
+    toast: 0x1A1A1A,
+    field: 0x141414,
+    cover_empty: 0x1F1F1F,
+    text1: 0xFFFFFF,
+    text2: 0xF0F0F0,
+    text3: 0xD0D0D0,
+    solid: 0xFFFFFF,
+    on_solid: 0x000000,
+    ink: 0xFFFFFF,
+    accent: 0xFFD60A,
+    error: 0xFF8A8A,
+    ok: 0x6EE7A0,
+};
+
+/// High contrast, light: white grounds, black text, a deep blue accent (8:1 and more).
+const HIGH_CONTRAST_LIGHT: Def = Def {
+    dark: false,
+    ground: 0xFFFFFF,
+    sidebar: 0xF5F5F5,
+    bar: 0xFFFFFF,
+    card: 0xF0F0F0,
+    menu: 0xFFFFFF,
+    toast: 0xFFFFFF,
+    field: 0xF0F0F0,
+    cover_empty: 0xE0E0E0,
+    text1: 0x000000,
+    text2: 0x141414,
+    text3: 0x333333,
+    solid: 0x000000,
+    on_solid: 0xFFFFFF,
+    ink: 0x000000,
+    accent: 0x0035B3,
+    error: 0xA0001C,
+    ok: 0x0B5E28,
+};
+
 /// The palette of `theme`; none for the default greys, and for a custom theme whose file is
 /// missing or can't be used (the window shows the default then).
 pub fn def(theme: ColourTheme) -> Option<Def> {
@@ -240,6 +285,8 @@ pub fn def(theme: ColourTheme) -> Option<Def> {
         ColourTheme::Nord => &NORD,
         ColourTheme::GruvboxDark => &GRUVBOX_DARK,
         ColourTheme::GruvboxLight => &GRUVBOX_LIGHT,
+        ColourTheme::HighContrastDark => &HIGH_CONTRAST_DARK,
+        ColourTheme::HighContrastLight => &HIGH_CONTRAST_LIGHT,
     })
 }
 
@@ -271,6 +318,8 @@ pub fn key(theme: ColourTheme) -> &'static str {
         ColourTheme::Nord => "nord",
         ColourTheme::GruvboxDark => "gruvbox-dark",
         ColourTheme::GruvboxLight => "gruvbox-light",
+        ColourTheme::HighContrastDark => "high-contrast-dark",
+        ColourTheme::HighContrastLight => "high-contrast-light",
         ColourTheme::Custom => "custom",
     }
 }
@@ -285,6 +334,8 @@ pub fn name(theme: ColourTheme) -> &'static str {
         ColourTheme::Nord => "Nord",
         ColourTheme::GruvboxDark => "Gruvbox Dark",
         ColourTheme::GruvboxLight => "Gruvbox Light",
+        ColourTheme::HighContrastDark => "High contrast dark",
+        ColourTheme::HighContrastLight => "High contrast light",
         ColourTheme::Custom => "Custom",
     }
 }
@@ -295,6 +346,8 @@ pub fn label(theme: ColourTheme) -> &'static str {
     match theme {
         ColourTheme::CatppuccinMocha => "Mocha",
         ColourTheme::CatppuccinLatte => "Latte",
+        ColourTheme::HighContrastDark => "Contrast dark",
+        ColourTheme::HighContrastLight => "Contrast light",
         other => name(other),
     }
 }
@@ -304,6 +357,7 @@ pub fn label(theme: ColourTheme) -> &'static str {
 /// applies it).
 pub fn apply(ui: &AppWindow, theme: ColourTheme) {
     let t = ui.global::<Theme>();
+    t.set_high_contrast(theme.high_contrast());
     let Some(d) = def(theme) else {
         t.set_themed(false);
         return;
@@ -682,6 +736,20 @@ fn palette(d: &Def) -> ThemePalette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_high_contrast_themes_hold_every_text_level_and_the_accent_at_7_to_1() {
+        for d in [HIGH_CONTRAST_DARK, HIGH_CONTRAST_LIGHT] {
+            for bg in [d.ground, d.sidebar, d.bar, d.card, d.menu, d.toast, d.field] {
+                for fg in [d.text1, d.text2, d.text3, d.accent] {
+                    let ratio = contrast(rgb(fg), rgb(bg));
+                    assert!(ratio >= 7.0, "{fg:06X} on {bg:06X}: {ratio:.1}:1");
+                }
+            }
+            assert!(contrast(rgb(d.on_solid), rgb(d.solid)) >= 7.0);
+            assert!(problems(&d).is_empty(), "{:?}", problems(&d));
+        }
+    }
+
     #[test]
     fn the_snapshot_keys_are_the_settings_files_names() {
         for theme in ColourTheme::ALL {

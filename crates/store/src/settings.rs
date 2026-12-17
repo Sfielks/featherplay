@@ -573,13 +573,17 @@ pub enum ColourTheme {
     Nord,
     GruvboxDark,
     GruvboxLight,
+    /// Black and white, every text level 7:1 or more (Settings > Accessibility's High contrast
+    /// picks the one for the appearance shown).
+    HighContrastDark,
+    HighContrastLight,
     /// A theme file of the user's (`Settings::custom_theme`).
     Custom,
 }
 
 impl ColourTheme {
     /// The built-in themes, in the order Settings shows them (the user's files after them).
-    pub const ALL: [ColourTheme; 7] = [
+    pub const ALL: [ColourTheme; 9] = [
         ColourTheme::Default,
         ColourTheme::CatppuccinMocha,
         ColourTheme::CatppuccinLatte,
@@ -587,7 +591,17 @@ impl ColourTheme {
         ColourTheme::Nord,
         ColourTheme::GruvboxDark,
         ColourTheme::GruvboxLight,
+        ColourTheme::HighContrastDark,
+        ColourTheme::HighContrastLight,
     ];
+
+    /// Whether it's one of the high contrast themes.
+    pub fn high_contrast(self) -> bool {
+        matches!(
+            self,
+            ColourTheme::HighContrastDark | ColourTheme::HighContrastLight
+        )
+    }
 }
 
 /// The player bar's visualizer (`Settings::bar_visualizer`).

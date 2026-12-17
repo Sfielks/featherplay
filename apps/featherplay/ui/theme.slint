@@ -73,9 +73,13 @@ export global Theme {
     // set the light or the dark mode to match it (`apply`). Off, the default greys.
     in-out property <bool> themed: false;
     in-out property <ThemePalette> palette;
+    // A high contrast theme is on (Settings > Accessibility): the overlays (hover, edges,
+    // selection) are twice as strong, and the accent is the theme's own, whatever Accent says.
+    in-out property <bool> high-contrast: false;
     // An overlay: `ink` at alpha `d` on dark and `l` on light (white and black by default).
     public pure function over(d: float, l: float) -> color {
-        return themed ? palette.ink.with-alpha(dark ? d : l) : pick(#FFFFFF.with-alpha(d), #000000.with-alpha(l));
+        return high-contrast ? palette.ink.with-alpha(min(1.0, 2 * (dark ? d : l)))
+            : themed ? palette.ink.with-alpha(dark ? d : l) : pick(#FFFFFF.with-alpha(d), #000000.with-alpha(l));
     }
 
     // Motion. `motion` is Windows' "Animation effects", set from Rust at
@@ -112,7 +116,7 @@ export global Theme {
     // The accent is the colour theme's own (Accent "From the theme", `src/follow.rs`).
     in-out property <bool> theme-accent: false;
     out property <color> plain-accent: themed && theme-accent ? palette.accent : pick(preset-dark, preset-light);
-    out property <color> accent: follow ? follow-accent : plain-accent;
+    out property <color> accent: themed && high-contrast ? palette.accent : follow ? follow-accent : plain-accent;
 
     // Grounds and surfaces, neutral greys. Dark is near-black, the sidebar a step darker,
     // the bar and panels a step lighter, raised cards lighter again; light is white, with
