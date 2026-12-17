@@ -215,12 +215,19 @@ impl Discord {
     }
 
     /// Reads Discord's answer to the last command, so the pipe never fills up and a
-    /// refused activity is noticed.
+    /// refused activity is noticed. Read here rather than with the crate's `recv`, which
+    /// allocates whatever length the frame's header says: a frame over `MAX_FRAME` ends the
+    /// connection instead.
     fn reply(&mut self) -> Result<(), SendError> {
-        let (_, data) = self
-            .client
-            .recv()
-            .map_err(|e| SendError::Gone(e.to_string()))?;
+        let gone = |e: discord_rich_presence::error::Error| SendError::Gone(e.to_string());
+        let mut header = [0u8; 8];
+        self.client.read(&mut header).map_err(gone)?;
+        let len = frame_len(&header)
+            .ok_or_else(|| SendError::Gone(format!("a reply over {MAX_FRAME} bytes")))?;
+        let mut body = vec![0u8; len];
+        self.client.read(&mut body).map_err(gone)?;
+        let data: serde_json::Value = serde_json::from_slice(&body)
+            .map_err(|e| SendError::Gone(format!("a reply that isn't JSON: {e}")))?;
         if data["evt"] == "ERROR" {
             let msg = data["data"]["message"].as_str().unwrap_or("unknown error");
             return Err(SendError::Refused(msg.to_string()));
@@ -233,6 +240,16 @@ impl Drop for Discord {
     fn drop(&mut self) {
         let _ = self.client.close();
     }
+}
+
+/// The longest reply frame read from Discord: its answers to an activity are a few KB.
+const MAX_FRAME: usize = 64 * 1024;
+
+/// The body length an IPC frame's header (opcode, then length, both little-endian `u32`)
+/// gives, if at most `MAX_FRAME`.
+fn frame_len(header: &[u8; 8]) -> Option<usize> {
+    let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    usize::try_from(len).ok().filter(|&n| n <= MAX_FRAME)
 }
 
 /// The progress bar for `np`, read at `read_at`: the Unix times in ms the track started
@@ -316,4 +333,23 @@ fn fallback_art(track_id: Option<&str>) -> Option<String> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     })?;
     Some(format!("{PREFIX}{id}{SUFFIX}"))
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::{MAX_FRAME, frame_len};
+
+    #[test]
+    fn a_reply_frame_longer_than_the_cap_is_refused() {
+        let header = |len: u32| {
+            let mut h = [0u8; 8];
+            h[..4].copy_from_slice(&1u32.to_le_bytes());
+            h[4..].copy_from_slice(&len.to_le_bytes());
+            h
+        };
+        assert_eq!(frame_len(&header(512)), Some(512));
+        assert_eq!(frame_len(&header(MAX_FRAME as u32)), Some(MAX_FRAME));
+        assert_eq!(frame_len(&header(MAX_FRAME as u32 + 1)), None);
+        assert_eq!(frame_len(&header(u32::MAX)), None);
+    }
 }
