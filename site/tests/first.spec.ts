@@ -32,12 +32,15 @@ test.describe("at 2560 x 1270", () => {
     // The docked bar's edges are the composition's: its mark over the headline, Download over the window's right edge.
     expect(Math.abs(brand.left + 9 - head.left)).toBeLessThan(12);
     expect(Math.abs(dl.right - win.right)).toBeLessThan(4);
-    // The shelf: three by two, under the words, its foot level with the window's.
+    // The shelf: one row, each cover once, under the words, its foot level with the window's.
     expect(shelf.top).toBeGreaterThan(col.bottom);
     expect(Math.abs(shelf.bottom - win.bottom)).toBeLessThan(6);
     expect(Math.abs(shelf.left - head.left)).toBeLessThan(2);
     const tops = await page.locator("[data-shelf] .sleeve").evaluateAll((s) => new Set(s.map((e) => Math.round(e.getBoundingClientRect().top / 40))).size);
-    expect(tops).toBe(2);
+    expect(tops).toBe(1);
+    const covers = await page.locator("[data-shelf] .sleeve img").evaluateAll((s) => s.map((e) => (e as HTMLImageElement).getAttribute("src")));
+    expect(covers.length).toBe(3);
+    expect(new Set(covers).size).toBe(covers.length);
     // "not a screenshot" over the window, in free ground; "drop one on the player" over the shelf.
     for (const id of ["screenshot", "sleeves"]) {
       const n = page.locator(`[data-note='${id}']`);
@@ -85,10 +88,10 @@ test("on a phone: one column, the words, then the window; no shelf (the bar's so
   await expect(page.locator("[data-shelf]")).toBeHidden();
 });
 
-test("Play a song plays the first song, then says Pause; pressed again it pauses", async ({ page }) => {
+test("Try the player plays the first song, then says Pause; pressed again it pauses", async ({ page }) => {
   await page.goto("/");
   await shown(page);
-  const play = page.getByRole("button", { name: "Play a song" });
+  const play = page.getByRole("button", { name: "Try the player", exact: true });
   await play.click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   const pause = page.locator("[data-play-toggle]");
@@ -101,7 +104,6 @@ test("Play a song plays the first song, then says Pause; pressed again it pauses
 test.describe("the sleeves", () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
   test.beforeEach(async ({ page }) => {
-    await page.route("**/music/**", (r) => r.abort());
     await page.goto("/");
     await shown(page);
     await wake(page);
@@ -110,11 +112,11 @@ test.describe("the sleeves", () => {
   const title = (page: Page) => page.locator("[data-window] [data-bar-title]");
 
   test("Enter on one plays it, and it is marked as the one playing; its title shows on focus", async ({ page }) => {
-    const s = page.locator("[data-sleeve='reply']");
+    const s = page.locator("[data-sleeve='ray']");
     await s.focus();
     await expect(s.locator(".sl-tip")).toHaveCSS("opacity", "1");
     await page.keyboard.press("Enter");
-    await expect(title(page)).toHaveText("Reply");
+    await expect(title(page)).toHaveText("ray (CPK! Version)");
     await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
     await expect(s).toHaveAttribute("data-current", "");
     // Said, not only shown.
@@ -151,7 +153,7 @@ test.describe("the sleeves", () => {
   });
 
   test("carrying a sleeve reads no style on each move (the window's box is taken once, at pick-up)", async ({ page }) => {
-    const s = page.locator("[data-sleeve='reply']");
+    const s = page.locator("[data-sleeve='ray']");
     const from = (await s.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
@@ -163,7 +165,7 @@ test.describe("the sleeves", () => {
     // Moves with no frame between them: only a forced read restyles inside each.
     await page.evaluate(
       ([x, y]) => {
-        const el = document.querySelector("[data-sleeve='reply']")!;
+        const el = document.querySelector("[data-sleeve='ray']")!;
         for (let i = 0; i < 40; i++) el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x + i * 8, clientY: y - i * 4, pointerId: 1, pointerType: "mouse" }));
       },
       [from.x + 30, from.y + 10],
@@ -174,7 +176,7 @@ test.describe("the sleeves", () => {
   });
 
   test("Escape puts a carried sleeve back, even over the window", async ({ page }) => {
-    const s = page.locator("[data-sleeve='reply']");
+    const s = page.locator("[data-sleeve='ray']");
     const from = (await s.boundingBox())!;
     const win = (await page.locator("[data-window]").boundingBox())!;
     await page.mouse.move(from.x + 20, from.y + 20);
@@ -249,7 +251,7 @@ test("the arrival plays once at load: the headline line by line, the window open
   }));
   expect(running.lines).toBe(2);
   expect(running.window).toBeGreaterThan(0);
-  expect(running.sleeves).toBe(6);
+  expect(running.sleeves).toBe(3);
   // And then the page is still.
   await expect.poll(() => page.evaluate(() => document.querySelector("[data-stage]")!.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition) && a.playState === "running").length), { timeout: 4000 }).toBe(0);
 });
@@ -273,7 +275,6 @@ test.describe("reduced motion", () => {
 test.describe("the desk", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   test("a song's colour comes in by fading the second slot over the first, 900 ms, nothing animating inside the masked layers", async ({ page }) => {
-    await page.route("**/music/**", (r) => r.abort());
     await page.goto("/");
     await shown(page);
     const front = () => page.locator("[data-desk] [data-slot].front").getAttribute("data-key");
@@ -313,7 +314,6 @@ test.describe("the desk", () => {
     await expect(page.locator("[data-desk] [data-slot].front")).toHaveCSS("visibility", "visible");
   });
   test("a second song within the fade waits for it: the fading slot is never cut short", async ({ page }) => {
-    await page.route("**/music/**", (r) => r.abort());
     await page.goto("/");
     await shown(page);
     const pick = (id: string) => page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
@@ -342,7 +342,6 @@ test.describe("the desk", () => {
     await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe("dark:#AE6D6A");
   });
   test("a warm song's dark desk falls nearer to black away from its lit corner than the study's did", async ({ page }) => {
-    await page.route("**/music/**", (r) => r.abort());
     await page.goto("/");
     await shown(page);
     // The lantern-red cover's songs are the warm ones (the opening song's teal is cool).

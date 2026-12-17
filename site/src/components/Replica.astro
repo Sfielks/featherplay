@@ -9,7 +9,7 @@ import "../styles/replica.css";
 import "../styles/fields.css";
 import Icon from "./Icon.astro";
 import Mark from "./Mark.astro";
-import { demoStart, songs, type Song } from "../data/songs";
+import { demoStart, releases, songs, spaced, type Song } from "../data/songs";
 import { albumLine, currentLineIndex, formatTime, lyricsSource, type View } from "../demo/player";
 import { lineDistance } from "../demo/lyric-lines";
 
@@ -73,14 +73,14 @@ const linesY = current < 0 ? "0px" : `clamp(0px, ${centre}px - 100cqh / 3, ${lis
 // The playlist the demo plays from (made up, of the film's songs).
 const source = "Kaguya on repeat";
 // The sidebar's library, under its three chips (made-up playlists of the demo's songs).
+// Ordered so that no two neighbours share a cover.
 const playlists: [string, Song][] = [
   [source, songs[0]],
-  ["ryo, then and now", songs[2]],
   ["Sing-along night", songs[1]],
+  ["ryo, then and now", songs[2]],
   ["Score for studying", songs[3]],
 ];
 // Home's Shortcuts after Liked songs: the playlists, then each release once.
-const releases = songs.filter((s, i) => songs.findIndex((o) => o.cover === s.cover) === i);
 const shortcuts = [
   ...playlists.map(([name, s]) => ({ id: s.id, title: name, line: "Playlist", cover: s.cover })),
   ...releases.map((s) => ({ id: s.id, title: s.album?.title ?? s.title, line: s.album ? `Album · ${s.artist}` : `Single · ${s.artist}`, cover: s.cover })),
@@ -226,10 +226,10 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
       </ul>
       <ul class="side-list" data-chip-list="1" hidden>
         {
-          songs.slice(0, 5).map((s) => (
+          releases.map((s) => (
             <li>
               <img src={s.cover} width="32" height="32" alt="" loading="lazy" decoding="async" />
-              <span>{s.title}</span>
+              <span>{s.album?.title ?? s.title}</span>
             </li>
           ))
         }
@@ -351,7 +351,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         <h3 class="page-h">{source}</h3>
         <ul class="cards">
           {
-            songs.map((s) => (
+            spaced(songs).map((s) => (
               <li>
                 <button class="card" type="button" data-play={s.id} aria-label={`Play ${s.title}`}>
                   <span class="card-cover">
@@ -402,7 +402,7 @@ const pages: { page: View; icon: "home" | "library" | "explore" | "history" | "s
         <h3 class="page-h">New for the demo</h3>
         <ul class="cards">
           {
-            [...songs].reverse().map((s) => (
+            spaced([...songs].reverse()).map((s) => (
               <li>
                 <button class="card" type="button" data-play={s.id} aria-label={`Play ${s.title}`}>
                   <span class="card-cover">

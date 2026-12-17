@@ -1,7 +1,7 @@
 ---
 // The first screen, and the window stepping back as the page moves (the scroll story): one
 // pinned stage. The first screen is the study's composition (src/scripts/first.ts): the
-// headline top left, the sentence and buttons under it, a shelf of the six sleeves under the
+// headline top left, the sentence and buttons under it, a shelf of sleeves (one per cover) under the
 // words, the window from the middle of the headline's second line as large as the room allows
 // (or the words and the shelf side by side over a full-width window in tall rooms; one column
 // on phones). Without script, a plain grid of the same parts. Where the story runs (src/scripts/story.ts: a pointer-sized
@@ -61,7 +61,7 @@ const steps = [
               <svg class="i-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5.2 V18.8 C8 19.4 8.7 19.8 9.2 19.4 L19.2 12.7 C19.7 12.4 19.7 11.6 19.2 11.3 L9.2 4.6 C8.7 4.2 8 4.6 8 5.2 Z"></path></svg>
               <svg class="i-pause" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M7 5.5 C7 5.2 7.2 5 7.5 5 H9.5 C9.8 5 10 5.2 10 5.5 V18.5 C10 18.8 9.8 19 9.5 19 H7.5 C7.2 19 7 18.8 7 18.5 Z M14 5.5 C14 5.2 14.2 5 14.5 5 H16.5 C16.8 5 17 5.2 17 5.5 V18.5 C17 18.8 16.8 19 16.5 19 H14.5 C14.2 19 14 18.8 14 18.5 Z"></path></svg>
             </span>
-            <span data-play-toggle-text>Play a song</span>
+            <span data-play-toggle-text>Try the player</span>
           </button>
         </div>
         <p class="t-small ink2 meta" data-pick>
@@ -213,7 +213,7 @@ const steps = [
   .first > :global(.shelf) {
     grid-area: shelf;
     align-self: start;
-    --sz: min(132px, (100vw - 2 * var(--gut) - 28px) / 3);
+    --sz: min(132px, (100vw - 2 * var(--gut) - (var(--cols) - 1) * var(--sg)) / var(--cols));
   }
   .col {
     grid-area: col;

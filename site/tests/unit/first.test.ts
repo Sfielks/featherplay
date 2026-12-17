@@ -48,12 +48,12 @@ describe("the window on the first screen", () => {
 });
 
 describe("the shelf", () => {
-  it("is three by two where the room is about square, six in a row where it is long and low", () => {
-    expect(shelfFor(560, 380, 14).cols).toBe(3);
-    expect(shelfFor(1100, 150, 14).cols).toBe(6);
+  it("is one row, its sleeves as large as the width allows and no taller than half the room (ground over it for its note)", () => {
+    expect(shelfFor(500, 380, 14, 3)).toBeCloseTo((500 - 28) / 3, 3);
+    expect(shelfFor(1100, 150, 14, 3)).toBe((150 - 14) / 2);
   });
   it("is never larger than 176 px a sleeve", () => {
-    expect(shelfFor(2000, 2000, 18).size).toBe(176);
+    expect(shelfFor(2000, 2000, 18, 3)).toBe(176);
   });
 });
 
@@ -71,7 +71,8 @@ describe("the composition", () => {
     // The shelf under the words, its foot level with the window's.
     expect(p.shelf.x).toBeCloseTo(fl, 3);
     expect(p.shelf.y + p.shelf.h).toBeCloseTo(p.win.y + p.win.h, 0);
-    expect(p.shelf.cols).toBe(3);
+    expect(p.shelf.h).toBe(p.shelf.size);
+    expect(p.shelf.w).toBeCloseTo(3 * p.shelf.size + 2 * p.shelf.gap, 3);
   });
   it("in a tall window (half a 2560 screen): the words and the shelf side by side, the window beneath, centred and nearly the frame's width", () => {
     const p = compose(1280, 1270, text(fsFor(1280, 1270)))!;

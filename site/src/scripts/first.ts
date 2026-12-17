@@ -49,12 +49,12 @@ export function startFirst(): void {
     const fs = parseFloat(getComputedStyle(head).fontSize);
     const lh = parseFloat(getComputedStyle(head).lineHeight) || fs * 0.94;
     const colGap = Math.round(clamp(fs * 0.34, 18, 32));
-    plan = compose(vw, vh, { l1w: lines[0].offsetWidth, l2w: lines[1].offsetWidth, lh, colW, colH: col.offsetHeight, colGap });
+    plan = compose(vw, vh, { l1w: lines[0].offsetWidth, l2w: lines[1].offsetWidth, lh, colW, colH: col.offsetHeight, colGap }, shelf?.childElementCount);
     if (!plan) {
       first.dataset.laid = "stack";
       for (const k of ["--hx", "--hy", "--cy", "--first-h", "--col-w"]) first.style.removeProperty(k);
       // The shelf's place and size in the composition go with it: stacked, its CSS sizes it.
-      for (const k of ["--sx", "--sy", "--sz", "--sg", "--cols"]) shelf?.style.removeProperty(k);
+      for (const k of ["--sx", "--sy", "--sz", "--sg"]) shelf?.style.removeProperty(k);
       delete slot.dataset.fitW;
       slot.dataset.fit = "first";
       slot.removeAttribute("style");
@@ -101,7 +101,6 @@ export function startFirst(): void {
       shelf.style.setProperty("--sy", px(p.shelf.y));
       shelf.style.setProperty("--sz", `${Math.floor(p.shelf.size)}px`);
       shelf.style.setProperty("--sg", `${p.shelf.gap}px`);
-      shelf.style.setProperty("--cols", String(p.shelf.cols));
     }
     // The window's room is exactly the window: window.ts draws the app at the size decided here.
     Object.assign(slot.style, { left: px(p.win.x), top: px(p.win.y), width: px(p.win.w), height: px(p.win.h) });
@@ -209,7 +208,7 @@ export function startFirst(): void {
           }
         }
       }
-      // 2. Under the window's lower left, beside the sleeves' lower row; the arrow rises into it.
+      // 2. Under the window's lower left, beside the sleeves; the arrow rises into it.
       if (!placed) {
         const { w, h } = size(noteShelf);
         const x = sh.right + fs * 0.7;
@@ -222,7 +221,7 @@ export function startFirst(): void {
           placed = true;
         }
       }
-      // 3. On two lines in the gap between the sleeves' lower row and the window.
+      // 3. On two lines in the gap between the sleeves and the window.
       if (!placed) {
         const { w, h } = size(noteShelf, true);
         const x = win.left - w - fs * 1.4;

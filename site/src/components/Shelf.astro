@@ -1,17 +1,17 @@
 ---
-// The shelf under the first screen's words: the demo's six songs as sleeves, three by two. Drop
-// one on the player, click it, or press Enter or Space on it, and it plays (a tap on a
+// The shelf under the first screen's words: one sleeve for each of the demo's releases (each
+// cover once, playing the release's first song), in one row. Drop one on the player, click it, or press Enter or Space on it, and it plays (a tap on a
 // touch screen too). Its title shows on hover or focus; the one playing is lifted and carries
 // the app's own playing mark. Placed by the first screen's composition (src/scripts/first.ts),
 // wired by src/scripts/shelf.ts. Without script it would do nothing, so it isn't shown.
 import Mark from "./Mark.astro";
-import { songs } from "../data/songs";
+import { releases } from "../data/songs";
 ---
 
-<div class="shelf" data-shelf role="group" aria-label="Six songs to play">
+<div class="shelf" data-shelf role="group" aria-label="Songs to play" style={`--cols: ${releases.length}`}>
   {
-    songs.map((s, i) => (
-      <button class="sleeve" type="button" data-sleeve={s.id} data-edge={i % 3 === 0 ? "l" : i % 3 === 2 ? "r" : undefined} aria-label={`Play ${s.title} by ${s.artist}`}>
+    releases.map((s, i) => (
+      <button class="sleeve" type="button" data-sleeve={s.id} data-edge={i === 0 ? "l" : i === releases.length - 1 ? "r" : undefined} aria-label={`Play ${s.title} by ${s.artist}`}>
         <img src={s.cover} width="176" height="176" alt="" draggable="false" decoding="async" />
         <span class="sl-mark" aria-hidden="true">
           <Mark size={16} />
@@ -30,7 +30,7 @@ import { songs } from "../data/songs";
     --sz: 132px;
     --sg: 14px;
     display: grid;
-    grid-template-columns: repeat(var(--cols, 3), var(--sz));
+    grid-template-columns: repeat(var(--cols), var(--sz));
     gap: var(--sg);
     width: max-content;
   }

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { songs } from "../../src/data/songs";
+import { releases, songs, spaced, type Song } from "../../src/data/songs";
 import { figures, metrics, timesLess } from "../../src/data/numbers";
 import { figureText } from "../../src/data/format";
 import { release } from "../../src/data/release";
@@ -43,8 +43,25 @@ describe("songs", () => {
     }
   });
 
-  it("no song ships sound: nothing under public/music/ and no clip", () => {
-    for (const s of songs) expect(s.clip, s.title).toBeUndefined();
+  it("each cover shows once where covers stand side by side: three releases, by their first songs", () => {
+    expect(releases.map((s) => s.id)).toEqual(["world-is-mine", "ex-otogibanashi", "ray"]);
+    expect(new Set(releases.map((s) => s.cover)).size).toBe(releases.length);
+  });
+
+  it("rows of cards space the covers: no two neighbours share one, the first song stays first", () => {
+    const apart = (list: Song[]) => list.every((s, i) => i === 0 || s.cover !== list[i - 1].cover);
+    for (const list of [songs, [...songs].reverse()]) {
+      const out = spaced(list);
+      expect(out.map((s) => s.id).sort()).toEqual(list.map((s) => s.id).sort());
+      expect(apart(out), out.map((s) => s.id).join(", ")).toBe(true);
+      expect(out[0]).toBe(list[0]);
+    }
+    // Where it can't be done, nothing is lost.
+    const same = songs.filter((s) => s.cover === songs[3].cover);
+    expect(spaced(same)).toEqual(same);
+  });
+
+  it("no song ships sound: nothing under public/music/", () => {
     expect(existsSync(new URL("music/", publicDir))).toBe(false);
   });
 
