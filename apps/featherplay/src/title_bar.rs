@@ -127,12 +127,19 @@ pub fn switch(ctx: &Ctx, own: bool) {
 /// dark or light (the window menu, the frame, the material's variant), the caption's colours
 /// left to Windows so the backdrop can run through. Dark or light is the app's theme, not
 /// Windows' app mode: a dark app on a light Windows gets dark Mica.
+/// A refusal is logged once a run: Linux refuses every time (it has no caption colours to
+/// set), and the theme's crossfade asks at every step.
 pub fn colours(ui: &AppWindow, window: &dyn NativeWindow) {
+    thread_local! {
+        static SAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
     let theme = ui.global::<Theme>();
     let own = ui.global::<Frame>().get_own_bar();
     let colours =
         (!own && theme.get_backdrop() == 0).then(|| (theme.get_ground(), theme.get_text1()));
-    if let Err(e) = window.title_bar(theme.get_shade() >= 0.5, colours) {
+    if let Err(e) = window.title_bar(theme.get_shade() >= 0.5, colours)
+        && !SAID.replace(true)
+    {
         log!("title bar: {e}");
     }
 }
