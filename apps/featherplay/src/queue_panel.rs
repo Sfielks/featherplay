@@ -174,11 +174,39 @@ impl Shown {
             (prefix, suffix)
         };
         let m = upcoming.len();
+        // The same songs, but some with details they lacked (a cover a Listen together room
+        // didn't send, filled in later): those rows are drawn again and their covers asked
+        // for again (a row without a cover counted as asked).
+        let filled: Vec<usize> = if prefix == n && n == m {
+            let tracks = rows.tracks.borrow();
+            (0..n)
+                .filter(|&k| {
+                    rows.at(k).is_some_and(|j| {
+                        let (was, now) = (&tracks[j], &upcoming[k]);
+                        was.thumbnail != now.thumbnail
+                            || was.album != now.album
+                            || was.artists != now.artists
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         // The same songs: shown from the new tracks (the old ones are let go of), as they are.
         *rows.tracks.borrow_mut() = upcoming.clone();
         *rows.order.borrow_mut() = None;
         if prefix == n && n == m {
-            return false;
+            {
+                let mut covers = rows.covers.borrow_mut();
+                for &k in &filled {
+                    covers.remove(&SharedString::from(upcoming[k].id.0.as_str()));
+                }
+            }
+            // After the borrow: a change notification reads the row back at once.
+            for &k in &filled {
+                rows.notify.row_changed(k);
+            }
+            return !filled.is_empty();
         }
         let (gone, added) = (n - prefix - suffix, m - prefix - suffix);
         let appended = gone == 0 && suffix == 0;

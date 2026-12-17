@@ -1,7 +1,8 @@
 //! The Up next panel's pinned row shows the current track's cover, also when that cover is
 //! already in memory (shown in the list the track was played from, or as an upcoming row on
-//! screen before the track started); and a queue played from Liked songs says so. On the
-//! offscreen platform with the fixtures and generated covers: nothing is fetched.
+//! screen before the track started); an upcoming row shows a cover filled in after it came
+//! without one; and a queue played from Liked songs says so. On the offscreen platform with
+//! the fixtures and generated covers: nothing is fetched.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -121,6 +122,26 @@ fn current_row_cover_and_liked_songs_label() {
     // A later state for the same track keeps it.
     queue_panel::update(ctx, &state(&tracks[2], &tracks[3..4]));
     assert!(has_cover(&data.get_current().cover));
+
+    // 2b. An upcoming song that came without a cover (a Listen together room's Up next)
+    // shows it once it's filled in, the same songs otherwise.
+    let bare = Track {
+        thumbnail: None,
+        ..tracks[1].clone()
+    };
+    queue_panel::update(ctx, &state(&tracks[2], &[tracks[3].clone(), bare]));
+    draw();
+    pump.until(|| false, Duration::from_millis(200));
+    assert!(!has_cover(&data.get_upcoming().row_data(1).unwrap().cover));
+    queue_panel::update(
+        ctx,
+        &state(&tracks[2], &[tracks[3].clone(), tracks[1].clone()]),
+    );
+    let filled = || {
+        draw();
+        has_cover(&data.get_upcoming().row_data(1).unwrap().cover)
+    };
+    assert!(pump.until(filled, WAIT), "the filled-in cover shows");
 
     // 3. Played from Liked songs, the panel says so.
     playlist::init(ctx);
