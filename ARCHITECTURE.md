@@ -596,6 +596,18 @@ featherplay. Three parts:
   message's lParam, Linux and macOS as `join <10 digits>` on the instance socket. Either way
   the controller gets `TogetherAction::Look`, never a join, so the window asks "Join Ana's
   room?" first. Scoop's portable copy registers nothing.
+- **The window** (`apps/featherplay/ui/together.slint`, `apps/featherplay/src/together.rs`):
+  the title bar's room pill on every page (`RoomPill` in `TopBar`, the faces alone where the
+  window is narrow), its details (`RoomLayer`: people, who can't hear the song, Copy invite
+  link, the host's switches, Remove, End or Leave), and the dialogs (`RoomDialogs`): the share
+  sheet after Start a room, Join a room's box, and the confirm. `together.rs` fills the
+  `Together` global from `UiEvent::Together` and turns `TogetherNotice` into toasts, the Join
+  box's error or the confirm; the confirm drops further `Ask`s while it's open, so a page
+  opening links in a loop can't stack questions. A guest of a room only the host controls
+  loses the bar's Shuffle, Previous, Next and Repeat (`Together.controls-hidden`) and sees
+  why it sits a song out under Now playing's title. The defaults live in Settings ›
+  Playback › Listen together (the relay's address shows there only when a settings file
+  names another). Snapshots: `listen-*`, `now-playing-listen-guest`.
 
 ## The helpers: yt-dlp and Deno
 
@@ -686,9 +698,11 @@ start and stop the search, connect, disconnect) and sends `UiEvent::Speakers`
 (`SpeakersState`: the speakers found, whether a search runs, where playback goes,
 `SpeakerOutput`), from which the window fills the popup, the bar's chip and the toasts. The
 popup's search starts when it opens and stops when it closes. Its Listen together items
-send `TogetherAction::Start` for Start a room; Join a room is a stand-in (`join_room` in
-`play_on.rs`) until the Join dialog replaces it. The hints and toasts are the window's own
-translated texts; `LostWhy::message` stays the log's.
+open the share sheet or Join a room (`together.rs`), or the room's details while in one; the
+song menu has Play on… and Listen together… too (the narrow window's only way in), and
+Settings › Sound's Output device menu lists the speakers found after this PC's devices
+(`outputs_changed`). The hints and toasts are the window's own translated texts;
+`LostWhy::message` stays the log's.
 
 - **Finding them** (`crates/speakers/src/ssdp.rs`, `description.rs`): an SSDP `M-SEARCH`
   for `MediaRenderer:1` from a port of its own, answers read for 2.5 s, then each device

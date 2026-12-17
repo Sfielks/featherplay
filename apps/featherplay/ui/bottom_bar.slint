@@ -1017,7 +1017,10 @@ export component BottomBar inherits Rectangle {
     // Play on: its button, with the 4 px gap before it, unless the bar is squeezed and no
     // speaker plays; while one does, the chip with its name (elided past 140 px) where the
     // bar keeps its volume slider, else the lit glyph alone.
-    property <bool> show-play-on: !root.squeezed || PlayOn.state != 0;
+    // In a room, a squeezed bar keeps the slot for the room's lit glyph, which opens its
+    // details (`room-button`), unless a speaker plays.
+    property <bool> show-play-on: !root.squeezed || PlayOn.state != 0 || Together.in-room;
+    property <bool> room-button: root.squeezed && PlayOn.state == 0 && Together.in-room;
     property <bool> play-on-chip: PlayOn.playing && root.show-volume;
     property <length> play-on-w: !root.show-play-on ? 0px : (root.play-on-chip ? min(play-on-name.preferred-width, 140px) + PlayOn.pill-pad : 36px);
     // Where the Play on popup centres (in the bar).
@@ -1552,11 +1555,34 @@ export component BottomBar inherits Rectangle {
                 play-on := PlayOnButton {
                     x: parent.width - root.play-on-w;
                     width: root.play-on-w;
-                    visible: root.show-play-on;
+                    visible: root.show-play-on && !root.room-button;
                     chip: root.play-on-chip;
                     quiet: BarField.text2;
                     ink: BarField.text1;
                     above: (Theme.bar-h - 36px) / 2 + Theme.s2;
+                }
+                if root.room-button: Rectangle {
+                    x: parent.width - 36px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.tonal(rta.pressed, rta.has-hover || Together.details-open);
+                    accessible-role: button;
+                    accessible-label: @tr("Listen together");
+                    accessible-description: Together.pill-label;
+                    accessible-action-default => { Together.details-open = true; }
+                    rta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Together.details-open = true; }
+                    }
+                    Icon {
+                        x: 8px;
+                        y: 8px;
+                        width: 20px;
+                        height: 20px;
+                        commands: PlayOn.people-icon;
+                        stroke: Theme.accent;
+                    }
                 }
             }
             // The volume, its button and slider, then Up next; where the slider doesn't fit, its

@@ -339,6 +339,11 @@ fn host_name(view: &TogetherView) -> String {
         .unwrap_or_else(|| tr!("Host").to_string())
 }
 
+/// A name's first word ("Alexandria" of "Alexandria Wolfensteiner").
+fn first_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+
 /// A name's first letter, for its avatar.
 fn initial(name: &str) -> String {
     name.chars()
@@ -382,7 +387,7 @@ fn texts(view: &TogetherView, host: &str) -> Texts {
     let who = match (view.settings.control, view.host) {
         (Control::Everyone, _) => tr!("Everyone can pause and skip").to_string(),
         (Control::Host, true) => tr!("Only you can pause and skip").to_string(),
-        (Control::Host, false) => tr!("Only {} can pause and skip", host),
+        (Control::Host, false) => tr!("Only {} can pause and skip", first_name(host)),
     };
     let summary = if view.host_away {
         tr!("Waiting for {} to come back…", host)

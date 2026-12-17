@@ -26,12 +26,19 @@ Notable changes to featherplay, newest first. The format follows
   rows as drag-reorder does for Play next, Add to queue, Add to playlist and Remove, and saving
   the current play queue as a playlist (named from "Playing from" by default, Private /
   Unlisted / Public; off while nothing is queued).
-- **Listen together, the engine and the relay** (no window part yet): rooms where friends hear
-  the same song at the same moment, each from their own featherplay. The host's app sends its
-  song, position, play or pause and next few songs through a small relay (`relay/`, a
-  Cloudflare Worker, not deployed yet); guests follow, pause for themselves, and look for
-  another copy of a song they can't play in their country. Nothing connects until a room is
-  started or joined. The rooms' window part follows the design board.
+- **Listen together**: rooms where friends hear the same song at the same moment, each from
+  their own featherplay. The host's app sends its song, position, play or pause and next few
+  songs through a small relay (`relay/`, a Cloudflare Worker, not deployed yet); guests
+  follow, pause for themselves, and look for another copy of a song they can't play in their
+  country. Nothing connects until a room is started or joined. Start a room (in Play on's
+  menu or the song menu) opens a sheet with the link to send, the code to read out, who can
+  pause and skip, and your name in the room; Join a room takes the link or the code, and
+  every join asks "Join Alex's room?" first. In a room, a pill left of the window buttons
+  shows who's listening, on every page, and opens the room's details: the people, Copy
+  invite link, Remove someone, Lock the room, Skip songs someone can't hear, End or Leave.
+  A guest's Shuffle, Previous, Next and Repeat hide while only the host controls, Now
+  playing says why a song is sat out, and a lost connection keeps the music playing with a
+  Rejoin. Settings › Playback has a Listen together card for the defaults.
 - **Join links open featherplay**: the Windows installer registers `featherplay://` for your
   user, and the Linux desktop entry declares it, so a `featherplay://join/<code>` link a friend
   sends starts featherplay, or hands the room to the one already running, which looks the room
@@ -56,7 +63,8 @@ Notable changes to featherplay, newest first. The format follows
   it starts giving up groups. Settings › Sound has two new switches, both on by default:
   Find speakers on the network (off, Play on lists this PC's devices only and never
   searches) and Keep the PC awake while playing on a speaker (Windows; elsewhere the
-  desktop's own idle rules still apply).
+  desktop's own idle rules still apply). The song menu has Play on… too, and Output
+  device's menu in Settings › Sound lists the speakers found.
 
 - **Go to artist and Go to album in the song menu** (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)): a song's menu, wherever it opens,
