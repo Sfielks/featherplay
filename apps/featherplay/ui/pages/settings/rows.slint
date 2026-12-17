@@ -567,13 +567,15 @@ component TopicHead inherits Rectangle {
 
 // One topic of a group: a quiet heading (none where the group's title or the card's one
 // expander names it) over a card of its rows (its children), `Rows.topic-gap` below the card
-// before it. The search hides a card it finds none of the rows of (its rows hide themselves),
-// and the first card shown in a group keeps no gap above it.
+// before it. The search hides a card it finds none of the rows of, and every row on it, with or
+// without a search id; the first card shown in a group keeps no gap above it.
 export component Topic inherits Rectangle {
     in property <string> heading;
     // Its place among the cards, in the page's order (`TOPICS` in settings/search.rs).
     in property <int> topic;
     min-width: lay.min-width;
+    // A row with no search id would otherwise draw over what follows the hidden card.
+    visible: !head.hidden;
     min-height: head.hidden ? 0px : lay.min-height;
     preferred-height: head.hidden ? 0px : lay.preferred-height;
     vertical-stretch: 0;

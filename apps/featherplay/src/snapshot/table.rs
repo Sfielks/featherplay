@@ -250,6 +250,8 @@ pub const PAGES: &[&str] = &[
     "settings-search-fade",
     "settings-search-tray",
     "settings-search-keep",
+    // "block": Playback's Blocked artists alone, the link to search music right after it.
+    "settings-search-block",
     // Settings as a suggestion opens it at Crossfade: the row on the reading line, lit.
     "settings-picked",
     // Home with Skip silence's marks on the seek line: 5 s at the start, 8 s at 4:12 (ahead
@@ -691,6 +693,7 @@ pub(super) fn page(name: &str, f: &Fixtures) -> Result<Page, String> {
         | "settings-search-fade"
         | "settings-search-tray"
         | "settings-search-keep"
+        | "settings-search-block"
         | "settings-sleep"
         | "settings-search-sleep"
         | "settings-picked" => Page::Settings,

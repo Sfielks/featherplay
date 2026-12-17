@@ -354,6 +354,7 @@ export component PlaybackSection inherits Group {
         }
         SettingRow {
             label: @tr("How it works");
+            search: SettingId.listen-relay;
             detail: Together.relay == ""
                 ? @tr("Rooms go through a small relay on featherplay's server. It passes only the song, the position, play or pause and the names typed here. Nothing about your account. Nothing connects until you start or join a room.")
                 : @tr("Rooms go through the relay at {}, set in the settings file. It passes only the song, the position, play or pause and the names typed here. Nothing connects until you start or join a room.", Together.relay);

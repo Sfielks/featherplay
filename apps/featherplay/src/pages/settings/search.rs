@@ -28,7 +28,7 @@ use crate::app::Ctx;
 use crate::router::Page;
 use crate::ui::{
     AppWindow, LastfmState, ListenBrainzState, RowHit, SettingId, SettingsData, SettingsSearch,
-    TextMark, TopBarData,
+    TextMark, Together, TopBarData,
 };
 
 /// The page filters from this many letters (and digits) typed.
@@ -62,7 +62,7 @@ fn topic(id: SettingId) -> usize {
         S::SleepTimer | S::SleepFade => 2,
         S::PlaybackSpeed | S::VolumeStep => 3,
         S::Proxy | S::ProxyCredentials | S::DnsOverHttps => 4,
-        S::ListenName | S::ListenControl | S::ListenSkip => 5,
+        S::ListenName | S::ListenControl | S::ListenSkip | S::ListenRelay => 5,
         S::Equalizer | S::Loudness | S::MatchVolumes => 6,
         S::StreamingQuality
         | S::OutputDevice
@@ -304,6 +304,13 @@ fn table() -> Vec<Row> {
             tr!("Skip songs someone can't hear"),
             &[],
             tr!("search keywords" => "Listen together, room, unavailable, country, region"),
+        ),
+        row(
+            SettingId::ListenRelay,
+            0,
+            tr!("How it works"),
+            &[],
+            tr!("search keywords" => "Listen together, room, relay, server, privacy"),
         ),
         // Sound.
         row(
@@ -959,13 +966,15 @@ struct View {
     port_error: bool,
     amuse: bool,
     signed_in: bool,
+    /// Listen together goes through a relay a settings file names, not featherplay's.
+    custom_relay: bool,
     /// A colour theme besides High contrast (which follows Appearance) is on: Appearance's
     /// line names it.
     themed: bool,
 }
 
 impl View {
-    fn read(data: &SettingsData) -> Self {
+    fn read(data: &SettingsData, together: &Together) -> Self {
         Self {
             crossfade: data.get_crossfade() != 0,
             offer_app_menu: data.get_offer_app_menu(),
@@ -1005,6 +1014,7 @@ impl View {
             port_error: !data.get_local_api_port_error().is_empty(),
             amuse: data.get_amuse(),
             signed_in: data.get_signed_in(),
+            custom_relay: !together.get_relay().is_empty(),
         }
     }
 
@@ -1116,6 +1126,11 @@ impl View {
             S::ListenControl => tr!("Anyone can still pause for themselves."),
             S::ListenSkip => tr!(
                 "When a song isn't available in a friend's country, skip it for everyone. Off, they sit it out and rejoin."
+            ),
+            // A relay a settings file names is in the line: it isn't searched.
+            S::ListenRelay if self.custom_relay => "",
+            S::ListenRelay => tr!(
+                "Rooms go through a small relay on featherplay's server. It passes only the song, the position, play or pause and the names typed here. Nothing about your account. Nothing connects until you start or join a room."
             ),
             S::Equalizer => tr!("Shapes the sound of every song. Custom… lets you set each band."),
             S::Loudness => tr!(
@@ -1620,7 +1635,7 @@ pub fn filter(ui: &AppWindow, text: &str) {
             return None;
         }
         state.active = active;
-        let view = View::read(&data);
+        let view = View::read(&data, &ui.global::<Together>());
         // What finds each row; then an expander's head, unmarked, with a row found inside
         // it; then, in the page's order, the first row of each card and the counts.
         let mut found: Vec<Option<Found>> = state
@@ -1814,7 +1829,7 @@ pub fn suggestions(ui: &AppWindow, text: &str) -> Vec<Suggested> {
     if q.letters < SUGGEST_LETTERS {
         return Vec::new();
     }
-    let view = View::read(&data);
+    let view = View::read(&data, &ui.global::<Together>());
     with_state(|state| {
         let found: Vec<(u8, &Row)> = state
             .table
@@ -2055,6 +2070,7 @@ mod tests {
             amuse: false,
             signed_in: true,
             themed: false,
+            custom_relay: false,
         };
         for id in [
             SettingId::FadeOnSkip,

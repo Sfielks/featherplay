@@ -271,6 +271,77 @@ fn nothing_found_shows_the_empty_state() {
     assert!(find(&scene, "Prefer song versions").is_some());
 }
 
+/// The shown elements on the page right of the index, between the top bar and the player
+/// bar, with where they are.
+fn on_page(scene: &Scene) -> Vec<(String, support::label::LogicalRect)> {
+    let bar = support::bar_y(scene);
+    let mut shown = Vec::new();
+    label::shown_where(scene, |item, l| {
+        let r = label::rect(item);
+        if r.origin.x >= INDEX_RIGHT as f32 && r.origin.y >= 64.0 && r.max_y() <= bar {
+            shown.push((l.to_string(), r));
+        }
+        false
+    });
+    shown
+}
+
+#[test]
+fn a_search_that_finds_nothing_leaves_no_row_on_the_page() {
+    let scene = settings();
+    ctrl(&scene, "f");
+    // Every row, whether the search table has it or not, goes with its card.
+    type_text(&scene, "zzzz");
+    assert_eq!(scene.ui.global::<SettingsSearch>().get_total(), 0);
+    let empty = [
+        "Settings",
+        "No settings match “zzzz”",
+        "Check the spelling, or try a word for what the setting does.",
+        "Search music for “zzzz”",
+    ];
+    let left: Vec<String> = on_page(&scene)
+        .into_iter()
+        .map(|(l, _)| l)
+        .filter(|l| !empty.contains(&l.as_str()))
+        .collect();
+    assert!(left.is_empty(), "still on the page: {left:?}");
+
+    // "block": Blocked artists alone, and nothing over the link after it (Listen together's
+    // How it works once drew there, its card gone).
+    tap(scene.ui.window(), Key::Escape.into());
+    scene.settle();
+    type_text(&scene, "block");
+    assert_eq!(counts(&scene), [1, 0, 0, 0, 0, 0, 0, 0]);
+    assert!(find(&scene, "Blocked artists").is_some());
+    assert!(find(&scene, "How it works").is_none(), "How it works shows");
+    let shown = on_page(&scene);
+    let link = shown
+        .iter()
+        .find(|(l, _)| l == "Search music for “block”")
+        .map(|(_, r)| *r)
+        .expect("the link to search music");
+    let over: Vec<&String> = shown
+        .iter()
+        .filter(|(l, r)| !l.contains("“block”") && r.intersects(&link))
+        .map(|(l, _)| l)
+        .collect();
+    assert!(over.is_empty(), "over the link: {over:?}");
+    pixels::save("block", &scene.ui.window().take_snapshot().unwrap());
+
+    // How it works is found by its own words, on Listen together's card.
+    tap(scene.ui.window(), Key::Escape.into());
+    scene.settle();
+    type_text(&scene, "relay");
+    assert_eq!(scene.ui.global::<SettingsSearch>().get_total(), 1);
+    assert!(find(&scene, "How it works").is_some());
+    let topics = scene.ui.global::<SettingsSearch>().get_topics();
+    assert_ne!(
+        topics.row_data(5),
+        Some(0),
+        "Listen together's card is hidden"
+    );
+}
+
 #[test]
 fn the_top_bar_is_the_settings_search_on_settings() {
     let scene = settings();
