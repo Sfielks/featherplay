@@ -566,15 +566,16 @@ featherplay. Three parts:
   ends. Its limits and rules are in `relay/src/rules.ts`, its tests in `relay/test/`.
 - **The protocol and socket** (`crates/integrations/src/together.rs`,
   `together/socket.rs`): typed messages (JSON with a `type`, `PROTOCOL` checked when a socket
-  opens), room codes and join links, the same name and video id rules the relay applies to
-  what it forwards, and a WebSocket client over reqwest's HTTP/1.1 upgrade, so a room takes
+  opens), room codes and join links, the same name, video id, cover host and position rules
+  the relay applies to what it forwards, and a WebSocket client over reqwest's HTTP/1.1 upgrade, so a room takes
   the proxy and TLS every request takes. A `ping` every 30 s, answered by the relay's
   runtime without waking the room.
 - **The controller** (`crates/controller/src/controller/together.rs`): `Action::Together`
   in, `UiEvent::Together` (the room) and `UiEvent::TogetherNotice` (toasts, "Join Ana's
   room?") out; socket events come back as `Msg::Together`. The host sends its state when it
   changes (checked after each state push and tick), never as a tick; a guest plays the room's
-  song with the host's queue behind it and seeks past 1.5 s of drift. While a guest, the
+  song with the host's queue behind it and seeks past 1.5 s of drift, loading another song
+  at most every 2 s (`LOAD_GAP`, so song changes can't drive its YouTube requests). While a guest, the
   speed, skip silence, crossfade, autoplay and SponsorBlock follow the room
   (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out.
 

@@ -272,7 +272,7 @@ impl Controller {
         let mut ctrl_c_live = true;
         loop {
             // Paused, idle or stopped, nothing wakes this loop but its inputs.
-            let wanted = self.player.needs_ticks();
+            let wanted = self.player.needs_ticks() || self.together.load_waiting();
             if wanted && !ticking {
                 tick.reset();
             }

@@ -164,6 +164,27 @@ pub fn is_video_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+/// A song's length at most, and so a position's when the length isn't known (the relay's rule).
+pub const MAX_LENGTH_MS: u64 = 24 * 3600 * 1000;
+
+/// A cover from YouTube's image hosts (`ytimg.com`, `googleusercontent.com` or a subdomain),
+/// as an https link: the relay's rule, so no host or relay points a guest's app elsewhere.
+pub fn is_cover(url: &str) -> bool {
+    let Some((host, _)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else {
+        return false;
+    };
+    let plain = host
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-');
+    plain
+        && ["ytimg.com", "googleusercontent.com"].iter().any(|d| {
+            host == *d
+                || host
+                    .strip_suffix(d)
+                    .is_some_and(|sub| sub.len() > 1 && sub.ends_with('.'))
+        })
+}
+
 /// A `PlayState` from the relay: `age_ms` is how long the relay has held it (0 when the host
 /// just sent it), so a guest who joins later starts where the host is now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,8 +328,11 @@ pub fn read_message(text: &str) -> Option<RelayMsg> {
 }
 
 impl RoomTrack {
-    /// The track if its id is a video id, with its position-bearing fields sane.
-    fn checked(self) -> Option<RoomTrack> {
+    /// The track if its id is a video id, with a length of a day at most and a cover only
+    /// from YouTube's image hosts.
+    fn checked(mut self) -> Option<RoomTrack> {
+        self.duration_ms = self.duration_ms.filter(|&d| d <= MAX_LENGTH_MS);
+        self.thumbnail = self.thumbnail.filter(|u| is_cover(u));
         is_video_id(&self.id).then_some(self)
     }
 }
@@ -321,9 +345,8 @@ impl PlayState {
             Some(t) => Some(t.checked()?),
             None => None,
         };
-        if let Some(len) = self.track.as_ref().and_then(|t| t.duration_ms) {
-            self.position_ms = self.position_ms.min(len);
-        }
+        let len = self.track.as_ref().and_then(|t| t.duration_ms);
+        self.position_ms = self.position_ms.min(len.unwrap_or(MAX_LENGTH_MS));
         self.up_next = self
             .up_next
             .into_iter()
@@ -492,6 +515,15 @@ mod tests {
         };
         assert_eq!(s.play.position_ms, 1000);
         assert_eq!(s.play.up_next.len(), 1);
+        let far = r#"{"type":"state","track":{"id":"dQw4w9WgXcQ","title":"x","duration_ms":9007199254740991},
+            "position_ms":9007199254740991}"#;
+        let Some(RelayMsg::State(s)) = read_message(far).and_then(RelayMsg::checked) else {
+            panic!("a state");
+        };
+        assert_eq!(
+            (s.play.track.unwrap().duration_ms, s.play.position_ms),
+            (None, MAX_LENGTH_MS)
+        );
         let members =
             r#"{"type":"members","members":[{"id":"m1","name":"\u202eAna","host":true}]}"#;
         let Some(RelayMsg::Members { members }) = read_message(members).and_then(RelayMsg::checked)
@@ -524,6 +556,36 @@ mod tests {
         ] {
             assert_eq!(RoomCode::from_app_link(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn covers_come_from_youtubes_image_hosts_only() {
+        for ok in [
+            "https://i.ytimg.com/vi/x.jpg",
+            "https://ytimg.com/x",
+            "https://lh3.googleusercontent.com/a=w120",
+        ] {
+            assert!(is_cover(ok), "{ok}");
+        }
+        for bad in [
+            "https://evilytimg.com/x.jpg",
+            "https://attacker-googleusercontent.com/x",
+            "https://ytimg.com.evil.example/x",
+            "https://evil.example?.ytimg.com/x",
+            "https://evil.example#.ytimg.com/x",
+            "https://i.ytimg.com@evil.example/x",
+            "https://evil.example\\.ytimg.com/x",
+            "https://.ytimg.com/x",
+            "http://i.ytimg.com/x.jpg",
+            "https://i.ytimg.com",
+        ] {
+            assert!(!is_cover(bad), "{bad}");
+        }
+        let msg = r#"{"type":"state","track":{"id":"dQw4w9WgXcQ","title":"x","thumbnail":"https://evilytimg.com/x.jpg"}}"#;
+        let Some(RelayMsg::State(s)) = read_message(msg).and_then(RelayMsg::checked) else {
+            panic!("a state");
+        };
+        assert_eq!(s.play.track.unwrap().thumbnail, None);
     }
 
     proptest! {

@@ -28,7 +28,7 @@ use featherplay_core::player::{Input, Status};
 use featherplay_integrations::together::socket::{self, Event, Peek, Refusal, Target};
 use featherplay_integrations::together::{
     ClientMsg, Command, Control, Member, PlayState, RelayMsg, RoomCode, RoomSettings, RoomTrack,
-    UP_NEXT, Welcome, clean_name, is_video_id,
+    UP_NEXT, Welcome, clean_name, is_cover, is_video_id,
 };
 use featherplay_ytm::SearchFilter;
 use tokio::sync::mpsc;
@@ -41,6 +41,10 @@ pub const DRIFT: Duration = Duration::from_millis(1500);
 const SETTLED: Duration = Duration::from_millis(500);
 /// After a seek, a guest waits this long before it measures again (the stream restarts).
 const SEEK_COOLDOWN: Duration = Duration::from_secs(3);
+/// A guest loads another song at most this often: a host changing songs faster (or a bad
+/// one) would otherwise make each guest ask YouTube for a stream, and maybe search for
+/// copies, several times a second. The latest song loads when the gap is over.
+const LOAD_GAP: Duration = Duration::from_secs(2);
 /// The host's position this far from what it last said is sent again.
 const HOST_DRIFT: Duration = Duration::from_secs(1);
 /// The host sends at most one state this often (the relay takes four messages a second).
@@ -198,15 +202,19 @@ pub(super) enum Plan {
     },
     Seek(Duration),
     Play(bool),
+    /// Another song, but one loaded less than `LOAD_GAP` ago: the next tick tries again.
+    Wait,
 }
 
-/// How a guest follows `follow`, playing `wanted` for its song, at `now`.
+/// How a guest follows `follow`, playing `wanted` for its song, at `now` (`cooled`: no seek
+/// lately; `load_ok`: no song loaded within `LOAD_GAP`).
 pub(super) fn guest_plan(
     follow: &Follow,
     wanted: Option<&TrackId>,
     local: &Local,
     now: Instant,
     cooled: bool,
+    load_ok: bool,
 ) -> Plan {
     let Some(wanted) = wanted else {
         return if local.playing {
@@ -217,6 +225,9 @@ pub(super) fn guest_plan(
     };
     let expected = follow.expected(now);
     if local.current.as_ref() != Some(wanted) {
+        if !load_ok {
+            return Plan::Wait;
+        }
         return Plan::Load {
             id: wanted.clone(),
             at: expected,
@@ -285,12 +296,6 @@ pub(super) fn room_track(t: &Track, full: bool) -> RoomTrack {
             .clone()
             .filter(|u| full && u.len() <= 400 && is_cover(u)),
     }
-}
-
-fn is_cover(url: &str) -> bool {
-    url.strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next())
-        .is_some_and(|host| host.ends_with("ytimg.com") || host.ends_with("googleusercontent.com"))
 }
 
 /// A track to play from the room's song. Typed a song, so no song-version swap moves it
@@ -375,6 +380,9 @@ pub(super) struct Room {
     tried: Vec<TrackId>,
     left: Vec<Track>,
     seeked: Option<Instant>,
+    /// A guest: when it last loaded the room's song, and whether a load waits for `LOAD_GAP`.
+    loaded: Option<Instant>,
+    load_waiting: bool,
     /// When the connection dropped, and how many tries since.
     lost: Option<(Instant, u32)>,
 }
@@ -422,6 +430,11 @@ pub(super) struct Together {
 impl Together {
     pub fn is_guest(&self) -> bool {
         self.room.as_ref().is_some_and(|r| !r.view.host)
+    }
+
+    /// A guest's song change waits for `LOAD_GAP`: ticks until it loads, even when paused.
+    pub fn load_waiting(&self) -> bool {
+        self.room.as_ref().is_some_and(|r| r.load_waiting)
     }
 }
 
@@ -561,6 +574,8 @@ impl Controller {
                     tried: Vec::new(),
                     left: Vec::new(),
                     seeked: None,
+                    loaded: None,
+                    load_waiting: false,
                     lost: None,
                 });
             }
@@ -894,7 +909,14 @@ impl Controller {
         let cooled = room
             .seeked
             .is_none_or(|t| now.saturating_duration_since(t) >= SEEK_COOLDOWN);
-        let plan = guest_plan(&follow, wanted.as_ref(), &local, now, cooled);
+        let load_ok = room
+            .loaded
+            .is_none_or(|t| now.saturating_duration_since(t) >= LOAD_GAP);
+        let plan = guest_plan(&follow, wanted.as_ref(), &local, now, cooled, load_ok);
+        room.load_waiting = plan == Plan::Wait;
+        if room.load_waiting {
+            return;
+        }
         let expected = follow.expected(now);
         room.view.catching_up = match plan {
             Plan::Seek(_) | Plan::Load { .. } => true,
@@ -905,15 +927,19 @@ impl Controller {
         let requeue = room.queued != up_next;
         room.view.following = true;
         match plan {
-            Plan::Nothing | Plan::Play(_) => {}
-            Plan::Seek(_) | Plan::Load { .. } => room.seeked = Some(now),
+            Plan::Nothing | Plan::Play(_) | Plan::Wait => {}
+            Plan::Seek(_) => room.seeked = Some(now),
+            Plan::Load { .. } => {
+                room.seeked = Some(now);
+                room.loaded = Some(now);
+            }
         }
         if matches!(plan, Plan::Load { .. }) || requeue {
             room.queued = up_next;
         }
         let queue: Vec<Track> = follow.state.up_next.iter().map(track_of).collect();
         match plan {
-            Plan::Nothing => {}
+            Plan::Nothing | Plan::Wait => {}
             Plan::Play(on) => {
                 if on != self.player.wants_play() {
                     self.input(Input::Toggle);
@@ -1252,6 +1278,7 @@ mod tests {
                 Some(&wanted),
                 &local(Some("bbbbbbbbbbb"), true, 0),
                 now,
+                true,
                 true
             ),
             Plan::Load {
@@ -1266,26 +1293,83 @@ mod tests {
                 Some(&wanted),
                 &local(Some(ID), false, 12_000),
                 now,
+                true,
                 true
             ),
             Plan::Play(true)
         );
         // Within DRIFT: nothing; past it: a seek, unless a seek is cooling down.
         assert_eq!(
-            guest_plan(&f, Some(&wanted), &local(Some(ID), true, 11_000), now, true),
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some(ID), true, 11_000),
+                now,
+                true,
+                true
+            ),
             Plan::Nothing
         );
         assert_eq!(
-            guest_plan(&f, Some(&wanted), &local(Some(ID), true, 9_000), now, true),
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some(ID), true, 9_000),
+                now,
+                true,
+                true
+            ),
             Plan::Seek(Duration::from_secs(12))
         );
         assert_eq!(
-            guest_plan(&f, Some(&wanted), &local(Some(ID), true, 9_000), now, false),
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some(ID), true, 9_000),
+                now,
+                false,
+                true
+            ),
             Plan::Nothing
+        );
+        // Another song within LOAD_GAP of the last load: it waits, then loads.
+        assert_eq!(
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some("bbbbbbbbbbb"), true, 0),
+                now,
+                true,
+                false
+            ),
+            Plan::Wait
+        );
+        assert!(matches!(
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some("bbbbbbbbbbb"), true, 0),
+                now,
+                false,
+                true
+            ),
+            Plan::Load { .. }
+        ));
+        // The same song still follows (play, pause, seek) within it.
+        assert_eq!(
+            guest_plan(
+                &f,
+                Some(&wanted),
+                &local(Some(ID), false, 12_000),
+                now,
+                true,
+                false
+            ),
+            Plan::Play(true)
         );
         // Nothing playing in the room: the guest stops.
         assert_eq!(
-            guest_plan(&f, None, &local(Some(ID), true, 0), now, true),
+            guest_plan(&f, None, &local(Some(ID), true, 0), now, true, true),
             Plan::Play(false)
         );
     }
@@ -1376,6 +1460,8 @@ mod tests {
         assert_eq!(r.title.chars().count(), 200);
         assert!(r.thumbnail.is_some());
         t.thumbnail = Some("https://evil.example/ytimg.com/x".into());
+        assert_eq!(room_track(&t, true).thumbnail, None);
+        t.thumbnail = Some("https://evilytimg.com/x.jpg".into());
         assert_eq!(room_track(&t, true).thumbnail, None);
         assert_eq!(room_track(&t, false).title.chars().count(), 100);
     }
