@@ -110,6 +110,11 @@ uses the Mozilla roots it carries.
   desktop's proxy settings.
 - **In WSL**, set `WINIT_X11_SCALE_FACTOR` to Windows' display scale (`2` for 200 %).
 
+**Light or dark.** Appearance (Settings > Window) starts at **System** on Linux, which follows
+your desktop's style through the freedesktop portal (`org.freedesktop.appearance
+color-scheme`), changing with it. A desktop with no portal, or one that states no preference,
+gets the light look; pick Dark or Light to choose for yourself.
+
 **Not yet checked on a real desktop**, only in automatic tests or in WSL: the tray on KDE and
 on GNOME with the AppIndicator extension; notifications; media keys and the desktop's media
 widgets (MPRIS); global hotkeys, quick search and desktop lyrics on X11; starting at login;

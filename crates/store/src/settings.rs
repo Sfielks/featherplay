@@ -475,7 +475,9 @@ pub enum StreamingQuality {
     Standard,
 }
 
-/// The Appearance setting. `System` follows Windows' app mode.
+/// The Appearance setting. `System` follows Windows' app mode, or on Linux the desktop's
+/// colour scheme (the freedesktop portal's, which Slint reads); a first start on Linux takes
+/// `System` (the app's `app::run`), as the desktop says what it wants there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -1179,6 +1181,11 @@ impl Settings {
         migrate(from, &mut table);
         table.insert("schema".into(), i64::from(from.max(SCHEMA)).into());
         from_table(table.clone()).unwrap_or_else(|_| salvage(table))
+    }
+
+    /// Whether there's a settings file: a first start has none.
+    pub fn saved(p: &Paths) -> bool {
+        file(p).exists()
     }
 
     /// Writes the settings. Over a file from a newer featherplay (a higher schema), the

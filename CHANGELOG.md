@@ -124,6 +124,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Changed
 
+- **On Linux, a first start follows your desktop's light or dark style** (Appearance: System)
+  instead of opening dark; an existing setting stays as it is.
 - **The player bar visualizer no longer runs behind the controls**: with it on, the transport
   moves beside the title and the bars or line get a lane of their own (a thin strip along the
   bar's foot in narrow windows), lit at the top, without the dashed peak caps, and coloured

@@ -1152,6 +1152,11 @@ pub fn run(opts: Options, app: AppOptions) -> ExitCode {
     // language before the controller shows any string; the window's part follows in
     // `settings::init`, from this copy.
     let mut settings = Settings::load(&paths);
+    // A first start on Linux follows the desktop's light or dark (Slint's winit backend reads
+    // the freedesktop portal's colour scheme, and its changes); elsewhere it opens dark.
+    if cfg!(target_os = "linux") && !Settings::saved(&paths) {
+        settings.theme = featherplay_store::ThemeMode::System;
+    }
     Controller::apply_startup_proxy(&mut settings, &paths);
     let start = crate::autostart::Start::new(app.autostart, settings.start_in_tray);
     // Before anything posts to the event loop.
