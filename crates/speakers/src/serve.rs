@@ -1,15 +1,21 @@
 //! The stream a speaker fetches: an HTTP/1.1 listener on the address that reaches it (not
 //! every interface), under a path with a random token, that answers `GET` and `HEAD` for
-//! that one path (its token compared in constant time). Each `GET` takes the mix over
-//! (`listen`), so a renderer that probes and then connects again gets the sound on its
-//! second connection. Dropped, it stops listening and closes every connection it serves.
+//! that one path (its token compared in constant time). It does not pin connections to the
+//! speaker's discovery IP because multi-homed renderers can fetch from a second address of
+//! the same device; the 128-bit path token is the guard. Handshake / wrong-path connections
+//! are bounded separately (globally and per peer IP, and dropped after `HEAD_TIMEOUT`) so
+//! they can never consume the authenticated stream slots (`MAX_STREAMS`). Each `GET` takes
+//! the mix over (`listen`), so a renderer that probes and then connects again gets the
+//! sound on its second connection. Dropped, it stops listening and closes every connection
+//! it serves.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener as StdListener, UdpSocket};
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -21,14 +27,18 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::soap::Format;
 
-/// Connections served at once: a renderer uses one or two.
-const MAX_CONNECTIONS: usize = 4;
-/// How long a client has to send a request's head.
+/// Authenticated streams served at once: a renderer uses one or two.
+const MAX_STREAMS: usize = 4;
+/// Unauthenticated / handshake connections allowed at once across all LAN peers.
+const MAX_PENDING: usize = 32;
+/// Unauthenticated / handshake connections allowed at once from any single peer IP.
+const MAX_PENDING_PER_IP: usize = 4;
+/// How long a client has to send a request's head and finish a non-streaming exchange.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 /// The largest request head read: hyper's smallest buffer.
 const MAX_HEAD: usize = 8 * 1024;
@@ -63,6 +73,7 @@ impl StreamServer {
             format,
             listen,
             fetches: AtomicU32::new(0),
+            stream_slots: Arc::new(Semaphore::new(MAX_STREAMS)),
         });
         let task = tokio::spawn(accept(listener, Arc::clone(&shared)));
         Ok(StreamServer { url, shared, task })
@@ -95,6 +106,55 @@ struct Shared {
     format: Format,
     listen: Listen,
     fetches: AtomicU32,
+    stream_slots: Arc<Semaphore>,
+}
+
+/// Bounds in-flight unauthenticated / pre-stream connections globally and per peer IP so
+/// stalled sockets or wrong-path probes from one LAN host cannot starve the speaker.
+#[derive(Default)]
+struct PendingGate {
+    state: Mutex<PendingState>,
+}
+
+#[derive(Default)]
+struct PendingState {
+    total: usize,
+    per_ip: HashMap<IpAddr, usize>,
+}
+
+struct PendingGuard {
+    gate: Arc<PendingGate>,
+    ip: IpAddr,
+}
+
+impl PendingGate {
+    fn try_acquire(self: &Arc<Self>, ip: IpAddr) -> Option<PendingGuard> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let count = state.per_ip.get(&ip).copied().unwrap_or(0);
+        if state.total >= MAX_PENDING || count >= MAX_PENDING_PER_IP {
+            return None;
+        }
+        state.total += 1;
+        state.per_ip.insert(ip, count + 1);
+        Some(PendingGuard {
+            gate: Arc::clone(self),
+            ip,
+        })
+    }
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.total = state.total.saturating_sub(1);
+        if let Some(count) = state.per_ip.get_mut(&self.ip) {
+            if *count <= 1 {
+                state.per_ip.remove(&self.ip);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
 }
 
 /// The address of this PC that the system routes to `to` from: a UDP socket "connected"
@@ -125,46 +185,65 @@ fn token() -> io::Result<String> {
 /// Takes connections until aborted; the connections are this task's own (`JoinSet`), so
 /// aborting it ends them too.
 async fn accept(listener: TcpListener, shared: Arc<Shared>) {
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let pending_gate = Arc::new(PendingGate::default());
     let mut connections = JoinSet::new();
     loop {
         // Reaps the finished ones, so the set holds only open connections.
         while connections.try_join_next().is_some() {}
-        let stream = match listener.accept().await {
-            Ok((stream, from)) => {
-                log::info!("speakers: stream connection from {}", from.ip());
-                stream
-            }
+        let (stream, from) = match listener.accept().await {
+            Ok(accepted) => accepted,
             Err(_) => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 continue;
             }
         };
-        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+        let Some(pending) = pending_gate.try_acquire(from.ip()) else {
             continue;
         };
         let shared = Arc::clone(&shared);
+        let peer = from.ip();
         connections.spawn(async move {
-            let _slot = slot;
-            let service = service_fn(move |req| {
-                let reply = answer(&req, &shared);
-                async move { Ok::<_, Infallible>(reply) }
-            });
-            let _ = http1::Builder::new()
-                .keep_alive(false)
-                .auto_date_header(false)
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEAD_TIMEOUT)
-                .max_buf_size(MAX_HEAD)
-                .serve_connection(TokioIo::new(stream), service)
-                .await;
+            let pending = Arc::new(Mutex::new(Some(pending)));
+            let upgraded = Arc::new(AtomicBool::new(false));
+            let service = {
+                let pending = Arc::clone(&pending);
+                let upgraded = Arc::clone(&upgraded);
+                service_fn(move |req| {
+                    let reply = answer(&req, &shared, peer, &pending, &upgraded);
+                    async move { Ok::<_, Infallible>(reply) }
+                })
+            };
+            let mut serve = std::pin::pin!(
+                http1::Builder::new()
+                    .keep_alive(false)
+                    .auto_date_header(false)
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(HEAD_TIMEOUT)
+                    .max_buf_size(MAX_HEAD)
+                    .serve_connection(TokioIo::new(stream), service)
+            );
+            tokio::select! {
+                _ = &mut serve => {}
+                _ = tokio::time::sleep(HEAD_TIMEOUT) => {
+                    if upgraded.load(Ordering::Acquire) {
+                        let _ = serve.await;
+                    }
+                }
+            }
         });
     }
 }
 
 /// The answer to one request: the stream for its path, 404 for any other, 405 for any
-/// method but `GET` and `HEAD`.
-fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
+/// method but `GET` and `HEAD`. Only an authenticated `GET` upgrades from a pending slot
+/// to one of `MAX_STREAMS` stream slots.
+fn answer(
+    req: &Request<Incoming>,
+    shared: &Shared,
+    peer: IpAddr,
+    pending: &Mutex<Option<PendingGuard>>,
+    upgraded: &AtomicBool,
+) -> Response<Pcm> {
     let status = |code: StatusCode| {
         let mut r = Response::new(Pcm::Empty);
         *r.status_mut() = code;
@@ -182,11 +261,19 @@ fn answer(req: &Request<Incoming>, shared: &Shared) -> Response<Pcm> {
     let body = if head {
         Pcm::Empty
     } else {
+        let Ok(slot) = Arc::clone(&shared.stream_slots).try_acquire_owned() else {
+            return status(StatusCode::SERVICE_UNAVAILABLE);
+        };
+        // Authenticated stream: leave the pending pool and lift the handshake deadline.
+        upgraded.store(true, Ordering::Release);
+        drop(pending.lock().unwrap_or_else(|e| e.into_inner()).take());
+        log::info!("speakers: stream connection from {peer}");
         shared.fetches.fetch_add(1, Ordering::Relaxed);
         Pcm::Live {
             header: (format == Format::Wav).then(wav_header),
             chunks: (shared.listen)(),
             big_endian: format == Format::L16,
+            _slot: slot,
         }
     };
     let mut r = Response::new(body);
@@ -285,6 +372,8 @@ enum Pcm {
         chunks: mpsc::Receiver<Bytes>,
         /// L16 is big-endian; the mix comes little-endian.
         big_endian: bool,
+        /// Held until the live stream closes.
+        _slot: OwnedSemaphorePermit,
     },
 }
 
@@ -302,6 +391,7 @@ impl Body for Pcm {
                 header,
                 chunks,
                 big_endian,
+                ..
             } => {
                 if let Some(h) = header.take() {
                     return Poll::Ready(Some(Ok(Frame::data(h))));
@@ -432,6 +522,77 @@ mod tests {
         assert!(!same(b"/ab/stream.wav", b"/ac/stream.wav"));
         assert!(!same(b"/ab", b"/ab/stream.wav"));
         assert!(!same(b"", b"/"));
+    }
+
+    #[test]
+    fn pending_gate_caps_one_peer_without_blocking_another() {
+        let gate = Arc::new(PendingGate::default());
+        let peer_a: IpAddr = "192.168.1.50".parse().unwrap();
+        let speaker_alt: IpAddr = "192.168.1.21".parse().unwrap();
+        let held_a: Vec<_> = (0..MAX_PENDING_PER_IP)
+            .map(|_| gate.try_acquire(peer_a).expect("up to per-IP cap"))
+            .collect();
+        assert!(
+            gate.try_acquire(peer_a).is_none(),
+            "one peer cannot exceed MAX_PENDING_PER_IP"
+        );
+        // Another peer (e.g. a speaker's second interface) still gets pending slots.
+        let speaker_guard = gate
+            .try_acquire(speaker_alt)
+            .expect("another IP is unaffected");
+        drop(speaker_guard);
+        drop(held_a);
+        let state = gate.state.lock().unwrap();
+        assert_eq!(state.total, 0);
+        assert!(state.per_ip.is_empty());
+    }
+
+    #[test]
+    fn wrong_path_requests_do_not_consume_stream_slots() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let listen: Listen = Arc::new(|| {
+            let (tx, rx) = mpsc::channel(4);
+            let _ = tx.try_send(Bytes::from_static(&[1, 2, 3, 4]));
+            rx
+        });
+        let server = rt
+            .block_on(async { StreamServer::start([127, 0, 0, 1].into(), Format::Wav, listen) })
+            .unwrap();
+        let url = reqwest::Url::parse(server.url()).unwrap();
+        let addr = ("127.0.0.1", url.port().unwrap());
+
+        // More than MAX_STREAMS wrong-path connections (kept open on the client side) must not
+        // consume stream slots or block the real speaker.
+        let mut held = Vec::new();
+        for i in 0..(MAX_STREAMS + 2) {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(s, "GET /wrong/{i} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+            let mut resp = String::new();
+            s.read_to_string(&mut resp).unwrap();
+            assert!(resp.starts_with("HTTP/1.1 404"), "{resp}");
+            held.push(s);
+        }
+        assert_eq!(server.fetches(), 0);
+        assert_eq!(
+            server.shared.stream_slots.available_permits(),
+            MAX_STREAMS,
+            "wrong-path requests never took a stream slot"
+        );
+
+        let mut good = std::net::TcpStream::connect(addr).unwrap();
+        good.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(good, "GET {} HTTP/1.1\r\nHost: x\r\n\r\n", url.path()).unwrap();
+        let mut got = Vec::new();
+        good.read_to_end(&mut got).unwrap();
+        assert!(String::from_utf8_lossy(&got).starts_with("HTTP/1.1 200"));
+        assert_eq!(server.fetches(), 1);
+        drop(held);
+        drop(server);
     }
 
     /// Stopping the stream closes a speaker's open connection, though the mix's sender
