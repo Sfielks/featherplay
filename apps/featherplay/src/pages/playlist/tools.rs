@@ -21,7 +21,7 @@ use featherplay_core::{tr, trn};
 use featherplay_ytm::EntryId;
 use featherplay_ytm::PlaylistPrivacy;
 use featherplay_ytm::convert::bare_playlist_id;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{OPENED, reorder, with_list};
 use crate::app::Ctx;
@@ -204,8 +204,6 @@ fn set_sorts(data: &PlaylistData) {
         data.set_sorts(ModelRc::new(VecModel::from(sorts)));
     }
 }
-
-use slint::Model;
 
 fn sort_of(i: i32) -> PlaylistSort {
     match i {

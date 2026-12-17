@@ -8,67 +8,67 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../crates/controller/src/controller.rs:778
+#: ../../crates/controller/src/controller.rs:795
 msgid "No sound output found. Connect speakers or headphones."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:349
+#: ../../crates/controller/src/controller/account.rs:355
 msgid "Your API key is saved. Connect to sign in to Last.fm with it."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:351
+#: ../../crates/controller/src/controller/account.rs:357
 msgid "Using featherplay's API key again. Connect to sign in."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:352
+#: ../../crates/controller/src/controller/account.rs:358
 msgid "Your API key is removed. Last.fm needs one to connect."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:360
+#: ../../crates/controller/src/controller/account.rs:366
 msgid "Saving the API key failed: {}"
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:371
+#: ../../crates/controller/src/controller/account.rs:377
 msgid "Connected as {}. Listens go to your ListenBrainz profile."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:487
+#: ../../crates/controller/src/controller/account.rs:493
 msgid "The browser didn't open: {}"
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:519
+#: ../../crates/controller/src/controller/account.rs:525
 msgid "Saving the session failed: {}"
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:525
+#: ../../crates/controller/src/controller/account.rs:531
 msgid ""
 "Last.fm hasn't been approved yet. Approve featherplay in the browser, then "
 "try again."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:530
+#: ../../crates/controller/src/controller/account.rs:536
 msgid "That approval expired. Connect again."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:587
+#: ../../crates/controller/src/controller/account.rs:593
 msgid "Saving the token failed: {}"
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:620
+#: ../../crates/controller/src/controller/account.rs:626
 msgid ""
 "ListenBrainz didn't accept that token. Copy it again from listenbrainz.org/"
 "settings."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:625
+#: ../../crates/controller/src/controller/account.rs:631
 msgid "Couldn't reach ListenBrainz. Check the connection and try again."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:646
+#: ../../crates/controller/src/controller/account.rs:652
 msgid "Couldn't reach Last.fm. Check the connection and try again."
 msgstr ""
 
-#: ../../crates/controller/src/controller/account.rs:648
+#: ../../crates/controller/src/controller/account.rs:654
 msgid "Last.fm said: {0} ({1})"
 msgstr ""
 
@@ -225,9 +225,9 @@ msgstr ""
 #: ../../crates/integrations/src/tooltip.rs:21
 #: ../../crates/integrations/src/tooltip.rs:21
 #: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1235 ui/mini_player.slint:467
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1235 ui/mini_player.slint:467 ui/pages/now_playing.slint:1289
-#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1235 ui/mini_player.slint:467 ui/pages/now_playing.slint:1289 ui/queue_panel.slint:348
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1232 ui/mini_player.slint:467
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1232 ui/mini_player.slint:467 ui/pages/now_playing.slint:1290
+#: ../../crates/integrations/src/tooltip.rs:21 src/desktop_lyrics.rs:630 ui/bottom_bar.slint:1232 ui/mini_player.slint:467 ui/pages/now_playing.slint:1290 ui/queue_panel.slint:360
 msgid "Nothing playing"
 msgstr ""
 
@@ -243,7 +243,7 @@ msgstr ""
 msgid "paused at {}"
 msgstr ""
 
-#: ../../crates/platform/src/common/tray.rs:69 ui/lyrics_menu.slint:525
+#: ../../crates/platform/src/common/tray.rs:69 ui/lyrics_menu.slint:514
 msgid "Unlock desktop lyrics"
 msgstr ""
 
@@ -255,29 +255,29 @@ msgstr ""
 
 #: ../../crates/platform/src/common/tray.rs:197
 #: ../../crates/platform/src/common/tray.rs:197
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:523
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:523 ui/pages/artist.slint:178
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:523 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:523 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:23
-#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:523 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:23
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:520
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:520 ui/pages/artist.slint:178
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:520 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:520 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:23
+#: ../../crates/platform/src/common/tray.rs:197 ui/bottom_bar.slint:520 ui/pages/artist.slint:178 ui/pages/home/hero.slint:1021 ui/parts/buttons.slint:23
 msgid "Play"
 msgstr ""
 
 #: ../../crates/platform/src/common/tray.rs:198
 #: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289
-#: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:396
-#: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:396 ui/parts/rows.slint:229 ui/song_menu.slint:329
+#: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:399
+#: ../../crates/platform/src/common/tray.rs:198 src/album_actions.rs:289 ui/not_for_me.slint:33 ui/pages/content.slint:399 ui/parts/rows.slint:229 ui/song_menu.slint:346
 msgid "Like"
 msgstr ""
 
 #: ../../crates/platform/src/common/tray.rs:206
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:523
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:523 ui/pages/home/hero.slint:600
-#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:523 ui/pages/home/hero.slint:600 ui/parts/buttons.slint:23
+#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:520
+#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:520 ui/pages/home/hero.slint:600
+#: ../../crates/platform/src/common/tray.rs:206 ui/bottom_bar.slint:520 ui/pages/home/hero.slint:600 ui/parts/buttons.slint:23
 msgid "Pause"
 msgstr ""
 
-#: ../../crates/platform/src/common/tray.rs:207 ui/pages/library.slint:271
+#: ../../crates/platform/src/common/tray.rs:207 ui/pages/library.slint:288
 msgid "Liked"
 msgstr ""
 
@@ -370,8 +370,8 @@ msgstr ""
 #: ../../crates/platform/src/linux/tray.rs:211
 #: ../../crates/platform/src/linux/tray.rs:211
 #: ../../crates/platform/src/linux/tray.rs:211
-#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:512
-#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:512 ui/pages/settings/lyrics.slint:114
+#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:501
+#: ../../crates/platform/src/linux/tray.rs:211 ui/lyrics_menu.slint:501 ui/pages/settings/lyrics.slint:114
 msgid "Desktop lyrics"
 msgstr ""
 
@@ -391,7 +391,7 @@ msgstr ""
 msgid "Quit"
 msgstr ""
 
-#: ../../crates/platform/src/windows/webview.rs:480
+#: ../../crates/platform/src/windows/webview.rs:485
 msgid "WebView2 isn't available ({}). Paste from any browser instead."
 msgstr ""
 
@@ -444,15 +444,15 @@ msgid_plural "Remove dislikes from {n} songs on {}?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/album_actions.rs:290 ui/album_menu.slint:146
+#: src/album_actions.rs:290 ui/album_menu.slint:141
 msgid "Remove likes"
 msgstr ""
 
-#: src/album_actions.rs:291 ui/song_menu.slint:339
+#: src/album_actions.rs:291 ui/song_menu.slint:356
 msgid "Dislike"
 msgstr ""
 
-#: src/album_actions.rs:292 ui/album_menu.slint:159
+#: src/album_actions.rs:292 ui/album_menu.slint:154
 msgid "Remove dislikes"
 msgstr ""
 
@@ -536,27 +536,27 @@ msgstr ""
 msgid "Sign in"
 msgstr ""
 
-#: src/app.rs:794
+#: src/app.rs:798
 msgid "Signed in, but Windows couldn't save it for next time."
 msgstr ""
 
-#: src/app.rs:796
+#: src/app.rs:800
 msgid "Signed in, but the login keychain didn't save it for next time."
 msgstr ""
 
-#: src/app.rs:798
+#: src/app.rs:802
 msgid "Signed in, but the keyring didn't save it for next time."
 msgstr ""
 
-#: src/app.rs:800
+#: src/app.rs:804
 msgid "Signed in for now: no keyring is running to save it."
 msgstr ""
 
-#: src/app.rs:844 ui/pages/about.slint:368
+#: src/app.rs:848 ui/pages/about.slint:368
 msgid "Copy diagnostics"
 msgstr ""
 
-#: src/bar.rs:149 src/song_menu.rs:307
+#: src/bar.rs:149 src/song_menu.rs:316
 msgid "Sign in to like songs"
 msgstr ""
 
@@ -593,8 +593,8 @@ msgstr ""
 msgid "Finding lyrics…"
 msgstr ""
 
-#: src/item_menu.rs:79 src/playlist_menu.rs:165 src/song_menu.rs:234
-#: src/item_menu.rs:79 src/playlist_menu.rs:165 src/song_menu.rs:234
+#: src/item_menu.rs:79 src/pages/playlist/tools.rs:325
+#: src/item_menu.rs:79 src/pages/playlist/tools.rs:325 src/song_menu.rs:234 src/song_menu.rs:239
 msgid "Playing next: {}"
 msgstr ""
 
@@ -606,7 +606,8 @@ msgstr ""
 msgid "Removed {} from Shortcuts"
 msgstr ""
 
-#: src/item_menu.rs:143 src/not_for_me.rs:153 src/saves.rs:196
+#: src/item_menu.rs:143 src/not_for_me.rs:153 src/pages/playlist/tools.rs:375
+#: src/item_menu.rs:143 src/not_for_me.rs:153 src/pages/playlist/tools.rs:375
 msgid "Undo"
 msgstr ""
 
@@ -615,13 +616,13 @@ msgid "System ({})"
 msgstr ""
 
 #: src/library_list.rs:305 src/pages/artist.rs:421
-#: src/library_list.rs:305 src/pages/artist.rs:421 src/quick_search.rs:759
-#: src/library_list.rs:305 src/pages/artist.rs:421 src/quick_search.rs:759
+#: src/library_list.rs:305 src/pages/artist.rs:421 src/pages/settings/discord.rs:134
+#: src/library_list.rs:305 src/pages/artist.rs:421 src/pages/settings/discord.rs:134 src/ui_bridge.rs:155
 msgid "Artist"
 msgstr ""
 
 #: src/library_list.rs:306 src/pages/discography.rs:243
-#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1395
+#: src/library_list.rs:306 src/pages/discography.rs:243 ui/pages/now_playing.slint:1396
 msgid "Single"
 msgstr ""
 
@@ -652,7 +653,7 @@ msgid_plural "Playlist · {n} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/library_list.rs:311 src/pages/playlist.rs:225 src/quick_search.rs:762
+#: src/library_list.rs:311 src/pages/playlist.rs:227 src/quick_search.rs:762
 msgid "Playlist"
 msgstr ""
 
@@ -701,7 +702,7 @@ msgstr ""
 msgid ", timed by {}"
 msgstr ""
 
-#: src/lyrics/lookup.rs:973
+#: src/lyrics/lookup.rs:1015
 msgid "Source: LyricFind"
 msgstr ""
 
@@ -815,41 +816,41 @@ msgid "Podcast"
 msgstr ""
 
 #. Two or more say how many.
-#: src/pages/content.rs:689 ui/pages/playlist.slint:368
+#: src/pages/content.rs:697 ui/pages/playlist.slint:586 ui/song_menu.slint:280
 msgid "{n} song"
 msgid_plural "{n} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/content.rs:701
+#: src/pages/content.rs:709
 msgid "{n} hour"
 msgid_plural "{n} hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/content.rs:702
+#: src/pages/content.rs:710
 msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/content.rs:759
+#: src/pages/content.rs:767
 msgid "Your session has ended. Sign in to see this."
 msgstr ""
 
-#: src/pages/content.rs:760
+#: src/pages/content.rs:768
 msgid "Sign in to see this."
 msgstr ""
 
-#: src/pages/content.rs:762
+#: src/pages/content.rs:770
 msgid "Can't reach the music service. Check the connection, then try again."
 msgstr ""
 
-#: src/pages/content.rs:764
+#: src/pages/content.rs:772
 msgid "This isn't available."
 msgstr ""
 
-#: src/pages/content.rs:765
+#: src/pages/content.rs:773
 msgid "The music service sent something unexpected."
 msgstr ""
 
@@ -866,7 +867,7 @@ msgstr ""
 msgid "EP"
 msgstr ""
 
-#: src/pages/discography.rs:254 ui/pages/library.slint:291
+#: src/pages/discography.rs:254 ui/pages/library.slint:310
 msgid "Default"
 msgstr ""
 
@@ -878,7 +879,7 @@ msgstr ""
 msgid "Most popular"
 msgstr ""
 
-#: src/pages/discography.rs:257 ui/pages/library.slint:291
+#: src/pages/discography.rs:257 ui/pages/library.slint:310
 msgid "A to Z"
 msgstr ""
 
@@ -886,8 +887,8 @@ msgstr ""
 msgid "History"
 msgstr ""
 
-#: src/pages/home.rs:452 src/pages/playlist.rs:147 ui/sidebar.slint:480
-#: src/pages/home.rs:452 src/pages/playlist.rs:147 ui/sidebar.slint:480
+#: src/pages/home.rs:452 src/pages/playlist.rs:148 ui/sidebar.slint:480
+#: src/pages/home.rs:452 src/pages/playlist.rs:148 ui/sidebar.slint:480
 msgid "Liked songs"
 msgstr ""
 
@@ -903,25 +904,91 @@ msgstr ""
 msgid "Couldn't load related tracks"
 msgstr ""
 
-#: src/pages/playlist.rs:249 ui/pages/artist.slint:411
-#: src/pages/playlist.rs:249 ui/pages/artist.slint:411
+#: src/pages/playlist.rs:252 ui/pages/artist.slint:411
+#: src/pages/playlist.rs:252 ui/pages/artist.slint:411
 msgid "Videos"
 msgstr ""
 
-#: src/pages/playlist.rs:251
+#: src/pages/playlist.rs:254
 msgid "All songs"
 msgstr ""
 
-#: src/pages/playlist.rs:476
+#: src/pages/playlist.rs:492
 msgid "Private, no songs yet"
 msgstr ""
 
-#: src/pages/playlist.rs:478
+#: src/pages/playlist.rs:494
 msgid "No songs yet"
 msgstr ""
 
-#: src/pages/playlist/reorder.rs:299
+#: src/pages/playlist/reorder.rs:290
 msgid "Couldn't reorder the playlist."
+msgstr ""
+
+#: src/pages/playlist/tools.rs:196
+msgid "Custom order"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:197
+msgid "Title"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:201
+msgid "Date added"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:261
+msgid "{} of {}"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:280
+msgid "Today"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:281
+msgid "Yesterday"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:282
+msgid "{n} day ago"
+msgid_plural "{n} days ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/pages/playlist/tools.rs:370
+msgid "Removed {n} song"
+msgid_plural "Removed {n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/pages/playlist/tools.rs:372
+msgid "Removed {n} song from {title}"
+msgid_plural "Removed {n} songs from {title}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/pages/playlist/tools.rs:412
+msgid "Couldn't remove the songs."
+msgstr ""
+
+#: src/pages/playlist/tools.rs:425
+msgid "Saved {n} song to {title}"
+msgid_plural "Saved {n} songs to {title}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/pages/playlist/tools.rs:427 src/playlist_menu.rs:385
+#: src/pages/playlist/tools.rs:427 src/playlist_menu.rs:385 src/updates.rs:180 src/updates.rs:215
+msgid "View"
+msgstr ""
+
+#: src/pages/playlist/tools.rs:432
+msgid "Couldn't save the queue."
+msgstr ""
+
+#: src/pages/playlist/tools.rs:485 ui/bottom_bar.slint:1569
+#: src/pages/playlist/tools.rs:485 ui/bottom_bar.slint:1569 ui/pages/now_playing.slint:196
+msgid "Up next"
 msgstr ""
 
 #: src/pages/settings.rs:303
@@ -1117,9 +1184,9 @@ msgctxt "search keywords"
 msgid "sleep, bedtime, night, timer"
 msgstr ""
 
-#: src/pages/settings/search.rs:231 ui/bottom_bar.slint:604
-#: src/pages/settings/search.rs:231 ui/bottom_bar.slint:604 ui/bottom_bar.slint:700
-#: src/pages/settings/search.rs:231 ui/bottom_bar.slint:604 ui/bottom_bar.slint:700
+#: src/pages/settings/search.rs:231 ui/bottom_bar.slint:601
+#: src/pages/settings/search.rs:231 ui/bottom_bar.slint:601 ui/bottom_bar.slint:697
+#: src/pages/settings/search.rs:231 ui/bottom_bar.slint:601 ui/bottom_bar.slint:697
 msgid "Playback speed"
 msgstr ""
 
@@ -1272,8 +1339,8 @@ msgctxt "search keywords"
 msgid "karaoke, timed"
 msgstr ""
 
-#: src/pages/settings/search.rs:330 ui/lyrics_menu.slint:490
-#: src/pages/settings/search.rs:330 ui/lyrics_menu.slint:490
+#: src/pages/settings/search.rs:330 ui/lyrics_menu.slint:479
+#: src/pages/settings/search.rs:330 ui/lyrics_menu.slint:479
 msgid "Lyrics timed by the word"
 msgstr ""
 
@@ -1300,8 +1367,8 @@ msgctxt "search keywords"
 msgid "lyrics, translation, language, target"
 msgstr ""
 
-#: src/pages/settings/search.rs:351 ui/pages/now_playing.slint:1480
-#: src/pages/settings/search.rs:351 ui/pages/now_playing.slint:1480
+#: src/pages/settings/search.rs:351 ui/pages/now_playing.slint:1481
+#: src/pages/settings/search.rs:351 ui/pages/now_playing.slint:1481
 msgid "Romanize"
 msgstr ""
 
@@ -1310,23 +1377,23 @@ msgctxt "search keywords"
 msgid "romanization, romaji, pinyin, transliteration, Latin, lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:398
-#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:398
+#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:387
+#: src/pages/settings/search.rs:358 ui/lyrics_menu.slint:387
 msgid "Text size"
 msgstr ""
 
-#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:407
-#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:407
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:396
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:396
 msgid "Small"
 msgstr ""
 
-#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:407
-#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:407
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:396
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:396
 msgid "Medium"
 msgstr ""
 
-#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:407
-#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:407
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:396
+#: src/pages/settings/search.rs:359 ui/lyrics_menu.slint:396
 msgid "Large"
 msgstr ""
 
@@ -1335,8 +1402,8 @@ msgctxt "search keywords"
 msgid "font, bigger, smaller, lyrics"
 msgstr ""
 
-#: src/pages/settings/search.rs:365 ui/lyrics_menu.slint:501
-#: src/pages/settings/search.rs:365 ui/lyrics_menu.slint:501
+#: src/pages/settings/search.rs:365 ui/lyrics_menu.slint:490
+#: src/pages/settings/search.rs:365 ui/lyrics_menu.slint:490
 msgid "Lyrics glow and depth"
 msgstr ""
 
@@ -1440,8 +1507,8 @@ msgctxt "search keywords"
 msgid "stats, statistics, plays, delete, privacy"
 msgstr ""
 
-#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:112
-#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:112
+#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:113
+#: src/pages/settings/search.rs:459 ui/pages/settings/discord.slint:113
 msgid "Discord status"
 msgstr ""
 
@@ -1450,7 +1517,7 @@ msgctxt "search keywords"
 msgid "rich presence, activity"
 msgstr ""
 
-#: src/pages/settings/search.rs:466 ui/pages/settings/discord.slint:138
+#: src/pages/settings/search.rs:466 ui/pages/settings/discord.slint:139
 msgid "Reconnect automatically"
 msgstr ""
 
@@ -1461,8 +1528,8 @@ msgctxt "search keywords"
 msgid "rich presence"
 msgstr ""
 
-#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:145
-#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:145
+#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:146
+#: src/pages/settings/search.rs:473 ui/pages/settings/discord.slint:146
 msgid "Custom app ID"
 msgstr ""
 
@@ -1471,48 +1538,48 @@ msgctxt "search keywords"
 msgid "Discord, application ID, client ID, custom, rich presence"
 msgstr ""
 
-#: src/pages/settings/search.rs:480 ui/pages/settings/discord.slint:196
+#: src/pages/settings/search.rs:480 ui/pages/settings/discord.slint:197
 msgid "Play song button"
 msgstr ""
 
-#: src/pages/settings/search.rs:487 ui/pages/settings/discord.slint:209
+#: src/pages/settings/search.rs:487 ui/pages/settings/discord.slint:210
 msgid "Links"
 msgstr ""
 
-#: src/pages/settings/search.rs:494 ui/pages/settings/discord.slint:223
+#: src/pages/settings/search.rs:494 ui/pages/settings/discord.slint:224
 msgid "Time"
 msgstr ""
 
-#: src/pages/settings/search.rs:496 ui/pages/settings/discord.slint:226
+#: src/pages/settings/search.rs:496 ui/pages/settings/discord.slint:227
 msgid "Progress bar"
 msgstr ""
 
-#: src/pages/settings/search.rs:497 ui/pages/settings/discord.slint:226
+#: src/pages/settings/search.rs:497 ui/pages/settings/discord.slint:227
 msgid "Time elapsed only"
 msgstr ""
 
-#: src/pages/settings/search.rs:498 ui/pages/settings/discord.slint:226
+#: src/pages/settings/search.rs:498 ui/pages/settings/discord.slint:227
 msgid "No time"
 msgstr ""
 
-#: src/pages/settings/search.rs:505 ui/pages/settings/discord.slint:236
+#: src/pages/settings/search.rs:505 ui/pages/settings/discord.slint:237
 msgid "Status text"
 msgstr ""
 
-#: src/pages/settings/search.rs:507 ui/pages/settings/discord.slint:239
-#: src/pages/settings/search.rs:507 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:507 ui/pages/settings/discord.slint:240
+#: src/pages/settings/search.rs:507 ui/pages/settings/discord.slint:240
 msgid "Listening to featherplay"
 msgstr ""
 
-#: src/pages/settings/search.rs:508 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:508 ui/pages/settings/discord.slint:240
 msgid "Listening to the artist"
 msgstr ""
 
-#: src/pages/settings/search.rs:509 ui/pages/settings/discord.slint:239
+#: src/pages/settings/search.rs:509 ui/pages/settings/discord.slint:240
 msgid "Listening to the song title"
 msgstr ""
 
-#: src/pages/settings/search.rs:516 ui/pages/settings/discord.slint:254
+#: src/pages/settings/search.rs:516 ui/pages/settings/discord.slint:255
 msgid "Clear activity"
 msgstr ""
 
@@ -1521,8 +1588,8 @@ msgctxt "search keywords"
 msgid "rich presence, hide"
 msgstr ""
 
-#: src/pages/settings/search.rs:523 ui/pages/settings/discord.slint:271
-#: src/pages/settings/search.rs:523 ui/pages/settings/discord.slint:271
+#: src/pages/settings/search.rs:523 ui/pages/settings/discord.slint:272
+#: src/pages/settings/search.rs:523 ui/pages/settings/discord.slint:272
 msgid "Clear after a pause"
 msgstr ""
 
@@ -1962,10 +2029,10 @@ msgstr ""
 msgid "Sound"
 msgstr ""
 
-#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:464
-#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:464 ui/mini_player.slint:191 ui/mini_player.slint:198
-#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:464 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:415
-#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:464 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:415 ui/pages/settings/lyrics.slint:12
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:461
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:461 ui/mini_player.slint:191 ui/mini_player.slint:198
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:461 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:415
+#: src/pages/settings/search.rs:808 ui/bottom_bar.slint:461 ui/mini_player.slint:191 ui/mini_player.slint:198 ui/pages/now_playing.slint:415 ui/pages/settings/lyrics.slint:12
 msgid "Lyrics"
 msgstr ""
 
@@ -2274,46 +2341,46 @@ msgid ""
 "Removes every play kept on this PC. Scrobbles you sent stay where they are."
 msgstr ""
 
-#: src/pages/settings/search.rs:1085 ui/pages/settings/discord.slint:114
+#: src/pages/settings/search.rs:1085 ui/pages/settings/discord.slint:115
 msgid "This build has no Discord app ID."
 msgstr ""
 
-#: src/pages/settings/search.rs:1087 ui/pages/settings/discord.slint:115
+#: src/pages/settings/search.rs:1087 ui/pages/settings/discord.slint:116
 msgid "Show \"Listening to\" with the track on your Discord profile."
 msgstr ""
 
-#: src/pages/settings/search.rs:1090 ui/pages/settings/discord.slint:140
+#: src/pages/settings/search.rs:1090 ui/pages/settings/discord.slint:141
 msgid "When Discord isn't running or restarts, try again while music plays."
 msgstr ""
 
-#: src/pages/settings/search.rs:1092 ui/pages/settings/discord.slint:148
+#: src/pages/settings/search.rs:1092 ui/pages/settings/discord.slint:149
 msgid ""
 "Use your own Discord application ID so your status shows its name. Leave "
 "blank for featherplay's default."
 msgstr ""
 
-#: src/pages/settings/search.rs:1096 ui/pages/settings/discord.slint:256
+#: src/pages/settings/search.rs:1096 ui/pages/settings/discord.slint:257
 msgid ""
 "Remove the track from your profile until the next one starts or you resume."
 msgstr ""
 
-#: src/pages/settings/search.rs:1098 ui/pages/settings/discord.slint:273
+#: src/pages/settings/search.rs:1098 ui/pages/settings/discord.slint:274
 msgid "Remove the track when paused this long."
 msgstr ""
 
-#: src/pages/settings/search.rs:1100 ui/pages/settings/discord.slint:198
+#: src/pages/settings/search.rs:1100 ui/pages/settings/discord.slint:199
 msgid "A button under the activity that opens the song in a browser."
 msgstr ""
 
-#: src/pages/settings/search.rs:1103 ui/pages/settings/discord.slint:211
+#: src/pages/settings/search.rs:1103 ui/pages/settings/discord.slint:212
 msgid "The title opens the song, the artist their page and the cover the album."
 msgstr ""
 
-#: src/pages/settings/search.rs:1105 ui/pages/settings/discord.slint:225
+#: src/pages/settings/search.rs:1105 ui/pages/settings/discord.slint:226
 msgid "What your profile shows of the track's time while it plays."
 msgstr ""
 
-#: src/pages/settings/search.rs:1106 ui/pages/settings/discord.slint:238
+#: src/pages/settings/search.rs:1106 ui/pages/settings/discord.slint:239
 msgid "What your status says in member lists and DMs."
 msgstr ""
 
@@ -2740,463 +2807,463 @@ msgstr ""
 msgid "That command is for another site. Copy it from a YouTube Music tab."
 msgstr ""
 
-#: src/pages/stats.rs:113
+#: src/pages/stats.rs:122
 msgid "Bringing in your ListenBrainz listens…"
 msgstr ""
 
-#: src/pages/stats.rs:217
+#: src/pages/stats.rs:226
 msgid "Listening stats cleared"
 msgstr ""
 
-#: src/pages/stats.rs:224
+#: src/pages/stats.rs:233
 msgid "The listening stats couldn't be cleared"
 msgstr ""
 
-#: src/pages/stats.rs:236
+#: src/pages/stats.rs:245
 msgid "Asking ListenBrainz…"
 msgstr ""
 
-#: src/pages/stats.rs:254
+#: src/pages/stats.rs:263
 msgid "Bringing in… {} of {}"
 msgstr ""
 
-#: src/pages/stats.rs:255
+#: src/pages/stats.rs:264
 msgid "Bringing in… {}"
 msgstr ""
 
-#: src/pages/stats.rs:270
+#: src/pages/stats.rs:279
 msgid "The listens couldn't be brought in. Try again later."
 msgstr ""
 
-#: src/pages/stats.rs:300
+#: src/pages/stats.rs:309
 msgid "{} listen brought in, the latest from {}."
 msgid_plural "{} listens brought in, the latest from {}."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:329
+#: src/pages/stats.rs:338
 msgid "The listens couldn't be taken out"
 msgstr ""
 
-#: src/pages/stats.rs:373
+#: src/pages/stats.rs:382
 msgid "Played {} time"
 msgid_plural "Played {} times"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:377
+#: src/pages/stats.rs:386
 msgid "first on {}"
 msgstr ""
 
-#: src/pages/stats.rs:411
+#: src/pages/stats.rs:420
 msgid "{} from you · first heard {}"
 msgstr ""
 
-#: src/pages/stats.rs:450
+#: src/pages/stats.rs:459
 msgid "Nothing played yet in this period."
 msgstr ""
 
-#: src/pages/stats.rs:452
+#: src/pages/stats.rs:461
 msgid "Nothing played in this period."
 msgstr ""
 
-#: src/pages/stats.rs:458
+#: src/pages/stats.rs:467
 msgid "Includes {} listen brought in from ListenBrainz."
 msgid_plural "Includes {} listens brought in from ListenBrainz."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:477
+#: src/pages/stats.rs:486
 msgid "Listened"
 msgstr ""
 
-#: src/pages/stats.rs:478
+#: src/pages/stats.rs:487
 msgid "Plays"
 msgstr ""
 
-#: src/pages/stats.rs:479 ui/pages/library.slint:271 ui/pages/search.slint:61
-#: src/pages/stats.rs:479 ui/pages/library.slint:271 ui/pages/search.slint:61
+#: src/pages/stats.rs:488 ui/pages/library.slint:288 ui/pages/search.slint:61
+#: src/pages/stats.rs:488 ui/pages/library.slint:288 ui/pages/search.slint:61
 msgid "Artists"
 msgstr ""
 
-#: src/pages/stats.rs:482
+#: src/pages/stats.rs:491
 msgid "Songs new to you"
 msgstr ""
 
-#: src/pages/stats.rs:498
+#: src/pages/stats.rs:507
 msgid "{} a day on average"
 msgstr ""
 
-#: src/pages/stats.rs:762
+#: src/pages/stats.rs:771
 msgid "Most on {}"
 msgstr ""
 
-#: src/pages/stats.rs:772
+#: src/pages/stats.rs:781
 msgid "Mostly in the morning, {} to {}"
 msgstr ""
 
-#: src/pages/stats.rs:773
+#: src/pages/stats.rs:782
 msgid "Mostly in the afternoon, {} to {}"
 msgstr ""
 
-#: src/pages/stats.rs:774
+#: src/pages/stats.rs:783
 msgid "Mostly in the evening, {} to {}"
 msgstr ""
 
-#: src/pages/stats.rs:775
+#: src/pages/stats.rs:784
 msgid "Mostly at night, {} to {}"
 msgstr ""
 
-#: src/pages/stats.rs:793
+#: src/pages/stats.rs:802
 msgid "You've played something every day since {}."
 msgstr ""
 
-#: src/pages/stats.rs:795
+#: src/pages/stats.rs:804
 msgid "From {} to {}."
 msgstr ""
 
-#: src/pages/stats.rs:798
+#: src/pages/stats.rs:807
 msgid "Days in a row"
 msgstr ""
 
-#: src/pages/stats.rs:800
+#: src/pages/stats.rs:809
 msgid "{} day"
 msgid_plural "{} days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:805
+#: src/pages/stats.rs:814
 msgid "Busiest day"
 msgstr ""
 
-#: src/pages/stats.rs:812
+#: src/pages/stats.rs:821
 msgid "New to you"
 msgstr ""
 
-#: src/pages/stats.rs:813
+#: src/pages/stats.rs:822
 msgid "Songs and artists you played for the first time."
 msgstr ""
 
-#: src/pages/stats.rs:815
+#: src/pages/stats.rs:824
 msgid "{} song"
 msgid_plural "{} songs"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:816
+#: src/pages/stats.rs:825
 msgid "{} artist"
 msgid_plural "{} artists"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:826
+#: src/pages/stats.rs:835
 msgid "First song of the week"
 msgstr ""
 
-#: src/pages/stats.rs:827
+#: src/pages/stats.rs:836
 msgid "First song of the month"
 msgstr ""
 
-#: src/pages/stats.rs:828
+#: src/pages/stats.rs:837
 msgid "First song of the year"
 msgstr ""
 
-#: src/pages/stats.rs:829
+#: src/pages/stats.rs:838
 msgid "The first song kept"
 msgstr ""
 
-#: src/pages/stats.rs:839
+#: src/pages/stats.rs:848
 msgid "{}, {} at {}"
 msgstr ""
 
-#: src/pages/stats.rs:869
+#: src/pages/stats.rs:878
 msgid "Your {}"
 msgstr ""
 
-#: src/pages/stats.rs:872 src/pages/stats.rs:877
+#: src/pages/stats.rs:881 src/pages/stats.rs:886
 msgid "You listened for {}."
 msgstr ""
 
-#: src/pages/stats.rs:874
+#: src/pages/stats.rs:883
 msgid "{} hour"
 msgid_plural "{} hours"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:879 src/pages/stats.rs:1008 src/pages/stats.rs:1016
-#: src/pages/stats.rs:879 src/pages/stats.rs:1008 src/pages/stats.rs:1016
+#: src/pages/stats.rs:888 src/pages/stats.rs:1017 src/pages/stats.rs:1025
+#: src/pages/stats.rs:888 src/pages/stats.rs:1017 src/pages/stats.rs:1025
 msgid "{} min"
 msgstr ""
 
-#: src/pages/stats.rs:883
+#: src/pages/stats.rs:892
 msgid "{} was with you most: {}."
 msgstr ""
 
-#: src/pages/stats.rs:890
+#: src/pages/stats.rs:899
 msgid "Your song of the year: {}, {}."
 msgstr ""
 
-#: src/pages/stats.rs:909
+#: src/pages/stats.rs:918
 msgid "You found {} artist new to you."
 msgid_plural "You found {} artists new to you."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:914
+#: src/pages/stats.rs:923
 msgid "The first was {}, on {}."
 msgstr ""
 
-#: src/pages/stats.rs:925
+#: src/pages/stats.rs:934
 msgid "featherplay began keeping these on {}."
 msgstr ""
 
-#: src/pages/stats.rs:1009
+#: src/pages/stats.rs:1018
 msgid "{} h {} min"
 msgstr ""
 
-#: src/pages/stats.rs:1024 src/pages/stats.rs:1049
+#: src/pages/stats.rs:1033 src/pages/stats.rs:1058
 msgctxt "thousands separator"
 msgid ","
 msgstr ""
 
-#: src/pages/stats.rs:1061
+#: src/pages/stats.rs:1070
 msgid "{} play"
 msgid_plural "{} plays"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/pages/stats.rs:1077
+#: src/pages/stats.rs:1086
 msgid "January"
 msgstr ""
 
-#: src/pages/stats.rs:1078
+#: src/pages/stats.rs:1087
 msgid "February"
 msgstr ""
 
-#: src/pages/stats.rs:1079
+#: src/pages/stats.rs:1088
 msgid "March"
 msgstr ""
 
-#: src/pages/stats.rs:1080
+#: src/pages/stats.rs:1089
 msgid "April"
 msgstr ""
 
-#: src/pages/stats.rs:1081
+#: src/pages/stats.rs:1090
 msgid "May"
 msgstr ""
 
-#: src/pages/stats.rs:1082
+#: src/pages/stats.rs:1091
 msgid "June"
 msgstr ""
 
-#: src/pages/stats.rs:1083
+#: src/pages/stats.rs:1092
 msgid "July"
 msgstr ""
 
-#: src/pages/stats.rs:1084
+#: src/pages/stats.rs:1093
 msgid "August"
 msgstr ""
 
-#: src/pages/stats.rs:1085
+#: src/pages/stats.rs:1094
 msgid "September"
 msgstr ""
 
-#: src/pages/stats.rs:1086
+#: src/pages/stats.rs:1095
 msgid "October"
 msgstr ""
 
-#: src/pages/stats.rs:1087
+#: src/pages/stats.rs:1096
 msgid "November"
 msgstr ""
 
-#: src/pages/stats.rs:1088
-msgid "December"
-msgstr ""
-
-#: src/pages/stats.rs:1094
-msgctxt "month"
-msgid "Jan"
-msgstr ""
-
-#: src/pages/stats.rs:1095
-msgctxt "month"
-msgid "Feb"
-msgstr ""
-
-#: src/pages/stats.rs:1096
-msgctxt "month"
-msgid "Mar"
-msgstr ""
-
 #: src/pages/stats.rs:1097
-msgctxt "month"
-msgid "Apr"
-msgstr ""
-
-#: src/pages/stats.rs:1098
-msgctxt "month"
-msgid "May"
-msgstr ""
-
-#: src/pages/stats.rs:1099
-msgctxt "month"
-msgid "Jun"
-msgstr ""
-
-#: src/pages/stats.rs:1100
-msgctxt "month"
-msgid "Jul"
-msgstr ""
-
-#: src/pages/stats.rs:1101
-msgctxt "month"
-msgid "Aug"
-msgstr ""
-
-#: src/pages/stats.rs:1102
-msgctxt "month"
-msgid "Sep"
+msgid "December"
 msgstr ""
 
 #: src/pages/stats.rs:1103
 msgctxt "month"
-msgid "Oct"
+msgid "Jan"
 msgstr ""
 
 #: src/pages/stats.rs:1104
 msgctxt "month"
-msgid "Nov"
+msgid "Feb"
 msgstr ""
 
 #: src/pages/stats.rs:1105
 msgctxt "month"
+msgid "Mar"
+msgstr ""
+
+#: src/pages/stats.rs:1106
+msgctxt "month"
+msgid "Apr"
+msgstr ""
+
+#: src/pages/stats.rs:1107
+msgctxt "month"
+msgid "May"
+msgstr ""
+
+#: src/pages/stats.rs:1108
+msgctxt "month"
+msgid "Jun"
+msgstr ""
+
+#: src/pages/stats.rs:1109
+msgctxt "month"
+msgid "Jul"
+msgstr ""
+
+#: src/pages/stats.rs:1110
+msgctxt "month"
+msgid "Aug"
+msgstr ""
+
+#: src/pages/stats.rs:1111
+msgctxt "month"
+msgid "Sep"
+msgstr ""
+
+#: src/pages/stats.rs:1112
+msgctxt "month"
+msgid "Oct"
+msgstr ""
+
+#: src/pages/stats.rs:1113
+msgctxt "month"
+msgid "Nov"
+msgstr ""
+
+#: src/pages/stats.rs:1114
+msgctxt "month"
 msgid "Dec"
 msgstr ""
 
-#: src/pages/stats.rs:1111 src/pages/stats.rs:1116 src/pages/stats.rs:1117
+#: src/pages/stats.rs:1120 src/pages/stats.rs:1125 src/pages/stats.rs:1126
 msgctxt "month initial"
 msgid "J"
 msgstr ""
 
-#: src/pages/stats.rs:1112
+#: src/pages/stats.rs:1121
 msgctxt "month initial"
 msgid "F"
 msgstr ""
 
-#: src/pages/stats.rs:1113 src/pages/stats.rs:1115
+#: src/pages/stats.rs:1122 src/pages/stats.rs:1124
 msgctxt "month initial"
 msgid "M"
 msgstr ""
 
-#: src/pages/stats.rs:1114 src/pages/stats.rs:1118
+#: src/pages/stats.rs:1123 src/pages/stats.rs:1127
 msgctxt "month initial"
 msgid "A"
 msgstr ""
 
-#: src/pages/stats.rs:1119
+#: src/pages/stats.rs:1128
 msgctxt "month initial"
 msgid "S"
 msgstr ""
 
-#: src/pages/stats.rs:1120
+#: src/pages/stats.rs:1129
 msgctxt "month initial"
 msgid "O"
 msgstr ""
 
-#: src/pages/stats.rs:1121
+#: src/pages/stats.rs:1130
 msgctxt "month initial"
 msgid "N"
 msgstr ""
 
-#: src/pages/stats.rs:1122
+#: src/pages/stats.rs:1131
 msgctxt "month initial"
 msgid "D"
 msgstr ""
 
-#: src/pages/stats.rs:1128
+#: src/pages/stats.rs:1137
 msgid "Monday"
 msgstr ""
 
-#: src/pages/stats.rs:1129
+#: src/pages/stats.rs:1138
 msgid "Tuesday"
 msgstr ""
 
-#: src/pages/stats.rs:1130
+#: src/pages/stats.rs:1139
 msgid "Wednesday"
 msgstr ""
 
-#: src/pages/stats.rs:1131
+#: src/pages/stats.rs:1140
 msgid "Thursday"
 msgstr ""
 
-#: src/pages/stats.rs:1132
+#: src/pages/stats.rs:1141
 msgid "Friday"
 msgstr ""
 
-#: src/pages/stats.rs:1133
+#: src/pages/stats.rs:1142
 msgid "Saturday"
 msgstr ""
 
-#: src/pages/stats.rs:1134
+#: src/pages/stats.rs:1143
 msgid "Sunday"
 msgstr ""
 
-#: src/pages/stats.rs:1140
+#: src/pages/stats.rs:1149
 msgctxt "weekday"
 msgid "Mon"
 msgstr ""
 
-#: src/pages/stats.rs:1141
+#: src/pages/stats.rs:1150
 msgctxt "weekday"
 msgid "Tue"
 msgstr ""
 
-#: src/pages/stats.rs:1142
+#: src/pages/stats.rs:1151
 msgctxt "weekday"
 msgid "Wed"
 msgstr ""
 
-#: src/pages/stats.rs:1143
+#: src/pages/stats.rs:1152
 msgctxt "weekday"
 msgid "Thu"
 msgstr ""
 
-#: src/pages/stats.rs:1144
+#: src/pages/stats.rs:1153
 msgctxt "weekday"
 msgid "Fri"
 msgstr ""
 
-#: src/pages/stats.rs:1145
+#: src/pages/stats.rs:1154
 msgctxt "weekday"
 msgid "Sat"
 msgstr ""
 
-#: src/pages/stats.rs:1146
+#: src/pages/stats.rs:1155
 msgctxt "weekday"
 msgid "Sun"
 msgstr ""
 
-#: src/pages/stats.rs:1152
+#: src/pages/stats.rs:1161
 msgctxt "weekday initial"
 msgid "M"
 msgstr ""
 
-#: src/pages/stats.rs:1153 src/pages/stats.rs:1155
+#: src/pages/stats.rs:1162 src/pages/stats.rs:1164
 msgctxt "weekday initial"
 msgid "T"
 msgstr ""
 
-#: src/pages/stats.rs:1154
+#: src/pages/stats.rs:1163
 msgctxt "weekday initial"
 msgid "W"
 msgstr ""
 
-#: src/pages/stats.rs:1156
+#: src/pages/stats.rs:1165
 msgctxt "weekday initial"
 msgid "F"
 msgstr ""
 
-#: src/pages/stats.rs:1157 src/pages/stats.rs:1158
+#: src/pages/stats.rs:1166 src/pages/stats.rs:1167
 msgctxt "weekday initial"
 msgid "S"
 msgstr ""
@@ -3261,32 +3328,27 @@ msgstr ""
 msgid "Couldn't rename {}."
 msgstr ""
 
-#: src/playlist_menu.rs:395 src/song_menu.rs:281
+#: src/playlist_menu.rs:384 src/song_menu.rs:290
 msgid "Saved to {}"
 msgstr ""
 
-#: src/playlist_menu.rs:396 src/song_menu.rs:281 src/updates.rs:180
-#: src/playlist_menu.rs:396 src/song_menu.rs:281 src/updates.rs:180
-msgid "View"
-msgstr ""
-
-#: src/playlist_menu.rs:405
+#: src/playlist_menu.rs:394
 msgid "Couldn't create the playlist."
 msgstr ""
 
-#: src/playlist_menu.rs:425
+#: src/playlist_menu.rs:437
 msgid "Deleted {}"
 msgstr ""
 
-#: src/playlist_menu.rs:429
+#: src/playlist_menu.rs:441
 msgid "Couldn't delete {}."
 msgstr ""
 
-#: src/playlist_menu.rs:448 src/saves.rs:315
+#: src/playlist_menu.rs:460 src/saves.rs:315
 msgid "Removed {} from your library"
 msgstr ""
 
-#: src/playlist_menu.rs:452 src/saves.rs:323
+#: src/playlist_menu.rs:464 src/saves.rs:323
 msgid "Couldn't remove {}."
 msgstr ""
 
@@ -3296,7 +3358,7 @@ msgstr ""
 
 #. A link isn't repeated as the title: the field above shows it.
 #: src/quick_search.rs:706 src/quick_search.rs:726 ui/pages/search.slint:45
-#: src/quick_search.rs:706 src/quick_search.rs:726 ui/pages/search.slint:45 ui/top_bar.slint:546
+#: src/quick_search.rs:706 src/quick_search.rs:726 ui/pages/search.slint:45 ui/top_bar.slint:544
 msgid "Search"
 msgstr ""
 
@@ -3372,7 +3434,7 @@ msgstr ""
 msgid "Couldn't save {}."
 msgstr ""
 
-#: src/sidebar.rs:774 ui/pages/library.slint:358
+#: src/sidebar.rs:774 ui/pages/library.slint:377
 msgid "Playlists you make or save show up here."
 msgstr ""
 
@@ -3423,11 +3485,11 @@ msgstr ""
 msgid "Sign in to add songs to your playlists"
 msgstr ""
 
-#: src/song_menu.rs:317
+#: src/song_menu.rs:326
 msgid "Added to Liked songs"
 msgstr ""
 
-#: src/song_menu.rs:319
+#: src/song_menu.rs:328
 msgid "Removed from Liked songs"
 msgstr ""
 
@@ -3455,42 +3517,42 @@ msgstr ""
 msgid "{}, current account"
 msgstr ""
 
-#: ui/account_menu.slint:265
+#: ui/account_menu.slint:261
 msgid "Account menu"
 msgstr ""
 
-#: ui/account_menu.slint:286
+#: ui/account_menu.slint:281
 msgid "Accounts"
 msgstr ""
 
-#: ui/account_menu.slint:299
+#: ui/account_menu.slint:294
 msgid "Loading your accounts…"
 msgstr ""
 
-#: ui/account_menu.slint:300
+#: ui/account_menu.slint:295
 msgid "No accounts to show"
 msgstr ""
 
-#: ui/account_menu.slint:331
+#: ui/account_menu.slint:326
 msgid "Switch Google account"
 msgstr ""
 
-#: ui/account_menu.slint:340 ui/pages/settings/account.slint:35
-#: ui/account_menu.slint:340 ui/pages/settings/account.slint:35
+#: ui/account_menu.slint:335 ui/pages/settings/account.slint:35
+#: ui/account_menu.slint:335 ui/pages/settings/account.slint:35
 msgid "Sign out"
 msgstr ""
 
-#: ui/account_menu.slint:454 ui/account_menu.slint:477
+#: ui/account_menu.slint:449 ui/account_menu.slint:472
 msgid "Choose an account"
 msgstr ""
 
-#: ui/account_menu.slint:481
+#: ui/account_menu.slint:476
 msgid ""
 "Your Google sign-in has more than one account. Pick the one featherplay "
 "uses; you can switch later from the account menu."
 msgstr ""
 
-#: ui/account_menu.slint:491
+#: ui/account_menu.slint:486
 msgctxt "Account"
 msgid "Default"
 msgstr ""
@@ -3522,35 +3584,35 @@ msgstr ""
 msgid "Not now"
 msgstr ""
 
-#: ui/album_menu.slint:116 ui/item_menu_layer.slint:70
-#: ui/album_menu.slint:116 ui/item_menu_layer.slint:70
+#: ui/album_menu.slint:112 ui/item_menu_layer.slint:66
+#: ui/album_menu.slint:112 ui/item_menu_layer.slint:66
 msgid "Album menu"
 msgstr ""
 
-#: ui/album_menu.slint:140
+#: ui/album_menu.slint:135
 msgid "Like all songs"
 msgstr ""
 
-#: ui/album_menu.slint:153
+#: ui/album_menu.slint:148
 msgid "Dislike all songs"
 msgstr ""
 
-#: ui/album_menu.slint:166 ui/item_menu_layer.slint:193
-#: ui/album_menu.slint:166 ui/item_menu_layer.slint:193 ui/playlist_menu_layer.slint:249
+#: ui/album_menu.slint:161 ui/item_menu_layer.slint:188
+#: ui/album_menu.slint:161 ui/item_menu_layer.slint:188 ui/playlist_menu_layer.slint:244
 msgid "Unpin"
 msgstr ""
 
-#: ui/album_menu.slint:166 ui/item_menu_layer.slint:193
-#: ui/album_menu.slint:166 ui/item_menu_layer.slint:193
+#: ui/album_menu.slint:161 ui/item_menu_layer.slint:188
+#: ui/album_menu.slint:161 ui/item_menu_layer.slint:188
 msgid "Pin"
 msgstr ""
 
-#: ui/album_menu.slint:175 ui/item_menu_layer.slint:204
-#: ui/album_menu.slint:175 ui/item_menu_layer.slint:204 ui/song_menu.slint:414
+#: ui/album_menu.slint:170 ui/item_menu_layer.slint:199
+#: ui/album_menu.slint:170 ui/item_menu_layer.slint:199 ui/song_menu.slint:431
 msgid "Copy link"
 msgstr ""
 
-#: ui/app.slint:1137
+#: ui/app.slint:1143
 msgid "Close Up next"
 msgstr ""
 
@@ -3558,126 +3620,121 @@ msgstr ""
 msgid "Seek"
 msgstr ""
 
-#: ui/bottom_bar.slint:270
+#: ui/bottom_bar.slint:267
 msgid "Silence"
 msgstr ""
 
-#: ui/bottom_bar.slint:317 ui/bottom_bar.slint:764 ui/bottom_bar.slint:790
+#: ui/bottom_bar.slint:314 ui/bottom_bar.slint:761 ui/bottom_bar.slint:787
 msgid "Volume"
 msgstr ""
 
-#: ui/bottom_bar.slint:442 ui/bottom_bar.slint:742 ui/bottom_bar.slint:765
-#: ui/bottom_bar.slint:442 ui/bottom_bar.slint:742 ui/bottom_bar.slint:765 ui/pages/settings/playback.slint:137
+#: ui/bottom_bar.slint:439 ui/bottom_bar.slint:739 ui/bottom_bar.slint:762
+#: ui/bottom_bar.slint:439 ui/bottom_bar.slint:739 ui/bottom_bar.slint:762 ui/pages/settings/playback.slint:137
 msgid "{} %"
 msgstr ""
 
-#: ui/bottom_bar.slint:466
+#: ui/bottom_bar.slint:463
 msgid "Hides the lyrics, back to the cover"
 msgstr ""
 
-#: ui/bottom_bar.slint:466
+#: ui/bottom_bar.slint:463
 msgid "Shows the lyrics on Now playing"
 msgstr ""
 
-#: ui/bottom_bar.slint:478 ui/mini_player.slint:572
+#: ui/bottom_bar.slint:475 ui/mini_player.slint:572
 msgid "Hide lyrics"
 msgstr ""
 
-#: ui/bottom_bar.slint:478 ui/pages/now_playing.slint:415
+#: ui/bottom_bar.slint:475 ui/pages/now_playing.slint:415
 msgid "No lyrics"
 msgstr ""
 
-#: ui/bottom_bar.slint:478 ui/pages/now_playing.slint:415
+#: ui/bottom_bar.slint:475 ui/pages/now_playing.slint:415
 msgid "Retry lyrics"
 msgstr ""
 
-#: ui/bottom_bar.slint:479
+#: ui/bottom_bar.slint:476
 msgid "Ctrl+L"
 msgstr ""
 
-#: ui/bottom_bar.slint:496 ui/bottom_bar.slint:506
+#: ui/bottom_bar.slint:493 ui/bottom_bar.slint:503
 msgid "Mini player"
 msgstr ""
 
-#: ui/bottom_bar.slint:498
+#: ui/bottom_bar.slint:495
 msgid "Opens or closes the mini player"
 msgstr ""
 
-#: ui/bottom_bar.slint:507
+#: ui/bottom_bar.slint:504
 msgid "Ctrl+M"
 msgstr ""
 
 #. Its shortcut, in both windows.
-#: ui/bottom_bar.slint:524 ui/parts/buttons.slint:25 ui/shortcuts.slint:42
+#: ui/bottom_bar.slint:521 ui/parts/buttons.slint:25 ui/shortcuts.slint:42
 msgid "Space"
 msgstr ""
 
-#: ui/bottom_bar.slint:583
+#: ui/bottom_bar.slint:580
 msgid "Playback speed, {}"
 msgstr ""
 
-#: ui/bottom_bar.slint:729 ui/bottom_bar.slint:1543
+#: ui/bottom_bar.slint:726 ui/bottom_bar.slint:1540
 msgid "Mute"
 msgstr ""
 
-#: ui/bottom_bar.slint:729 ui/bottom_bar.slint:1543
+#: ui/bottom_bar.slint:726 ui/bottom_bar.slint:1540
 msgid "Unmute"
 msgstr ""
 
-#: ui/bottom_bar.slint:791
+#: ui/bottom_bar.slint:788
 msgid "↑ ↓"
 msgstr ""
 
-#: ui/bottom_bar.slint:1199 ui/pages/home/hero.slint:815
+#: ui/bottom_bar.slint:1196 ui/pages/home/hero.slint:815
 msgid "Now playing: {}"
 msgstr ""
 
-#: ui/bottom_bar.slint:1283 ui/queue_panel.slint:298
+#: ui/bottom_bar.slint:1280 ui/queue_panel.slint:301
 msgid "Shuffle on"
 msgstr ""
 
-#: ui/bottom_bar.slint:1283 ui/queue_panel.slint:298
+#: ui/bottom_bar.slint:1280 ui/queue_panel.slint:301
 msgid "Shuffle off"
 msgstr ""
 
-#: ui/bottom_bar.slint:1285
+#: ui/bottom_bar.slint:1282
 msgid "Ctrl+S"
 msgstr ""
 
-#: ui/bottom_bar.slint:1299 ui/queue_panel.slint:306
+#: ui/bottom_bar.slint:1296 ui/queue_panel.slint:309
 msgid "Repeat one"
 msgstr ""
 
-#: ui/bottom_bar.slint:1299 ui/queue_panel.slint:306
+#: ui/bottom_bar.slint:1296 ui/queue_panel.slint:309
 msgid "Repeat all"
 msgstr ""
 
-#: ui/bottom_bar.slint:1299 ui/queue_panel.slint:306
+#: ui/bottom_bar.slint:1296 ui/queue_panel.slint:309
 msgid "Repeat off"
 msgstr ""
 
-#: ui/bottom_bar.slint:1301
+#: ui/bottom_bar.slint:1298
 msgid "Ctrl+R"
 msgstr ""
 
-#: ui/bottom_bar.slint:1328
+#: ui/bottom_bar.slint:1325
 msgid "Ctrl+←"
 msgstr ""
 
-#: ui/bottom_bar.slint:1342
+#: ui/bottom_bar.slint:1339
 msgid "Ctrl+→"
 msgstr ""
 
-#: ui/bottom_bar.slint:1572 ui/pages/home/hero.slint:1136
-#: ui/bottom_bar.slint:1572 ui/pages/home/hero.slint:1136
-msgid "Up next"
-msgstr ""
-
-#: ui/bottom_bar.slint:1577
+#: ui/bottom_bar.slint:1574
 msgid "Shuffle or repeat is on"
 msgstr ""
 
-#: ui/choice_menu.slint:60 ui/choice_menu.slint:317
+#: ui/choice_menu.slint:66 ui/choice_menu.slint:323
 msgid "Sort by"
 msgstr ""
 
@@ -3733,38 +3790,39 @@ msgstr ""
 msgid "Turn off desktop lyrics"
 msgstr ""
 
-#: ui/item_menu_layer.slint:70 ui/playlist_menu_layer.slint:97
+#: ui/item_menu_layer.slint:66 ui/playlist_menu_layer.slint:93
 msgid "Artist menu"
 msgstr ""
 
-#: ui/item_menu_layer.slint:70 ui/playlist_menu_layer.slint:97
+#: ui/item_menu_layer.slint:66 ui/playlist_menu_layer.slint:93
 msgid "Playlist menu"
 msgstr ""
 
-#: ui/item_menu_layer.slint:156 ui/pages/content.slint:693
-#: ui/item_menu_layer.slint:156 ui/pages/content.slint:693
+#: ui/item_menu_layer.slint:151 ui/pages/content.slint:696
+#: ui/item_menu_layer.slint:151 ui/pages/content.slint:696
 msgid "Shuffle"
 msgstr ""
 
-#: ui/item_menu_layer.slint:167 ui/playlist_menu_layer.slint:218
-#: ui/item_menu_layer.slint:167 ui/playlist_menu_layer.slint:218 ui/quick_search.slint:699 ui/song_menu.slint:307
+#: ui/item_menu_layer.slint:162 ui/pages/playlist.slint:229
+#: ui/item_menu_layer.slint:162 ui/pages/playlist.slint:229 ui/queue_panel.slint:213
+#: ui/item_menu_layer.slint:162 ui/pages/playlist.slint:229 ui/queue_panel.slint:213 ui/song_menu.slint:324
 msgid "Play next"
 msgstr ""
 
-#: ui/item_menu_layer.slint:178 ui/playlist_menu_layer.slint:229
-#: ui/item_menu_layer.slint:178 ui/playlist_menu_layer.slint:229
+#: ui/item_menu_layer.slint:173 ui/playlist_menu_layer.slint:224
+#: ui/item_menu_layer.slint:173 ui/playlist_menu_layer.slint:224
 msgid "Add to queue"
 msgstr ""
 
-#: ui/item_menu_layer.slint:215
+#: ui/item_menu_layer.slint:210
 msgid "Move left"
 msgstr ""
 
-#: ui/item_menu_layer.slint:226
+#: ui/item_menu_layer.slint:221
 msgid "Move right"
 msgstr ""
 
-#: ui/item_menu_layer.slint:237
+#: ui/item_menu_layer.slint:232
 msgid "Remove from Shortcuts"
 msgstr ""
 
@@ -3793,160 +3851,160 @@ msgstr ""
 msgid "Use ListenBrainz"
 msgstr ""
 
-#: ui/lyrics_menu.slint:368 ui/lyrics_menu.slint:1090
-#: ui/lyrics_menu.slint:368 ui/lyrics_menu.slint:1090
+#: ui/lyrics_menu.slint:358 ui/lyrics_menu.slint:1078
+#: ui/lyrics_menu.slint:358 ui/lyrics_menu.slint:1078
 msgid "Lyrics menu"
 msgstr ""
 
-#: ui/lyrics_menu.slint:424
+#: ui/lyrics_menu.slint:413
 msgid "Timing"
 msgstr ""
 
-#: ui/lyrics_menu.slint:427
+#: ui/lyrics_menu.slint:416
 msgid "Lines early or late? Move them."
 msgstr ""
 
-#: ui/lyrics_menu.slint:436
+#: ui/lyrics_menu.slint:425
 msgid "For this song ·"
 msgstr ""
 
-#: ui/lyrics_menu.slint:442 ui/lyrics_menu.slint:1135
-#: ui/lyrics_menu.slint:442 ui/lyrics_menu.slint:1135 ui/pages/settings/quick_key.slint:257
+#: ui/lyrics_menu.slint:431 ui/lyrics_menu.slint:1123
+#: ui/lyrics_menu.slint:431 ui/lyrics_menu.slint:1123 ui/pages/settings/quick_key.slint:257
 msgid "Reset"
 msgstr ""
 
-#: ui/lyrics_menu.slint:454
+#: ui/lyrics_menu.slint:443
 msgid "Lines half a second sooner"
 msgstr ""
 
-#: ui/lyrics_menu.slint:467
+#: ui/lyrics_menu.slint:456
 msgid "Lines half a second later"
 msgstr ""
 
-#: ui/lyrics_menu.slint:479 ui/lyrics_menu.slint:708
+#: ui/lyrics_menu.slint:468 ui/lyrics_menu.slint:695
 msgid "Exit immersive mode"
 msgstr ""
 
-#: ui/lyrics_menu.slint:479 ui/pages/now_playing.slint:1501
+#: ui/lyrics_menu.slint:468 ui/pages/now_playing.slint:1502
 msgid "Immersive mode"
 msgstr ""
 
-#: ui/lyrics_menu.slint:481
+#: ui/lyrics_menu.slint:470
 msgid "Karaoke: one line at a time, no cover"
 msgstr ""
 
-#: ui/lyrics_menu.slint:482
+#: ui/lyrics_menu.slint:471
 msgid "Regular full screen: the cover and all the lines"
 msgstr ""
 
-#: ui/lyrics_menu.slint:491
+#: ui/lyrics_menu.slint:480
 msgid "Each word lights up as it's sung"
 msgstr ""
 
-#: ui/lyrics_menu.slint:502
+#: ui/lyrics_menu.slint:491
 msgid "Soft glow on sung words and blurred background lines"
 msgstr ""
 
-#: ui/lyrics_menu.slint:513
+#: ui/lyrics_menu.slint:502
 msgid "The line being sung, over other apps"
 msgstr ""
 
-#: ui/lyrics_menu.slint:538 ui/pages/lyrics.slint:1278
-#: ui/lyrics_menu.slint:538 ui/pages/lyrics.slint:1278
+#: ui/lyrics_menu.slint:527 ui/pages/lyrics.slint:1276
+#: ui/lyrics_menu.slint:527 ui/pages/lyrics.slint:1276
 msgid "Choose other lyrics…"
 msgstr ""
 
-#: ui/lyrics_menu.slint:539
+#: ui/lyrics_menu.slint:528
 msgid "If these are for another song"
 msgstr ""
 
-#: ui/lyrics_menu.slint:639
+#: ui/lyrics_menu.slint:625
 msgid "Immersive mode menu"
 msgstr ""
 
-#: ui/lyrics_menu.slint:682
+#: ui/lyrics_menu.slint:667
 msgid "Regular full screen"
 msgstr ""
 
-#: ui/lyrics_menu.slint:683
+#: ui/lyrics_menu.slint:668
 msgid "The cover, and all the lines"
 msgstr ""
 
-#: ui/lyrics_menu.slint:693
+#: ui/lyrics_menu.slint:678
 msgid "Karaoke"
 msgstr ""
 
-#: ui/lyrics_menu.slint:695
+#: ui/lyrics_menu.slint:680
 msgid "One line at a time, centred, no cover"
 msgstr ""
 
-#: ui/lyrics_menu.slint:696
+#: ui/lyrics_menu.slint:681
 msgid "Needs synced lyrics"
 msgstr ""
 
-#: ui/lyrics_menu.slint:709
+#: ui/lyrics_menu.slint:696
 msgid "Back to the window"
 msgstr ""
 
-#: ui/lyrics_menu.slint:767 ui/lyrics_menu.slint:850
+#: ui/lyrics_menu.slint:755 ui/lyrics_menu.slint:838
 msgid "In use"
 msgstr ""
 
-#: ui/lyrics_menu.slint:818
+#: ui/lyrics_menu.slint:806
 msgid "Synced"
 msgstr ""
 
-#: ui/lyrics_menu.slint:818
+#: ui/lyrics_menu.slint:806
 msgid "Plain"
 msgstr ""
 
-#: ui/lyrics_menu.slint:898
+#: ui/lyrics_menu.slint:886
 msgid "Search LRCLIB"
 msgstr ""
 
-#: ui/lyrics_menu.slint:954 ui/lyrics_menu.slint:971
+#: ui/lyrics_menu.slint:942 ui/lyrics_menu.slint:959
 msgid "Choose other lyrics"
 msgstr ""
 
-#: ui/lyrics_menu.slint:976
+#: ui/lyrics_menu.slint:964
 msgid ""
 "Matches from LRCLIB. This song is {} long. What you pick is kept for this "
 "song."
 msgstr ""
 
-#: ui/lyrics_menu.slint:977
+#: ui/lyrics_menu.slint:965
 msgid "Matches from LRCLIB. What you pick is kept for this song."
 msgstr ""
 
-#: ui/lyrics_menu.slint:1038
+#: ui/lyrics_menu.slint:1026
 msgid "LRCLIB isn't answering. Try again later."
 msgstr ""
 
-#: ui/lyrics_menu.slint:1038
+#: ui/lyrics_menu.slint:1026
 msgid "No matches on LRCLIB. Try other words."
 msgstr ""
 
-#: ui/lyrics_menu.slint:1050
+#: ui/lyrics_menu.slint:1038
 msgid "Back to the automatic match"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1050
+#: ui/lyrics_menu.slint:1038
 msgid "None of these: no lyrics for this song"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1063 ui/mini_player.slint:615 ui/top_bar.slint:1000
+#: ui/lyrics_menu.slint:1051 ui/mini_player.slint:615 ui/top_bar.slint:990
 msgid "Close"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1120
+#: ui/lyrics_menu.slint:1108
 msgid "· Text size, timing, other lyrics"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1133
+#: ui/lyrics_menu.slint:1121
 msgid "Reset lyrics settings?"
 msgstr ""
 
-#: ui/lyrics_menu.slint:1134
+#: ui/lyrics_menu.slint:1122
 msgid ""
 "Text size, the desktop lyrics' size and place, and the timing and lyrics you "
 "chose for songs go back to how they were."
@@ -3960,8 +4018,8 @@ msgstr ""
 msgid "Not synced"
 msgstr ""
 
-#: ui/mini_player.slint:195 ui/pages/lyrics.slint:761
-#: ui/mini_player.slint:195 ui/pages/lyrics.slint:761
+#: ui/mini_player.slint:195 ui/pages/lyrics.slint:759
+#: ui/mini_player.slint:195 ui/pages/lyrics.slint:759
 msgid "Instrumental"
 msgstr ""
 
@@ -3989,8 +4047,8 @@ msgstr ""
 msgid "Collapse to compact"
 msgstr ""
 
-#: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:396
-#: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:396 ui/parts/rows.slint:229 ui/song_menu.slint:329
+#: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:399
+#: ui/mini_player.slint:496 ui/not_for_me.slint:33 ui/pages/content.slint:399 ui/parts/rows.slint:229 ui/song_menu.slint:346
 msgid "Remove like"
 msgstr ""
 
@@ -4151,9 +4209,9 @@ msgstr ""
 msgid "Radio"
 msgstr ""
 
-#: ui/pages/artist.slint:200 ui/pages/content.slint:407
-#: ui/pages/artist.slint:200 ui/pages/content.slint:407 ui/pages/now_playing.slint:1333
-#: ui/pages/artist.slint:200 ui/pages/content.slint:407 ui/pages/now_playing.slint:1333 ui/parts/rows.slint:89 ui/parts/rows.slint:242
+#: ui/pages/artist.slint:200 ui/pages/content.slint:410
+#: ui/pages/artist.slint:200 ui/pages/content.slint:410 ui/pages/now_playing.slint:1334
+#: ui/pages/artist.slint:200 ui/pages/content.slint:410 ui/pages/now_playing.slint:1334 ui/parts/rows.slint:89 ui/parts/rows.slint:254
 msgid "More"
 msgstr ""
 
@@ -4189,30 +4247,30 @@ msgstr ""
 msgid "Go to Explore"
 msgstr ""
 
-#: ui/pages/content.slint:333 ui/pages/content.slint:428
-#: ui/pages/content.slint:333 ui/pages/content.slint:428 ui/parts/rows.slint:112 ui/parts/rows.slint:181
-#: ui/pages/content.slint:333 ui/pages/content.slint:428 ui/parts/rows.slint:112 ui/parts/rows.slint:181
+#: ui/pages/content.slint:336 ui/pages/content.slint:431
+#: ui/pages/content.slint:336 ui/pages/content.slint:431 ui/parts/rows.slint:112 ui/parts/rows.slint:181
+#: ui/pages/content.slint:336 ui/pages/content.slint:431 ui/parts/rows.slint:112 ui/parts/rows.slint:181
 msgid "YouTube won't play this song in featherplay right now"
 msgstr ""
 
-#: ui/pages/content.slint:625 ui/playlist_menu_layer.slint:280
-#: ui/pages/content.slint:625 ui/playlist_menu_layer.slint:280
+#: ui/pages/content.slint:628 ui/playlist_menu_layer.slint:275
+#: ui/pages/content.slint:628 ui/playlist_menu_layer.slint:275
 msgid "Remove from library"
 msgstr ""
 
-#: ui/pages/content.slint:625 ui/song_menu.slint:404
+#: ui/pages/content.slint:628 ui/song_menu.slint:421
 msgid "Save to library"
 msgstr ""
 
-#: ui/pages/content.slint:649
+#: ui/pages/content.slint:652
 msgid "Subscribed"
 msgstr ""
 
-#: ui/pages/content.slint:654
+#: ui/pages/content.slint:657
 msgid "Subscribe"
 msgstr ""
 
-#: ui/pages/content.slint:670
+#: ui/pages/content.slint:673
 msgid "Unsubscribe"
 msgstr ""
 
@@ -4329,7 +4387,7 @@ msgstr ""
 msgid "Play {}"
 msgstr ""
 
-#: ui/pages/home.slint:599 ui/pages/home/more_menu.slint:178
+#: ui/pages/home.slint:599 ui/pages/home/more_menu.slint:173
 msgid "Pinned"
 msgstr ""
 
@@ -4375,12 +4433,12 @@ msgid "From"
 msgstr ""
 
 #: ui/pages/home/hero.slint:992 ui/pages/home/hero.slint:1091
-#: ui/pages/home/hero.slint:992 ui/pages/home/hero.slint:1091 ui/song_menu.slint:351
+#: ui/pages/home/hero.slint:992 ui/pages/home/hero.slint:1091 ui/song_menu.slint:368
 msgid "Go to artist"
 msgstr ""
 
-#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:203
-#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:203
+#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:198
+#: ui/pages/home/hero.slint:992 ui/playlist_menu_layer.slint:198
 msgid "Go to album"
 msgstr ""
 
@@ -4388,12 +4446,13 @@ msgstr ""
 msgid "Open playlist"
 msgstr ""
 
-#: ui/pages/home/hero.slint:1069 ui/song_menu.slint:376 ui/song_menu.slint:457
+#: ui/pages/home/hero.slint:1069 ui/pages/playlist.slint:230
+#: ui/pages/home/hero.slint:1069 ui/pages/playlist.slint:230 ui/song_menu.slint:474
 msgid "Add to playlist"
 msgstr ""
 
-#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:192
-#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:192
+#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:187
+#: ui/pages/home/hero.slint:1084 ui/playlist_menu_layer.slint:187
 msgid "Start radio"
 msgstr ""
 
@@ -4405,7 +4464,7 @@ msgstr ""
 msgid "More like this"
 msgstr ""
 
-#: ui/pages/home/more_menu.slint:98
+#: ui/pages/home/more_menu.slint:94
 msgid "More shortcuts"
 msgstr ""
 
@@ -4414,100 +4473,100 @@ msgctxt "library view"
 msgid "List"
 msgstr ""
 
-#: ui/pages/library.slint:177 ui/pages/library.slint:359
+#: ui/pages/library.slint:194 ui/pages/library.slint:378
 msgid "Clear filter"
 msgstr ""
 
-#: ui/pages/library.slint:250 ui/sidebar.slint:408
+#: ui/pages/library.slint:267 ui/sidebar.slint:408
 msgid "Library"
 msgstr ""
 
-#: ui/pages/library.slint:261 ui/pages/library.slint:301
-#: ui/pages/library.slint:261 ui/pages/library.slint:301 ui/playlist_menu_layer.slint:337
-#: ui/pages/library.slint:261 ui/pages/library.slint:301 ui/playlist_menu_layer.slint:337 ui/sidebar.slint:542
+#: ui/pages/library.slint:278 ui/pages/library.slint:320
+#: ui/pages/library.slint:278 ui/pages/library.slint:320 ui/playlist_menu_layer.slint:369
+#: ui/pages/library.slint:278 ui/pages/library.slint:320 ui/playlist_menu_layer.slint:369 ui/sidebar.slint:542
 msgid "New playlist"
 msgstr ""
 
-#: ui/pages/library.slint:271 ui/pages/search.slint:61
+#: ui/pages/library.slint:288 ui/pages/search.slint:61
 msgid "Songs"
 msgstr ""
 
-#: ui/pages/library.slint:271 ui/pages/search.slint:61 ui/sidebar.slint:500
+#: ui/pages/library.slint:288 ui/pages/search.slint:61 ui/sidebar.slint:500
 msgid "Playlists"
 msgstr ""
 
-#: ui/pages/library.slint:280
+#: ui/pages/library.slint:299
 msgid "Filter songs by title"
 msgstr ""
 
-#: ui/pages/library.slint:281
+#: ui/pages/library.slint:300
 msgid "Filter playlists by title"
 msgstr ""
 
-#: ui/pages/library.slint:282
+#: ui/pages/library.slint:301
 msgid "Filter albums by title"
 msgstr ""
 
-#: ui/pages/library.slint:283
+#: ui/pages/library.slint:302
 msgid "Filter artists by name"
 msgstr ""
 
-#: ui/pages/library.slint:291
+#: ui/pages/library.slint:310
 msgid "Z to A"
 msgstr ""
 
-#: ui/pages/library.slint:326
+#: ui/pages/library.slint:345
 msgid "Sign in to see your library"
 msgstr ""
 
-#: ui/pages/library.slint:327
+#: ui/pages/library.slint:346
 msgid ""
 "Your playlists, saved albums and artists come with your account. Search, "
 "Explore and radio work without one."
 msgstr ""
 
-#: ui/pages/library.slint:357
+#: ui/pages/library.slint:376
 msgid "No matches"
 msgstr ""
 
-#: ui/pages/library.slint:357 ui/pages/playlist.slint:190
+#: ui/pages/library.slint:376 ui/pages/playlist.slint:374
 msgid "Songs you like show up here"
 msgstr ""
 
-#: ui/pages/library.slint:357
+#: ui/pages/library.slint:376
 msgid "Songs you save show up here"
 msgstr ""
 
-#: ui/pages/library.slint:357 ui/song_menu.slint:506
+#: ui/pages/library.slint:376 ui/song_menu.slint:529
 msgid "No playlists yet"
 msgstr ""
 
-#: ui/pages/library.slint:357
+#: ui/pages/library.slint:376
 msgid "Albums you save show up here"
 msgstr ""
 
-#: ui/pages/library.slint:357
+#: ui/pages/library.slint:376
 msgid "Artists you follow show up here"
 msgstr ""
 
-#: ui/pages/library.slint:358
+#: ui/pages/library.slint:377
 msgid "Nothing here has that in its title."
 msgstr ""
 
-#: ui/pages/library.slint:358 ui/pages/playlist.slint:191
+#: ui/pages/library.slint:377 ui/pages/playlist.slint:375
 msgid "Like a song with its heart to keep it here."
 msgstr ""
 
-#: ui/pages/library.slint:358
+#: ui/pages/library.slint:377
 msgid "Save a song from its menu to keep it here."
 msgstr ""
 
-#: ui/pages/library.slint:358
+#: ui/pages/library.slint:377
 msgid "Find music on Home or with Search."
 msgstr ""
 
-#: ui/pages/library.slint:359 ui/pages/playlist.slint:192
-#: ui/pages/library.slint:359 ui/pages/playlist.slint:192
+#: ui/pages/library.slint:378 ui/pages/playlist.slint:376
+#: ui/pages/library.slint:378 ui/pages/playlist.slint:376
 msgid "Go to Home"
 msgstr ""
 
@@ -4566,19 +4625,19 @@ msgstr ""
 msgid "Searched YouTube Music. LRCLIB is off in Settings."
 msgstr ""
 
-#: ui/pages/lyrics.slint:719
+#: ui/pages/lyrics.slint:717
 msgid "Plays from this line"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1283 ui/pages/lyrics.slint:1300
+#: ui/pages/lyrics.slint:1281 ui/pages/lyrics.slint:1298
 msgid "Use the automatic match"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1310
+#: ui/pages/lyrics.slint:1308
 msgid "Search LRCLIB yourself"
 msgstr ""
 
-#: ui/pages/lyrics.slint:1814 ui/pages/lyrics.slint:1834
+#: ui/pages/lyrics.slint:1811 ui/pages/lyrics.slint:1831
 msgid "Next: {}"
 msgstr ""
 
@@ -4598,61 +4657,88 @@ msgstr ""
 msgid "Playing from {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:687 ui/queue_panel.slint:272
+#: ui/pages/now_playing.slint:687 ui/queue_panel.slint:275
 msgid "Playing from"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1137 ui/shortcuts.slint:57 ui/shortcuts.slint:71
-#: ui/pages/now_playing.slint:1137 ui/shortcuts.slint:57 ui/shortcuts.slint:71 ui/top_bar.slint:869
+#: ui/pages/now_playing.slint:1138 ui/shortcuts.slint:57 ui/shortcuts.slint:71
+#: ui/pages/now_playing.slint:1138 ui/shortcuts.slint:57 ui/shortcuts.slint:71 ui/top_bar.slint:860
 msgid "Back"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1480
+#: ui/pages/now_playing.slint:1481
 msgid "Translate to {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1481
+#: ui/pages/now_playing.slint:1482
 msgid "· This song is already in {}"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1481
+#: ui/pages/now_playing.slint:1482
 msgid "· A line in {} under each line"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1481
+#: ui/pages/now_playing.slint:1482
 msgid "· The lines in Latin letters"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1502
+#: ui/pages/now_playing.slint:1503
 msgid "Immersive: Karaoke"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1502
+#: ui/pages/now_playing.slint:1503
 msgid "Immersive: Regular full screen"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1503
+#: ui/pages/now_playing.slint:1504
 msgid "· Choose a mode, or exit"
 msgstr ""
 
-#: ui/pages/now_playing.slint:1503
+#: ui/pages/now_playing.slint:1504
 msgid "· Choose a full screen mode"
 msgstr ""
 
-#: ui/pages/playlist.slint:175
+#: ui/pages/playlist.slint:128
+msgid "Find in playlist"
+msgstr ""
+
+#: ui/pages/playlist.slint:214
+msgid "Selected songs"
+msgstr ""
+
+#: ui/pages/playlist.slint:222
+msgid "{n} selected"
+msgid_plural "{n} selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/pages/playlist.slint:231 ui/pages/settings/playback.slint:250
+#: ui/pages/playlist.slint:231 ui/pages/settings/playback.slint:250
+msgid "Remove"
+msgstr ""
+
+#: ui/pages/playlist.slint:254
+msgid "Clear selection"
+msgstr ""
+
+#: ui/pages/playlist.slint:359
 msgid "Sign in to see your liked songs"
 msgstr ""
 
-#: ui/pages/playlist.slint:176
+#: ui/pages/playlist.slint:360
 msgid "Your account keeps the songs you like, on every device."
 msgstr ""
 
-#: ui/pages/playlist.slint:190
+#: ui/pages/playlist.slint:374
 msgid "This playlist is empty"
 msgstr ""
 
-#: ui/pages/playlist.slint:191
+#: ui/pages/playlist.slint:375
 msgid "Songs added to it show up here."
+msgstr ""
+
+#: ui/pages/playlist.slint:443
+msgid "No songs in this playlist hold “{}”."
 msgstr ""
 
 #. A link isn't repeated as the title: the field above shows it.
@@ -4842,73 +4928,73 @@ msgstr ""
 msgid "Shorter"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:56
+#: ui/pages/settings/discord.slint:57
 msgid "Right away"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:56
+#: ui/pages/settings/discord.slint:57
 msgid "{n} min"
 msgid_plural "{n} min"
 msgstr[0] ""
 msgstr[1] ""
 
-#: ui/pages/settings/discord.slint:64
+#: ui/pages/settings/discord.slint:65
 msgid "Longer"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:103 ui/pages/settings/playback.slint:144
+#: ui/pages/settings/discord.slint:104 ui/pages/settings/playback.slint:144
 msgid "Connection"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:116
+#: ui/pages/settings/discord.slint:117
 msgid "Connected to Discord."
 msgstr ""
 
-#: ui/pages/settings/discord.slint:117
+#: ui/pages/settings/discord.slint:118
 msgid "Connecting to Discord…"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:118
+#: ui/pages/settings/discord.slint:119
 msgid ""
 "Not connected. Discord isn't running; featherplay tries again while music "
 "plays."
 msgstr ""
 
-#: ui/pages/settings/discord.slint:119
+#: ui/pages/settings/discord.slint:120
 msgid "Not connected. Discord isn't running, or it closed."
 msgstr ""
 
-#: ui/pages/settings/discord.slint:122 ui/pages/settings/scrobbling.slint:88
+#: ui/pages/settings/discord.slint:123 ui/pages/settings/scrobbling.slint:88
 msgid "Connect"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:157
+#: ui/pages/settings/discord.slint:158
 msgid "Default (featherplay)"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:166 ui/pages/settings/playback.slint:169
+#: ui/pages/settings/discord.slint:167 ui/pages/settings/playback.slint:169
 msgid "Apply"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:167
+#: ui/pages/settings/discord.slint:168
 msgid "Apply custom app ID"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:177 ui/pages/settings/discord.slint:259
-#: ui/pages/settings/discord.slint:177 ui/pages/settings/discord.slint:259 ui/pages/settings/scrobbling.slint:270
-#: ui/pages/settings/discord.slint:177 ui/pages/settings/discord.slint:259 ui/pages/settings/scrobbling.slint:270
+#: ui/pages/settings/discord.slint:178 ui/pages/settings/discord.slint:260
+#: ui/pages/settings/discord.slint:178 ui/pages/settings/discord.slint:260 ui/pages/settings/scrobbling.slint:270
+#: ui/pages/settings/discord.slint:178 ui/pages/settings/discord.slint:260 ui/pages/settings/scrobbling.slint:270
 msgid "Clear"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:178
+#: ui/pages/settings/discord.slint:179
 msgid "Clear custom app ID"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:187
+#: ui/pages/settings/discord.slint:188
 msgid "On your profile"
 msgstr ""
 
-#: ui/pages/settings/discord.slint:245
+#: ui/pages/settings/discord.slint:246
 msgid "Clearing"
 msgstr ""
 
@@ -5120,16 +5206,13 @@ msgstr ""
 msgid "Password"
 msgstr ""
 
-#: ui/pages/settings/playback.slint:233
+#: ui/pages/settings/playback.slint:233 ui/playlist_menu_layer.slint:389
+#: ui/pages/settings/playback.slint:233 ui/playlist_menu_layer.slint:389
 msgid "Save"
 msgstr ""
 
 #: ui/pages/settings/playback.slint:234
 msgid "Save proxy credentials"
-msgstr ""
-
-#: ui/pages/settings/playback.slint:250 ui/pages/settings/scrobbling.slint:165
-msgid "Remove"
 msgstr ""
 
 #: ui/pages/settings/playback.slint:251
@@ -5151,7 +5234,7 @@ msgstr ""
 #: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:43 ui/shortcuts.slint:45 ui/shortcuts.slint:46 ui/shortcuts.slint:53 ui/shortcuts.slint:54 ui/shortcuts.slint:56 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:65
 #: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:43 ui/shortcuts.slint:45 ui/shortcuts.slint:46 ui/shortcuts.slint:53 ui/shortcuts.slint:54 ui/shortcuts.slint:56 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68
 #: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:43 ui/shortcuts.slint:45 ui/shortcuts.slint:46 ui/shortcuts.slint:53 ui/shortcuts.slint:54 ui/shortcuts.slint:56 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:73
-#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:43 ui/shortcuts.slint:45 ui/shortcuts.slint:46 ui/shortcuts.slint:53 ui/shortcuts.slint:54 ui/shortcuts.slint:56 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:73 ui/shortcuts.slint:77 ui/top_bar.slint:618
+#: ui/pages/settings/quick_key.slint:192 ui/shortcuts.slint:43 ui/shortcuts.slint:45 ui/shortcuts.slint:46 ui/shortcuts.slint:53 ui/shortcuts.slint:54 ui/shortcuts.slint:56 ui/shortcuts.slint:59 ui/shortcuts.slint:63 ui/shortcuts.slint:65 ui/shortcuts.slint:67 ui/shortcuts.slint:68 ui/shortcuts.slint:70 ui/shortcuts.slint:73 ui/shortcuts.slint:77 ui/top_bar.slint:616
 msgid "Ctrl"
 msgstr ""
 
@@ -5742,59 +5825,87 @@ msgstr ""
 msgid "2×"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:264
+#: ui/playlist_menu_layer.slint:259
 msgid "Rename…"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:272
+#: ui/playlist_menu_layer.slint:267
 msgid "Delete…"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:318
+#: ui/playlist_menu_layer.slint:350
 msgid "Rename playlist"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:319
+#: ui/playlist_menu_layer.slint:351
 msgid "Rename"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:326 ui/playlist_menu_layer.slint:346
+#: ui/playlist_menu_layer.slint:358 ui/playlist_menu_layer.slint:378
+#: ui/playlist_menu_layer.slint:358 ui/playlist_menu_layer.slint:378
 msgid "Name"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:327 ui/playlist_menu_layer.slint:347
+#: ui/playlist_menu_layer.slint:359 ui/playlist_menu_layer.slint:379
+#: ui/playlist_menu_layer.slint:359 ui/playlist_menu_layer.slint:379
 msgid "Playlist name"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:338
+#: ui/playlist_menu_layer.slint:370
 msgid "“{}” goes in first."
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:339
+#: ui/playlist_menu_layer.slint:371
 msgid "Create"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:355
+#: ui/playlist_menu_layer.slint:387
+msgid "Save Up next as a playlist"
+msgstr ""
+
+#: ui/playlist_menu_layer.slint:388
+msgid "{n} song, from the one playing to the end of the queue."
+msgid_plural "{n} songs, from the one playing to the end of the queue."
+msgstr[0] ""
+msgstr[1] ""
+
+#: ui/playlist_menu_layer.slint:408
+msgid "Who can see it"
+msgstr ""
+
+#: ui/playlist_menu_layer.slint:415
+msgid "Private"
+msgstr ""
+
+#: ui/playlist_menu_layer.slint:415
+msgid "Unlisted"
+msgstr ""
+
+#: ui/playlist_menu_layer.slint:415
+msgid "Public"
+msgstr ""
+
+#: ui/playlist_menu_layer.slint:424
 msgid "Delete “{}”?"
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:356
+#: ui/playlist_menu_layer.slint:425
 msgid "It's removed from your library on every device. This can't be undone."
 msgstr ""
 
-#: ui/playlist_menu_layer.slint:357
+#: ui/playlist_menu_layer.slint:426
 msgid "Delete"
 msgstr ""
 
-#: ui/queue_panel.slint:116
+#: ui/queue_panel.slint:119
 msgid "Autoplay: similar tracks"
 msgstr ""
 
-#: ui/queue_panel.slint:219
+#: ui/queue_panel.slint:222
 msgid "Remove from queue"
 msgstr ""
 
-#: ui/queue_panel.slint:357
+#: ui/queue_panel.slint:369
 msgid "Nothing up next"
 msgstr ""
 
@@ -5871,7 +5982,7 @@ msgid "Search (on Settings: search settings)"
 msgstr ""
 
 #: ui/shortcuts.slint:53 ui/shortcuts.slint:66
-msgid "Search settings (on Settings)"
+msgid "Search settings, or find in your own playlist"
 msgstr ""
 
 #: ui/shortcuts.slint:54 ui/shortcuts.slint:67
@@ -5886,7 +5997,7 @@ msgstr ""
 msgid "Lyrics text larger or smaller"
 msgstr ""
 
-#: ui/shortcuts.slint:58 ui/shortcuts.slint:72 ui/top_bar.slint:884
+#: ui/shortcuts.slint:58 ui/shortcuts.slint:72 ui/top_bar.slint:875
 msgid "Forward"
 msgstr ""
 
@@ -5999,76 +6110,76 @@ msgstr ""
 msgid "+15 min"
 msgstr ""
 
-#: ui/song_menu.slint:226
+#: ui/song_menu.slint:241
 msgid "Song menu"
 msgstr ""
 
-#: ui/song_menu.slint:287
+#: ui/song_menu.slint:304
 msgid "Search for this song"
 msgstr ""
 
-#: ui/song_menu.slint:468 ui/song_menu.slint:492
+#: ui/song_menu.slint:491 ui/song_menu.slint:515
 msgid "New playlist…"
 msgstr ""
 
-#: ui/top_bar.slint:210
+#: ui/top_bar.slint:208
 msgid "Search suggestions"
 msgstr ""
 
 #. A short field (a narrow window) says only what it does.
-#: ui/top_bar.slint:493 ui/top_bar.slint:546
+#: ui/top_bar.slint:491 ui/top_bar.slint:544
 msgid "Search settings"
 msgstr ""
 
 #. A short field (a narrow window) says only what it does.
-#: ui/top_bar.slint:493
+#: ui/top_bar.slint:491
 msgid "Search songs, albums, artists, playlists"
 msgstr ""
 
-#: ui/top_bar.slint:505
+#: ui/top_bar.slint:503
 msgid "Cut"
 msgstr ""
 
-#: ui/top_bar.slint:515
+#: ui/top_bar.slint:513
 msgid "Paste"
 msgstr ""
 
-#: ui/top_bar.slint:524
+#: ui/top_bar.slint:522
 msgid "Select all"
 msgstr ""
 
-#: ui/top_bar.slint:547
+#: ui/top_bar.slint:545
 msgid "Ctrl+K"
 msgstr ""
 
-#: ui/top_bar.slint:632
+#: ui/top_bar.slint:630
 msgid "Clear search"
 msgstr ""
 
-#: ui/top_bar.slint:837
+#: ui/top_bar.slint:828
 msgid "Menu"
 msgstr ""
 
-#: ui/top_bar.slint:838
+#: ui/top_bar.slint:829
 msgid "Shows the sidebar"
 msgstr ""
 
-#: ui/top_bar.slint:870
+#: ui/top_bar.slint:861
 msgid "Alt+Left"
 msgstr ""
 
-#: ui/top_bar.slint:885
+#: ui/top_bar.slint:876
 msgid "Alt+Right"
 msgstr ""
 
-#: ui/top_bar.slint:988
+#: ui/top_bar.slint:978
 msgid "Minimise"
 msgstr ""
 
-#: ui/top_bar.slint:994
+#: ui/top_bar.slint:984
 msgid "Restore"
 msgstr ""
 
-#: ui/top_bar.slint:994
+#: ui/top_bar.slint:984
 msgid "Maximise"
 msgstr ""

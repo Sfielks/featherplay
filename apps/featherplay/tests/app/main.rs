@@ -178,6 +178,7 @@ mod playlist_menu;
 mod playlist_page_menu;
 mod playlist_pages;
 mod playlist_reorder;
+mod playlist_tools;
 mod prepare_rows;
 mod present_damage;
 mod press_feedback;

@@ -16,9 +16,10 @@ use slint::{ComponentHandle, LogicalPosition, Model, SharedString};
 use crate::support::{self, label};
 use featherplay::offscreen;
 
-/// The fixtures' own playlist (the library's first), its keys in the window.
+/// The fixtures' own playlist (the library's first), its keys in the window. Tall enough that
+/// the rows clicked stay clear of the selection bar, which floats over the list's foot.
 fn own_playlist() -> Scene {
-    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    let scene = Scene::new(1280, 1000, true, false).expect("scene");
     scene.open("playlist").expect("playlist");
     scene.settle();
     scene
