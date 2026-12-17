@@ -21,6 +21,11 @@ export const PER_SOCKET = 4;
 export const PER_ROOM = 20;
 /** Windows overrun before a socket is closed. */
 export const STRIKES = 5;
+/** Messages in one window past which a socket is closed at once: each still wakes the room
+ *  and counts toward the day's requests, so a flood mustn't last its `STRIKES` windows. */
+export const FLOOD = 4 * PER_SOCKET;
+/** A song's length at most, and so a position's when the song's length isn't known. */
+export const MAX_LENGTH_MS = 24 * 3600_000;
 /** A display name's length at most, in characters. */
 export const NAME_MAX = 24;
 /** How long an address that tried too many wrong codes is turned away. */
@@ -75,11 +80,35 @@ export function count(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
 }
 
-/** A position in the song: 0 up to its length (when known); null if it isn't a number. */
+/** A position in the song: 0 up to its length (`MAX_LENGTH_MS` when it isn't known); null if
+ *  it isn't a number. */
 export function clampPosition(v: unknown, length?: number | null): number | null {
   if (typeof v !== "number" || !Number.isFinite(v)) return null;
   const p = Math.max(0, Math.floor(v));
-  return typeof length === "number" ? Math.min(p, length) : p;
+  return Math.min(p, typeof length === "number" ? length : MAX_LENGTH_MS);
+}
+
+/** A cover from YouTube's image hosts or their subdomains, as an https link. */
+export function isCover(url: string): boolean {
+  return /^https:\/\/([a-z0-9-]+\.)*(ytimg\.com|googleusercontent\.com)\//.test(url);
+}
+
+/**
+ * What the per-address limits and the removed list count as one address: an IPv4 address,
+ * or an IPv6 address's /64 (one line or household gets a whole /64, so a single address of
+ * it is free to change).
+ */
+export function addressKey(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head, tail = ""] = ip.toLowerCase().split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  // An IPv4 address written as IPv6 (::ffff:192.0.2.1) is that IPv4 address.
+  const last = (t.length ? t : h).at(-1) ?? "";
+  if (last.includes(".")) return last;
+  const zeros = ip.includes("::") ? Array(Math.max(0, 8 - h.length - t.length)).fill("0") : [];
+  const groups = [...h, ...zeros, ...t];
+  return `${groups.slice(0, 4).map((g) => (parseInt(g, 16) || 0).toString(16)).join(":")}::/64`;
 }
 
 export function str(v: unknown, max: number): string | null {
@@ -102,10 +131,10 @@ export function track(v: unknown, covers: boolean): Record<string, unknown> | nu
   const album = str(t.album, 200);
   if (album !== null) out.album = album;
   const duration = count(t.duration_ms);
-  if (duration !== null && duration <= 24 * 3600_000) out.duration_ms = duration;
+  if (duration !== null && duration <= MAX_LENGTH_MS) out.duration_ms = duration;
   // Covers come from YouTube's image hosts only, as https links.
   const thumbnail = covers ? str(t.thumbnail, 400) : null;
-  if (thumbnail && /^https:\/\/[a-z0-9.-]*(ytimg\.com|googleusercontent\.com)\//.test(thumbnail)) {
+  if (thumbnail && isCover(thumbnail)) {
     out.thumbnail = thumbnail;
   }
   return out;

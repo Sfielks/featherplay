@@ -3,10 +3,14 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 import {
+  FLOOD,
+  MAX_LENGTH_MS,
   MAX_MEMBERS,
   NAME_MAX,
+  addressKey,
   clampPosition,
   cleanName,
+  isCover,
   isVideoId,
   newCode,
   normalizeCode,
@@ -18,6 +22,7 @@ class Client {
   got: any[] = [];
   private waiters: Array<() => void> = [];
   closed = false;
+  closeCode = 0;
 
   constructor(readonly ws: WebSocket) {
     ws.accept();
@@ -25,8 +30,9 @@ class Client {
       this.got.push(JSON.parse(e.data as string));
       this.wake();
     });
-    ws.addEventListener("close", () => {
+    ws.addEventListener("close", (e) => {
       this.closed = true;
+      this.closeCode = e.code;
       this.wake();
     });
   }
@@ -143,6 +149,38 @@ describe("codes, names and fields", () => {
     expect((s.up_next as any[])[0].thumbnail).toBeUndefined();
     expect(playState({ track: { id: "nope", title: "x" } })).toBeNull();
   });
+
+  it("takes covers only from YouTube's image hosts, not look-alike domains", () => {
+    for (const ok of ["https://i.ytimg.com/vi/x.jpg", "https://ytimg.com/x", "https://lh3.googleusercontent.com/a=w120"]) {
+      expect(isCover(ok)).toBe(true);
+    }
+    for (const bad of [
+      "https://evilytimg.com/x.jpg",
+      "https://attacker-googleusercontent.com/x",
+      "https://ytimg.com.evil.example/x",
+      "http://i.ytimg.com/x.jpg",
+      "https://i.ytimg.com@evil.example/x",
+    ]) {
+      expect(isCover(bad)).toBe(false);
+    }
+    const s = playState({ track: { ...song, thumbnail: "https://evilytimg.com/x.jpg" } })!;
+    expect((s.track as any).thumbnail).toBeUndefined();
+  });
+
+  it("keeps a position within a day when the song's length isn't known", () => {
+    expect(clampPosition(1e300)).toBe(MAX_LENGTH_MS);
+    expect(clampPosition(Number.MAX_SAFE_INTEGER, null)).toBe(MAX_LENGTH_MS);
+    const { id, title } = song;
+    expect(playState({ track: { id, title }, position_ms: 1e300 })!.position_ms).toBe(MAX_LENGTH_MS);
+  });
+
+  it("counts an IPv6 address's /64 as one address", () => {
+    expect(addressKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(addressKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+    expect(addressKey("2001:DB8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
+    expect(addressKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(addressKey("::ffff:192.0.2.1")).toBe("192.0.2.1");
+  });
 });
 
 describe("opening", () => {
@@ -209,6 +247,19 @@ describe("opening", () => {
       statuses.push(res.status);
     }
     expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("counts wrong codes from one IPv6 /64 together, whichever address of it tries", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 13; i++) {
+      const headers = { "CF-Connecting-IP": `2001:db8:7:7::${(i + 1).toString(16)}` };
+      const res = await exports.default.fetch(
+        "https://relay.test/v1/rooms/ABCD-2345/peek?protocol=1",
+        { headers },
+      );
+      statuses.push(res.status);
+    }
     expect(statuses.at(-1)).toBe(429);
   });
 });
@@ -308,6 +359,17 @@ describe("in a room", () => {
     expect((await host.next("error")).code).toBe("rate_limited");
   });
 
+  it("closes a flooding socket in its first second", async () => {
+    const { code } = await room();
+    const guest = await connect(code);
+    await guest.next("welcome");
+    for (let i = 0; i < FLOOD + 30; i++) guest.ws.send('{"type":"x"}');
+    for (let i = 0; i < 20 && !guest.closed; i++) await settle();
+    expect(guest.closed).toBe(true);
+    expect(guest.closeCode).toBe(1008);
+    expect(guest.got.filter((m) => m.code === "rate_limited").length).toBeLessThanOrEqual(1);
+  });
+
   it("keeps the room through hibernation", async () => {
     const { host, code } = await room();
     const guest = await connect(code);
@@ -342,6 +404,25 @@ describe("ending", () => {
     guest.got = [];
     back.send({ type: "state", track: song, position_ms: 1, playing: true });
     expect((await guest.next("state")).position_ms).toBe(1);
+  });
+
+  it("lets the host's new connection take over from one that still looks open", async () => {
+    const { host, welcome, code } = await room();
+    const guest = await connect(code);
+    await guest.next("welcome");
+    // The old socket stays open, as after a network change the relay hasn't heard of.
+    const back = await connect(code, `&name=Ana&token=${welcome.host_token}`);
+    const w = await back.next("welcome");
+    expect(w.host_token).toBe(welcome.host_token);
+    expect(w.members.filter((m: any) => m.host).map((m: any) => m.id)).toEqual([w.you]);
+    expect(w.members).toHaveLength(2);
+    for (let i = 0; i < 20 && !host.closed; i++) await settle();
+    expect(host.closed).toBe(true);
+    const members = (await guest.next("members")).members;
+    expect(members.filter((m: any) => m.host).map((m: any) => m.id)).toEqual([w.you]);
+    back.send({ type: "state", track: song, position_ms: 7, playing: true });
+    expect((await guest.next("state")).position_ms).toBe(7);
+    expect(guest.has("host_away")).toBe(false);
   });
 
   it("ends when the host doesn't come back", async () => {

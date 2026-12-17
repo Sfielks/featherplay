@@ -28,6 +28,7 @@ import {
   PER_SOCKET,
   PER_ROOM,
   STRIKES,
+  FLOOD,
   BLOCK_S,
   newCode,
   normalizeCode,
@@ -36,6 +37,7 @@ import {
   clampPosition,
   playState,
   count,
+  addressKey,
 } from "./rules";
 
 function json(status: number, body: unknown): Response {
@@ -65,10 +67,11 @@ export default {
     if (url.searchParams.get("protocol") !== String(PROTOCOL)) {
       return json(426, { error: "protocol" });
     }
-    // Per address: rooms made and rooms tried, and wrong codes. Only a hash of the address
-    // is used, for the room's removed list and the block; local runs have no address.
+    // Per address (an IPv6 address's /64): rooms made and rooms tried, and wrong codes. Only a
+    // hash of the address is used, for the room's removed list and the block; local runs have
+    // no address.
     const ip = req.headers.get("CF-Connecting-IP");
-    const ipHash = ip ? await sha256(`featherplay-relay:${ip}`) : "local";
+    const ipHash = ip ? await sha256(`featherplay-relay:${addressKey(ip)}`) : "local";
     if (ip) {
       if (await caches.default.match(blockKey(ipHash))) {
         return json(429, { error: "rate_limited" });
@@ -138,6 +141,8 @@ interface Member {
   win: number;
   count: number;
   strikes: number;
+  /** Taken over by the host's new connection: no longer in the room. */
+  gone?: boolean;
 }
 
 function token(): string {
@@ -163,7 +168,9 @@ export class Room extends DurableObject<Env> {
   }
 
   private sockets(except?: WebSocket): WebSocket[] {
-    return this.ctx.getWebSockets().filter((ws) => ws !== except);
+    return this.ctx
+      .getWebSockets()
+      .filter((ws) => ws !== except && !(ws.deserializeAttachment() as Member).gone);
   }
 
   private members(except?: WebSocket) {
@@ -228,8 +235,10 @@ export class Room extends DurableObject<Env> {
     } else if (!meta) {
       return json(404, { error: "no_room" });
     }
-    const asHost =
-      op === "create" || (url.searchParams.get("token") === meta.hostToken && !this.host());
+    // The token brings the host back, also while its old connection still looks open (after
+    // a network change the relay may not have heard it drop): the new one takes over.
+    const tokenOk = op !== "create" && url.searchParams.get("token") === meta.hostToken;
+    const asHost = op === "create" || tokenOk;
     if (!asHost) {
       if (meta.removed.includes(client)) return json(403, { error: "removed" });
       if (meta.settings.locked) return json(403, { error: "locked" });
@@ -241,6 +250,15 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put("meta", meta);
     // A host here: no wait for one; the idle check is the only alarm.
     if (asHost) await this.ctx.storage.setAlarm(meta.stateAt + IDLE_MS);
+    const old = tokenOk ? this.host() : undefined;
+    if (old) {
+      old.serializeAttachment({ ...(old.deserializeAttachment() as Member), host: false, gone: true });
+      try {
+        old.close(1000, "replaced");
+      } catch {
+        // Closed already.
+      }
+    }
 
     const pair = new WebSocketPair();
     const [client_, server] = [pair[0], pair[1]];
@@ -269,6 +287,10 @@ export class Room extends DurableObject<Env> {
       me.count = 0;
     }
     me.count++;
+    if (me.count > FLOOD) {
+      ws.serializeAttachment(me);
+      return ws.close(1008, "rate_limited");
+    }
     if (now - this.roomWin >= WINDOW_MS) {
       this.roomWin = now;
       this.roomCount = 0;
@@ -384,6 +406,7 @@ export class Room extends DurableObject<Env> {
 
   /** `ws` (`me`) left or dropped: tell the others, and wait for a host or the empty room. */
   private async gone(ws: WebSocket, me: Member) {
+    if (me.gone) return;
     const rest = this.sockets(ws);
     if (rest.length === 0) {
       await this.ctx.storage.setAlarm(Date.now() + EMPTY_GRACE_MS);

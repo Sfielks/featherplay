@@ -16,9 +16,11 @@ npm run dev       # a local relay on http://127.0.0.1:8787 for two featherplays 
 
 Limits (constants at the top of `src/index.ts`): 10 people a room; messages of 1 KiB (a
 `state` 2 KiB); 4 messages a second per connection and 20 per room, the connection closed
-after 5 overrun seconds; per IP address (hashed, never stored after a room ends): 20 rooms
+after 5 overrun seconds, or at once past 16 in one second; per IP address (an IPv6 address's
+/64; hashed, never stored after a room ends): 20 rooms
 made, joined or looked at a minute, and after 10 wrong codes in a minute the address is turned
 away for 10 minutes; the host gets 2 minutes to come back, an empty room lasts 2 minutes, and a
-room whose host sent nothing for 3 hours ends.
+room whose host sent nothing for 3 hours ends. The host's token brings it back even while
+its old connection still looks open: the new connection takes over.
 
 Deploying needs the owner's yes.
