@@ -14,8 +14,13 @@
 //!
 //! A song a guest can't play (not available in their country) is looked for again: the
 //! video's song or music video, then a search by title and artists, each copy within a few
-//! seconds of its length. With none, the guest sits it out (the host hears of it, and skips
-//! it when its room says so) and rejoins at the next song.
+//! seconds of its length. With none, the guest sits it out and rejoins at the next song. The
+//! host hears of it, and skips the song when its room says so and more than half of the
+//! guests can't play it (the relay counts one report per guest), so one guest can't skip
+//! songs for everyone.
+//!
+//! The host removes someone by their member token: their featherplay can't come back to
+//! the room with it, but a fresh join could, so the host's details then suggest the lock.
 //!
 //! The connection: lost, it's tried again for `RECONNECT` (the music keeps playing), then
 //! the room is "lost" and Rejoin tries once more. When the host goes, the relay waits two
@@ -124,6 +129,8 @@ pub struct TogetherView {
     pub other_copy: bool,
     /// The host: who can't hear the current song (member ids).
     pub cant_hear: Vec<String>,
+    /// The host removed someone while the room was open: "Lock the room to keep them out".
+    pub suggest_lock: bool,
 }
 
 /// A room's news, for toasts and dialogs.
@@ -284,6 +291,13 @@ pub(super) fn host_should_send(sent: Option<&Sent>, now_state: &Sent) -> bool {
 }
 
 /// The room's song from a track: long text cut, covers only from YouTube's image hosts.
+/// The host skips a song guests can't play when its room says so and more than half of the
+/// room's `guests` reported it (`reports`, one per guest): one guest can't skip for everyone,
+/// and sits the song out instead.
+pub(super) fn skip_unplayable(settings: RoomSettings, reports: u32, guests: u32) -> bool {
+    settings.skip_unplayable && reports.saturating_mul(2) > guests
+}
+
 pub(super) fn room_track(t: &Track, full: bool) -> RoomTrack {
     let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
     RoomTrack {
@@ -373,7 +387,8 @@ pub(super) fn copies(
 /// A room this featherplay is in.
 pub(super) struct Room {
     code: Option<RoomCode>,
-    host_token: Option<String>,
+    /// The host's token, or this guest's member token, sent again on a reconnect.
+    token: Option<String>,
     out: mpsc::UnboundedSender<ClientMsg>,
     view: TogetherView,
     /// The host's last state sent.
@@ -433,9 +448,30 @@ impl Room {
 pub(super) struct Together {
     room: Option<Room>,
     generation: u64,
+    /// The member tokens of the rooms this featherplay was a guest in since it started (in
+    /// memory only), so joining one of them again is the same person to its relay.
+    tokens: Vec<(RoomCode, String)>,
 }
 
+/// Rooms whose member tokens are kept at most.
+const TOKENS: usize = 8;
+
 impl Together {
+    fn member_token(&self, code: &RoomCode) -> Option<String> {
+        self.tokens
+            .iter()
+            .find(|(c, _)| c == code)
+            .map(|(_, t)| t.clone())
+    }
+
+    fn keep_token(&mut self, code: RoomCode, token: String) {
+        self.tokens.retain(|(c, _)| *c != code);
+        self.tokens.push((code, token));
+        if self.tokens.len() > TOKENS {
+            self.tokens.remove(0);
+        }
+    }
+
     pub fn is_guest(&self) -> bool {
         self.room.as_ref().is_some_and(|r| !r.view.host)
     }
@@ -469,10 +505,8 @@ impl Controller {
             TogetherAction::Join(input) => match RoomCode::parse(&input) {
                 Some(code) => {
                     self.together_leave(false);
-                    let target = Target::Join {
-                        code,
-                        host_token: None,
-                    };
+                    let token = self.together.member_token(&code);
+                    let target = Target::Join { code, token };
                     self.together_connect(target, Duration::ZERO, false);
                 }
                 None => self.together_notice(TogetherNotice::NoRoom),
@@ -495,11 +529,17 @@ impl Controller {
                 let host = room.view.host;
                 let target = Target::Join {
                     code,
-                    host_token: room.host_token.clone(),
+                    token: room.token.clone(),
                 };
                 self.together_connect(target, Duration::ZERO, host);
             }
-            TogetherAction::Remove(id) => self.together_send(ClientMsg::Remove { id }),
+            TogetherAction::Remove(id) => {
+                self.together_send(ClientMsg::Remove { id });
+                if let Some(room) = self.together.room.as_mut().filter(|r| r.view.host) {
+                    room.view.suggest_lock = !room.view.settings.locked;
+                }
+                self.together_show();
+            }
             TogetherAction::Settings(s) => {
                 self.settings.listen_together_everyone = s.control == Control::Everyone;
                 self.settings.listen_together_skip_unplayable = s.skip_unplayable;
@@ -558,7 +598,7 @@ impl Controller {
             None => {
                 self.together.room = Some(Room {
                     code: code.clone(),
-                    host_token: None,
+                    token: code.as_ref().and_then(|c| self.together.member_token(c)),
                     out,
                     view: TogetherView {
                         phase: Phase::Connecting,
@@ -574,6 +614,7 @@ impl Controller {
                         sitting_out: None,
                         other_copy: false,
                         cant_hear: Vec::new(),
+                        suggest_lock: false,
                     },
                     sent: None,
                     follow: None,
@@ -679,7 +720,7 @@ impl Controller {
         let host = room.view.host;
         let target = Target::Join {
             code,
-            host_token: room.host_token.clone(),
+            token: room.token.clone(),
         };
         let delay = Duration::from_secs(1 << tries.min(3));
         self.together_connect(target, delay, host);
@@ -727,6 +768,7 @@ impl Controller {
             }
             RelayMsg::Settings(s) => {
                 if let Some(room) = self.together.room.as_mut() {
+                    room.view.suggest_lock &= !s.locked;
                     room.view.settings = s;
                 }
                 self.together_show();
@@ -750,7 +792,12 @@ impl Controller {
                     }
                 }
             }
-            RelayMsg::CantPlay { from, track } => {
+            RelayMsg::CantPlay {
+                from,
+                track,
+                reports,
+                guests,
+            } => {
                 let current = self.player.queue().current().map(|t| t.id.0.clone());
                 let Some(room) = self.together.room.as_mut() else {
                     return;
@@ -761,10 +808,10 @@ impl Controller {
                 if !room.view.cant_hear.contains(&from) {
                     room.view.cant_hear.push(from);
                 }
-                let skip = room.view.settings.skip_unplayable;
+                let skip = skip_unplayable(room.view.settings, reports, guests);
                 self.together_show();
                 if skip {
-                    log!("listen together: skipping a song a guest can't hear");
+                    log!("listen together: skipping a song most guests can't hear");
                     self.input(Input::Next);
                 }
             }
@@ -804,8 +851,9 @@ impl Controller {
         room.view.link = code.as_ref().map(RoomCode::link);
         room.view.code = code.as_ref().map(|c| c.to_string());
         room.code = code;
-        if w.host_token.is_some() {
-            room.host_token = w.host_token;
+        let member_token = w.member_token.clone();
+        if let Some(t) = w.host_token.or(w.member_token) {
+            room.token = Some(t);
         }
         room.view.phase = Phase::Open;
         room.view.host = host;
@@ -814,6 +862,12 @@ impl Controller {
         room.view.members = w.members;
         room.view.settings = w.settings;
         room.lost = None;
+        if let (Some(code), Some(t)) = (room.code.clone(), member_token) {
+            self.together.keep_token(code, t);
+        }
+        let Some(room) = self.together.room.as_mut() else {
+            return;
+        };
         if host {
             room.follow = None;
             // Sent again in full: the relay may have restarted.
@@ -1494,5 +1548,21 @@ mod tests {
         t.thumbnail = Some("https://evilytimg.com/x.jpg".into());
         assert_eq!(room_track(&t, true).thumbnail, None);
         assert_eq!(room_track(&t, false).title.chars().count(), 100);
+    }
+
+    #[test]
+    fn one_guest_cant_skip_songs_for_the_room() {
+        let on = RoomSettings {
+            skip_unplayable: true,
+            ..RoomSettings::default()
+        };
+        // A griefer alone among three guests, or half of the room: the song plays on.
+        assert!(!skip_unplayable(on, 1, 3));
+        assert!(!skip_unplayable(on, 2, 4));
+        assert!(skip_unplayable(on, 2, 3));
+        assert!(skip_unplayable(on, 1, 1));
+        // A relay that didn't count (no numbers) never skips; nor does a room that's off.
+        assert!(!skip_unplayable(on, 0, 0));
+        assert!(!skip_unplayable(RoomSettings::default(), 3, 3));
     }
 }

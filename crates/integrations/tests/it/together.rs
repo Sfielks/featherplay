@@ -61,10 +61,7 @@ async fn two_sockets_share_a_room_on_a_local_relay() {
     let peek = socket::peek(&relay, &code).await.expect("a peek");
     assert_eq!(peek.host.as_deref(), Some("Ana"));
 
-    let target = Target::Join {
-        code,
-        host_token: None,
-    };
+    let target = Target::Join { code, token: None };
     let (_guest, mut guest_events) = open(&relay, target, "");
     let joined = next(&mut guest_events, |m| match m {
         RelayMsg::Welcome(w) => Some(w),

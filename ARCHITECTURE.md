@@ -562,8 +562,11 @@ featherplay. Three parts:
   position, playing or paused, the host's next five songs, the room's settings, the names
   typed), keeps the last state for late joiners, checks every field, enforces the host's
   role (a guest's messages are dropped unless the room lets everyone control), caps message
-  size and rate, room size and per-address attempts, and deletes a room's storage when it
-  ends. Its limits and rules are in `relay/src/rules.ts`, its tests in `relay/test/`.
+  size and rate, room size and per-address attempts (keyed by a hash of the address with a
+  random salt that changes daily, held by a `Salt` object), and deletes a room's storage when
+  it ends. The host removes someone by their member token (their featherplay sends it again
+  on a reconnect), never by address, so friends behind one router stay welcome.
+  Reports of a song someone can't play are counted per song, one per guest. Its limits and rules are in `relay/src/rules.ts`, its tests in `relay/test/`.
 - **The protocol and socket** (`crates/integrations/src/together.rs`,
   `together/socket.rs`): typed messages (JSON with a `type`, `PROTOCOL` checked when a socket
   opens), room codes and join links, the same name, video id, cover host and position rules
@@ -577,7 +580,10 @@ featherplay. Three parts:
   song with the host's queue behind it and seeks past 1.5 s of drift, loading another song
   at most every 2 s (`LOAD_GAP`, so song changes can't drive its YouTube requests). While a guest, the
   speed, skip silence, crossfade, autoplay and SponsorBlock follow the room
-  (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out.
+  (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out; the
+  host skips one only when its room says so and more than half of the guests can't play it
+  (`skip_unplayable`). After removing someone, the host's view suggests the lock
+  (`suggest_lock`).
 
 ## The helpers: yt-dlp and Deno
 

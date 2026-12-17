@@ -43,10 +43,11 @@ const NORMAL: u16 = 1000;
 pub enum Target {
     /// A new room, its code chosen by the relay.
     Create,
-    /// A room by its code; `host_token` brings its host back after a lost connection.
+    /// A room by its code; `token` is the host's (brings the host back after a lost
+    /// connection) or a guest's member token from its last time in this room.
     Join {
         code: RoomCode,
-        host_token: Option<String>,
+        token: Option<String>,
     },
 }
 
@@ -111,11 +112,7 @@ pub fn socket_url(relay: &str, target: &Target, name: &str) -> Option<Url> {
         let mut q = url.query_pairs_mut();
         q.append_pair("protocol", &PROTOCOL.to_string());
         q.append_pair("name", name);
-        if let Target::Join {
-            host_token: Some(t),
-            ..
-        } = target
-        {
+        if let Target::Join { token: Some(t), .. } = target {
             q.append_pair("token", t);
         }
     }
@@ -207,7 +204,7 @@ pub struct Peek {
 pub async fn peek(relay: &str, code: &RoomCode) -> Result<Peek, Refusal> {
     let target = Target::Join {
         code: code.clone(),
-        host_token: None,
+        token: None,
     };
     let mut url =
         socket_url(relay, &target, "").ok_or_else(|| Refusal::Other("not a URL".into()))?;
@@ -479,7 +476,7 @@ mod tests {
         let code = RoomCode::parse("abcd2345").unwrap();
         let join = Target::Join {
             code,
-            host_token: Some("t0k".into()),
+            token: Some("t0k".into()),
         };
         let url = socket_url("wss://relay.example/", &join, "Ana & Bo").unwrap();
         assert_eq!(

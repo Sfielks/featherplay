@@ -253,9 +253,11 @@ pub enum ClientMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         position_ms: Option<u64>,
     },
-    /// A guest can't play this song (by video id): the host may skip it.
+    /// A guest can't play the room's current song (by video id); the relay counts one per
+    /// guest, and the host skips it when most guests can't play it.
     CantPlay { track: String },
-    /// The host removes someone (by member id); they can't come back to this room.
+    /// The host removes someone (by member id); their featherplay can't come back with its
+    /// member token, but a fresh join can unless the room is locked.
     Remove { id: String },
     /// Leaving on purpose: from the host, it ends the room.
     Leave,
@@ -271,6 +273,10 @@ pub struct Welcome {
     /// The host's only: brings the host back into the room after a lost connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_token: Option<String>,
+    /// A guest's own: sent again on a reconnect to this room, and how the host's removal
+    /// keeps this featherplay out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_token: Option<String>,
     #[serde(default)]
     pub members: Vec<Member>,
     #[serde(default)]
@@ -298,10 +304,15 @@ pub enum RelayMsg {
         #[serde(default)]
         position_ms: Option<u64>,
     },
-    /// To the host: a guest can't play this song.
+    /// To the host: a guest can't play the current song; `reports` of the room's `guests`
+    /// can't (one report each, counted by the relay).
     CantPlay {
         from: String,
         track: String,
+        #[serde(default)]
+        reports: u32,
+        #[serde(default)]
+        guests: u32,
     },
     /// The host's connection dropped; the room waits two minutes for it.
     HostAway,
@@ -387,10 +398,7 @@ impl RelayMsg {
                 play: s.play.checked()?,
                 age_ms: s.age_ms,
             }),
-            RelayMsg::CantPlay { from, track } if !is_video_id(&track) => {
-                let _ = (from, track);
-                return None;
-            }
+            RelayMsg::CantPlay { ref track, .. } if !is_video_id(track) => return None,
             other => other,
         })
     }
@@ -470,6 +478,7 @@ mod tests {
     #[test]
     fn relay_messages_read_back() {
         let welcome = r#"{"type":"welcome","protocol":1,"code":"ABCD-2345","you":"m2",
+            "member_token":"0123456789abcdef0123456789abcdef",
             "members":[{"id":"m1","name":"Ana","host":true},{"id":"m2","name":"Bo"}],
             "settings":{"control":"everyone","skip_unplayable":true},
             "state":{"track":{"id":"v","title":"T"},"position_ms":9000,"playing":true,"age_ms":250}}"#;
@@ -478,6 +487,10 @@ mod tests {
         };
         assert_eq!(w.members.len(), 2);
         assert!(!w.members[1].host);
+        assert_eq!(
+            (w.host_token, w.member_token.as_deref().map(str::len)),
+            (None, Some(32))
+        );
         assert_eq!(w.settings.control, Control::Everyone);
         let state = w.state.unwrap();
         assert_eq!((state.play.position_ms, state.age_ms), (9000, 250));
@@ -492,6 +505,17 @@ mod tests {
                 from: "m2".into(),
                 action: Command::Next,
                 position_ms: None
+            })
+        );
+        assert_eq!(
+            read_message(
+                r#"{"type":"cant_play","from":"m3","track":"dQw4w9WgXcQ","reports":1,"guests":3}"#
+            ),
+            Some(RelayMsg::CantPlay {
+                from: "m3".into(),
+                track: "dQw4w9WgXcQ".into(),
+                reports: 1,
+                guests: 3
             })
         );
     }
