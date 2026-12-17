@@ -158,7 +158,14 @@ impl YtMusic {
                 id: &id.0,
                 sts: None,
             };
-            let raw = self.account_post(&Post::of(&query)).await?;
+            // A network error's text names the request's URL: say what failed instead.
+            let raw = self
+                .account_post(&Post::of(&query))
+                .await
+                .map_err(|e| match e {
+                    ApiError::Network(_) => ApiError::Network("the player request failed".into()),
+                    other => other,
+                })?;
             let tracking = PlayTracking::from_player(&raw)?;
             let (_, http, token) = self.account_snapshot()?;
             let mut request = http.get(tracking.url(at, &token.client_version()));
