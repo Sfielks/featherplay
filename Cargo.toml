@@ -186,6 +186,9 @@ opus-decoder = { path = "vendor/opus-decoder" }
 # symphonia-core with its FFT twiddle tables built on first use, not stored zero-filled in the
 # binary (0.5 MB). See vendor/symphonia-core/VENDORED.md.
 symphonia-core = { path = "vendor/symphonia-core" }
+# cpal's ALSA host opening a PCM it doesn't list (`pulse:DEVICE=<sink>`), so Linux plays on
+# a chosen sound-server output through ALSA as on the default. See vendor/cpal/VENDORED.md.
+cpal = { path = "vendor/cpal" }
 
 # Full debug info made each UI test's PDB ~560 MB, and a workspace test run links dozens
 # of them. Line tables (~158 MB) keep file:line in panics and backtraces; dependencies
