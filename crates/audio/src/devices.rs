@@ -45,6 +45,8 @@ pub(crate) struct Output {
     /// When it last started or stopped (opened, for a new one).
     since: Instant,
     glitches: Arc<Glitches>,
+    /// The device's name, for a device output that has one (not a speaker on the network).
+    device: Option<String>,
 }
 
 enum Stream {
@@ -57,6 +59,12 @@ enum Stream {
 }
 
 impl Output {
+    /// The device's name (`None` for a speaker on the network, a test's null sink or a device
+    /// without one).
+    pub fn device(&self) -> Option<&str> {
+        self.device.as_deref()
+    }
+
     pub fn mixer(&self) -> &Mixer {
         &self.mixer
     }
@@ -226,6 +234,7 @@ where
         dead: false,
         since: Instant::now(),
         glitches: controls.glitches.clone(),
+        device: device_name(device),
     })
 }
 
@@ -322,6 +331,7 @@ pub(crate) fn open_remote(out: &crate::remote::RemoteOut, controls: &Arc<Control
     Output {
         mixer,
         stream: Stream::Remote(crate::remote::Pump::start(out.clone(), source, bus)),
+        device: None,
         playing: false,
         dead: false,
         since: Instant::now(),
@@ -348,6 +358,7 @@ pub(crate) fn open_null(controls: &Arc<Controls>) -> Output {
             controls.glitches.clone(),
             controls.capture.clone(),
         )),
+        device: None,
         playing: false,
         dead: false,
         since: Instant::now(),

@@ -281,7 +281,9 @@ changed under an output that follows it), `Engine::output_lost` in
 `crates/audio/src/engine/thread.rs` reopens it: the same device if it's back, else the
 default. It stays paused and sends `AudioEvent::DeviceLost`, which the player shows as a pause,
 unless "Keep playing when the output device changes" is on and music was playing: then it plays
-on from where it was.
+on from where it was. It also plays on when the output that reopened is the same named device:
+only the stream failed (cpal reports any error but an xrun as a lost stream), and nothing moved
+to other speakers. The stream's error is logged.
 
 ### 8. Back to the window
 

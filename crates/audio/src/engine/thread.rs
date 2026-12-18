@@ -567,17 +567,26 @@ impl Engine {
     }
 
     /// The open output went away (unplugged, or on Windows the system default it followed
-    /// changed). It's reopened: the same device if it's back, else the default one. Off
-    /// "keep playing", the reopened output stays stopped and the app is told (`DeviceLost`)
-    /// so it shows a pause. On, the reopened output carries on as the engine was: playing
-    /// from where it was, as a `set_device` does, or still paused (a song loading or a pause
-    /// the user chose), and the app isn't told; with nothing to reopen it pauses and tells
-    /// after all. Not telling a loading song matters: `DeviceLost` cancels its play intent.
+    /// changed), or its stream failed. It's reopened: the same device if it's back, else the
+    /// default one. Off "keep playing", the reopened output stays stopped and the app is told
+    /// (`DeviceLost`) so it shows a pause, unless the same device came straight back: then
+    /// only its stream failed (one ALSA stream on ARM did as it opened) and nothing moved to
+    /// other speakers, so it carries on as "keep playing" does. On, the reopened output
+    /// carries on as the engine was: playing from where it was, as a `set_device` does, or
+    /// still paused (a song loading or a pause the user chose), and the app isn't told; with
+    /// nothing to reopen it pauses and tells after all. Not telling a loading song matters:
+    /// `DeviceLost` cancels its play intent.
     fn output_lost(&mut self) {
         let keep = self
             .controls
             .keep_playing_on_output_device_change
             .load(Ordering::Relaxed);
+        let was_paused = self.controls.paused.load(Ordering::SeqCst);
+        let before = self
+            .sink
+            .as_ref()
+            .and_then(Output::device)
+            .map(str::to_owned);
         if !keep {
             self.controls.paused.store(true, Ordering::SeqCst);
         }
@@ -594,7 +603,15 @@ impl Engine {
         } else {
             self.open_output(self.device.clone()).is_ok()
         };
-        if keep && reopened {
+        let after = self.sink.as_ref().and_then(Output::device);
+        if reopened && carries_on(keep, before.as_deref(), after) {
+            if !keep && !was_paused {
+                // Stopped above in case other speakers came back instead: start it again.
+                self.controls.paused.store(false, Ordering::SeqCst);
+                if let Some(Err(e)) = self.sink.as_mut().map(|s| s.set_playing(true)) {
+                    log::warn!("audio: the reopened output didn't start: {e}");
+                }
+            }
             log::info!("audio: output lost, carrying on");
             return;
         }
@@ -864,10 +881,11 @@ impl Engine {
         let gen_ = self.sink_gen + 1;
         let tx = self.tx.clone();
         let on_error = move |e: cpal::Error| {
-            let _ = tx.send(Msg::DeviceError {
-                sink: gen_,
-                lost: is_device_lost(&e),
-            });
+            let lost = is_device_lost(&e);
+            if lost {
+                log::warn!("audio: the output's stream failed: {e}");
+            }
+            let _ = tx.send(Msg::DeviceError { sink: gen_, lost });
         };
         #[cfg(any(test, feature = "test-support"))]
         let mut sink = match (&self.remote, &self.null) {
@@ -1015,5 +1033,31 @@ impl Engine {
             on_event(ev.clone());
         }
         self.subscribers.retain(|s| s.send(ev.clone()).is_ok());
+    }
+}
+
+/// Whether a lost output that reopened carries on playing: always with "keep playing" on;
+/// off, only when it reopened on the same named device, which means only its stream failed
+/// and nothing moved to other speakers.
+fn carries_on(keep: bool, before: Option<&str>, after: Option<&str>) -> bool {
+    keep || (before.is_some() && before == after)
+}
+
+#[cfg(test)]
+mod carries_on_tests {
+    use super::carries_on;
+
+    #[test]
+    fn a_lost_output_plays_on_only_on_the_same_device_unless_keep_playing_is_on() {
+        // The same device straight back: its stream failed, nothing moved.
+        assert!(carries_on(false, Some("Speakers"), Some("Speakers")));
+        // Unplugged headphones, the speakers opened instead: stays paused.
+        assert!(!carries_on(false, Some("Headphones"), Some("Speakers")));
+        // No names to tell them apart (a network speaker, a test's sink): as before.
+        assert!(!carries_on(false, None, None));
+        assert!(!carries_on(false, Some("Speakers"), None));
+        // Keep playing on: always.
+        assert!(carries_on(true, Some("Headphones"), Some("Speakers")));
+        assert!(carries_on(true, None, None));
     }
 }
