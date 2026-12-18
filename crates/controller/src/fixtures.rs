@@ -372,15 +372,18 @@ impl Fixtures {
     }
 
     /// The recorded discography (the artist recording's albums, with its chips and sort
-    /// orders), for any page asked; in the demo, the artist's singles.
+    /// orders), for any page asked; in the demo, the artist's albums and singles.
     pub fn artist_releases(&self) -> Result<Releases, ApiError> {
         if let Some(d) = &self.demo {
-            let items = d.artist().singles.into_iter();
+            let artist = d.artist();
             return Ok(Releases {
-                items: items
+                items: artist
+                    .albums
+                    .into_iter()
+                    .chain(artist.singles)
                     .map(|album| Release {
+                        kind: Some(if album.single { "Single" } else { "Album" }.into()),
                         album,
-                        kind: Some("Single".into()),
                     })
                     .collect(),
                 ..Releases::default()

@@ -4,7 +4,8 @@
 //! `crates/controller/fixtures/demo`. Nothing in it was recorded from an account: the account
 //! is a plain "Listener" with no photo, and the playlists and shelves are made up from the six
 //! songs. What gets published (the README's screenshots) is rendered from this set, never from
-//! the recordings, whose covers are commercial releases.
+//! the recordings, whose covers are commercial releases. The songs' lengths, albums and lyrics
+//! are the whole releases', as the website has them (`site/src/sets/free/songs.ts`).
 //!
 //! `demo.json` names the songs by their slug, which is also their cover's and lyrics' file name.
 
@@ -27,6 +28,7 @@ use serde::Deserialize;
 const COVER_SCHEME: &str = "demo://";
 const TRACK_PREFIX: &str = "demo-";
 const SINGLE_PREFIX: &str = "demo-single-";
+const ALBUM_PREFIX: &str = "demo-album-";
 const ARTIST_PREFIX: &str = "demo-artist-";
 
 #[derive(Debug, Deserialize)]
@@ -44,9 +46,18 @@ struct DemoTrack {
     title: String,
     artist: String,
     duration_ms: u64,
+    /// The album the song is from; without one, the song is its own single.
+    #[serde(default)]
+    album: Option<DemoAlbum>,
     /// Set for the songs whose lyrics ship (`lyrics/<slug>.lyrics.json`): the line under them.
     #[serde(default)]
     lyrics_credit: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DemoAlbum {
+    title: String,
+    year: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -61,14 +72,15 @@ struct DemoPlaylist {
     tracks: Vec<String>,
 }
 
-/// A Home shelf: one kind of item each, by slug (songs, singles) or id (playlists).
+/// A Home shelf: one kind of item each, by slug (songs, or the albums and singles they're
+/// from) or id (playlists).
 #[derive(Debug, Deserialize)]
 struct DemoShelf {
     title: String,
     #[serde(default)]
     tracks: Vec<String>,
     #[serde(default)]
-    singles: Vec<String>,
+    releases: Vec<String>,
     #[serde(default)]
     playlists: Vec<String>,
 }
@@ -120,7 +132,7 @@ impl Demo {
                 self.data
                     .home
                     .iter()
-                    .flat_map(|s| s.tracks.iter().chain(&s.singles)),
+                    .flat_map(|s| s.tracks.iter().chain(&s.releases)),
             )
             .chain(&self.data.liked);
         for slug in named_slugs {
@@ -172,8 +184,8 @@ impl Demo {
             title: t.title.clone(),
             artists: vec![Self::artist_ref(&t.artist)],
             album: Some(AlbumRef {
-                id: AlbumId(format!("{SINGLE_PREFIX}{}", t.slug)),
-                title: t.title.clone(),
+                id: Self::release_id(t),
+                title: Self::release_title(t).to_owned(),
             }),
             duration: Some(Duration::from_millis(t.duration_ms)),
             video_type: VideoType::Song,
@@ -189,23 +201,38 @@ impl Demo {
         }
     }
 
-    /// Each song is its own single.
-    fn single_of(t: &DemoTrack) -> AlbumSummary {
+    /// The album a song is from, or the song's own single.
+    fn release_id(t: &DemoTrack) -> AlbumId {
+        let prefix = if t.album.is_some() {
+            ALBUM_PREFIX
+        } else {
+            SINGLE_PREFIX
+        };
+        AlbumId(format!("{prefix}{}", t.slug))
+    }
+
+    fn release_title(t: &DemoTrack) -> &str {
+        t.album.as_ref().map_or(&t.title, |a| &a.title)
+    }
+
+    /// The album a song is from (with the song's cover: the set has one per song), or the
+    /// song as its own single.
+    fn release_of(t: &DemoTrack) -> AlbumSummary {
         AlbumSummary {
-            id: AlbumId(format!("{SINGLE_PREFIX}{}", t.slug)),
-            title: t.title.clone(),
+            id: Self::release_id(t),
+            title: Self::release_title(t).to_owned(),
             artists: vec![Self::artist_ref(&t.artist)],
-            year: None,
+            year: t.album.as_ref().map(|a| a.year.clone()),
             thumbnail: Some(cover_url(&t.slug)),
-            single: true,
+            single: t.album.is_none(),
         }
     }
 
-    fn singles(&self, slugs: &[String]) -> Vec<AlbumSummary> {
+    fn releases(&self, slugs: &[String]) -> Vec<AlbumSummary> {
         slugs
             .iter()
             .filter_map(|s| self.find(s))
-            .map(Self::single_of)
+            .map(Self::release_of)
             .collect()
     }
 
@@ -237,7 +264,7 @@ impl Demo {
             .map(|s| {
                 let mut items: Vec<HomeItem> = Vec::new();
                 items.extend(self.tracks(&s.tracks).into_iter().map(HomeItem::Track));
-                items.extend(self.singles(&s.singles).into_iter().map(HomeItem::Album));
+                items.extend(self.releases(&s.releases).into_iter().map(HomeItem::Album));
                 items.extend(
                     s.playlists
                         .iter()
@@ -276,7 +303,7 @@ impl Demo {
     }
 
     pub fn library_albums(&self) -> Vec<AlbumSummary> {
-        self.data.tracks.iter().map(Self::single_of).collect()
+        self.data.tracks.iter().map(Self::release_of).collect()
     }
 
     /// The artists, in the order their first song comes.
@@ -338,21 +365,22 @@ impl Demo {
         }
     }
 
-    /// A song's single; an unknown id opens the first song's.
+    /// A song's album or single, with that one song; an unknown id opens the first song's.
     pub fn album(&self, id: &AlbumId) -> Album {
         let t =
-            id.0.strip_prefix(SINGLE_PREFIX)
+            id.0.strip_prefix(ALBUM_PREFIX)
+                .or_else(|| id.0.strip_prefix(SINGLE_PREFIX))
                 .and_then(|slug| self.find(slug))
                 .unwrap_or(&self.data.tracks[0]);
         Album {
-            summary: Self::single_of(t),
+            summary: Self::release_of(t),
             tracks: vec![self.track_of(t)],
             saved: Some(false),
             playlist: None,
         }
     }
 
-    /// The first song's artist, with their songs as top songs and singles.
+    /// The first song's artist, with their songs as top songs and their albums and singles.
     pub fn artist(&self) -> Artist {
         let name = &self.data.tracks[0].artist;
         let theirs: Vec<&DemoTrack> = self
@@ -368,8 +396,16 @@ impl Demo {
                 thumbnail: None,
             },
             top_songs: theirs.iter().map(|t| self.track_of(t)).collect(),
-            albums: Vec::new(),
-            singles: theirs.iter().map(|t| Self::single_of(t)).collect(),
+            albums: theirs
+                .iter()
+                .filter(|t| t.album.is_some())
+                .map(|t| Self::release_of(t))
+                .collect(),
+            singles: theirs
+                .iter()
+                .filter(|t| t.album.is_none())
+                .map(|t| Self::release_of(t))
+                .collect(),
             videos: Vec::new(),
             live: Vec::new(),
             playlists: Vec::new(),
@@ -466,10 +502,10 @@ impl Demo {
         }]
     }
 
-    /// The singles, as Explore's new releases.
+    /// The albums and singles, as Explore's new releases.
     pub fn new_releases(&self) -> Vec<HomeShelf> {
         vec![HomeShelf {
-            title: "Singles".into(),
+            title: "New albums and singles".into(),
             strapline: None,
             items: self
                 .library_albums()
@@ -559,6 +595,9 @@ mod tests {
         "In This Moment",
     ];
 
+    /// The albums of Josh Woodward's three songs; the other three are singles.
+    const ALBUMS: [&str; 3] = ["The Beautiful Machine", "The Wake", "Not Quite Connected"];
+
     fn demo() -> Fixtures {
         Fixtures::load_set(FixtureSet::Demo).expect("demo fixtures")
     }
@@ -602,12 +641,15 @@ mod tests {
         assert!(home.shelves.len() >= 3, "Home looks full");
         for shelf in &home.shelves {
             for item in &shelf.items {
-                let title = match item {
-                    HomeItem::Track(t) => &t.title,
-                    HomeItem::Album(a) => &a.title,
+                let (title, known) = match item {
+                    HomeItem::Track(t) => (&t.title, TITLES.contains(&t.title.as_str())),
+                    HomeItem::Album(a) if a.single => {
+                        (&a.title, TITLES.contains(&a.title.as_str()))
+                    }
+                    HomeItem::Album(a) => (&a.title, ALBUMS.contains(&a.title.as_str())),
                     HomeItem::Playlist(_) | HomeItem::Artist(_) => continue,
                 };
-                assert!(TITLES.contains(&title.as_str()), "{title:?} on Home");
+                assert!(known, "{title:?} on Home");
             }
         }
     }
@@ -641,6 +683,28 @@ mod tests {
         assert!(n > 10);
     }
 
+    /// The songs' lengths and albums are the whole releases', as the website plays them.
+    #[test]
+    fn a_demo_song_should_have_its_releases_length_album_and_year() {
+        let f = demo();
+        let song = f
+            .track(&id("invisible-light"))
+            .expect("read")
+            .expect("track");
+        assert_eq!(song.duration, Some(Duration::from_millis(250_898)));
+        let album = song.album.expect("album");
+        assert_eq!(album.title, "The Wake");
+        let page = f.album(&album.id).expect("album page");
+        assert_eq!(page.summary.year.as_deref(), Some("2012"));
+        assert!(!page.summary.single);
+        assert_eq!(page.tracks[0].title, "Invisible Light");
+
+        let single = f.track(&id("origami")).expect("read").expect("track");
+        let single = single.album.expect("single");
+        assert_eq!(single.title, "Origami");
+        assert!(f.album(&single.id).expect("single page").summary.single);
+    }
+
     #[test]
     fn the_demo_account_should_be_a_plain_listener_without_a_photo() {
         let info = demo().account_info().expect("account");
@@ -667,8 +731,8 @@ mod tests {
             .demo_lyrics(&id("california-lullabye"))
             .expect("read")
             .expect("lyrics");
-        assert_eq!(lines[0].text, "But distance lost its fight");
-        assert_eq!(lines[0].start, Duration::from_millis(700));
+        assert_eq!(lines[0].text, "The skies are cold and gray");
+        assert_eq!(lines[0].start, Duration::from_millis(22_900));
         assert!(credit.contains("Josh Woodward"));
 
         let found = f.demo_lyrics(&id("watching-seabirds-soar")).expect("read");

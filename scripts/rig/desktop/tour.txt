@@ -5,7 +5,7 @@
 startup
 wait 2500
 # Home's cards that open a page, counted across its shelves: 0-2 are "Mixed for you"'s
-# playlists, 3 the first of "Singles for you" (an album page).
+# playlists, 3 the first of "Albums and singles for you" (a single's page).
 open-card 3
 wait 2500
 back

@@ -5,40 +5,43 @@
       "slug": "california-lullabye",
       "title": "California Lullabye",
       "artist": "Josh Woodward",
-      "duration_ms": 54500,
+      "album": { "title": "The Beautiful Machine", "year": "2014" },
+      "duration_ms": 253780,
       "lyrics_credit": "Lyrics: Josh Woodward, CC BY 4.0"
     },
     {
       "slug": "invisible-light",
       "title": "Invisible Light",
       "artist": "Josh Woodward",
-      "duration_ms": 59900,
+      "album": { "title": "The Wake", "year": "2012" },
+      "duration_ms": 250898,
       "lyrics_credit": "Lyrics: Josh Woodward, CC BY 4.0"
     },
     {
       "slug": "she-dreams-in-blue",
       "title": "She Dreams in Blue",
       "artist": "Josh Woodward",
-      "duration_ms": 60500,
+      "album": { "title": "Not Quite Connected", "year": "2007" },
+      "duration_ms": 317287,
       "lyrics_credit": "Lyrics: Josh Woodward, CC BY 4.0"
     },
     {
       "slug": "watching-seabirds-soar",
       "title": "Watching Seabirds Soar (Harmony)",
       "artist": "DoKashiteru feat. Snowflake",
-      "duration_ms": 58300
+      "duration_ms": 219715
     },
     {
       "slug": "origami",
       "title": "Origami",
       "artist": "Scott Buckley",
-      "duration_ms": 56000
+      "duration_ms": 189230
     },
     {
       "slug": "in-this-moment",
       "title": "In This Moment",
       "artist": "Scott Buckley",
-      "duration_ms": 56000
+      "duration_ms": 199509
     }
   ],
   "playlists": [
@@ -104,8 +107,8 @@
       "tracks": ["she-dreams-in-blue", "origami", "watching-seabirds-soar", "in-this-moment", "invisible-light", "california-lullabye"]
     },
     {
-      "title": "Singles for you",
-      "singles": ["in-this-moment", "she-dreams-in-blue", "watching-seabirds-soar", "california-lullabye", "origami", "invisible-light"]
+      "title": "Albums and singles for you",
+      "releases": ["in-this-moment", "she-dreams-in-blue", "watching-seabirds-soar", "california-lullabye", "origami", "invisible-light"]
     },
     {
       "title": "Playlists to try",

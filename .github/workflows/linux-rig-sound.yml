@@ -88,8 +88,8 @@ jobs:
 
       - name: Play and record
         run: |
-          # The track's length, from the demo fixtures.
-          seconds=$(python3 -c 'import json; t = json.load(open("crates/controller/fixtures/demo/demo.json"))["tracks"]; print(next(x["duration_ms"] for x in t if x["slug"] == "invisible-light") / 1000)')
+          # The clip's length (scripts/rig/audio/README.md), not the demo fixtures' whole song.
+          seconds=59.9
           dbus-run-session -- bash scripts/rig/sound/run.sh "$SERVER" \
             target/release/examples/play_file "$TRACK" "$RUNNER_TEMP/rig-sound" "$seconds"
 
