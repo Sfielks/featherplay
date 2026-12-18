@@ -3,14 +3,15 @@
 // argument. featherplay's column is the app's own floating glass, tinted by the playing song as
 // the window and the capsule are, rising above and below the panel with the mark at its head;
 // its figures larger, the other two columns quieter. Where a row compares (memory, CPU,
-// processes, download) each figure has a bar drawn to scale against the row's largest, so 56 MB
+// processes, download) each figure has a bar drawn to scale against the row's largest, so 51 MB
 // against 798 and 988 shows as a sliver against two long bars; a range of processes is solid to
 // its fewest and fainter to its most. The rows only featherplay has stay figures, and come last
-// beside the line that says so. The first row leads at a larger size. Every value comes from
-// src/data/numbers.ts and is in the HTML; the bars are decoration (hidden from assistive
-// technology); the method page says how each was measured. On a phone each measure is a small
-// table of its own, each figure labelled, with its bar.
-import { figures, timings, valueOf, type Metric } from "../../data/numbers";
+// beside the line that says so (click to sound is 0.8.0's, and its note says so). The first row
+// leads at a larger size. Every value comes from src/data/numbers.ts and is in the HTML; the
+// bars are decoration (hidden from assistive technology); the method page says how each was
+// measured. On a phone each measure is a small table of its own, each figure labelled, with its
+// bar.
+import { clicksFrom, figures, timings, valueOf, type Metric } from "../../data/numbers";
 import { figureText, NOT_MEASURED } from "../../data/format";
 import { release } from "../../data/release";
 import Note from "../Note.astro";
@@ -36,7 +37,7 @@ const rows: { metric: Metric; title: string; note: string; lead?: boolean }[] = 
   {
     metric: "clickToSoundS",
     title: "Click to sound",
-    note: `From clicking a song’s play button to its first sound. Median of ${timings.clickToSoundS.n} clicks (${span(timings.clickToSoundS)}).`,
+    note: `From clicking a song’s play button to its first sound. Median of ${timings.clickToSoundS.n} clicks (${span(timings.clickToSoundS)}), measured with featherplay ${clicksFrom.version} on ${clicksFrom.date}.`,
   },
 ];
 const [ours, ...others] = figures;
@@ -72,7 +73,7 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
   <div class="sec-head">
     <h2 id="light-title" class="t-title">Light, and it shows</h2>
     <p class="t-lede ink2">
-      Measured on one Windows PC: featherplay {ours.version} on 27 November 2026, drawing with the graphics card as it does by
+      Measured on one Windows PC: featherplay {ours.version} on 18 December 2026, drawing with the graphics card as it does by
       default, Pear Desktop and Edge on 1 November. Lower is better on every row.
     </p>
   </div>

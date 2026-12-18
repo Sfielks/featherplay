@@ -6,13 +6,15 @@
 // The PC: 16 logical processors, a 3840 x 2160 display at 150 % scaling (240 Hz). With the
 // graphics card, featherplay's memory depends on the window's size (its screen buffers alone are
 // about 32 MB each at 4K), so a smaller display uses less.
-// - featherplay: 0.8.0 on 27 November 2026 (15:42 to 16:51), a release build of its code with
-//   the build keys, built on the measuring PC, not the release's own exe; three runs, the
-//   median, by 0.4.0's method, in its default mode (drawing with the graphics card). Its two
-//   timings too (start to music playing, click to sound), which only featherplay has: Pear
-//   Desktop and Edge weren't part of that measurement. The processor mode, measured beside it,
-//   is `processorMode`, beside the table. The one run with the sound features on
-//   (withProcessing) is 0.2.0's, of 9 November, and wasn't repeated.
+// - featherplay: 0.11.0 on 18 December 2026 (00:13 to 03:00), a release build of the release's
+//   code with the build keys, built on the measuring PC, not the release's own exe; three runs,
+//   the median, by 0.4.0's method, in its default mode (drawing with the graphics card). Its
+//   start to music playing too, which only featherplay has: Pear Desktop and Edge weren't part
+//   of that measurement. Click to sound, featherplay's other timing, wasn't measured again: it
+//   is 0.8.0's, of 27 November (`clicksFrom`), and the page says so wherever it shows it. The
+//   processor mode, one run measured beside it, is `processorMode`, beside the table. The one
+//   run with the sound features on (withProcessing) is 0.2.0's, of 9 November, and wasn't
+//   repeated.
 // - Pear Desktop and Edge: the final measurement of 1 November 2026 (19:07 to 19:58), not
 //   repeated.
 // Every figure names the files it came from, by their path inside the measurement write-ups,
@@ -83,17 +85,24 @@ const runs = (playing: string, paused: string): Record<Metric, string | null> =>
   clickToSoundS: null,
   downloadMB: FINAL,
 });
-// The write-ups: their samples in csv/ (the median of the runs is used). 0.8.0's set of
-// 27 November holds the figures: gpu-1, -2 and -3 (the default mode), interleaved with cpu-1,
-// -2 and -3 (the processor mode) and two runs of 0.7.0 for comparison, which aren't used.
-// 0.2.0's set has the one run with the sound features on.
+// The write-ups: their samples in csv/ (the median of the runs is used). 0.11.0's set of
+// 18 December holds the figures: grc-1, -2 and -3 (the default mode), crc-1 (the processor
+// mode), home-rc-1, -2 and -3 (the window shown), two sets of starts (start and start3), each
+// interleaved with the same runs of 0.10.2 for comparison, which aren't used. 0.8.0's set of
+// 27 November has the clicks; 0.2.0's the one run with the sound features on.
+const V0110 = `${M}final-1214b/`;
+const RUNS = "grc-{1,2,3}";
 const V080 = `${M}final-1127b/`;
-const RUNS = "gpu-{1,2,3}";
 const V020 = `${M}final-0.2.0/`;
 
-/** featherplay's two timings in detail: the median, the range, and how many. */
+/** Click to sound wasn't measured for 0.11.0: its figures are this measurement's. */
+export const clicksFrom = { version: "0.8.0", date: "27 November" };
+
+/** featherplay's two timings in detail: the median, the range, and how many. The starts are
+ *  0.11.0's (two sets of six warm starts, each after one not counted, pooled); the clicks and
+ *  everything under them are 0.8.0's (`clicksFrom`). */
 export const timings = {
-  startToSoundS: { median: 0.312, min: 0.308, max: 0.33, n: 6 },
+  startToSoundS: { median: 0.177, min: 0.155, max: 0.262, n: 12 },
   clickToSoundS: { median: 0.026, min: 0.001, max: 0.371, n: 12 },
   /** Clicks on a song the pointer rested on first, and clicks straight away (6 each). */
   hovered: { median: 0.005, min: 0.001, max: 0.01, n: 6 },
@@ -105,28 +114,28 @@ export const timings = {
   cold: { median: 0.27, min: 0.27, max: 0.27, n: 1 },
 };
 
-/** featherplay's processor mode (Settings › Window › Performance), measured the same afternoon
- *  in the same way, three runs interleaved with the default mode's: beside the table, not in
- *  it. Memory, and CPU in cycles, while playing and paused; the shown window's figures are
- *  `shownWindow`'s. */
+/** featherplay's processor mode (Settings › Window › Performance), measured the same night in
+ *  the same way, one run (n=1) after the default mode's: beside the table, not in it. Memory
+ *  (20.5 and 19.6 MB), and CPU in cycles (0.0513 and 0.0022%), while playing and paused. */
 export const processorMode = {
-  memoryMB: 30,
-  memoryPausedMB: 30,
-  cpuPlayingPct: 0.048,
+  memoryMB: 21,
+  memoryPausedMB: 20,
+  cpuPlayingPct: 0.051,
   cpuPausedPct: 0.002,
-  source: `${V080}csv/cpu-{1,2,3}-playing.csv`,
+  source: `${V0110}csv/crc-1-playing.csv`,
 };
 
 /** Memory while playing from 40 s after minimising, once the default mode has let go of the
- *  graphics card's memory (30 s after): the median of the same three runs. */
-export const settledMemoryMB = { gpu: 44.6, processor: 29.7 };
+ *  graphics card's memory (30 s after): the median of the three runs, and the processor's one. */
+export const settledMemoryMB = { gpu: 39.6, processor: 19.9 };
 
-/** The window shown on Home, playing, for 60 s (three runs each, the median): not part of the
- *  comparison, which is minimised. Task Manager's memory is the private working set. */
+/** The window shown on Home, playing, for 60 s (three runs, the median), drawing with the
+ *  graphics card: not part of the comparison, which is minimised. Task Manager's memory is the
+ *  private working set (132.2 MB); the graphics card's is its dedicated memory (102.9 MB). The
+ *  processor mode wasn't measured shown this time. */
 export const shownWindow = {
-  gpu: { taskManagerMB: 154, gpuMB: 117 },
-  processor: { taskManagerMB: 57, gpuMB: 0 },
-  source: `${V080}csv/shown-{gpu,cpu}-{1,2,3}.csv`,
+  gpu: { taskManagerMB: 132, gpuMB: 103 },
+  source: `${V0110}csv/home-rc-{1,2,3}.csv`,
 };
 
 /** One extra run of 0.2.0 with the sound features on (Equalizer Bass, Even out loudness Light,
@@ -143,25 +152,28 @@ export const figures: Figure[] = [
     app: "featherplay",
     // The version measured (the README's table says the same), drawing with the graphics card,
     // its default. Only the download is release.ts's.
-    version: "0.8.0",
-    memoryMB: 56,
-    memoryPausedMB: 45,
-    // In processor cycles (0.0485 to 0.0492%); the charged CPU time read 0.031%, too noisy.
-    cpuPlayingPct: 0.049,
+    version: "0.11.0",
+    // 50.5 MB (50.1 to 50.8) and 39.3 MB (38.9 to 39.4).
+    memoryMB: 51,
+    memoryPausedMB: 39,
+    // In processor cycles (0.0504%, 0.0479 to 0.0515); the charged CPU time read 0.045 to
+    // 0.060%, too noisy.
+    cpuPlayingPct: 0.05,
     cpuPausedPct: 0.002,
     processes: { min: 1, max: 1 },
     startToSoundS: timings.startToSoundS.median,
+    // 0.8.0's (clicksFrom): not measured again.
     clickToSoundS: timings.clickToSoundS.median,
     // The installer (release.ts, the current release's); the portable exe is the other option.
     downloadMB: release.installer!.sizeMB!,
     download: "the installer",
     sources: {
-      memoryMB: `${V080}csv/${RUNS}-playing.csv`,
-      memoryPausedMB: `${V080}csv/${RUNS}-paused.csv`,
-      cpuPlayingPct: `${V080}csv/${RUNS}-playing.csv`,
-      cpuPausedPct: `${V080}csv/${RUNS}-paused.csv`,
-      processes: `${V080}csv/${RUNS}-playing.csv`,
-      startToSoundS: `${V080}csv/start-gpu-to-sound.csv`,
+      memoryMB: `${V0110}csv/${RUNS}-playing.csv`,
+      memoryPausedMB: `${V0110}csv/${RUNS}-paused.csv`,
+      cpuPlayingPct: `${V0110}csv/${RUNS}-playing.csv`,
+      cpuPausedPct: `${V0110}csv/${RUNS}-paused.csv`,
+      processes: `${V0110}csv/${RUNS}-playing.csv`,
+      startToSoundS: `${V0110}csv/start{,3}-rc-to-sound.csv`,
       clickToSoundS: `${V080}csv/clicks-gpu-{A,B}.csv`,
       downloadMB: `The v${release.version} release's files`,
     },
