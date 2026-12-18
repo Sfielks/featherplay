@@ -1,7 +1,7 @@
 //! Now playing page (ui/pages/now_playing.slint). The track itself comes
 //! from the `Player` global (`bar.rs`) and the Up next tab from `QueueData`
 //! (`queue_panel.rs`); this module fills the large cover, the album's year and the Related
-//! tab, and opens the song menu for the current track.
+//! tab, and opens the song menu for the current and related tracks.
 //!
 //! Requests stay small: Related is the current track's radio, fetched once per track when
 //! the tab is shown, or once ahead of it when Home shows a short queue and something on
@@ -9,11 +9,12 @@
 //! album while the page is open. Results are kept, so reopening the page asks for nothing
 //! again.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
-use featherplay_core::model::{AlbumId, Track, TrackId};
+use featherplay_core::model::{AlbumId, LikeStatus, Track, TrackId};
 use featherplay_core::tr;
 use slint::{ComponentHandle, Image, Model, VecModel};
 
@@ -159,6 +160,8 @@ pub fn init(ctx: &Rc<Ctx>) {
         }
     });
     let c = ctx.clone();
+    data.on_related_menu(move |row, x, y, top| show_related_menu(&c, row, x, y, top));
+    let c = ctx.clone();
     data.on_more(move |x, y, top| show_menu(&c, x, y, top));
     let c = ctx.clone();
     data.on_cover_wide_changed(move || {
@@ -192,6 +195,31 @@ pub(crate) fn with_related<R>(id: &TrackId, f: impl FnOnce(&[Track]) -> R) -> R 
             .and_then(Option::as_deref)
             .unwrap_or_default())
     })
+}
+
+/// Remember only the requested song, keeping the row's cover and any newer rating.
+fn show_related_menu(ctx: &Ctx, mut row: TrackRow, x: f32, y: f32, top: f32) {
+    let Some(ui) = ctx.window() else { return };
+    if row.id.is_empty() {
+        return;
+    }
+    let rating = ctx.with_player(|s| {
+        let seed = s?.current.as_ref()?;
+        with_related(&seed.id, |tracks| {
+            let track = tracks.iter().find(|t| t.id.0 == row.id.as_str())?;
+            let mut song = Cow::Borrowed(track);
+            if let Some(like) = song_menu::like_of(&track.id)
+                && like != track.like
+            {
+                song.to_mut().like = like;
+            }
+            song_menu::remember([song.as_ref()]);
+            Some(song.like)
+        })
+    });
+    let Some(rating) = rating else { return };
+    row.liked = rating == LikeStatus::Like;
+    ui.global::<SongMenu>().invoke_show(row, x, y, top);
 }
 
 /// Plays the current song's related tracks from `start`, as a radio of the song: the Related

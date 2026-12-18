@@ -1,19 +1,27 @@
 //! The buttons track rows show on hover work, on the offscreen platform (no window is
 //! shown): ⋯ opens the song menu and the heart likes an unliked row. `TrackListRow` on the
-//! album page, `SongListRow` on a playlist.
+//! album page, `SongListRow` on a playlist and `SongRow` in both Related panels.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use featherplay::controller::{Action, QueueAction};
 use featherplay::offscreen;
+use featherplay::snapshot::Scene;
 use featherplay::ui::{
-    AlbumData, AppWindow, Nav, PageKind, PlaylistData, SongMenu, Theme, TrackRow,
+    AlbumData, AppWindow, Frame, Nav, NowPlayingData, PageKind, PlaylistData, QueueData, SongMenu,
+    Theme, TrackRow,
 };
+use featherplay::{queue_panel, song_menu};
+use featherplay_controller::catalog::Source;
+use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+use featherplay_core::model::LikeStatus;
 use slint::platform::PointerEventButton;
-use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
+use slint::{ComponentHandle, LogicalPosition, Model, ModelRc, VecModel};
 
 use crate::support::label::{self, LogicalRect};
-use crate::support::{click_with, point};
+use crate::support::{click, click_with, point};
 
 fn rows() -> ModelRc<TrackRow> {
     let rows: Vec<TrackRow> = ["a", "b", "c"]
@@ -126,4 +134,109 @@ fn more_and_heart_buttons_work() {
     playlist.on_like(move |i| l.set(i));
     more_opens_the_menu(w, &menu, "playlist (SongListRow)", true);
     heart_likes(w, &liked, "playlist (SongListRow)", true);
+}
+
+fn related_menu(page: &str) {
+    let scene = Scene::new(1280, 960, true, false).expect("scene");
+    scene.play(false).expect("player");
+    scene.open(page).expect("page");
+    let ui = &scene.ui;
+    ui.global::<Frame>().set_queue_open(page != "now-playing");
+    ui.show().expect("show");
+    scene.settle();
+
+    // Scene plays the entire fixture radio and Home remembers songs too. Give Related
+    // the other set so neither Up next nor a page can supply the song to the menu.
+    let catalog = &scene.ctx.catalog;
+    let set = if catalog.fixtures().expect("fixtures").is_demo() {
+        FixtureSet::Recorded
+    } else {
+        FixtureSet::Demo
+    };
+    let fixtures = Fixtures::load_set(set).expect("related fixtures");
+    let mut expected = fixtures.radio().expect("radio").remove(1);
+    catalog.set(Source::Fixtures(Arc::new(fixtures)));
+    let data = ui.global::<NowPlayingData>();
+    data.set_tab(1);
+    data.invoke_tab_selected(1);
+    scene.settle();
+    let row = data.get_related().row_data(1).expect("second related song");
+    assert_eq!(row.id, expected.id.0.as_str());
+    assert!(queue_panel::upcoming_track(&row.id).is_none());
+    assert!(song_menu::find(&row.id).is_none());
+
+    let w = ui.window();
+    let menu = ui.global::<SongMenu>();
+    let name = format!("{}, {}", row.title, row.artist);
+    scene.take_actions();
+    click_with(w, label::centre(w, &name), PointerEventButton::Right);
+    scene.settle();
+    assert!(menu.get_open());
+    assert_eq!(menu.get_track().id, row.id);
+    assert_eq!(menu.get_queue_index(), -1);
+    let first = data.get_related().row_data(0).unwrap();
+    assert!(song_menu::find(&first.id).is_none());
+    label::click(w, "Play next");
+    let actions = scene.take_actions();
+    assert!(!actions.iter().any(|a| matches!(a, Action::Queue(_))));
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::PlayNext(t) if t == &expected))
+    );
+
+    // The cached radio still has the old rating when the menu opens again.
+    expected.like = if row.liked {
+        LikeStatus::Dislike
+    } else {
+        LikeStatus::Like
+    };
+    song_menu::remember_rating(&expected.id, expected.like);
+    let bounds = label::rect(&label::find(w, &name).expect("related row"));
+    let more = hover_button(w, bounds, "More").center();
+    click(w, LogicalPosition::new(more.x, more.y));
+    scene.settle();
+    assert!(menu.get_open());
+    assert_eq!(menu.get_track().id, row.id);
+    assert_eq!(menu.get_queue_index(), -1);
+    assert_eq!(menu.get_track().liked, !row.liked);
+    label::click(w, "Add to queue");
+    let actions = scene.take_actions();
+    assert!(!actions.iter().any(|a| matches!(a, Action::Queue(_))));
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::AddToQueue(t) if t == &expected))
+    );
+
+    // Both the row and its cover still play the radio from the selected song.
+    for target in [name, format!("Play {}", row.title)] {
+        label::click(w, &target);
+        assert!(!menu.get_open());
+        assert!(scene.take_actions().iter().any(|a| matches!(
+            a,
+            Action::Queue(QueueAction::PlayFrom { tracks, start: 1, radio: true, .. })
+                if tracks[1].id == expected.id
+        )));
+    }
+
+    // Even a valid queue id is stale here. A remembered song also needs a current seed.
+    let other = ui.global::<QueueData>().get_upcoming().row_data(0).unwrap();
+    data.invoke_related_menu(other, 0.0, 0.0, 0.0);
+    assert!(!menu.get_open());
+    data.invoke_related_menu(TrackRow::default(), 0.0, 0.0, 0.0);
+    assert!(!menu.get_open());
+    scene.play(true).expect("idle");
+    data.invoke_related_menu(row, 0.0, 0.0, 0.0);
+    assert!(!menu.get_open());
+}
+
+#[test]
+fn related_menu_on_now_playing() {
+    related_menu("now-playing");
+}
+
+#[test]
+fn related_menu_in_the_side_panel() {
+    related_menu("settings");
 }
