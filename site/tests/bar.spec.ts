@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { laidOut, wake } from "./helpers";
 import { problems, settled, waitSettled, WIDTHS } from "./check";
+import { songs } from "../src/data/songs";
+import { esc, opening } from "./set";
 
 // The bar: docked at the top, one floating capsule once the page moves; two states and nothing
 // in between, its parts never on top of each other at any width (the owner's report on
@@ -114,8 +116,9 @@ test("the capsule's song opens its flyout: the media keys and the six songs; Esc
   expect(f.x).toBeGreaterThanOrEqual(0);
   expect(f.x + f.width).toBeLessThanOrEqual(1440);
   expect(f.y).toBeGreaterThanOrEqual(60);
-  await fly.getByRole("button", { name: /君の知らない物語/ }).click();
-  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("君の知らない物語");
+  const pick = songs.at(-2)!;
+  await fly.getByRole("button", { name: new RegExp(esc(pick.title)) }).click();
+  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText(pick.title);
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await fly.getByRole("button", { name: "Pause" }).focus();
   await page.keyboard.press("Escape");
@@ -290,7 +293,7 @@ test("a right-click on the empty desk opens the app's menu: the arrow keys move 
   await expect(menu.getByRole("menuitem", { name: "Next song" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
-  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText("ray");
+  await expect(page.locator("[data-window] [data-bar-title]")).toHaveText(songs[songs.indexOf(opening) + 1].title);
   await page.mouse.click(spot.x, spot.y, { button: "right" });
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");

@@ -57,7 +57,7 @@ test("until a theme is picked the window follows the page, and can go back to it
 test("picking a cover plays that song and the page glow follows", async ({ page }) => {
   await open(page);
   const section = page.locator("#yours");
-  const song = songs.find((s) => s.id === "ex-otogibanashi")!;
+  const song = songs.at(-1)!;
   await section.getByRole("radio", { name: song.title }).check();
   await expect(replica(page)).toHaveAttribute("data-song", song.id);
   await expect(replica(page)).toHaveAttribute("data-playing", "true");
@@ -68,9 +68,10 @@ test("picking a cover plays that song and the page glow follows", async ({ page 
   expect(await replica(page).evaluate((r) => r.clientWidth)).toBe(480);
   // The picker shows what's playing, whoever started it: a cover for each song.
   await expect(section.locator('input[name="yours-song"]')).toHaveCount(6);
-  await page.evaluate(() => document.querySelector<HTMLElement>('[data-window] [data-play="kimi-no-shiranai-monogatari"]')?.click());
-  await expect(replica(page)).toHaveAttribute("data-song", "kimi-no-shiranai-monogatari");
-  await expect(section.getByRole("radio", { name: "君の知らない物語" })).toBeChecked();
+  const other = songs.at(-2)!;
+  await page.evaluate((id) => document.querySelector<HTMLElement>(`[data-window] [data-play="${id}"]`)?.click(), other.id);
+  await expect(replica(page)).toHaveAttribute("data-song", other.id);
+  await expect(section.getByRole("radio", { name: other.title })).toBeChecked();
 });
 
 test("the controls work from the keyboard", async ({ page }) => {
