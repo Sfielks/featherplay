@@ -6,6 +6,22 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Listen together: a guest who presses Play while the host is paused stays in the room.**
+  Before, the press played the room's song for that guest alone and quietly stopped following
+  the host, so none of the host's next songs reached them (the bar still showed the room's
+  controls). Now, in a room only the host controls, the guest is told that only the host can
+  play and stays with the room. Where everyone controls, the press plays the room for everyone.
+- **Listen together: a guest who isn't following gets covers** for the room's songs they play
+  on (their own pause or music).
+- **Listen together: a song whose title holds many emoji reaches the guests**: the host's state
+  is cut to fit the relay's limit, which refused it before.
+- **Listen together's log lines tell a room's story** without codes, names or addresses: the
+  connection, who came and went (by count), each state the host sends, and what a guest did
+  with each state or why it ignored it. A connection that fails no longer writes the room's
+  address (with its code and token) to the log.
+
 ## [0.11.0] - 2026-12-18
 
 ### Added

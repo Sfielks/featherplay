@@ -6,7 +6,8 @@
 //! queued behind it, and seeks when it drifts more than `DRIFT` from where the host is now
 //! (`catching_up` until it's back within `SETTLED`). A guest's Pause pauses only them, and
 //! Catch up follows the host again; Next, Previous and seeking go to the host when the room
-//! lets everyone control, and do nothing otherwise. Picking other music stops following too.
+//! lets everyone control, and do nothing otherwise, as does Play while the host is paused
+//! (the guest keeps following). Picking other music stops following too.
 //!
 //! In a room a guest's timing settings follow the room: speed, skip silence and crossfade
 //! are off, autoplay doesn't run past the host's queue, and SponsorBlock doesn't skip (the

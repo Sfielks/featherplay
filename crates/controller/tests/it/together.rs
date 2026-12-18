@@ -947,9 +947,9 @@ async fn paused_room_of_two(
         guest
             .view()
             .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
-            && guest.state().is_some_and(|s| {
-                !s.playing && s.current.is_some_and(|t| t.id.0 == "songAAAA001")
-            })
+            && guest
+                .state()
+                .is_some_and(|s| !s.playing && s.current.is_some_and(|t| t.id.0 == "songAAAA001"))
     })
     .await;
     (host, guest)
@@ -1015,9 +1015,10 @@ async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
     .await;
 
     guest.send(Action::Toggle);
-    wait_until("the host playing at the guest's press, the guest with it", || {
-        host.state().is_some_and(|s| s.playing) && in_step(&host, &guest)
-    })
+    wait_until(
+        "the host playing at the guest's press, the guest with it",
+        || host.state().is_some_and(|s| s.playing) && in_step(&host, &guest),
+    )
     .await;
     assert!(guest.view().unwrap().following);
     host.quit().await;

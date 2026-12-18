@@ -636,12 +636,17 @@ featherplay. Three parts:
   load or Up next waits on the same one-off timer, which each check sets again or clears, so a
   room never keeps the 250 ms tick alive). While a guest, the
   speed, skip silence, crossfade, autoplay and SponsorBlock follow the room
-  (`playback_prefs`). Unplayable songs: the counterpart, then a search, else sit it out; the
+  (`playback_prefs`). A guest's Pause pauses only them (Catch up follows again); their Play
+  while following a paused room is the room's (`together_press`): sent to the host as a
+  toggle when everyone controls, otherwise refused with "Only Alex can pause and skip", the
+  guest still following (played alone, it once left a guest on the room's song following none
+  of the host's next ones). The state is cut to the relay's limit counted in UTF-16 units
+  (`state_message`), as the relay measures it. Unplayable songs: the counterpart, then a search, else sit it out; the
   host skips one only when its room says so and more than half of the guests can't play it
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
   (`suggest_lock`). The room's Up next carries no covers (`room_track`), so a guest playing on
-  alone (the room lost or ended) looks the coverless songs up by id, the current one and the
-  next as they come (`together_fill`, `Input::FillDetails`), never while the room is open.
+  alone (the room lost or ended, or not following it) looks the coverless songs up by id, the current one and the
+  next as they come (`together_fill`, `Input::FillDetails`), never while following an open room.
   When the host's connection drops, the relay says how long it waits
   (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment
   (`host_due`). A connection of its own that drops is tried again quickly for `RECONNECT`
@@ -652,7 +657,12 @@ featherplay. Three parts:
   the room is left or tried again sees its outbox closed and doesn't connect. A host leaving
   while it isn't connected says so on a socket of its own (`together_leave_alone`), so the
   guests' room ends then rather than after the relay's wait for the host, and quitting waits
-  up to `LEAVE_WAIT` (1.5 s, after the saves) for the leave to go out (`together_left`). The test `tests/it/together.rs` runs two controllers in one room on a
+  up to `LEAVE_WAIT` (1.5 s, after the saves) for the leave to go out (`together_left`). The
+  log (`listen together: ...`) tells a room's story with video ids and counts only, never a
+  code, token or name: the connection opening, closing or lost, the welcome (host or guest, how
+  many, the room's state), who came and went by count, each state the host sends, each state a
+  guest hears with what it did (`together_follow`'s answer: loads, seeks, plays, in step) or
+  why it ignored it (not following, sitting out, lost), and a guest's presses. The test `tests/it/together.rs` runs two controllers in one room on a
   stand-in relay (hyper's upgrade and the socket's own frames, `relay_side`, feature
   `test-support`).
 - **Join links** (`apps/featherplay/src/instance.rs`): the Windows installer registers
