@@ -76,13 +76,18 @@ fn engine_crossfade_holds_no_third_ring() {
     // The track after next, asked for as soon as the new one starts, waits for the fade.
     engine.preload(local("silence-ends.m4a"));
     wait_event(&events, Duration::from_secs(1), crate::AudioEvent::Started);
-    std::thread::sleep(Duration::from_millis(80));
-    assert_eq!(crate::voice::rings(), 2);
+    // Watched through the fade until the next track's ring is in, rather than counted once
+    // mid-fade: on a slow runner `Started` can arrive when the fade is already over.
+    let mut most = 0;
     wait_until(
         Duration::from_secs(2),
-        || engine.sources() == 1 && engine.preloaded_ready(),
+        || {
+            most = most.max(crate::voice::rings());
+            engine.sources() == 1 && engine.preloaded_ready()
+        },
         "the old ring went, the next one came",
     );
+    assert!(most <= 2, "{most} rings at once");
     assert_eq!(engine.sources(), 1);
     assert_eq!(
         crate::voice::rings(),
