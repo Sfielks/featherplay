@@ -44,4 +44,5 @@ report per guest per song, drops reports for any other song, and tells the host 
 the room's guests reported (`reports`, `guests`); the host's app skips only when more than half
 did, so one guest can't skip songs for everyone and sits the song out instead.
 
-Deploying needs the owner's yes.
+It runs at `wss://together.featherplay.candygoogy.dev` (`npx wrangler deploy`, a custom domain on the
+site's zone), the address the app connects to. Deploying needs the owner's yes.

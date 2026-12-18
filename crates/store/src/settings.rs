@@ -1136,8 +1136,7 @@ fn keep_missing(ours: &mut toml::Table, theirs: toml::Table) {
 }
 
 impl Settings {
-    /// Listen together's relay until the owner picks the final address (proposed; not
-    /// deployed yet).
+    /// Listen together's relay (`relay/`, deployed at this address since 0.11.0).
     pub const LISTEN_TOGETHER_RELAY: &str = "wss://together.featherplay.candygoogy.dev";
 
     /// The local API's default port: Pear Desktop's API Server's, so tools made for it find

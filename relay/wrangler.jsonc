@@ -4,6 +4,9 @@
   // featherplay apps in it. No audio, no accounts. Deploying it needs the owner's yes.
   "name": "featherplay-relay",
   "main": "src/index.ts",
+  // The address the app connects to (Settings::LISTEN_TOGETHER_RELAY); no workers.dev address.
+  "routes": [{ "pattern": "together.featherplay.candygoogy.dev", "custom_domain": true }],
+  "workers_dev": false,
   // From 2026-04-07 the runtime answers a close frame itself (web_socket_auto_reply_to_close).
   "compatibility_date": "2026-12-01",
   // Nothing is logged: no request logs, no traces. Cloudflare's own request counts stay.
