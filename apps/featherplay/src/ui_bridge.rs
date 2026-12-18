@@ -87,7 +87,7 @@ pub fn to_rows_after<T: Borrow<Track>>(tracks: &[T], base: usize) -> Vec<TrackRo
 }
 
 /// A catalogue page id. Imported listens can have a name in place of an album id.
-fn page_id(id: &str) -> Option<&str> {
+pub(crate) fn page_id(id: &str) -> Option<&str> {
     let id = id.trim();
     (!id.is_empty() && !id.starts_with(NAMED)).then_some(id)
 }
@@ -143,6 +143,12 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
         kind: ItemKind::Album,
         title: shown(&a.title),
         subtitle: shown(&album_subtitle(a)),
+        artist_id: a
+            .artists
+            .iter()
+            .find_map(|artist| page_id(&artist.id.as_ref()?.0))
+            .map(SharedString::from)
+            .unwrap_or_default(),
         cover: Default::default(),
         round: false,
     }
@@ -154,6 +160,7 @@ pub fn artist_card(a: &ArtistSummary) -> CardItem {
         kind: ItemKind::Artist,
         title: shown(&a.name),
         subtitle: tr!("Artist").into(),
+        artist_id: Default::default(),
         cover: Default::default(),
         round: true,
     }
@@ -193,6 +200,7 @@ pub fn playlist_card(p: &PlaylistSummary) -> CardItem {
         kind: ItemKind::Playlist,
         title: shown(&p.title),
         subtitle: shown(&playlist_subtitle(p)),
+        artist_id: Default::default(),
         cover: Default::default(),
         round: false,
     }
@@ -210,6 +218,7 @@ pub fn home_card(item: &HomeItem) -> CardItem {
             kind: ItemKind::Song,
             title: shown(&t.display_title()),
             subtitle: shown_artists(&t.artists),
+            artist_id: Default::default(),
             cover: Default::default(),
             round: false,
         },

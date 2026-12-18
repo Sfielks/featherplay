@@ -459,6 +459,7 @@ fn show_shortcuts(ctx: &Ctx, visit: bool) {
             kind: sidebar::item_kind(t.entry.kind),
             title: shown(&t.entry.title),
             subtitle: shown(&crate::library_list::subtitle(&t.entry)),
+            artist_id: Default::default(),
             cover: Default::default(),
             round: t.entry.kind == crate::library_list::Kind::Artist,
         }))
