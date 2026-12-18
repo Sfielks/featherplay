@@ -323,19 +323,25 @@ test.describe("the desk", () => {
     await expect(page.locator("[data-desk] [data-slot].fading.in")).toHaveCount(1);
     await page.waitForTimeout(400);
     // Frame by frame across the second change: the slot that takes the new song's tones comes in
-    // from out of sight, a little a frame (once it was repainted while still showing).
+    // from out of sight, a little a frame (once it was repainted while still showing). A little:
+    // no more than the 900 ms fade can move in the time since the last frame (its curve, ease,
+    // is 2.3 times its average speed at its steepest), with room; a slow frame on a busy machine
+    // is a larger step, not a cut.
     const cut = await page.evaluate(async () => {
       const slots = [...document.querySelectorAll<HTMLElement>("[data-desk] [data-slot]")];
       const bad: string[] = [];
       let last = -1;
+      let lastT = 0;
       document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click();
       for (let i = 0; i < 120; i++) {
-        await new Promise((r) => requestAnimationFrame(r));
+        const t = await new Promise<number>((r) => requestAnimationFrame(r));
         const s = slots.find((x) => x.dataset.key?.endsWith("#39A2AD"));
         if (!s) continue;
         const o = Number(getComputedStyle(s).opacity);
-        if (last < 0 ? o > 0.05 : o - last > 0.15) bad.push(`frame ${i}: ${last.toFixed(3)} to ${o.toFixed(3)}`);
+        const step = Math.max(0.15, (1.2 * 2.3 * (t - lastT)) / 900);
+        if (last < 0 ? o > 0.05 : o - last > step) bad.push(`frame ${i}: ${last.toFixed(3)} to ${o.toFixed(3)}${last < 0 ? "" : ` in ${Math.round(t - lastT)} ms`}`);
         last = o;
+        lastT = t;
       }
       return bad;
     });
