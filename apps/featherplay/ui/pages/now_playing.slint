@@ -106,6 +106,7 @@ export global NowPlayingData {
 
     callback tab-selected(int);
     callback play-related(int);
+    callback related-menu(TrackRow, length, length, length);
     // The song menu for the current track, at this point (window coordinates), ending at the
     // last one when it opens upward.
     callback more(length, length, length);
@@ -268,8 +269,10 @@ export component SideTabs inherits Rectangle {
                 height: parent.height - self.y - Theme.bar-clear;
                 for t[i] in NowPlayingData.related: SongRow {
                     track: t;
+                    menu: true;
                     clicked => { NowPlayingData.play-related(i); }
                     play => { NowPlayingData.play-related(i); }
+                    menu-requested(x, y, top) => { NowPlayingData.related-menu(t, x, y, top); }
                 }
             }
         }
