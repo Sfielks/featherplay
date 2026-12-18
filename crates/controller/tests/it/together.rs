@@ -914,6 +914,116 @@ async fn a_paused_room_leaves_no_state_behind() {
     guest.quit().await;
 }
 
+/// A host and a guest in one room on `relay`, the host's song paused before the guest joins
+/// (the guest's first load is a paused one), as in a room started on a paused song.
+async fn paused_room_of_two(
+    relay: &FakeRelay,
+    resolver: impl Fn() -> Arc<FakeResolver>,
+) -> (Side, Side) {
+    let host = Side::start("Ed", &relay.url, resolver()).await;
+    let guest = Side::start("Fa", &relay.url, resolver()).await;
+    host.send(Action::Together(TogetherAction::Start));
+    wait_until("the host's room open", || {
+        host.view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
+    })
+    .await;
+    host.send(Action::Play {
+        tracks: vec![song(1)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the host playing", || {
+        host.state().is_some_and(|s| s.audible)
+    })
+    .await;
+    host.send(Action::Toggle);
+    wait_until("the host paused", || {
+        host.state().is_some_and(|s| !s.playing)
+    })
+    .await;
+    guest.send(Action::Together(TogetherAction::Join(CODE.into())));
+    wait_until("the guest on the room's paused song", || {
+        guest
+            .view()
+            .is_some_and(|v| v.phase == TogetherPhase::Open && v.members.len() == 2)
+            && guest.state().is_some_and(|s| {
+                !s.playing && s.current.is_some_and(|t| t.id.0 == "songAAAA001")
+            })
+    })
+    .await;
+    (host, guest)
+}
+
+/// A guest who joins a paused room and presses Play, in a room only the host controls, is
+/// told so and stays with the room: the host's next song reaches them. (On 2026-12-18 the
+/// press played the room's song on its own and followed nothing after: the guest never
+/// heard the host's next songs.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_play_in_a_paused_room_keeps_them_with_the_host() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = paused_room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
+
+    guest.send(Action::Toggle);
+    wait_until("the guest told only the host plays", || {
+        guest
+            .heard(|n| *n == TogetherNotice::HostControls)
+            .is_some()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!guest.state().unwrap().playing, "paused with the room");
+    assert!(guest.view().unwrap().following, "still following the host");
+
+    host.send(Action::Play {
+        tracks: vec![song(2), song(3)],
+        start: 0,
+        radio: false,
+    });
+    wait_until("the guest playing the host's next song with it", || {
+        guest.playing_id().as_deref() == Some("songAAAA002") && in_step(&host, &guest)
+    })
+    .await;
+    host.quit().await;
+    guest.quit().await;
+}
+
+/// In a room where everyone controls, a guest's Play in the paused room plays it for
+/// everyone: the host's featherplay plays, and the guest follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
+    let (server, len) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = paused_room_of_two(&relay, || {
+        Arc::new(FakeResolver::new(server.base.clone(), len))
+    })
+    .await;
+    host.send(Action::Together(TogetherAction::Settings(RoomSettings {
+        control: featherplay_integrations::together::Control::Everyone,
+        skip_unplayable: false,
+        locked: false,
+    })));
+    wait_until("the guest told everyone controls", || {
+        guest.view().is_some_and(|v| {
+            v.settings.control == featherplay_integrations::together::Control::Everyone
+        })
+    })
+    .await;
+
+    guest.send(Action::Toggle);
+    wait_until("the host playing at the guest's press, the guest with it", || {
+        host.state().is_some_and(|s| s.playing) && in_step(&host, &guest)
+    })
+    .await;
+    assert!(guest.view().unwrap().following);
+    host.quit().await;
+    guest.quit().await;
+}
+
 /// A lookup asked before another, and answered after it, is dropped: the latest one's answer
 /// stands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
