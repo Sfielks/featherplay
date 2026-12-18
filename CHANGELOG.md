@@ -6,6 +6,8 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-18
+
 ### Fixed
 
 - **The log starts anew each time featherplay starts**: `featherplay.log` holds this run and
@@ -1979,7 +1981,8 @@ as a per-user installer or a portable exe.
 - A Language setting. featherplay ships in English and is ready for translations
   (CONTRIBUTING.md says how to add one).
 
-[Unreleased]: https://github.com/candygoogy/featherplay/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/candygoogy/featherplay/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/candygoogy/featherplay/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/candygoogy/featherplay/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/candygoogy/featherplay/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/candygoogy/featherplay/compare/v0.10.0...v0.10.1
