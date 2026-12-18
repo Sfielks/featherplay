@@ -51,7 +51,7 @@
 </p>
 
 <p align="center">
-  <sub>While a song plays: <b>56 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.049 %</b> CPU</sub><br>
+  <sub>While a song plays: <b>51 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.050 %</b> CPU</sub><br>
   <sub><i>Songs and covers in these pictures belong to their owners; featherplay isn't connected with them.</i></sub>
 </p>
 
@@ -95,23 +95,23 @@ the better choice, and if you watch the videos, use YouTube Music itself.
 Each app played a song on repeat for 5 minutes, then paused for 3, window minimised, on the
 same Windows PC. Lower is better.
 
-<!-- Figures: featherplay 0.8.0's of 27 November 2026 (release build of its code with the build
-     keys, three runs, the median, drawing with the graphics card); Pear's and Edge's of
-     1 November. Re-measured at the end of round 1214: replace the version, the figures, the
-     three under the pitch and the small print together. The Download row is the latest
-     release's installer. -->
+<!-- Figures: featherplay 0.11.0's of 18 December 2026 (release build of its code with the build
+     keys, three runs, the median, drawing with the graphics card; start to music playing the
+     median of 12 warm starts); Pear's and Edge's of 1 November, not repeated. On the next
+     measurement, replace the version, the figures, the three under the pitch and the small
+     print together. The Download row is the latest release's installer. -->
 
-| | featherplay 0.8.0 | Pear Desktop 3.12.0 | YouTube Music in Edge 156 |
+| | featherplay 0.11.0 | Pear Desktop 3.12.0 | YouTube Music in Edge 156 |
 |---|--:|--:|--:|
-| Memory while playing | **56 MB** | 798 MB | 988 MB |
-| Memory while paused | **45 MB** | 782 MB | 973 MB |
-| CPU while playing | **0.049 %** | 0.17 % | 0.14 % |
+| Memory while playing | **51 MB** | 798 MB | 988 MB |
+| Memory while paused | **39 MB** | 782 MB | 973 MB |
+| CPU while playing | **0.050 %** | 0.17 % | 0.14 % |
 | CPU while paused | **0.002 %** | 0.05 % | 0.018 % |
 | Processes | **1** | 6 to 7 | 9 to 11 |
-| Start to music playing | **0.31 s** | not measured | not measured |
+| Start to music playing | **0.18 s** | not measured | not measured |
 | Download | **13.33 MB** | 274 MB | comes with Windows |
 
-<sub>The median of three runs, drawing with the graphics card; with the processor drawing instead (Settings > Window > Performance) featherplay played in 30 MB. Memory is the private memory of all the app's processes, CPU a share of the whole machine (16 logical processors, a 3840 × 2160 display at 150 %). [How these were measured](https://featherplay.candygoogy.dev/method) has every run; [featherplay on Linux](docs/linux.md#how-light-on-linux) has the Linux figures.</sub>
+<sub>The median of three runs, drawing with the graphics card; with the processor drawing instead (Settings > Window > Performance) featherplay played in 21 MB (one run). Pear Desktop's and Edge's figures are from 1 November 2026. Memory is the private memory of all the app's processes, CPU a share of the whole machine (16 logical processors, a 3840 × 2160 display at 150 %). [How these were measured](https://featherplay.candygoogy.dev/method) has every run; [featherplay on Linux](docs/linux.md#how-light-on-linux) has the Linux figures.</sub>
 
 ## Download
 
