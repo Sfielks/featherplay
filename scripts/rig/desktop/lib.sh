@@ -93,6 +93,6 @@ in_home() {
     XDG_CONFIG_HOME="$h/xdg/config" XDG_CACHE_HOME="$h/xdg/cache" \
     XDG_STATE_HOME="$h/xdg/state" XDG_DATA_HOME="$h/xdg/data" \
     FEATHERPLAY_PERF_FIXTURES=1 FEATHERPLAY_FIXTURES=demo \
-    FEATHERPLAY_PERF_AUDIO="$repo/site/public/music/california-lullabye.m4a" \
+    FEATHERPLAY_PERF_AUDIO="$repo/scripts/rig/audio/california-lullabye.m4a" \
     "$@"
 }
