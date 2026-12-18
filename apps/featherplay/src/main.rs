@@ -29,8 +29,8 @@
 //! build: testers' launchers and packagers use it for helpers kept elsewhere.
 //!
 //! A release build is a GUI program, so starting it from the Start menu opens no console
-//! window; its log goes to `featherplay.log` in the log folder (`diagnostics::log_dir`), and a panic
-//! leaves a crash file beside it. Debug builds stay console programs, for `cargo run`, and
+//! window; its log goes to a file of the run's own in the log folder (`diagnostics::log_dir`),
+//! and a panic leaves a crash file beside it. Debug builds stay console programs, for `cargo run`, and
 //! print the log to stderr too.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]

@@ -300,7 +300,10 @@ fn a_sign_in_window_with_no_handle_says_so_plainly_with_try_again_and_the_log_fo
     featherplay_controller::diagnostics::init(&dir).expect("log");
     let log = || {
         featherplay_controller::diagnostics::flush();
-        std::fs::read_to_string(dir.join("featherplay.log")).unwrap_or_default()
+        featherplay_controller::diagnostics::log_files(&dir)
+            .iter()
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .collect::<String>()
     };
     let scene = sign_in_page(false);
     let data = scene.ui.global::<SignInData>();

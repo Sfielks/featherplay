@@ -1,5 +1,5 @@
 //! The log file and crash files, in a process of their own each (nextest): `log!` and the
-//! crates' `log` records reach `featherplay.log` with their secrets masked; a panic writes a
+//! crates' `log` records reach the run's log file with their secrets masked; a panic writes a
 //! crash file and a log line.
 
 use std::path::PathBuf;
@@ -7,7 +7,10 @@ use std::path::PathBuf;
 use featherplay_controller::diagnostics;
 
 fn read_log(dir: &std::path::Path) -> String {
-    std::fs::read_to_string(dir.join("featherplay.log")).unwrap_or_default()
+    diagnostics::log_files(dir)
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .collect()
 }
 
 #[test]

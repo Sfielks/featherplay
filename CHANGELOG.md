@@ -6,6 +6,14 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Each run has a log of its own, named by when it started**, such as
+  `featherplay-2026-12-18_18-09-42.log`, so the run where a problem happened is easy to find.
+  The last 5 runs are kept. A long run's file trims itself at 2 MiB to the run's start and its
+  newest lines, with a line marking what was left out. 0.11.1's `featherplay.log` and
+  `featherplay.1.log` are removed at the next start.
+
 ## [0.11.1] - 2026-12-18
 
 ### Fixed

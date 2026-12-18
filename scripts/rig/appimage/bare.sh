@@ -69,7 +69,8 @@ if [ -n "$pid" ]; then
     sudo kill -TERM "$pid"
     for _ in $(seq 100); do [ -f "$out/bare.exit" ] && break; sleep 0.1; done
 fi
-log=$(in_box find /home/tester -name featherplay.log -print -quit 2>/dev/null)
+# The run's log, named by its start time (the home has only this run's).
+log=$(in_box find /home/tester -name 'featherplay-*.log' 2>/dev/null | LC_ALL=C sort | tail -1)
 [ -n "$log" ] && docker cp "$name:$log" "$out/bare.log" >/dev/null
 
 code=$(cat "$out/bare.exit" 2>/dev/null || echo "none within 10 s")

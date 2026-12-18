@@ -157,7 +157,8 @@ mod tests {
     #[test]
     fn only_the_newest_five_are_kept() {
         let dir = crate::test_home("crash-keep");
-        std::fs::write(dir.join("featherplay.log"), "the log stays").unwrap();
+        let log = dir.join("featherplay-2026-11-01_10-00-00.log");
+        std::fs::write(&log, "the log stays").unwrap();
         for day in 1..=7 {
             write(&dir, &at(day, 0), "boom").unwrap();
         }
@@ -165,7 +166,7 @@ mod tests {
             names(&dir),
             [3, 4, 5, 6, 7].map(|d| format!("crash-202611{d:02}-100000.txt"))
         );
-        assert!(dir.join("featherplay.log").is_file());
+        assert!(log.is_file());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

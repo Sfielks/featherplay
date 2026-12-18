@@ -1,4 +1,4 @@
-//! The local wall-clock time, for log lines and crash file names.
+//! The local wall-clock time, for log lines and the log and crash file names.
 
 /// A local date and time to the millisecond.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +42,14 @@ impl Stamp {
         )
     }
 
+    /// `2026-11-02_14-03-11`, for log file names (no colons: Windows doesn't allow them).
+    pub fn run(&self) -> String {
+        format!(
+            "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+
     /// `14:03:11`.
     pub fn time(&self) -> String {
         format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
@@ -66,6 +74,7 @@ mod tests {
     fn formats_pad_every_field() {
         assert_eq!(AT.line(), "2026-11-02 04:03:09.007");
         assert_eq!(AT.file(), "20261102-040309");
+        assert_eq!(AT.run(), "2026-11-02_04-03-09");
         assert_eq!(AT.time(), "04:03:09");
     }
 

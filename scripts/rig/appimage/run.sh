@@ -115,8 +115,8 @@ fresh_home() {
     echo "$h"
 }
 
-# The log of the run whose home is $1.
-log_of() { find "$1" -name featherplay.log -print -quit 2>/dev/null; }
+# The log files of the home $1, one per run (featherplay-<start time>.log), oldest first.
+logs_of() { find "$1" -name 'featherplay-*.log' 2>/dev/null | LC_ALL=C sort; }
 
 # start <test> <home> <AppImage or program> [VAR=value...]: starts it in the background;
 # sets RT (the AppImage runtime's pid, whose exit code is the app's) and APP (the program's
@@ -184,15 +184,13 @@ stop() {
     wait "$RT"
 }
 
-# keep <test> <home>: copies the run's log into $OUT.
-# keep <test> <home>: copies the home's log to $out/<test>.log. A copy that restarted (the
-# update test) starts a new log and keeps the run before as featherplay.1.log: both are
-# kept, the earlier run first.
+# keep <test> <home>: copies the home's logs to $out/<test>.log. A copy that restarted (the
+# update test) has a log for each run: all are kept, the earlier run first.
 keep() {
-    local log
-    log=$(log_of "$2")
-    [ -n "$log" ] || return 0
-    cat "${log%.log}.1.log" "$log" >"$out/$1.log" 2>/dev/null
+    local logs
+    logs=$(logs_of "$2")
+    [ -n "$logs" ] || return 0
+    printf '%s\n' "$logs" | xargs -d '\n' cat >"$out/$1.log" 2>/dev/null
 }
 
 closed='the system asked featherplay to close'
@@ -315,7 +313,7 @@ test_play() {
 
 test_update() {
     local old=$rig/test/old/$name new=$rig/test/new/$name h target mode_before code ff
-    local versions new_version log want got mode_after newpid
+    local versions new_version want got mode_after newpid
     for f in "$old" "$new" "$rig/server/latest" "$rig/keys/test.pub" "$rig/fixtures/album.json"; do
         [ -f "$f" ] || { result FAIL update "no $f"; return; }
     done
@@ -361,10 +359,9 @@ test_update() {
     fi
     wait "$RT"
     code=$?
-    log=$(log_of "$h")
-    # The newer version, started from the replaced file by the restart.
+    # The newer version, started from the replaced file by the restart, in a log of its own.
     for _ in $(seq 600); do
-        grep -q "featherplay $new_version on" "$log" 2>/dev/null && break
+        logs_of "$h" | xargs -r -d '\n' grep -qs "featherplay $new_version on" && break
         sleep 0.1
     done
     sleep 2

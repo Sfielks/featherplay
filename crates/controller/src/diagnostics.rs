@@ -3,8 +3,9 @@
 //! left after something goes wrong.
 //!
 //! Every line (`log!`, and the crates' `log` macros through `Facade`) is redacted, then
-//! handed to the `featherplay-log` thread, which appends it to `featherplay.log` in
-//! `log_dir`. The thread sleeps on its channel, so an idle app never wakes for the log.
+//! handed to the `featherplay-log` thread, which appends it to this run's log file in
+//! `log_dir` (`featherplay-<start time>.log`, see `logfile`). The thread sleeps on its
+//! channel, so an idle app never wakes for the log.
 //! Debug builds print every line to stderr too, as does a process that never called `init`
 //! (the tests, `--snapshot`).
 
@@ -63,14 +64,14 @@ pub fn uptime() -> Duration {
     START.get_or_init(Instant::now).elapsed()
 }
 
-/// `{state}/logs` (the cache folder but on Linux): the log, the one before it and the crash
+/// `{state}/logs` (the cache folder but on Linux): the last few runs' logs and the crash
 /// files.
 pub fn log_dir(paths: &Paths) -> PathBuf {
     paths.state.join("logs")
 }
 
-/// At startup: the log file, begun anew for this run (the run before stays as
-/// `featherplay.1.log`), the panic hook, and a first line saying which featherplay and which
+/// At startup: a log file of this run's own, named by its start time (the last few runs
+/// stay beside it), the panic hook, and a first line saying which featherplay and which
 /// system this is (`os`). `fresh` false appends instead (a one-off command such as
 /// `--unregister`, whose few lines join the last run's). A log folder that can't be written
 /// leaves only stderr.
@@ -87,6 +88,11 @@ pub fn start(paths: &Paths, fresh: bool) {
     ));
 }
 
+/// The log files in `dir`, oldest first: the running one is last.
+pub fn log_files(dir: &Path) -> Vec<PathBuf> {
+    logfile::paths(dir)
+}
+
 /// Starts writing the log to `dir` and routes the `log` crate's records there. Only the
 /// first call in a process does anything.
 pub fn init(dir: &Path) -> Result<(), String> {
@@ -97,12 +103,13 @@ fn open(dir: &Path, fresh: bool) -> Result<(), String> {
     if LOG.get().is_some() {
         return Ok(());
     }
+    let now = Stamp::now();
     let file = if fresh {
-        LogFile::start(dir, logfile::LIMIT)
+        LogFile::start(dir, &now)
     } else {
-        LogFile::open(dir, logfile::LIMIT)
+        LogFile::open(dir, &now)
     }
-    .map_err(|e| format!("{}: {e}", dir.join(logfile::CURRENT).display()))?;
+    .map_err(|e| format!("{}: {e}", dir.display()))?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("featherplay-log".into())

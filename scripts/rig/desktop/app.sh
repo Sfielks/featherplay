@@ -121,7 +121,9 @@ shot() {
 h=$(app_home "$mode")
 cp "$here/tour.txt" "$out/tour.txt"
 app_env=(FEATHERPLAY_PERF_SCRIPT="$out/tour.txt" FEATHERPLAY_PERF_OUT="$out/perf.jsonl")
-log_file="$h/xdg/state/featherplay/logs/featherplay.log"
+# The app writes a log per run, named by its start time; the newest is this run's.
+newest_log() { find "$1" -maxdepth 1 -name 'featherplay-*.log' 2>/dev/null | LC_ALL=C sort | tail -1; }
+log_dir="$h/xdg/state/featherplay/logs"
 if [ "$mode" = x11 ]; then
   # Every request through a local proxy that refuses them: none leaves the machine, and
   # the proxy writes down what was asked.
@@ -136,7 +138,7 @@ else
   mkdir -p "$h/fphome/config"
   cp "$h/xdg/config/featherplay/settings.toml" "$h/fphome/config/"
   app_env+=(FEATHERPLAY_HOME="$h/fphome")
-  log_file="$h/fphome/cache/logs/featherplay.log"
+  log_dir="$h/fphome/cache/logs"
 fi
 
 case "$mode" in
@@ -277,7 +279,8 @@ ended() {
 }
 check "the app quits cleanly within 30 s" ended
 
-cp "$log_file" "$out/featherplay.log" 2>/dev/null || echo "::warning::$mode: no log at $log_file"
+log_file=$(newest_log "$log_dir")
+cp "$log_file" "$out/featherplay.log" 2>/dev/null || echo "::warning::$mode: no log in $log_dir"
 
 say "$mode: fonts"
 # The app logs once which scripts no font here has (crates/platform/src/linux/fonts.rs).
@@ -299,7 +302,7 @@ if [ "$mode" = x11 ]; then
   say "x11: XDG folders"
   find "$h" -path "$h/xdg/data" -prune -o -print | sed "s|^$h/||" | sort >"$out/files.txt"
   xdg_ok() {
-    [ -f "$h/xdg/state/featherplay/logs/featherplay.log" ] || {
+    [ -n "$(newest_log "$h/xdg/state/featherplay/logs")" ] || {
       echo "no log in XDG_STATE_HOME"
       return 1
     }
@@ -351,10 +354,11 @@ EOF
     in_home "$h" env FONTCONFIG_FILE="$ctl/fonts.conf" FEATHERPLAY_HOME="$ctl/fphome" \
       FEATHERPLAY_PERF_SCRIPT="$ctl/tour.txt" FEATHERPLAY_PERF_OUT="$ctl/perf.jsonl" \
       timeout 90 "$APP" >"$out/nofonts-stderr.log" 2>&1
-    local line
-    line=$(grep -h "no font here has" "$ctl/fphome/cache/logs/featherplay.log" 2>/dev/null)
+    local line log
+    log=$(newest_log "$ctl/fphome/cache/logs")
+    line=$(grep -h "no font here has" "$log" 2>/dev/null)
     echo "$line"
-    cp "$ctl/fphome/cache/logs/featherplay.log" "$out/nofonts-featherplay.log" 2>/dev/null
+    cp "$log" "$out/nofonts-featherplay.log" 2>/dev/null
     for script in emoji Chinese Japanese Korean; do
       [[ "$line" == *"$script"* ]] || {
         echo "the line doesn't name $script"
