@@ -73,3 +73,10 @@ and a few unit tests name the film's set on purpose, to check it stays silent.
 
 Deploy as usual (with the owner's yes): `pnpm build`, then `pnpm exec wrangler deploy`. A build
 can also pick a set for one run without the edit: `SONG_SET=free pnpm build`.
+
+The site is static, with one exception: Cloudflare's static assets ignore `Range` and always send
+the whole file, so a song could neither open part-way nor seek. A small Worker
+(`worker/music.ts`, with the range parsing in `worker/ranges.ts`) runs only for `/music/*`
+(`run_worker_first` in `wrangler.jsonc`): it fetches the file from the `ASSETS` binding and
+answers a byte range with `206 Partial Content` (or `416`). Every other path is served by the
+assets layer without the Worker. `tests/ranges.spec.ts` checks it against `wrangler dev`.

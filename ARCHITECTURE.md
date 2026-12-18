@@ -17,7 +17,7 @@ this file does; when the two disagree, the code is right and this file needs fix
 | `crates/*` | Thirteen library crates: the music logic, the network clients, the audio engine, the stream resolver, saved state, the integrations, Play on speakers, the platform layer and the app's logic that needs no window (the controller crate). None of them uses Slint. |
 | `vendor/` | Five patched third-party crates, swapped in through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
 | `packaging/` | The Inno Setup installer, the Linux AppImage and archive (`packaging/linux/`), the winget and Scoop manifests, the third-party licence list, and the release signing scripts. |
-| `site/` | The website. |
+| `site/` | The website: static Astro pages on Cloudflare, plus one small Worker that serves `/music/*` in byte ranges (`site/README.md`). |
 | `docs/` | User-facing docs, such as `docs/local-api.md`. |
 
 The app crate is about 84,000 lines of Rust, its tests included, and 32,000 of Slint. The
