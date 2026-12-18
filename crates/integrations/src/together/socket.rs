@@ -304,7 +304,9 @@ async fn connect(relay: &str, target: &Target, name: &str) -> Result<reqwest::Up
     )
     .await
     .map_err(|_| Opening::Failed("timed out".into()))?
-    .map_err(|e| Opening::Failed(format!("connect: {e}")))?;
+    // Without the URL: it carries the room's code, the name and the reconnect token, and the
+    // reason goes to the log, which people paste into chats.
+    .map_err(|e| Opening::Failed(format!("connect: {}", e.without_url())))?;
     let status = reply.status();
     if status != reqwest::StatusCode::SWITCHING_PROTOCOLS {
         let body = short_body(reply, by).await;
@@ -644,6 +646,29 @@ mod tests {
             "a stalled body ends"
         );
         assert_eq!(refusal(403, &body), Refusal::Locked);
+    }
+
+    /// A connection that fails says why, without the address: it carries the room's code, the
+    /// name and the token, and the reason goes to the log.
+    #[tokio::test]
+    async fn a_failed_connection_keeps_the_room_out_of_its_reason() {
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let target = Target::Join {
+            code: RoomCode::parse("WXYZ-9999").unwrap(),
+            token: Some("tok3n-secret".into()),
+        };
+        let Err(Opening::Failed(why)) =
+            connect(&format!("ws://127.0.0.1:{port}"), &target, "Ana").await
+        else {
+            panic!("a closed port fails");
+        };
+        assert!(why.starts_with("connect: "), "{why}");
+        for secret in ["WXYZ", "tok3n", "Ana", "127.0.0.1"] {
+            assert!(!why.contains(secret), "{secret} in {why}");
+        }
     }
 
     #[test]
