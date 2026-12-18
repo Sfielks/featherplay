@@ -7,7 +7,7 @@
 //! details count its wait down; a guest sitting a song out is told when they rejoin, and why
 //! in a toast; a following guest's Up next has Save but no Clear; in a room, the tray menu
 //! offers to end or leave it. The pill shows left of the window buttons in every layout, over
-//! Up next and on Now playing too.
+//! Up next, and on Now playing too with the window's own title bar.
 
 use featherplay::controller::{
     Action, SitOut, TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent,
@@ -480,36 +480,55 @@ fn the_pill_shows_left_of_the_window_buttons_in_every_layout() {
         .ui
         .global::<featherplay::ui::Theme>()
         .get_caption_strip();
-    for (width, height) in [(800, 700), (1100, 800), (1568, 980), (2560, 1440)] {
-        support::resize(scene.ui.window(), width, height);
-        for page in ["home", "now-playing"] {
-            scene.open(page).expect("page");
-            for panel in [false, true] {
-                for folded in [false, true] {
-                    frame.set_queue_open(panel);
-                    frame.set_sidebar_collapsed(folded);
-                    scene.settle();
-                    let at = format!("{width} px, {page}, panel {panel}, folded {folded}");
-                    let r = pill(&scene).unwrap_or_else(|| panic!("no pill: {at}"));
-                    let right = width as f32 - if support::OWN_BAR { caption } else { 0.0 };
-                    assert!(r.max_x() <= right, "{at}: over the window buttons: {r:?}");
-                    // Drawn, not covered: its fill near its right end against the row's ground
-                    // just above it.
-                    let shot = scene.ui.window().take_snapshot().expect("snapshot");
-                    let px = |x: f32, y: f32| {
-                        let p = shot.as_slice()[y as usize * shot.width() as usize + x as usize];
-                        [p.r, p.g, p.b, p.a]
-                    };
-                    let (x, y) = (r.max_x() - 4.0, r.origin.y + r.height() / 2.0);
-                    let (fill, above) = (px(x, y), px(x, r.origin.y - 3.0));
-                    assert!(
-                        support::dist(fill, above) > 24,
-                        "{at}: covered, {fill:?} on {above:?} at {r:?}"
-                    );
+    // The window's own title bar where the system lets it draw one (Windows, Linux), and the
+    // system's (macOS, or Settings › Window › Title bar on System). With the system's, Now
+    // playing has no row at the window's top (its header row is the page's own) and so no
+    // pill.
+    let bars: &[bool] = if support::OWN_BAR {
+        &[true, false]
+    } else {
+        &[false]
+    };
+    for &own in bars {
+        featherplay::title_bar::show(&scene.ui, own);
+        for (width, height) in [(800, 700), (1100, 800), (1568, 980), (2560, 1440)] {
+            support::resize(scene.ui.window(), width, height);
+            for page in ["home", "now-playing"] {
+                if page == "now-playing" && !own {
+                    continue;
+                }
+                scene.open(page).expect("page");
+                for panel in [false, true] {
+                    for folded in [false, true] {
+                        frame.set_queue_open(panel);
+                        frame.set_sidebar_collapsed(folded);
+                        scene.settle();
+                        let at = format!(
+                            "{width} px, {page}, panel {panel}, folded {folded}, own bar {own}"
+                        );
+                        let r = pill(&scene).unwrap_or_else(|| panic!("no pill: {at}"));
+                        let right = width as f32 - if own { caption } else { 0.0 };
+                        assert!(r.max_x() <= right, "{at}: over the window buttons: {r:?}");
+                        // Drawn, not covered: its fill near its right end against the row's
+                        // ground just above it.
+                        let shot = scene.ui.window().take_snapshot().expect("snapshot");
+                        let px = |x: f32, y: f32| {
+                            let p =
+                                shot.as_slice()[y as usize * shot.width() as usize + x as usize];
+                            [p.r, p.g, p.b, p.a]
+                        };
+                        let (x, y) = (r.max_x() - 4.0, r.origin.y + r.height() / 2.0);
+                        let (fill, above) = (px(x, y), px(x, r.origin.y - 3.0));
+                        assert!(
+                            support::dist(fill, above) > 24,
+                            "{at}: covered, {fill:?} on {above:?} at {r:?}"
+                        );
+                    }
                 }
             }
         }
     }
+    featherplay::title_bar::show(&scene.ui, support::OWN_BAR);
     frame.set_queue_open(false);
     frame.set_sidebar_collapsed(false);
 }
