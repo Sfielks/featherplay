@@ -3,7 +3,7 @@ import { wake, withoutLyrics } from "./helpers";
 import { textContrast } from "./contrast";
 import { releases, set, songs } from "../src/data/songs";
 import { albumLine, formatTime } from "../src/demo/player";
-import { aimLine, esc, field, lineName, lineText, opening, rgb, srgb, startLine } from "./set";
+import { aimLine, esc, field, lineName, lineText, nearLine, opening, rgb, srgb, startLine } from "./set";
 
 // The whole app: at a size where the first screen shows the wide layout (at 1280 x 720 it is
 // the app's narrow one).
@@ -143,9 +143,10 @@ test("the side panel's Lyrics tab follows the song beside the cover, and steps a
   const side = r.locator("[data-side-lyrics]");
   await expect(side).toBeVisible();
   await expect(side.locator('.line[aria-current="true"]')).toHaveText(lineText(startLine!));
-  // A line there seeks too.
-  const { line } = aimLine();
-  await side.getByRole("button", { name: lineName(line) }).click();
+  // A line there seeks too: one just after the start, which the panel shows whatever the
+  // fonts (a line further on can sit below its clipped edge), found by its time.
+  const { line } = nearLine();
+  await side.locator(`.line[data-at="${line.atMs}"]`).click();
   await expect(r.locator("[data-bar-time]")).toHaveText(formatTime(line.atMs));
   // The lines follow: the song's last line, sung, is moved up into the card.
   const end = Math.min(opening.lyrics.at(-1)!.atMs + 1000, opening.durationMs - 1);
