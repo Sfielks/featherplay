@@ -120,6 +120,23 @@ test("the Sound switch mutes and unmutes the clip", async ({ page }) => {
   await expect.poll(() => page.evaluate(() => (window as unknown as { __audio: HTMLMediaElement[] }).__audio[0]?.muted)).toBe(false);
 });
 
+test("the media keys' note asks for play first, for the sound while muted, then for the visitor's own keys", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await watchAudio(page);
+  await page.goto("/");
+  const stage = page.locator("#kept [data-keys-stage]");
+  await expect(stage).toHaveAttribute("data-idle", "");
+  await heroPlay(page).click();
+  await expect.poll(() => underWay(page)).toBe(true);
+  await expect(stage).not.toHaveAttribute("data-idle");
+  await page.locator("[data-stage] [data-sound]").click();
+  await expect(stage).toHaveAttribute("data-idle", "muted");
+  await stage.scrollIntoViewIfNeeded();
+  await expect(stage.locator(".n-keys-muted")).toBeVisible();
+  await expect(stage.locator(".n-keys-first")).toBeHidden();
+  await expect(stage.locator(".n-keys-own")).toBeHidden();
+});
+
 test("the lyric line follows the clip's time, from the start and after a seek", async ({ page }) => {
   await watchAudio(page);
   await page.setViewportSize({ width: 1440, height: 900 });

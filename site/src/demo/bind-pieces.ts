@@ -267,17 +267,25 @@ export function bindPieces(player: Player): void {
 
   // The media keys wait for a song heard (the visitor's own keys reach the page once it has
   // played with sound, and still while it is paused; not while it is muted): until then, their
-  // note and the play key ask for one (MediaKeys.astro, Kept.astro). A silent set has no sound
-  // for the keys to follow, so there a song played counts.
+  // note and the play key ask for one, and while it is muted the note asks for the sound
+  // (data-idle="muted"; MediaKeys.astro, Kept.astro). A silent set has no sound for the keys to
+  // follow, so there a song played counts.
   const keyStages = $$("[data-keys-stage]");
-  let idle: boolean | null = null;
+  let idle: string | null | undefined;
   let sounded = false;
   const render = (s: PlayerState) => {
     const song = s.song;
     if (!song) return;
     if (s.playing && (sounds ? !s.muted && !!song.clip : true)) sounded = true;
-    const nowIdle = !sounded || (sounds && s.muted);
-    if (nowIdle !== idle) for (const k of keyStages) k.toggleAttribute("data-idle", (idle = nowIdle));
+    // "" before a song heard, "muted" while it plays muted, null once the keys reach it.
+    const nowIdle = !sounded ? "" : sounds && s.muted ? "muted" : null;
+    if (nowIdle !== idle) {
+      idle = nowIdle;
+      for (const k of keyStages) {
+        if (nowIdle === null) k.toggleAttribute("data-idle", false);
+        else k.setAttribute("data-idle", nowIdle);
+      }
+    }
     const songChanged = song.id !== last.song;
     const playChanged = s.playing !== last.playing;
     // A jump, or the clock set back to the sound (or waiting for it): the progress lines start

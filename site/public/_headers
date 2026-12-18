@@ -23,7 +23,7 @@
   Cache-Control: public, max-age=31536000, immutable
 
 # The page's own files without a hash in their names (the fonts, the covers, the desk's masks
-# and grain, the clips): a week, then checked again, so a change reaches visitors within it.
+# and grain, the songs' sound files): a week, then checked again, so a change reaches visitors within it.
 /fonts/*
   Cache-Control: public, max-age=604800
 /covers/*

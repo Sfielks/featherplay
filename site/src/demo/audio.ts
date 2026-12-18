@@ -1,8 +1,9 @@
-// Sound for the demo, where the song set has sound (src/data/song-types.ts `clip`, each song
-// whole): nothing loads until the visitor presses play, and then only the playing song. It follows the
-// player's clock (play, pause, the song) and its volume and mute; every `[data-sound]` switch on
-// the page shows while a song with sound is current and mutes or unmutes it. A set without
-// clips makes no audio element and asks for nothing.
+// Sound for the demo, where the song set has sound (src/data/song-types.ts `clip`: the name is
+// from when the site played short excerpts; each one is now the whole song): nothing loads until
+// the visitor presses play, and then only the playing song. It follows the player's clock (play,
+// pause, the song) and its volume and mute; every `[data-sound]` switch on the page shows while a
+// song with sound is current and mutes or unmutes it. A set without clips makes no audio element
+// and asks for nothing. Below, "the clip" is the playing song's sound file.
 //
 // It moves the clip only when the position jumps (a seek, another song, a restart:
 // `state.jumps`), never on the clock's ticks, so a clip that's still loading isn't seeked over

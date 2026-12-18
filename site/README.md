@@ -68,8 +68,8 @@ pnpm build && pnpm budget
 any song, artist, release, playlist or cover name of another (for the film's set also 超かぐや姫,
 Kaguya, CPK, ryo, supercell, BUMP, やなぎなぎ and Miku), or if a set without clips ships any
 sound (a `music/` folder, a Sound switch, a clip path). The Playwright specs read the songs of the
-set `tsconfig.json` names, but some still name the film's songs, covers or colours outright, so
-on the free set those fail; the site itself is checked by `pnpm sets`.
+set `tsconfig.json` names (through `tests/set.ts`), so they pass on either set; the sound specs
+and a few unit tests name the film's set on purpose, to check it stays silent.
 
 Deploy as usual (with the owner's yes): `pnpm build`, then `pnpm exec wrangler deploy`. A build
 can also pick a set for one run without the edit: `SONG_SET=free pnpm build`.
