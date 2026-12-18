@@ -66,7 +66,9 @@ const HOST_GAP: Duration = Duration::from_millis(300);
 pub const RECONNECT: Duration = Duration::from_secs(30);
 /// A copy of a song this close in length counts as the same recording.
 const SAME_LENGTH: Duration = Duration::from_secs(4);
-/// The relay's largest state message, in characters.
+/// The relay's largest state message (2048), with room to spare, in UTF-16 units: the relay
+/// measures a message as JavaScript does, so an emoji or another character past U+FFFF
+/// counts twice.
 const MAX_STATE: usize = 2000;
 /// Quitting, how long the room's leave may take to reach the relay (`together_left`).
 pub(super) const LEAVE_WAIT: Duration = Duration::from_millis(1500);
@@ -416,7 +418,7 @@ pub(super) fn room_track(t: &Track, full: bool) -> RoomTrack {
 }
 
 /// The song `together_fill` looks up: the current one, else the next, when it came from a
-/// room without a cover (`bare`) and has none yet. None while the guest is in an open room
+/// room without a cover (`bare`) and has none yet. None while the guest follows an open room
 /// (`alone` false).
 pub(super) fn bare_to_fill<'a>(
     alone: bool,
@@ -459,11 +461,11 @@ pub(super) fn track_of(r: &RoomTrack) -> Track {
     }
 }
 
-/// The state message, its Up next cut until it fits the relay's limit.
+/// The state message, its Up next cut until it fits the relay's limit (`MAX_STATE`).
 pub(super) fn state_message(state: PlayState) -> ClientMsg {
     let mut msg = ClientMsg::State(state);
     loop {
-        let len = serde_json::to_string(&msg).map_or(0, |s| s.chars().count());
+        let len = serde_json::to_string(&msg).map_or(0, |s| s.encode_utf16().count());
         let ClientMsg::State(s) = &mut msg else {
             return msg;
         };
@@ -921,7 +923,7 @@ impl Controller {
             return;
         }
         match event {
-            Event::Opened => {}
+            Event::Opened => log!("listen together: connected to the relay"),
             Event::Message(msg) => self.together_message(*msg),
             Event::Refused(r) => {
                 log!("listen together: refused ({r:?})");
@@ -948,7 +950,7 @@ impl Controller {
                 self.together_notice(refusal_notice(&r));
             }
             Event::Lost(why) => self.together_lost(&why),
-            Event::Closed => {}
+            Event::Closed => log!("listen together: the connection closed"),
         }
     }
 
@@ -1000,6 +1002,22 @@ impl Controller {
                     .filter(|m| !room.view.members.iter().any(|o| o.id == m.id))
                     .map(|m| m.name.clone())
                     .collect();
+                let left = room
+                    .view
+                    .members
+                    .iter()
+                    .filter(|o| !members.iter().any(|m| m.id == o.id))
+                    .count();
+                log!(
+                    "listen together: {} in the room ({} joined, {left} left), the host {}",
+                    members.len(),
+                    joined.len(),
+                    if members.iter().any(|m| m.host) {
+                        "here"
+                    } else {
+                        "away"
+                    }
+                );
                 room.view.host_away = room.view.host_away && !members.iter().any(|m| m.host);
                 if !room.view.host_away {
                     room.view.host_due = None;
@@ -1015,8 +1033,10 @@ impl Controller {
                     return;
                 };
                 if room.view.host {
+                    log!("listen together: a state came to the host; ignored");
                     return;
                 }
+                let heard = state_line(&s.play, s.age_ms);
                 let was_playing = room.follow.as_ref().is_some_and(|f| f.state.playing);
                 room.follow(s.play, s.age_ms);
                 // Sitting out, the line counts down to the host's song end: it moves with
@@ -1029,7 +1049,8 @@ impl Controller {
                     .iter()
                     .find(|m| m.host)
                     .map(|m| m.name.clone());
-                self.together_follow(false, true);
+                let did = self.together_follow(false, true);
+                log!("listen together: the host's state: {heard}; {did}");
                 if sitting_out {
                     self.together_show();
                 }
@@ -1038,6 +1059,20 @@ impl Controller {
                 }
             }
             RelayMsg::Settings(s) => {
+                log!(
+                    "listen together: the room's settings: {} controls{}{}",
+                    if s.control == Control::Everyone {
+                        "everyone"
+                    } else {
+                        "the host"
+                    },
+                    if s.skip_unplayable {
+                        ", skips songs most can't hear"
+                    } else {
+                        ""
+                    },
+                    if s.locked { ", locked" } else { "" }
+                );
                 if let Some(room) = self.together.room.as_mut() {
                     room.view.suggest_lock &= !s.locked;
                     room.view.settings = s;
@@ -1052,6 +1087,7 @@ impl Controller {
                 if !self.together.room.as_ref().is_some_and(|r| r.view.host) {
                     return;
                 }
+                log!("listen together: a guest's press: {action:?}");
                 let length = self.player.queue().current().and_then(|t| t.duration);
                 match action {
                     Command::Toggle => self.input(Input::Toggle),
@@ -1076,6 +1112,7 @@ impl Controller {
                 if !room.view.host || current.as_deref() != Some(track.as_str()) {
                     return;
                 }
+                log!("listen together: {reports} of {guests} guests can't play {track}");
                 if !room.view.cant_hear.contains(&from) {
                     room.view.cant_hear.push(from);
                 }
@@ -1087,6 +1124,10 @@ impl Controller {
                 }
             }
             RelayMsg::HostAway { grace_ms } => {
+                log!(
+                    "listen together: the host's connection dropped; the relay waits {} s",
+                    grace_ms.map_or_else(|| "?".to_string(), |ms| (ms / 1000).to_string())
+                );
                 if let Some(room) = self.together.room.as_mut() {
                     room.view.host_away = true;
                     room.view.host_due = grace_ms.map(due_in);
@@ -1100,6 +1141,7 @@ impl Controller {
                     .as_ref()
                     .and_then(|r| r.view.members.iter().find(|m| m.host))
                     .map_or_else(String::new, |m| m.name.clone());
+                log!("listen together: the room ended ({reason})");
                 let notice = if reason == "removed" {
                     TogetherNotice::Removed
                 } else {
@@ -1127,6 +1169,19 @@ impl Controller {
         if let Some(t) = w.host_token.or(w.member_token) {
             room.token = Some(t);
         }
+        log!(
+            "listen together: in the room as {}, {} in it, the host {}, its state: {}",
+            if host { "the host" } else { "a guest" },
+            w.members.len(),
+            if w.members.iter().any(|m| m.host) {
+                "here"
+            } else {
+                "away"
+            },
+            w.state
+                .as_ref()
+                .map_or_else(|| "none yet".to_string(), |s| state_line(&s.play, s.age_ms))
+        );
         room.view.phase = Phase::Open;
         room.view.host = host;
         room.view.you = Some(w.you);
@@ -1167,7 +1222,8 @@ impl Controller {
         } else {
             // Back after a loss, a guest who paused or played their own music meanwhile
             // stays on it (Catch up follows again).
-            self.together_follow(false, false);
+            let did = self.together_follow(false, false);
+            log!("listen together: following the room: {did}");
         }
     }
 
@@ -1224,7 +1280,11 @@ impl Controller {
             playing: snapshot.playing,
             up_next: up_next_slice.iter().map(|t| room_track(t, false)).collect(),
         };
-        let _ = room.out.send(state_message(state));
+        let msg = state_message(state);
+        if let ClientMsg::State(s) = &msg {
+            log!("listen together: sent the state: {}", state_line(s, 0));
+        }
+        let _ = room.out.send(msg);
         if let Some(room) = self.together.room.as_mut() {
             room.sent = Some(snapshot);
             if new_song && !room.view.cant_hear.is_empty() {
@@ -1236,24 +1296,27 @@ impl Controller {
 
     /// A guest: does what following the host needs now (`now_too`: also when not following,
     /// e.g. Catch up; `show_always`: push `TogetherView` even when nothing in it changed,
-    /// false on periodic ticks).
-    pub(super) fn together_follow(&mut self, now_too: bool, show_always: bool) {
+    /// false on periodic ticks). Says what it did, or why nothing, for the log.
+    pub(super) fn together_follow(&mut self, now_too: bool, show_always: bool) -> &'static str {
         let Some(room) = self.together.room.as_mut() else {
-            return;
+            return "ignored: no room";
         };
         if room.view.host {
-            return;
+            return "ignored: the host";
         }
         room.due = None;
         // A lost room plays alone: nothing to follow until Rejoin opens it again.
-        if room.view.phase == Phase::Lost
-            || !(room.view.following || now_too)
-            || room.view.sitting_out.is_some()
-        {
-            return;
+        if room.view.phase == Phase::Lost {
+            return "ignored: the room is lost (playing alone)";
+        }
+        if !(room.view.following || now_too) {
+            return "ignored: not following (their own pause or music; Catch up follows)";
+        }
+        if room.view.sitting_out.is_some() {
+            return "ignored: sitting this song out";
         }
         let Some(follow) = room.follow.as_ref() else {
-            return;
+            return "ignored: no song in the room yet";
         };
         let current_id = self.player.queue().current().map(|t| t.id.0.as_str());
         let local_playing = self.player.wants_play();
@@ -1280,7 +1343,7 @@ impl Controller {
         );
         if plan == Plan::Wait {
             room.due = load_due(room.loaded);
-            return;
+            return "the song loads when the load gap ends";
         }
         let expected = follow.expected(now);
         let prev_catching_up = room.view.catching_up;
@@ -1335,6 +1398,14 @@ impl Controller {
         } else {
             (None, Vec::new())
         };
+        let did = match plan {
+            Plan::Nothing | Plan::Wait => "in step",
+            Plan::Play(true) => "plays",
+            Plan::Play(false) => "pauses",
+            Plan::Seek(_) => "seeks to the host",
+            Plan::Load { playing: true, .. } => "loads the song, playing",
+            Plan::Load { playing: false, .. } => "loads the song, paused",
+        };
         match plan {
             Plan::Nothing | Plan::Wait => {}
             Plan::Play(on) => {
@@ -1345,7 +1416,7 @@ impl Controller {
             Plan::Seek(to) => self.input(Input::SeekTo(to)),
             Plan::Load { at, playing, .. } => {
                 let Some(first) = first else {
-                    return;
+                    return "ignored: no song to load";
                 };
                 let mut tracks = Vec::with_capacity(1 + queue.len());
                 tracks.push(first);
@@ -1364,7 +1435,7 @@ impl Controller {
                 }
                 self.inputs(inputs);
                 self.together_show();
-                return;
+                return did;
             }
         }
         // The host's Up next, also when it cleared it.
@@ -1379,19 +1450,29 @@ impl Controller {
         if show_always || view_changed {
             self.together_show();
         }
+        if requeue && did == "in step" {
+            "takes the host's Up next"
+        } else {
+            did
+        }
     }
 
     /// The songs a guest got from the room without a cover (`Together::bare`), once it plays
-    /// on alone (the room lost, left or ended): the current one, then the next, gets the
-    /// catalog's details (`Input::FillDetails`), one lookup at a time as each comes up, as a
-    /// pasted link's song is looked up. Nothing is asked while the room is open. Called after
-    /// each state the window gets.
+    /// on alone (the room lost, left or ended, or the guest not following it): the current
+    /// one, then the next, gets the catalog's details (`Input::FillDetails`), one lookup at a
+    /// time as each comes up, as a pasted link's song is looked up. Nothing is asked while
+    /// the guest follows an open room. Called after each state the window gets.
     pub(super) fn together_fill(&mut self) {
         let t = &self.together;
         if t.bare.is_empty() || t.filling {
             return;
         }
-        let alone = t.room.as_ref().is_none_or(|r| r.view.phase == Phase::Lost);
+        // Not following (their own pause or music), the host's changes don't reach the
+        // guest's queue, so its lookups can't be driven by them either.
+        let alone = t
+            .room
+            .as_ref()
+            .is_none_or(|r| r.view.phase == Phase::Lost || (!r.view.host && !r.view.following));
         let queue = self.player.queue();
         let Some(id) =
             bare_to_fill(alone, &t.bare, queue.current(), queue.upcoming().first()).cloned()
@@ -1465,17 +1546,38 @@ impl Controller {
         }
         let wants_play = self.player.wants_play();
         let room_plays = room.follow.as_ref().is_none_or(|f| f.state.playing);
+        let room_paused = room.follow.as_ref().is_none_or(|f| !f.state.playing);
         match press {
             Press::Toggle if room.view.following && wants_play => {
                 // Pauses only this guest.
+                log!("listen together: a guest's pause: paused for them, the room plays on");
                 room.view.following = false;
                 self.input(Input::Toggle);
                 self.together_show();
                 self.together_notice(TogetherNotice::PausedForYou);
                 true
             }
+            // Following a paused room (or one with no song yet): Play is the room's. With
+            // everyone in control it goes to the host, whose play the guest then follows;
+            // otherwise only the host can, as the toast says, and the guest stays with the
+            // room. Played here, it would leave the guest on the room's song alone,
+            // following none of the host's next songs.
+            Press::Toggle if room.view.following && room_paused => {
+                if room.view.settings.control == Control::Everyone {
+                    log!("listen together: a guest's play in a paused room: sent to the host");
+                    let _ = room.out.send(ClientMsg::Control {
+                        action: Command::Toggle,
+                        position_ms: None,
+                    });
+                } else {
+                    log!("listen together: a guest's play in a paused room: only the host plays");
+                    self.together_notice(TogetherNotice::HostControls);
+                }
+                true
+            }
             // Paused for themselves while the room plays: Play follows it again.
             Press::Toggle if !room.view.following && !wants_play && room_plays => {
+                log!("listen together: a guest's play: following the room again");
                 room.view.following = true;
                 self.together_follow(true, true);
                 if !self.player.wants_play() {
@@ -1484,22 +1586,26 @@ impl Controller {
                 true
             }
             Press::Toggle => {
-                // Playing while the room is paused, or pausing music of their own: their own
-                // music now (Catch up follows the room again).
+                // Playing or pausing music of their own: their own music now (Catch up
+                // follows the room again).
+                log!("listen together: a guest's play or pause: their own music");
                 room.view.following = false;
                 self.together_show();
                 false
             }
             Press::Other => {
+                log!("listen together: a guest picked other music: not following the room");
                 room.view.following = false;
                 self.together_show();
                 false
             }
             Press::Next | Press::Previous | Press::Seek(_) => {
                 if room.view.settings.control != Control::Everyone {
+                    log!("listen together: a guest's skip or seek: only the host controls");
                     self.together_notice(TogetherNotice::HostControls);
                     return true;
                 }
+                log!("listen together: a guest's skip or seek: sent to the host");
                 let (action, position_ms) = match press {
                     Press::Next => (Command::Next, None),
                     Press::Previous => (Command::Previous, None),
@@ -1663,6 +1769,23 @@ impl Controller {
 /// The moment `ms` from now.
 fn due_in(ms: u64) -> Instant {
     Instant::now() + Duration::from_millis(ms)
+}
+
+/// A room state for the log: the song's video id, where and whether it plays, how many songs
+/// follow, and (from the relay) how old it is. No titles or names.
+fn state_line(s: &PlayState, age_ms: u64) -> String {
+    let song = s.track.as_ref().map_or("no song", |t| t.id.as_str());
+    let age = if age_ms > 0 {
+        format!(", {:.1} s old", age_ms as f64 / 1000.0)
+    } else {
+        String::new()
+    };
+    format!(
+        "{song} at {:.1}s, {}, {} up next{age}",
+        s.position_ms as f64 / 1000.0,
+        if s.playing { "playing" } else { "paused" },
+        s.up_next.len()
+    )
 }
 
 fn refusal_notice(r: &Refusal) -> TogetherNotice {
@@ -1986,6 +2109,35 @@ mod tests {
         assert!(cut.up_next.len() < UP_NEXT);
         let text = serde_json::to_string(&ClientMsg::State(cut)).unwrap();
         assert!(text.chars().count() <= MAX_STATE);
+    }
+
+    /// The relay counts a message's length in UTF-16 units: songs whose titles and artists
+    /// are emoji fit in 2000 characters yet not in its 2048 units, and their state would be
+    /// refused (`bad_message`) and never reach the guests.
+    #[test]
+    fn an_up_next_of_emoji_is_cut_to_the_relays_count() {
+        let wide = |n: usize| "\u{1F3B5}".repeat(n);
+        let next = RoomTrack {
+            title: wide(100),
+            artists: vec![wide(100)],
+            ..song(ID, Some(1))
+        };
+        let state = PlayState {
+            track: Some(RoomTrack {
+                title: wide(200),
+                ..song(ID, Some(1))
+            }),
+            position_ms: 0,
+            playing: true,
+            up_next: vec![next; UP_NEXT],
+        };
+        let whole = serde_json::to_string(&ClientMsg::State(state.clone())).unwrap();
+        assert!(whole.chars().count() <= MAX_STATE, "fits by characters");
+        let ClientMsg::State(cut) = state_message(state) else {
+            panic!("a state");
+        };
+        let text = serde_json::to_string(&ClientMsg::State(cut)).unwrap();
+        assert!(text.encode_utf16().count() <= 2048, "the relay's MAX_STATE");
     }
 
     #[test]
