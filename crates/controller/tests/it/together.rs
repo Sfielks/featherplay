@@ -967,6 +967,13 @@ async fn a_guests_play_in_a_paused_room_keeps_them_with_the_host() {
         Arc::new(FakeResolver::new(server.base.clone(), len))
     })
     .await;
+    // Coming into the paused room, the guest is told the host paused it.
+    wait_until("the guest told the host paused", || {
+        guest
+            .heard(|n| *n == TogetherNotice::HostPaused("Ed".into()))
+            .is_some()
+    })
+    .await;
 
     guest.send(Action::Toggle);
     wait_until("the guest told only the host plays", || {

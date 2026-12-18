@@ -640,7 +640,9 @@ featherplay. Three parts:
   while following a paused room is the room's (`together_press`): sent to the host as a
   toggle when everyone controls, otherwise refused with "Only Alex can pause and skip", the
   guest still following (played alone, it once left a guest on the room's song following none
-  of the host's next ones). The state is cut to the relay's limit counted in UTF-16 units
+  of the host's next ones). A guest is told when the host pauses ("Ana paused the room.",
+  `TogetherNotice::HostPaused`), also when the room's first song reaches them paused (at the
+  join or just after it), so Play isn't their guess. The state is cut to the relay's limit counted in UTF-16 units
   (`state_message`), as the relay measures it. Unplayable songs: the counterpart, then a search, else sit it out; the
   host skips one only when its room says so and more than half of the guests can't play it
   (`skip_unplayable`). After removing someone, the host's view suggests the lock

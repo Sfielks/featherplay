@@ -170,7 +170,8 @@ pub enum TogetherNotice {
     /// The relay or this featherplay needs an update.
     Update,
     Joined(String),
-    /// The host's press: "Alex skipped to …" comes from the state itself; this is the pause.
+    /// The host paused the room, or a guest came into a room the host has paused: "Ana
+    /// paused the room."
     HostPaused(String),
     /// A guest's own Pause: "Paused for you. The room plays on." + Catch up.
     PausedForYou,
@@ -1039,11 +1040,21 @@ impl Controller {
                 }
                 let heard = state_line(&s.play, s.age_ms);
                 let was_playing = room.follow.as_ref().is_some_and(|f| f.state.playing);
+                // The room's first song may come just after the guest joined: paused, it's
+                // told as a pause too (as at the join).
+                let had_song = room
+                    .follow
+                    .as_ref()
+                    .is_some_and(|f| f.state.track.is_some());
                 room.follow(s.play, s.age_ms);
                 // Sitting out, the line counts down to the host's song end: it moves with
                 // the host's seeks and pauses.
                 let sitting_out = room.view.sitting_out.is_some();
-                let paused = was_playing && room.follow.as_ref().is_some_and(|f| !f.state.playing);
+                let paused = (was_playing || !had_song)
+                    && room
+                        .follow
+                        .as_ref()
+                        .is_some_and(|f| !f.state.playing && f.state.track.is_some());
                 let host = room
                     .view
                     .members
@@ -1183,6 +1194,8 @@ impl Controller {
                 .as_ref()
                 .map_or_else(|| "none yet".to_string(), |s| state_line(&s.play, s.age_ms))
         );
+        // Not when back after a dropped connection: the guest heard the pause then.
+        let first = room.view.phase == Phase::Connecting;
         room.view.phase = Phase::Open;
         room.view.host = host;
         room.view.you = Some(w.you);
@@ -1216,6 +1229,9 @@ impl Controller {
         } else if let Some(s) = w.state {
             room.follow(s.play, s.age_ms);
         }
+        // Coming into a room whose host has paused, a guest hears nothing: say why, so Play
+        // isn't the guess (it would be the room's Play, or only the host's).
+        let paused_by = (first && !host).then(|| paused_host(room)).flatten();
         self.together_timing();
         self.together_show();
         if host {
@@ -1225,6 +1241,9 @@ impl Controller {
             // stays on it (Catch up follows again).
             let did = self.together_follow(false, false);
             log!("listen together: following the room: {did}");
+        }
+        if let Some(name) = paused_by {
+            self.together_notice(TogetherNotice::HostPaused(name));
         }
     }
 
@@ -1770,6 +1789,19 @@ impl Controller {
 /// The moment `ms` from now.
 fn due_in(ms: u64) -> Instant {
     Instant::now() + Duration::from_millis(ms)
+}
+
+/// The host's name when the room has a song and the host, here, has it paused.
+fn paused_host(room: &Room) -> Option<String> {
+    let follow = room.follow.as_ref()?;
+    if follow.state.playing || follow.state.track.is_none() || room.view.host_away {
+        return None;
+    }
+    room.view
+        .members
+        .iter()
+        .find(|m| m.host)
+        .map(|m| m.name.clone())
 }
 
 /// A room state for the log: the song's video id, where and whether it plays, how many songs

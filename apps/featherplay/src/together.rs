@@ -607,7 +607,7 @@ pub fn notice(ctx: &Ctx, notice: TogetherNotice) {
         TogetherNotice::RateLimited => refused(tr!("Too many tries. Wait a minute and try again.")),
         TogetherNotice::Update => refused(tr!("Listen together needs a newer featherplay.")),
         TogetherNotice::Joined(name) => toast::show(ctx, &tr!("{} joined", name)),
-        TogetherNotice::HostPaused(_) => {}
+        TogetherNotice::HostPaused(host) => toast::show(ctx, &tr!("{} paused the room.", host)),
         TogetherNotice::PausedForYou => toast::show_with(
             ctx,
             tr!("Paused for you. The room plays on."),

@@ -13,6 +13,8 @@ Notable changes to featherplay, newest first. The format follows
   the host, so none of the host's next songs reached them (the bar still showed the room's
   controls). Now, in a room only the host controls, the guest is told that only the host can
   play and stays with the room. Where everyone controls, the press plays the room for everyone.
+- **Listen together: a guest is told when the host pauses** ("Ana paused the room."), also on
+  joining a room the host has paused, where nothing plays until the host does.
 - **Listen together: a guest who isn't following gets covers** for the room's songs they play
   on (their own pause or music).
 - **Listen together: a song whose title holds many emoji reaches the guests**: the host's state
