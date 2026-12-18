@@ -1,7 +1,8 @@
 <!--
   Pictures in .github/readme/: the demo fixtures' free-licence songs (CC BY, credited under
-  Features) with featherplay's own covers and a made-up account, as on the website. The hero
-  and the tiles are offscreen `--snapshot` renders, made by scripts kept outside the repo.
+  Features) with featherplay's own covers and a made-up account, as on the website, and the
+  songs' whole lengths, albums and lyrics, as the website plays them. The hero and the tiles
+  are offscreen `--snapshot` renders, made by scripts kept outside the repo.
   MadeWithSlint-logo-*.svg: Slint's badge, unmodified (CC BY-ND 4.0), as its licence asks. The
   older pictures in that folder stay for the site, the release notes and the social preview,
   but aren't shown here. Pictures with songs or covers we don't own don't go in this README.
