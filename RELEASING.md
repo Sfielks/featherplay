@@ -237,8 +237,10 @@ winget, the three files in `packaging/winget/`:
   `featherplay-setup-X.Y.Z-arm64.exe`) and `InstallerSha256` (the setup's line, upper case);
 - `ReleaseNotesUrl` in the locale file.
 
-Check them with `winget validate --manifest packaging/winget` and
-`winget install --manifest packaging/winget`, then open a pull request to
+Check them with `winget validate --manifest packaging/winget`. Don't run
+`winget install --manifest` here: it would install the release over the copy on this PC. The
+hashes come from the signed `SHA256SUMS.txt`, and winget-pkgs' own pipeline installs the
+package in a clean machine when it checks the pull request. Then open a pull request to
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) adding them as
 `manifests/c/candygoogy/featherplay/X.Y.Z/`.
 
