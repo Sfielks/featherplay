@@ -1,18 +1,10 @@
 <!--
-  Pictures in .github/readme/: songs from the film Cosmic Princess Kaguya! and around it, as on
-  the website. The hero and the lyrics tile are captures of the real window (frosted glass and
-  the lyrics' glow need the graphics card) on a test account; the other tiles are offscreen
-  `--snapshot` renders of the demo fixtures with those six songs and covers swapped in, a
-  made-up account. Made by scripts kept outside the repo. MadeWithSlint-logo-*.svg: Slint's
-  badge, unmodified (CC BY-ND 4.0), as its licence asks. The older pictures in that folder stay
-  for the site, the release notes and the social preview, but aren't shown here.
-
-  Swapping to copyright-free pictures: .github/readme-free/ has every picture this README shows,
-  with the same file names and framing, made from the demo fixtures' free-licence songs and our
-  own covers (offscreen renders). Replace ".github/readme/" with ".github/readme-free/" in this
-  file, then swap the credit line under Features for the one in the comment above it (marked
-  "Songs:"), and drop the line under the figures that says whose the songs and covers are. The
-  alt texts name no songs, so they fit both sets.
+  Pictures in .github/readme/: the demo fixtures' free-licence songs (CC BY, credited under
+  Features) with featherplay's own covers and a made-up account, as on the website. The hero
+  and the tiles are offscreen `--snapshot` renders, made by scripts kept outside the repo.
+  MadeWithSlint-logo-*.svg: Slint's badge, unmodified (CC BY-ND 4.0), as its licence asks. The
+  older pictures in that folder stay for the site, the release notes and the social preview,
+  but aren't shown here. Pictures with songs or covers we don't own don't go in this README.
 
   The three figures under the pitch and the How light? table are the same measurement: change
   them together, with site/src/data/numbers.ts.
@@ -51,8 +43,7 @@
 </p>
 
 <p align="center">
-  <sub>While a song plays: <b>51 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.050 %</b> CPU</sub><br>
-  <sub><i>Songs and covers in these pictures belong to their owners; featherplay isn't connected with them.</i></sub>
+  <sub>While a song plays: <b>51 MB</b> of memory &nbsp;·&nbsp; <b>1</b> process &nbsp;·&nbsp; <b>0.050 %</b> CPU</sub>
 </p>
 
 featherplay plays your YouTube Music library, playlists, search and radio in one small native
@@ -279,10 +270,7 @@ seconds; songs of one album play with no gap.
 [What featherplay does](docs/features.md) has every feature, with its keys and where its
 setting is.
 
-<!-- Songs: the line for .github/readme/. For .github/readme-free/ use instead:
 <sub>The songs in the pictures are free to share: "California Lullabye", "Invisible Light" and "She Dreams in Blue" by [Josh Woodward](https://www.joshwoodward.com/) (lyrics too), "Origami" and "In This Moment" by [Scott Buckley](https://www.scottbuckley.com.au/), all [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); "Watching Seabirds Soar (Harmony)" by [DoKashiteru feat. Snowflake](https://ccmixter.org/files/DoKashiteru/24925), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Their cover art is featherplay's own, and the account is a made-up one.</sub>
--->
-<sub>The pictures show songs from the film *Cosmic Princess Kaguya!* (2026) and around it: "Ex-Otogibanashi", "ray (CPK! Version)" and "World is Mine (CPK! Remix)" by ryo (supercell) and the film's cast, "メルト 10th ANNIVERSARY MIX" by ryo (supercell) × やなぎなぎ, and "君の知らない物語" by supercell, with their releases' covers and lyrics from LRCLIB. Songs and covers belong to their owners; featherplay isn't connected with them. The account in the tiles is a made-up one.</sub>
 
 ## The first run
 
