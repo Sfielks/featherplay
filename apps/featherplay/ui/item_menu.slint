@@ -2,7 +2,8 @@
 // 2026-11-18; every tile and the playlist and artist pages' ⋯ since 2026-11-20): a right-click
 // on a card (`Card`), a Shortcuts tile or a chart's artist opens it with
 // `ItemMenu.show(item, shortcut, x, y, top)` (window coordinates); a song's card gets the song
-// menu instead (`song`, which Rust opens with the song's row). `ItemMenuLayer`
+// menu instead (`song`, which Rust opens with the song's row). Release cards also offer
+// Go to artist when their artist ID is available. `ItemMenuLayer`
 // (item_menu_layer.slint, in app.slint) draws it; `src/item_menu.rs` connects the actions.
 // The state alone, importing only the items, so `Card` can open it without an import cycle.
 import { CardItem, ItemKind } from "parts/items.slint";

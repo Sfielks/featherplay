@@ -783,6 +783,7 @@ fn card(e: &Entry) -> CardItem {
         kind: item_kind(e.kind),
         title: shown(&e.title),
         subtitle: shown(&library_list::subtitle(e)),
+        artist_id: Default::default(),
         cover: Image::default(),
         round: e.kind == Kind::Artist,
     }
