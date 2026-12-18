@@ -40,6 +40,12 @@ featherplay-core = { path = "../core" }
 # Late output callbacks and dry rings reach the app's log file (`glitches.rs`).
 log = { workspace = true }
 
+# Linux: the sound server's outputs (PulseAudio, or PipeWire through pipewire-pulse), listed
+# over its socket by cpal's PulseAudio host, in Rust with no libpulse (`devices/linux.rs`).
+# The same cpal rodio uses (vendored, see vendor/cpal/VENDORED.md), with that host on.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "=0.18.2", default-features = false, features = ["pulseaudio"] }
+
 [dev-dependencies]
 # This thread's CPU time, the process's cycles and its commit charge, for the measurements
 # (`dsp/cost.rs`, `stream_tests.rs`).

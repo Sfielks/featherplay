@@ -167,17 +167,17 @@ pub(super) fn pick_streaming_quality(ctx: &Ctx, i: i32) {
 /// Shows the device list with the saved one selected, each device's name over its adapter;
 /// a saved device that isn't connected stays in the list, marked. A menu open on the old list
 /// closes: its rows would no longer match.
-pub(super) fn set_devices(ctx: &Ctx, names: Vec<String>) {
+pub(super) fn set_devices(ctx: &Ctx, list: Vec<featherplay_audio::OutputDevice>) {
     let Some(ui) = ctx.window() else { return };
     let saved = SETTINGS.with(|s| s.borrow().output_device.clone());
     let mut devices: Vec<Option<String>> = vec![None];
     let mut labels: Vec<SharedString> = vec![tr!("System default").into()];
     let mut details: Vec<SharedString> = vec![SharedString::new()];
-    for n in names {
-        let (name, adapter) = split_device(&n);
+    for d in list {
+        let (name, adapter) = split_device(&d.name);
         labels.push(name.into());
         details.push(adapter.into());
-        devices.push(Some(n));
+        devices.push(Some(d.id));
     }
     if let Some(s) = &saved
         && !devices.contains(&Some(s.clone()))

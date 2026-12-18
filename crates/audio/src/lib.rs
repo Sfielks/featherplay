@@ -81,7 +81,7 @@ mod under_load;
 mod voice;
 mod volume;
 
-pub use devices::output_devices;
+pub use devices::{OutputDevice, output_devices};
 pub use dsp::Compressor;
 pub use engine::AudioEngine;
 #[cfg(feature = "test-support")]

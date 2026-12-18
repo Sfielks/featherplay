@@ -4,7 +4,9 @@ use std::num::NonZero;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+#[cfg(not(target_os = "linux"))]
+use rodio::cpal::traits::HostTrait;
+use rodio::cpal::traits::{DeviceTrait, StreamTrait};
 use rodio::cpal::{self, BufferSize, Device, SampleFormat, SizedSample, StreamConfig};
 use rodio::stream::supported_output_configs;
 
@@ -13,23 +15,61 @@ use crate::glitches::{CallbackClock, Glitches};
 use crate::mix::{Mixer, MixerSource, mixer};
 use crate::voice::Controls;
 
-/// Names of the output devices, as accepted by `AudioEngine::new` and `set_device`.
-pub fn output_devices() -> Vec<String> {
-    let Ok(devices) = cpal::default_host().output_devices() else {
-        return Vec::new();
-    };
-    devices.filter_map(|d| device_name(&d)).collect()
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+
+/// An output device as the lists show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputDevice {
+    /// What `AudioEngine::new` and `set_device` take and the settings keep: the device's
+    /// name on Windows and macOS, on Linux the sound server's name for the output (or,
+    /// without a server, ALSA's PCM), which stays the same across restarts.
+    pub id: String,
+    /// What the lists show.
+    pub name: String,
+}
+
+/// The output devices, besides the system default (`AudioEngine::new` with `None`).
+pub fn output_devices() -> Vec<OutputDevice> {
+    #[cfg(target_os = "linux")]
+    return linux::output_devices();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let Ok(devices) = cpal::default_host().output_devices() else {
+            return Vec::new();
+        };
+        devices
+            .filter_map(|d| device_name(&d))
+            .map(|name| OutputDevice {
+                id: name.clone(),
+                name,
+            })
+            .collect()
+    }
 }
 
 fn device_name(d: &Device) -> Option<String> {
     d.description().ok().map(|desc| desc.name().to_owned())
 }
 
-fn named_device(name: &str) -> Option<Device> {
+/// The devices that play on the output `id` names (`OutputDevice::id`), to try in turn.
+fn find_devices(id: &str) -> Vec<Device> {
+    #[cfg(target_os = "linux")]
+    return linux::find_devices(id);
+    #[cfg(not(target_os = "linux"))]
     cpal::default_host()
         .output_devices()
-        .ok()?
-        .find(|d| device_name(d).as_deref() == Some(name))
+        .ok()
+        .and_then(|mut all| all.find(|d| device_name(d).as_deref() == Some(id)))
+        .into_iter()
+        .collect()
+}
+
+fn default_device() -> Option<Device> {
+    #[cfg(target_os = "linux")]
+    return linux::default_device();
+    #[cfg(not(target_os = "linux"))]
+    cpal::default_host().default_output_device()
 }
 
 /// An open output device: a mixer (`mix`) feeding a cpal stream the engine starts and stops.
@@ -130,25 +170,24 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-/// Opens `name`, or the default device when `name` is `None`, unknown, or fails to open.
+/// Opens the device `id` names (`OutputDevice::id`), or the default device when `id` is
+/// `None`, unknown, or fails to open.
 /// `on_error` runs on the audio thread for every cpal stream error. The mix goes through
 /// the master bus `controls` set (`dsp`); late callbacks are counted in its glitches.
 pub(crate) fn open_output<E>(
-    name: Option<&str>,
+    id: Option<&str>,
     on_error: E,
     controls: &Arc<Controls>,
 ) -> Result<Output, OpenError>
 where
     E: FnMut(cpal::Error) + Send + Clone + 'static,
 {
-    if let Some(device) = name.and_then(named_device)
-        && let Ok(out) = open_device(&device, on_error.clone(), controls)
-    {
-        return Ok(out);
+    for device in id.map(find_devices).unwrap_or_default() {
+        if let Ok(out) = open_device(&device, on_error.clone(), controls) {
+            return Ok(out);
+        }
     }
-    let device = cpal::default_host()
-        .default_output_device()
-        .ok_or(OpenError::NoDevice)?;
+    let device = default_device().ok_or(OpenError::NoDevice)?;
     Ok(open_device(&device, on_error, controls)?)
 }
 

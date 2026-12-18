@@ -15,7 +15,7 @@ this file does; when the two disagree, the code is right and this file needs fix
 |---|---|
 | `apps/featherplay` | The app: startup, the window and its pages (Rust in `src/`, Slint in `ui/`), the controller, and the app's own tests (`tests/app/`). |
 | `crates/*` | Thirteen library crates: the music logic, the network clients, the audio engine, the stream resolver, saved state, the integrations, Play on speakers, the platform layer and the app's logic that needs no window (the controller crate). None of them uses Slint. |
-| `vendor/` | Four patched third-party crates, swapped in through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
+| `vendor/` | Five patched third-party crates, swapped in through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
 | `packaging/` | The Inno Setup installer, the Linux AppImage and archive (`packaging/linux/`), the winget and Scoop manifests, the third-party licence list, and the release signing scripts. |
 | `site/` | The website. |
 | `docs/` | User-facing docs, such as `docs/local-api.md`. |
@@ -285,6 +285,20 @@ on from where it was. It also plays on when the output that reopened is the same
 only the stream failed (cpal reports any error but an xrun as a lost stream), and nothing moved
 to other speakers. The stream's error is logged.
 
+The device list (Settings' Output device, the Play on menu's This PC) comes from
+`featherplay_audio::output_devices`: each device's `id`, which the settings keep and
+`set_device` takes, and its `name`, which the rows show. On Windows both are the endpoint's
+name, as before. On Linux (`crates/audio/src/devices/linux.rs`), with a sound server
+(PulseAudio, or PipeWire through pipewire-pulse) the list is the server's outputs: the sink
+names are the ids, the descriptions the names ("Built-in Audio Analog Stereo"), read over the
+server's socket by cpal's PulseAudio host (pure Rust, no libpulse). Without a server it is
+ALSA's hardware outputs, one per card and device and name, the plugins and virtual PCMs left
+out. A chosen sink plays through ALSA as System default does: through the PulseAudio plugin's
+PCM with the sink as argument (`pulse:DEVICE="<sink>"`), else PipeWire's
+(`pipewire:NODE="<node>"`), which cpal opens with the vendored change (`vendor/cpal`); with
+neither plugin, through cpal's PulseAudio host. System default stays ALSA's `default` PCM. A
+saved id that matches nothing (a device unplugged, or 0.11.0's ALSA names) opens the default.
+
 ### 8. Back to the window
 
 After each change the controller sends `UiEvent::Player` with a `PlayerState`. Its Up next
@@ -486,8 +500,10 @@ group blur/glow, downscaled `BackdropBlur` and A8 drop shadows, bounded frosted-
 opacity layers, idle D3D12 heap compaction (with changes 65 and 67, the frame after it lets
 go of every texture the renderer keeps and moves the covers', so emptied heaps go back), and
 Skia GPU/CPU/shadow/group-blur cache budgets),
-`vendor/opus-decoder` (rustfft in place of a naive DFT) and
-`vendor/symphonia-core` (its FFT tables built on first use, not stored in the binary). Each
+`vendor/opus-decoder` (rustfft in place of a naive DFT),
+`vendor/symphonia-core` (its FFT tables built on first use, not stored in the binary) and
+`vendor/cpal` (its ALSA host opening a PCM it doesn't list, such as a sound-server output by
+name). Each
 `VENDORED.md` lists its changes by number.
 
 ## Where things live

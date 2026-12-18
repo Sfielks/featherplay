@@ -98,7 +98,7 @@ const FIXTURE_DEVICES: [&str; 2] = ["Speakers (Realtek(R) Audio)", "Headphones (
 
 thread_local! {
     static SETTINGS: RefCell<Settings> = RefCell::new(Settings::default());
-    /// The device list as shown: `None` is the system default.
+    /// The device list as shown, by `OutputDevice::id`: `None` is the system default.
     static DEVICES: RefCell<Vec<Option<String>>> = const { RefCell::new(Vec::new()) };
     static LASTFM: Cell<LastfmStatus> = const { Cell::new(LastfmStatus::SignedOut) };
     static LISTENBRAINZ: Cell<ListenBrainzStatus> =
@@ -781,8 +781,7 @@ pub fn open(ctx: &Rc<Ctx>) {
         search::reset(&ui);
     }
     if ctx.catalog.fixtures().is_some() {
-        let names = FIXTURE_DEVICES.iter().map(|d| d.to_string()).collect();
-        set_devices(ctx, names);
+        set_devices(ctx, fixture_devices());
         discord_changed(ctx, DiscordStatus::Connected);
         return;
     }
@@ -796,7 +795,7 @@ pub fn open(ctx: &Rc<Ctx>) {
 /// Play on popup (`play_on.rs`).
 pub fn load_devices(ctx: &Rc<Ctx>) {
     if ctx.catalog.fixtures().is_some() {
-        set_devices(ctx, FIXTURE_DEVICES.iter().map(|d| d.to_string()).collect());
+        set_devices(ctx, fixture_devices());
         return;
     }
     ctx.load(
@@ -805,8 +804,18 @@ pub fn load_devices(ctx: &Rc<Ctx>) {
                 .await
                 .unwrap_or_default()
         },
-        |ctx, _, names| set_devices(ctx, names),
+        |ctx, _, devices| set_devices(ctx, devices),
     );
+}
+
+fn fixture_devices() -> Vec<featherplay_audio::OutputDevice> {
+    FIXTURE_DEVICES
+        .iter()
+        .map(|d| featherplay_audio::OutputDevice {
+            id: d.to_string(),
+            name: d.to_string(),
+        })
+        .collect()
 }
 
 /// The Play on popup picked This PC's device `i`, as Output device's menu does.

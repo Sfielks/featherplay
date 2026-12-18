@@ -1383,7 +1383,7 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | by_address | 1.2.1 | MIT OR Apache-2.0 | all |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT | all |
 | bytemuck_derive | 1.12.1 | Zlib OR Apache-2.0 OR MIT | all |
-| byteorder | 1.5.0 | Unlicense OR MIT | Windows |
+| byteorder | 1.5.0 | Unlicense OR MIT | all |
 | byteorder-lite | 0.1.0 | Unlicense OR MIT | all |
 | bytes | 1.12.1 | MIT | all |
 | calloop | 0.13.0 | MIT | Linux |
@@ -1436,6 +1436,7 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | either | 1.19.0 | MIT OR Apache-2.0 | all |
 | encoding_rs | 0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | all |
 | endi | 1.1.1 | MIT | Linux |
+| enum-primitive-derive | 0.3.0 | MIT | Linux |
 | enumflags2 | 0.7.12 | MIT OR Apache-2.0 | Linux |
 | enumflags2_derive | 0.7.12 | MIT OR Apache-2.0 | Linux |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT | all |
@@ -1627,6 +1628,7 @@ Builds says which builds compile the crate in: all four, Windows (x64 and ARM64)
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | all |
 | profiling | 1.0.18 | MIT OR Apache-2.0 | Windows |
 | pulldown-cmark | 0.13.6 | MIT | all |
+| pulseaudio | 0.3.2 | MIT | Linux |
 | pxfm | 0.1.30 | BSD-3-Clause OR Apache-2.0 | all |
 | quick-error | 2.0.1 | MIT OR Apache-2.0 | all |
 | quick-xml | 0.41.0 | MIT | Linux |
@@ -8652,6 +8654,34 @@ DEALINGS IN THE SOFTWARE.
 
 ### MIT License
 
+Used by: enum-primitive-derive 0.3.0
+
+```
+Copyright (c) 2017 Doug Goldstein <cardoe@cardoe.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+“Software”), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+```
+
+### MIT License
+
 Used by: enumflags2_derive 0.7.12
 
 ```
@@ -9499,6 +9529,21 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+```
+
+### MIT License
+
+Used by: pulseaudio 0.3.2
+
+```
+Copyright 2023 Colin Marc <hi@colinmarc.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ```
 

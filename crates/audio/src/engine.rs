@@ -241,8 +241,9 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    /// Opens the output device called `device` (from `output_devices()`) on the engine's
-    /// thread, without waiting for it; `None` or an unknown name opens the default device. HTTP streams are buffered in temp files under `temp_dir`
+    /// Opens the output device `device` names (an `OutputDevice::id` from `output_devices()`)
+    /// on the engine's thread, without waiting for it; `None` or an unknown one opens the
+    /// default device. HTTP streams are buffered in temp files under `temp_dir`
     /// (pass `{cache}/tmp`), created on first use. With no output device at all it starts
     /// without one, and `play()` opens one once it's there (`AudioEvent::NoDevice` until
     /// then); a device that doesn't open is tried again the same way, and `play()` reports
@@ -538,8 +539,8 @@ impl AudioEngine {
         }
     }
 
-    /// Moves playback to the named device (`None` or unknown: the default device), keeping
-    /// the current track and position.
+    /// Moves playback to the device `name` names (`OutputDevice::id`; `None` or unknown: the
+    /// default device), keeping the current track and position.
     pub fn set_device(&self, name: Option<&str>) {
         self.send(Msg::SetDevice(name.map(str::to_owned)));
     }

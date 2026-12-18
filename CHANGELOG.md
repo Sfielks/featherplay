@@ -26,6 +26,12 @@ Notable changes to featherplay, newest first. The format follows
   connection, who came and went (by count), each state the host sends, and what a guest did
   with each state or why it ignored it. A connection that fails no longer writes the room's
   address (with its code and token) to the log.
+- **Linux's output list** (Play on's This PC, Settings > Sound > Output device) shows the
+  outputs the desktop's sound settings show, by the same names ("Built-in Audio Analog
+  Stereo", "HDMI / DisplayPort 2 Output"), instead of every ALSA plugin and each HDMI output
+  three times. A chosen output plays alongside other apps and stays chosen across restarts.
+  Without a sound server the list shows each sound card's outputs once. An output picked in
+  0.11.0 plays on System default until it's picked again.
 
 ## [0.11.0] - 2026-12-18
 

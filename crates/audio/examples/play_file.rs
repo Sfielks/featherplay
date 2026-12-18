@@ -4,8 +4,11 @@
 //! sound server's sink while this plays:
 //!
 //! ```text
-//! cargo run -p featherplay-audio --example play_file -- <file> [--volume 0..1] [--seconds N] [--tmp DIR]
+//! cargo run -p featherplay-audio --example play_file -- <file> [--volume 0..1] [--seconds N] [--tmp DIR] [--device ID]
+//! cargo run -p featherplay-audio --example play_file -- --list
 //! ```
+//!
+//! `--device` plays on an output from `--list` (its id, before the tab) instead of the default.
 //!
 //! It plays to the end (or for `--seconds`, then pauses). Every line the engine logs is echoed
 //! to stdout as `log: …`, among them its glitch report: `late output callback(s)` and `ring
@@ -87,6 +90,7 @@ struct Args {
     volume: f32,
     seconds: Option<f64>,
     tmp: PathBuf,
+    device: Option<String>,
 }
 
 fn args() -> Result<Args, String> {
@@ -94,6 +98,7 @@ fn args() -> Result<Args, String> {
     let mut volume = 1.0;
     let mut seconds = None;
     let mut tmp = std::env::temp_dir().join("featherplay-play-file");
+    let mut device = None;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = || it.next().ok_or(format!("{a} needs a value"));
@@ -115,15 +120,19 @@ fn args() -> Result<Args, String> {
                 );
             }
             "--tmp" => tmp = PathBuf::from(value()?),
+            "--device" => device = Some(value()?),
             _ if file.is_none() && !a.starts_with("--") => file = Some(PathBuf::from(a)),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
     Ok(Args {
-        file: file.ok_or("usage: play_file <file> [--volume 0..1] [--seconds N] [--tmp DIR]")?,
+        file: file.ok_or(
+            "usage: play_file <file> [--volume 0..1] [--seconds N] [--tmp DIR] [--device ID] | --list",
+        )?,
         volume,
         seconds,
         tmp,
+        device,
     })
 }
 
@@ -156,6 +165,12 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
+    if std::env::args().nth(1).as_deref() == Some("--list") {
+        for d in featherplay_audio::output_devices() {
+            println!("{}\t{}", d.id, d.name);
+        }
+        return Ok(());
+    }
     let a = args()?;
     let src = source(&a.file)?;
     T0.get_or_init(Instant::now);
@@ -163,7 +178,7 @@ fn run() -> Result<(), String> {
     log::set_max_level(log::LevelFilter::Info);
 
     std::fs::create_dir_all(&a.tmp).map_err(|e| format!("{}: {e}", a.tmp.display()))?;
-    let engine = AudioEngine::new(None, &a.tmp)?;
+    let engine = AudioEngine::new(a.device.as_deref(), &a.tmp)?;
     let events = engine.events();
     engine.set_volume(a.volume);
     let t = Instant::now();
