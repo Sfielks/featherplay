@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createListen, mediaMetadataFor, scrobbleAfterMs, sponsorPlayhead, trayLines } from "../../src/demo/pieces";
-import { songs } from "../../src/data/songs";
+import { set } from "../../src/sets/cpk/songs";
+
+// Written for the film's set (its songs, covers and colours), whichever set the site builds.
+const songs = set.songs;
 
 const song = songs[0]; // ray (CPK! Version), 5:01
 

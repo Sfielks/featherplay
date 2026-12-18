@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayer, currentLineIndex, formatTime, lineNow, lyricsSource, nextEventDelay } from "../../src/demo/player";
 import { timingLabel } from "../../src/demo/lyric-options";
-import { songs } from "../../src/data/songs";
+import { set } from "../../src/sets/cpk/songs";
+
+// Written for the film's set (its songs, covers and colours), whichever set the site builds.
+const songs = set.songs;
 
 // A frame clock the tests drive: rAF becomes a 16 ms timer on vitest's fake clock.
 function frames() {

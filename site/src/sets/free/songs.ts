@@ -1,8 +1,9 @@
 // The "free" song set: six tracks their artists share under Creative Commons licences (CC BY),
 // the songs the site showed before the film's. The covers are the site's own drawings (none of
 // the tracks' artwork is licensed), one per track. The lyrics are the artists' own, under the
-// song's licence, shown only for the three Josh Woodward songs; their timings are the site's own.
-// No sound: the demo plays silently, as with the other set (the clips could come back as data).
+// song's licence, shown only for the three Josh Woodward songs; their timings are the site's own,
+// relative to the clip's start. Each song has a short clip of its sound (public/music/), which
+// loads only once the visitor presses play.
 import type { LyricLine, Rich, SongSet } from "../../data/song-types";
 
 const lines = (pairs: [number, string][]): LyricLine[] => pairs.map(([atMs, line]) => ({ atMs, line }));
@@ -23,6 +24,7 @@ export const set: SongSet = {
       artist: "Josh Woodward",
       album: { title: "The Beautiful Machine", year: "2014" },
       cover: "/covers/california-lullabye.avif",
+      clip: { opus: "/music/california-lullabye.webm", m4a: "/music/california-lullabye.m4a" },
       colour: "#E8894A",
       durationMs: 54_500,
       ...en,
@@ -49,6 +51,7 @@ export const set: SongSet = {
       artist: "Josh Woodward",
       album: { title: "The Wake", year: "2012" },
       cover: "/covers/invisible-light.avif",
+      clip: { opus: "/music/invisible-light.webm", m4a: "/music/invisible-light.m4a" },
       colour: "#3E4FA8",
       durationMs: 59_900,
       ...en,
@@ -74,6 +77,7 @@ export const set: SongSet = {
       artist: "Josh Woodward",
       album: { title: "Not Quite Connected", year: "2007" },
       cover: "/covers/she-dreams-in-blue.avif",
+      clip: { opus: "/music/she-dreams-in-blue.webm", m4a: "/music/she-dreams-in-blue.m4a" },
       colour: "#5B7FB8",
       durationMs: 60_500,
       ...en,
@@ -95,6 +99,7 @@ export const set: SongSet = {
       title: "Watching Seabirds Soar (Harmony)",
       artist: "DoKashiteru feat. Snowflake",
       cover: "/covers/watching-seabirds-soar.avif",
+      clip: { opus: "/music/watching-seabirds-soar.webm", m4a: "/music/watching-seabirds-soar.m4a" },
       colour: "#3F8F92",
       durationMs: 58_300,
       ...en,
@@ -107,6 +112,7 @@ export const set: SongSet = {
       title: "Origami",
       artist: "Scott Buckley",
       cover: "/covers/origami.avif",
+      clip: { opus: "/music/origami.webm", m4a: "/music/origami.m4a" },
       colour: "#D4A23A",
       durationMs: 56_000,
       ...en,
@@ -119,6 +125,7 @@ export const set: SongSet = {
       title: "In This Moment",
       artist: "Scott Buckley",
       cover: "/covers/in-this-moment.avif",
+      clip: { opus: "/music/in-this-moment.webm", m4a: "/music/in-this-moment.m4a" },
       colour: "#B98E78",
       durationMs: 56_000,
       ...en,
@@ -135,12 +142,12 @@ export const set: SongSet = {
     ["Coast road", "origami"],
     ["Sunday, slowly", "watching-seabirds-soar"],
   ],
-  playing: "six songs under free licences, without sound",
+  playing: "short clips of six songs under free licences",
   credits: {
     title: "Music in the featherplay demo: credits",
     heading: "Music in the demo",
-    description: "The six tracks the featherplay website shows, who made them, where they come from and the licences they're shared under.",
-    lede: ["The players on the home page show six tracks that their artists share under Creative Commons licences, without sound. Thank you to them."],
+    description: "The six tracks the featherplay website plays, who made them, where they come from and the licences they're shared under.",
+    lede: ["The players on the home page play short clips of six tracks that their artists share under Creative Commons licences. Thank you to them."],
     links: {
       "california-lullabye": [{ text: "The track", href: "https://www.joshwoodward.com/song/CaliforniaLullabye" }, { text: "CC BY 4.0", href: ccBy4 }],
       "invisible-light": [{ text: "The track", href: "https://www.joshwoodward.com/song/InvisibleLight" }, { text: "CC BY 4.0", href: ccBy4 }],
@@ -164,6 +171,6 @@ export const set: SongSet = {
       ["‘Origami’ by Scott Buckley - released under ", { text: "CC-BY 4.0", href: ccBy4 }, ". ", { text: "www.scottbuckley.com.au", href: "https://www.scottbuckley.com.au/library/origami/" }],
       ["‘In This Moment’ by Scott Buckley - released under ", { text: "CC-BY 4.0", href: ccBy4 }, ". ", { text: "www.scottbuckley.com.au", href: "https://www.scottbuckley.com.au/library/in-this-moment/" }],
     ],
-    note: "The demo plays no sound: its clock, bar and lyrics move as the app’s would. The lengths are those of the short excerpts the site once played; the lyric timings are its own. The covers are featherplay’s own drawings, not the tracks’ artwork.",
+    note: "Each clip is a short excerpt of the track, trimmed from the artist’s release, faded in and out, levelled and transcoded for the web (Opus and AAC). The lyric timings are our own. The covers are featherplay’s own drawings, not the tracks’ artwork.",
   },
 };

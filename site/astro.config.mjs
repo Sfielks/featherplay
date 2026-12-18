@@ -1,19 +1,26 @@
-import { readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { defineConfig } from "astro/config";
-import { setCovers, setDir, songSetName } from "./scripts/song-set.mjs";
+import { setClips, setCovers, setDir, songSetName } from "./scripts/song-set.mjs";
 
 // The song set the site is built with (src/data/song-set.ts, or SONG_SET): `@song-set/` is its
-// folder under src/sets/, and only its covers are left in the build.
+// folder under src/sets/, and only its covers and clips are left in the build.
 const songSet = songSetName();
 
-/** Takes the other sets' covers out of the build: public/covers/ holds every set's. */
-const onlyThisSetsCovers = {
-  name: "song-set-covers",
+/** Takes the other sets' covers and clips out of the build: public/covers/ and public/music/
+ *  hold every set's. A set without clips (a silent one) ships no music/ folder at all. */
+const onlyThisSetsFiles = {
+  name: "song-set-files",
   hooks: {
     "astro:build:done": ({ dir }) => {
-      const keep = new Set(setCovers(songSet));
-      const covers = new URL("covers/", dir);
-      for (const f of readdirSync(covers)) if (!keep.has(f)) rmSync(new URL(f, covers));
+      for (const [folder, keep] of [
+        ["covers/", new Set(setCovers(songSet))],
+        ["music/", new Set(setClips(songSet))],
+      ]) {
+        const at = new URL(folder, dir);
+        if (!existsSync(at)) continue;
+        for (const f of readdirSync(at)) if (!keep.has(f)) rmSync(new URL(f, at));
+        if (!readdirSync(at).length) rmSync(at, { recursive: true });
+      }
     },
   },
 };
@@ -30,7 +37,7 @@ export default defineConfig({
   outDir: process.env.SITE_OUT_DIR || "./dist",
   trailingSlash: "ignore",
   build: { inlineStylesheets: "never", format: "file" },
-  integrations: [onlyThisSetsCovers],
+  integrations: [onlyThisSetsFiles],
   vite: {
     resolve: { alias: { "@song-set": setDir(songSet) } },
     build: {

@@ -1,8 +1,11 @@
 ---
-// The line every player on the page carries, attached to it: the playing song's short credit.
+// The line every player on the page carries, attached to it: the sound switch (where the song
+// set has sound; hidden while the current song has none), then the playing song's short credit.
 // One look wherever a player appears: by the first screen's words, under the lyrics card,
 // under the window in Make it yours.
+import SoundSwitch from "./SoundSwitch.astro";
 import PlayerCredit from "./PlayerCredit.astro";
+import { hasSound } from "../data/songs";
 interface Props {
   class?: string;
   /** Next to a line that already names the song and artist: only the song's own parts. */
@@ -14,15 +17,25 @@ const { class: className, compact = false, live = false } = Astro.props;
 ---
 
 <div class:list={["np", className]} data-now-playing aria-live={live ? "polite" : undefined}>
+  {hasSound && <SoundSwitch icon class="np-sound" />}
   <PlayerCredit class="np-credit" compact={compact} />
 </div>
 
 <style>
-  /* One quiet line, on the same baseline wherever a player appears. */
+  /* One quiet line: a small speaker (where there's sound), then the credit, on the same
+     baseline wherever a player appears. */
   .np {
     display: flex;
     align-items: center;
+    gap: 8px;
     min-height: 32px;
+  }
+  .np :global(.np-sound) {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    background: var(--hover);
   }
   .np :global(.np-credit) {
     min-width: 0;

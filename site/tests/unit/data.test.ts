@@ -18,9 +18,9 @@ const sets = [
 ] as const;
 
 describe("the song sets (src/sets/)", () => {
-  it("the site builds the film's set (src/data/song-set.ts), and every set is here", () => {
-    expect(SONG_SET).toBe("cpk");
-    expect(songs).toBe(cpk.songs);
+  it("the site builds the free set (src/data/song-set.ts), and every set is here", () => {
+    expect(SONG_SET).toBe("free");
+    expect(songs).toBe(free.songs);
     expect(readdirSync(new URL("../../src/sets/", import.meta.url)).sort()).toEqual(sets.map(([n]) => n).sort());
   });
 
@@ -36,6 +36,24 @@ describe("the song sets (src/sets/)", () => {
       expect(typeof licence === "object" && licence.href, s.title).toMatch(/^https:\/\/creativecommons\.org\/licenses\/by\/[34]\.0\/$/);
       expect(free.credits.links?.[s.id]?.length, s.title).toBe(2);
     }
+  });
+
+  it("the free set plays a clip of each track, two encodings under public/music/; the film's set has no sound", () => {
+    for (const s of free.songs) {
+      expect(s.clip, s.title).toEqual({ opus: `/music/${s.id}.webm`, m4a: `/music/${s.id}.m4a` });
+      for (const f of [s.clip!.opus, s.clip!.m4a]) {
+        const size = statSync(new URL(f.slice(1), publicDir)).size;
+        // Short excerpts: under a megabyte each.
+        expect(size, f).toBeGreaterThan(300_000);
+        expect(size, f).toBeLessThan(1_000_000);
+      }
+    }
+    // The credits say how the clips were made, as CC BY asks of a changed work.
+    expect(free.credits.note).toMatch(/excerpt/);
+    expect(free.credits.note).toMatch(/faded/);
+    expect(free.credits.note).toMatch(/transcoded/);
+    expect(cpk.songs.filter((s) => s.clip)).toEqual([]);
+    expect(readdirSync(new URL("music/", publicDir)).sort()).toEqual(free.songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
   });
 });
 
@@ -108,8 +126,8 @@ describe.each(sets)("songs (%s)", (name, set) => {
 
 describe("songs", () => {
   it("every song of the film's set carries a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized", () => {
-    expect(songs.filter((s) => s.lyrics.length === 0).map((s) => s.id)).toEqual([]);
-    for (const s of songs.filter((s) => s.lyrics.length > 0)) {
+    expect(cpk.songs.filter((s) => s.lyrics.length === 0).map((s) => s.id)).toEqual([]);
+    for (const s of cpk.songs.filter((s) => s.lyrics.length > 0)) {
       expect(s.lyricsLang).toBe("ja");
       expect(s.lyrics.length, s.title).toBeGreaterThanOrEqual(7);
       expect(s.lyrics.length, s.title).toBeLessThanOrEqual(16);
@@ -130,10 +148,6 @@ describe("songs", () => {
   it("rows of cards space the covers; where it can't be done, nothing is lost", () => {
     const same = [songs[0], { ...songs[1], cover: songs[0].cover }];
     expect(spaced(same)).toEqual(same);
-  });
-
-  it("no song ships sound: nothing under public/music/", () => {
-    expect(existsSync(new URL("music/", publicDir))).toBe(false);
   });
 
   it("public/ holds no raw downloads or unused lyrics", () => {

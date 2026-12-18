@@ -17,11 +17,19 @@ export function songSetName(env = process.env) {
   return name;
 }
 
-/** The covers a set's songs use (their names under public/covers/). */
-export function setCovers(name) {
+/** The files a set's songs use under one of public/'s folders (their names), as its songs.ts
+ *  writes them: "/covers/x.avif", "/music/x.webm". */
+function setFiles(name, folder) {
   const text = readFileSync(new URL(`src/sets/${name}/songs.ts`, root), "utf8");
-  return [...new Set([...text.matchAll(/"\/covers\/([\w.-]+)"/g)].map((m) => m[1]))];
+  const re = new RegExp(`"/${folder}/([\\w.-]+)"`, "g");
+  return [...new Set([...text.matchAll(re)].map((m) => m[1]))];
 }
+
+/** The covers a set's songs use (their names under public/covers/). */
+export const setCovers = (name) => setFiles(name, "covers");
+
+/** The clips a set's songs play (their names under public/music/); none for a silent set. */
+export const setClips = (name) => setFiles(name, "music");
 
 /** The folder of a set, for the `@song-set` import alias. */
 export const setDir = (name) => fileURLToPath(new URL(`src/sets/${name}`, root));

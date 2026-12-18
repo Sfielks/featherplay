@@ -10,6 +10,10 @@ export { set };
 
 export const songs: Song[] = set.songs;
 
+/** The set has sound: short clips the demo plays once the visitor presses play. A silent set
+ *  shows no Sound switch and keeps the first screen's button to "Try the player". */
+export const hasSound = songs.some((s) => !!s.clip);
+
 /** Where every player on the page starts: paused in the first song, on the lyrics. */
 export const demoStart = { songId: songs[0].id, positionMs: set.startMs };
 

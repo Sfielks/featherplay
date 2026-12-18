@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { wake } from "./helpers";
 import { wranglerPort } from "../playwright.config";
 
 // The Content-Security-Policy in public/_headers, as Cloudflare's runtime serves it (wrangler
@@ -82,6 +83,17 @@ test("an unknown path's 404 page carries the CSP too", async ({ page }) => {
   expect(await problems()).toEqual([]);
 });
 
+test("pressing play loads the demo's clip under the CSP (media-src)", async ({ page }) => {
+  const problems = await watch(page);
+  await page.goto(`${cf}/`);
+  await wake(page);
+
+  const clip = page.waitForResponse((r) => new URL(r.url()).pathname.startsWith("/music/"));
+  await page.locator("[data-window] .bar .fp-play").first().click();
+  expect((await clip).ok()).toBe(true);
+  expect(await problems()).toEqual([]);
+});
+
 /** Collects CSP violations, console errors and uncaught errors from now on. `missing` is a
  *  path expected to answer 404, whose own "Failed to load resource" isn't a problem. */
 async function watch(page: Page, missing?: string) {
@@ -104,7 +116,7 @@ async function watch(page: Page, missing?: string) {
 }
 
 test("the page's unhashed files are cached for a week, the hashed build files for a year", async ({ request }) => {
-  for (const path of ["/fonts/manrope-latin-400-800.woff2", "/covers/cpk-remix.avif", "/img/desk/k2-lit.webp"]) {
+  for (const path of ["/fonts/manrope-latin-400-800.woff2", "/covers/origami.avif", "/music/origami.webm", "/img/desk/k2-lit.webp"]) {
     const res = await request.get(`${cf}${path}`);
     expect(res.status(), path).toBe(200);
     expect(res.headers()["cache-control"], path).toBe("public, max-age=604800");

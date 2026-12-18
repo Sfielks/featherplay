@@ -1,14 +1,14 @@
 // Draws every small live piece on the page from the one player store (the replica's,
 // src/demo/replica.ts): the media controls, the tray's tooltip, the Discord status, scrobbling,
 // SponsorBlock, the lyric card, the first screen's play button, and the system's own media
-// controls (Media Session). One clock: none of them keeps time of its own.
+// controls (Media Session). One sound, one clock: none of them keeps time of its own.
 //
 // The store speaks on every frame while a song plays; each piece works only when something it
 // shows has changed (the song, play or pause, a jump, the second, the line). Progress lines run
 // on the compositor: one linear animation to the song's end, restarted on a change.
 
 import type { Song } from "../data/songs";
-import { formatTime, lineNow, lyricsSource, type Player, type PlayerState } from "./player";
+import { formatTime, lineNow, lyricsSource, moving, type Player, type PlayerState } from "./player";
 import { createListen, mediaMetadataFor, scrobbleAfterMs, sponsorPlayhead, trayLines, trayWidest } from "./pieces";
 import { followLyrics } from "./follow";
 import { lineItems, markLines } from "./lyric-lines";
@@ -177,7 +177,10 @@ export function bindPieces(player: Player): void {
     hopTimer = window.setTimeout(() => sponsors.forEach((s) => delete s.dataset.hop), 1900);
   };
 
-  // ---- The first screen's play button: "Try the player", then Pause and Play ----
+  // ---- The first screen's play button: "Play a song" ("Try the player" for a silent set), then
+  // Pause and Play ----
+  const sounds = player.songs.some((s) => s.clip);
+  const firstLabel = sounds ? "Play a song" : "Try the player";
   const toggles = $$("[data-play-toggle]");
   let started = false;
   for (const t of toggles) t.hidden = false;
@@ -205,7 +208,7 @@ export function bindPieces(player: Player): void {
     set("seekto", (d) => d.seekTime != null && player.seek(d.seekTime * 1000));
   }
 
-  let last: { song?: string; playing?: boolean; jumps?: number; second?: number } = {};
+  let last: { song?: string; playing?: boolean; jumps?: number; retimes?: number; second?: number } = {};
   // A part showing (a flyout opening, a section rendering): its lines start from where the
   // song is.
   let resync = false;
@@ -262,20 +265,24 @@ export function bindPieces(player: Player): void {
     s?.addEventListener("contentvisibilityautostatechange", (e) => !(e as Event & { skipped: boolean }).skipped && again());
   }
 
-  // The media keys wait for a song played: until then, their note and the play key ask for one
-  // (MediaKeys.astro, Kept.astro).
+  // The media keys wait for a song heard (the visitor's own keys reach the page once it has
+  // played with sound, and still while it is paused; not while it is muted): until then, their
+  // note and the play key ask for one (MediaKeys.astro, Kept.astro). A silent set has no sound
+  // for the keys to follow, so there a song played counts.
   const keyStages = $$("[data-keys-stage]");
   let idle: boolean | null = null;
-  let played = false;
+  let sounded = false;
   const render = (s: PlayerState) => {
     const song = s.song;
     if (!song) return;
-    if (s.playing) played = true;
-    if (!played !== idle) for (const k of keyStages) k.toggleAttribute("data-idle", (idle = !played));
+    if (s.playing && (sounds ? !s.muted && !!song.clip : true)) sounded = true;
+    const nowIdle = !sounded || (sounds && s.muted);
+    if (nowIdle !== idle) for (const k of keyStages) k.toggleAttribute("data-idle", (idle = nowIdle));
     const songChanged = song.id !== last.song;
     const playChanged = s.playing !== last.playing;
-    // A jump: the progress lines start again from here.
-    const jumped = s.jumps !== last.jumps;
+    // A jump, or the clock set back to the sound (or waiting for it): the progress lines start
+    // again from here.
+    const jumped = s.jumps !== last.jumps || s.retimes !== last.retimes;
     const second = Math.floor(s.positionMs / 1000);
     const secondChanged = second !== last.second;
     if (s.playing) started = true;
@@ -309,7 +316,7 @@ export function bindPieces(player: Player): void {
       if (ms) ms.playbackState = s.playing ? "playing" : "paused";
     }
     if (playChanged || songChanged) {
-      const label = s.playing ? "Pause" : started ? "Play" : "Try the player";
+      const label = s.playing ? "Pause" : started ? "Play" : firstLabel;
       for (const t of toggles) {
         const text = t.querySelector("[data-play-toggle-text]");
         if (text) text.textContent = label;
@@ -329,7 +336,7 @@ export function bindPieces(player: Player): void {
       resync = false;
       const f = Math.min(1, s.positionMs / song.durationMs);
       const left = Math.max(0, song.durationMs - s.positionMs);
-      for (const el of $$("[data-piece] [data-fill]")) pieceLine(el, () => [`scaleX(${f})`, "scaleX(1)"], left, s.playing);
+      for (const el of $$("[data-piece] [data-fill]")) pieceLine(el, () => [`scaleX(${f})`, "scaleX(1)"], left, moving(s));
       // SponsorBlock's head in pixels of its rail (an animation in container units can't run on
       // the compositor), the rail read at the frame; the rail changing width starts it again.
       for (const el of $$("[data-sp-head]")) {
@@ -340,7 +347,7 @@ export function bindPieces(player: Player): void {
             return [`translateX(${(sponsorPlayhead(f) * w).toFixed(2)}px)`, `translateX(${(sponsorPlayhead(1) * w).toFixed(2)}px)`];
           },
           left,
-          s.playing,
+          moving(s),
         );
       }
     }
@@ -391,7 +398,7 @@ export function bindPieces(player: Player): void {
         if (hs && hs.textContent !== heard) hs.textContent = heard;
         if (songChanged) sc.style.setProperty("--half", `${((scrobbleAfterMs(song.durationMs) / song.durationMs) * 100).toFixed(2)}%`);
         const fill = sc.querySelector<HTMLElement>("[data-sc-fill]");
-        if (fill && restart) pieceLine(fill, () => [`scaleX(${h})`, "scaleX(1)"], Math.max(0, song.durationMs - l.heardMs), s.playing);
+        if (fill && restart) pieceLine(fill, () => [`scaleX(${h})`, "scaleX(1)"], Math.max(0, song.durationMs - l.heardMs), moving(s));
       }
     }
 
@@ -419,7 +426,7 @@ export function bindPieces(player: Player): void {
       }
     }
 
-    last = { song: song.id, playing: s.playing, jumps: s.jumps, second };
+    last = { song: song.id, playing: s.playing, jumps: s.jumps, retimes: s.retimes, second };
   };
   player.subscribe(render);
 }

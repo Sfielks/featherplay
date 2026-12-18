@@ -1,0 +1,172 @@
+// Sound for the demo, where the song set has clips (src/data/song-types.ts `clip`): nothing
+// loads until the visitor presses play, and then only the playing song's clip. It follows the
+// player's clock (play, pause, the song) and its volume and mute; every `[data-sound]` switch on
+// the page shows while a song with sound is current and mutes or unmutes it. A set without
+// clips makes no audio element and asks for nothing.
+//
+// It moves the clip only when the position jumps (a seek, another song, a restart:
+// `state.jumps`), never on the clock's ticks, so a clip that's still loading isn't seeked over
+// and over. The clock in turn keeps to the clip (`heard`, given to the store's followSound): it
+// waits while the clip loads or buffers, ends the song where the clip ended, and is set back to
+// the clip when the two drift apart. When the browser refuses to start it (its autoplay rules),
+// the demo goes on muted and the Sound switch shows it; pressing Sound is a gesture, and tries
+// again. A hidden tab stops the clock (player.ts), and the sound with it; both go on together
+// when the tab shows again.
+
+import type { Song } from "../data/songs";
+import type { Heard, Player, PlayerState } from "./player";
+
+/** Waiting longer than this for a clip to sound (a network that stalls), the clock gives up on
+ *  it and runs on its own until the clip sounds again. */
+export const WAIT_MS = 4000;
+
+/** The slice of an audio element the binding uses (tests give it a fake). */
+export type AudioLike = Pick<
+  HTMLAudioElement,
+  "src" | "currentTime" | "volume" | "muted" | "paused" | "seeking" | "ended" | "readyState" | "error" | "preload" | "play" | "pause" | "canPlayType" | "addEventListener"
+>;
+
+export type AudioOptions = {
+  /** Makes the audio element, on the first press of play (default: `new Audio()`). */
+  create?: () => AudioLike;
+  now?: () => number;
+  hidden?: () => boolean;
+};
+
+/** The clip the element plays: Opus in WebM where it can, else AAC (Safari). */
+export const pickClip = (clip: NonNullable<Song["clip"]>, el: Pick<AudioLike, "canPlayType">) =>
+  el.canPlayType('audio/webm; codecs="opus"') ? clip.opus : clip.m4a;
+
+/** The app's slider is 0..1 and its engine applies a perceptual curve. */
+export const loudness = (s: Pick<PlayerState, "volume" | "muted">) => (s.muted || s.volume === 0 ? 0 : Math.pow(s.volume, 2));
+
+export function bindAudio(player: Player, options: AudioOptions = {}): { render(s: PlayerState): void; heard(): Heard } | null {
+  // A silent set: no switch, no element, nothing asked for.
+  if (!player.songs.some((s) => s.clip)) return null;
+  const hasDom = typeof document !== "undefined";
+  const create = options.create ?? (typeof Audio === "undefined" ? null : () => new Audio());
+  if (!create) return null;
+  const now = options.now ?? (() => performance.now());
+  const hidden = options.hidden ?? (() => hasDom && document.hidden);
+
+  let audio: AudioLike | null = null;
+  let src = "";
+  let jumps = -1;
+  let wasOn = false;
+  let wasSilent = false;
+  /** The clip ended before the clock did: the clock ends the song there. */
+  let ended = false;
+  /** The browser refused to start it: the clock runs on its own until Sound is pressed. */
+  let refused = false;
+  /** When the clip was last asked to sound from a new place, for WAIT_MS. */
+  let askedAt = -Infinity;
+  const switches = hasDom ? [...document.querySelectorAll<HTMLButtonElement>("[data-sound]")] : [];
+  for (const b of switches) b.addEventListener("click", () => player.toggleMute());
+
+  /** Sounding is wanted: playing, the page shown, and the clip not run out. */
+  const wanted = (s: PlayerState) => s.playing && !hidden();
+
+  const start = (el: AudioLike) => {
+    askedAt = now();
+    refused = false;
+    el.play().catch((e: unknown) => {
+      // The browser said no (no gesture it accepts): carry on silently, and say so.
+      if ((e as DOMException)?.name !== "NotAllowedError") return;
+      refused = true;
+      if (!player.state.muted) player.toggleMute();
+    });
+  };
+
+  const make = () => {
+    const el = create();
+    // Made on the first press of play: from here on, the clip may load.
+    el.preload = "auto";
+    el.addEventListener("ended", () => {
+      ended = true;
+    });
+    // Paused from outside the demo (the system took the sound away, a headset unplugged): the
+    // demo pauses too, as the app follows a pause from the system's controls.
+    el.addEventListener("pause", () => {
+      const s = player.state;
+      if (el.ended || ended || el.seeking || el.readyState < 3 || !wanted(s) || !s.song?.clip) return;
+      if (pickClip(s.song.clip, el) === src) player.pause();
+    });
+    return el;
+  };
+
+  let shown = "";
+  const render = (s: PlayerState) => {
+    const clip = s.song?.clip;
+    const silent = s.muted || s.volume === 0;
+    // The switches change only with the song or the sound (the store speaks every frame).
+    const key = `${!!clip}|${silent}`;
+    if (key !== shown) {
+      shown = key;
+      for (const b of switches) {
+        b.hidden = !clip;
+        b.setAttribute("aria-pressed", String(!silent));
+        b.dataset.on = String(!silent);
+      }
+    }
+    const on = wanted(s);
+    if (!clip) {
+      if (audio && !audio.paused) audio.pause();
+      wasOn = on;
+      return;
+    }
+    if (!audio) {
+      if (!s.playing) return;
+      audio = make();
+    }
+    const want = pickClip(clip, audio);
+    const jumped = s.jumps !== jumps || want !== src;
+    if (want !== src) {
+      src = want;
+      audio.src = want;
+    }
+    audio.volume = loudness(s);
+    audio.muted = silent;
+    if (jumped) {
+      jumps = s.jumps;
+      ended = false;
+      audio.currentTime = s.positionMs / 1000;
+    }
+    if (!on) {
+      if (!audio.paused) audio.pause();
+    } else if (audio.paused && !ended) {
+      // Start only on a change: play pressed, the page shown again, a jump, or sound turned back
+      // on; never every frame, so a refused or ended clip isn't retried on each tick.
+      const unmuted = wasSilent && !silent;
+      if (!wasOn || jumped || unmuted) {
+        // Started again after a pause or a refused start: from where the clock is now, not
+        // from where the clip stopped.
+        if (!jumped) audio.currentTime = s.positionMs / 1000;
+        start(audio);
+      }
+    }
+    wasOn = on;
+    wasSilent = silent;
+  };
+
+  /** What the clock keeps to: the clip's place while it's sounding, "wait" while it loads or
+   *  buffers, "ended" where it ran out, null when it has nothing to say. */
+  const heard = (): Heard => {
+    const s = player.state;
+    const el = audio;
+    const clip = s.song?.clip;
+    if (!el || !clip || !s.playing || refused || el.error || pickClip(clip, el) !== src) return null;
+    if (ended || el.ended) return "ended";
+    if (el.paused || el.seeking || el.readyState < 3) return now() - askedAt > WAIT_MS ? null : "wait";
+    askedAt = now();
+    return el.currentTime * 1000;
+  };
+
+  player.subscribe(render);
+  player.followSound(heard);
+  // A hidden tab stops the clock without a word from the store (player.ts): the sound stops too,
+  // and starts again with the clock when the tab shows.
+  if (hasDom) document.addEventListener("visibilitychange", () => render(player.state));
+  // Scrolling on doesn't pause it: the song plays on down the page, as the app plays on in the
+  // tray, with the bar's capsule, the media keys and the system's controls in reach.
+  return { render, heard };
+}

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { deskTones, oklchOf, warmth } from "../../src/data/desk";
-import { songs, songById } from "../../src/data/songs";
+import { set } from "../../src/sets/cpk/songs";
+
+// Written for the film's set (its songs, covers and colours), whichever set the site builds.
+const songs = set.songs;
+const songById = (id: string) => songs.find((s) => s.id === id) ?? null;
 
 // The desk's frosted glass (src/data/desk.ts): each song's four tones per theme, by rule, so a
 // seventh song behaves like the six. The study's recipe ("K2, clean"), with the owner's change:
