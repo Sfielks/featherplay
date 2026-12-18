@@ -113,9 +113,11 @@ test("measured: with each section on screen while a song plays, the page restyle
   await page.waitForTimeout(1500);
   for (const id of ids) {
     await page.evaluate((id) => document.getElementById(id)!.scrollIntoView(), id);
-    // The song back to its start, so no song change or scrobble falls in the 3 s measured (each
-    // is its own moment of work, not the steady cost).
-    await page.evaluate(() => document.querySelector<HTMLElement>("[data-window] .line")!.click());
+    // The song to its last lyric line, so no line change, song change or scrobble falls in the
+    // 3 s measured (each is its own moment of work, a fade in every lyrics view shown, not the
+    // steady cost): the opening song's lines come every 3 to 4 s up to 98 s, then none until
+    // its end at 301 s.
+    await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-window] .line")].at(-1)!.click());
     // Arrived (the bar marks the section, the sections around it render), then 3 s.
     await page.waitForTimeout(2000);
     const a = await m();
