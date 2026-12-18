@@ -376,8 +376,12 @@ export async function startStory(player: Player): Promise<void> {
     if (!raf) raf = requestAnimationFrame(frame);
   };
   let settleTimer = 0;
+  /** Fingers on the screen. None settles the page under them: a pause in a swipe isn't its
+   *  end, and on a slow device a swipe's moves come further apart than the settle's wait (the
+   *  glide then took the page back from the finger). It settles once they lift. */
+  let fingers = 0;
   const settle = () => {
-    if (!G || glide) return;
+    if (!G || glide || fingers) return;
     const to = settleTarget(target, dir);
     if (to == null) return;
     const from = scrollY;
@@ -423,6 +427,20 @@ export async function startStory(player: Player): Promise<void> {
     settleTimer = window.setTimeout(settle, 250);
   };
   for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) addEventListener(type, letGo, { passive: true });
+  addEventListener("touchstart", (e) => (fingers = e.touches.length), { passive: true });
+  // The last finger up: settled from where it was left, unless a fling carries the page on
+  // (its scroll asks again, and its end).
+  for (const type of ["touchend", "touchcancel"])
+    addEventListener(
+      type,
+      (e) => {
+        fingers = (e as TouchEvent).touches.length;
+        if (fingers || glide) return;
+        clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(settle, 250);
+      },
+      { passive: true },
+    );
 
   // "The app" in the bar goes to the first hold, the whole window, and the keys go there too.
   document.addEventListener("click", (e) => {

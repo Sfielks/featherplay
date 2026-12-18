@@ -204,11 +204,13 @@ test.describe("the sleeves on a touch screen", () => {
     const cdp = await page.context().newCDPSession(page);
     const swipe = async (x: number, y: number) => {
       const before = await page.evaluate(() => scrollY);
-      // A finger 250 px up the screen.
+      // A finger 250 px up the screen, unhurried: its moves further apart than the scroll
+      // story's wait before it settles the page (src/scripts/story.ts), as a slow device's
+      // are; the page stays with the finger all the same, not taken back by a glide.
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
       for (let i = 1; i <= 10; i++) {
         await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - i * 25 }] });
-        await page.waitForTimeout(16);
+        await page.waitForTimeout(120);
       }
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await page.waitForTimeout(300);
