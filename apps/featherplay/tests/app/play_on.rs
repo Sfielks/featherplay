@@ -451,8 +451,11 @@ fn a_speaker_gone_with_keep_playing_on_says_playing_and_offers_pause() {
     scene.settle();
     scene.take_actions();
     click(&scene, "Pause");
+    // Only a Toggle would unpause. Other actions can land in this window on a slow machine
+    // (Windows ARM64 in CI sent one), and aren't this check's business.
+    let sent = scene.take_actions();
     assert!(
-        scene.take_actions().is_empty(),
-        "Pause while already paused must not unpause"
+        !sent.iter().any(|a| matches!(a, Action::Toggle)),
+        "Pause while already paused must not unpause: {sent:?}"
     );
 }
