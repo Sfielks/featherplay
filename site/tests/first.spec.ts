@@ -1,9 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { grip, laidOut, wake } from "./helpers";
 import { release, sizeLabel } from "../src/data/release";
+import { hasSound, songs } from "../src/data/songs";
+import { warmth } from "../src/data/desk";
 
 // The first screen (Stage.astro, src/scripts/first.ts): the study's composition, the shelf of
 // sleeves, its two notes, the arrival, and the desk's frosted glass behind it (Desk.astro).
+// The songs are the built set's: the first, the last, and one between with a colour of its own.
+const [first, mid, last] = [songs[0], songs[3], songs[5]];
+const firstPlay = hasSound ? "Play a song" : "Try the player";
 
 const box = (page: Page, sel: string) => page.locator(sel).first().evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
 const shown = (page: Page) => expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
@@ -88,10 +93,10 @@ test("on a phone: one column, the words, then the window; no shelf (the bar's so
   await expect(page.locator("[data-shelf]")).toBeHidden();
 });
 
-test("Try the player plays the first song, then says Pause; pressed again it pauses", async ({ page }) => {
+test(`${firstPlay} plays the first song, then says Pause; pressed again it pauses`, async ({ page }) => {
   await page.goto("/");
   await shown(page);
-  const play = page.getByRole("button", { name: "Try the player", exact: true });
+  const play = page.getByRole("button", { name: firstPlay, exact: true });
   await play.click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   const pause = page.locator("[data-play-toggle]");
@@ -112,11 +117,11 @@ test.describe("the sleeves", () => {
   const title = (page: Page) => page.locator("[data-window] [data-bar-title]");
 
   test("Enter on one plays it, and it is marked as the one playing; its title shows on focus", async ({ page }) => {
-    const s = page.locator("[data-sleeve='ray']");
+    const s = page.locator(`[data-sleeve='${first.id}']`);
     await s.focus();
     await expect(s.locator(".sl-tip")).toHaveCSS("opacity", "1");
     await page.keyboard.press("Enter");
-    await expect(title(page)).toHaveText("ray (CPK! Version)");
+    await expect(title(page)).toHaveText(first.title);
     await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
     await expect(s).toHaveAttribute("data-current", "");
     // Said, not only shown.
@@ -125,13 +130,13 @@ test.describe("the sleeves", () => {
   });
 
   test("a click plays it", async ({ page }) => {
-    await page.locator("[data-sleeve='ex-otogibanashi']").click();
-    await expect(title(page)).toHaveText("Ex-Otogibanashi");
+    await page.locator(`[data-sleeve='${last.id}']`).click();
+    await expect(title(page)).toHaveText(last.title);
     await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   });
 
   test("dropped on the player it plays; the window rings while it is over it; dropped elsewhere it goes back", async ({ page }) => {
-    const s = page.locator("[data-sleeve='ray']");
+    const s = page.locator(`[data-sleeve='${first.id}']`);
     const from = (await s.boundingBox())!;
     const win = (await page.locator("[data-window]").boundingBox())!;
     // Dropped on the empty desk first: nothing.
@@ -148,12 +153,12 @@ test.describe("the sleeves", () => {
     await expect(page.locator("[data-window]")).toHaveAttribute("data-drop", "");
     await page.mouse.up();
     await expect(page.locator("[data-window]")).not.toHaveAttribute("data-drop", "");
-    await expect(title(page)).toHaveText("ray (CPK! Version)");
+    await expect(title(page)).toHaveText(first.title);
     await expect(page.locator(".carry")).toHaveCount(0);
   });
 
   test("carrying a sleeve reads no style on each move (the window's box is taken once, at pick-up)", async ({ page }) => {
-    const s = page.locator("[data-sleeve='ray']");
+    const s = page.locator(`[data-sleeve='${first.id}']`);
     const from = (await s.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
@@ -164,11 +169,11 @@ test.describe("the sleeves", () => {
     const before = await count();
     // Moves with no frame between them: only a forced read restyles inside each.
     await page.evaluate(
-      ([x, y]) => {
-        const el = document.querySelector("[data-sleeve='ray']")!;
+      ([x, y, id]) => {
+        const el = document.querySelector(`[data-sleeve='${id}']`)!;
         for (let i = 0; i < 40; i++) el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x + i * 8, clientY: y - i * 4, pointerId: 1, pointerType: "mouse" }));
       },
-      [from.x + 30, from.y + 10],
+      [from.x + 30, from.y + 10, first.id] as const,
     );
     const forced = (await count()) - before;
     await page.mouse.up();
@@ -176,7 +181,7 @@ test.describe("the sleeves", () => {
   });
 
   test("Escape puts a carried sleeve back, even over the window", async ({ page }) => {
-    const s = page.locator("[data-sleeve='ray']");
+    const s = page.locator(`[data-sleeve='${first.id}']`);
     const from = (await s.boundingBox())!;
     const win = (await page.locator("[data-window]").boundingBox())!;
     await page.mouse.move(from.x + 20, from.y + 20);
@@ -280,8 +285,8 @@ test.describe("the desk", () => {
     await page.goto("/");
     await shown(page);
     const front = () => page.locator("[data-desk] [data-slot].front").getAttribute("data-key");
-    expect(await front()).toBe("dark:#AE6D6A");
-    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="ex-otogibanashi"]')!.click());
+    expect(await front()).toBe(`dark:${first.colour}`);
+    await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), last.id);
     // The new tones are painted out of sight first, then the fade starts.
     await expect(page.locator("[data-desk] [data-slot].fading.in")).toHaveCount(1);
     const fade = await page.evaluate(() => {
@@ -291,7 +296,7 @@ test.describe("the desk", () => {
     });
     expect(fade.duration).toBe("0.9s");
     expect(fade.props).toEqual(["opacity"]);
-    await expect.poll(front, { timeout: 2000 }).toBe("dark:#BB7388");
+    await expect.poll(front, { timeout: 2000 }).toBe(`dark:${last.colour}`);
   });
   test("the desk's light is the first screen's and the footer's: under the reading sections it calms", async ({ page }) => {
     await page.goto("/");
@@ -319,7 +324,7 @@ test.describe("the desk", () => {
     await page.goto("/");
     await shown(page);
     const pick = (id: string) => page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
-    await pick("ex-otogibanashi");
+    await pick(last.id);
     await expect(page.locator("[data-desk] [data-slot].fading.in")).toHaveCount(1);
     await page.waitForTimeout(400);
     // Frame by frame across the second change: the slot that takes the new song's tones comes in
@@ -327,15 +332,15 @@ test.describe("the desk", () => {
     // no more than the 900 ms fade can move in the time since the last frame (its curve, ease,
     // is 2.3 times its average speed at its steepest), with room; a slow frame on a busy machine
     // is a larger step, not a cut.
-    const cut = await page.evaluate(async () => {
+    const cut = await page.evaluate(async ([id, colour]) => {
       const slots = [...document.querySelectorAll<HTMLElement>("[data-desk] [data-slot]")];
       const bad: string[] = [];
       let last = -1;
       let lastT = 0;
-      document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click();
+      document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click();
       for (let i = 0; i < 120; i++) {
         const t = await new Promise<number>((r) => requestAnimationFrame(r));
-        const s = slots.find((x) => x.dataset.key?.endsWith("#39A2AD"));
+        const s = slots.find((x) => x.dataset.key?.endsWith(colour));
         if (!s) continue;
         const o = Number(getComputedStyle(s).opacity);
         const step = Math.max(0.15, (1.2 * 2.3 * (t - lastT)) / 900);
@@ -344,17 +349,18 @@ test.describe("the desk", () => {
         lastT = t;
       }
       return bad;
-    });
+    }, [mid.id, mid.colour] as const);
     expect(cut).toEqual([]);
     // And it ends on the second song's tones.
-    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe("dark:#39A2AD");
+    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe(`dark:${mid.colour}`);
   });
   test("a warm song's dark desk falls nearer to black away from its lit corner than the study's did", async ({ page }) => {
     await page.goto("/");
     await shown(page);
-    // The lantern-red cover's songs are the warm ones (the opening song's teal is cool).
-    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="ray"]')!.click());
-    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe("dark:#AE6D6A");
+    // The set's warmest cover.
+    const warm = [...songs].sort((a, b) => warmth(b.colour) - warmth(a.colour))[0];
+    await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), warm.id);
+    await expect.poll(() => page.locator("[data-desk] [data-slot].front").getAttribute("data-key"), { timeout: 4000 }).toBe(`dark:${warm.colour}`);
     const ground = await page.locator("[data-desk] [data-slot].front .k-ground").evaluate((g) => getComputedStyle(g).backgroundColor);
     // oklch(L C h): the study's ground was L 0.15; warmth takes it down to 0.09.
     const L = Number(/oklch\(([\d.]+)/.exec(ground)![1]);

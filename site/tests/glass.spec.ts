@@ -1,12 +1,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { textContrast } from "./contrast";
+import { songs } from "../src/data/songs";
+import { warmth } from "../src/data/desk";
 
 // The panes over the desk's frosted glass: the docked bar painted (only the still glass passes
 // under it), the floating panes really blurred while they show, and every text on them, and the
 // first screen's words on the glass itself, at AA over what is really behind them, in both
 // themes, for warm and cool songs.
 
-const SONGS = ["world-is-mine", "ex-otogibanashi", "kimi-no-shiranai-monogatari", "ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix"];
+// Every song of the built set; the coolest and the warmest for the slow checks.
+const SONGS = songs.map((s) => s.id);
+const byWarmth = [...songs].sort((a, b) => warmth(a.colour) - warmth(b.colour));
+const COOL_WARM = [byWarmth[0].id, byWarmth.at(-1)!.id];
 const pick = async (page: Page, id: string) => {
   await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
   await page.evaluate(() => document.querySelector<HTMLElement>("[data-window] .bar .fp-play")?.click());
@@ -66,7 +71,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await start(page, theme);
     const found: string[] = [];
-    for (const id of ["world-is-mine", "ex-otogibanashi"]) {
+    for (const id of COOL_WARM) {
       await pick(page, id);
       // The song's flyout from the docked tray icon, over the window.
       await page.evaluate(() => scrollTo(0, 0));
@@ -169,7 +174,7 @@ test("dark: text scrolling through the desk's lit corner stays AA at every place
   await page.setViewportSize({ width: 1440, height: 900 });
   await start(page, "dark");
   const found: string[] = [];
-  for (const id of ["world-is-mine", "ray"]) {
+  for (const id of COOL_WARM) {
     await pick(page, id);
     const stageEnd = await page.locator("[data-stage]").evaluate((s) => s.getBoundingClientRect().bottom + scrollY);
     found.push(...(await cornerPass(page, id, stageEnd - 900)));

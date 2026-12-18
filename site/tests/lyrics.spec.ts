@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { demoStart, songs } from "../src/data/songs";
-import { currentLineIndex } from "../src/demo/player";
+import { currentLineIndex, lyricsSource } from "../src/demo/player";
 import { laidOut, withoutLyrics } from "./helpers";
 
 // Lyrics, up close (Lyrics.astro): the lyric card large, on the page's one player. Its lines
@@ -14,6 +14,11 @@ const view = (page: Page) => card(page).locator("[data-lc-view]");
 const lines = (page: Page) => card(page).locator("[data-lc-lines]");
 const shift = (page: Page) => lines(page).evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m42);
 const current = (page: Page) => lines(page).locator('.lc-line[data-state="current"]');
+/** The song every player starts on, and two of its later lines. */
+const opening = songs.find((s) => s.id === demoStart.songId)!;
+const [lateLine, lastLine] = [opening.lyrics.at(-3)!, opening.lyrics.at(-1)!];
+
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 async function open(page: Page) {
   await page.route("**/music/**", (r) => r.abort());
@@ -35,19 +40,21 @@ test("the card shows the song playing on the page, its line marked", async ({ pa
 
 test("a click on a line seeks there and plays, here and in the window", async ({ page }) => {
   await open(page);
-  const line = lines(page).getByRole("button", { name: "大丈夫だ あの痛みは" }).first();
+  const line = lines(page).getByRole("button", { name: lateLine.line }).first();
   await line.click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await expect(line).toHaveAttribute("aria-current", "true");
   // The window, out of view, holds its lines still; back in view, it shows the same line.
   await page.evaluate(() => scrollTo(0, 0));
-  await expect(page.locator('[data-window] .line[data-state="current"]').first()).toHaveText(/大丈夫だ あの痛みは|忘れたって消えやしない/);
+  // (The clip may have moved it on a line by then.)
+  const next = opening.lyrics[opening.lyrics.indexOf(lateLine) + 1].line;
+  await expect(page.locator('[data-window] .line[data-state="current"]').first()).toHaveText(new RegExp(`${esc(lateLine.line)}|${esc(next)}`));
 });
 
 test("the lines follow the song: the line sung a third of the way down", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
-  await lines(page).getByRole("button", { name: "理想で作った道を" }).first().click();
+  await lines(page).getByRole("button", { name: lastLine.line }).first().click();
   const target = await current(page).evaluate((b) => {
     const li = b.parentElement!;
     const list = li.parentElement!;
@@ -68,24 +75,27 @@ test("its credit names whose lyrics they are and sits under the lines, never ove
     await page.setViewportSize({ width, height: 844 });
     await open(page);
     const source = card(page).locator("[data-lc-source]");
-    await expect(source).toHaveText("Lyrics: LRCLIB");
+    await expect(source).toHaveText(lyricsSource(opening));
     const [v, s] = [(await view(page).boundingBox())!, (await source.boundingBox())!];
     expect(v.y + v.height, `${width}`).toBeLessThanOrEqual(s.y + 0.5);
   }
 });
 
 test("a song without lyrics says so, and offers the ones that have them", async ({ page }) => {
-  await withoutLyrics(page, "kimi-no-shiranai-monogatari");
+  // A song of the set without lyrics, or one made so (a set where every song has them).
+  const bare = songs.find((s) => s.lyrics.length === 0) ?? songs[4];
+  if (bare.lyrics.length) await withoutLyrics(page, bare.id);
+  const offered = songs.filter((s) => s.lyrics.length > 0 && s !== bare).at(-1)!;
   await open(page);
-  await page.evaluate(() => document.querySelector<HTMLElement>("#fly-song [data-song='kimi-no-shiranai-monogatari']")!.click());
+  await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song='${id}']`)!.click(), bare.id);
   await expect(card(page)).toHaveAttribute("data-has-lyrics", "false");
   await expect(card(page)).toContainText("No lyrics for this song");
   const offer = sec(page).locator(".no-lyr");
   await expect(offer).toBeVisible();
-  await offer.getByRole("button", { name: "Ex-Otogibanashi" }).click();
+  await offer.getByRole("button", { name: offered.title }).click();
   await expect(card(page)).toHaveAttribute("data-has-lyrics", "true");
   await expect(offer).toBeHidden();
-  await expect(sec(page).locator("[data-piece='now'] [data-bind='title']")).toHaveText("Ex-Otogibanashi");
+  await expect(sec(page).locator("[data-piece='now'] [data-bind='title']")).toHaveText(offered.title);
 });
 
 test.describe("moving the lines by hand", () => {
@@ -200,7 +210,7 @@ test.describe("the app's lyric options beside the card", () => {
     const later = opts(page).getByRole("button", { name: "Lines half a second later" });
     for (let i = 0; i < 4; i++) await later.click();
     await expect(opts(page).locator("[data-lo-timing]")).toHaveText("2 s later");
-    await expect(card(page).locator("[data-lc-source]")).toHaveText("Lyrics: LRCLIB · 2 s later for this song");
+    await expect(card(page).locator("[data-lc-source]")).toHaveText(`${lyricsSource(song)} · 2 s later for this song`);
     await expect(current(page).locator(".jp")).toHaveText(song.lyrics[currentLineIndex(song, demoStart.positionMs - 2000)].line);
     await opts(page).getByRole("button", { name: "Reset" }).click();
     await expect(opts(page).locator("[data-lo-timing]")).toHaveText("On time");
