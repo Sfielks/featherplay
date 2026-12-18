@@ -75,9 +75,18 @@ if [ "$action" = install ]; then
     done
     [ -z "$missing" ] || result FAIL "recommended but not installed:$missing"
     absent=
+    doc=/usr/share/doc/featherplay/THIRD_PARTY.md
     for f in /usr/bin/featherplay /usr/share/applications/$app_id.desktop \
         /usr/share/metainfo/$app_id.metainfo.xml /usr/share/icons/hicolor/256x256/apps/$app_id.png \
-        /usr/share/icons/hicolor/scalable/apps/$app_id.svg /usr/share/doc/featherplay/THIRD_PARTY.md; do
+        /usr/share/icons/hicolor/scalable/apps/$app_id.svg $doc; do
+        # Ubuntu's container images tell dpkg to leave out /usr/share/doc (path-exclude in
+        # /etc/dpkg/dpkg.cfg.d/excludes): there the package must list the notices instead.
+        if [ "$f" = $doc ] && [ $format = deb ] &&
+            grep -qs '^path-exclude=/usr/share/doc' /etc/dpkg/dpkg.cfg.d/*; then
+            listing=$(dpkg-deb -c "$file")
+            grep -q "\.$doc\$" <<<"$listing" || absent="$absent $f (not in the package)"
+            continue
+        fi
         [ -e "$f" ] || absent="$absent $f"
     done
     [ -z "$absent" ] || result FAIL "missing after the install:$absent"
