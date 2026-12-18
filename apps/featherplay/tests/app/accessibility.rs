@@ -1,7 +1,11 @@
 //! Settings › Window › Accessibility: Zoom by its buttons and by Ctrl+Shift+= and 0, Reduce
 //! motion over the desktop's switch, High contrast picking the theme for the appearance shown,
-//! Mono, and the balance slider by the screen reader's increment, each saved.
+//! Mono, and the balance slider by the screen reader's increment, each saved. Reduce motion's
+//! System follows the window's side, never the machine the tests run on.
 
+use std::rc::Rc;
+
+use featherplay::app::NativeWindow;
 use featherplay::controller::{AccountAction, Action, Change};
 use featherplay::snapshot::Scene;
 use featherplay::ui::{SettingsData, Theme};
@@ -202,4 +206,46 @@ fn high_contrast_follows_appearance() {
         saved(&scene).contains(&format!("{:?}", Change::Theme(ThemeMode::Light))),
         "Appearance saved"
     );
+}
+
+/// The window's side, saying whether the desktop's animation switch is on.
+struct Desktop(bool);
+
+impl NativeWindow for Desktop {
+    fn minimise(&self) {}
+    fn is_minimised(&self) -> bool {
+        false
+    }
+    fn bring_forward(&self) {}
+    fn animations_enabled(&self) -> bool {
+        self.0
+    }
+}
+
+/// Opening Settings shows the card again; with Reduce motion on System the window's motion is
+/// the desktop's switch as the window's side says it, and offscreen, with no window side, the
+/// motion the window was given stays. A machine with the switch off (CI's Windows runner) once
+/// turned a test's motion off at Settings.
+#[test]
+fn reduce_motion_system_follows_the_windows_side_not_the_machine() {
+    let scene = Scene::new(1600, 1000, false, false).expect("scene");
+    let theme = scene.ui.global::<Theme>();
+    for motion in [true, false] {
+        theme.set_motion(motion);
+        scene.open("home").expect("home");
+        scene.open("settings").expect("settings");
+        scene.settle();
+        assert_eq!(
+            theme.get_motion(),
+            motion,
+            "offscreen, the motion given stays"
+        );
+    }
+    for desktop in [false, true, false] {
+        scene.ctx.set_native(Rc::new(Desktop(desktop)));
+        scene.open("home").expect("home");
+        scene.open("settings").expect("settings");
+        scene.settle();
+        assert_eq!(theme.get_motion(), desktop, "the desktop's switch");
+    }
 }

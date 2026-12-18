@@ -83,11 +83,17 @@ fn motion_index(m: ReduceMotion) -> i32 {
     ReduceMotion::ALL.iter().position(|&x| x == m).unwrap_or(0) as i32
 }
 
-/// Puts the motion Reduce motion asks for on the window and its popups.
+/// Puts the motion Reduce motion asks for on the window and its popups. System asks the
+/// window's side (`NativeWindow::animations_enabled`, the desktop's switch); without one
+/// (offscreen: `--snapshot` and the tests, or before the window exists) the motion the window
+/// was given stays, rather than a machine's own setting turning it off.
 fn apply_motion(ctx: &Ctx, m: ReduceMotion) {
     let Some(ui) = ctx.window() else { return };
-    let motion = m.motion(featherplay_platform::window::animations_enabled());
     let theme = ui.global::<Theme>();
+    let system = ctx
+        .native()
+        .map_or_else(|| theme.get_motion(), |w| w.animations_enabled());
+    let motion = m.motion(system);
     if theme.get_motion() == motion {
         return;
     }

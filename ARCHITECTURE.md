@@ -889,8 +889,9 @@ The rules:
   `platform::window::Handle`, an HWND on Windows (decision 2). The Slint side, finding the
   handle and calling back into the UI, stays in the app's `shell.rs`.
 - A trait only where a test needs a fake. Two such seams exist already and stay where they
-  are: `NativeWindow` in `apps/featherplay/src/app.rs` (the offscreen tests set a stand-in)
-  and `System` in `crates/proxy/src/lookups.rs` (the proxy tests).
+  are: `NativeWindow` in `apps/featherplay/src/app.rs` (the offscreen tests set a stand-in;
+  what it answers, such as the desktop's animation switch that Reduce motion's System
+  follows, is asked through it, so a test runs the same on any machine) and `System` in `crates/proxy/src/lookups.rs` (the proxy tests).
 - No macOS stubs, but the layout leaves room for a `macos/` module.
 - A feature a platform lacks says so: `platform::supports(Feature::TaskbarButtons)` returns
   false, and its functions return an `Unsupported` error rather than doing nothing silently.
