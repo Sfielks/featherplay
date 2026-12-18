@@ -22,16 +22,29 @@ export const startLine: LyricLine | undefined = opening.lyrics[currentLineIndex(
 
 /**
  * A line to seek to in a song: not the one sung at the start, and with words no other line of
- * the song has (so a lookup by its words finds it alone); the latest such line that still has
- * one after it. Also that next line, which a playing song may have moved on to.
+ * the song has (so a lookup by its words finds it alone); the first such line after the start
+ * that still has one after it, so it's in view where the lines follow the song (a whole song's
+ * later lines sit below the view until scrolled to). Also that next line, which a playing song
+ * may have moved on to.
  */
 export function aimLine(song: Song = opening) {
   const at = song === opening ? currentLineIndex(song, demoStart.positionMs) : -1;
   const own = (i: number) => song.lyrics.filter((l) => l.line === song.lyrics[i].line).length === 1;
-  for (let i = song.lyrics.length - 2; i >= 0; i--) {
-    if (i !== at && own(i)) return { line: song.lyrics[i], next: song.lyrics[i + 1] };
+  for (let i = at + 1; i < song.lyrics.length - 1; i++) {
+    if (own(i)) return { line: song.lyrics[i], next: song.lyrics[i + 1] };
   }
   throw new Error(`no line of ${song.id} to aim at`);
+}
+
+/**
+ * A line a few after the one sung at the start, words repeated or not (a chorus): find it by its
+ * time (`data-at`), which no other line has. Near enough to be in view where the lines follow the
+ * song. Also the line after it, which a playing song may have moved on to.
+ */
+export function nearLine(song: Song = opening, ahead = 2) {
+  const at = song === opening ? currentLineIndex(song, demoStart.positionMs) : -1;
+  const i = Math.min(at + ahead, song.lyrics.length - 2);
+  return { line: song.lyrics[i], next: song.lyrics[i + 1] };
 }
 
 const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

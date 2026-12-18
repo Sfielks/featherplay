@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { songs } from "../src/data/songs";
 import { formatTime } from "../src/demo/player";
 import { scrobbleAfterMs } from "../src/demo/pieces";
-import { aimLine, esc, lineText, opening, startLine } from "./set";
+import { esc, lineText, nearLine, opening, startLine } from "./set";
 
 // The small live pieces all follow the page's one player: one song, one clock. The songs are
 // the built set's: the one every player starts on, and the one after it.
@@ -131,12 +131,12 @@ test("scrobbling counts the time heard, not a seek, and at half the song drops i
 
 test("the lyric card follows the song, and a click on a line plays from there", async ({ page }) => {
   test.skip(!startLine, "the players start before the opening song's first line");
-  const { line, next: after } = aimLine();
+  const { line, next: after } = nearLine();
   await page.goto("/");
   const card = page.locator("[data-piece='lyrics']");
   await card.scrollIntoViewIfNeeded();
   await expect(card.locator(".lc-line[data-state='current']")).toHaveText(lineText(startLine!));
-  await card.locator(".lc-line", { hasText: line.line }).first().click();
+  await card.locator(`.lc-line[data-at="${line.atMs}"]`).click();
   await expect(card.locator(".lc-line[data-state='current']")).toHaveText(new RegExp(`^${esc(line.line)}`));
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   // The window's own lyrics are on the same line (or the next, as it plays on), once it is in
