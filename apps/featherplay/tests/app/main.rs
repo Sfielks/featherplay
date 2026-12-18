@@ -220,6 +220,7 @@ mod settings_tab_reveal;
 mod settings_window_rows;
 mod shelf_cards_made;
 mod shelf_rail;
+mod shimmer_frames;
 mod shortcut_covers;
 mod shortcut_list;
 mod shortcuts_row;

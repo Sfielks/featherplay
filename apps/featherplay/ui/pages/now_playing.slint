@@ -22,7 +22,7 @@
 import { ListView } from "../list_view.slint";
 import { BarScopePlace, BarScopeView } from "../bar_scope.slint";
 import { Theme, Curves, Icons } from "../theme.slint";
-import { TrackRow, Body, Display, Cover, IconButton, SongRow, Tabs, Icon, RowsShown, ShownRows, SongList } from "../parts.slint";
+import { TrackRow, Body, Display, Cover, IconButton, Mark, SongRow, Tabs, Icon, RowsShown, ShownRows, SongList } from "../parts.slint";
 import { Nav, PageKind, Frame } from "../nav.slint";
 import { Player } from "../player.slint";
 import { QueueData, UpNext, QueuePanel } from "../queue_panel.slint";
@@ -597,7 +597,15 @@ component LyricsExtraButton inherits Rectangle {
             border-width: 1.5px;
             border-color: root.loading ? Theme.panel-tonal(false, true) : LyricsData.ink.current;
         }
+        // The arc turns in steps at the playing mark's rate (`Mark.step`, 30 fps), not with
+        // `animation-tick()`, which drew it at the frame cap while lyrics loaded.
         if root.on && root.loading: Path {
+            property <int> frame;
+            Timer {
+                interval: Mark.step;
+                running: Theme.moving && !NowPlayingData.window-away;
+                triggered => { parent.frame += 1; }
+            }
             width: root.width;
             height: root.height;
             viewbox-width: 40;
@@ -608,7 +616,7 @@ component LyricsExtraButton inherits Rectangle {
             stroke-width: 1.5px;
             stroke-line-cap: round;
             fill: transparent;
-            transform-rotation: Theme.moving ? mod(animation-tick() / 1ms, 900) / 900 * 360deg : 30deg;
+            transform-rotation: Theme.moving ? mod(self.frame * (Mark.step / 1ms), 900) / 900 * 360deg : 30deg;
         }
     }
     tip := BarTip {

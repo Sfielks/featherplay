@@ -19,7 +19,7 @@
 // the same on every page, with the field's inks. With nothing playing, or until the song's
 // field is in, it's the flat colour (`Theme.float-bar`).
 import { Theme, Icons, Curves } from "theme.slint";
-import { Body, Cover, IconButton, Icon, PlayButton } from "parts.slint";
+import { Body, Cover, IconButton, Icon, Mark, PlayButton } from "parts.slint";
 import { Player, Repeat } from "player.slint";
 import { Together } from "together.slint";
 import { Nav, PageKind, Frame } from "nav.slint";
@@ -197,14 +197,23 @@ export component SeekLine inherits Rectangle {
         }
     }
     // Until the first sound: a shimmer runs along the line (the only repeating animation,
-    // and only while loading). Without motion, a quiet static line instead.
+    // and only while loading). Without motion, a quiet static line instead. It steps on a clock
+    // of its own at the playing mark's rate (`Mark.step`, 30 fps), not with `animation-tick()`,
+    // which drew it at the frame cap (120 a second) for as long as a song loaded; the clock
+    // rests while the window is minimized or in the tray.
     if Player.loading && Theme.moving: Rectangle {
         y: root.mid - 2px;
         height: 4px;
         border-radius: 2px;
         clip: true;
+        property <int> frame;
+        Timer {
+            interval: Mark.step;
+            running: !Together.window-away;
+            triggered => { parent.frame += 1; }
+        }
         Rectangle {
-            property <float> t: mod(animation-tick() / 1ms, Theme.t-shimmer / 1ms) / (Theme.t-shimmer / 1ms);
+            property <float> t: mod(parent.frame * (Mark.step / 1ms), Theme.t-shimmer / 1ms) / (Theme.t-shimmer / 1ms);
             x: (self.t * 1.4 - 0.4) * parent.width;
             width: parent.width * 0.4;
             background: @linear-gradient(90deg, transparent 0%, Theme.accent 50%, transparent 100%);
