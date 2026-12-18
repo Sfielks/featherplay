@@ -1,5 +1,5 @@
-// The shape of a song set (src/sets/<name>/songs.ts): the demo's songs and every piece of text
-// on the site that names them. src/data/song-set.ts picks the set the site is built with.
+// The shape of a song set (src/sets/free/songs.ts): the demo's songs and every piece of text
+// on the site that names them.
 
 export type LyricLine = {
   atMs: number;
@@ -39,9 +39,9 @@ export type Song = {
   credit: Rich[];
   /**
    * The song's sound, whole, two encodings under public/music/: Opus in WebM first, AAC for
-   * Safari. Loaded only once the visitor presses play (src/demo/audio.ts). A set without it
-   * plays silently, and its pages carry no Sound switch. (Named for the short clips the site
-   * once played.)
+   * Safari. Loaded only once the visitor presses play (src/demo/audio.ts). A song without it
+   * runs on the demo's clock alone, and the Sound switch hides while it plays. (Named for the
+   * short clips the site once played.)
    */
   clip?: { opus: string; m4a: string };
 };

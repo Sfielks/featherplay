@@ -1,9 +1,8 @@
-// Sound for the demo, where the song set has sound (src/data/song-types.ts `clip`: the name is
+// Sound for the demo (src/data/song-types.ts `clip`: the name is
 // from when the site played short excerpts; each one is now the whole song): nothing loads until
 // the visitor presses play, and then only the playing song. It follows the player's clock (play,
 // pause, the song) and its volume and mute; every `[data-sound]` switch on the page shows while a
-// song with sound is current and mutes or unmutes it. A set without clips makes no audio element
-// and asks for nothing. Below, "the clip" is the playing song's sound file.
+// song with sound is current and mutes or unmutes it. Below, "the clip" is the playing song's sound file.
 //
 // It moves the clip only when the position jumps (a seek, another song, a restart:
 // `state.jumps`), never on the clock's ticks, so a clip that's still loading isn't seeked over
@@ -43,8 +42,6 @@ export const pickClip = (clip: NonNullable<Song["clip"]>, el: Pick<AudioLike, "c
 export const loudness = (s: Pick<PlayerState, "volume" | "muted">) => (s.muted || s.volume === 0 ? 0 : Math.pow(s.volume, 2));
 
 export function bindAudio(player: Player, options: AudioOptions = {}): { render(s: PlayerState): void; heard(): Heard } | null {
-  // A silent set: no switch, no element, nothing asked for.
-  if (!player.songs.some((s) => s.clip)) return null;
   const hasDom = typeof document !== "undefined";
   const create = options.create ?? (typeof Audio === "undefined" ? null : () => new Audio());
   if (!create) return null;

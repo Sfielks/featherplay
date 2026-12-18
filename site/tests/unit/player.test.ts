@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayer, currentLineIndex, formatTime, lineNow, lyricsSource, nextEventDelay } from "../../src/demo/player";
 import { timingLabel } from "../../src/demo/lyric-options";
-import { set } from "../../src/sets/cpk/songs";
+import { set } from "../../src/sets/free/songs";
 
-// Written for the film's set (its songs, covers and colours), whichever set the site builds.
+// Written for the free set (its songs, covers and colours), whichever set the site builds.
 const songs = set.songs;
 
 // A frame clock the tests drive: rAF becomes a 16 ms timer on vitest's fake clock.
@@ -17,8 +17,13 @@ function frames() {
 }
 
 const withLyrics = songs.find((s) => s.lyrics.length > 0)!;
-// Every song of the film's set has lyrics; one without stands in for the free set's instrumentals.
-const instrumental = { ...songs[1], id: "instrumental", title: "Instrumental", lyrics: [] };
+// A song without lyrics (the set's instrumentals).
+const instrumental = songs.find((s) => s.lyrics.length === 0)!;
+// Titles in Japanese, found by their own words (the set's are all in English).
+const japanese = [
+  { ...songs[0], id: "yoru", title: "夜の散歩道", artist: "うたかた" },
+  { ...songs[1], id: "rain", title: "レイニー・ブルー", artist: "うたかた" },
+];
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -104,12 +109,13 @@ describe("player", () => {
   });
 
   it("search finds a song by its demo link and by title", () => {
-    const p = createPlayer(songs, frames());
+    const p = createPlayer([...songs, ...japanese], frames());
     expect(p.search(`https://music.example/watch?v=${withLyrics.id}`)?.id).toBe(withLyrics.id);
     // Any script: the Japanese titles are found by their own words.
-    expect(p.search("  物語 ")?.title).toBe("君の知らない物語");
-    expect(p.search("メルト")?.id).toBe("melt-10th-anniversary-mix");
-    expect(p.search("BUMP")?.title).toBe("ray");
+    expect(p.search("  散歩 ")?.title).toBe("夜の散歩道");
+    expect(p.search("レイニー")?.id).toBe("rain");
+    // And by artist.
+    expect(p.search("buckley")?.title).toBe("Origami");
     expect(p.state.view).toBe("search");
     expect(p.search("no such song")).toBeNull();
     expect(p.state.query).toBe("no such song");
@@ -192,7 +198,7 @@ describe("helpers", () => {
 
   it("moves a song's lines by its timing, for that song only, as far as the app allows", () => {
     const l = withLyrics.lyrics;
-    const p = createPlayer([...songs, instrumental], { ...frames(), initial: { songId: withLyrics.id, positionMs: l[2].atMs + 100 } });
+    const p = createPlayer(songs, { ...frames(), initial: { songId: withLyrics.id, positionMs: l[2].atMs + 100 } });
     expect(lineNow(p.state)).toBe(2);
     p.setNudge(500);
     expect(lineNow(p.state)).toBe(1);
@@ -412,14 +418,14 @@ describe("the app's controls in the store", () => {
     expect(p.state.jumps).toBe(b + 1);
   });
 
-  it("names where the lyrics come from: LRCLIB, as the app says it", () => {
+  it("names where the lyrics come from, as the app's credit line says it", () => {
     const s = songs.find((x) => x.lyrics.length > 0)!;
-    expect(lyricsSource(s)).toBe("Lyrics: LRCLIB");
+    expect(lyricsSource(s)).toBe("Lyrics: Josh Woodward, CC BY 4.0");
   });
 });
 
 describe("the clock wakes only when something can change", () => {
-  const song = songs.find((s) => s.id === "world-is-mine")!; // lines at 61 600 and 65 590 ms
+  const song = { ...songs[0], lyrics: [{ atMs: 61_600, line: "One line" }, { atMs: 65_590, line: "The next" }] };
   it("at the next lyric line, when it comes before the next second", () => {
     expect(nextEventDelay(song, 65_500)).toBe(90);
   });

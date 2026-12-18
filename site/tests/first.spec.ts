@@ -1,14 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { grip, laidOut, wake } from "./helpers";
 import { release, sizeLabel } from "../src/data/release";
-import { hasSound, songs } from "../src/data/songs";
+import { songs } from "../src/data/songs";
 import { warmth } from "../src/data/desk";
 
 // The first screen (Stage.astro, src/scripts/first.ts): the study's composition, the shelf of
 // sleeves, its two notes, the arrival, and the desk's frosted glass behind it (Desk.astro).
 // The songs are the built set's: the first, the last, and one between with a colour of its own.
 const [first, mid, last] = [songs[0], songs[3], songs[5]];
-const firstPlay = hasSound ? "Play a song" : "Try the player";
+const firstPlay = "Play a song";
 
 const box = (page: Page, sel: string) => page.locator(sel).first().evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
 const shown = (page: Page) => expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");

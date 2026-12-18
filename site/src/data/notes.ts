@@ -22,7 +22,7 @@ export const notes = {
   /** Make it yours, at the window. */
   actual: "this one’s actual size",
   /** What it keeps, at the media keys, once a song plays with sound (the visitor's own keys
-   *  reach the page only then; a silent song set leaves it out). */
+   *  reach the page only then). */
   keys: "try your own media keys",
   /** The same place before that: what to do first. */
   keysFirst: "press play first",

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { deskTones, oklchOf, warmth } from "../../src/data/desk";
-import { set } from "../../src/sets/cpk/songs";
+import { set } from "../../src/sets/free/songs";
 
-// Written for the film's set (its songs, covers and colours), whichever set the site builds.
+// Written for the free set (its songs, covers and colours), whichever set the site builds.
 const songs = set.songs;
 const songById = (id: string) => songs.find((s) => s.id === id) ?? null;
 
@@ -25,12 +25,12 @@ describe("reading a colour", () => {
 });
 
 describe("warmth", () => {
-  it("is nearly full for the lantern-red cover, partial for the mauve one and nothing for the teal one", () => {
-    expect(warmth(songById("ray")!.colour)).toBeGreaterThan(0.85);
-    const mauve = warmth(songById("ex-otogibanashi")!.colour);
+  it("is nearly full for the orange cover, partial for a mauve and nothing for the blue and teal ones", () => {
+    expect(warmth(songById("california-lullabye")!.colour)).toBeGreaterThan(0.85);
+    const mauve = warmth("#BB7388");
     expect(mauve).toBeGreaterThan(0.2);
     expect(mauve).toBeLessThan(0.6);
-    for (const id of ["world-is-mine", "ray-bump-of-chicken"]) expect(warmth(songById(id)!.colour), id).toBe(0);
+    for (const id of ["watching-seabirds-soar", "invisible-light"]) expect(warmth(songById(id)!.colour), id).toBe(0);
   });
   it("follows the hue, and fades with the chroma (a grey has none)", () => {
     expect(warmth("#c0392b")).toBeGreaterThan(0.6); // a red
@@ -41,7 +41,7 @@ describe("warmth", () => {
 
 describe("the dark theme's tones", () => {
   it("are the study's for the cool songs", () => {
-    const t = deskTones(songById("world-is-mine")!.colour, "dark");
+    const t = deskTones(songById("watching-seabirds-soar")!.colour, "dark");
     expect(L(t.qg)).toBeCloseTo(0.15, 3);
     expect(L(t.qs)).toBeCloseTo(0.07, 3);
     expect(L(t.ql)).toBeCloseTo(0.56, 3);
@@ -49,8 +49,8 @@ describe("the dark theme's tones", () => {
     expect(t.lit).toBe(1);
   });
   it("fall nearer to black for the warm songs, the colour kept in the lit corner", () => {
-    const warm = deskTones(songById("ray")!.colour, "dark");
-    const cool = deskTones(songById("world-is-mine")!.colour, "dark");
+    const warm = deskTones(songById("california-lullabye")!.colour, "dark");
+    const cool = deskTones(songById("watching-seabirds-soar")!.colour, "dark");
     expect(L(warm.qg)).toBeLessThan(L(cool.qg));
     expect(C(warm.qg)).toBeLessThan(C(cool.qg));
     expect(L(warm.qs)).toBeLessThan(L(cool.qs));
@@ -66,7 +66,7 @@ describe("the dark theme's tones", () => {
       expect(C(t.ql)).toBeLessThanOrEqual(0.13 + 1e-9);
       expect(C(t.qg)).toBeLessThanOrEqual(0.04 + 1e-9);
     }
-    const gold = deskTones("#D4A23A", "dark"); // a gold cover's colour
+    const gold = deskTones(songById("origami")!.colour, "dark"); // the gold cover
     expect(C(gold.ql)).toBeLessThanOrEqual(0.13 * 0.72 + 1e-3);
   });
 });

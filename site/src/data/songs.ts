@@ -1,18 +1,14 @@
-// The demo's songs, from the song set the site is built with (src/data/song-set.ts picks it;
-// the sets are under src/sets/, each with its covers' colours and every text naming its songs).
+// The demo's songs, from the song set (src/sets/free/: the songs and every text naming them in
+// songs.ts, their covers' colours in fields.css).
 // Every player, the credit line, the pieces, the lyric card, the page glow and the desk start
 // from `songs[0]`. Each song has a cover of its own.
-import { set } from "@song-set/songs";
+import { set } from "../sets/free/songs";
 import type { Song } from "./song-types";
 
 export type { LyricLine, Rich, Song, SongSet } from "./song-types";
 export { set };
 
 export const songs: Song[] = set.songs;
-
-/** The set has sound: songs the demo plays whole, once the visitor presses play. A silent set
- *  shows no Sound switch and keeps the first screen's button to "Try the player". */
-export const hasSound = songs.some((s) => !!s.clip);
 
 /** Where every player on the page starts: paused in the first song, on the lyrics. */
 export const demoStart = { songId: songs[0].id, positionMs: set.startMs };

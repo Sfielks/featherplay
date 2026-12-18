@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayer, lineNow, moving, SOUND_DRIFT_MS, type Heard } from "../../src/demo/player";
 import { bindAudio, WAIT_MS, type AudioLike } from "../../src/demo/audio";
 import { set as free } from "../../src/sets/free/songs";
-import { set as cpk } from "../../src/sets/cpk/songs";
 
 // The demo's sound: the free set's songs (src/demo/audio.ts) and the clock that keeps to them
 // (player.ts followSound).
@@ -154,11 +153,6 @@ function setup(options: { hidden?: () => boolean; refuse?: boolean } = {}) {
 }
 
 describe("the sound (src/demo/audio.ts)", () => {
-  it("a silent set makes no audio at all", () => {
-    const p = createPlayer(cpk.songs, frames());
-    expect(bindAudio(p, { create: () => { throw new Error("made an element"); } })).toBeNull();
-  });
-
   it("nothing is made before play; play loads the song's Opus clip at the clock's place", () => {
     const { p, made } = setup();
     p.seek(30_000);

@@ -1,8 +1,7 @@
 // The sharing card, public/og.jpg (1200 x 630): the site's own first screen, as a visitor sees
 // it (run by hand when the first screen, its figures or the release change, then commit what it
-// writes). Shoot it from the "free" song set's build, whatever set the site shows: the card
-// travels to other sites, so it carries no film art. Rebuild with the default set afterwards.
-//   SONG_SET=free pnpm build && pnpm exec astro preview --port 4321   (in another terminal)
+// writes).
+//   pnpm build && pnpm exec astro preview --port 4321   (in another terminal)
 //   node scripts/og.mjs http://127.0.0.1:4321/ [out.jpg] [preview.png]
 //
 // The first screen lays itself out for any window (src/scripts/first-math.ts), so it is shot in

@@ -2,21 +2,18 @@
 // cover shrunk to 24 px, blurred wide, each part toned dark or near white in its own hue; from
 // that the three bands down the page, the floating card's and the bar's tint, and the lyrics'
 // three inks, each keeping its contrast floor on the field's worst pixel. Writes the song set's
-// src/sets/<set>/fields.css, one rule per song (run by hand when a cover changes, then commit it):
-//   node scripts/fields.mjs            (the set the site builds, src/data/song-set.ts)
-//   SONG_SET=free node scripts/fields.mjs
+// src/sets/free/fields.css, one rule per song (run by hand when a cover changes, then commit it):
+//   node scripts/fields.mjs
 // The covers are decoded by the test browser (Playwright's Chromium); the maths is here.
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
-import { setDir, songSetName } from "./song-set.mjs";
 
-// Each song of the set and its cover (src/sets/<set>/songs.ts, read as TypeScript by Node).
-const name = songSetName();
-const { set } = await import(pathToFileURL(join(setDir(name), "songs.ts")).href);
+// Each song of the set and its cover (src/sets/free/songs.ts, read as TypeScript by Node).
+const dir = new URL("../src/sets/free/", import.meta.url);
+const { set } = await import(new URL("songs.ts", dir).href);
 const covers = Object.fromEntries(set.songs.map((s) => [s.id, s.cover]));
-const out = join(setDir(name), "fields.css");
+const out = fileURLToPath(new URL("fields.css", dir));
 
 // ---- colour (follow/colour.rs) ----
 const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);

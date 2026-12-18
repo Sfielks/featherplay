@@ -1,12 +1,12 @@
 ---
 // The playing song's short credit, beside the demo player's controls: "Title" by Artist · the
-// song's own parts (from its song set: "from Cosmic Princess Kaguya! · belongs to its owners",
-// or a free track's site and licence) · Credits (the full credits page, at that song).
+// song's own parts (from its song set: the track's site and licence) · Credits (the full
+// credits page, at that song).
 // Rendered for the song every player starts on; src/demo/credit.ts keeps it on the current one.
 // The separators carry their own even spacing (margins, not the font's narrow spaces, so
 // every gap is the same at every width) and there's no whitespace between the parts: a line
 // may break only after a separator (<wbr>), so it can end with one but never start with one
-// (a word joiner before each "·": a film's name may end in "!", after which a line could break).
+// (a word joiner before each "·": a title may end in "!", after which a line could break).
 // Screen readers hear a comma there instead of the dot (the parts would run together).
 import { demoStart, songById } from "../data/songs";
 interface Props {

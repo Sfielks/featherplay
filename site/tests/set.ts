@@ -1,7 +1,7 @@
-// The built set's songs as the specs look them up (tsconfig.json's @song-set names the set):
+// The set's songs as the specs look them up (src/sets/free/):
 // the song every player starts on, lines of its lyrics to aim at, and the song's colours in the
 // forms the page computes them. Nothing here names a song: any set's data will do.
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { demoStart, songs, type LyricLine, type Song } from "../src/data/songs";
 import { currentLineIndex } from "../src/demo/player";
 
@@ -64,15 +64,12 @@ export const luminance = (hex: string) => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
-/** One of a song's Now playing colours (`--fd-top`, `--fl-top`, ...), from its set's fields.css
- *  (scripts/fields.mjs writes it; song ids are unique across sets). */
+/** One of a song's Now playing colours (`--fd-top`, `--fl-top`, ...), from the set's fields.css
+ *  (scripts/fields.mjs writes it). */
 export function field(id: string, prop: string): string {
-  const sets = new URL("../src/sets/", import.meta.url);
-  for (const set of readdirSync(sets)) {
-    const css = readFileSync(new URL(`${set}/fields.css`, sets), "utf8");
-    const rule = new RegExp(`\\[data-song="${esc(id)}"\\]\\s*\\{([^}]*)\\}`).exec(css);
-    const value = rule && new RegExp(`${esc(prop)}:\\s*(#[0-9a-f]{6})`, "i").exec(rule[1]);
-    if (value) return value[1];
-  }
-  throw new Error(`no ${prop} for ${id} in any set's fields.css`);
+  const css = readFileSync(new URL("../src/sets/free/fields.css", import.meta.url), "utf8");
+  const rule = new RegExp(`\\[data-song="${esc(id)}"\\]\\s*\\{([^}]*)\\}`).exec(css);
+  const value = rule && new RegExp(`${esc(prop)}:\\s*(#[0-9a-f]{6})`, "i").exec(rule[1]);
+  if (value) return value[1];
+  throw new Error(`no ${prop} for ${id} in fields.css`);
 }

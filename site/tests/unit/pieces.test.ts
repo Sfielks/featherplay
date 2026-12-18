@@ -1,21 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { createListen, mediaMetadataFor, scrobbleAfterMs, sponsorPlayhead, trayLines } from "../../src/demo/pieces";
-import { set } from "../../src/sets/cpk/songs";
+import { set } from "../../src/sets/free/songs";
 
-// Written for the film's set (its songs, covers and colours), whichever set the site builds.
+// Written for the free set (its songs, covers and colours), whichever set the site builds.
 const songs = set.songs;
 
-const song = songs[0]; // ray (CPK! Version), 5:01
+const song = songs[0]; // California Lullabye, 4:13
 
 describe("the tray's tooltip", () => {
   it("names the app and nothing playing before a song is loaded", () => {
     expect(trayLines({ song: null, playing: false, positionMs: 0 })).toEqual(["featherplay", "Nothing playing"]);
   });
   it("gives the title, then the artist and where the song is", () => {
-    expect(trayLines({ song, playing: true, positionMs: 20_600 })).toEqual(["ray (CPK! Version)", "Kaguya, Yachiyo Runami, 0:20 of 5:01"]);
+    expect(trayLines({ song, playing: true, positionMs: 20_600 })).toEqual(["California Lullabye", "Josh Woodward, 0:20 of 4:13"]);
   });
   it("says where a paused song waits", () => {
-    expect(trayLines({ song, playing: false, positionMs: 20_600 })).toEqual(["ray (CPK! Version)", "Kaguya, Yachiyo Runami, paused at 0:20"]);
+    expect(trayLines({ song, playing: false, positionMs: 20_600 })).toEqual(["California Lullabye", "Josh Woodward, paused at 0:20"]);
   });
 });
 
@@ -80,13 +80,13 @@ describe("the media session", () => {
   it("gives the song's title, artist, album and its cover from the site", () => {
     const m = mediaMetadataFor(song, "https://featherplay.candygoogy.dev");
     expect(m).toEqual({
-      title: "ray (CPK! Version)",
-      artist: "Kaguya, Yachiyo Runami",
-      album: "Cosmic Princess Kaguya!",
-      artwork: [{ src: "https://featherplay.candygoogy.dev/covers/cosmic-princess-kaguya.avif", sizes: "480x480", type: "image/avif" }],
+      title: "California Lullabye",
+      artist: "Josh Woodward",
+      album: "The Beautiful Machine",
+      artwork: [{ src: "https://featherplay.candygoogy.dev/covers/california-lullabye.avif", sizes: "480x480", type: "image/avif" }],
     });
   });
   it("leaves the album empty for a track without one", () => {
-    expect(mediaMetadataFor({ ...songs[0], album: undefined }, "https://x").album).toBe("");
+    expect(mediaMetadataFor(songs.find((s) => !s.album)!, "https://x").album).toBe("");
   });
 });

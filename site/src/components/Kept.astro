@@ -9,7 +9,6 @@ import ScrobbleRow from "./pieces/ScrobbleRow.astro";
 import SponsorBlock from "./pieces/SponsorBlock.astro";
 import TrayTip from "./pieces/TrayTip.astro";
 import Note from "./Note.astro";
-import { hasSound } from "../data/songs";
 ---
 
 <section id="kept" class="sec kept frame" aria-labelledby="kept-title">
@@ -20,7 +19,7 @@ import { hasSound } from "../data/songs";
   <div class="cells">
     <article class="cell c-keys">
       <div class="cell-text"><h3 class="t-subtitle">Media keys</h3><p>Play, pause and skip from your keyboard, the Windows media overlay or the taskbar.</p></div>
-      <div class="cell-piece"><MediaKeys><Note id="keysFirst" arrow="up-left" class="n-keys n-keys-first" />{hasSound && <Note id="keys" arrow="up-left" class="n-keys n-keys-own" />}{hasSound && <Note id="keysMuted" arrow="up-left" class="n-keys n-keys-muted" />}</MediaKeys></div>
+      <div class="cell-piece"><MediaKeys><Note id="keysFirst" arrow="up-left" class="n-keys n-keys-first" /><Note id="keys" arrow="up-left" class="n-keys n-keys-own" /><Note id="keysMuted" arrow="up-left" class="n-keys n-keys-muted" /></MediaKeys></div>
     </article>
     <article class="cell c-discord">
       <div class="cell-text"><h3 class="t-subtitle">Discord status</h3><p>Friends see what you’re playing, with a preview in Settings, and a paused track clears after a minute (or right away). Off until you turn it on.</p></div>
@@ -130,8 +129,7 @@ import { hasSound } from "../data/songs";
   }
   /* The visitor's own keys reach the page only while a song plays with sound: until then the
      note asks for a song first, and while it plays muted, for the sound (bind-pieces.ts marks
-     the keys data-idle, "muted" for the second). A silent song set has only the first note,
-     which goes once a song has played. */
+     the keys data-idle, "muted" for the second). */
   .c-keys :global([data-keys-stage][data-idle] .n-keys-own),
   .c-keys :global([data-keys-stage]:not([data-idle]) .n-keys-first),
   .c-keys :global([data-keys-stage][data-idle="muted"] .n-keys-first),

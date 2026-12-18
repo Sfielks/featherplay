@@ -177,10 +177,8 @@ export function bindPieces(player: Player): void {
     hopTimer = window.setTimeout(() => sponsors.forEach((s) => delete s.dataset.hop), 1900);
   };
 
-  // ---- The first screen's play button: "Play a song" ("Try the player" for a silent set), then
-  // Pause and Play ----
-  const sounds = player.songs.some((s) => s.clip);
-  const firstLabel = sounds ? "Play a song" : "Try the player";
+  // ---- The first screen's play button: "Play a song", then Pause and Play ----
+  const firstLabel = "Play a song";
   const toggles = $$("[data-play-toggle]");
   let started = false;
   for (const t of toggles) t.hidden = false;
@@ -268,17 +266,16 @@ export function bindPieces(player: Player): void {
   // The media keys wait for a song heard (the visitor's own keys reach the page once it has
   // played with sound, and still while it is paused; not while it is muted): until then, their
   // note and the play key ask for one, and while it is muted the note asks for the sound
-  // (data-idle="muted"; MediaKeys.astro, Kept.astro). A silent set has no sound for the keys to
-  // follow, so there a song played counts.
+  // (data-idle="muted"; MediaKeys.astro, Kept.astro).
   const keyStages = $$("[data-keys-stage]");
   let idle: string | null | undefined;
   let sounded = false;
   const render = (s: PlayerState) => {
     const song = s.song;
     if (!song) return;
-    if (s.playing && (sounds ? !s.muted && !!song.clip : true)) sounded = true;
+    if (s.playing && !s.muted && !!song.clip) sounded = true;
     // "" before a song heard, "muted" while it plays muted, null once the keys reach it.
-    const nowIdle = !sounded ? "" : sounds && s.muted ? "muted" : null;
+    const nowIdle = !sounded ? "" : s.muted ? "muted" : null;
     if (nowIdle !== idle) {
       idle = nowIdle;
       for (const k of keyStages) {

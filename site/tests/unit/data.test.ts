@@ -1,8 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { releases, songs, spaced } from "../../src/data/songs";
-import { SONG_SET } from "../../src/data/song-set";
-import { set as cpk } from "../../src/sets/cpk/songs";
 import { set as free } from "../../src/sets/free/songs";
 import { clicksFrom, figures, metrics, timesLess } from "../../src/data/numbers";
 import { figureText } from "../../src/data/format";
@@ -12,21 +10,14 @@ import { contrast, lyricInks, mix } from "../../src/data/colour";
 const publicDir = new URL("../../public/", import.meta.url);
 const banned = /youtube|ytm|google/i;
 
-const sets = [
-  ["cpk", cpk],
-  ["free", free],
-] as const;
+const sets = [["free", free]] as const;
 
 describe("the song sets (src/sets/)", () => {
-  it("the site builds the free set (src/data/song-set.ts), and every set is here", () => {
-    expect(SONG_SET).toBe("free");
+  it("the site shows the free set, the one set here", () => {
     expect(songs).toBe(free.songs);
     expect(readdirSync(new URL("../../src/sets/", import.meta.url)).sort()).toEqual(sets.map(([n]) => n).sort());
-  });
-
-  it("the film's set: six songs, ray (CPK! Version) first and the original beside it, starting in ray's chorus", () => {
-    expect(cpk.songs.map((s) => s.id)).toEqual(["ray", "ray-bump-of-chicken", "melt-10th-anniversary-mix", "world-is-mine", "kimi-no-shiranai-monogatari", "ex-otogibanashi"]);
-    expect(cpk.startMs).toBe(81_000);
+    // public/covers/ holds the set's covers and nothing else: a build ships the folder whole.
+    expect(readdirSync(new URL("covers/", publicDir)).sort()).toEqual(free.songs.map((s) => s.cover.split("/").pop()).sort());
   });
 
   it("the free set: the six Creative Commons tracks the site showed before, each credited with its site and licence", () => {
@@ -38,7 +29,7 @@ describe("the song sets (src/sets/)", () => {
     }
   });
 
-  it("the free set plays each track whole, two encodings under public/music/; the film's set has no sound", () => {
+  it("the free set plays each track whole, two encodings under public/music/", () => {
     for (const s of free.songs) {
       expect(s.clip, s.title).toEqual({ opus: `/music/${s.id}.webm`, m4a: `/music/${s.id}.m4a` });
       for (const f of [s.clip!.opus, s.clip!.m4a]) {
@@ -57,7 +48,6 @@ describe("the song sets (src/sets/)", () => {
     expect(free.credits.note).toMatch(/levelled/);
     expect(free.credits.note).toMatch(/transcoded/);
     expect(free.credits.note).not.toMatch(/excerpt|faded|trimmed/);
-    expect(cpk.songs.filter((s) => s.clip)).toEqual([]);
     expect(readdirSync(new URL("music/", publicDir)).sort()).toEqual(free.songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
   });
 
@@ -142,22 +132,6 @@ describe.each(sets)("songs (%s)", (name, set) => {
 });
 
 describe("songs", () => {
-  it("every song of the film's set carries a short excerpt of synced Japanese lyrics (7 to 16 lines), each line romanized", () => {
-    expect(cpk.songs.filter((s) => s.lyrics.length === 0).map((s) => s.id)).toEqual([]);
-    for (const s of cpk.songs.filter((s) => s.lyrics.length > 0)) {
-      expect(s.lyricsLang).toBe("ja");
-      expect(s.lyrics.length, s.title).toBeGreaterThanOrEqual(7);
-      expect(s.lyrics.length, s.title).toBeLessThanOrEqual(16);
-      for (const l of s.lyrics) {
-        expect(l.line, l.line).toMatch(/[\u3040-\u30ff\u4e00-\u9fff]/);
-        // Romanized: Latin letters (macrons allowed), no kana or kanji left in it.
-        expect(l.ro, l.line).toMatch(/^[\p{Script=Latin}\p{P}\s'’“”…0-9-]+$/u);
-        // The standard kanji, not the look-alike radicals some lyric files carry (⽬ for 目).
-        expect(l.line, l.line).not.toMatch(/[\u2e80-\u2fdf]/);
-      }
-    }
-  });
-
   it("each cover shows once where covers stand side by side", () => {
     expect(releases).toEqual(songs);
   });

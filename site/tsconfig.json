@@ -1,10 +1,5 @@
 {
   "extends": "astro/tsconfigs/strict",
-  "compilerOptions": {
-    // For editors and the Playwright specs, the default set (src/data/song-set.ts); the build
-    // points @song-set at the set it builds (astro.config.mjs).
-    "paths": { "@song-set/*": ["./src/sets/free/*"] }
-  },
   "include": [".astro/types.d.ts", "**/*"],
   "exclude": ["dist", "node_modules", "test-results"]
 }

@@ -45,7 +45,7 @@ export async function windowBox(page: Page) {
 }
 
 /** Serves the page with one song's lyrics left out, for the layout a song without lyrics gets
- *  (the free set has such songs; every song of the film's set has lyrics). Call before goto.
+ *  (the set has such songs; this picks one that has lyrics). Call before goto.
  *  The song data ships in a script chunk; its `lyrics:` for that song becomes `[]`. */
 export async function withoutLyrics(page: Page, id: string) {
   const song = new RegExp(`id:[\`"']${id}[\`"']`);

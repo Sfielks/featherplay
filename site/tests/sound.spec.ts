@@ -1,12 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { songs } from "../src/data/songs";
-import { setClips } from "../scripts/song-set.mjs";
 
-// The demo plays tracks under free licences, whole (the free song set, the default):
+// The demo plays tracks under free licences, whole (the free song set):
 // nothing loads until the visitor presses play, the clock and the lyrics keep to what's heard,
 // the playing song's credit sits by the controls, and the sound stops with the clock when the
-// tab is hidden. The film's set (cpk) is silent and ships no sound.
+// tab is hidden.
 
 /** Records every audio element the page plays, so a test can ask whether it's sounding. */
 async function watchAudio(page: Page) {
@@ -286,20 +285,6 @@ test("the built site ships only the free set's web clips: no raw downloads, no u
   const all = readdirSync(dist, { recursive: true }).map(String);
   expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$|\.lrc$/i.test(f))).toEqual([]);
   expect(readdirSync(new URL("music/", dist)).sort()).toEqual(songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
-});
-
-// `pnpm sets` builds the film's set beside dist/; this reads that build when it's there.
-test("the film's set builds silent: no clips, no Sound switch, nothing that plays", () => {
-  expect(setClips("cpk")).toEqual([]);
-  const out = new URL("../node_modules/.song-sets/cpk/", import.meta.url);
-  test.skip(!existsSync(out), "run `pnpm sets` first");
-  expect(existsSync(new URL("music/", out))).toBe(false);
-  const index = readFileSync(new URL("index.html", out), "utf8");
-  expect(index).not.toContain("data-sound");
-  expect(index).toContain("Try the player");
-  expect(index).not.toContain("try your own media keys");
-  const scripts = readdirSync(new URL("_astro/", out)).filter((f) => f.endsWith(".js"));
-  for (const f of scripts) expect(readFileSync(new URL(`_astro/${f}`, out), "utf8"), f).not.toContain("/music/");
 });
 
 test("every player carries the same line, sound then credit", async ({ page }) => {

@@ -1,5 +1,5 @@
-// The "free" song set: six tracks their artists share under Creative Commons licences (CC BY),
-// the songs the site showed before the film's. The covers are the site's own drawings (none of
+// The "free" song set: six tracks their artists share under Creative Commons licences (CC BY).
+// The covers are the site's own drawings (none of
 // the tracks' artwork is licensed), one per track. The lyrics are the artists' own, under the
 // song's licence, shown only for the three Josh Woodward songs, every sung line in the order it's
 // sung; their timings are the site's own. Each song plays whole (public/music/: the artist's
