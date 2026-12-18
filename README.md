@@ -123,8 +123,8 @@ same Windows PC. Lower is better.
     <th width="50%" align="left">The portable exe</th>
   </tr>
   <tr>
-    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/download/v0.11.0/featherplay-setup-0.11.0.exe"><code>featherplay-setup-0.11.0.exe</code></a>, 13.87 MB</td>
-    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe"><code>featherplay.exe</code></a>, 40.54 MB</td>
+    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/download/v0.11.1/featherplay-setup-0.11.1.exe"><code>featherplay-setup-0.11.1.exe</code></a>, 13.87 MB</td>
+    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe"><code>featherplay.exe</code></a>, 40.55 MB</td>
   </tr>
   <tr>
     <td valign="top">For your Windows user only, no admin prompt. Adds featherplay to the Start menu and Settings > Apps, and brings its own Visual C++ runtime.</td>
@@ -154,7 +154,7 @@ which also lists every file's SHA256. Uninstalling removes everything featherpla
 
 featherplay isn't code-signed yet, so SmartScreen may warn you the first time. Choose
 **More info**, then **Run anyway**. To check the file first, compare
-`Get-FileHash featherplay-setup-0.11.0.exe` in PowerShell with the hash on the release page, or
+`Get-FileHash featherplay-setup-0.11.1.exe` in PowerShell with the hash on the release page, or
 [build it yourself](#build-from-source).
 
 ## Features

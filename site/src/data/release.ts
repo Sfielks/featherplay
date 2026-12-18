@@ -1,4 +1,4 @@
-// The download: version 0.11.0, the files on the v0.11.0 release (built by release.yml on
+// The download: version 0.11.1, the files on the v0.11.1 release (built by release.yml on
 // 18 December 2026). Each file links straight to its download; the release page has the
 // checksums and notes. featherplay's memory, CPU and start figures (numbers.ts) are 0.11.0's,
 // measured on 18 December on a release build of its code made on the measuring PC (click to
@@ -56,7 +56,7 @@ export type LinuxBuild = {
 };
 
 const releases = links.releases;
-const version = "0.11.0";
+const version = "0.11.1";
 /** Bytes as MB the way Windows counts them (1,048,576 bytes), to two decimals. */
 export const toMB = (bytes: number): number => Math.round((bytes / 1_048_576) * 100) / 100;
 const file = (name: string, bytes: number | null): ReleaseFile => ({
@@ -65,17 +65,17 @@ const file = (name: string, bytes: number | null): ReleaseFile => ({
   sizeMB: bytes == null ? null : toMB(bytes),
   url: `${releases}/download/v${version}/${name}`,
 });
-const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 14_541_700);
-const portable: ReleaseFile | null = file("featherplay.exe", 42_510_848);
+const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 14_541_905);
+const portable: ReleaseFile | null = file("featherplay.exe", 42_518_528);
 const linuxFiles = [
-  file("featherplay-x86_64.AppImage", 17_181_176),
-  file("featherplay-x86_64.tar.gz", 17_487_374),
-  file("featherplay-aarch64.AppImage", 17_115_656),
-  file("featherplay-aarch64.tar.gz", 17_134_698),
+  file("featherplay-x86_64.AppImage", 17_353_208),
+  file("featherplay-x86_64.tar.gz", 17_659_465),
+  file("featherplay-aarch64.AppImage", 17_263_112),
+  file("featherplay-aarch64.tar.gz", 17_299_674),
 ];
 // The x86_64 packages (the aarch64 ones are on the release page).
-const deb: ReleaseFile | null = file(`featherplay_${version}_amd64.deb`, 13_068_084);
-const rpm: ReleaseFile | null = file(`featherplay-${version}.x86_64.rpm`, 12_982_953);
+const deb: ReleaseFile | null = file(`featherplay_${version}_amd64.deb`, 13_200_780);
+const rpm: ReleaseFile | null = file(`featherplay-${version}.x86_64.rpm`, 13_116_873);
 const linux: LinuxBuild | null = {
   appImage: linuxFiles[0],
   appImageArm: linuxFiles[2],
