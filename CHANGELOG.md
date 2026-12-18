@@ -8,6 +8,9 @@ Notable changes to featherplay, newest first. The format follows
 
 ### Fixed
 
+- **The log starts anew each time featherplay starts**: `featherplay.log` holds this run and
+  `featherplay.1.log` the one before. It used to keep adding to one file across days and
+  versions until it reached its size limit, so a log shared for a problem began with old runs.
 - **Listen together: a guest who presses Play while the host is paused stays in the room.**
   Before, the press played the room's song for that guest alone and quietly stopped following
   the host, so none of the host's next songs reached them (the bar still showed the room's

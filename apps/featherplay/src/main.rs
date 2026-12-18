@@ -273,8 +273,9 @@ fn main() -> ExitCode {
                 Start::Run(guard) => guard,
                 Start::Exit => return ExitCode::SUCCESS,
             };
-            // After the guard, so only the running featherplay writes the log.
-            diagnostics::start(&Paths::resolve());
+            // After the guard, so only the running featherplay writes the log, and begins it
+            // anew (a second launch that hands over to the running one never touches it).
+            diagnostics::start(&Paths::resolve(), true);
             // Before any window, so the window and its media session carry the AUMID.
             identity::startup();
             // A moved exe or AppImage: its sign-in entry follows it.
@@ -287,7 +288,7 @@ fn main() -> ExitCode {
             code
         }
         Ok(Mode::Unregister) => {
-            diagnostics::start(&Paths::resolve());
+            diagnostics::start(&Paths::resolve(), false);
             let code = identity::unregister();
             diagnostics::flush();
             code

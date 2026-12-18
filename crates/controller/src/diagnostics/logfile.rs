@@ -1,5 +1,7 @@
 //! `featherplay.log`, appended to line by line, and moved to `featherplay.1.log` (replacing
 //! the one before) when the next line would take it past its size limit: two files at most.
+//! Each start of the app begins a new one (`start`): the run before is `featherplay.1.log`, so
+//! a log someone shares holds this run, not days of earlier ones.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
@@ -31,6 +33,18 @@ impl LogFile {
             file: BufWriter::with_capacity(BUF_CAPACITY, file),
             size,
         })
+    }
+
+    /// As `open`, but a run of its own: what the file holds from before becomes the one
+    /// before (replacing that), and the file starts empty. If the old file can't be moved,
+    /// lines are appended to it instead.
+    pub fn start(dir: &Path, limit: u64) -> io::Result<LogFile> {
+        std::fs::create_dir_all(dir)?;
+        let current = dir.join(CURRENT);
+        if std::fs::metadata(&current).is_ok_and(|m| m.len() > 0) {
+            let _ = std::fs::rename(&current, dir.join(PREVIOUS));
+        }
+        LogFile::open(dir, limit)
     }
 
     /// Writes `text` as it is (the caller ends it with a newline), rotating first if needed.
@@ -88,6 +102,30 @@ mod tests {
         LogFile::open(&dir, LIMIT).unwrap().write("one\n").unwrap();
         LogFile::open(&dir, LIMIT).unwrap().write("two\n").unwrap();
         assert_eq!(read(&dir, CURRENT), "one\ntwo\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_start_begins_a_new_file_and_keeps_the_run_before() {
+        let dir = crate::test_home("log-start");
+        LogFile::start(&dir, LIMIT)
+            .unwrap()
+            .write("first run\n")
+            .unwrap();
+        LogFile::start(&dir, LIMIT)
+            .unwrap()
+            .write("second run\n")
+            .unwrap();
+        assert_eq!(read(&dir, CURRENT), "second run\n");
+        assert_eq!(read(&dir, PREVIOUS), "first run\n");
+        // A start that wrote nothing leaves the run before where it is.
+        drop(LogFile::start(&dir, LIMIT).unwrap());
+        LogFile::start(&dir, LIMIT)
+            .unwrap()
+            .write("third run\n")
+            .unwrap();
+        assert_eq!(read(&dir, PREVIOUS), "second run\n");
+        assert_eq!(read(&dir, CURRENT), "third run\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

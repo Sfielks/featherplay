@@ -69,11 +69,14 @@ pub fn log_dir(paths: &Paths) -> PathBuf {
     paths.state.join("logs")
 }
 
-/// At startup: the log file, the panic hook, and a first line saying which featherplay and
-/// which system this is (`os`). A log folder that can't be written leaves only stderr.
-pub fn start(paths: &Paths) {
+/// At startup: the log file, begun anew for this run (the run before stays as
+/// `featherplay.1.log`), the panic hook, and a first line saying which featherplay and which
+/// system this is (`os`). `fresh` false appends instead (a one-off command such as
+/// `--unregister`, whose few lines join the last run's). A log folder that can't be written
+/// leaves only stderr.
+pub fn start(paths: &Paths, fresh: bool) {
     let dir = log_dir(paths);
-    if let Err(e) = init(&dir) {
+    if let Err(e) = open(&dir, fresh) {
         write(format_args!("no log file: {e}"));
     }
     install_panic_hook(dir);
@@ -87,11 +90,19 @@ pub fn start(paths: &Paths) {
 /// Starts writing the log to `dir` and routes the `log` crate's records there. Only the
 /// first call in a process does anything.
 pub fn init(dir: &Path) -> Result<(), String> {
+    open(dir, false)
+}
+
+fn open(dir: &Path, fresh: bool) -> Result<(), String> {
     if LOG.get().is_some() {
         return Ok(());
     }
-    let file = LogFile::open(dir, logfile::LIMIT)
-        .map_err(|e| format!("{}: {e}", dir.join(logfile::CURRENT).display()))?;
+    let file = if fresh {
+        LogFile::start(dir, logfile::LIMIT)
+    } else {
+        LogFile::open(dir, logfile::LIMIT)
+    }
+    .map_err(|e| format!("{}: {e}", dir.join(logfile::CURRENT).display()))?;
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("featherplay-log".into())
