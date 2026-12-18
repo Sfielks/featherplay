@@ -352,9 +352,8 @@ test.describe("the lines start at the top, as in the app", () => {
     await wake(page);
 
     await replica(page).locator("[data-lines] .line").first().evaluate((b: HTMLElement) => b.click());
-    await page.waitForTimeout(100);
-    const m = await measure(page);
-    expect(Math.abs(m.lineTop)).toBeLessThan(2);
+    // The lines move to the start on the next frames; a busy machine takes longer than 100 ms.
+    await expect.poll(async () => Math.abs((await measure(page)).lineTop)).toBeLessThan(2);
   });
 
   test("mid-song the line playing is held a third of the way down; at the end the list stops at its end", async ({ page }) => {
