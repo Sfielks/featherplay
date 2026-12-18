@@ -185,10 +185,14 @@ stop() {
 }
 
 # keep <test> <home>: copies the run's log into $OUT.
+# keep <test> <home>: copies the home's log to $out/<test>.log. A copy that restarted (the
+# update test) starts a new log and keeps the run before as featherplay.1.log: both are
+# kept, the earlier run first.
 keep() {
     local log
     log=$(log_of "$2")
-    [ -n "$log" ] && cp "$log" "$out/$1.log"
+    [ -n "$log" ] || return 0
+    cat "${log%.log}.1.log" "$log" >"$out/$1.log" 2>/dev/null
 }
 
 closed='the system asked featherplay to close'

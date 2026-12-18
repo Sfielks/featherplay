@@ -103,6 +103,8 @@ body:
       label: Log
       description: |
         Attach `featherplay.log` (Settings > Account > About featherplay > Open log folder): on Windows it's in
-        `%LOCALAPPDATA%\featherplay\logs`, on Linux in `~/.local/state/featherplay/logs`. Or
+        `%LOCALAPPDATA%\featherplay\logs`, on Linux in `~/.local/state/featherplay/logs`. Each start
+        begins a new log: if you've restarted featherplay since the problem, attach
+        `featherplay.1.log` too (the run before). Or
         paste the lines from around the problem. featherplay leaves cookies,
         tokens and keys out of its log, but read it before you post it anyway.
