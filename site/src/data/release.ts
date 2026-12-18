@@ -1,5 +1,5 @@
-// The download: version 0.10.2, the files on the v0.10.2 release (built by release.yml on
-// 14 December 2026). Each file links straight to its download; the release page has the
+// The download: version 0.11.0, the files on the v0.11.0 release (built by release.yml on
+// 18 December 2026). Each file links straight to its download; the release page has the
 // checksums and notes. featherplay's memory, CPU and start figures (numbers.ts) are 0.11.0's,
 // measured on 18 December on a release build of its code made on the measuring PC (click to
 // sound is still 0.8.0's, of 27 November).
@@ -10,7 +10,7 @@
 // download card (Download.astro) and every size on the page read from here.
 //
 // The experimental Linux build (from 0.3.0): an AppImage and a .tar.gz for x86_64 and for
-// aarch64 (release.yml's build-linux), and from the release after 0.10.2 a .deb and an .rpm
+// aarch64 (release.yml's build-linux), and from 0.11.0 a .deb and an .rpm for each
 // too. The card offers the x86_64 AppImage, links the x86_64 packages beside it once
 // `deb` and `rpm` are set, and points to the release page for the rest; the first screen's
 // Download gets the aarch64 AppImage where the page can tell it runs on one. Its links read
@@ -56,7 +56,7 @@ export type LinuxBuild = {
 };
 
 const releases = links.releases;
-const version = "0.10.2";
+const version = "0.11.0";
 /** Bytes as MB the way Windows counts them (1,048,576 bytes), to two decimals. */
 export const toMB = (bytes: number): number => Math.round((bytes / 1_048_576) * 100) / 100;
 const file = (name: string, bytes: number | null): ReleaseFile => ({
@@ -65,18 +65,17 @@ const file = (name: string, bytes: number | null): ReleaseFile => ({
   sizeMB: bytes == null ? null : toMB(bytes),
   url: `${releases}/download/v${version}/${name}`,
 });
-const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 13_979_921);
-const portable: ReleaseFile | null = file("featherplay.exe", 39_711_232);
+const installer: ReleaseFile | null = file(`featherplay-setup-${version}.exe`, 14_541_700);
+const portable: ReleaseFile | null = file("featherplay.exe", 42_510_848);
 const linuxFiles = [
-  file("featherplay-x86_64.AppImage", 16_386_552),
-  file("featherplay-x86_64.tar.gz", 16_584_460),
-  file("featherplay-aarch64.AppImage", 16_296_456),
-  file("featherplay-aarch64.tar.gz", 16_275_295),
+  file("featherplay-x86_64.AppImage", 17_181_176),
+  file("featherplay-x86_64.tar.gz", 17_487_374),
+  file("featherplay-aarch64.AppImage", 17_115_656),
+  file("featherplay-aarch64.tar.gz", 17_134_698),
 ];
-// v0.10.2 has no packages: set these, with their sizes, with the first release that does:
-// file(`featherplay_${version}_amd64.deb`, <bytes>) and file(`featherplay-${version}.x86_64.rpm`, <bytes>).
-const deb: ReleaseFile | null = null;
-const rpm: ReleaseFile | null = null;
+// The x86_64 packages (the aarch64 ones are on the release page).
+const deb: ReleaseFile | null = file(`featherplay_${version}_amd64.deb`, 13_068_084);
+const rpm: ReleaseFile | null = file(`featherplay-${version}.x86_64.rpm`, 12_982_953);
 const linux: LinuxBuild | null = {
   appImage: linuxFiles[0],
   appImageArm: linuxFiles[2],

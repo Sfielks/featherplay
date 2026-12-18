@@ -163,7 +163,7 @@ describe("figures", () => {
       processes: { min: 1, max: 1 },
       startToSoundS: 0.177,
       clickToSoundS: 0.026,
-      downloadMB: 13.33,
+      downloadMB: 13.87,
     });
     expect(by["Pear Desktop"]).toMatchObject({
       version: "3.12.0",
@@ -198,7 +198,7 @@ describe("figures", () => {
       for (const m of metrics) {
         if (f[m as keyof typeof f] === null) expect(f.sources[m], `${f.app} ${m}`).toBeNull();
         // featherplay's download is the current release's file, not a measurement.
-        else if (f.app === "featherplay" && m === "downloadMB") expect(f.sources[m]).toBe("The v0.10.2 release's files");
+        else if (f.app === "featherplay" && m === "downloadMB") expect(f.sources[m]).toBe("The v0.11.0 release's files");
         else expect(f.sources[m], `${f.app} ${m}`).toMatch(/^measurements\/[^/]*final/);
       }
     }
@@ -224,7 +224,7 @@ describe("figures", () => {
     expect(timesLess("memoryMB", "YouTube Music in Edge")).toBe(19);
     expect(timesLess("cpuPlayingPct", "Pear Desktop")).toBe(3);
     expect(timesLess("cpuPlayingPct", "YouTube Music in Edge")).toBe(3);
-    expect(timesLess("downloadMB", "Pear Desktop")).toBe(21);
+    expect(timesLess("downloadMB", "Pear Desktop")).toBe(20);
   });
 
   it("reads each figure the way the page shows it", () => {
@@ -237,7 +237,7 @@ describe("figures", () => {
     expect(figureText(fp, "clickToSoundS")).toBe("0.026 s");
     expect(figureText(pear, "startToSoundS")).toBe("—");
     expect(figureText(edge, "clickToSoundS")).toBe("—");
-    expect(figureText(fp, "downloadMB")).toBe("13.33 MB");
+    expect(figureText(fp, "downloadMB")).toBe("13.87 MB");
     expect(figureText(pear, "downloadMB")).toBe("274 MB");
     expect(figureText(edge, "downloadMB")).toBe("None");
     expect(figureText(fp, "processes")).toBe("1");
@@ -252,18 +252,20 @@ describe("release", () => {
     expect(release.sizeMB).toBeGreaterThan(0);
     expect(release.url).toMatch(/^https:\/\//);
   });
-  it("lists the four Linux files release.yml builds, at this version, the x86_64 AppImage first", () => {
+  it("lists the Linux files release.yml builds, at this version, the x86_64 AppImage first", () => {
     const linux = release.linux!;
     expect(linux.files.map((f) => f.name)).toEqual([
       "featherplay-x86_64.AppImage",
       "featherplay-x86_64.tar.gz",
       "featherplay-aarch64.AppImage",
       "featherplay-aarch64.tar.gz",
+      `featherplay_${release.version}_amd64.deb`,
+      `featherplay-${release.version}.x86_64.rpm`,
     ]);
     expect(linux.appImage).toBe(linux.files[0]);
     expect(linux.appImageArm).toBe(linux.files[2]);
-    // v0.10.2 has no packages yet: none linked.
-    expect([linux.deb, linux.rpm]).toEqual([null, null]);
+    // From 0.11.0 the x86_64 packages are linked too.
+    expect([linux.deb, linux.rpm]).toEqual([linux.files[4], linux.files[5]]);
     for (const f of linux.files)
       expect(f.url).toBe(`https://github.com/candygoogy/featherplay/releases/download/v${release.version}/${f.name}`);
     expect(linux.page).toBe(`https://github.com/candygoogy/featherplay/releases/tag/v${release.version}`);
@@ -316,21 +318,21 @@ describe("the download's options", () => {
     expect(o).toHaveLength(1);
     expect(o[0]).toMatchObject({ id: "portable", primary: true, action: "Download the exe" });
   });
-  it("offers the per-user installer and the exe by name, with the v0.10.2 release's sizes and direct links", async () => {
+  it("offers the per-user installer and the exe by name, with the v0.11.0 release's sizes and direct links", async () => {
     const { release, sizeLabel } = await import("../../src/data/release");
     expect(release.installer?.name).toBe(`featherplay-setup-${release.version}.exe`);
-    expect(release.version).toBe("0.10.2");
-    expect(release.installer?.bytes).toBe(13_979_921);
-    expect(release.portable?.bytes).toBe(39_711_232);
+    expect(release.version).toBe("0.11.0");
+    expect(release.installer?.bytes).toBe(14_541_700);
+    expect(release.portable?.bytes).toBe(42_510_848);
     expect(release.installer?.url).toBe(
-      "https://github.com/candygoogy/featherplay/releases/download/v0.10.2/featherplay-setup-0.10.2.exe",
+      "https://github.com/candygoogy/featherplay/releases/download/v0.11.0/featherplay-setup-0.11.0.exe",
     );
-    expect(release.portable?.url).toBe("https://github.com/candygoogy/featherplay/releases/download/v0.10.2/featherplay.exe");
+    expect(release.portable?.url).toBe("https://github.com/candygoogy/featherplay/releases/download/v0.11.0/featherplay.exe");
     // MB as Windows counts them (1,048,576 bytes).
-    expect(release.installer && sizeLabel(release.installer)).toBe("13.33 MB");
-    expect(release.portable && sizeLabel(release.portable)).toBe("37.87 MB");
+    expect(release.installer && sizeLabel(release.installer)).toBe("13.87 MB");
+    expect(release.portable && sizeLabel(release.portable)).toBe("40.54 MB");
     // Search engines get the first size that's known: the installer's.
-    expect(release.sizeMB).toBe(13.33);
+    expect(release.sizeMB).toBe(13.87);
   });
   it("shows a dash for a file not measured yet", async () => {
     const { sizeLabel } = await import("../../src/data/release");

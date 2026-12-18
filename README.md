@@ -80,10 +80,12 @@ every day and leaves the rest out.
 
 <table>
   <tr>
-    <td width="25%" valign="top"><b>No web page</b><br><sub>No browser engine in the window. Signing in opens one once, then closes it.</sub></td>
-    <td width="25%" valign="top"><b>No Electron</b><br><sub>One program, written in Rust and drawn with <a href="https://slint.dev">Slint</a>.</sub></td>
-    <td width="25%" valign="top"><b>No video</b><br><sub>A music video with a song version plays as the song.</sub></td>
-    <td width="25%" valign="top"><b>No telemetry</b><br><sub>No analytics, no tracking, no server of its own.</sub></td>
+    <td width="50%" valign="top"><b>No web page</b><br><sub>No browser engine in the window. Signing in opens one once, then closes it.</sub></td>
+    <td width="50%" valign="top"><b>No Electron</b><br><sub>One program, written in Rust and drawn with <a href="https://slint.dev">Slint</a>.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>No video</b><br><sub>A music video with a song version plays as the song.</sub></td>
+    <td width="50%" valign="top"><b>No telemetry</b><br><sub>No analytics, no tracking, no server of its own.</sub></td>
   </tr>
 </table>
 
@@ -109,7 +111,7 @@ same Windows PC. Lower is better.
 | CPU while paused | **0.002 %** | 0.05 % | 0.018 % |
 | Processes | **1** | 6 to 7 | 9 to 11 |
 | Start to music playing | **0.18 s** | not measured | not measured |
-| Download | **13.33 MB** | 274 MB | comes with Windows |
+| Download | **13.87 MB** | 274 MB | comes with Windows |
 
 <sub>The median of three runs, drawing with the graphics card; with the processor drawing instead (Settings > Window > Performance) featherplay played in 21 MB (one run). Pear Desktop's and Edge's figures are from 1 November 2026. Memory is the private memory of all the app's processes, CPU a share of the whole machine (16 logical processors, a 3840 × 2160 display at 150 %). [How these were measured](https://featherplay.candygoogy.dev/method) has every run; [featherplay on Linux](docs/linux.md#how-light-on-linux) has the Linux figures.</sub>
 
@@ -121,8 +123,8 @@ same Windows PC. Lower is better.
     <th width="50%" align="left">The portable exe</th>
   </tr>
   <tr>
-    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/download/v0.10.2/featherplay-setup-0.10.2.exe"><code>featherplay-setup-0.10.2.exe</code></a>, 13.33 MB</td>
-    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe"><code>featherplay.exe</code></a>, 37.87 MB</td>
+    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/download/v0.11.0/featherplay-setup-0.11.0.exe"><code>featherplay-setup-0.11.0.exe</code></a>, 13.87 MB</td>
+    <td valign="top"><a href="https://github.com/candygoogy/featherplay/releases/latest/download/featherplay.exe"><code>featherplay.exe</code></a>, 40.54 MB</td>
   </tr>
   <tr>
     <td valign="top">For your Windows user only, no admin prompt. Adds featherplay to the Start menu and Settings > Apps, and brings its own Visual C++ runtime.</td>
@@ -152,7 +154,7 @@ which also lists every file's SHA256. Uninstalling removes everything featherpla
 
 featherplay isn't code-signed yet, so SmartScreen may warn you the first time. Choose
 **More info**, then **Run anyway**. To check the file first, compare
-`Get-FileHash featherplay-setup-0.10.2.exe` in PowerShell with the hash on the release page, or
+`Get-FileHash featherplay-setup-0.11.0.exe` in PowerShell with the hash on the release page, or
 [build it yourself](#build-from-source).
 
 ## Features
