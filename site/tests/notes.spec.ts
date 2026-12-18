@@ -20,7 +20,9 @@ const clashes = (page: Page) =>
       if (w.left < 0 || w.right > vw) out.push(`${vw}: ${n.dataset.note} off the screen`);
       const scope = n.closest("section, footer")!;
       for (const el of scope.querySelectorAll("h2, h3, p:not(.hand), li, a, button, td, th, img, [data-piece], .explorer, .win-body")) {
-        if (el.contains(n) || el.closest(".visually-hidden") || el.parentElement?.closest("[data-piece]")) continue;
+        // A window counts as its one box: what's inside it is clipped to it (a song's whole lyrics
+        // run on far below its edge, unseen).
+        if (el.contains(n) || el.closest(".visually-hidden") || el.parentElement?.closest("[data-piece], .win-body")) continue;
         let boxes: DOMRect[] = [el.getBoundingClientRect()];
         if (el.matches("h2, h3, p, li, a, button, td, th")) {
           const r = document.createRange();

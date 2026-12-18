@@ -4,7 +4,7 @@ import { bindAudio, WAIT_MS, type AudioLike } from "../../src/demo/audio";
 import { set as free } from "../../src/sets/free/songs";
 import { set as cpk } from "../../src/sets/cpk/songs";
 
-// The demo's sound: the free set's clips (src/demo/audio.ts) and the clock that keeps to them
+// The demo's sound: the free set's songs (src/demo/audio.ts) and the clock that keeps to them
 // (player.ts followSound).
 
 function frames(visible = () => true) {
@@ -153,7 +153,7 @@ function setup(options: { hidden?: () => boolean; refuse?: boolean } = {}) {
   return { p, made, binding };
 }
 
-describe("the clips (src/demo/audio.ts)", () => {
+describe("the sound (src/demo/audio.ts)", () => {
   it("a silent set makes no audio at all", () => {
     const p = createPlayer(cpk.songs, frames());
     expect(bindAudio(p, { create: () => { throw new Error("made an element"); } })).toBeNull();
@@ -207,13 +207,21 @@ describe("the clips (src/demo/audio.ts)", () => {
     expect(binding.heard()).toBeNull();
   });
 
-  it("gives up waiting on a clip that never sounds, and the clock runs on", () => {
-    const { p, binding } = setup();
+  it("keeps waiting on a clip that stalls, the clock never running ahead of it, and asks it again", () => {
+    const { p, made, binding } = setup();
     p.resume();
+    const a = made[0];
+    // The network dropped the first play(): the element sits paused, with nothing loaded.
+    a.paused = true;
     expect(binding.heard()).toBe("wait");
-    vi.advanceTimersByTime(WAIT_MS + 100);
+    vi.advanceTimersByTime(WAIT_MS * 3);
+    expect(binding.heard()).toBe("wait");
+    expect(p.state.waiting).toBe(true);
+    expect(p.state.positionMs).toBeLessThan(free.startMs + 100);
+    expect(a.plays).toBeGreaterThan(1);
+    // Only a clip that fails lets the clock run on its own.
+    a.error = { code: 2 } as MediaError;
     expect(binding.heard()).toBeNull();
-    expect(p.state.waiting).toBe(false);
   });
 
   it("when the browser refuses to start it, the demo goes on muted and doesn't retry each frame", async () => {

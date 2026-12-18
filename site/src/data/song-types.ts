@@ -38,9 +38,10 @@ export type Song = {
   /** The short credit beside the players, between "“Title” by Artist" and "Credits": its parts. */
   credit: Rich[];
   /**
-   * A short clip of the song's sound, two encodings under public/music/: Opus in WebM first,
-   * AAC for Safari. Loaded only once the visitor presses play (src/demo/audio.ts). A set
-   * without clips plays silently, and its pages carry no Sound switch.
+   * The song's sound, whole, two encodings under public/music/: Opus in WebM first, AAC for
+   * Safari. Loaded only once the visitor presses play (src/demo/audio.ts). A set without it
+   * plays silently, and its pages carry no Sound switch. (Named for the short clips the site
+   * once played.)
    */
   clip?: { opus: string; m4a: string };
 };

@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { songs } from "../src/data/songs";
 import { setClips } from "../scripts/song-set.mjs";
 
-// The demo plays short clips of tracks under free licences (the free song set, the default):
+// The demo plays tracks under free licences, whole (the free song set, the default):
 // nothing loads until the visitor presses play, the clock and the lyrics keep to what's heard,
 // the playing song's credit sits by the controls, and the sound stops with the clock when the
 // tab is hidden. The film's set (cpk) is silent and ships no sound.
@@ -138,6 +138,54 @@ test("the lyric line follows the clip's time, from the start and after a seek", 
   await lineFollowsClip(page);
 });
 
+/** Seeks the window's player with its seek bar, as a drag there would. */
+const seekTo = (page: Page, ms: number) =>
+  page.locator("[data-window] [data-seek]").evaluate((el: HTMLInputElement, v) => {
+    el.value = String(v);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, ms);
+const playingSrc = (page: Page) =>
+  page.evaluate(() => new URL((window as unknown as { __audio: HTMLMediaElement[] }).__audio[0]?.currentSrc || "about:blank").pathname);
+
+test("a seek late in the song moves the sound there, and the line keeps to it", async ({ page }) => {
+  await watchAudio(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await heroPlay(page).click();
+  await expect.poll(() => underWay(page)).toBe(true);
+  const first = songs[0];
+  // Into the song's last chorus, far past where the old clip ended.
+  const late = first.lyrics.at(-3)!.atMs - 1000;
+  await seekTo(page, late);
+  await expect.poll(async () => (await clipAndLine(page)).clipMs).toBeGreaterThanOrEqual(Math.floor(late / 1000) * 1000);
+  await expect.poll(() => underWay(page)).toBe(true);
+  await lineFollowsClip(page);
+  await page.waitForTimeout(2500);
+  await lineFollowsClip(page);
+  // The bar's time says where the sound is, of the song's whole length.
+  await expect(page.locator("[data-window] [data-bar-duration]")).toHaveText(/^4:1\d$/);
+});
+
+test("at the song's end the next one starts, with its sound, its credit and its lines", async ({ page }) => {
+  test.slow();
+  await watchAudio(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await heroPlay(page).click();
+  await expect.poll(() => underWay(page)).toBe(true);
+  const [first, second] = songs;
+  // Four seconds before the end: the sound runs out, and the next song takes over.
+  await seekTo(page, first.durationMs - 4000);
+  await expect.poll(() => playingSrc(page), { timeout: 15_000 }).toBe(second.clip!.opus);
+  await expect(heroCredit(page)).toContainText(`“${second.title}” by ${second.artist}`);
+  await expect.poll(() => underWay(page), { timeout: 10_000 }).toBe(true);
+  // The clock started the new song with its sound, from the top.
+  expect((await clipAndLine(page)).clipMs).toBeLessThan(6000);
+  // Its first line comes, in step with the sound.
+  await expect.poll(async () => (await clipAndLine(page)).clipMs, { timeout: 15_000 }).toBeGreaterThan(second.lyrics[0].atMs + 300);
+  await lineFollowsClip(page);
+});
+
 test("a hidden tab stops the sound with the clock, and the song stays playing to go on when it shows", async ({ page }) => {
   await watchAudio(page);
   await page.goto("/");
@@ -202,7 +250,7 @@ test("when the browser refuses to start the sound, the demo goes on muted and do
   expect(await page.evaluate(() => (window as unknown as { __plays: number }).__plays)).toBe(1);
 });
 
-test("the credits page credits all six tracks with their licence links, and says how the clips were made", async ({ page }) => {
+test("the credits page credits all six tracks with their licence links, and says how the files were made", async ({ page }) => {
   await page.goto("/credits");
   const credits = page.locator("[data-music-credits]");
   for (const s of songs) {
@@ -212,7 +260,7 @@ test("the credits page credits all six tracks with their licence links, and says
   }
   // CC BY 3.0 is the one seabirds track's: once in its row, once in the artists' wording.
   await expect(credits.locator('a[href="https://creativecommons.org/licenses/by/3.0/"]')).toHaveCount(2);
-  await expect(credits).toContainText("trimmed from the artist’s release, faded in and out, levelled and transcoded");
+  await expect(credits).toContainText("plays whole, as the artist released it, with its loudness levelled and transcoded");
 });
 
 test("the built site ships only the free set's web clips: no raw downloads, no unused lyrics", () => {

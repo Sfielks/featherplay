@@ -5,12 +5,12 @@ plus `pnpm sets` below.
 
 ## The demo's songs
 
-The players on the page show six songs, each on a cover of its own, and play short clips of
-them where the set has sound. They come from a **song set**: a folder under `src/sets/` holding
+The players on the page show six songs, each on a cover of its own, and play them whole where
+the set has sound. They come from a **song set**: a folder under `src/sets/` holding
 everything that names the songs.
 
 - `src/sets/<set>/songs.ts`: the songs (titles, artists, releases, lengths, synced lyrics and
-  their romanization, colours, the short credit beside the players, the clips if any), where
+  their romanization, colours, the short credit beside the players, the sound files if any), where
   the demo starts, the made-up playlists, the window's description for screen readers and the
   `/credits` page's wording. The shape is `src/data/song-types.ts`.
 - `src/sets/<set>/fields.css`: Now playing's colours for each cover, written by
@@ -18,29 +18,32 @@ everything that names the songs.
   when a cover changes, then commit it.
 - `public/covers/`: every set's covers (480 px AVIF, 25 KB at most). A build keeps only its own
   set's covers (`astro.config.mjs`).
-- `public/music/`: the clips, each song's in two encodings (Opus in WebM, AAC in M4A for
-  Safari), about 0.7 MB each. A build keeps only its own set's clips, and a set without clips
-  ships no `music/` folder.
+- `public/music/`: each song's sound, whole, in two encodings (Opus in WebM, AAC in M4A for
+  Safari), both at about 96 kbps, so 2.3 to 4.4 MB a file. A build keeps only its own set's
+  files, and a set without sound ships no `music/` folder. None of it counts toward the first
+  load: a file loads only once the visitor presses play.
 
 Two sets exist: `free` (the default), six tracks their artists share under Creative Commons
-licences (CC BY), with short clips of their sound, the site's own drawn covers and their credits
+licences (CC BY), played whole, the site's own drawn covers and their credits
 in the artists' wording; and `cpk`, songs from the film *Cosmic Princess Kaguya!* and around it,
 silent, kept in the repository but not shipped.
 
 ### The sound
 
 A song with a `clip` plays it (`src/demo/audio.ts`): nothing loads until the visitor presses
-play, and then only the playing song's clip (`media-src 'self'` in `public/_headers`). The
-player's clock keeps to the clip (`followSound` in `src/demo/player.ts`): it waits while the clip
-loads, ends the song where the clip ends, and is set back to it when the two drift apart, so the
-lyric lines follow what's heard. A hidden tab stops the clock and the sound together. The Sound
+play, and then only the playing song (`media-src 'self'` in `public/_headers`). The player's
+clock keeps to the sound (`followSound` in `src/demo/player.ts`): it waits while the file loads
+or buffers, however long that takes, ends the song where the sound ends (and the next one
+starts), and is set back to the sound when the two drift apart, so the lyric lines follow what's
+heard anywhere in the song. A hidden tab stops the clock and the sound together. The Sound
 switch on the credit line mutes it; if the browser refuses to start the sound, the demo goes on
 muted and the switch shows it. A set without clips has no switch and no audio element, and its
 first-screen button reads "Try the player" instead of "Play a song".
 
-The clips are short excerpts, trimmed from the artists' releases, faded in and out, levelled and
-transcoded for the web; the credits page says so, as CC BY asks of a changed work. The lyric
-timings are relative to each clip's start.
+The files are the artists' releases, whole, with their loudness levelled and transcoded for the
+web; the credits page says so, as CC BY asks of a changed work. The lyric timings are the site's
+own, from the song's start, every sung line in the order it's sung. The demo opens California
+Lullabye at its second chorus (2:09.9), where the old 55-second clip used to open.
 
 ## Swapping the songs
 

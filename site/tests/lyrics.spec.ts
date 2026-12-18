@@ -14,9 +14,12 @@ const view = (page: Page) => card(page).locator("[data-lc-view]");
 const lines = (page: Page) => card(page).locator("[data-lc-lines]");
 const shift = (page: Page) => lines(page).evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m42);
 const current = (page: Page) => lines(page).locator('.lc-line[data-state="current"]');
-/** The song every player starts on, and two of its later lines. */
+/** The song every player starts on, and two of its lines a little later (the chorus's tail, sung
+ *  twice: a line's words repeat in the song, so it's found by its time). */
 const opening = songs.find((s) => s.id === demoStart.songId)!;
-const [lateLine, lastLine] = [opening.lyrics.at(-3)!, opening.lyrics.at(-1)!];
+const startLine = currentLineIndex(opening, demoStart.positionMs);
+const [lateLine, lastLine] = [opening.lyrics[startLine + 5], opening.lyrics[startLine + 7]];
+const lineAt = (page: Page, l: { atMs: number }) => lines(page).locator(`.lc-line[data-at="${l.atMs}"]`);
 
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -40,7 +43,7 @@ test("the card shows the song playing on the page, its line marked", async ({ pa
 
 test("a click on a line seeks there and plays, here and in the window", async ({ page }) => {
   await open(page);
-  const line = lines(page).getByRole("button", { name: lateLine.line }).first();
+  const line = lineAt(page, lateLine);
   await line.click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await expect(line).toHaveAttribute("aria-current", "true");
@@ -54,7 +57,7 @@ test("a click on a line seeks there and plays, here and in the window", async ({
 test("the lines follow the song: the line sung a third of the way down", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
-  await lines(page).getByRole("button", { name: lastLine.line }).first().click();
+  await lineAt(page, lastLine).click();
   const target = await current(page).evaluate((b) => {
     const li = b.parentElement!;
     const list = li.parentElement!;

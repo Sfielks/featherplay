@@ -38,22 +38,39 @@ describe("the song sets (src/sets/)", () => {
     }
   });
 
-  it("the free set plays a clip of each track, two encodings under public/music/; the film's set has no sound", () => {
+  it("the free set plays each track whole, two encodings under public/music/; the film's set has no sound", () => {
     for (const s of free.songs) {
       expect(s.clip, s.title).toEqual({ opus: `/music/${s.id}.webm`, m4a: `/music/${s.id}.m4a` });
       for (const f of [s.clip!.opus, s.clip!.m4a]) {
         const size = statSync(new URL(f.slice(1), publicDir)).size;
-        // Short excerpts: under a megabyte each.
-        expect(size, f).toBeGreaterThan(300_000);
-        expect(size, f).toBeLessThan(1_000_000);
+        // Whole songs at about 96 kbps (12 KB a second): the file's size agrees with the song's
+        // length, so durationMs belongs to these encodes and not to the old clips.
+        const kbps = (size * 8) / s.durationMs;
+        expect(kbps, f).toBeGreaterThan(80);
+        expect(kbps, f).toBeLessThan(120);
       }
+      // Songs, not excerpts.
+      expect(s.durationMs, s.title).toBeGreaterThan(150_000);
     }
-    // The credits say how the clips were made, as CC BY asks of a changed work.
-    expect(free.credits.note).toMatch(/excerpt/);
-    expect(free.credits.note).toMatch(/faded/);
+    // The credits say how the files were made, as CC BY asks of a changed work.
+    expect(free.credits.note).toMatch(/whole/);
+    expect(free.credits.note).toMatch(/levelled/);
     expect(free.credits.note).toMatch(/transcoded/);
+    expect(free.credits.note).not.toMatch(/excerpt|faded|trimmed/);
     expect(cpk.songs.filter((s) => s.clip)).toEqual([]);
     expect(readdirSync(new URL("music/", publicDir)).sort()).toEqual(free.songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
+  });
+
+  it("the free set's lyrics follow each song to its end, and it opens on California Lullabye's second chorus", () => {
+    for (const s of free.songs.filter((s) => s.lyrics.length)) {
+      // Every sung line is there: the last one comes in the song's last quarter.
+      expect(s.lyrics.at(-1)!.atMs, s.title).toBeGreaterThan(s.durationMs * 0.75);
+      expect(s.lyrics.length, s.title).toBeGreaterThan(25);
+    }
+    // The first screen as it was with the clip (which started 109.3 s in, and opened 20.6 s into it).
+    expect(free.startMs).toBe(129_900);
+    const at = free.songs[0].lyrics.findLast((l) => l.atMs <= free.startMs);
+    expect(at?.line).toBe("So let me shake away the cloudy skies");
   });
 });
 

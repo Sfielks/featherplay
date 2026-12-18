@@ -1,5 +1,5 @@
-// Sound for the demo, where the song set has clips (src/data/song-types.ts `clip`): nothing
-// loads until the visitor presses play, and then only the playing song's clip. It follows the
+// Sound for the demo, where the song set has sound (src/data/song-types.ts `clip`, each song
+// whole): nothing loads until the visitor presses play, and then only the playing song. It follows the
 // player's clock (play, pause, the song) and its volume and mute; every `[data-sound]` switch on
 // the page shows while a song with sound is current and mutes or unmutes it. A set without
 // clips makes no audio element and asks for nothing.
@@ -7,8 +7,9 @@
 // It moves the clip only when the position jumps (a seek, another song, a restart:
 // `state.jumps`), never on the clock's ticks, so a clip that's still loading isn't seeked over
 // and over. The clock in turn keeps to the clip (`heard`, given to the store's followSound): it
-// waits while the clip loads or buffers, ends the song where the clip ended, and is set back to
-// the clip when the two drift apart. When the browser refuses to start it (its autoplay rules),
+// waits while the clip loads or buffers, however long that takes (the clock never runs ahead of
+// what's heard), ends the song where the clip ended, and is set back to the clip when the two
+// drift apart. When the browser refuses to start it (its autoplay rules),
 // the demo goes on muted and the Sound switch shows it; pressing Sound is a gesture, and tries
 // again. A hidden tab stops the clock (player.ts), and the sound with it; both go on together
 // when the tab shows again.
@@ -16,8 +17,8 @@
 import type { Song } from "../data/songs";
 import type { Heard, Player, PlayerState } from "./player";
 
-/** Waiting longer than this for a clip to sound (a network that stalls), the clock gives up on
- *  it and runs on its own until the clip sounds again. */
+/** Waiting longer than this for a clip to sound (a network that stalls), it's asked to play
+ *  again; the clock keeps waiting. Only a clip that fails (an error) leaves the clock on its own. */
 export const WAIT_MS = 4000;
 
 /** The slice of an audio element the binding uses (tests give it a fake). */
@@ -156,7 +157,14 @@ export function bindAudio(player: Player, options: AudioOptions = {}): { render(
     const clip = s.song?.clip;
     if (!el || !clip || !s.playing || refused || el.error || pickClip(clip, el) !== src) return null;
     if (ended || el.ended) return "ended";
-    if (el.paused || el.seeking || el.readyState < 3) return now() - askedAt > WAIT_MS ? null : "wait";
+    if (el.paused || el.seeking || el.readyState < 3) {
+      // Stalled a while: ask again (a play() the network dropped), and go on waiting.
+      if (now() - askedAt > WAIT_MS) {
+        if (el.paused && !el.seeking) start(el);
+        else askedAt = now();
+      }
+      return "wait";
+    }
     askedAt = now();
     return el.currentTime * 1000;
   };
