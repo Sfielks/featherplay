@@ -41,10 +41,21 @@ const running = (page: Page) =>
 
 test("while a song plays with Kept on screen, nothing animates unseen and the scrobble line runs on the compositor", async ({ page }) => {
   await playAt(page, "kept");
-  const now = await running(page);
-  // Off screen, only in the section being read (the rest wait out of view, or aren’t rendered).
-  expect(now.filter((a) => !a.inView && a.section !== "kept"), "off screen").toEqual([]);
-  expect(now.filter((a) => !a.shown), "unseen").toEqual([]);
+  // Sampled over some 5 s of the song, not one snapshot: a lyric line or two changes in that
+  // time, and Make it yours' window, its foot under the bar, keeps its lines still (its lyrics
+  // are off screen).
+  const off = new Set<string>();
+  const unseen = new Set<string>();
+  for (let i = 0; i < 50; i++) {
+    for (const a of await running(page)) {
+      // Off screen, only in the section being read (the rest wait out of view, or aren’t rendered).
+      if (!a.inView && a.section !== "kept") off.add(`${a.section}: ${a.what} on ${a.cls.split(" ")[0]}`);
+      if (!a.shown) unseen.add(`${a.section}: ${a.what} on ${a.cls.split(" ")[0]}`);
+    }
+    await page.waitForTimeout(100);
+  }
+  expect([...off], "off screen").toEqual([]);
+  expect([...unseen], "unseen").toEqual([]);
   // The scrobble line: one linear transform animation to the song's end, not a style a step.
   const line = page.locator("[data-sc-fill]").first();
   // (Scrolled to by the page: a line that moves is never "stable" enough for the locator's own.)

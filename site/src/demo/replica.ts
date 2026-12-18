@@ -316,6 +316,36 @@ function bindReplica(root: HTMLElement, player: Player) {
       last.sideShown = false;
     }).observe(lyricsPanel);
   }
+  // The lyrics' own boxes (the stage's, the side panel's): with the window in view but its
+  // lyrics not (only its foot on screen, under the bar, while the next section is read), the
+  // lines wait too, and are marked again where the song is as one comes back. A box with no
+  // layout (lyrics off, another page shown) holds nothing back: its lines stay current for
+  // when it shows.
+  let lyricsAway = false;
+  const lyricBoxes = [lyricsPanel, sidePanel].filter((b): b is HTMLElement => !!b);
+  if (lyricBoxes.length && "IntersectionObserver" in window) {
+    const seen = new Set<Element>();
+    const off = new Set<Element>();
+    const io = new IntersectionObserver((es) => {
+      for (const e of es) {
+        seen.delete(e.target);
+        off.delete(e.target);
+        if (e.isIntersecting) seen.add(e.target);
+        else if (e.boundingClientRect.height > 0) off.add(e.target);
+      }
+      const away = !seen.size && off.size > 0;
+      if (away === lyricsAway) return;
+      lyricsAway = away;
+      if (away) return;
+      last.line = undefined;
+      instant = true;
+      render(player.state);
+    });
+    const watch = () => lyricBoxes.forEach((b) => (io.unobserve(b), io.observe(b)));
+    watch();
+    // Asked again once its section is laid out (above): until then they have no box.
+    document.addEventListener("released", (e) => (e as CustomEvent<Element>).detail.contains(root) && watch());
+  }
 
   // --- What the visitor does ---------------------------------------------------------
   root.addEventListener("click", (e) => {
@@ -677,7 +707,7 @@ function bindReplica(root: HTMLElement, player: Player) {
       }
       const line = lineNow(s);
       // Out of view the lines wait (each mark is a colour fade, each glide a move).
-      if (line !== last.line && !root.hasAttribute("data-away")) {
+      if (line !== last.line && !root.hasAttribute("data-away") && !lyricsAway) {
         for (const list of sideLines ? [lines, sideLines] : [lines]) markLines(list, ".line", line);
         if (view === "lyrics") glide(line);
         last.line = line;
