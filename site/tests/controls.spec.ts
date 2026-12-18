@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { wake } from "./helpers";
+import { songs } from "../src/data/songs";
+import { esc } from "./set";
 
 // The replica's controls behave as the app's do (apps/featherplay/ui: bottom_bar.slint,
 // parts.slint, pages/now_playing.slint, sidebar.slint).
@@ -70,7 +72,7 @@ test("the sidebar opens its pages, and History lists what was played", async ({ 
     await expect(replica(page).getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(replica(page).locator(`[data-pane="${name.toLowerCase()}"]`)).toBeVisible();
   }
-  await expect(replica(page).locator("[data-history-list] [data-row]").first()).toContainText("ray (CPK! Version)");
+  await expect(replica(page).locator("[data-history-list] [data-row]").first()).toContainText(songs[0].title);
 });
 
 test("the sidebar's toggle folds the sidebar to its icon rail and back", async ({ page }) => {
@@ -203,6 +205,6 @@ test("rows built for History say Pause only for the song that's playing", async 
   await replica(page).getByRole("button", { name: "Back", exact: true }).click();
   await replica(page).getByRole("button", { name: "History", exact: true }).click();
   const rows = replica(page).locator("[data-history-list] [data-row]");
-  await expect(rows.nth(0)).toHaveAccessibleName(/^Pause ray BUMP OF CHICKEN/);
-  await expect(rows.nth(1)).toHaveAccessibleName(/^Play ray \(CPK! Version\)/);
+  await expect(rows.nth(0)).toHaveAccessibleName(new RegExp(`^Pause ${esc(songs[1].title)} ${esc(songs[1].artist)}`));
+  await expect(rows.nth(1)).toHaveAccessibleName(new RegExp(`^Play ${esc(songs[0].title)}`));
 });

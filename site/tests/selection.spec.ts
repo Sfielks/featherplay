@@ -1,10 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mergeLines } from "../src/scripts/selection";
 import { laidOut } from "./helpers";
+import { songs } from "../src/data/songs";
+import { luminance, opening, rgb } from "./set";
 
 // Selected text: rounded pieces of a soft wash in the playing song's colour, drawn behind the
 // selected lines (src/scripts/selection.ts); native selection stays underneath, so copying
 // works as ever.
+
+/** The built set's songs: the one every player starts on, one between with a colour of its own,
+ *  and the palest (the faintest wash on light paper). */
+const other = songs[3];
+const palest = [...songs].sort((a, b) => luminance(b.colour) - luminance(a.colour))[0];
+const pick = (page: Page, id: string) => page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
 
 const selectLede = (page: Page) =>
   page.evaluate(() => {
@@ -107,7 +115,7 @@ test.describe("reduced motion", () => {
     await page.goto("/");
     const wash = () => page.evaluate(() => getComputedStyle(document.querySelector("[data-stage] .col .t-lede")!, "::selection").backgroundColor);
     const before = await wash();
-    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click());
+    await pick(page, other.id);
     await expect.poll(wash).not.toBe(before);
   });
 });
@@ -133,13 +141,13 @@ test("the pieces wear the playing song's colour, and ease to the next song's on 
   const layer = page.locator(".sel-layer").filter({ has: page.locator("span") });
   await expect(page.locator(".sel-layer > span").first()).toBeVisible();
   const song = () => layer.evaluate((el) => getComputedStyle(el).getPropertyValue("--song").trim());
-  // ray (CPK! Version)'s colour, #AE6D6A.
-  expect(await song()).toBe("rgb(174, 109, 106)");
-  await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click());
+  // The opening song's colour.
+  expect(await song()).toBe(rgb(opening.colour));
+  await pick(page, other.id);
   // On its way, by the one colour clock (900 ms), not at once.
   const fading = await layer.evaluate((el) => el.getAnimations().some((a) => a instanceof CSSTransition && a.transitionProperty === "--song"));
   expect(fading).toBe(true);
-  await expect.poll(song, { timeout: 3000 }).toBe("rgb(57, 162, 173)");
+  await expect.poll(song, { timeout: 3000 }).toBe(rgb(other.colour));
   // The pieces themselves are a wash of it.
   const bg = await page.locator(".sel-layer > span").first().evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(bg).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
@@ -215,7 +223,7 @@ test.describe("light", () => {
     await page.route("**/music/**", (r) => r.abort());
     await page.goto("/");
     await laidOut(page);
-    await page.evaluate(() => document.querySelector<HTMLElement>('#fly-song [data-song="world-is-mine"]')!.click());
+    await pick(page, palest.id);
     await page.waitForTimeout(1300);
     await selectLede(page);
     await expect(page.locator(".sel-layer > span").first()).toBeVisible();

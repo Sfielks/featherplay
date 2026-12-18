@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { downloadOptions, linuxPackages, release, sizeLabel } from "../src/data/release";
 import { laidOut } from "./helpers";
+import { opening } from "./set";
 
 // The questions, the download and the footer (Questions.astro, DownloadSection.astro,
 // SiteFooter.astro), and the words the site shares with the README.
@@ -334,9 +335,9 @@ test("the footer: its link columns, the unofficial line, the version and what it
 
 test("the first screen's credit line links to the full credits, at the song playing", async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator("[data-stage] [data-credit] [data-credit-all]")).toHaveAttribute("href", "/credits#ray");
-  await page.goto("/credits#ray");
-  await expect(page.locator("#ray")).toContainText("ray (CPK! Version)");
+  await expect(page.locator("[data-stage] [data-credit] [data-credit-all]")).toHaveAttribute("href", `/credits#${opening.id}`);
+  await page.goto(`/credits#${opening.id}`);
+  await expect(page.locator(`[id="${opening.id}"]`)).toContainText(opening.title);
 });
 
 test('the page never says "Ads" or offers to download music', async ({ page }) => {

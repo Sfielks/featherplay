@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { songs } from "../src/data/songs";
+import { formatTime } from "../src/demo/player";
+import { scrobbleAfterMs } from "../src/demo/pieces";
+import { aimLine, esc, lineText, opening, startLine } from "./set";
 
-// The small live pieces all follow the page's one player: one song, one clock.
+// The small live pieces all follow the page's one player: one song, one clock. The songs are
+// the built set's: the one every player starts on, and the one after it.
+const second = songs[songs.indexOf(opening) + 1];
 test.use({ viewport: { width: 1440, height: 900 } });
 
 // No clip loads, so the clock runs on its own (the sound would hold it to real time).
@@ -16,9 +22,9 @@ test("pressing play anywhere plays the one song everywhere: the media keys, the 
   await kept.locator(".m-media [data-do='toggle']").click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await expect(page.locator("[data-play-label]").first()).toHaveAttribute("aria-label", "Pause");
-  await expect(kept.locator("[data-tray-2]")).toHaveText(/^Kaguya, Yachiyo Runami, 1:2\d of 5:01$/);
+  await expect(kept.locator("[data-tray-2]")).toHaveText(new RegExp(`^${esc(opening.artist)}, \\d+:\\d\\d of ${formatTime(opening.durationMs)}$`));
   await expect(kept.locator("[data-piece='discord']")).toHaveAttribute("data-on", "");
-  expect(await page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe("ray (CPK! Version)");
+  expect(await page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe(opening.title);
   expect(await page.evaluate(() => navigator.mediaSession.playbackState)).toBe("playing");
   // Its progress line runs on the compositor: one animation, not a style per frame.
   expect(await kept.locator(".m-media [data-fill]").evaluate((el) => el.getAnimations().length)).toBe(1);
@@ -32,13 +38,13 @@ test("pressing play anywhere plays the one song everywhere: the media keys, the 
   await kept.locator("[data-piece='sponsor']").scrollIntoViewIfNeeded();
   await kept.locator(".m-media [data-do='next']").evaluate((b: HTMLElement) => b.click());
   for (const piece of ["media", "discord", "scrobble", "sponsor"]) {
-    await expect(kept.locator(`[data-piece='${piece}'] [data-bind='title']`).first()).toHaveText("ray");
+    await expect(kept.locator(`[data-piece='${piece}'] [data-bind='title']`).first()).toHaveText(second.title);
   }
-  await expect(kept.locator("[data-tray-1]")).toHaveText("ray");
+  await expect(kept.locator("[data-tray-1]")).toHaveText(second.title);
   // SponsorBlock hops the new song's opening talk.
   await expect.poll(() => page.evaluate(() => (window as unknown as { hops: string[] }).hops)).toContain("a");
   await kept.locator(".m-media [data-do='toggle']").click();
-  await expect(kept.locator("[data-tray-2]")).toHaveText(/^BUMP OF CHICKEN, paused at \d:\d\d$/);
+  await expect(kept.locator("[data-tray-2]")).toHaveText(new RegExp(`^${esc(second.artist)}, paused at \\d+:\\d\\d$`));
 });
 
 /** The page's Media Session handlers, kept where a test can call them as the system would when
@@ -71,7 +77,7 @@ test("the key caps press for the visitor's own media keys and for the overlay's 
   await stage.locator(".m-media [data-do='toggle']").click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await key(page, "nexttrack");
-  await expect(stage.locator(".m-media [data-bind='title']")).toHaveText("ray");
+  await expect(stage.locator(".m-media [data-bind='title']")).toHaveText(second.title);
   await key(page, "pause");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "false");
   await stage.locator(".m-media [data-do='previous']").click();
@@ -102,17 +108,19 @@ test("scrobbling counts the time heard, not a seek, and at half the song drops i
   await page.clock.runFor(10_000);
   await expect(sc.locator("[data-sc-label]")).toHaveText("Scrobbling now");
   await expect(sc.locator("[data-sc-heard]")).toHaveText(/^0:(09|10)$/);
-  // A seek forward: the song (5:01) plays out with less than half of it heard, so it isn't scrobbled.
-  await key(page, "seekto", 296);
+  // A seek forward to 5 s before its end: the song plays out with less than half of it heard,
+  // so it isn't scrobbled.
+  await key(page, "seekto", opening.durationMs / 1000 - 5);
   await page.clock.runFor(16_000);
-  await expect(sc.locator("[data-bind='title']")).toHaveText("ray");
+  await expect(sc.locator("[data-bind='title']")).toHaveText(second.title);
   await expect(sc.locator("[data-sc-past] li")).toHaveCount(0);
-  // The next one heard to its half (150.3 s of 5:00): scrobbled, and in the list at once.
-  await page.clock.runFor(150_000);
+  // The next one heard past its half (some 11 s of it heard already): scrobbled, and in the
+  // list at once.
+  await page.clock.runFor(scrobbleAfterMs(second.durationMs));
   await expect(sc.locator("[data-sc-label]")).toHaveText("Scrobbled");
   await expect(sc).toHaveAttribute("data-scrobbled", "");
   await expect(sc.locator("[data-sc-past] li")).toHaveCount(1);
-  await expect(sc.locator("[data-sc-past] li b")).toHaveText("ray");
+  await expect(sc.locator("[data-sc-past] li b")).toHaveText(second.title);
   await expect(sc.locator(".sc-empty")).toBeHidden();
   // Back to its start, it stays scrobbled once.
   await key(page, "seekto", 0);
@@ -122,16 +130,19 @@ test("scrobbling counts the time heard, not a seek, and at half the song drops i
 });
 
 test("the lyric card follows the song, and a click on a line plays from there", async ({ page }) => {
+  test.skip(!startLine, "the players start before the opening song's first line");
+  const { line, next: after } = aimLine();
   await page.goto("/");
   const card = page.locator("[data-piece='lyrics']");
   await card.scrollIntoViewIfNeeded();
-  await expect(card.locator(".lc-line[data-state='current']")).toHaveText("楽しい方がずっといいよ Tanoshii hō ga zutto ii yo");
-  await card.locator(".lc-line", { hasText: "大丈夫だ あの痛みは" }).first().click();
-  await expect(card.locator(".lc-line[data-state='current']")).toHaveText(/^大丈夫だ あの痛みは/);
+  await expect(card.locator(".lc-line[data-state='current']")).toHaveText(lineText(startLine!));
+  await card.locator(".lc-line", { hasText: line.line }).first().click();
+  await expect(card.locator(".lc-line[data-state='current']")).toHaveText(new RegExp(`^${esc(line.line)}`));
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
-  // The window's own lyrics are on the same line, once it is in view again: one player.
+  // The window's own lyrics are on the same line (or the next, as it plays on), once it is in
+  // view again: one player.
   await page.evaluate(() => scrollTo(0, 0));
-  await expect(page.locator("[data-window] [data-lines] .line[data-state='current']")).toHaveText(/大丈夫だ あの痛みは|忘れたって消えやしない/);
+  await expect(page.locator("[data-window] [data-lines] .line[data-state='current']")).toHaveText(new RegExp(`${esc(line.line)}|${esc(after.line)}`));
 });
 
 test("the tray cell's arrow leads from the close question to the tray at every width", async ({ page }) => {

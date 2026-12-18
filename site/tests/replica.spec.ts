@@ -1,12 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
 import { wake, withoutLyrics } from "./helpers";
 import { textContrast } from "./contrast";
+import { releases, set, songs } from "../src/data/songs";
+import { albumLine, formatTime } from "../src/demo/player";
+import { aimLine, esc, field, lineName, lineText, opening, rgb, srgb, startLine } from "./set";
 
 // The whole app: at a size where the first screen shows the wide layout (at 1280 x 720 it is
 // the app's narrow one).
 test.use({ viewport: { width: 1920, height: 1200 } });
 
 const replica = (page: Page) => page.locator("[data-replica]").first();
+
+// The songs are the built set's: the one every player starts on, the one after it, one between
+// with a colour of its own, and the last (the list's end, without lyrics here).
+const second = songs[songs.indexOf(opening) + 1];
+const mid = songs[3];
+const last = songs.at(-1)!;
+/** The last song made a song without lyrics, if the set gives it some. Call before goto. */
+const lastWithoutLyrics = (page: Page) => (last.lyrics.length ? withoutLyrics(page, last.id) : Promise.resolve());
 
 /** The song's colour on the page: on its colour roots (the bar always), src/demo/glow.ts. */
 async function rootGlow(page: Page) {
@@ -31,10 +42,10 @@ test("clicking a Home card plays it and the glow takes its colour", async ({ pag
   // The hero starts on Now playing: Back goes Home.
   await r.getByRole("button", { name: "Back", exact: true }).click();
   await expect(r.getByRole("button", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
-  await r.locator(".cards").getByRole("button", { name: "Play World is Mine (CPK! Remix)" }).click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("World is Mine (CPK! Remix)");
+  await r.locator(".cards").getByRole("button", { name: `Play ${mid.title}` }).click();
+  await expect(r.locator("[data-bar-title]")).toHaveText(mid.title);
   await expect(r.getByRole("button", { name: "Pause" }).first()).toBeVisible();
-  await expect.poll(() => rootGlow(page)).toMatch(/^(#39a2ad|rgb\(57, 162, 173\))$/i);
+  await expect.poll(() => rootGlow(page)).toMatch(new RegExp(`^(${mid.colour}|${esc(rgb(mid.colour))})$`, "i"));
 });
 
 test("Home's first row: the card beside the Shortcuts, no label on its art, and N more counts the rest", async ({ page }) => {
@@ -52,13 +63,14 @@ test("Home's first row: the card beside the Shortcuts, no label on its art, and 
   // No "Playing" or "Paused" on the art (the app dropped it in 0.6.1): paused shows through Resume.
   await expect(r.locator(".band-art")).toHaveText("");
   await expect(r.locator(".band-resume")).toBeVisible();
-  await expect(r.locator("[data-band-next-title]")).toHaveText("ray");
-  // Shown tiles and the count behind "N more" add up to the eleven shortcuts (Liked songs, four
-  // playlists, the six releases).
+  await expect(r.locator("[data-band-next-title]")).toHaveText(second.title);
+  // Shown tiles and the count behind "N more" add up to the shortcuts (Liked songs, the
+  // playlists, the releases).
+  const all = 1 + set.playlists.length + releases.length;
   const shown = await r.locator(".shortcuts > li:not(.sc-more-li):visible").count();
-  await expect(r.locator(".sc-more .t")).toHaveText(`${11 - shown} more`, { useInnerText: true });
+  await expect(r.locator(".sc-more .t")).toHaveText(`${all - shown} more`, { useInnerText: true });
   // Its square is a pile of the first hidden ones' covers, three at most.
-  await expect(r.locator(".sc-pile img:visible")).toHaveCount(Math.min(3, 11 - shown));
+  await expect(r.locator(".sc-pile img:visible")).toHaveCount(Math.min(3, all - shown));
   // Playing: Resume steps aside.
   await r.locator(".band-resume").click();
   await expect(r.locator(".band-resume")).toBeHidden();
@@ -73,25 +85,28 @@ test("the lyrics view highlights the current line and clicking a line seeks to i
   await expect(lyrics).toBeVisible();
   const current = lyrics.locator('[aria-current="true"]');
   await expect(current).toHaveCount(1);
-  const target = lyrics.getByRole("button", { name: "ごまかして笑っていくよ" });
+  const { line } = aimLine();
+  const target = lyrics.getByRole("button", { name: lineName(line) });
   await target.click();
   await expect(target).toHaveAttribute("aria-current", "true");
-  await expect(r.locator("[data-bar-time]")).toHaveText("1:23");
+  await expect(r.locator("[data-bar-time]")).toHaveText(formatTime(line.atMs));
 });
 
 test('a song without lyrics keeps the cover view, and the pill says "No lyrics"', async ({ page }) => {
-  await withoutLyrics(page, "ex-otogibanashi");
+  await lastWithoutLyrics(page);
   await page.goto("/");
   await wake(page);
 
   const r = replica(page);
-  await r.getByRole("button", { name: /^Play Ex-Otogibanashi/ }).first().click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("Ex-Otogibanashi");
+  await r.getByRole("button", { name: new RegExp(`^Play ${esc(last.title)}`) }).first().click();
+  await expect(r.locator("[data-bar-title]")).toHaveText(last.title);
   await expect(r.locator(".lyrics-pill")).toHaveAccessibleName("No lyrics");
   await expect(r.locator("[data-lyrics]")).toBeHidden();
-  await expect(r.locator("[data-np-artist]")).toHaveText("ryo (supercell), Kaguya, Yachiyo Runami");
-  // Its album and year under the artist.
-  await expect(r.locator("[data-np-album]")).toHaveText("Ex-Otogibanashi · 2026");
+  await expect(r.locator("[data-np-artist]")).toHaveText(last.artist);
+  // Its album and year under the artist; no line for a track without an album.
+  const album = (song: typeof last) =>
+    song.album ? expect(r.locator("[data-np-album]")).toHaveText(albumLine(song)) : expect(r.locator("[data-np-album]")).toBeHidden();
+  await album(last);
   // Never pressed, and no note until the visitor presses it.
   const mic = r.locator(".bar [data-lyrics-toggle]");
   await expect(r.locator(".lyrics-pill")).toHaveAttribute("aria-pressed", "false");
@@ -105,15 +120,16 @@ test('a song without lyrics keeps the cover view, and the pill says "No lyrics"'
   // A song with lyrics (Next, from the list's last song, goes back to its first): the note
   // goes, and the lines show (the view stayed on lyrics).
   await r.locator('.bar [data-act="next"]').click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("ray (CPK! Version)");
+  await expect(r.locator("[data-bar-title]")).toHaveText(songs[0].title);
   await expect(note).toBeHidden();
   await expect(r.locator("[data-lyrics]")).toBeVisible();
   // Its album, with the year, under the artist ("album · year").
-  await expect(r.locator("[data-np-album]")).toHaveText("Cosmic Princess Kaguya! · 2026");
+  await album(songs[0]);
 });
 
 test("the side panel's Lyrics tab follows the song beside the cover, and steps aside for the full view", async ({ page }) => {
-  await withoutLyrics(page, "ex-otogibanashi");
+  test.skip(!startLine, "the players start before the opening song's first line");
+  await lastWithoutLyrics(page);
   await page.goto("/");
   await wake(page);
 
@@ -126,15 +142,17 @@ test("the side panel's Lyrics tab follows the song beside the cover, and steps a
   await expect(tab).toHaveAttribute("aria-selected", "true");
   const side = r.locator("[data-side-lyrics]");
   await expect(side).toBeVisible();
-  await expect(side.locator('.line[aria-current="true"]')).toHaveText("楽しい方がずっといいよ Tanoshii hō ga zutto ii yo");
+  await expect(side.locator('.line[aria-current="true"]')).toHaveText(lineText(startLine!));
   // A line there seeks too.
-  await side.getByRole("button", { name: "ごまかして笑っていくよ" }).click();
-  await expect(r.locator("[data-bar-time]")).toHaveText("1:23");
+  const { line } = aimLine();
+  await side.getByRole("button", { name: lineName(line) }).click();
+  await expect(r.locator("[data-bar-time]")).toHaveText(formatTime(line.atMs));
   // The lines follow: the song's last line, sung, is moved up into the card.
-  await r.locator("[data-seek]").evaluate((el: HTMLInputElement) => {
-    el.value = "100000";
+  const end = Math.min(opening.lyrics.at(-1)!.atMs + 1000, opening.durationMs - 1);
+  await r.locator("[data-seek]").evaluate((el: HTMLInputElement, end) => {
+    el.value = String(end);
     el.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  }, end);
   const lastLine = side.locator(".line").last();
   await expect(lastLine).toHaveAttribute("aria-current", "true");
   await expect
@@ -155,7 +173,7 @@ test("the side panel's Lyrics tab follows the song beside the cover, and steps a
   // A song without lyrics: the tab says so.
   await r.locator('.bar [data-act="previous"]').click();
   await r.locator('.bar [data-act="previous"]').click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("Ex-Otogibanashi");
+  await expect(r.locator("[data-bar-title]")).toHaveText(last.title);
   await expect(r.locator(".side-none")).toContainText("No lyrics for this song");
   await expect(side).toBeHidden();
 });
@@ -168,9 +186,9 @@ test("Up next pins the song playing over the songs after it, and Clear leaves no
   const next = r.locator('[data-tab-panel="next"]');
   const rows = next.locator("[data-row]");
   await r.locator('.bar [data-act="next"]').click();
-  await expect(r.locator("[data-bar-title]")).toHaveText("ray");
-  // ray (CPK! Version) is behind it now.
-  await expect(rows.filter({ visible: true })).toHaveCount(5);
+  await expect(r.locator("[data-bar-title]")).toHaveText(second.title);
+  // The opening song is behind it now: the one playing, then every song after it.
+  await expect(rows.filter({ visible: true })).toHaveCount(songs.length - 1);
   await expect(rows.filter({ visible: true }).first()).toHaveAttribute("aria-current", "true");
   const clear = next.getByRole("button", { name: "Clear" });
   await clear.click();
@@ -179,9 +197,9 @@ test("Up next pins the song playing over the songs after it, and Clear leaves no
   await expect(clear).toHaveAttribute("aria-disabled", "true");
   // A song from the demo's list queues all of it again.
   await r.getByRole("button", { name: "Back", exact: true }).click();
-  await r.locator(".cards").getByRole("button", { name: "Play 君の知らない物語" }).first().click();
+  await r.locator(".cards").getByRole("button", { name: `Play ${songs[4].title}` }).first().click();
   await r.locator('.bar [data-act="queue"]').click();
-  await expect(rows.filter({ visible: true })).toHaveCount(2);
+  await expect(rows.filter({ visible: true })).toHaveCount(songs.length - 4);
   await expect(clear).toHaveAttribute("aria-disabled", "false");
 });
 
@@ -205,7 +223,7 @@ test("on Now playing, Up next hides and shows the side panel, and Playing from o
   await r.getByRole("tab", { name: "Related" }).click();
   await upNext.click();
   await expect(panel).toBeHidden();
-  await r.getByRole("button", { name: "Playing from Kaguya on repeat" }).click();
+  await r.getByRole("button", { name: `Playing from ${set.source}` }).click();
   await expect(panel).toBeVisible();
   await expect(r.getByRole("tab", { name: "Up next" })).toHaveAttribute("aria-selected", "true");
 });
@@ -275,7 +293,7 @@ test.describe("without JavaScript", () => {
     await page.goto("/");
     const r = replica(page);
     await expect(r).toBeVisible();
-    await expect(r.locator("[data-bar-title]")).toHaveText("ray (CPK! Version)");
+    await expect(r.locator("[data-bar-title]")).toHaveText(opening.title);
     await expect(r.locator("[data-lyrics]")).toBeVisible();
   });
 });
@@ -492,8 +510,8 @@ for (const scheme of ["dark", "light"] as const) {
     const wash = replica(page).locator(".stage-wash").first();
     const image = await wash.evaluate((el) => getComputedStyle(el).backgroundImage);
     expect(image).toContain("linear-gradient");
-    // ray (CPK! Version)'s top band (fields.css): deep in dark, near white in light.
-    expect(image).toContain(scheme === "dark" ? "color(srgb 0.25098 0.2 0.207843)" : "color(srgb 0.909804 0.870588 0.878431)");
+    // The opening song's top band (fields.css): deep in dark, near white in light.
+    expect(image).toContain(srgb(field(opening.id, scheme === "dark" ? "--fd-top" : "--fl-top")));
   });
 }
 
@@ -513,12 +531,13 @@ function contrast(a: string, b: string) {
 
 test.describe("light", () => {
   test.use({ colorScheme: "light" });
-  for (const song of ["ray", "ray-bump-of-chicken", "ex-otogibanashi", "kimi-no-shiranai-monogatari"]) {
+  // Every cover of the built set, pale and deep.
+  for (const song of songs.map((s) => s.id)) {
     test(`the focus ring shows on the cover's field (${song})`, async ({ page }) => {
       await page.goto("/");
       await wake(page);
       const r = replica(page);
-      if (song !== "ray") {
+      if (song !== opening.id) {
         await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), song);
         await expect(r).toHaveAttribute("data-song", song);
       }
@@ -553,7 +572,8 @@ for (const scheme of ["light", "dark"] as const) {
     const r = replica(page);
     const found: string[] = [];
     const low = (rs: { text: string; ratio: number }[], min: number, label: string) => found.push(...rs.filter((x) => x.ratio < min).map((x) => `${label}: "${x.text}" ${x.ratio}`));
-    for (const id of ["kimi-no-shiranai-monogatari", "melt-10th-anniversary-mix", "ray-bump-of-chicken", "world-is-mine", "ex-otogibanashi", "ray"]) {
+    // Every song, the opening one last (a pick of the song already playing changes nothing).
+    for (const id of [...songs.filter((s) => s !== opening), opening].map((s) => s.id)) {
       await page.evaluate(() => scrollTo(0, 0));
       await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
       await expect(r).toHaveAttribute("data-song", id);
