@@ -198,6 +198,11 @@ import Note from "../Note.astro";
     width: min(480px, 100%);
     aspect-ratio: 480 / 720;
   }
+  /* The transform shrinks the player visually. Let the aspect ratio reserve its
+     scaled height without the 720px child stretching the grid row. */
+  :global(:root.js) .fit {
+    contain: size;
+  }
   /* Until its script has scaled it (a frame after the first paint), unseen in its room. */
   :global(:root.js) .fit:not([data-fit]) .yours-win {
     visibility: hidden;

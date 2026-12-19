@@ -275,6 +275,21 @@ test("the phone footer opens a link group from the keyboard and keeps desktop li
   await expect(nav.getByRole("link", { name: "Features" })).toBeVisible();
 });
 
+test("Make it yours leaves only the panel padding below the scaled player", async ({ page }) => {
+  await page.setViewportSize({ width: 384, height: 672 });
+  await page.goto("/#yours");
+  const stage = page.locator("[data-yours-stage]");
+  await expect(stage.locator("[data-yours-window]")).toBeVisible();
+  for (const width of [384, 768, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => stage.evaluate((el) => {
+      const player = el.querySelector("[data-yours-window]")!.getBoundingClientRect();
+      const gap = el.getBoundingClientRect().bottom - player.bottom;
+      return Math.abs(gap - parseFloat(getComputedStyle(el).paddingBottom));
+    })).toBeLessThan(1);
+  }
+});
+
 test("the closing record fits beside the phone heading and follows the song on desktop", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#download");
