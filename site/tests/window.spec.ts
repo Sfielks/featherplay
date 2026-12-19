@@ -388,6 +388,16 @@ test("closing to the tray keeps the song playing; closing featherplay stops it",
   await page.getByRole("button", { name: "Keep playing in the tray" }).click();
   await expect(win(page)).toHaveAttribute("data-minimised", "");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
+  // Open the song menu at phone width, where it also serves as the tray.
+  await page.setViewportSize({ width: 375, height: 812 });
+  const queue = page.locator("[data-site-bar] [data-np]");
+  await queue.click();
+  // Include the decorative logo in the text check. A second label inside it
+  // would spill into the queue without changing the accessible name.
+  const show = page.locator("#fly-song [data-show-window]");
+  await expect(show).toBeVisible();
+  await expect(show).toHaveText("Show featherplay’s window");
+  await expect(show).toHaveAccessibleName("Show featherplay’s window");
   await page.reload();
   await wake(page);
   await replica(page).locator(".bar .fp-play").click();
@@ -395,6 +405,9 @@ test("closing to the tray keeps the song playing; closing featherplay stops it",
   await page.getByRole("dialog").getByRole("button", { name: "Close featherplay" }).click();
   await expect(win(page)).toHaveAttribute("data-minimised", "");
   await expect(page.locator("html")).toHaveAttribute("data-playing", "false");
+  await queue.click();
+  await expect(show).toHaveText("Open featherplay");
+  await expect(show).toHaveAccessibleName("Open featherplay");
 });
 
 test("the wheel over the window scrolls the page until the visitor clicks into it", async ({ page }) => {

@@ -458,7 +458,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       trayIcon.dataset.tip = shut ? "featherplay is closed: open it" : "featherplay: show or hide the window";
       trayIcon.setAttribute("aria-label", shut ? "featherplay is closed: open it" : "featherplay in the tray: show or hide the window");
     }
-    const show = document.querySelector<HTMLElement>("[data-site-bar] [data-show-window] span");
+    const show = document.querySelector<HTMLElement>("[data-show-window-label]");
     if (show) show.textContent = shut ? "Open featherplay" : "Show featherplay’s window";
   };
   // A song started from somewhere else on the page while it is closed: featherplay is running
