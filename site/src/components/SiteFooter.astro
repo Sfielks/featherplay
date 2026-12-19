@@ -292,6 +292,23 @@ const groups = [
     .about p, .about .version { margin-top: 0; }
     .about .version { margin-left: auto; }
   }
+  @media (width >= 1020px) {
+    .foot-legal p { position: relative; }
+    .foot-legal p::before,
+    .foot-legal p::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      translate: -50% -50%;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: currentColor;
+      opacity: .65;
+    }
+    .foot-legal p::before { left: calc(var(--s5) / -2); }
+    .foot-legal p::after { left: calc(100% + var(--s5) / 2); }
+  }
   @media (width < 1020px) {
     .foot-legal { gap: var(--s2) var(--s4); padding-block: var(--s4); }
     .foot-legal p { order: -1; width: 100%; }
