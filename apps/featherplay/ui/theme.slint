@@ -531,6 +531,12 @@ export global Theme {
     out property <length> caption-w: Frame.bare ? 36px : 46px;
     out property <length> caption-pad: Frame.bare ? 8px : 0px;
     out property <length> caption-strip: 3 * caption-w + caption-pad;
+    // The window buttons stay above menus. Leave room for them when the panel
+    // reaches the title bar, including when it flips up from a Related row.
+    public pure function menu-x(anchor: length, top: length, menu-w: length, window-w: length) -> length {
+        let pos = anchor + menu-w + 8px > window-w ? max(8px, anchor - menu-w) : anchor;
+        return Frame.own-bar && top < self.top-bar-h ? min(pos, window-w - self.caption-strip - menu-w - 8px) : pos;
+    }
     out property <length> caption-dot: 28px;
     out property <color> caption-hover: over(0.059, 0.035);
     out property <color> caption-down: over(0.039, 0.024);

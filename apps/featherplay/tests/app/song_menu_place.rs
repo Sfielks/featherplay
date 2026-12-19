@@ -4,7 +4,8 @@ use featherplay::controller::Action;
 use featherplay::offscreen;
 use featherplay::snapshot::Scene;
 use featherplay::ui::{
-    AppWindow, Nav, PageKind, PlayOn, Player, QueueData, SettingsData, SongMenu, Theme, TrackRow,
+    AppWindow, CardItem, Frame, ItemKind, ItemMenu, Nav, PageKind, PlayOn, Player, QueueData,
+    SettingsData, SongMenu, Theme, TrackRow,
 };
 use slint::{ComponentHandle, LogicalPosition, Model};
 
@@ -58,6 +59,40 @@ fn the_menu_flips_up_rather_than_run_into_the_bar() {
         panel_covers(w, &menu, &row, 424.0, 300.0),
         "the flipped menu isn't above its row"
     );
+}
+
+#[test]
+fn menus_opened_near_the_right_edge_clear_the_window_buttons() {
+    let scene = Scene::new(1100, 800, true, false).unwrap();
+    let ui = &scene.ui;
+    let w = ui.window();
+    let frame = ui.global::<Frame>();
+    frame.set_own_bar(true);
+    ui.show().unwrap();
+    let theme = ui.global::<Theme>();
+    let check = |name| {
+        scene.settle();
+        let panel = label::rect(&label::find(w, name).unwrap());
+        assert!(panel.min_y() < theme.get_top_bar_h());
+        assert!(panel.max_x() <= 1100.0 - theme.get_caption_strip());
+    };
+    let song = ui.global::<SongMenu>();
+    song.invoke_show(TrackRow::default(), 1050.0, 380.0, 340.0);
+    check("Song menu");
+    song.invoke_close();
+
+    let release = ui.global::<ItemMenu>();
+    let card = CardItem {
+        kind: ItemKind::Album,
+        artist_id: "UCartist".into(),
+        ..Default::default()
+    };
+    release.invoke_show(card, false, 1050.0, 380.0, 340.0);
+    check("Album menu");
+    frame.set_own_bar(false);
+    scene.settle();
+    let panel = label::rect(&label::find(w, "Album menu").unwrap());
+    assert_eq!(panel.max_x(), 1050.0);
 }
 
 #[test]

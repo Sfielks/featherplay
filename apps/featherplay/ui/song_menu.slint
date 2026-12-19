@@ -212,7 +212,6 @@ export component SongMenuLayer inherits Rectangle {
     // The panel stays instantiated so it can fold away (`MenuPanel`): it unfolds from the
     // anchor, down or (with no room below) up.
     property <bool> open: SongMenu.open;
-    property <bool> left: SongMenu.anchor-x + root.w + 8px > root.width;
     property <bool> up: SongMenu.anchor-y + root.h + 8px > root.bottom-limit;
     changed open => {
         if root.open {
@@ -289,7 +288,7 @@ export component SongMenuLayer inherits Rectangle {
         open: root.open;
         up: root.up;
         full-h: root.h;
-        x: root.left ? max(8px, SongMenu.anchor-x - root.w) : SongMenu.anchor-x;
+        x: Theme.menu-x(SongMenu.anchor-x, root.y + self.y, root.w, root.width);
         y: root.up ? max(8px, SongMenu.anchor-top - self.height) : SongMenu.anchor-y;
         width: root.w;
         accessible-role: list;
