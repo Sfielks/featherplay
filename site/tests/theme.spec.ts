@@ -257,6 +257,16 @@ test("the header's toggle eases the page live, there and back, with nothing on a
   between(dark.mid);
 });
 
+test("the download outline and media controls follow the theme colours", async ({ page }) => {
+  await page.goto("/#download");
+  for (const id of ["download", "kept"]) {
+    await page.locator("#" + id).evaluate((el) => el.scrollIntoView());
+    await page.waitForTimeout(600);
+    const change = await switchAndWatch(page, "[data-theme-toggle]");
+    expect(change.elementColour, id).toBe(0);
+  }
+});
+
 test("the header's toggle eases the page and turns its icon over with it", async ({ page }) => {
   await page.goto("/");
   await page.waitForTimeout(400);
@@ -319,7 +329,7 @@ test("a system change eases the page too", async ({ page }) => {
 });
 
 test("the art drawn per theme cross-fades with the colours, both copies in one box", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await page.waitForTimeout(400);
   const r = await page.evaluate(async () => {
     const dark = document.querySelector<HTMLElement>("header [data-tray] .only-dark")!;
@@ -361,7 +371,7 @@ test("the blocks out of view sit out the switch at their size and come back in t
     const during = {
       height: document.documentElement.scrollHeight,
       footer: getComputedStyle(footer).contentVisibility,
-      hero: getComputedStyle(document.querySelector("[data-stage]")!).contentVisibility,
+      hero: getComputedStyle(document.querySelector("[data-opening]")!).contentVisibility,
       quiet: blocks.every((b) => b.classList.contains("theme-quiet")),
     };
     await new Promise((r) => setTimeout(r, 1500));

@@ -18,13 +18,11 @@ import type { Player } from "../demo/player";
 import { whenWindow, type Frame } from "../demo/window";
 import { fitWindow, IDEAL } from "../demo/fit";
 import { LYRICS_MIN } from "./first-math";
-import { HOLDS, captionOpacity, easeGlide, glidePath, phases, seg, settleTarget, storyProgress } from "./story-math";
+import { LEN, MOVES, approach, captionOpacity, easeGlide, glidePath, phases, seg, settleTarget, storyProgress } from "./story-math";
 import { hideNote, showNoteAt } from "./notes";
 import { morpher } from "./story-morph";
 
 export const STORY = "(min-width: 761px) and (min-height: 600px) and (prefers-reduced-motion: no-preference)";
-/** The pinned distance (Stage.astro --story-len). */
-const LEN = 2400;
 /** The narrow window, in the app's px: its real least width, and a phone-like height. */
 const NARROW = { w: 480, h: 660 };
 /** The capsule's foot: the story's pictures stay below it. */
@@ -74,6 +72,7 @@ export async function startStory(player: Player): Promise<void> {
     caps: { x: number; y: number }[];
     /** Caption 3 kept clear of the tray's flyout (fitTrayWords), for this measure. */
     trayFit?: boolean;
+    memory?: { x: number; y: number; scale: number };
   } | null = null;
 
   // The tray's hold: the song's flyout opens under the capsule's song (bar.ts), and on a narrow
@@ -86,6 +85,7 @@ export async function startStory(player: Player): Promise<void> {
     // come before the bar has become one; then it is done as it does, below.)
     if (!G || G.trayFit || siteBar?.dataset.state !== "capsule") return;
     G.trayFit = true;
+    G.memory = undefined;
     const cap = caps[2];
     if (!np || !songFly) return;
     const vw = root.clientWidth;
@@ -101,11 +101,45 @@ export async function startStory(player: Player): Promise<void> {
     G.caps[2].y = CAP_B + (innerHeight - CAP_B) / 2 - cap.offsetHeight / 2;
   }
 
+  // As the pin releases, the chart takes over the tray's memory figure.
+  // Both slots scroll at the same speed. Read their separation once, then
+  // let the chart catch up without adding another pinned section.
+  const head = document.querySelector<HTMLElement>("#light .sec-head")!;
+  const memory = head.querySelector<HTMLElement>(".memory")!;
+  const source = caps[2].querySelector<HTMLElement>(".memory")!;
+  function carryMemory(distance: number) {
+    if (!G || distance <= 0 || distance > innerHeight * 1.5) {
+      if (caps[2].hasAttribute("data-passing")) {
+        caps[2].removeAttribute("data-passing");
+        head.removeAttribute("data-follow");
+        head.style.transform = "";
+        head.style.transformOrigin = "";
+      }
+      return;
+    }
+    if (!G.memory) {
+      head.style.transform = "";
+      const a = source.getBoundingClientRect();
+      const b = memory.getBoundingClientRect();
+      const size = (el: HTMLElement) => parseFloat(getComputedStyle(el.firstElementChild!).fontSize);
+      G.memory = { x: a.left - b.left, y: b.top - a.top, scale: size(source) / size(memory) };
+      head.style.transformOrigin = "0 " + (b.top - head.getBoundingClientRect().top) + "px";
+    }
+    const { x, y, scale } = G.memory;
+    const t = seg(distance, 0, y);
+    caps[2].toggleAttribute("data-passing", true);
+    head.toggleAttribute("data-follow", t < .5);
+    head.style.transform = t === 1 ? "" :
+      `translate(${x * (1 - t)}px, ${distance - y}px) scale(${lerp(scale, 1, t)})`;
+  }
+
   function measure() {
     if (!mq.matches) return;
     const vw = root.clientWidth;
     const vh = innerHeight;
-    const top = stage!.getBoundingClientRect().top + scrollY;
+    // The opening can end on a fractional pixel. Match the scroll position
+    // the browser can land on so #app still shows the resting window.
+    const top = Math.round(stage!.getBoundingClientRect().top + scrollY);
     // The frame's left edge: the composition's (first.ts), else where the first screen sits.
     const first = stage!.querySelector<HTMLElement>(".first")!;
     const fl = Number(first.dataset.fl) || first.getBoundingClientRect().left;
@@ -215,47 +249,47 @@ export async function startStory(player: Player): Promise<void> {
   let lastY = scrollY;
   let flyRoom = innerHeight * 0.3;
   let lastGone = false;
-  /** The visitor has scrolled since the last picture (the scroll handler says so). */
-  let nudged = false;
+  // A dismissed flyout stays dismissed until the visitor leaves this hold.
+  function placeNote() {
+    if (!stillNote || !songFly) return;
+    if (!beat || !songFly.matches(":popover-open")) return hideNote(stillNote);
+    const top = songFly.offsetTop;
+    flyRoom = Math.max(0, innerHeight - top - songFly.offsetHeight + 64);
+    if (!player.state.playing || player.state.waiting) return hideNote(stillNote);
+    showNoteAt(stillNote, songFly.offsetLeft + songFly.offsetWidth + 12, top + 36);
+  }
+  let sounding = false;
+  player.subscribe((s) => {
+    const next = s.playing && !s.waiting;
+    if (sounding === next) return;
+    sounding = next;
+    if (beat) requestAnimationFrame(placeNote);
+  });
+  songFly?.addEventListener("toggle", placeNote);
+  if (songFly) new ResizeObserver(placeNote).observe(songFly);
   function render(p: number, force = false) {
     if (!G) return;
     // Past its end the stage scrolls away with the tray's words still in sight: the flyout
     // stays with them, and goes as the next section comes up to it.
     // (Where the page is now, read here: a load straight to a section below, #kept, comes with
     // no scroll event to tell the handler, and from the top the tray's beat would open far past it.)
-    const gone = scrollY - (G.top + LEN) > flyRoom;
-    if (p === lastP && gone === lastGone && !force && !nudged) return;
+    const distance = scrollY - G.top - LEN;
+    const gone = distance > Math.min(flyRoom, innerHeight * .2);
+    if (p === lastP && gone === lastGone && !force) return carryMemory(distance);
     lastP = p;
     lastGone = gone;
     // The story moves its words (a selection in them is drawn again, src/scripts/selection.ts).
     dispatchEvent(new Event("placechange"));
     const { a, b, c } = phases(p);
-    // The beat in the tray: the capsule's flyout shows the song, still playing. It comes out as
-    // the window goes in (the last of its way there), so the hold is never its words alone:
-    // the page rests anywhere from the move's end on, and a flyout that waited past that left
-    // a stretch with nothing in it. Closed by the visitor there (a press beside it, Escape),
-    // it is back when they scroll on (their own scroll: not the picture easing up to where
-    // the page already is, which would undo an Escape pressed just after a scroll).
     const inBeat = c >= 0.96 && !gone;
-    const again = inBeat && (nudged || force) && !songFly?.matches(":popover-open");
-    nudged = false;
-    if (songFly && (inBeat !== beat || again)) {
+    if (inBeat && (force || !beat)) requestAnimationFrame(placeNote);
+    if (songFly && inBeat !== beat) {
       beat = inBeat;
       if (inBeat && !songFly.matches(":popover-open")) {
         // Marked first: the bar places the story's flyout under the capsule's song.
         songFly.dataset.story = "";
         songFly.dataset.into = "";
         songFly.showPopover();
-        // "still playing" beside it, pointing back at it, where its words have room.
-        if (stillNote)
-          requestAnimationFrame(() => {
-            if (!beat || !songFly.matches(":popover-open")) return;
-            // Where it rests (its own box in the viewport), not where its way out of the
-            // capsule has got to.
-            const f = { right: songFly.offsetLeft + songFly.offsetWidth, top: songFly.offsetTop, bottom: songFly.offsetTop + songFly.offsetHeight };
-            flyRoom = Math.max(0, innerHeight - f.bottom + 64);
-            showNoteAt(stillNote, f.right + 12, f.top + 36);
-          });
       } else if (!inBeat) endBeat();
     }
     // The first screen's words leave first (keys that were in them go on from the steps).
@@ -276,6 +310,8 @@ export async function startStory(player: Player): Promise<void> {
       cap.style.visibility = o > 0.01 ? "visible" : "hidden";
       cap.style.transform = `translate(${G!.caps[i].x}px, ${(G!.caps[i].y + (1 - o) * 8).toFixed(1)}px)`;
     });
+
+    carryMemory(distance);
 
     // A window in the tray by the visitor's hand comes back once the page moves on.
     if (win.minimised) {
@@ -313,10 +349,12 @@ export async function startStory(player: Player): Promise<void> {
       // Into the tray: toward the capsule's song, smaller, then gone (where the song is, read
       // once as the move starts, not every frame).
       const t = (trayAt ??= win.trayPoint());
-      const s = G.r2.s * lerp(1, 0.2, c);
-      const cx = lerp(G.r2.x + G.r2.w / 2, t.x, c);
-      const cy = lerp(G.r2.y + G.r2.h / 2, t.y, c);
-      f = { w: NARROW.w, h: NARROW.h, x: cx - (NARROW.w * s) / 2, y: cy - (NARROW.h * s) / 2, s, o: 1 - seg(c, 0.68, 1) };
+      // Brake over the last part of the trip, just before the song opens.
+      const land = c + c * c * (1 - c);
+      const s = G.r2.s * lerp(1, 0.2, land);
+      const cx = lerp(G.r2.x + G.r2.w / 2, t.x, land);
+      const cy = lerp(G.r2.y + G.r2.h / 2, t.y, land);
+      f = { w: NARROW.w, h: NARROW.h, x: cx - (NARROW.w * s) / 2, y: cy - (NARROW.h * s) / 2, s, o: 1 - seg(land, 0.78, 1) };
     }
     if (c <= 0) trayAt = null;
     win.drive(f);
@@ -331,30 +369,12 @@ export async function startStory(player: Player): Promise<void> {
   /** The page's own glide on to a hold, and where it last put the page. */
   let glide: { from: number; edge: number; to: number; t0: number; ms: number; tail: number } | null = null;
   let glideY = 0;
-  // In its beat the flyout is all there is to see, and a press beside it closes it as it would
-  // any flyout (the browser's light dismiss), as does another flyout opening. It comes back
-  // once nothing else is open, unless the visitor closed it on purpose: Escape, or its own
-  // button in the capsule (then it is back when the page moves, as render has it).
-  let meant = -1e9;
-  const mean = () => (meant = performance.now());
-  addEventListener("keydown", (e) => e.key === "Escape" && mean(), true);
-  for (const type of ["pointerdown", "click"]) np?.addEventListener(type, mean);
-  for (const fly of document.querySelectorAll<HTMLElement>("[data-fly]"))
-    fly.addEventListener("toggle", (e) => {
-      if ((e as ToggleEvent).newState !== "closed" || !beat) return;
-      if (fly === songFly && performance.now() - meant < 600) return;
-      // After its way back into the capsule (Bar.astro), so it is seen to come out again.
-      // (Not if Escape came meanwhile: the visitor wants it gone.)
-      window.setTimeout(() => {
-        if (beat && G && performance.now() - meant > 600 && !document.querySelector("[data-fly]:popover-open")) render(lastP, true);
-      }, 380);
-    });
-
   const frame = (now: number) => {
     raf = 0;
+    if (!G) return;
     const dt = Math.min(64, now - (last || now));
     last = now;
-    if (glide && G) {
+    if (glide) {
       // To where the picture finishes, on the glide's curve; then the still stretch to the hold.
       const t = now - (glide.t0 ||= now);
       const u = glide.tail ? Math.min(1, (t - glide.ms) / glide.tail) : 1;
@@ -364,9 +384,14 @@ export async function startStory(player: Player): Promise<void> {
       scrollTo(0, glideY);
       target = storyProgress(glideY, G.top, LEN);
     }
-    // A jump of more than a third of the story (a section link) lands at once.
-    if (Math.abs(target - cur) > 0.35) cur = target;
-    cur += (target - cur) * (1 - Math.exp(-dt / 90));
+    // A flick through one change of shape still shows the move. Skip straight
+    // through longer jumps and never trail the page outside the pinned section.
+    // The last stretch is still. Don't spend time retracing it on the way back.
+    if (target < MOVES.c[1]) cur = Math.min(cur, MOVES.c[1]);
+    const gap = target - cur;
+    if (stage.hasAttribute("data-unfold")) cur = 0;
+    else if (Math.abs(gap) > .55 || scrollY < G.top || target === 1) cur = target;
+    else cur = approach(cur, target, Math.min(Math.abs(gap) * (1 - Math.exp(-dt / 85)), Math.min(dt, 32) / 1600));
     if (Math.abs(target - cur) < 0.0002) cur = target;
     render(cur);
     if (cur !== target || glide) raf = requestAnimationFrame(frame);
@@ -403,7 +428,6 @@ export async function startStory(player: Player): Promise<void> {
         return;
       }
       glide = null;
-      nudged = true;
       if (y !== lastY) dir = y > lastY ? 1 : -1;
       lastY = y;
       target = storyProgress(y, G.top, LEN);
@@ -442,21 +466,13 @@ export async function startStory(player: Player): Promise<void> {
       { passive: true },
     );
 
-  // "The app" in the bar goes to the first hold, the whole window, and the keys go there too.
-  document.addEventListener("click", (e) => {
-    const a = (e.target as Element).closest?.('a[href="#app"]');
-    if (!a || !G) return;
-    e.preventDefault();
-    scrollTo({ top: Math.round(G.top + HOLDS[0] * LEN), behavior: "smooth" });
-    stage!.focus({ preventScroll: true });
-  });
-
   // ---- On and off with the screen's size and the visitor's motion setting ----
   const apply = () => {
     root.toggleAttribute("data-story", mq.matches);
     if (mq.matches) requestAnimationFrame(measure);
     else {
       G = null;
+      carryMemory(0);
       glide = null;
       beat = false;
       endBeat();

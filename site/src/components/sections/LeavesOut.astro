@@ -52,8 +52,7 @@ import Note from "../Note.astro";
   <div class="sec-head">
     <h2 id="leaves-title" class="t-title">What featherplay leaves out</h2>
     <p class="t-lede ink2">
-      Two folders as Explorer shows them: Pear Desktop 3.12 installed, and featherplay’s portable exe. Installed, featherplay adds only
-      its uninstaller and the Visual&nbsp;C++ runtime.
+      Compare Pear Desktop 3.12 with featherplay’s portable exe. Installing featherplay adds only an uninstaller and the Visual&nbsp;C++ runtime.
     </p>
   </div>
   <div class="desk">
@@ -235,8 +234,8 @@ import Note from "../Note.astro";
      their sizes is the point); under both, the four things left out, each with room. */
   .desk {
     display: grid;
-    gap: var(--s8);
-    margin-top: var(--s7);
+    gap: var(--s6);
+    margin-top: var(--s5);
   }
   /* The two folders start on one line; featherplay's one file stays in view beside Pear's long
      list as it scrolls past (sticky under the capsule, within the pair), its note and the
@@ -327,7 +326,7 @@ import Note from "../Note.astro";
     grid-template-columns: 16px minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--s3);
-    min-height: 28px;
+    min-height: 25px;
     padding: 0 var(--s4) 0 var(--s3);
     border-radius: var(--r-control);
     transition:

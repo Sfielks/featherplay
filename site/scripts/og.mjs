@@ -1,45 +1,134 @@
-// The sharing card, public/og.jpg (1200 x 630): the site's own first screen, as a visitor sees
-// it (run by hand when the first screen, its figures or the release change, then commit what it
-// writes).
-//   pnpm build && pnpm exec astro preview --port 4321   (in another terminal)
-//   node scripts/og.mjs http://127.0.0.1:4321/ [out.jpg] [preview.png]
-//
-// The first screen lays itself out for any window (src/scripts/first-math.ts), so it is shot in
-// a window of the card's own shape: 2400 x 1260, the dark theme, the opening song, settled (no
-// arrival), its notes written, then scaled down by half with the browser's own image scaler,
-// so every edge and letter is sharp. A JPEG: the frosted desk is photographic.
-import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+// Draw the share artwork from the site's own assets. No running server or audio.
+// node scripts/og.mjs [home.jpg] [invite.jpg]
+import { readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 
-const url = process.argv[2] ?? "http://127.0.0.1:4321/";
-const out = process.argv[3] ?? fileURLToPath(new URL("../public/og.jpg", import.meta.url));
-const preview = process.argv[4];
-const W = 1200;
-const H = 630;
-
+const asset = (path, type) => "data:" + type + ";base64," + readFileSync(new URL("../public/" + path, import.meta.url)).toString("base64");
 const browser = await chromium.launch();
-const site = await browser.newPage({ viewport: { width: W * 2, height: H * 2 }, colorScheme: "dark", reducedMotion: "reduce" });
-// No sound to fetch: the card is a still.
-await site.route("**/music/**", (r) => r.abort());
-await site.goto(url, { waitUntil: "load" });
-await site.locator("[data-first][data-shown]").waitFor();
-await site.evaluate(async () => {
-  await document.fonts.ready;
-  // (The images on screen; lazy ones further down never load here.)
-  await Promise.all([...document.images].filter((i) => i.complete).map((i) => i.decode().catch(() => {})));
-});
-// The notes write themselves in once (instantly with reduced motion); the desk's fade settles.
-await site.waitForTimeout(1500);
-const big = await site.screenshot();
+try {
+  const page = await browser.newPage();
+  const jpeg = await page.evaluate(async ({ font, mark, covers }) => {
+    const face = new FontFace("Manrope", "url(" + font + ")", { weight: "400 800" });
+    document.fonts.add(await face.load());
+    const [logo, blue, warm, gold] = await Promise.all([mark, ...covers].map(async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      return img;
+    }));
 
-const small = await browser.newPage({ viewport: { width: W, height: H } });
-await small.setContent(
-  `<style>html,body{margin:0;background:#0f0f0f}img{display:block;width:${W}px;height:${H}px}</style>` +
-    `<img src="data:image/png;base64,${big.toString("base64")}">`,
-);
-await small.locator("img").evaluate((img) => img.decode());
-writeFileSync(out, await small.screenshot({ type: "jpeg", quality: 88 }));
-if (preview) writeFileSync(preview, await small.screenshot());
-await browser.close();
-console.log(`wrote ${out}`);
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 630;
+    const c = canvas.getContext("2d");
+    function draw(invite) {
+      const [front, back] = invite ? [gold, blue] : [blue, warm];
+      c.reset();
+      const sky = c.createRadialGradient(870, 180, 0, 780, 210, 810);
+      sky.addColorStop(0, invite ? "#d89079" : "#697fa8");
+      sky.addColorStop(.52, invite ? "#703848" : "#2a395d");
+      sky.addColorStop(1, invite ? "#241527" : "#11162a");
+      c.fillStyle = sky;
+      c.fillRect(0, 0, 1200, 630);
+
+      function type(str, size, x, y, colour = "#faf8f3", weight = 800, tracking = -.05) {
+        c.font = weight + " " + size + "px Manrope";
+        c.letterSpacing = size * tracking + "px";
+        c.fillStyle = colour;
+        c.fillText(str, x, y);
+      }
+      function shadow() {
+        c.shadowColor = "#03081ba6";
+        c.shadowOffsetY = 22;
+        c.shadowBlur = 42;
+      }
+      // Leave the far edge of the record outside the frame.
+      c.save();
+      c.translate(1048, 320);
+      function circle(r) {
+        c.beginPath();
+        c.arc(0, 0, r, 0, 2 * Math.PI);
+      }
+      shadow();
+      const sheen = c.createConicGradient(-.64, 0, 0);
+      ["#525461", "#15151c", "#08090f", "#1a1b24", "#41444d", "#101018", "#090a0f", "#191920", "#525461"]
+        .forEach((colour, i) => sheen.addColorStop(i / 8, colour));
+      c.fillStyle = sheen;
+      circle(226);
+      c.fill();
+      c.shadowColor = "transparent";
+      for (let r = 76; r < 219; r += 2) {
+        circle(r);
+        c.strokeStyle = r % 32 === 0 ? "#fff3" : "#ffffff14";
+        c.stroke();
+      }
+      circle(72);
+      c.fillStyle = invite ? "#d4a23a" : "#496795";
+      c.fill();
+      circle(60);
+      c.clip();
+      c.drawImage(front, -60, -60, 120, 120);
+      circle(7);
+      c.fillStyle = "#151722";
+      c.fill();
+      c.restore();
+
+      function sleeve(img, x, y, angle) {
+        c.save();
+        c.translate(x, y);
+        c.rotate(angle);
+        shadow();
+        c.beginPath();
+        c.roundRect(-201, -201, 402, 402, 7);
+        c.fillStyle = "#142239";
+        c.fill();
+        c.clip();
+        c.shadowColor = "transparent";
+        c.drawImage(img, -201, -201, 402, 402);
+        if (img === front) {
+          const ink = invite ? "#faf8f3" : "#172338";
+          type(invite ? "Origami" : "She Dreams in Blue", 21, -179, -166, ink);
+          type(invite ? "SCOTT BUCKLEY" : "JOSH WOODWARD", 10, invite ? -80 : 21, -166, ink, 800, .05);
+          type(invite ? "FP / 05" : "FP / 01", 11, 138, -166, ink, 800, .04);
+          type("featherplay", 16, 93, 177);
+          for (let i = 0; i < 50; i += 4) c.fillRect(-176 + i, 159, i % 3 + 1, 18);
+        }
+        c.lineWidth = 3;
+        c.strokeStyle = "#ffffff54";
+        c.stroke();
+        c.restore();
+      }
+      sleeve(back, 786, 266, .11);
+      sleeve(front, 767, 344, -.115);
+
+      c.drawImage(logo, 66, 75, 58, 58);
+      type("featherplay", 45, 136, 119);
+      const accent = invite ? "#ffd0ac" : "#b8d5ff";
+      if (invite) {
+        type("Listen", 100, 64, 290);
+        type("together.", 100, 64, 395, accent);
+      } else {
+        type("Light enough", 75, 64, 260);
+        type("to forget it’s", 75, 64, 340);
+        type("running.", 75, 64, 420, accent);
+      }
+      c.lineWidth = 4;
+      c.lineCap = "round";
+      c.strokeStyle = accent;
+      c.stroke(new Path2D(invite ? "M69 443Q206 412 452 431Q221 428 153 443" : "M69 461Q202 437 349 451Q221 448 153 461"));
+      const copy = invite ? ["Your friend saved you a seat.", "Join the room in featherplay."] : ["A native music player for", "Windows and Linux"];
+      copy.forEach((line, i) => type(line, 30, 68, 522 + 38 * i, invite ? "#ffdcd2" : "#dce6fa", 600, -.025));
+      return canvas.toDataURL("image/jpeg", .91).split(",")[1];
+    }
+    return [draw(false), draw(true)];
+  }, {
+    font: asset("fonts/manrope-latin-400-800.woff2", "font/woff2"),
+    mark: asset("tri-vane.svg", "image/svg+xml"),
+    covers: ["she-dreams-in-blue", "california-lullabye", "origami"].map((id) => asset("covers/" + id + ".avif", "image/avif")),
+  });
+  for (const [i, file] of ["og.jpg", "og-join.jpg"].entries()) {
+    writeFileSync(process.argv[2 + i] ?? new URL("../public/" + file, import.meta.url), Buffer.from(jpeg[i], "base64"));
+  }
+} finally {
+  await browser.close();
+}

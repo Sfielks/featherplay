@@ -65,13 +65,20 @@ test("while a song plays with Kept on screen, nothing animates unseen and the sc
 
 test("at the top, playing: the window's progress runs, its unseen thumb doesn't", async ({ page }) => {
   await page.route("**/music/**", (r) => r.abort());
-  await page.goto("/");
+  await page.goto("/#app");
   await page.locator("[data-window] .bar .fp-play").click();
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   // (A line starts on the frame after the change, src/demo/lines.ts.)
   await expect.poll(async () => (await running(page)).some((a) => a.cls.includes("fill"))).toBe(true);
   const now = await running(page);
   expect(now.filter((a) => a.cls.includes("thumb"))).toEqual([]);
+  // Advancing the clock must not replace the compositor animation on each tick.
+  const continuous = await page.locator("[data-window] [data-progress]").evaluate(async (el) => {
+    const before = el.getAnimations()[0];
+    await new Promise((resolve) => setTimeout(resolve, 1250));
+    return !!before && el.getAnimations()[0] === before;
+  });
+  expect(continuous).toBe(true);
   // Pointed at, the thumb shows and runs with the song.
   await page.locator("[data-window] [data-seek-line]").hover();
   await expect.poll(async () => (await running(page)).some((a) => a.cls.includes("thumb") && a.what === "script")).toBe(true);
@@ -115,8 +122,7 @@ test("measured: with each section on screen while a song plays, the page restyle
     await page.evaluate((id) => document.getElementById(id)!.scrollIntoView(), id);
     // The song to its last lyric line, so no line change, song change or scrobble falls in the
     // 3 s measured (each is its own moment of work, a fade in every lyrics view shown, not the
-    // steady cost): the opening song's lines come every 3 to 4 s up to 98 s, then none until
-    // its end at 301 s.
+    // steady cost): the opening song has a long instrumental outro.
     await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-window] .line")].at(-1)!.click());
     // Arrived (the bar marks the section, the sections around it render), then 3 s.
     await page.waitForTimeout(2000);
@@ -129,8 +135,10 @@ test("measured: with each section on screen while a song plays, the page restyle
   expect(found).toEqual([]);
 });
 
-test("over several lyric lines with Download on screen, nothing off screen animates (sampled, not one snapshot)", async ({ page }) => {
+test("offscreen players stop animating during playback and the opening catches up on return", async ({ page }) => {
   await playAt(page, "download");
+  const scrub = page.locator(".scrub input");
+  const before = await scrub.inputValue();
   const off: string[] = [];
   // Some 6 s of the song: several line changes.
   for (let i = 0; i < 60; i++) {
@@ -138,4 +146,7 @@ test("over several lyric lines with Download on screen, nothing off screen anima
     await page.waitForTimeout(100);
   }
   expect([...new Set(off)]).toEqual([]);
+  expect(await scrub.inputValue()).toBe(before);
+  await page.evaluate(() => scrollTo(0, 0));
+  await expect.poll(async () => Number(await scrub.inputValue())).toBeGreaterThan(Number(before));
 });

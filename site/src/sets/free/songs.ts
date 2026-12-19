@@ -4,7 +4,7 @@
 // song's licence, shown only for the three Josh Woodward songs, every sung line in the order it's
 // sung; their timings are the site's own. Each song plays whole (public/music/: the artist's
 // release, levelled and transcoded), and its sound loads only once the visitor presses play.
-// California Lullabye opens at the second chorus, where its clip used to start.
+// Open on the first chorus of She Dreams in Blue.
 import type { LyricLine, Rich, SongSet } from "../../data/song-types";
 
 const lines = (pairs: [number, string][]): LyricLine[] => pairs.map(([atMs, line]) => ({ atMs, line }));
@@ -17,8 +17,52 @@ const seabirds = "https://ccmixter.org/files/DoKashiteru/24925";
 const credit = (site: { text: string; href: string }, licence: string, href: string): Rich[] => [[site], [{ text: licence, href }]];
 const en = { lyricsLang: "en" };
 
-export const set: SongSet = {
+// The browser plays the songs. Only the static pages need the full credits and playlist copy.
+export const demo: Pick<SongSet, "songs" | "startMs"> = {
   songs: [
+    {
+      id: "she-dreams-in-blue",
+      title: "She Dreams in Blue",
+      artist: "Josh Woodward",
+      album: { title: "Not Quite Connected", year: "2007" },
+      cover: "/covers/she-dreams-in-blue.avif",
+      clip: { opus: "/music/she-dreams-in-blue.webm", m4a: "/music/she-dreams-in-blue.m4a" },
+      colour: "#5B7FB8",
+      durationMs: 317_287,
+      ...en,
+      lyricsBy: "Josh Woodward, CC BY 4.0",
+      credit: credit(joshWoodward, "CC BY 4.0", ccBy4),
+      lyrics: lines([
+        [21_300, "The tiptoes on the bedroom floor"],
+        [24_210, "These quiet eyes are spinning in the dark"],
+        [31_870, "The secret wish that none will know"],
+        [34_450, "She keeps it locked up in her pale heart"],
+        [42_770, "Wait for it, it's tired and it's true"],
+        [53_330, "Wait for it, it's all she ever knew"],
+        [64_070, "She dreams in blue"],
+        [74_600, "She dreams in blue"],
+        [82_770, "Wait for it, it's all she ever knew"],
+        [109_450, "The background hum of city streets"],
+        [111_930, "And whispers from the neighbors intertwine"],
+        [120_040, "The distant glow of beacon lights are"],
+        [122_820, "Breaking through the cracks between the blinds"],
+        [130_780, "Wait for it, it's hiding out of view"],
+        [141_340, "Wait for it, it's all she ever knew"],
+        [152_060, "She dreams in blue"],
+        [162_590, "She dreams in blue"],
+        [170_760, "Wait for it, it's all she ever knew"],
+        [215_880, "She opens up her weary eyes"],
+        [218_920, "The foggy cloud of vision fills the air"],
+        [226_450, "She strains to make some sense of all the"],
+        [228_700, "Abstract shapes and colors everywhere"],
+        [237_360, "But all the blue just fades away dissolving in a haze of grey"],
+        [242_720, "And lost inside her empty mind is everything she tried to find"],
+        [248_240, "And all the blue just fades away, she lost it in a haze of grey"],
+        [258_650, "She dreams in blue"],
+        [269_180, "She dreams in blue"],
+        [277_350, "Wait for it, it's all she ever knew"],
+      ]),
+    },
     {
       id: "california-lullabye",
       title: "California Lullabye",
@@ -133,49 +177,6 @@ export const set: SongSet = {
       ]),
     },
     {
-      id: "she-dreams-in-blue",
-      title: "She Dreams in Blue",
-      artist: "Josh Woodward",
-      album: { title: "Not Quite Connected", year: "2007" },
-      cover: "/covers/she-dreams-in-blue.avif",
-      clip: { opus: "/music/she-dreams-in-blue.webm", m4a: "/music/she-dreams-in-blue.m4a" },
-      colour: "#5B7FB8",
-      durationMs: 317_287,
-      ...en,
-      lyricsBy: "Josh Woodward, CC BY 4.0",
-      credit: credit(joshWoodward, "CC BY 4.0", ccBy4),
-      lyrics: lines([
-        [21_300, "The tiptoes on the bedroom floor"],
-        [24_210, "These quiet eyes are spinning in the dark"],
-        [31_870, "The secret wish that none will know"],
-        [34_450, "She keeps it locked up in her pale heart"],
-        [42_770, "Wait for it, it's tired and it's true"],
-        [53_330, "Wait for it, it's all she ever knew"],
-        [64_070, "She dreams in blue"],
-        [74_600, "She dreams in blue"],
-        [82_770, "Wait for it, it's all she ever knew"],
-        [109_450, "The background hum of city streets"],
-        [111_930, "And whispers from the neighbors intertwine"],
-        [120_040, "The distant glow of beacon lights are"],
-        [122_820, "Breaking through the cracks between the blinds"],
-        [130_780, "Wait for it, it's hiding out of view"],
-        [141_340, "Wait for it, it's all she ever knew"],
-        [152_060, "She dreams in blue"],
-        [162_590, "She dreams in blue"],
-        [170_760, "Wait for it, it's all she ever knew"],
-        [215_880, "She opens up her weary eyes"],
-        [218_920, "The foggy cloud of vision fills the air"],
-        [226_450, "She strains to make some sense of all the"],
-        [228_700, "Abstract shapes and colors everywhere"],
-        [237_360, "But all the blue just fades away dissolving in a haze of grey"],
-        [242_720, "And lost inside her empty mind is everything she tried to find"],
-        [248_240, "And all the blue just fades away, she lost it in a haze of grey"],
-        [258_650, "She dreams in blue"],
-        [269_180, "She dreams in blue"],
-        [277_350, "Wait for it, it's all she ever knew"],
-      ]),
-    },
-    {
       // Vocals, but no lyrics on the site: they're published only under a licence we can't use.
       id: "watching-seabirds-soar",
       title: "Watching Seabirds Soar (Harmony)",
@@ -216,7 +217,11 @@ export const set: SongSet = {
       lyrics: [],
     },
   ],
-  startMs: 129_900,
+  startMs: 64_120,
+};
+
+export const set: SongSet = {
+  ...demo,
   source: "Made for the demo",
   playlists: [
     ["Night drives", "california-lullabye"],

@@ -70,10 +70,10 @@ test("the download arrow drops into its tray on hover and on press, and rests dr
   const arrow = page.locator("[data-site-bar] [data-dl] .dl-arrow-part");
   expect(await arrow.evaluate((a) => [getComputedStyle(a).transform, getComputedStyle(a).opacity].join(" "))).toBe("none 1");
   // The first screen's and the Download section's buttons have it too.
-  const hero = page.locator("[data-stage] .btn.red");
+  const hero = page.locator("[data-opening] .btn.red");
   await page.mouse.move(5, 600);
   await hero.dispatchEvent("pointerdown");
-  expect(await running(page, "[data-stage] .btn.red [data-dl-glyph]")).toBeGreaterThan(0);
+  expect(await running(page, "[data-opening] .btn.red [data-dl-glyph]")).toBeGreaterThan(0);
   expect(await page.locator("#download [data-dl-glyph]").count()).toBeGreaterThanOrEqual(3);
 });
 

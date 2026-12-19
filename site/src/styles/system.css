@@ -5,6 +5,11 @@
    grows to 1,560 px and wider rooms get margins. */
 
 :root {
+  /* Smaller records keep a fixed groove pitch to avoid interference patterns. */
+  --vinyl: conic-gradient(from 25deg, #07070c, #181820 14deg, #31313a 39deg, #111118 55deg, #0b0b10 65deg, #0e0e15 105deg, #55545d 138deg, #14141d 152deg, #07070c 180deg, #14141d 225deg, #454755 268deg, #181820 292deg, #0e0e15 318deg, #07070c);
+  --record-grooves: repeating-radial-gradient(circle closest-side, #fff1 0% .3%, #0002 .35% .9%), var(--vinyl);
+  --small-record: repeating-radial-gradient(circle closest-side, #ffffff0f 0 1px, #0001 1px 2px), var(--vinyl);
+
   /* ---- Type: six sizes, four weights, each size with its leading and tracking ---- */
   --fs-display: clamp(3.4rem, min(5.6vw, 9.5vh), 5.75rem); /* 54 to 92 */
   --fs-title: 2.5rem; /* 40 */
@@ -58,6 +63,8 @@
      is the same rule. ---- */
   --gut: max(20px, 5.5vw);
   --frame-max: 117.5rem;
+  --opening-width: min(89%, 1430px, max(940px, 151svh));
+  @media (width < 1050px) { --opening-width: 92%; }
   --bar-h: 52px; /* the docked bar */
   --cap-top: 12px; /* the capsule's distance from the top */
   --cap-h: 48px;
@@ -418,16 +425,16 @@ section[data-away],
   font-size: var(--fs-small);
   font-weight: var(--fw-bold);
   text-decoration: none;
-  translate: 0 -300%;
 }
 .skip:focus-visible {
-  translate: none;
   /* At the top left, over the brightest of the desk: the ring lies on a halo of the page's
      own ground, so it reads over any desk. */
   box-shadow: 0 0 0 calc(3px + 2px) var(--bg);
 }
-/* Out of sight it takes no clicks meant for what's under it. */
+/* The app link is relative to its section. Translating it up would put
+   it on top of the sleeves in the previous section. */
 .skip:not(:focus-visible) {
+  opacity: 0;
   pointer-events: none;
 }
 
@@ -539,6 +546,9 @@ section[data-away],
 :root.pen .hand.written path {
   stroke-dashoffset: 0;
   transition: stroke-dashoffset 500ms var(--ease-pen) 300ms;
+}
+:root.pen section[data-away] .hand.written :is(span, path) {
+  transition: none;
 }
 @media (forced-colors: active) {
   .hand {

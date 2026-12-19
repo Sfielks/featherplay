@@ -25,7 +25,7 @@ async function rootGlow(page: Page) {
 }
 
 test("the replica is a labelled demo with a text summary", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   const r = replica(page);
   await expect(r).toHaveAttribute("role", "group");
   await expect(r).toHaveAttribute("aria-label", "featherplay demo");
@@ -35,7 +35,7 @@ test("the replica is a labelled demo with a text summary", async ({ page }) => {
 });
 
 test("clicking a Home card plays it and the glow takes its colour", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -49,7 +49,7 @@ test("clicking a Home card plays it and the glow takes its colour", async ({ pag
 });
 
 test("Home's first row: the card beside the Shortcuts, no label on its art, and N more counts the rest", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -77,7 +77,7 @@ test("Home's first row: the card beside the Shortcuts, no label on its art, and 
 });
 
 test("the lyrics view highlights the current line and clicking a line seeks to it", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -94,7 +94,7 @@ test("the lyrics view highlights the current line and clicking a line seeks to i
 
 test('a song without lyrics keeps the cover view, and the pill says "No lyrics"', async ({ page }) => {
   await lastWithoutLyrics(page);
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -130,7 +130,7 @@ test('a song without lyrics keeps the cover view, and the pill says "No lyrics"'
 test("the side panel's Lyrics tab follows the song beside the cover, and steps aside for the full view", async ({ page }) => {
   test.skip(!startLine, "the players start before the opening song's first line");
   await lastWithoutLyrics(page);
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -180,7 +180,7 @@ test("the side panel's Lyrics tab follows the song beside the cover, and steps a
 });
 
 test("Up next pins the song playing over the songs after it, and Clear leaves nothing up next", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -205,7 +205,7 @@ test("Up next pins the song playing over the songs after it, and Clear leaves no
 });
 
 test("on Now playing, Up next hides and shows the side panel, and Playing from opens it", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -230,7 +230,7 @@ test("on Now playing, Up next hides and shows the side panel, and Playing from o
 });
 
 test("the play button pauses and plays, and time moves only while playing", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -245,7 +245,7 @@ test("the play button pauses and plays, and time moves only while playing", asyn
 });
 
 test("Tab reaches every control in the replica and leaves it", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   const r = replica(page);
   const controls = await r.evaluate((root) =>
     [...root.querySelectorAll<HTMLElement>("button, a[href], input, [tabindex]")]
@@ -291,7 +291,7 @@ test("Tab reaches every control in the replica and leaves it", async ({ page }) 
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("the replica shows a static featherplay frame", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     const r = replica(page);
     await expect(r).toBeVisible();
     await expect(r.locator("[data-bar-title]")).toHaveText(opening.title);
@@ -313,7 +313,7 @@ const placement = (page: Page) =>
     });
 
 test("on load, and on a new song, the lines are placed at once, not glided in from the top", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   const lines = replica(page).locator("[data-lines]");
   // The first placement is instant: no transition on the list, already at the current line.
   expect(await lines.evaluate((el) => el.style.transition)).toBe("none");
@@ -348,7 +348,7 @@ test.describe("the lines start at the top, as in the app", () => {
     });
 
   test("at a song's start the first line's top is level with the cover's top edge", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
 
     await replica(page).locator("[data-lines] .line").first().evaluate((b: HTMLElement) => b.click());
@@ -357,7 +357,7 @@ test.describe("the lines start at the top, as in the app", () => {
   });
 
   test("mid-song the line playing is held a third of the way down; at the end the list stops at its end", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
 
     const lines = replica(page).locator("[data-lines] .line");
@@ -389,7 +389,7 @@ test.describe("the lines start at the top, as in the app", () => {
   });
 
   test("the lyrics view has the app's metrics beside the side panel: a line every 45.1 px (and its romanization row) with no verse gaps, the 208 px cover, the title in its width", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
 
     await replica(page).locator("[data-lines] .line").first().evaluate((b: HTMLElement) => b.click());
@@ -403,13 +403,16 @@ test.describe("the lines start at the top, as in the app", () => {
       };
       const lines = [...r.querySelectorAll("[data-lines] .line")];
       const tops = lines.map((l) => rel(l).y);
+      // Only count the first row of each lyric in the baseline step.
+      const heights = lines.map((l) => rel(l.querySelector(".jp")!).h);
+      const single = Math.min(...heights);
       // A line's romanization is a row of its own under it (base.css .ro): taken off the step.
       const ro = lines.map((l) => {
         const el = l.querySelector(".ro");
         return el ? rel(el).h + parseFloat(getComputedStyle(el).marginTop) : 0;
       });
       return {
-        steps: tops.slice(1).map((t, i) => t - tops[i] - ro[i]),
+        steps: tops.slice(1).map((t, i) => t - tops[i] - ro[i] - (heights[i] - single)),
         cover: rel(r.querySelector(".np-cover")!),
         title: rel(r.querySelector(".np-title")!),
         text: rel(r.querySelector("[data-lines] .line")!).x + 12,
@@ -425,7 +428,7 @@ test.describe("the lines start at the top, as in the app", () => {
   });
 
   test("with the side panel hidden the lyrics view is the app's at 1440 px: the 280 px cover, 26 px lines every 49.4 px (and their romanization rows)", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
 
     await replica(page).locator('.bar [data-act="queue"]').click();
@@ -439,13 +442,16 @@ test.describe("the lines start at the top, as in the app", () => {
       };
       const lines = [...r.querySelectorAll("[data-lines] .line")];
       const tops = lines.map((l) => rel(l).y);
+      // Only count the first row of each lyric in the baseline step.
+      const heights = lines.map((l) => rel(l.querySelector(".jp")!).h);
+      const single = Math.min(...heights);
       // A line's romanization is a row of its own under it (base.css .ro): taken off the step.
       const ro = lines.map((l) => {
         const el = l.querySelector(".ro");
         return el ? rel(el).h + parseFloat(getComputedStyle(el).marginTop) : 0;
       });
       return {
-        steps: tops.slice(1).map((t, i) => t - tops[i] - ro[i]),
+        steps: tops.slice(1).map((t, i) => t - tops[i] - ro[i] - (heights[i] - single)),
         cover: rel(r.querySelector(".np-cover")!),
         text: rel(r.querySelector("[data-lines] .line")!).x + 12,
       };
@@ -456,7 +462,7 @@ test.describe("the lines start at the top, as in the app", () => {
   });
 
   test("the lines fade over the app's 24 px at the panel's edges", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     const mask = await replica(page).locator("[data-lyrics]").evaluate((el) => getComputedStyle(el).maskImage);
     expect(mask).toMatch(/\b24px\b.*calc\(100% - 24px\)/);
   });
@@ -465,7 +471,7 @@ test.describe("the lines start at the top, as in the app", () => {
 // The replica doesn't take the app's keys (its Ctrl+L is named in the tooltip only), so Space
 // is named the same way: in the play button's tooltip, as the app's shortcut.
 test("the play button's tooltip names its shortcut, Space, as the app's", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -483,7 +489,7 @@ test("the play button's tooltip names its shortcut, Space, as the app's", async 
 
 test("focusing a line out of view brings it into view by moving the lines, not by scrolling the box", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
   const r = replica(page);
@@ -506,7 +512,7 @@ test("focusing a line out of view brings it into view by moving the lines, not b
 for (const scheme of ["dark", "light"] as const) {
   test(`Now playing's field resolves to the cover's bands in the ${scheme} theme`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.goto("/");
+    await page.goto("/#app");
     const wash = replica(page).locator(".stage-wash").first();
     const image = await wash.evaluate((el) => getComputedStyle(el).backgroundImage);
     expect(image).toContain("linear-gradient");
@@ -534,7 +540,7 @@ test.describe("light", () => {
   // Every cover of the built set, pale and deep.
   for (const song of songs.map((s) => s.id)) {
     test(`the focus ring shows on the cover's field (${song})`, async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/#app");
       await wake(page);
       const r = replica(page);
       if (song !== opening.id) {
@@ -567,14 +573,17 @@ for (const scheme of ["light", "dark"] as const) {
     test.setTimeout(120_000);
     await page.emulateMedia({ colorScheme: scheme });
     await page.route("**/music/**", (r) => r.abort());
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     const r = replica(page);
     const found: string[] = [];
-    const low = (rs: { text: string; ratio: number }[], min: number, label: string) => found.push(...rs.filter((x) => x.ratio < min).map((x) => `${label}: "${x.text}" ${x.ratio}`));
+    const low = (rs: { text: string; ratio: number }[], min: number, label: string) => {
+      expect(rs.length, label).toBeGreaterThan(0);
+      found.push(...rs.filter((x) => x.ratio < min).map((x) => `${label}: "${x.text}" ${x.ratio}`));
+    };
     // Every song, the opening one last (a pick of the song already playing changes nothing).
     for (const id of [...songs.filter((s) => s !== opening), opening].map((s) => s.id)) {
-      await page.evaluate(() => scrollTo(0, 0));
+      await page.evaluate(() => document.getElementById("app")!.scrollIntoView({ behavior: "instant" }));
       await page.evaluate((id) => document.querySelector<HTMLElement>(`#fly-song [data-song="${id}"]`)!.click(), id);
       await expect(r).toHaveAttribute("data-song", id);
       await page.waitForTimeout(1300);

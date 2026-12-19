@@ -1,20 +1,9 @@
 ---
-// Download: one card, "Download featherplay" with the version and what it runs on (Windows) as
-// one meta line, then the two ways to get it: the installer first, on its own step of tone with its
-// "Recommended" badge, the portable exe second; each with its size and its button as one unit,
-// the sizes in one column of tabular figures and the two buttons one width. Under them the two
-// notes for the first run. On the right, the app itself: a third view of the page's one player
-// (the live replica, inert, kept on the cover view so the crop cuts no line of lyrics), opening
-// level with the rows and cropped by the card's right and bottom edges, so it follows the song
-// and the theme and is sharp at any size. Linux in its own
-// row outside the card, on the same columns; then the releases and checksums. Every file and
-// size from src/data/release.ts.
+// Closing sleeve follows the shared song. All file sizes and links come from release.ts.
 import { downloadOptions, linuxPackages, release, sizeLabel } from "../../data/release";
 import { links } from "../../data/links";
-import { demoStart } from "../../data/songs";
+import { songs } from "../../data/songs";
 import Icon from "../Icon.astro";
-import Replica from "../Replica.astro";
-import Note from "../Note.astro";
 import DlGlyph from "../DlGlyph.astro";
 
 const options = downloadOptions();
@@ -28,14 +17,13 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
     <div class="dl-main">
       <h2 id="download-title" class="t-title">Download featherplay</h2>
       <p class="dl-meta">
-        <span>Version <span class="num" data-version>{release.version}</span></span><span>Windows 10 and 11, 64-bit</span><span>Free</span>
+        <span>Version <span class="num" data-version>{release.version}</span></span><span>Free</span><span>Windows 10 and 11, 64-bit</span>
       </p>
-      <!-- A phone can't run it: the line says so, and the phone's share sheet sends the link on
-           (shown where the browser has one). -->
-      <p class="dl-phone">
-        <span>featherplay runs on your computer.</span>
-        <button class="send" type="button" data-send>Send yourself the link</button>
-      </p>
+      <div class="dl-phone">
+        <p>Save the link for your computer.</p>
+        <button class="send btn tonal" type="button" data-send aria-live="polite">Copy download link</button>
+        <input aria-label="Download link" type="text" readonly hidden />
+      </div>
       <ul class="dl-rows">
         {
           options.map((o) => (
@@ -80,9 +68,14 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
         </div>
       </div>
     </div>
-    <div class="dl-shot" aria-hidden="true">
-      <div class="dl-win win-body" inert>
-        <Replica id="replica-dl" songId={demoStart.songId} positionMs={demoStart.positionMs} view="now" pin nowLabel="Now playing, by the download" />
+    <div class="dl-shot" data-piece="sleeve" aria-hidden="true">
+      <div class="single">
+        <div class="pressing"><img data-bind="cover" src={songs[0].cover} alt="" /></div>
+        <div class="sleeve">
+          <img data-bind="cover" src={songs[0].cover} alt="" />
+          <span class="imprint"><img src="/tri-vane.svg" alt="" />featherplay</span>
+          <span class="barcode"></span>
+        </div>
       </div>
     </div>
   </div>
@@ -109,23 +102,45 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
       </div>
     )
   }
-  <div class="dl-foot">
-    <p class="fine"><a class="text-link" href={release.url}>All releases and checksums on GitHub</a></p>
-    <Note id="end" class="n-end" />
-  </div>
+  <p class="dl-foot fine"><a class="text-link" href={release.url}>All releases and checksums on GitHub</a></p>
 </section>
 
 <script>
   const send = document.querySelector<HTMLButtonElement>("[data-send]");
-  if (send && "share" in navigator) {
-    send.addEventListener("click", () => {
-      navigator.share({ title: "featherplay", url: `${location.origin}/#download` }).catch(() => {});
-    });
+  if (send) {
+    const url = document.querySelector<HTMLLinkElement>('link[rel="canonical"]')!.href + "#download";
+    const canShare = typeof navigator.share === "function";
+    const original = canShare ? "Send yourself the link" : "Copy download link";
+    send.textContent = original;
+    let reset: number;
+    send.onclick = async () => {
+      if (canShare) {
+        try {
+          await navigator.share({ title: "featherplay", url });
+          return;
+        } catch (e) {
+          if ((e as Error).name === "AbortError") return;
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        clearTimeout(reset);
+        send.textContent = "Link copied";
+        reset = window.setTimeout(() => send.textContent = original, 2400);
+      } catch {
+        const input = send.nextElementSibling as HTMLInputElement;
+        input.value = url;
+        input.hidden = false;
+        input.focus();
+        input.select();
+      }
+    };
   }
 </script>
 
 <style>
   .sec-dl {
+    scroll-margin-top: calc(-1 * var(--s9));
     /* The two columns every row shares, in the card and in Linux's: the size (tabular, set to
        its right edge) and the button. */
     --size-w: 5.5rem;
@@ -264,70 +279,98 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
     font-weight: 400;
     white-space: nowrap;
   }
-  /* The app, cropped: its top left corner opens level with the rows and it runs out by the
-     card's right edge, under a soft shade that makes the cut a crop. Towards the card's foot
-     it dissolves into the card's own surface (painted over it: no mask on the live window),
-     so no line is sliced through. Drawn at the app's own size and scaled, so it is sharp at
-     any size. */
+  /* The opening record, back in its sleeve. No player running behind the card. */
   .dl-shot {
-    --k: 0.78;
     position: relative;
-    min-height: 26rem;
-    margin: calc(var(--s6) + 4.75rem) calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad)) 0;
-    overflow: hidden;
+    align-self: center;
+    margin-right: calc(-1 * var(--panel-pad));
+    pointer-events: none;
+    container-type: inline-size;
   }
-  .dl-shot::after {
+  .single {
+    position: relative;
+    width: min(72%, 27rem);
+    margin-left: max(0px, 100% - 37.5rem);
+    aspect-ratio: 1;
+    transform: rotate(-9deg);
+  }
+  .pressing, .sleeve {
+    position: absolute;
+    inset: 0;
+    box-shadow: 0 1px 3px #01051966, 0 4cqw 6cqw #07092440;
+  }
+  .pressing {
+    display: grid;
+    place-items: center;
+    translate: 63% 0;
+    scale: .97;
+    border-radius: 50%;
+    background: var(--record-grooves);
+    border: 1cqw solid #101116;
+  }
+  .pressing img {
+    width: 33%;
+    border: 1.6cqw solid #151623;
+    outline: 1px solid #fff3;
+    border-radius: 50%;
+  }
+  .pressing::after {
+    content: "";
+    position: absolute;
+    width: 3%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #101116;
+  }
+  .sleeve {
+    border-radius: 1.3cqw;
+    overflow: hidden;
+    background: var(--panel-bg);
+    color: white;
+  }
+  .sleeve > img {
+    width: 100%;
+  }
+  .sleeve::before {
     content: "";
     position: absolute;
     inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 1px 1px 1px #fff6;
+    background: linear-gradient(90deg, #fff2, transparent 2%, #0001 3%, transparent 4%),
+      linear-gradient(transparent 65%, #07081c66);
     z-index: 1;
-    pointer-events: none;
-    background:
-      linear-gradient(to left, light-dark(rgb(70 48 24 / 0.09), rgb(0 0 0 / 0.3)), transparent 2.5rem),
-      linear-gradient(to top, var(--panel-bg) 0.25rem, transparent 5rem);
   }
-  .dl-win {
+  .imprint, .barcode {
     position: absolute;
-    left: 1px;
-    top: 1px;
-    /* As tall as the card leaves it, and past its bottom edge (cut there). */
-    width: 1280px;
-    height: calc(100% / var(--k) + 48px);
-    min-height: 720px;
-    overflow: hidden;
-    border-radius: 12px 0 0 0;
-    container: app / size;
-    transform: scale(var(--k));
-    transform-origin: 0 0;
-    box-shadow: 0 0 0 1px var(--edge);
+    z-index: 2;
+    bottom: 6%;
+  }
+  .imprint {
+    right: 6%;
+    display: flex;
+    align-items: center;
+    gap: .35em;
+    font-size: 3.2cqw;
+    font-weight: 800;
+    letter-spacing: -.04em;
+  }
+  .imprint img {
+    width: 1.35em;
+    filter: brightness(0) invert(1);
+  }
+  .barcode {
+    left: 6%;
+    width: 14%;
+    height: 5%;
+    background: repeating-linear-gradient(90deg, white 0% 3%, transparent 3% 5%, white 5% 6%, transparent 6% 10%, white 10% 12%, transparent 12% 14%, white 14% 20%, transparent 20% 24%);
   }
   .dl-foot {
-    position: relative;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
     margin-top: var(--s5);
     padding-inline: var(--panel-pad);
   }
-  /* The page's last words in the hand: a step larger than the notes beside the sections,
-     where the line has the room (on a phone the larger words wouldn't fit beside the link). */
-  .sec-dl :global(.n-end) {
-    position: static;
-  }
-  /* Shown where the browser can share (boot.js marks it before the first paint). */
-  :global(:root:not(.share)) .send {
+  :global(:root:not(.js)) .dl-phone {
     display: none;
-  }
-  /* The closing note is in the flow: its room is held, unseen, from the first paint until its
-     script has judged it (notes.ts), so the card's foot doesn't grow under the visitor. */
-  :global(:root.js) .sec-dl :global(.n-end:not([data-judged], .note-off)) {
-    display: flex;
-    visibility: hidden;
-  }
-  @media (width >= 761px) {
-    .sec-dl :global(.n-end) {
-      font-size: calc(var(--fs-pen) * 1.25);
-    }
   }
   .linux-row {
     display: grid;
@@ -344,9 +387,6 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
     .dl {
       grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
     }
-    .dl-shot {
-      --k: 0.66;
-    }
   }
   @media (width < 1200px) {
     .dl {
@@ -354,16 +394,46 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
       gap: 0;
     }
     .dl-shot {
-      --k: 0.6;
-      min-height: 20rem;
-      margin: var(--s7) calc(-1 * var(--panel-pad)) calc(-1 * var(--panel-pad)) var(--s6);
+      display: none;
+    }
+  }
+  @media (370px <= width < 1200px) {
+    .dl {
+      grid-template-columns: minmax(0, 1fr) clamp(4.5rem, 19vw, 11rem);
+    }
+    .dl-main {
+      display: contents;
+    }
+    .dl-main > * {
+      grid-column: 1 / -1;
+    }
+    .dl-main h2 {
+      grid-column: 1;
+      align-self: end;
+    }
+    .dl-shot {
+      display: block;
+      grid-area: 1 / 2;
+      margin: 0 calc(-1 * var(--panel-pad)) 0 var(--s2);
+    }
+  }
+  @media (700px <= width < 1200px) {
+    .dl-main .dl-meta {
+      grid-column: 1;
+      align-self: start;
+    }
+    .dl-shot {
+      grid-row: 1 / span 2;
     }
   }
   @media (width < 700px) {
     .sec-dl {
       --row-pad: var(--s4);
     }
-    .dl-meta > span + span::before {
+    .dl-meta > span:last-child {
+      flex-basis: 100%;
+    }
+    .dl-meta > span + span:last-child::before {
       content: none;
     }
     /* One column: the words, the button the full width, its size under it. */
@@ -382,6 +452,7 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
     .get {
       grid-row: 2;
       justify-content: center;
+      padding-inline: var(--s2);
     }
     .size {
       grid-row: 3;
@@ -391,49 +462,31 @@ const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", "
     .dl-notes {
       grid-template-columns: minmax(0, 1fr);
     }
-    .dl-shot {
-      --k: 0.42;
-      min-height: 14rem;
-      margin-left: var(--s4);
-    }
   }
-  @media (width < 900px) {
-    .dl-foot {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: var(--s5);
-    }
-  }
-  /* A phone: the cropped app goes (it would sit under the rows, cut on two sides, and read as
-     a broken picture), and a folder's path may break after its backslash to fit the card. */
   .dl-phone {
     display: none;
   }
   @media (width < 761px) {
-    .dl-shot {
-      display: none;
+    .sec-dl {
+      scroll-margin-top: calc(-1 * var(--s8));
     }
     .dl-phone {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      column-gap: var(--s2);
-      margin-top: var(--s2);
+      display: grid;
+      gap: var(--s2);
+      margin-top: var(--s4);
       color: var(--ink2);
+      text-wrap: pretty;
     }
     .send {
-      min-height: 44px;
-      padding: 0;
-      border: 0;
-      background: none;
-      color: var(--text);
+      justify-content: center;
+      min-height: 46px;
+      background-color: color-mix(in srgb, var(--song) 18%, var(--tonal));
+    }
+    .dl-phone input {
+      min-width: 0;
+      width: 100%;
+      padding: var(--s2);
       font: inherit;
-      font-weight: var(--fw-bold);
-      text-decoration: underline;
-      text-decoration-thickness: 1px;
-      text-underline-offset: 4px;
-      text-decoration-color: color-mix(in srgb, var(--text) 45%, transparent);
-      cursor: pointer;
     }
     .fr code {
       white-space: normal;

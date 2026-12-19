@@ -26,8 +26,9 @@ test("pressing play anywhere plays the one song everywhere: the media keys, the 
   await expect(kept.locator("[data-piece='discord']")).toHaveAttribute("data-on", "");
   expect(await page.evaluate(() => navigator.mediaSession.metadata?.title)).toBe(opening.title);
   expect(await page.evaluate(() => navigator.mediaSession.playbackState)).toBe("playing");
-  // Its progress line runs on the compositor: one animation, not a style per frame.
-  expect(await kept.locator(".m-media [data-fill]").evaluate((el) => el.getAnimations().length)).toBe(1);
+  // runLine starts progress on the next frame, after playback is reported.
+  const progress = kept.locator(".m-media [data-fill]");
+  await expect.poll(() => progress.evaluate((el) => el.getAnimations().length)).toBe(1);
   // Next, from the media keys: every piece shows the next song. (Each hop the sponsor piece
   // makes is noted, so a slow step here can't miss it: it lasts some 1.9 s.)
   await kept.locator("[data-piece='sponsor']").evaluate((s) => {
@@ -141,7 +142,7 @@ test("the lyric card follows the song, and a click on a line plays from there", 
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   // The window's own lyrics are on the same line (or the next, as it plays on), once it is in
   // view again: one player.
-  await page.evaluate(() => scrollTo(0, 0));
+  await page.locator("#app").evaluate((el) => el.scrollIntoView());
   await expect(page.locator("[data-window] [data-lines] .line[data-state='current']")).toHaveText(new RegExp(`${esc(line.line)}|${esc(after.line)}`));
 });
 

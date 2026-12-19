@@ -168,6 +168,21 @@ describe("the sound (src/demo/audio.ts)", () => {
     expect(a.volume).toBeCloseTo(0.49);
   });
 
+  it("uses M4A when the browser confidently supports both formats and probes only on first play", () => {
+    const p = createPlayer(songs, { ...frames(), initial: { songId: songs[0].id, positionMs: free.startMs } });
+    const audio = new FakeAudio();
+    let probes = 0;
+    audio.canPlayType = () => { probes++; return "probably"; };
+    bindAudio(p, { create: () => audio as unknown as AudioLike });
+    p.resume();
+    expect(audio.src).toBe(songs[0].clip!.m4a);
+    const calls = probes;
+    p.seek(30_000);
+    p.play(songs[1].id);
+    expect(audio.src).toBe(songs[1].clip!.m4a);
+    expect(probes).toBe(calls);
+  });
+
   it("moves the clip only on a jump, never on the clock's ticks; another song loads its own clip", async () => {
     const { p, made } = setup();
     p.resume();

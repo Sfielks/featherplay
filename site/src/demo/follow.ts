@@ -224,7 +224,8 @@ export function followLyrics(panel: HTMLElement, list: HTMLElement): LyricsFollo
   // the lines' anchor off for good.
   panel.addEventListener("focusin", (e) => {
     const line = (e.target as Element).closest?.(".line, .lc-line");
-    if (!line || !list.contains(line)) return;
+    // A pointer must finish its click before the line moves under it.
+    if (!line || !list.contains(line) || !line.matches(":focus-visible")) return;
     const box = panel.getBoundingClientRect();
     const r = line.getBoundingClientRect();
     const edge = EDGE_PX * scale(); // the fade at the panel's edges

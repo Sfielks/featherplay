@@ -48,7 +48,7 @@ test("a click on a line seeks there and plays, here and in the window", async ({
   await expect(page.locator("html")).toHaveAttribute("data-playing", "true");
   await expect(line).toHaveAttribute("aria-current", "true");
   // The window, out of view, holds its lines still; back in view, it shows the same line.
-  await page.evaluate(() => scrollTo(0, 0));
+  await page.locator("#app").evaluate((el) => el.scrollIntoView());
   // (The clip may have moved it on a line by then.)
   const next = opening.lyrics[opening.lyrics.indexOf(lateLine) + 1].line;
   await expect(page.locator('[data-window] .line[data-state="current"]').first()).toHaveText(new RegExp(`${esc(lateLine.line)}|${esc(next)}`));
@@ -58,6 +58,7 @@ test("the lines follow the song: the line sung a third of the way down", async (
   await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page);
   await lineAt(page, lastLine).click();
+  await expect(lineAt(page, lastLine)).toHaveAttribute("aria-current", "true");
   const target = await current(page).evaluate((b) => {
     const li = b.parentElement!;
     const list = li.parentElement!;

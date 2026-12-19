@@ -17,11 +17,20 @@ const sectionHeadings = [
 test("the headline, the download link and every section heading are there", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("h1")).toHaveText("Light enough to forget it’s running.");
-  await expect(page.locator("[data-stage] .col .t-lede")).toContainText("featherplay is a free, native player");
+  await expect(page.locator("[data-opening] .promise p")).toContainText("A free, native YouTube");
   await expect(page.getByRole("link", { name: /download/i }).first()).toBeVisible();
   for (const name of sectionHeadings) {
     await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
   }
+});
+
+test("a phone can still reach the footer links without script", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/credits");
+  const nav = page.locator("footer nav");
+  await expect(nav.getByRole("button")).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Features" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "MIT licence" })).toBeVisible();
 });
 
 test("the theme still follows the system without JavaScript", async ({ page }) => {

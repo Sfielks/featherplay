@@ -28,7 +28,7 @@ export const notes = {
   keysFirst: "press play first",
   /** The same place while the song plays muted: the visitor's own keys reach only a song heard. */
   keysMuted: "turn the sound on first",
-  /** The end of Download. */
+  /** The homepage footer. */
   end: "that’s it. go listen to something",
   /** Where the window stood, once the visitor has closed featherplay (the headline's own words). */
   closed: "now it really isn’t running",

@@ -104,16 +104,16 @@ type Rect = { left: number; top: number; right: number; bottom: number };
  * words stay on the screen and clear of `avoid`; otherwise it stays hidden. Returns whether
  * it shows. `hideNote` puts it away again (it stays written).
  */
-export function showNoteAt(note: HTMLElement, x: number, y: number, avoid: Rect[] = []): boolean {
-  note.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+export function showNoteAt(note: HTMLElement, x: number, y: number, avoid: Rect[] = [], originY = 0): boolean {
+  note.style.translate = `${Math.round(x)}px ${Math.round(y - originY)}px`;
   const words = (note.querySelector(":scope > span") ?? note).getBoundingClientRect();
   const vw = document.documentElement.clientWidth;
   const fits =
     words.width > 0 &&
     words.left >= M &&
     words.right <= vw - M &&
-    words.top >= M &&
-    words.bottom <= innerHeight - M &&
+    words.top >= originY + M &&
+    words.bottom <= originY + innerHeight - M &&
     // (Sides copied one by one: a DOMRect's are getters, which a spread would lose.)
     !avoid.some((a) => overlaps(words as R, { left: a.left, top: a.top, right: a.right, bottom: a.bottom, width: a.right - a.left }));
   note.toggleAttribute("data-on", fits);

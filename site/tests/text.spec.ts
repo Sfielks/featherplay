@@ -21,8 +21,8 @@ test('the first screen keeps "YouTube Music" together on one line', async ({ pag
   for (const width of [390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
-    const lede = page.locator("[data-stage] .col .t-lede");
-    await expect(lede).toContainText(/for YouTube\sMusic on Windows/);
+    const lede = page.locator("[data-opening] .promise p");
+    await expect(lede).toContainText(/native YouTube\sMusic player for Windows/);
     // The two words never part: a no-break space joins them.
     expect(await lede.evaluate((el) => el.textContent!.includes("YouTube Music")), `at ${width} px`).toBe(true);
   }

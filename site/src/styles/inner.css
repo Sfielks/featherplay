@@ -1,0 +1,98 @@
+/* Pages outside the interactive demo share its type and margins. Keep the
+   short pages tall enough to reach the foot, even with a very wide screen. */
+body:has(> .inner) {
+  display: flex;
+  flex-direction: column;
+}
+main.inner {
+  flex: 1 0 auto;
+  width: var(--opening-width);
+  padding-top: clamp(7rem, 11vw, 10.5rem);
+  --paper: light-dark(#304c78, #bed5fa);
+  --rule: color-mix(in srgb, var(--text) 19%, transparent);
+}
+.inner .t-display {
+  font-size: clamp(3rem, 6.25vw, 5.875rem);
+  letter-spacing: -.062em;
+  line-height: 1.01;
+}
+.inner .t-lede {
+  font-size: clamp(1.025rem, 1.45vw, 1.25rem);
+  color: color-mix(in srgb, var(--text) 90%, transparent);
+}
+.inner .label-line {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  color: var(--paper);
+  font-weight: 750;
+  font-size: .8125rem;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  line-height: 1.5;
+}
+.inner .label-line::before {
+  content: "";
+  width: 2rem;
+  height: 2px;
+  background: currentColor;
+}
+.inner .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.inner .actions .tonal {
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.inner .actions .btn[hidden] { display: none; }
+.inner .actions .btn { font-size: 1rem; }
+.inner .actions .btn:focus-visible { outline-offset: 4px; }
+
+.inner .spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5%;
+  align-items: center;
+}
+.inner .intro {
+  display: grid;
+  justify-items: start;
+  gap: clamp(1.25rem, 2vw, 2rem);
+}
+.inner .intro .t-lede { max-width: 37ch; text-wrap: pretty; }
+.inner .sequence {
+  display: grid;
+  gap: 1.5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.inner .sequence li {
+  border-top: 1px solid var(--rule);
+  padding-top: 1.125rem;
+}
+.inner .sequence b {
+  display: block;
+  line-height: 1.25;
+  letter-spacing: -.023em;
+  font-size: clamp(1.125rem, 1.45vw, 1.375rem);
+}
+.inner .detail {
+  display: block;
+  margin-top: .45rem;
+  color: var(--ink2);
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+@media (width < 761px) {
+  main.inner { width: 90%; padding-top: 6rem; }
+  .inner .spread { grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+  .inner .t-display { font-size: clamp(2.625rem, 11.6vw, 4rem); }
+  .inner .actions { gap: .6rem; }
+  .inner .actions .btn { padding-inline: 1em; font-size: .9375rem; }
+  .inner .sequence { grid-template-columns: 1fr; gap: 1rem; }
+}
+@media (width < 360px) {
+  .inner .actions .btn { padding-inline: .8em; font-size: .875rem; }
+}

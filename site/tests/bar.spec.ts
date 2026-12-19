@@ -1,3 +1,4 @@
+import { release } from "../src/data/release";
 import { expect, test, type Page } from "@playwright/test";
 import { laidOut, wake } from "./helpers";
 import { problems, settled, waitSettled, WIDTHS } from "./check";
@@ -75,7 +76,7 @@ test.describe("reduced motion", () => {
 });
 
 test("the tray icon hides and shows the window; the close dialog's remembered choice doesn't ask again", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const tray = page.getByRole("button", { name: /^featherplay in the tray/ });
   const win = page.locator("[data-window]");
@@ -132,7 +133,7 @@ test("an open flyout follows a resize: opened at 1280, the screen turned to 375,
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
-  await page.evaluate(() => scrollTo(0, 3200));
+  await page.evaluate(() => scrollTo(0, document.getElementById("app")!.offsetTop + 3200));
   await expect(bar(page)).toHaveAttribute("data-state", "capsule");
   await bar(page).getByRole("button", { name: /the song and the player$/ }).click();
   const fly = page.locator("#fly-song");
@@ -148,10 +149,10 @@ test("an open flyout follows a resize: opened at 1280, the screen turned to 375,
     .toBe(true);
 });
 
-test("opened from the capsule and back at the top, the song's flyout goes under the tray icon, not to the corner", async ({ page }) => {
+test("the open song flyout stays anchored to the queue when returning to the top", async ({ page }) => {
   await page.route("**/music/**", (r) => r.abort());
   await page.goto("/");
-  await page.evaluate(() => scrollTo(0, 3200));
+  await page.evaluate(() => scrollTo(0, document.getElementById("app")!.offsetTop + 3200));
   await expect(bar(page)).toHaveAttribute("data-state", "capsule");
   await bar(page).getByRole("button", { name: /the song and the player$/ }).click();
   const fly = page.locator("#fly-song");
@@ -159,11 +160,11 @@ test("opened from the capsule and back at the top, the song's flyout goes under 
   await page.evaluate(() => scrollTo(0, 0));
   await expect(bar(page)).toHaveAttribute("data-state", "docked");
   await waitSettled(page);
-  const tray = (await bar(page).locator("[data-tray]").boundingBox())!;
+  const queue = (await bar(page).locator("[data-np]").boundingBox())!;
   await expect
     .poll(async () => {
       const f = (await fly.boundingBox())!;
-      return Math.abs(f.x + f.width / 2 - (tray.x + tray.width / 2)) < 2 || f.x + f.width >= 1440 - 8 - 16;
+      return Math.abs(f.x + f.width / 2 - (queue.x + queue.width / 2)) < 2 || f.x + f.width >= 1440 - 8 - 16;
     })
     .toBe(true);
   expect((await fly.boundingBox())!.x).toBeGreaterThan(100);
@@ -171,7 +172,7 @@ test("opened from the capsule and back at the top, the song's flyout goes under 
 
 test("the tray icon opens no flyout of its own to the keyboard: it never says it is expanded", async ({ page }) => {
   await page.route("**/music/**", (r) => r.abort());
-  await page.goto("/");
+  await page.goto("/#app");
   const tray = bar(page).locator("[data-tray]");
   await tray.hover();
   await expect(page.locator("#fly-song")).toBeVisible();
@@ -215,7 +216,7 @@ test("Download's flyout opens for the keyboard and Tab goes on into it", async (
   await expect(page.locator("#fly-dl")).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.locator("#fly-dl a").first()).toBeFocused();
-  await expect(page.locator("#fly-dl a").first()).toHaveAttribute("href", /releases\/download\/v0\.11\.1\/featherplay-setup-0\.11\.1\.exe$/);
+  await expect(page.locator("#fly-dl a").first()).toHaveAttribute("href", release.installer!.url);
 });
 
 /** A point on the first screen's empty desk (no word, picture, control or window under it). */
@@ -226,7 +227,7 @@ async function emptyDesk(page: Page) {
     for (let y = innerHeight - 30; y > 80; y -= 20)
       for (let x = 30; x < innerWidth - 30; x += 20) {
         const e = document.elementFromPoint(x, y);
-        if (e?.closest("[data-stage]") && !e.closest(NOT)) return { x, y };
+        if (e?.closest("[data-stage], [data-opening]") && !e.closest(NOT)) return { x, y };
       }
     throw new Error("no empty desk");
   });
@@ -300,7 +301,7 @@ test("a right-click on the empty desk opens the app's menu: the arrow keys move 
   await expect(menu).toBeHidden();
 });
 
-test("the sections' icons say their names in Windows' tooltip after a rest; Escape puts it away", async ({ page }) => {
+test("the section links show their Windows tooltip after a rest; Escape puts it away", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.goto("/");
   const lyrics = bar(page).getByRole("link", { name: "Lyrics" });

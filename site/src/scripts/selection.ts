@@ -73,6 +73,19 @@ function shows(el: Element): boolean {
   return true;
 }
 
+// A moving playback bar clips the app panes before their overflow edge.
+// The overlay lives outside those panes, so it needs the same inset.
+const insets = new WeakMap<Element, number>();
+export function clipBottom(el: HTMLElement, bottom: number | null) {
+  if (bottom === null) {
+    insets.delete(el);
+    el.style.removeProperty("clip-path");
+  } else {
+    insets.set(el, bottom);
+    el.style.clipPath = `inset(0 0 ${bottom.toFixed(2)}px 0)`;
+  }
+}
+
 type Clip = { left: number; top: number; right: number; bottom: number };
 /** What an element and its ancestors leave of its text on screen (overflow other than visible clips),
  *  or null where nothing clips it. Cached per ancestor for one drawing. */
@@ -82,11 +95,15 @@ function clipOf(up: Element | null, cache: Map<Element, Clip | null>): Clip | nu
   const outer = clipOf(up.parentElement, cache);
   const cs = getComputedStyle(up);
   let clip = outer;
-  if (cs.overflowX !== "visible" || cs.overflowY !== "visible") {
+  const inset = insets.get(up);
+  if (cs.opacity === "0" || cs.visibility === "hidden") {
+    clip = { left: 0, top: 0, right: 0, bottom: 0 };
+  } else if (inset || cs.overflowX !== "visible" || cs.overflowY !== "visible") {
     const r = up.getBoundingClientRect();
+    const bottom = inset && up instanceof HTMLElement ? r.bottom - inset * r.height / (up.offsetHeight || 1) : r.bottom;
     clip = outer
-      ? { left: Math.max(r.left, outer.left), top: Math.max(r.top, outer.top), right: Math.min(r.right, outer.right), bottom: Math.min(r.bottom, outer.bottom) }
-      : { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+      ? { left: Math.max(r.left, outer.left), top: Math.max(r.top, outer.top), right: Math.min(r.right, outer.right), bottom: Math.min(bottom, outer.bottom) }
+      : { left: r.left, top: r.top, right: r.right, bottom };
   }
   cache.set(up, clip);
   return clip;
@@ -132,7 +149,8 @@ function lineBoxes(sel: Selection, kept: Kept): Box[] {
       // never taller than the line it's on, so lines don't overlap. Read once an element.
       let ink = lineOf.get(parent);
       if (ink === undefined) {
-        if (parent.closest(FLOATS) || !shows(parent)) ink = null;
+        if (parent.closest(FLOATS)) ink = null;
+        else if (!shows(parent)) continue;
         else {
           const cs = getComputedStyle(parent);
           ink = { lh: parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.3, light: inkIsLight(cs.color) };
@@ -195,7 +213,6 @@ export function bindSelection(): () => void {
   root.classList.add("sel-drawn");
 
   let frame = 0;
-  let glide = false; // this frame follows a change of selection (it may glide), not a scroll
   const fresh = (): Kept => ({ ranges: [], nodes: [], ink: new Map() });
   let kept = fresh();
 
@@ -208,11 +225,12 @@ export function bindSelection(): () => void {
     const y0 = scrollY;
     layers.forEach((layer, k) => {
       const boxes = all.filter((b) => !!b.light === (k === 1));
-      layer.dataset.glide = String(glide);
       const pieces = layer.children;
       // Gone: the pieces fade out together, then leave.
       if (!boxes.length) {
-        if (pieces.length) layer.dataset.out = "true";
+        // Clipped text has already left the screen. Fade only on deselection.
+        if (sel && !sel.isCollapsed) layer.replaceChildren();
+        else if (pieces.length) layer.dataset.out = "true";
         return;
       }
       delete layer.dataset.out;
@@ -228,46 +246,36 @@ export function bindSelection(): () => void {
       });
       while (pieces.length > boxes.length) pieces[pieces.length - 1].remove();
     });
-    glide = false;
   };
 
-  const schedule = (moving: boolean) => {
-    if (moving) glide = true;
+  const schedule = () => {
     if (!frame) frame = requestAnimationFrame(draw);
   };
   const onSelection = () => {
     kept = fresh();
-    schedule(true);
+    schedule();
   };
   const onScroll = () => {
-    if (layers.some((l) => l.children.length)) schedule(false);
+    if (kept.ranges.length || layers.some((l) => l.children.length)) schedule();
   };
-  // A resize or a theme may change the lines and the inks: read again.
-  const onResize = () => {
-    kept = fresh();
-    onScroll();
-  };
-
-  // Something moved by script rather than by the scroll (the window dragged, the story's words
-  // and window gliding): read again, if anything is drawn.
-  const onPlace = () => {
-    if (!layers.some((l) => l.children.length)) return;
-    kept = fresh();
-    schedule(false);
+  // A reflow, new theme or moving window can change line breaks and inks.
+  // Keep tracking the native range even when all its pieces are clipped.
+  const redraw = () => {
+    if (kept.ranges.length || layers.some((l) => l.children.length)) onSelection();
   };
 
   document.addEventListener("selectionchange", onSelection);
   addEventListener("scroll", onScroll, { passive: true });
-  addEventListener("resize", onResize, { passive: true });
-  addEventListener("themechange", onResize);
-  addEventListener("placechange", onPlace);
+  addEventListener("resize", redraw, { passive: true });
+  addEventListener("themechange", redraw);
+  addEventListener("placechange", redraw);
   return () => {
     cancelAnimationFrame(frame);
     document.removeEventListener("selectionchange", onSelection);
     removeEventListener("scroll", onScroll);
-    removeEventListener("resize", onResize);
-    removeEventListener("themechange", onResize);
-    removeEventListener("placechange", onPlace);
+    removeEventListener("resize", redraw);
+    removeEventListener("themechange", redraw);
+    removeEventListener("placechange", redraw);
     root.classList.remove("sel-drawn");
     for (const l of layers) l.remove();
   };

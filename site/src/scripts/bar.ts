@@ -1,6 +1,5 @@
-// The bar (Bar.astro): two states and nothing in between. `data-state` is "docked" at the top
-// of the page and "capsule" once it has moved (an observer on a sentinel 8 px down, never a
-// scroll handler). Each state is laid out by CSS alone, so whatever happens (a resize, a
+// The bar (Bar.astro): docked at the top of the page and at the desktop demo when
+// resting there. Elsewhere it becomes a capsule. Each state is laid out by CSS alone, so whatever happens (a resize, a
 // reload part-way down, reduced motion, a state changing again mid-glide) the bar at rest is
 // exactly its CSS layout. The change itself is decoration over the new layout: the parts that
 // are in both states glide from where they were (FLIP, by `translate`), the ones only in the
@@ -11,18 +10,41 @@
 // under their part, the tray icon showing and hiding the window, and the desktop's menu.
 
 import type { Player } from "../demo/player";
+import { startClock } from "./clock";
+import { bindMoves } from "./moves";
 import { currentTheme, setTheme } from "./theme";
 import { visitorMoved } from "./settled";
 
 export type BarState = "docked" | "capsule";
 
-const GLIDE_MS = 300;
-const EASE_WINDOW = "cubic-bezier(0.32, 0.72, 0, 1)";
+const GLIDE_MS = 340;
+const EASE_BAR = "cubic-bezier(.22, 1, .36, 1)";
 /** Windows: a tooltip after the pointer rests 400 ms; at once if one was showing just now. */
 const TIP_DELAY = 400;
 const TIP_RESHOW = 500;
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Each desk supplies its player, so the static pages never import the demo.
+export function startBar(player: Player | null) {
+  const bar = document.querySelector<HTMLElement>("[data-site-bar]");
+  if (bar) bindBar(bar, player);
+  // The mark answers a song starting: play after a pause, or another song while playing.
+  bindMoves(
+    player
+      ? (start) => {
+          let was = player.state.playing;
+          let song = player.state.song?.id;
+          player.subscribe((s) => {
+            if (s.playing && (!was || s.song?.id !== song)) start();
+            was = s.playing;
+            song = s.song?.id;
+          });
+        }
+      : undefined,
+  );
+  for (const el of document.querySelectorAll<HTMLElement>("[data-site-bar] [data-clock]")) startClock(el);
+}
 
 /** `player` is null on the pages without the app (method, credits, the 404): their bar has no
  *  song, tray icon or desktop menu. */
@@ -53,7 +75,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
         const dx = b.left - a.left;
         const dy = b.top - a.top;
         if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-        p.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], { duration: GLIDE_MS, easing: EASE_WINDOW });
+        p.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], { duration: GLIDE_MS, easing: EASE_BAR });
       } else if (is) {
         p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180, delay: 120, easing: "ease-out", fill: "backwards" });
       }
@@ -61,18 +83,41 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   }
 
   function setState(next: BarState, animate = true) {
-    if (next === state) return;
+    const front = next === "docked" && (!app || scrollY <= 8);
+    if (next === state && bar.hasAttribute("data-front") === front) return;
     state = next;
     hideTip();
     // A flyout the pointer opened goes with the old layout; one opened by a click, or by the
     // story's beat in the tray (data-story), stays and follows its part.
     for (const f of flyouts) if (f.matches(":popover-open") && !held.has(f) && !f.hasAttribute("data-story")) f.hidePopover();
-    relayout(() => (bar.dataset.state = next), animate);
+    relayout(() => {
+      bar.dataset.state = next;
+      bar.toggleAttribute("data-front", front);
+    }, animate);
     bar.dispatchEvent(new CustomEvent("barstate", { detail: next }));
   }
 
   // ---- Docked at the top, the capsule once the page has moved ----
   const sentinel = document.querySelector("[data-bar-sentinel]");
+  // The desktop demo has its own resting position. Dock there after a scroll,
+  // so a section link passing through it keeps the capsule the whole way.
+  const app = document.getElementById("app");
+  const phone = matchMedia("(width < 761px)");
+  const atApp = () => app && !phone.matches && Math.abs(app.getBoundingClientRect().top) <= 8;
+  const dockApp = () => {
+    if (scrollY > 8) setState(atApp() ? "docked" : "capsule", visitorMoved());
+  };
+  if (app) {
+    let timer = 0;
+    const afterMove = () => {
+      if (!phone.matches && state === "docked" && scrollY > 8 && !atApp()) setState("capsule", visitorMoved());
+      clearTimeout(timer);
+      timer = window.setTimeout(dockApp, 150);
+    };
+    addEventListener("scroll", afterMove, { passive: true });
+    addEventListener("resize", afterMove);
+    addEventListener("scrollend", dockApp);
+  }
   let first = true;
   if (sentinel && "IntersectionObserver" in window) {
     new IntersectionObserver((es) => {
@@ -85,7 +130,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
       // (data-instant, for one frame).
       const instant = first || !visitorMoved();
       if (instant) bar.toggleAttribute("data-instant", true);
-      setState(e.isIntersecting ? "docked" : "capsule", !instant);
+      setState(e.isIntersecting || atApp() ? "docked" : "capsule", !instant);
       bar.toggleAttribute("data-ready", true);
       if (instant) {
         void bar.offsetWidth;
@@ -201,7 +246,6 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   });
   /** Flyouts opened by something other than the pointer resting (kept on a state change). */
   const held = new Set<HTMLElement>();
-  const phone = matchMedia("(width < 761px)");
   const shows = (el: HTMLElement) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
   /** Where a part rests in its layout: its box less the glide it may be in the middle of. */
   const restRect = (el: HTMLElement) => {
@@ -366,9 +410,20 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   // back as soon as it moves up. Never while one of its flyouts is open or it holds focus.
   // (The attribute moves it only on a phone, by CSS: elsewhere it is inert.) ----
   let lastY = scrollY;
+  let width = innerWidth;
+  // Reflow can move the page under the same paragraph. Keep the controls
+  // available across that change, including the scroll event it produces.
+  const resetWidth = () => {
+    if (width === innerWidth) return;
+    width = innerWidth;
+    lastY = scrollY;
+    bar.removeAttribute("data-tucked");
+  };
+  addEventListener("resize", resetWidth);
   addEventListener(
     "scroll",
     () => {
+      resetWidth();
       const dy = scrollY - lastY;
       if (Math.abs(dy) < 8) return;
       lastY = scrollY;
@@ -398,6 +453,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   bar.querySelector("[data-show-window]")?.addEventListener("click", () => {
     player.restore();
     songFly.hidePopover();
+    if (app && Math.abs(app.getBoundingClientRect().top) > 8) location.hash = "app";
   });
 
   // ---- The song: the capsule's cover and name, the queue's current row ----
@@ -424,7 +480,7 @@ export function bindBar(bar: HTMLElement, player: Player | null): { readonly sta
   // read-aloud.
   const NOT_EMPTY =
     "a, button, input, textarea, select, label, summary, p, h1, h2, h3, h4, li, dt, dd, td, th, img, svg, figure, [data-window], [data-site-bar], [popover], [data-piece], [role]";
-  const empty = (t: EventTarget | null) => t instanceof Element && !!t.closest("[data-stage]") && !t.closest(NOT_EMPTY);
+  const empty = (t: EventTarget | null) => t instanceof Element && !!t.closest("[data-stage], [data-opening]") && !t.closest(NOT_EMPTY);
   const openCtx = (x: number, y: number) => {
     const play = ctx.querySelector("[data-ctx-play]");
     if (play) play.textContent = player.state.playing ? "Pause" : "Play";

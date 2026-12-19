@@ -1,16 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { downloadOptions, linuxPackages, release, sizeLabel } from "../src/data/release";
+import { release } from "../src/data/release";
 import { laidOut } from "./helpers";
 import { opening } from "./set";
 
 // The questions, the download and the footer (Questions.astro, DownloadSection.astro,
-// SiteFooter.astro), and the words the site shares with the README.
+// SiteFooter.astro). Static copy and download links are checked in content.spec.ts.
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const faq = (page: Page) => page.locator("#questions");
 const summary = (page: Page, q: string | RegExp) => faq(page).locator("summary", { hasText: q });
-/** Apostrophes as the README writes them, spaces as one. */
-const plain = (s: string) => s.replace(/’/g, "'").replace(/\s+/g, " ");
 
 test("the questions people ask, in three groups, before the download", async ({ page }) => {
   await page.goto("/");
@@ -175,87 +173,6 @@ test("the footer's unofficial notice opens the answer to \"Is featherplay offici
   await expect.poll(async () => Math.round((await page.locator("#official").boundingBox())!.y)).toBeLessThan(240);
 });
 
-// The site says what the repo's README says. Closed answers are in the HTML: textContent.
-test("the questions and the sections say what the README says", async ({ page }) => {
-  await page.goto("/");
-  const text = async (sel: string) => plain(await page.locator(sel).evaluate((el) => el.textContent!));
-  const q = await text("#questions");
-  for (const t of [
-    "doesn't read your password; the code is open",
-    "Use Microsoft Edge, Use Google Chrome, Use Brave or Use Vivaldi",
-    "another channel of Chrome, Edge or Brave, or Yandex Browser",
-    "Sign out",
-    "ListenBrainz token",
-    "experimental Linux build",
-    "Linux has no sign-in window",
-    "on Linux in your desktop's keyring",
-    "Look up YouTube directly in Settings > Playback",
-    "then close the browser",
-    "its entry for starting when you sign in",
-    "title, artist, album and length",
-    "only while lyrics are on screen",
-    "first four characters of a hash",
-    "through the Discord app on your own PC",
-    "SHA256",
-    "at most once a day",
-    "Without signing in, featherplay searches",
-    "Opus",
-    "Settings > Sound > Streaming quality",
-    "Settings > Local API",
-    "port 9863",
-    "type browse in its filter",
-    "right-click the browse request",
-    "a .deb (Ubuntu, Debian), an .rpm (Fedora)",
-    "featherplay's own title bar",
-    "Only the song, position, play or pause",
-    "DLNA",
-  ]) {
-    expect(q, t).toContain(t);
-  }
-  expect(q).not.toContain("There's no macOS or Linux version");
-  expect(q).not.toContain("the services you turn on, nothing else");
-  // Signing in in a browser: the browser closed by the visitor, then the session read.
-  expect(q).toContain("Once it has closed, featherplay opens that profile again without a window");
-  const kept = await text("#kept");
-  expect(kept).toContain("remember");
-  expect(kept).toContain("clears after a minute");
-  for (const t of ["Listen together", "Play on speakers", "Playlist tools", "Listening filters"]) {
-    expect(kept, t).toContain(t);
-  }
-  const lyrics = await text("#lyrics");
-  expect(lyrics).toContain("by tapping");
-  expect(lyrics).toContain("karaoke");
-  const yours = await text("#yours");
-  expect(yours).toContain("Bars or Line visualizer");
-  expect(yours).toContain("80% to 150% zoom");
-  expect(yours).toContain("High contrast");
-  const out = await text("[data-out]");
-  expect(out.toLowerCase()).toContain("small relay for listen together");
-  expect(out).toContain("your own browser, which you close when you're in");
-});
-
-test("the download card: the version, Windows 10 and 11, each way to get it with its size", async ({ page }) => {
-  await page.goto("/");
-  const card = page.locator("[data-download-card]");
-  await expect(card.locator("[data-version]")).toHaveText(release.version);
-  await expect(card).toContainText("Windows 10 and 11, 64-bit");
-  const options = downloadOptions();
-  const rows = card.locator("[data-download-option]");
-  await expect(rows).toHaveCount(options.length);
-  for (const [i, o] of options.entries()) {
-    const row = rows.nth(i);
-    await expect(row).toHaveAttribute("data-download-option", o.id);
-    await expect(row.locator("[data-size]")).toHaveText(sizeLabel(o.file).replace(" ", " "));
-    const link = row.getByRole("link", { name: o.action });
-    await expect(link).toHaveAttribute("href", o.file.url);
-    if (o.primary) await expect(link).not.toHaveClass(/tonal/);
-    else await expect(link).toHaveClass(/tonal/);
-    await expect(row).toContainText(o.file.name);
-  }
-  await expect(card.locator('[data-download-option="installer"]')).toContainText(/recommended/i);
-  await expect(page.locator("#download").getByRole("link", { name: /all releases and checksums/i })).toHaveAttribute("href", release.url);
-});
-
 test("the first-run notes sit in the card side by side, each with its mark", async ({ page }) => {
   await page.goto("/");
   const notes = page.locator("[data-download-card] [data-first-run] .fr");
@@ -266,30 +183,6 @@ test("the first-run notes sit in the card side by side, each with its mark", asy
   await notes.nth(0).scrollIntoViewIfNeeded();
   const [a, b] = [(await notes.nth(0).boundingBox())!, (await notes.nth(1).boundingBox())!];
   expect(Math.abs(a.y - b.y)).toBeLessThan(2);
-});
-
-test("Linux has its own row outside the Windows card: experimental, the AppImage, the rest pointed to", async ({ page }) => {
-  await page.goto("/");
-  const linux = page.locator("#download [data-download-linux]");
-  expect(await linux.evaluate((el) => !!el.closest("[data-download-card]"))).toBe(false);
-  await expect(linux).toContainText("Also for Linux, experimental");
-  const appImage = release.linux!.appImage;
-  const get = linux.getByRole("link", { name: "Download the AppImage" });
-  await expect(get).toHaveAttribute("href", appImage.url);
-  await expect(get).toHaveClass(/tonal/);
-  await expect(linux).toContainText(appImage.name);
-  await expect(linux.getByRole("link", { name: "release page" })).toHaveAttribute("href", release.linux!.page);
-  await expect(linux.getByRole("link", { name: "README" })).toHaveAttribute("href", "https://github.com/candygoogy/featherplay#linux-experimental");
-  await expect(linux).toContainText("glibc 2.35");
-  // The packages, once the release has them (release.ts's deb and rpm), link straight to
-  // their files; until then the row names none.
-  const packages = linuxPackages(release.linux!);
-  await expect(linux.locator("[data-package]")).toHaveCount(packages.length);
-  for (const p of packages) {
-    await expect(linux.getByRole("link", { name: p.label, exact: true })).toHaveAttribute("href", p.file.url);
-    await expect(linux).toContainText(`the ${p.label} for ${p.systems}`);
-  }
-  if (packages.length === 0) await expect(linux).not.toContainText(".deb");
 });
 
 test("the footer: its link columns, the unofficial line, the version and what it runs on; the music credits only as a link", async ({ page }) => {
@@ -320,9 +213,11 @@ test("the footer: its link columns, the unofficial line, the version and what it
     await expect(footer.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
   }
   await expect(footer).toContainText("Free and unofficial");
-  await expect(footer).toContainText(`Version ${release.version}`);
-  await expect(footer).toContainText("Windows 10 and 11, 64-bit");
-  await expect(footer).toContainText("Linux (experimental), glibc 2.35+");
+  await expect(footer.getByRole("link", { name: `Version ${release.version}` })).toHaveAttribute("href", release.url);
+  await expect(footer).toContainText("Windows and Linux (experimental)");
+  await footer.scrollIntoViewIfNeeded();
+  await expect(footer.locator("[data-note='end']")).toHaveClass(/written/);
+  await expect(page.locator("[data-note='end']")).toHaveCount(1);
   for (const id of ["download", "kept", "light", "lyrics", "yours", "questions", "official", "connects", "uninstall", "privacy", "from-pear"]) {
     await expect(page.locator(`#${id}`)).toHaveCount(1);
   }
@@ -340,16 +235,6 @@ test("the first screen's credit line links to the full credits, at the song play
   await expect(page.locator(`[id="${opening.id}"]`)).toContainText(opening.title);
 });
 
-test('the page never says "Ads" or offers to download music', async ({ page }) => {
-  for (const path of ["/", "/method"]) {
-    await page.goto(path);
-    const text = await page.evaluate(() => document.body.innerText);
-    expect(text).not.toMatch(/\bads?\b/i);
-    expect(text).not.toMatch(/ad[- ]?block/i);
-    expect(text).not.toMatch(/download (the |your )?(music|songs?|tracks?)/i);
-  }
-});
-
 test("the questions' index stays in view beside them and marks the group being read", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -362,17 +247,89 @@ test("the questions' index stays in view beside them and marks the group being r
   await expect(index.locator('a[aria-current="true"]')).toHaveText("Your account");
 });
 
-test("on a phone the download card leaves out the cropped app, and the footer what the page above already says", async ({ page }) => {
+test("the phone footer opens a link group from the keyboard and keeps desktop links available", async ({ page, browserName }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/#download");
   const foot = page.locator("footer");
-  await expect(page.locator(".dl-shot")).toBeHidden();
-  await expect(foot.getByRole("heading", { name: "Product" })).toBeHidden();
-  await expect(foot.getByText("Windows 10 and 11, 64-bit")).toBeHidden();
-  await expect(foot.getByRole("heading", { name: "Legal" })).toBeVisible();
-  // A desktop keeps them all.
+  const nav = foot.getByRole("navigation");
+  const product = nav.getByRole("button", { name: "Product" });
+  await expect(nav.getByRole("button")).toHaveCount(4);
+  await expect(nav.getByRole("link")).toHaveCount(0);
+  await expect(foot.getByRole("link", { name: `Version ${release.version}` })).toBeVisible();
+  await product.focus();
+  await page.keyboard.press("Enter");
+  await expect(product).toHaveAttribute("aria-expanded", "true");
+  await expect(nav.getByRole("link", { name: "Features" })).toHaveAttribute("href", "/#kept");
+  await expect(product).toBeFocused();
+  // This WebKit port tabs between form controls, skipping even plain links.
+  if (browserName !== "webkit") {
+    await page.keyboard.press("Tab");
+    await expect(nav.getByRole("link", { name: "Download" })).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+  }
+  await page.keyboard.press("Space");
+  await expect(product).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.getByRole("link")).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(nav.getByRole("button")).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Features" })).toBeVisible();
+});
+
+test("the closing record fits beside the phone heading and follows the song on desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#download");
+  const { gap, overlap } = await page.locator("[data-download-card]").evaluate((card) => {
+    const record = card.querySelector(".dl-shot .sleeve")!.getBoundingClientRect();
+    const heading = card.querySelector("#download-title")!.getBoundingClientRect();
+    return { gap: record.left - heading.right, overlap: heading.bottom - record.top };
+  });
+  expect(gap).toBeGreaterThan(0);
+  expect(overlap).toBeGreaterThan(0);
+  // The download sleeve follows a song change on desktop.
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".dl-shot")).toBeVisible();
-  await expect(foot.getByRole("heading", { name: "Product" })).toBeVisible();
-  await expect(foot.getByText("Windows 10 and 11, 64-bit")).toBeVisible();
+  await page.keyboard.press("2");
+  await expect(page.locator(".dl-shot [data-bind=cover]").first()).toHaveAttribute("src", (await page.locator(".pick img").nth(1).getAttribute("src"))!);
+});
+
+test("a phone can copy the canonical download link without a share sheet", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: undefined });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (url: string) => { document.body.dataset.copied = url; } } });
+  });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/#download");
+  await page.getByRole("button", { name: "Copy download link" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-copied", "https://featherplay.candygoogy.dev/#download");
+  await expect(page.locator("[data-send]")).toHaveText("Link copied");
+});
+
+test("dismissing the share sheet leaves a phone ready to share again", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: async ({ url }: ShareData) => {
+      document.body.dataset.shared = url;
+      throw new DOMException("Dismissed", "AbortError");
+    } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#download");
+  const send = page.getByRole("button", { name: "Send yourself the link" });
+  await send.click();
+  await expect(page.locator("body")).toHaveAttribute("data-shared", "https://featherplay.candygoogy.dev/#download");
+  await expect(send).toBeVisible();
+});
+
+test("when the clipboard is blocked the link can still be selected on a small phone", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", { value: undefined });
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/#download");
+  await page.getByRole("button", { name: "Copy download link" }).click();
+  const link = page.getByRole("textbox", { name: "Download link" });
+  await expect(link).toHaveValue("https://featherplay.candygoogy.dev/#download");
+  await expect(link).toBeFocused();
+  expect(await link.evaluate((el: HTMLInputElement) => el.selectionEnd === el.value.length && el.selectionStart === 0)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

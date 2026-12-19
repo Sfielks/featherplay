@@ -1,9 +1,8 @@
 ---
-// The footer: one frosted panel in the docked bar's material (the page opens with a frosted bar
-// and closes with its sibling), five columns (featherplay and what it runs on, then Product,
-// Project, Help, Legal), then, under a hairline, one line of small print and the way back up.
-// The frost is painted: only the still desk lies behind it. No large name. Outside links from
-// src/data/links.ts.
+// The last waveform echoes the opening track. The home page supplies the
+// handwritten sign-off, so other pages don't need to load the extra font.
+import { demoStart } from "../data/songs";
+import { wavePath } from "../sets/free/peaks";
 import { release } from "../data/release";
 import { links } from "../data/links";
 import Logo from "./Logo.astro";
@@ -55,23 +54,32 @@ const groups = [
 
 <footer class="foot">
   <div class="frame">
-    <div class="foot-panel">
+    <div class="foot-panel glass">
+      <div class="sign-off" aria-hidden="true">
+        <svg viewBox="0 0 560 100" preserveAspectRatio="none">
+          <path d={wavePath(demoStart.songId)} stroke="currentColor" stroke-width="2.25" stroke-linecap="round" />
+        </svg>
+        <slot />
+      </div>
       <div class="foot-cols">
-        <div class="fgroup about">
-          <h2 id="foot-about"><Logo size={18} />featherplay</h2>
-          <ul aria-labelledby="foot-about">
-            <li>Version {release.version}</li>
-            <li>Windows 10 and 11, 64-bit</li>
-            <li>Linux (experimental), glibc 2.35+</li>
-            <li>Free and open source</li>
-          </ul>
+        <div class="about">
+          <h2><Logo size={32} />featherplay</h2>
+          <p>Free and open source.<br />Windows and Linux (experimental).</p>
+          <a class="fl version" href={release.url} aria-label={`Version ${release.version}`}>
+            <span class="version-label">Version </span>{release.version}<span aria-hidden="true">↗</span>
+          </a>
         </div>
         <nav class="foot-links" aria-label="More from featherplay">
           {
             groups.map((g) => (
               <div class="fgroup">
-                <h2 id={g.id}>{g.title}</h2>
-                <ul aria-labelledby={g.id}>
+                <h2 id={g.id}>
+                  <span>{g.title}</span>
+                  <button type="button" aria-controls={`${g.id}-links`} aria-expanded="false" hidden>
+                    {g.title}<span class="toggle" aria-hidden="true"></span>
+                  </button>
+                </h2>
+                <ul id={`${g.id}-links`} aria-labelledby={g.id}>
                   {g.items.map((l) => (
                     <li>
                       <a class="fl" href={l.href}>
@@ -86,12 +94,10 @@ const groups = [
         </nav>
       </div>
       <div class="foot-legal">
-        <ul class="foot-fine">
-          <li>© 2026&nbsp;<a class="fl" href={links.author}>candygoogy</a></li>
-          <li>Free and unofficial. Not made by or affiliated with Google or YouTube.</li>
-          <li><a class="fl" href="/#privacy">Privacy</a></li>
-        </ul>
-        <a class="to-top" href="#top">
+        <span>© 2026&nbsp;<a class="fl" href={links.author}>candygoogy</a></span>
+        <p>Free and unofficial. Not made by or affiliated with Google or YouTube.</p>
+        <a class="fl" href="/#privacy">Privacy</a>
+        <a class="to-top" href="#top" aria-label="Back to top">
           <span class="to-top-words">Back to top</span>
           <span class="to-top-key" aria-hidden="true">
             <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.75 7.5 8 3.25l4.25 4.25"></path></svg>
@@ -104,64 +110,107 @@ const groups = [
 
 <style>
   .foot {
-    position: relative;
-    margin-top: var(--s8);
-    padding-bottom: var(--s7);
+    --ink2: light-dark(#39485f, #c0cbdf);
+    --ink3: light-dark(#4a5970, #abbad0);
+    --accent-ink: light-dark(#345a91, #bed7ff);
+    --rule: light-dark(#13295033, #c7ddff36);
+    margin-top: clamp(4rem, 7vw, 7rem);
+    padding-bottom: clamp(1.25rem, 3vw, 3rem);
   }
   .foot-panel {
-    position: relative;
-    isolation: isolate;
-    overflow: hidden;
+    --mat: light-dark(#f8faff, #151f30);
     border-radius: var(--r-float);
-    /* Painted (the still desk is all that passes under it): the capsule's denser tint. */
-    background: var(--pane-hl), var(--mat-capsule);
-    box-shadow: var(--pane-edge), var(--pane-rim);
+    padding: var(--panel-pad) var(--panel-pad) 0;
   }
-  .foot-panel::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background: var(--grain) 0 0 / 96px;
-    opacity: var(--pane-grain);
-    pointer-events: none;
+  .sign-off {
+    display: flex;
+    align-items: center;
+    gap: var(--s6);
+    min-height: 2.5rem;
+    margin-bottom: clamp(2rem, 3vw, 2.75rem);
+    color: var(--accent-ink);
+  }
+  .sign-off svg {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 2.25rem;
+    opacity: .73;
+  }
+  .sign-off :global(.hand) {
+    position: static;
+    color: inherit;
+    font-size: clamp(1.875rem, 2.55vw, 2.5rem);
+  }
+  /* Keep the observer's box square. A rotated box can round just under
+     full intersection, leaving the lettering permanently clipped. */
+  .sign-off :global(.hand > span) {
+    rotate: -2deg;
+  }
+  /* Reserve the note's place while its font and position are checked. */
+  :global(:root.js) .sign-off :global(.hand:not([data-judged], .note-off)) {
+    display: flex;
+    visibility: hidden;
   }
   .foot-cols {
     display: grid;
-    grid-template-columns: minmax(0, 1.3fr) repeat(4, minmax(0, 1fr));
-    gap: var(--s7) var(--s6);
-    align-items: start;
-    padding: var(--s7) var(--panel-pad);
+    grid-template-columns: minmax(0, 27fr) minmax(0, 70fr);
+    gap: 3%;
+    padding-bottom: clamp(2rem, 3vw, 3rem);
+  }
+  .about h2 {
+    display: flex;
+    align-items: center;
+    gap: .25em;
+    font-size: clamp(1.875rem, 2.65vw, 2.5rem);
+    line-height: 1.1;
+    letter-spacing: -.055em;
+    font-weight: 800;
+  }
+  .about p {
+    margin-top: var(--s4);
+    font-size: .9375rem;
+    line-height: 1.65;
+    color: var(--ink2);
+  }
+  .about .version {
+    display: inline-flex;
+    align-items: center;
+    gap: .3em;
+    margin-top: var(--s4);
+    font-size: .9375rem;
+    color: var(--accent-ink);
+    font-weight: var(--fw-bold);
   }
   .foot-links {
     display: grid;
-    grid-column: 2 / 6;
-    grid-template-columns: subgrid;
-    row-gap: var(--s7);
+    grid-template-columns: .94fr 1.16fr 1.04fr 1fr;
+    column-gap: 4%;
   }
   .fgroup h2 {
     display: flex;
     align-items: center;
     gap: var(--s2);
     margin-bottom: var(--s3);
-    font-size: var(--fs-text);
+    font-size: 1.125rem;
     font-weight: var(--fw-bold);
     letter-spacing: 0;
     line-height: 1.3;
   }
+  .fgroup button { display: none; }
   .fgroup ul {
     display: grid;
     margin: 0;
     padding: 0;
     list-style: none;
-    font-size: var(--fs-small);
+    font-size: .9375rem;
     font-weight: var(--fw-medium);
     line-height: 1.35;
   }
   .fgroup li {
     display: flex;
     align-items: center;
-    min-height: 32px;
+    min-height: 34px;
     color: var(--ink2);
   }
   /* A footer link: second-level ink; on hover full ink and an underline that draws in from
@@ -183,42 +232,26 @@ const groups = [
     outline-offset: 4px;
   }
   @media (pointer: coarse) {
-    .fgroup li {
+    .fgroup a {
+      display: flex;
+      align-items: center;
       min-height: 44px;
     }
   }
-  /* The small print: one quiet line under a hairline, its parts set apart by a dot, and the
-     way back up at its end: its words and a round key of the page's glass with an arrow.
-     Pointed at, the words brighten, the key takes a tonal tint and its arrow leaves by the top as a second
-     one comes up from under it (the key clips them); pressed, the key gives as the page's buttons do. */
   .foot-legal {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--s3) var(--s6);
-    margin-inline: var(--panel-pad);
+    gap: var(--s2) var(--s5);
     padding-block: var(--s4);
-    border-top: 1px solid var(--hairline);
+    border-top: 1px solid var(--rule);
     font-size: var(--fs-small);
     font-weight: var(--fw-medium);
     line-height: 1.5;
-  }
-  .foot-fine {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s1) 0;
-    margin: 0;
-    padding: 0;
-    list-style: none;
     color: var(--ink3);
   }
-  .foot-fine li + li::before {
-    content: "·";
-    margin-inline: var(--s3);
-  }
   .to-top {
+    margin-left: auto;
     display: inline-flex;
     align-items: center;
     gap: var(--s3);
@@ -230,114 +263,113 @@ const groups = [
     transition: color var(--t-hover) ease;
   }
   .to-top-key {
-    display: block;
-    flex: none;
-    width: 2.25rem;
-    height: 2.25rem;
-    padding: 10px;
-    border-radius: 50%;
-    /* A key of the page's glass, as the media keys are: lit along its top, a rim, resting on
-       the panel; pointed at, it lights up (nothing moves), and pressed it goes in. */
-    background: var(--pane-hl) var(--mat-fly);
-    box-shadow: var(--pane-edge), var(--pane-rim), var(--pane-contact);
-    color: var(--ink2);
-    transition:
-      background-color var(--t-hover) ease,
-      color var(--t-hover) ease,
-      scale var(--t-release) var(--spring-release);
+    display: flex;
+    transition: translate var(--t-small) var(--ease-out);
   }
-  .to-top-key svg {
-    display: block;
-  }
-  .to-top:hover,
-  .to-top:focus-visible {
+  .to-top:is(:hover, :focus-visible) {
     color: var(--text);
   }
-  .to-top:hover .to-top-key,
-  .to-top:focus-visible .to-top-key {
-    background-color: color-mix(in srgb, var(--text) 12%, var(--mat-fly));
-    color: var(--text);
+  .to-top:is(:hover, :focus-visible) .to-top-key {
+    translate: 0 -3px;
   }
-  .to-top:active .to-top-key {
-    background-color: color-mix(in srgb, var(--text) 14%, var(--mat-fly));
-    scale: var(--press-scale);
-    transition-duration: var(--t-hover), var(--t-hover), var(--t-press);
-  }
-  .to-top:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--r-pill);
-  }
-  @media (forced-colors: active) {
-    .to-top-key {
-      border: 1px solid ButtonText;
-    }
+  .to-top:focus-visible { outline-offset: 4px; }
+
+  @media (761px <= width < 1240px) {
+    .foot-links { grid-template-columns: .87fr 1.15fr 1.05fr 1fr; column-gap: 3%; }
+    .fgroup ul { font-size: .875rem; }
   }
   @media (width < 1100px) {
     .foot-cols {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: 1fr;
+      gap: var(--s6);
     }
     .about {
-      grid-column: 1 / -1;
-    }
-    .about ul {
       display: flex;
+      gap: var(--s5);
+      align-items: center;
       flex-wrap: wrap;
-      column-gap: var(--s5);
     }
-    .foot-links {
-      grid-column: 1 / -1;
-    }
+    .about p, .about .version { margin-top: 0; }
+    .about .version { margin-left: auto; }
   }
-  @media (width < 640px) {
-    .foot-cols {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    /* Legal alone on its row: across the width, its four links in the two columns above. */
-    .foot-links > .fgroup:last-child {
-      grid-column: 1 / -1;
-    }
-    .foot-links > .fgroup:last-child ul {
-      grid-template-rows: repeat(2, auto);
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-auto-flow: column;
-      column-gap: var(--s6);
-    }
-    /* A phone: the sentence, whose it is and Privacy, then Back to top on a row of its own,
-       its words with its key as on a desktop (a bare round key alone at the row's end read as
-       a stray control). */
-    .foot-legal {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: var(--s4);
-    }
-    .foot-fine {
-      flex: 1;
-      min-width: 0;
-      row-gap: var(--s2);
-    }
-    .foot-fine li:nth-child(2) {
-      flex-basis: 100%;
-      order: -1;
-    }
-    .foot-fine li + li:nth-child(2)::before {
-      content: none;
-    }
+  @media (width < 1020px) {
+    .foot-legal { gap: var(--s2) var(--s4); padding-block: var(--s4); }
+    .foot-legal p { order: -1; width: 100%; }
+    .to-top { gap: var(--s1); }
   }
-  /* A phone: what it runs on is said by the Download card just above, so featherplay's
-     column keeps its version and that it is free, on one line (the wider screens' row); Product's links lead back up
-     the page the visitor has just read, so they go; the groups sit closer. */
   @media (width < 761px) {
-    .foot-cols {
-      row-gap: var(--s6);
-      padding-block: var(--s6) var(--s5);
+    .foot { margin-top: var(--s7); }
+    .foot-panel {
+      padding: var(--s5) clamp(1rem, 5vw, 2rem) 0;
+      border-radius: 1.25rem;
     }
-    .foot-links {
-      row-gap: var(--s5);
+    .sign-off {
+      flex-direction: column;
+      gap: var(--s3);
+      margin-bottom: var(--s5);
+      min-height: 0;
     }
-    .about li:nth-child(2),
-    .about li:nth-child(3),
-    .foot-links > .fgroup:first-child {
-      display: none;
+    .sign-off svg { height: 1.375rem; }
+    .sign-off :global(.hand) {
+      font-size: clamp(1.25rem, 6.4vw, 1.875rem);
+      white-space: normal;
+      text-align: center;
+    }
+    .foot-cols { gap: var(--s3); padding-bottom: 0; }
+    .about { gap: var(--s2); }
+    .about h2 { font-size: clamp(1.375rem, 6vw, 1.75rem); }
+    .about :global(.logo) { width: 1em; height: 1em; }
+    .about p, .version-label { display: none; }
+    .about .version { min-height: 44px; font-size: .875rem; }
+    .foot-links { grid-template-columns: 1fr; }
+    .fgroup { border-top: 1px solid var(--rule); }
+    .fgroup h2 { margin: 0; font-size: var(--fs-text); }
+    .fgroup h2 > span { padding-block: var(--s4); }
+    .fgroup h2:has(button:not([hidden])) > span,
+    .fgroup:has(button:not([hidden])[aria-expanded="false"]) ul { display: none; }
+    .fgroup button:not([hidden]) {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      min-height: 3.375rem;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
+    .toggle {
+      display: grid;
+      place-items: center;
+      width: 1.25rem;
+      color: var(--accent-ink);
+    }
+    .toggle::before, .toggle::after {
+      content: "";
+      grid-area: 1 / 1;
+      width: .875rem;
+      height: 2px;
+      background: currentColor;
+      border-radius: 2px;
+    }
+    .toggle::after {
+      rotate: 90deg;
+      transition: rotate var(--t-small) var(--ease-out);
+    }
+    [aria-expanded="true"] .toggle::after { rotate: 0deg; }
+    .fgroup ul { padding-bottom: var(--s3); }
+    .fgroup a { display: flex; align-items: center; min-height: 44px; }
+    .fgroup button:is(:hover, :focus-visible) { color: var(--accent-ink); }
+    .foot-legal {
+      gap: var(--s2);
+      padding-bottom: var(--s2);
+      font-size: .8125rem;
+    }
+    .to-top { justify-content: center; width: 44px; }
+    .to-top-words { display: none; }
+    .to-top-key {
+      padding: var(--s2);
+      border-radius: 50%;
+      background: var(--rule);
     }
   }
 </style>

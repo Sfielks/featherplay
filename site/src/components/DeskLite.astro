@@ -1,10 +1,11 @@
 ---
-// The desk on the pages without the app (/method, /credits, the 404): the same frosted sheet as
+// The desk on the pages without the app (/method, /credits, /join, the 404): the same frosted sheet as
 // the home page's (Desk.astro) for almost nothing. The field is drawn by CSS gradients in its
 // shape (the lit corner, a weaker light along the top right, the low rise from the lower right,
 // deep behind the words), each with a long tail of stops so no ring shows; the grain is the
 // tile the bar already loads. The tones are the opening song's, by the same rule, so the site
 // looks the same wherever one arrives. Still: nothing moves.
+import "../styles/inner.css";
 import { deskTones } from "../data/desk";
 import { demoStart, songById } from "../data/songs";
 
@@ -23,6 +24,11 @@ const style = [
 ---
 
 <div class="desk-lite" style={style} aria-hidden="true"></div>
+
+<script>
+  import { startBar } from "../scripts/bar";
+  startBar(null);
+</script>
 
 <style>
   /* Behind the page, fixed to the window, as the home page's desk. */

@@ -43,6 +43,8 @@ describe("settling", () => {
     expect(settleTarget(0.66, 1)).toBe(HOLDS[2]);
   });
   it("goes back from a nudge just past a hold, forward from one just before the next", () => {
+    expect(settleTarget(40 / 2400, 1)).toBe(0);
+    expect(settleTarget(120 / 2400, 1)).toBe(HOLDS[0]);
     expect(settleTarget(0.275, 1)).toBe(HOLDS[0]);
     expect(settleTarget(0.495, -1)).toBe(HOLDS[1]);
   });

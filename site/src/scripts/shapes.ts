@@ -96,7 +96,7 @@ export async function startShapes(player: Player): Promise<void> {
     steps.toggleAttribute("data-lifted", true);
     const w = block.offsetWidth;
     const h = block.offsetHeight;
-    const st = steps.getBoundingClientRect();
+    const origin = block.getBoundingClientRect();
     const f = first.getBoundingClientRect();
     // At the window's right edge (its notes lean on its left, towards the words), below any
     // note that would be in the way.
@@ -111,8 +111,8 @@ export async function startShapes(player: Player): Promise<void> {
       steps.removeAttribute("data-lifted");
       return;
     }
-    block.style.left = `${Math.round(left - st.left)}px`;
-    block.style.top = `${Math.round(top - st.top)}px`;
+    block.style.left = `${Math.round(left - origin.left)}px`;
+    block.style.top = `${Math.round(top - origin.top)}px`;
   };
   let liftFrame = 0;
   const relift = () => {

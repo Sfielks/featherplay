@@ -50,8 +50,6 @@ export type WindowController = {
   /** The tray icon's centre (or the capsule's song), in the pin's coordinates. */
   trayPoint(): { x: number; y: number };
   onLayout(fn: () => void): void;
-  /** The first screen's arrival: the window opens from the tray, after `delay` ms. */
-  arrive(delay: number): void;
   /** Which of the two shapes the size the page gives it is: narrow up to 860 px of the app's
    *  own (a phone's, src/scripts/first-math.ts narrowFit), whole above. */
   readonly natural: Shape;
@@ -144,18 +142,12 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
 
   // ---- Geometry ----
   const pinRect = () => pin.getBoundingClientRect();
-  /** Where the pin's top is at rest, from the top of the page: the stage's, which never sticks
-   *  (the pin itself does while the story holds it). */
-  const pinHome = () => {
-    const stage = pin.parentElement ?? pin;
-    return stage.getBoundingClientRect().top + scrollY;
-  };
-  /** The first screen's viewport below the docked bar, in the pin's coordinates: wherever the
+  /** The app section’s viewport below the docked bar, in the pin's coordinates: wherever the
    *  page is scrolled, a dragged or maximised window stays on the first screen (it never comes
    *  down over the sections after it). */
   const viewportBox = (): Box => {
     const vw = document.documentElement.clientWidth;
-    return { x: -pinRect().left, y: BAR - pinHome(), w: vw, h: innerHeight - BAR };
+    return { x: -pinRect().left, y: BAR, w: vw, h: innerHeight - BAR };
   };
   /** The room a snapped window takes: a half of the screen under the bar, or all of it. */
   const snapBox = (to: Side | "max"): Box => {
@@ -330,8 +322,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
   const settle = (ms = 0) => {
     if (driven) return;
     const f = minimised ? trayFrame(rested()) : rested();
-    // Laid out again with nothing changed (the fonts arriving, say): whatever is under way (the
-    // arrival's opening) goes on.
+    // A font finishing loading can request a layout without changing the box.
     const same = (["x", "y", "s", "w", "h", "o"] as const).every((k) => Math.abs(f[k] - shown[k]) < 0.01);
     if (!ms && same && el.style.transform) return;
     if (ms) glide(f, ms);
@@ -354,7 +345,7 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
     // rest, not as the pinned stage shows it now). On a phone the slot itself is sized in small
     // viewport units (Stage.astro), so a toolbar showing and hiding never resizes the window.
     const vw = document.documentElement.clientWidth;
-    const room = desk.matches ? innerHeight - (pinHome() + slotOff.y) - 8 : s.height;
+    const room = desk.matches ? innerHeight - slotOff.y - 8 : s.height;
     const box: Box = { x: slotOff.x, y: slotOff.y, w: Math.min(s.width, vw), h: Math.max(1, Math.min(s.height, room)) };
     // The first screen's composition decides the app's size (src/scripts/first.ts: the room is
     // the window); stacked, the first screen's own rule; elsewhere the general one.
@@ -931,20 +922,6 @@ export function bindWindow(el: HTMLElement, player: Player): WindowController {
       if (maxed) markMax(false);
       waiting = false;
       layout(MAX_MS);
-    },
-    arrive(delay) {
-      if (reduced() || driven || minimised || maxed || tile) return;
-      // Drawn invisibly first (it never freezes), then from 0.9 by its top right, the tray's
-      // side, in 240 ms on the window curve.
-      const to = shown;
-      const from = { ...to, s: to.s * 0.9, x: to.x + to.w * to.s * 0.1, o: 0 };
-      el.animate(
-        [
-          { transform: tf(from, slotOff), opacity: 0 },
-          { transform: tf(to, slotOff), opacity: 1 },
-        ],
-        { duration: 240, delay, easing: EASE_WINDOW, fill: "backwards" },
-      );
     },
   };
   ready(controller);

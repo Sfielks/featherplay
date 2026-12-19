@@ -194,10 +194,8 @@ Make one commit with these changes, and push it after publishing (step 5):
 - `site/src/data/release.ts`: `version`, and each file's size in bytes, from the draft. The
   first release with the `.deb` and `.rpm` also sets `deb` and `rpm` there (null until then),
   which brings their links into the Linux row.
-- The site tests that pin the version and sizes: `site/tests/unit/data.test.ts`,
-  `site/tests/seo.spec.ts`, `site/tests/numbers.spec.ts` (the portable exe's size) and
-  `site/tests/bar.spec.ts` (the Download flyout's link, written as a regular expression:
-  `v0\.4\.2`, so a search for the plain version misses it).
+- Update the independent version and size checks in `site/tests/unit/data.test.ts`. The
+  browser tests read the expected download links, sizes and metadata from `site/src/data/release.ts`.
 
 Check the site:
 

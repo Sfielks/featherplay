@@ -42,6 +42,7 @@ export function problems(page: Page, label = ""): Promise<string[]> {
     const at = `${label || `${innerWidth}x${vh}`} ${bar.dataset.state}`;
     if (document.documentElement.scrollWidth > vw + 1) out.push(`${at}: the page is ${document.documentElement.scrollWidth} px wide`);
 
+    const appTop = document.querySelector("[data-stage]")?.getBoundingClientRect().top ?? 0;
     const winEl = document.querySelector<HTMLElement>("[data-window]");
     if (winEl && getComputedStyle(winEl).visibility !== "hidden" && !winEl.hasAttribute("data-minimised")) {
       // Resizing in the story, the window is its frame (the app reaches past its layout to it).
@@ -49,7 +50,7 @@ export function problems(page: Page, label = ""): Promise<string[]> {
       const win = (frame ?? winEl).getBoundingClientRect();
       if (win.width > vw + 0.5 || win.height > vh + 0.5) out.push(`${at}: the window is larger than the screen`);
       if (win.left < -0.5 || win.right > vw + 0.5) out.push(`${at}: the window runs off a side`);
-      if (innerWidth >= 761 && scrollY === 0 && (win.top < -0.5 || win.bottom > vh + 0.5)) out.push(`${at}: the window runs off the top or bottom`);
+      if (innerWidth >= 761 && scrollY === 0 && (win.top < appTop - 0.5 || win.bottom > appTop + vh + 0.5)) out.push(`${at}: the window runs off the top or bottom`);
       // The title bar's and the player bar's controls (the lists inside scroll, clipped).
       for (const c of winEl.querySelectorAll<HTMLElement>(".titlebar button, .bar button")) {
         const r = c.getBoundingClientRect();
@@ -99,7 +100,7 @@ export function problems(page: Page, label = ""): Promise<string[]> {
       const words = [...lines(first.querySelector("[data-head]")), ...[...first.querySelectorAll("[data-col] > *")].flatMap((c) => (c.matches(".actions") ? [...c.children].map((b) => b.getBoundingClientRect()) : lines(c)))];
       if (s && s.width) {
         if (s.left < -0.5 || s.right > vw + 0.5) out.push(`${at}: the shelf runs off a side`);
-        if (innerWidth >= 761 && s.bottom > vh + 0.5 && first.dataset.laid !== "stack") out.push(`${at}: the shelf runs off the bottom`);
+        if (innerWidth >= 761 && s.bottom > appTop + vh + 0.5 && first.dataset.laid !== "stack") out.push(`${at}: the shelf runs off the bottom`);
         if (w && hit(s, w)) out.push(`${at}: the shelf on the window`);
         if (words.some((x) => hit(x, s))) out.push(`${at}: the words on the shelf`);
       }

@@ -1,0 +1,29 @@
+---
+import { figures } from "../data/numbers";
+---
+
+<p class="t-lede ink2 memory">
+  <strong>{figures[0].memoryMB}&nbsp;MB</strong>
+  One song playing. One process in the tray.
+</p>
+
+<style>
+  .memory {
+    container-type: inline-size;
+    max-width: 20em;
+    text-wrap: balance;
+  }
+  /* Fit beside the song flyout, with identical wrapping on both sides
+     of the pin boundary, even when the chart stacks under the headline. */
+  :global(:root[data-story]) .memory { max-width: min(20em, 27vw); }
+  strong {
+    display: block;
+    font-size: min(32cqw, clamp(4.5rem, 8.4vw, 9.5rem));
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -.07em;
+    --paint: var(--song);
+    color: light-dark(color-mix(in srgb, var(--paint) 60%, #171a28), color-mix(in srgb, var(--paint) 40%, white));
+    transition: --paint var(--t-glow);
+  }
+</style>

@@ -1,5 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { wranglerPort } from "../playwright.config";
+import { formatTime } from "../src/demo/player";
 import { songs } from "../src/data/songs";
 
 // The demo plays tracks under free licences, whole (the free song set):
@@ -61,24 +63,10 @@ async function lineFollowsClip(page: Page) {
     .toBe(true);
 }
 
-test("nothing under /music/ loads before the first press of play, even scrolling the whole page", async ({ page }) => {
-  const music = musicRequests(page);
-  await page.goto("/");
-  await page.evaluate(async () => {
-    for (let y = 0; y < document.body.scrollHeight; y += innerHeight / 2) {
-      scrollTo({ top: y, behavior: "instant" });
-      await new Promise((r) => setTimeout(r, 30));
-    }
-  });
-  await page.waitForTimeout(300);
-  expect(music).toEqual([]);
-  expect(await page.locator("audio").count()).toBe(0);
-});
-
 test("pressing play loads the song's clip, and its credit sits by the controls", async ({ page }) => {
   await watchAudio(page);
   const music = musicRequests(page);
-  await page.goto("/");
+  await page.goto("/#app");
   const first = songs[0];
   // The credit is there for the loaded song from the start: title, artist, site, licence.
   await expect(heroCredit(page)).toBeVisible();
@@ -99,13 +87,16 @@ test("pressing play loads the song's clip, and its credit sits by the controls",
   const second = songs[1];
   await expect.poll(() => music).toContain(second.clip!.opus);
   await expect(heroCredit(page)).toContainText(`“${second.title}” by ${second.artist}`);
+  for (const player of ["[data-opening]", "[data-stage]"]) {
+    await expect(page.locator(`${player} [data-credit-all]`)).toHaveAttribute("href", `/credits#${second.id}`);
+  }
   // Only the playing song's clip loads, never the others.
   expect(music.every((u) => u === first.clip!.opus || u === second.clip!.opus)).toBe(true);
 });
 
 test("the Sound switch mutes and unmutes the clip", async ({ page }) => {
   await watchAudio(page);
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   const sound = page.locator("[data-stage] [data-sound]");
   // One icon at a time: the speaker while on, the struck speaker while muted.
@@ -122,7 +113,7 @@ test("the Sound switch mutes and unmutes the clip", async ({ page }) => {
 test("the media keys' note asks for play first, for the sound while muted, then for the visitor's own keys", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await watchAudio(page);
-  await page.goto("/");
+  await page.goto("/#app");
   const stage = page.locator("#kept [data-keys-stage]");
   await expect(stage).toHaveAttribute("data-idle", "");
   await heroPlay(page).click();
@@ -139,7 +130,7 @@ test("the media keys' note asks for play first, for the sound while muted, then 
 test("the lyric line follows the clip's time, from the start and after a seek", async ({ page }) => {
   await watchAudio(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   await expect.poll(() => underWay(page)).toBe(true);
   await lineFollowsClip(page);
@@ -163,30 +154,33 @@ const seekTo = (page: Page, ms: number) =>
 const playingSrc = (page: Page) =>
   page.evaluate(() => new URL((window as unknown as { __audio: HTMLMediaElement[] }).__audio[0]?.currentSrc || "about:blank").pathname);
 
-test("a seek late in the song moves the sound there, and the line keeps to it", async ({ page }) => {
+test("the audio and lyrics follow forward and backward seeks on Cloudflare’s runtime", async ({ page }) => {
   await watchAudio(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto(`http://127.0.0.1:${wranglerPort}/#app`);
   await heroPlay(page).click();
   await expect.poll(() => underWay(page)).toBe(true);
   const first = songs[0];
   // Into the song's last chorus, far past where the old clip ended.
   const late = first.lyrics.at(-3)!.atMs - 1000;
-  await seekTo(page, late);
-  await expect.poll(async () => (await clipAndLine(page)).clipMs).toBeGreaterThanOrEqual(Math.floor(late / 1000) * 1000);
-  await expect.poll(() => underWay(page)).toBe(true);
-  await lineFollowsClip(page);
-  await page.waitForTimeout(2500);
-  await lineFollowsClip(page);
+  for (const target of [late, first.lyrics[3].atMs]) {
+    await seekTo(page, target);
+    await expect.poll(() => underWay(page)).toBe(true);
+    await expect.poll(async () => Math.abs((await clipAndLine(page)).clipMs - target)).toBeLessThan(2000);
+    await lineFollowsClip(page);
+    const start = (await clipAndLine(page)).clipMs;
+    await expect.poll(async () => (await clipAndLine(page)).clipMs).toBeGreaterThan(start + 1000);
+    await lineFollowsClip(page);
+  }
   // The bar's time says where the sound is, of the song's whole length.
-  await expect(page.locator("[data-window] [data-bar-duration]")).toHaveText(/^4:1\d$/);
+  await expect(page.locator("[data-window] [data-bar-duration]")).toHaveText(formatTime(first.durationMs));
 });
 
 test("at the song's end the next one starts, with its sound, its credit and its lines", async ({ page }) => {
   test.slow();
   await watchAudio(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   await expect.poll(() => underWay(page)).toBe(true);
   const [first, second] = songs;
@@ -198,13 +192,13 @@ test("at the song's end the next one starts, with its sound, its credit and its 
   // The clock started the new song with its sound, from the top.
   expect((await clipAndLine(page)).clipMs).toBeLessThan(6000);
   // Its first line comes, in step with the sound.
-  await expect.poll(async () => (await clipAndLine(page)).clipMs, { timeout: 15_000 }).toBeGreaterThan(second.lyrics[0].atMs + 300);
+  await expect.poll(async () => (await clipAndLine(page)).clipMs, { timeout: second.lyrics[0].atMs + 5000 }).toBeGreaterThan(second.lyrics[0].atMs + 300);
   await lineFollowsClip(page);
 });
 
 test("a hidden tab stops the sound with the clock, and the song stays playing to go on when it shows", async ({ page }) => {
   await watchAudio(page);
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   await expect.poll(() => sounding(page)).toBe(true);
   const setHidden = (hidden: boolean) =>
@@ -222,7 +216,7 @@ test("a hidden tab stops the sound with the clock, and the song stays playing to
 
 test("scrolling on down the page keeps the song playing, as the app plays on in the tray", async ({ page }) => {
   await watchAudio(page);
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   await expect.poll(() => sounding(page)).toBe(true);
   await page.locator("#download").scrollIntoViewIfNeeded();
@@ -233,7 +227,7 @@ test("scrolling on down the page keeps the song playing, as the app plays on in 
 
 test("while it plays, the clip is seeked only when the position jumps, not on the clock's ticks", async ({ page }) => {
   await watchAudio(page);
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   await expect.poll(() => underWay(page)).toBe(true);
   await page.evaluate(() => {
@@ -257,7 +251,7 @@ test("when the browser refuses to start the sound, the demo goes on muted and do
       return Promise.reject(new DOMException("blocked", "NotAllowedError"));
     };
   });
-  await page.goto("/");
+  await page.goto("/#app");
   await heroPlay(page).click();
   const sound = page.locator("[data-stage] [data-sound]");
   await expect(sound).toHaveAttribute("aria-pressed", "false");
@@ -285,18 +279,6 @@ test("the built site ships only the free set's web clips: no raw downloads, no u
   const all = readdirSync(dist, { recursive: true }).map(String);
   expect(all.filter((f) => /raw|unused|novox|\.mp3$|\.flac$|\.wav$|\.lrc$/i.test(f))).toEqual([]);
   expect(readdirSync(new URL("music/", dist)).sort()).toEqual(songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
-});
-
-test("every player carries the same line, sound then credit", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  const lines = page.locator("[data-now-playing]");
-  // The first screen's player; the other players on the page share its song.
-  await expect(lines).toHaveCount(1);
-  for (const line of await lines.all()) {
-    await expect(line.locator("[data-sound]")).toHaveCount(1);
-    await expect(line.locator("[data-credit]")).toHaveCount(1);
-  }
 });
 
 for (const theme of ["dark", "light"]) {
@@ -346,10 +328,7 @@ for (const theme of ["dark", "light"]) {
 // The owner's rule: nothing plays by default. Sound starts only from the visitor's own press.
 test("nothing plays on its own: not on load, not through a whole scroll down and back, and no clip is even asked for", async ({ page }) => {
   test.setTimeout(60_000);
-  const asked: string[] = [];
-  page.on("request", (r) => {
-    if (new URL(r.url()).pathname.startsWith("/music/")) asked.push(r.url());
-  });
+  const asked = musicRequests(page);
   const playing = () => page.evaluate(() => [...document.querySelectorAll("audio, video")].filter((m) => !(m as HTMLMediaElement).paused).length);
   await page.goto("/");
   await page.waitForTimeout(1500);
@@ -372,5 +351,6 @@ test("nothing plays on its own: not on load, not through a whole scroll down and
   await page.waitForTimeout(1200);
   expect(await playing()).toBe(0);
   await expect(page.locator("html")).not.toHaveAttribute("data-playing", "true");
+  await expect(page.locator("audio")).toHaveCount(0);
   expect(asked).toEqual([]);
 });

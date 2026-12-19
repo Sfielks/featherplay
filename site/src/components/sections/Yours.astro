@@ -21,13 +21,11 @@ import Note from "../Note.astro";
     <div class="yours-text">
       <h2 id="yours-title" class="t-title">Make it yours</h2>
       <p class="t-lede ink2">
-        Dark and light, themes such as Catppuccin, Dracula and Nord, Mica and frosted glass on Windows, featherplay’s own title bar on Windows and Linux,
-        and an accent taken from the cover that’s playing. Try both themes on the window here, and pick a song to see its colour.
+        Pick a cover and watch the window take on its colour. Switch between light and dark to see how the same song feels in each.
       </p>
       <p class="yours-more ink2">
-        Add a Bars or Line visualizer in a lane of its own beside the player bar’s controls, set card sizes for your library, or tune
-        accessibility in Settings: 80% to 150% zoom, Reduce motion, a High contrast theme, Mono and Balance, and keyboard navigation
-        through every menu.
+        In Settings, try Catppuccin, Dracula or Nord, a Bars or Line visualizer, or Mica and frosted glass on Windows.
+        Set the library card size, 80% to 150% zoom, High contrast, Mono and Balance. Every menu works from the keyboard.
       </p>
       <form class="picks" data-yours-form>
         <Segmented class="themes" name="yours-theme" legend="featherplay’s theme" options={[...themes]} checked="page" />

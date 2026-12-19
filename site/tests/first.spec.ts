@@ -17,7 +17,7 @@ const apart = (a: DOMRect, b: DOMRect) => a.right <= b.left + 0.5 || b.right <= 
 test.describe("at 2560 x 1270", () => {
   test.use({ viewport: { width: 2560, height: 1270 } });
   test("the window opens from the middle of the headline's second line, on the frame's right edge, whole; the shelf under the words, level with its foot", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await shown(page);
     await wake(page);
     await page.waitForTimeout(1400);
@@ -34,7 +34,7 @@ test.describe("at 2560 x 1270", () => {
     expect(win.right).toBeLessThanOrEqual(2560);
     expect(win.bottom).toBeLessThanOrEqual(1270);
     expect(win.width).toBeGreaterThan(1150);
-    // The docked bar's edges are the composition's: its mark over the headline, Download over the window's right edge.
+    // The full tray is available when the page settles on the desktop demo.
     expect(Math.abs(brand.left + 9 - head.left)).toBeLessThan(12);
     expect(Math.abs(dl.right - win.right)).toBeLessThan(4);
     // The shelf: three by two, each cover once, under the words, its foot level with the window's.
@@ -58,7 +58,7 @@ test.describe("at 2560 x 1270", () => {
 
 test("in a tall room (half a 2560 screen) the words and the shelf sit side by side, the window beneath", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 1270 });
-  await page.goto("/");
+  await page.goto("/#app");
   await shown(page);
   await expect(page.locator("[data-first]")).toHaveAttribute("data-laid", "tall");
   const [col, shelf, win] = await Promise.all([box(page, "[data-col]"), box(page, "[data-shelf]"), box(page, "[data-window]")]);
@@ -69,7 +69,7 @@ test("in a tall room (half a 2560 screen) the words and the shelf sit side by si
 
 test("at 1280 x 720, where the wide app's lyrics would fall under 13 px, the window is the app's narrow layout", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/");
+  await page.goto("/#app");
   await shown(page);
   await wake(page);
   const app = await page.locator("[data-window]").evaluate((w) => ({ w: w.offsetWidth, s: w.getBoundingClientRect().width / w.offsetWidth }));
@@ -83,7 +83,7 @@ test("at 1280 x 720, where the wide app's lyrics would fall under 13 px, the win
 
 test("on a phone: one column, the words, then the window; no shelf (the bar's song button picks)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/#app");
   await shown(page);
   await expect(page.locator("[data-first]")).toHaveAttribute("data-laid", "stack");
   const [l1, col, win] = await Promise.all([box(page, "[data-head] .line"), box(page, "[data-col]"), box(page, "[data-window]")]);
@@ -109,7 +109,7 @@ test(`${firstPlay} plays the first song, then says Pause; pressed again it pause
 test.describe("the sleeves", () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
   test.beforeEach(async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await shown(page);
     await wake(page);
     await page.waitForTimeout(1300);
@@ -233,7 +233,7 @@ test.describe("the sleeves on a touch screen", () => {
 
 test("the notes step aside while the window is away from home (dragged)", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1270 });
-  await page.goto("/");
+  await page.goto("/#app");
   await shown(page);
   await wake(page);
   await page.waitForTimeout(1400);
@@ -247,26 +247,23 @@ test("the notes step aside while the window is away from home (dragged)", async 
   await expect(note).toHaveCSS("opacity", "0");
 });
 
-test("the arrival plays once at load: the headline line by line, the window opening, the sleeves landing", async ({ page }) => {
+test("the record stack settles once, with the demo still below it", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/");
   await shown(page);
   const running = await page.evaluate(() => ({
-    lines: [...document.querySelectorAll("[data-head] .line")].filter((l) => l.getAnimations().length).length,
+    rack: document.querySelector(".rack")!.getAnimations().length,
     window: document.querySelector("[data-window]")!.getAnimations().length,
-    sleeves: [...document.querySelectorAll("[data-shelf] .sleeve")].filter((s) => s.getAnimations().length).length,
+    covers: [...document.querySelectorAll(".pick img")].filter((s) => s.getAnimations().length).length,
   }));
-  expect(running.lines).toBe(2);
-  expect(running.window).toBeGreaterThan(0);
-  expect(running.sleeves).toBe(6);
-  // And then the page is still.
-  await expect.poll(() => page.evaluate(() => document.querySelector("[data-stage]")!.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition) && a.playState === "running").length), { timeout: 4000 }).toBe(0);
+  expect(running).toEqual({ rack: 1, window: 0, covers: 6 });
+  await expect.poll(() => page.evaluate(() => document.querySelector("[data-opening]")!.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length)).toBe(0);
 });
 
 test.describe("reduced motion", () => {
   test.use({ reducedMotion: "reduce", viewport: { width: 1920, height: 1080 } });
   test("the first screen is simply there: no arrival (the app's own short fades inside the window aside)", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await shown(page);
     const n = await page.evaluate(() => document.querySelector("[data-stage]")!.getAnimations({ subtree: true }).filter((a) => !(a instanceof CSSTransition) && !(a.effect as KeyframeEffect).target!.closest("[data-replica]")).map((a) => `${(a as CSSAnimation).animationName ?? "script"} ${(a.effect as KeyframeEffect).target!.className}`));
     expect(n).toEqual([]);
@@ -298,7 +295,7 @@ test.describe("the desk", () => {
     expect(fade.props).toEqual(["opacity"]);
     await expect.poll(front, { timeout: 2000 }).toBe(`dark:${last.colour}`);
   });
-  test("the desk's light is the first screen's and the footer's: under the reading sections it calms", async ({ page }) => {
+  test("the desk stays calm under the reading sections and when the footer comes into view", async ({ page }) => {
     await page.goto("/");
     await shown(page);
     const desk = page.locator("[data-desk]");
@@ -312,7 +309,8 @@ test.describe("the desk", () => {
     await expect(desk).toHaveAttribute("data-low", "");
     await expect.poll(() => calm.evaluate((c) => Number(getComputedStyle(c).opacity))).toBeGreaterThan(0.8);
     await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
-    await expect(desk).not.toHaveAttribute("data-low", /.*/);
+    await expect(page.locator("footer")).toBeInViewport();
+    await expect(desk).toHaveAttribute("data-low", "");
   });
   test("at rest the slot underneath is hidden (nothing blended on every frame without a GPU)", async ({ page }) => {
     await page.goto("/");
@@ -392,7 +390,7 @@ test("on a phone a toolbar showing or hiding (the height alone changing) never r
 test.describe("reduced motion on a desktop", () => {
   test.use({ viewport: { width: 1568, height: 880 }, reducedMotion: "reduce" });
   test("the window's switch sits right under it, at its right edge, on the first screen", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     const sw = page.locator("[data-shape-switch]");
     await expect(page.locator("[data-steps]")).toHaveAttribute("data-lifted", "");
     const s = (await page.locator("[data-win-slot]").boundingBox())!;
@@ -401,6 +399,15 @@ test.describe("reduced motion on a desktop", () => {
     expect(b.y - (s.y + s.height)).toBeGreaterThan(0);
     expect(b.y - (s.y + s.height)).toBeLessThan(40);
     expect(b.y + b.height).toBeLessThan(880);
+    // Lifting the switch after first paint must not shift a deep link further down.
+    const delta = await page.locator("[data-steps]").evaluate((steps) => {
+      const before = steps.clientHeight;
+      steps.removeAttribute("data-lifted");
+      const change = steps.clientHeight - before;
+      steps.setAttribute("data-lifted", "");
+      return change;
+    });
+    expect(delta).toBe(0);
   });
 });
 
@@ -455,7 +462,7 @@ test.describe("Download, by the visitor's system", () => {
       await page.goto("/");
       await shown(page);
       const stage = page.locator("[data-stage] [data-col]");
-      await expect(stage.getByRole("link", { name: c.label, exact: true })).toHaveAttribute("href", c.href);
+      await expect(page.locator("[data-opening]").getByRole("link", { name: c.label, exact: true })).toHaveAttribute("href", c.href);
       await expect(stage.locator(".meta")).toHaveText(c.line, { useInnerText: true });
       if (c.line.includes("Also")) await expect(stage.locator(".meta").getByRole("link")).toHaveAttribute("href", "#download");
       await context.close();

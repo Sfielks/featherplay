@@ -106,7 +106,10 @@ export function compose(vw: number, vh: number, t: Text, sleeves = 6): Plan | nu
     const slot = { x: xw, y: yw, w: fr - xw, h: yMax - yw };
     const fit = fitFirst(slot);
     const win = { x: fr - fit.w * fit.s, y: yw, w: fit.w * fit.s, h: fit.h * fit.s };
-    const shelfTop = top + textH + Math.round(clamp(vh * 0.03, 16, 36));
+    // Leave room for the handwritten drag hint if two rows still fit below it.
+    const hint = 90;
+    const spare = yMax - top - textH;
+    const shelfTop = top + textH + (spare >= hint + 2 * SLEEVE_MIN + gap ? hint : Math.round(clamp(vh * 0.03, 16, 36)));
     const sh = shelfFor(leftW, yMax - shelfTop, gap, sleeves);
     const { size, cols } = sh;
     const { w: shW, h: shH } = shelfBox(sh, gap);

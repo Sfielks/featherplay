@@ -7,7 +7,7 @@
 // rest at once (src/scripts/anchors.ts); a load at a #section, a reload or a step back or
 // forward isn't split at all.
 
-const WAITING = "main[data-split] > section:not([data-stage]), main[data-split] ~ footer";
+const WAITING = "main[data-split] > section:not([data-stage], [data-opening]), main[data-split] ~ footer";
 let queue: HTMLElement[] = [];
 
 /** Released: laid out from now on; whoever watches what is in it may ask again ("released"). */

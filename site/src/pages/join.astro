@@ -1,21 +1,18 @@
 ---
-// Listen together's join page, for a friend without featherplay: a join link
-// (featherplay.candygoogy.dev/join/ABCD-2345, public/_redirects serves this page for every
-// /join/ path) lands here. The 404 page's spread: the words and the two ways on at the left,
-// the code and the three steps as the app's queue would list them at the right. Static: the
-// code comes from the address (src/scripts/join.ts), nothing is asked of the relay and nothing
-// about the room shows. Without script, or without a code in the address, the steps still
-// read: ask for the code and type it in featherplay.
+// A room link works without contacting the relay. The steps stay visible
+// even when there's no code or the page is opened without JavaScript.
+import { songs, songById } from "../data/songs";
 import Base from "../layouts/Base.astro";
 import Bar from "../components/Bar.astro";
 import DeskLite from "../components/DeskLite.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import DlGlyph from "../components/DlGlyph.astro";
-import Icon from "../components/Icon.astro";
+
+const pair = [songs[0], songById("origami") ?? songs[1] ?? songs[0]];
 
 const steps = [
-  { title: "Download featherplay", line: "A light, native music player" },
-  { title: "Open it and choose Join a room", line: "From Play\u00a0on in the player bar" },
+  { title: "Get featherplay", line: "For Windows 10 and 11, or Linux (experimental)" },
+  { title: "Choose Join a room", line: "From Play\u00a0on in the player bar" },
   { title: "Paste the link or type the code", line: "You start at the same second as your friend" },
 ];
 ---
@@ -28,55 +25,52 @@ const steps = [
 >
   <DeskLite />
   <Bar home={false} />
-  <main id="main" tabindex="-1" class="jn frame" data-join data-state="none">
-    <div class="jn-head">
-      <p class="jn-kicker">Listen together</p>
-      <h1 class="t-display">The room is waiting</h1>
-      <p class="t-lede ink2">
-        A friend is listening in featherplay and saved you a seat. Get the app, then join with the code. Each of you plays from your
-        own app.
-      </p>
-      <div class="jn-actions">
-        <a class="btn red" href="/#download"><DlGlyph />Download featherplay</a>
-        <a class="btn tonal" href="featherplay://join/" data-join-open hidden>Open in featherplay</a>
+  <main id="main" tabindex="-1" class="inner frame jn" data-join data-state="none">
+    <section class="invite" aria-labelledby="jn-room-title">
+      <div class="spread">
+        <div class="intro">
+          <p class="label-line">Listen together</p>
+          <h1 class="t-display">The room is waiting</h1>
+          <p class="t-lede">A friend saved you a seat. Listen to the same song at the same time, each in your own player.</p>
+          <div class="ticket">
+            <h2 class="label-line" id="jn-room-title">Your room</h2>
+            <div class="jn-room">
+              <b class="jn-code num" data-join-code>No code here</b>
+              <button class="jn-copy" type="button" data-join-copy aria-label="Copy the code" hidden>
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="8" y="8" width="12" height="12" rx="2.5"></rect>
+                  <path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"></path>
+                </svg>
+              </button>
+            </div>
+            <span class="feedback" role="status" data-join-copied></span>
+            <span class="detail jn-none">Ask your friend for the link or the code.</span>
+          </div>
+          <div class="actions">
+            <a class="btn red" href="featherplay://join/" data-join-open hidden>Open in featherplay</a>
+            <a class="btn tonal" href="/#download"><DlGlyph />Download featherplay</a>
+          </div>
+        </div>
+        <div class="pair" aria-hidden="true">
+          {pair.map(song => (
+            <div class="record" style={`--label:${song.colour}`}>
+              <img src={song.cover} width="160" height="160" alt="" />
+            </div>
+          ))}
+        </div>
       </div>
-      <p class="jn-small ink2">Free. Windows 10 and 11, and Linux (experimental).</p>
-    </div>
-    <section class="jn-queue panel" aria-labelledby="jn-room-title">
-      <h2 class="jn-label" id="jn-room-title">Your room</h2>
-      <div class="jn-room">
-        <span class="jn-ic" aria-hidden="true"><Icon name="person" size={20} /></span>
-        <p class="jn-text">
-          <b class="jn-code num" data-join-code>No code here</b>
-          <span class="jn-has">Your room code: type it under Play&nbsp;on &gt; Join a room</span>
-          <span class="jn-none">Ask your friend for the link or the code</span>
-        </p>
-        <button class="jn-copy" type="button" data-join-copy aria-label="Copy the code" hidden>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
-            <rect x="8" y="8" width="12" height="12" rx="2.5"></rect>
-            <path d="M16 8V6.5A2.5 2.5 0 0 0 13.5 4h-7A2.5 2.5 0 0 0 4 6.5v7A2.5 2.5 0 0 0 6.5 16H8"></path>
-          </svg>
-        </button>
-        <span class="visually-hidden" role="status" data-join-copied></span>
-      </div>
-      <h2 class="jn-label jn-next">Up next</h2>
-      <ol>
-        {
-          steps.map((s, i) => (
-            <li class="jn-step">
-              <span class="jn-ic num" aria-hidden="true">{i + 1}</span>
-              <span class="jn-text">
-                <b>{s.title}</b>
-                <span>{s.line}</span>
-              </span>
-            </li>
-          ))
-        }
+
+      <ol class="sequence">
+        {steps.map((step, i) => (
+          <li>
+            <span class="number num" aria-hidden="true">0{i + 1}</span>
+            <b>{step.title}</b>
+            <span class="detail">{step.line}</span>
+          </li>
+        ))}
       </ol>
     </section>
-    <p class="jn-foot ink2">
-      The relay passes only the song, the position, play or pause, what’s up next and the names you type. Nothing about your account.
-    </p>
+    <p class="privacy detail">The relay shares the song, playback position, play or pause, what’s up next and the names you type. Your account stays private.</p>
   </main>
   <SiteFooter />
 </Base>
@@ -86,160 +80,83 @@ const steps = [
 </script>
 
 <style>
-  /* The 404 page's spread (404.astro): a column the window's height at least, the words and the
-     panel side by side at their own widths, centred between the bar and the footer. */
-  :global(body:has(> main.jn)) {
-    display: flex;
-    flex-direction: column;
+  .invite { display: grid; gap: clamp(2.5rem, 5vw, 5rem); }
+  .pair {
+    position: relative;
+    aspect-ratio: 1.52;
+    width: min(100%, 70vh);
+    justify-self: center;
+    isolation: isolate;
   }
-  .jn {
-    flex: 1 0 auto;
-    display: grid;
-    grid-template-columns: minmax(0, max-content) minmax(19rem, 23rem);
-    justify-content: center;
-    align-content: center;
-    align-items: center;
-    column-gap: clamp(var(--s7), 5vw, var(--s9));
-    row-gap: var(--s6);
-    padding-top: calc(var(--bar-h) + var(--s7));
+  .pair::before {
+    content: "";
+    position: absolute;
+    inset: -18% -6%;
+    background: radial-gradient(closest-side, #de8b6944, transparent);
   }
-  .jn-head {
-    display: grid;
-    justify-items: start;
-    gap: var(--s4);
-  }
-  .jn-head .t-lede {
-    max-width: 40ch;
-  }
-  .jn-kicker {
-    color: var(--ink2);
-    font-weight: var(--fw-bold);
-  }
-  .jn-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s3);
-    margin-top: var(--s4);
-  }
-  .jn-actions [hidden] {
-    display: none;
-  }
-  .jn-small,
-  .jn-foot {
-    font-size: var(--fs-small);
-    line-height: var(--lh-small);
-  }
-  .jn-foot {
-    grid-column: 1 / -1;
-    max-width: 60ch;
-  }
-
-  /* The panel: the code where the app's queue has the song playing, then the steps. */
-  .jn-queue {
-    display: grid;
-    padding: var(--s3);
-  }
-  .jn-label {
-    margin: var(--s1) var(--s3) var(--s2);
-    color: var(--ink2);
-    font-size: var(--fs-small);
-    font-weight: var(--fw-bold);
-    line-height: var(--lh-small);
-  }
-  .jn-next {
-    margin-top: var(--s5);
-  }
-  .jn-room,
-  .jn-step {
-    display: grid;
-    grid-template-columns: 2.5rem minmax(0, 1fr) auto;
-    gap: var(--s4);
-    align-items: center;
-    padding: var(--s2) var(--s3);
-    border-radius: var(--r-small);
-  }
-  .jn-room {
-    background: var(--part-hover);
-  }
-  .jn-queue ol {
-    display: grid;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .jn-ic {
+  .record {
+    position: absolute;
+    width: 58%;
+    aspect-ratio: 1;
+    border-radius: 50%;
     display: grid;
     place-items: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: var(--r-control);
-    background: var(--tonal);
-    color: var(--text);
-    font-weight: var(--fw-bold);
+    background: radial-gradient(circle closest-side, var(--label) 39%, #14131c 39.5% 41%, transparent 41.5%),
+      repeating-radial-gradient(circle closest-side, transparent 0 12%, #0007 12.25% 13%, #fff2 13.25% 13.5%),
+      var(--small-record);
+    box-shadow: inset 0 0 0 1px #fff3, 0 1.5rem 2.4rem #05081c54;
   }
-  .jn-text {
-    display: grid;
-    min-width: 0;
-    line-height: var(--lh-small);
+  .record::after {
+    content: "";
+    position: absolute;
+    width: 3%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: #131522;
+    box-shadow: 0 1px 2px #fff9;
   }
-  .jn-text b {
-    font-weight: var(--fw-bold);
+  .record img { width: 33%; height: auto; border-radius: 50%; }
+  .record:first-child { left: 0; top: 0; rotate: -13deg; }
+  .record:last-child { right: 0; bottom: 0; rotate: 12deg; }
+  @media (prefers-reduced-motion: no-preference) {
+    .record { animation: pair-in .7s cubic-bezier(.22, 1, .36, 1) backwards; }
+    .record:last-child { animation-delay: .08s; --from: -22%; }
   }
-  .jn-text span {
-    color: var(--ink2);
-    font-size: var(--fs-small);
+  @keyframes pair-in { from { translate: var(--from, 22%) 0; opacity: 0; } }
+  .ticket {
+    border-left: 2px solid var(--paper);
+    padding-left: 1.125rem;
   }
-  /* The code in large type, letter-spaced as the app sets it. */
-  .jn-code {
-    font-size: 1.625rem;
-    letter-spacing: 0.06em;
-    line-height: 1.25;
-  }
-  [data-state="none"] .jn-code {
-    font-size: 1rem;
-    letter-spacing: 0;
-  }
-  [data-state="none"] .jn-has,
-  [data-state="code"] .jn-none {
-    display: none;
-  }
+  .ticket .label-line::before { display: none; }
+  .jn-room { display: flex; align-items: center; gap: .75rem; margin-top: .2rem; }
+  .jn-code { font-size: clamp(1.5rem, 2.4vw, 2.25rem); letter-spacing: .04em; line-height: 1.2; user-select: all; }
   .jn-copy {
     display: grid;
     place-items: center;
-    width: 2.25rem;
-    height: 2.25rem;
-    border: 0;
-    border-radius: 999px;
-    background: none;
-    color: var(--ink2);
-    transition: background-color var(--t-hover) ease;
-  }
-  .jn-copy[hidden] {
-    display: none;
-  }
-  .jn-copy:hover {
-    background: var(--tonal);
-  }
-  .jn-copy[data-done="true"] {
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--rule);
+    border-radius: 50%;
     color: var(--text);
+    background: none;
   }
-
-  /* A tablet and a phone: one column, the words first; the panel at a list's width. */
-  @media (width < 960px) {
-    .jn {
-      grid-template-columns: minmax(0, 1fr);
-      justify-content: stretch;
-      align-content: start;
-      row-gap: var(--s7);
-    }
-    .jn-queue {
-      max-width: 26rem;
-    }
+  .jn-copy:hover { background: var(--part-hover); }
+  .feedback { font-size: .875rem; }
+  .jn-copy[hidden], [data-state="code"] .jn-none { display: none; }
+  .sequence { grid-template-columns: repeat(3, 1fr); }
+  .sequence li { padding-top: 1rem; }
+  .number { display: block; font-size: .875rem; font-weight: 750; margin-bottom: .85rem; color: var(--paper); }
+  .jn .privacy { max-width: 68ch; margin-top: var(--s6); }
+  @media (width < 1050px) {
+    .actions { width: 100%; }
+    .actions .btn { flex: 1 0 auto; }
   }
-  @media (width < 600px) {
-    .jn-actions .btn {
-      padding-inline: var(--s4);
-    }
+  @media (width < 761px) {
+    .jn .spread { gap: 2.5rem; }
+    .jn .intro { width: 100%; }
+    .pair { width: min(74%, 18rem); }
+    .sequence { grid-template-columns: 1fr; }
+    .sequence li { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; }
+    .number { grid-row: span 2; }
   }
 </style>

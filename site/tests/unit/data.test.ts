@@ -51,16 +51,15 @@ describe("the song sets (src/sets/)", () => {
     expect(readdirSync(new URL("music/", publicDir)).sort()).toEqual(free.songs.flatMap((s) => [`${s.id}.m4a`, `${s.id}.webm`]).sort());
   });
 
-  it("the free set's lyrics follow each song to its end, and it opens on California Lullabye's second chorus", () => {
+  it("the free set's lyrics follow each song to its end, and it opens on the first chorus of She Dreams in Blue", () => {
     for (const s of free.songs.filter((s) => s.lyrics.length)) {
       // Every sung line is there: the last one comes in the song's last quarter.
       expect(s.lyrics.at(-1)!.atMs, s.title).toBeGreaterThan(s.durationMs * 0.75);
       expect(s.lyrics.length, s.title).toBeGreaterThan(25);
     }
-    // The first screen as it was with the clip (which started 109.3 s in, and opened 20.6 s into it).
-    expect(free.startMs).toBe(129_900);
+    expect(free.startMs).toBe(64_120);
     const at = free.songs[0].lyrics.findLast((l) => l.atMs <= free.startMs);
-    expect(at?.line).toBe("So let me shake away the cloudy skies");
+    expect(at?.line).toBe("She dreams in blue");
   });
 });
 

@@ -1,4 +1,6 @@
+import { release, sizeLabel } from "../src/data/release";
 import { expect, test } from "@playwright/test";
+import { wranglerPort } from "../playwright.config";
 
 test("index has title, description, canonical, og:image and SoftwareApplication JSON-LD", async ({ page }) => {
   await page.goto("/");
@@ -7,19 +9,45 @@ test("index has title, description, canonical, og:image and SoftwareApplication 
   await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", /.{60,}/);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://featherplay.candygoogy.dev/");
   const og = await page.locator('meta[property="og:image"]').getAttribute("content");
-  expect(og).toBe("https://featherplay.candygoogy.dev/og.jpg");
-  const img = await page.request.get("/og.jpg");
+  expect(og).toBe("https://featherplay.candygoogy.dev/og.jpg?v=record");
+  await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute("content", og!);
+  const alt = await page.locator('meta[property="og:image:alt"]').getAttribute("content");
+  expect(alt).toMatch(/record/i);
+  await expect(page.locator('meta[name="twitter:image:alt"]')).toHaveAttribute("content", alt!);
+  const { pathname, search } = new URL(og!);
+  const img = await page.request.get(pathname + search);
   expect(img.ok()).toBe(true);
   expect(img.headers()["content-type"]).toBe("image/jpeg");
   const ld = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!);
   expect(ld["@type"]).toBe("SoftwareApplication");
+  expect(ld.image).toBe(og);
+  expect(ld.screenshot).toBeUndefined();
   expect(ld.name).toBe("featherplay");
   expect(ld.operatingSystem).toMatch(/Windows/);
   expect(ld.operatingSystem).toMatch(/Linux/);
   expect(ld.offers.price).toBe("0");
-  expect(ld.softwareVersion).toBe("0.11.1");
-  expect(ld.fileSize).toBe("13.87 MB");
+  expect(ld.softwareVersion).toBe(release.version);
+  expect(ld.fileSize).toBe(sizeLabel(release.installer!));
   expect(ld.aggregateRating).toBeUndefined();
+});
+
+test.describe("link previews without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("a room link serves the invitation without putting the code in its metadata", async ({ page }) => {
+    const origin = `http://127.0.0.1:${wranglerPort}`;
+    const url = origin + "/join/ABCD-2345";
+    const response = await page.goto(url);
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveURL(url);
+    // A chat client sees one static invitation, without room information.
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
+    const image = "https://featherplay.candygoogy.dev/og-join.jpg";
+    await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", image);
+    await expect(page.locator('meta[name="twitter:image"]')).toHaveAttribute("content", image);
+    await expect(page.locator('meta[property="og:image:alt"]')).toHaveAttribute("content", /listen together/i);
+    expect(await page.locator("head").innerHTML()).not.toContain("ABCD-2345");
+    expect((await page.request.get(origin + "/og-join.jpg")).headers()["content-type"]).toBe("image/jpeg");
+  });
 });
 
 test("/method has its own canonical; the 404 is not indexed", async ({ page }) => {
@@ -47,21 +75,19 @@ test("the sharing image is 1200 x 630, and every icon is the Tri-vane at its siz
     expect(buf.subarray(1, 4).toString()).toBe("PNG");
     return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
   };
-  // The card is a JPEG (a photographic frame): its size, as the browser decodes it.
-  const og = await request.get("/og.jpg");
-  expect(og.ok()).toBe(true);
+  // Check both JPEGs at their actual decoded size.
   await page.goto("/");
-  expect(
-    await page.evaluate(async () => {
+  for (const path of ["/og.jpg", "/og-join.jpg"]) {
+    const dimensions = await page.evaluate(async (src) => {
       const img = new Image();
-      img.src = "/og.jpg";
+      img.src = src;
       await img.decode();
       return { w: img.naturalWidth, h: img.naturalHeight };
-    }),
-  ).toEqual({ w: 1200, h: 630 });
+    }, path);
+    expect(dimensions, path).toEqual({ w: 1200, h: 630 });
+  }
   expect(await png("/apple-touch-icon.png")).toEqual({ w: 180, h: 180 });
 
-  await page.goto("/");
   await expect(page.locator('link[rel="icon"][type="image/svg+xml"]')).toHaveAttribute("href", "/favicon.svg");
   await expect(page.locator('link[rel="icon"][sizes]')).toHaveAttribute("href", "/favicon.ico");
   await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute("href", "/apple-touch-icon.png");

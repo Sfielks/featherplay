@@ -126,7 +126,7 @@ const firstNotesNearCorner = (page: Page) =>
 for (const [w, h] of [[1280, 720], [1366, 768], [1440, 900], [1536, 864], [1920, 1080], [2560, 1270], [1280, 1270]] as const) {
   test(`the first screen's notes show, and never at the top left, loading or after the story (${w}x${h})`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     for (let i = 0; i < 24; i++) {
       expect(await firstNotesNearCorner(page)).toBe(0);
       await page.waitForTimeout(60);
@@ -137,7 +137,7 @@ for (const [w, h] of [[1280, 720], [1366, 768], [1440, 900], [1536, 864], [1920,
     // Into the story and back.
     await page.mouse.wheel(0, 1600);
     await page.waitForTimeout(500);
-    await page.mouse.wheel(0, -3000);
+    await page.locator("[data-stage]").evaluate((el) => el.scrollIntoView());
     await page.waitForTimeout(800);
     expect(await firstNotesNearCorner(page)).toBe(0);
     const after = await page.locator(".first > .hand[data-on] span").first().boundingBox();

@@ -177,8 +177,8 @@ const pieces = (p: string) =>
     border-radius: 14px;
     scroll-margin-top: calc(var(--bar-h, 64px) + var(--s6));
     transition:
-      background-color var(--t-small) ease,
-      box-shadow var(--t-small) ease;
+      background-color calc(var(--t-small) * var(--colour-easing)) ease,
+      box-shadow calc(var(--t-small) * var(--colour-easing)) ease;
   }
   details + details::before {
     content: "";

@@ -2,16 +2,16 @@
 // songs.ts, their covers' colours in fields.css).
 // Every player, the credit line, the pieces, the lyric card, the page glow and the desk start
 // from `songs[0]`. Each song has a cover of its own.
-import { set } from "../sets/free/songs";
+import { demo, set } from "../sets/free/songs";
 import type { Song } from "./song-types";
 
 export type { LyricLine, Rich, Song, SongSet } from "./song-types";
 export { set };
 
-export const songs: Song[] = set.songs;
+export const songs: Song[] = demo.songs;
 
 /** Where every player on the page starts: paused in the first song, on the lyrics. */
-export const demoStart = { songId: songs[0].id, positionMs: set.startMs };
+export const demoStart = { songId: songs[0].id, positionMs: demo.startMs };
 
 /** The line wherever the songs show: whose they are. */
 export const ownership = "Songs and covers belong to their owners; featherplay isn’t connected with them.";

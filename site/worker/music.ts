@@ -18,6 +18,8 @@ export default {
     const headers = new Headers(asset.headers);
     headers.set("Accept-Ranges", "bytes");
     if (!headers.has("Cache-Control")) headers.set("Cache-Control", CACHE);
+    // HEAD describes the whole file. Its empty body cannot be used to resolve byte ranges.
+    if (request.method === "HEAD") return new Response(null, { status: 200, headers });
     const range = request.headers.get("Range");
     const ifRange = request.headers.get("If-Range");
     // No range, or one for another version of the file: the whole file.
@@ -27,7 +29,7 @@ export default {
     const body = await asset.arrayBuffer();
     const size = body.byteLength;
     const r = byteRange(range, size);
-    if (r === null) return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
+    if (r === null) return new Response(body, { status: 200, headers });
     headers.delete("Content-Encoding");
     if (r === "unsatisfiable") {
       headers.set("Content-Range", `bytes */${size}`);
@@ -36,6 +38,6 @@ export default {
     }
     headers.set("Content-Range", `bytes ${r.start}-${r.end}/${size}`);
     headers.set("Content-Length", String(r.end - r.start + 1));
-    return new Response(request.method === "HEAD" ? null : body.slice(r.start, r.end + 1), { status: 206, headers });
+    return new Response(body.slice(r.start, r.end + 1), { status: 206, headers });
   },
 };

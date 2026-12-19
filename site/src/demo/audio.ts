@@ -34,10 +34,6 @@ export type AudioOptions = {
   hidden?: () => boolean;
 };
 
-/** The clip the element plays: Opus in WebM where it can, else AAC (Safari). */
-export const pickClip = (clip: NonNullable<Song["clip"]>, el: Pick<AudioLike, "canPlayType">) =>
-  el.canPlayType('audio/webm; codecs="opus"') ? clip.opus : clip.m4a;
-
 /** The app's slider is 0..1 and its engine applies a perceptual curve. */
 export const loudness = (s: Pick<PlayerState, "volume" | "muted">) => (s.muted || s.volume === 0 ? 0 : Math.pow(s.volume, 2));
 
@@ -49,6 +45,7 @@ export function bindAudio(player: Player, options: AudioOptions = {}): { render(
   const hidden = options.hidden ?? (() => hasDom && document.hidden);
 
   let audio: AudioLike | null = null;
+  let format: keyof NonNullable<Song["clip"]> = "m4a";
   let src = "";
   let jumps = -1;
   let wasOn = false;
@@ -78,6 +75,9 @@ export function bindAudio(player: Player, options: AudioOptions = {}): { render(
 
   const make = () => {
     const el = create();
+    // WebKit can report Opus support but stall before loading WebM metadata.
+    // Prefer M4A when MP4 support is definite. Probe once, outside the playback loop.
+    if (el.canPlayType("audio/mp4") !== "probably" && el.canPlayType('audio/webm; codecs="opus"')) format = "opus";
     // Made on the first press of play: from here on, the clip may load.
     el.preload = "auto";
     el.addEventListener("ended", () => {
@@ -88,7 +88,7 @@ export function bindAudio(player: Player, options: AudioOptions = {}): { render(
     el.addEventListener("pause", () => {
       const s = player.state;
       if (el.ended || ended || el.seeking || el.readyState < 3 || !wanted(s) || !s.song?.clip) return;
-      if (pickClip(s.song.clip, el) === src) player.pause();
+      if (s.song.clip[format] === src) player.pause();
     });
     return el;
   };
@@ -117,7 +117,7 @@ export function bindAudio(player: Player, options: AudioOptions = {}): { render(
       if (!s.playing) return;
       audio = make();
     }
-    const want = pickClip(clip, audio);
+    const want = clip[format];
     const jumped = s.jumps !== jumps || want !== src;
     if (want !== src) {
       src = want;
@@ -153,7 +153,7 @@ export function bindAudio(player: Player, options: AudioOptions = {}): { render(
     const s = player.state;
     const el = audio;
     const clip = s.song?.clip;
-    if (!el || !clip || !s.playing || refused || el.error || pickClip(clip, el) !== src) return null;
+    if (!el || !clip || !s.playing || refused || el.error || clip[format] !== src) return null;
     if (ended || el.ended) return "ended";
     if (el.paused || el.seeking || el.readyState < 3) {
       // Stalled a while: ask again (a play() the network dropped), and go on waiting.

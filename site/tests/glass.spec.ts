@@ -24,7 +24,10 @@ const start = async (page: Page, theme: "dark" | "light") => {
   await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
   await page.waitForTimeout(1500);
 };
-const low = (rs: { text: string; ratio: number }[], label: string) => rs.filter((r) => r.ratio < 4.5).map((r) => `${label}: "${r.text}" ${r.ratio}`);
+const low = (rs: { text: string; ratio: number }[], label: string) => {
+  expect(rs.length, label).toBeGreaterThan(0);
+  return rs.filter((r) => r.ratio < 4.5).map((r) => `${label}: "${r.text}" ${r.ratio}`);
+};
 
 test("the docked bar is painted frost, the floating panes real glass only while they show", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -60,7 +63,12 @@ for (const theme of ["dark", "light"] as const) {
       for (const id of SONGS) {
         await pick(page, id);
         found.push(...low(await textContrast(page, "[data-site-bar] .bn, [data-site-bar] .b-sec .lbl, [data-site-bar] [data-clock] span"), `${id} bar`));
+        found.push(...low(await textContrast(page, "[data-opening] .promise p, [data-opening] .record-info b, [data-opening] .record-info span"), `${id} opening`));
+        await page.evaluate(() => document.getElementById("app")!.scrollIntoView());
+        await page.waitForTimeout(500);
         found.push(...low(await textContrast(page, "[data-head] .line, [data-col] .t-lede, [data-col] .meta, [data-col] .credit a, [data-col] .credit"), `${id} words`));
+        await page.evaluate(() => scrollTo(0, 0));
+        await page.waitForTimeout(500);
       }
       expect(found).toEqual([]);
     });
@@ -96,11 +104,11 @@ for (const theme of ["dark", "light"] as const) {
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`/method, /credits and the 404 lie on the same desk, drawn cheaply, their words AA over it (${theme})`, async ({ page }) => {
+  test(`/method, /credits, /join and the 404 lie on the same desk, drawn cheaply, their words AA over it (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
     const found: string[] = [];
-    for (const path of ["/method", "/credits", "/a-page-that-is-not-there"]) {
+    for (const path of ["/method", "/credits", "/join#ABCD-2345", "/a-page-that-is-not-there"]) {
       const images: string[] = [];
       page.on("request", (r) => r.resourceType() === "image" && images.push(r.url()));
       await page.goto(path);
@@ -201,7 +209,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`the skip links' focus ring lies on its own ground (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await start(page, theme);
-    for (const sel of ["a.skip[href='#main']", "a.skip-app"]) {
+    for (const sel of ["a.skip[href='#main']", "[data-opening] .skip", "a.skip-app"]) {
       const link = page.locator(sel);
       await page.keyboard.press("Tab");
       await link.focus();

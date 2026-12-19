@@ -2,6 +2,7 @@
 import Base from "../layouts/Base.astro";
 import Bar from "../components/Bar.astro";
 import Desk from "../components/Desk.astro";
+import Opening from "../components/Opening.astro";
 import Stage from "../components/Stage.astro";
 import Numbers from "../components/sections/Numbers.astro";
 import LeavesOut from "../components/sections/LeavesOut.astro";
@@ -10,6 +11,7 @@ import Yours from "../components/sections/Yours.astro";
 import Kept from "../components/Kept.astro";
 import Questions from "../components/sections/Questions.astro";
 import DownloadSection from "../components/sections/DownloadSection.astro";
+import Note from "../components/Note.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 ---
 
@@ -17,11 +19,12 @@ import SiteFooter from "../components/SiteFooter.astro";
   app
   system
   title="featherplay: a light, native music player for Windows and Linux"
-  description="A free, native player for YouTube Music on Windows and Linux, with Last.fm scrobbling, Discord status, media keys and synced lyrics, and no browser behind it."
+  description="Play YouTube Music on Windows and Linux with synced lyrics, Last.fm scrobbling and media keys. Try the demo or download featherplay for free."
 >
   <Desk />
   <Bar />
   <main id="main" tabindex="-1" data-split>
+    <Opening />
     <Stage />
     <Numbers />
     <LeavesOut />
@@ -31,5 +34,7 @@ import SiteFooter from "../components/SiteFooter.astro";
     <Questions />
     <DownloadSection />
   </main>
-  <SiteFooter />
+  <SiteFooter>
+    <Note id="end" />
+  </SiteFooter>
 </Base>

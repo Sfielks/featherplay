@@ -50,8 +50,10 @@ export const lineDistance = (i: number, index: number): number => (index < 0 ? 0
  *  aria-current. -1: none sung yet. */
 export function markLines(list: ParentNode, selector: string, index: number): void {
   list.querySelectorAll<HTMLElement>(selector).forEach((b, i) => {
-    b.dataset.state = i < index ? "past" : i === index ? "current" : "next";
-    b.dataset.d = String(lineDistance(i, index));
+    const state = i < index ? "past" : i === index ? "current" : "next";
+    const distance = String(lineDistance(i, index));
+    if (b.dataset.state !== state) b.dataset.state = state;
+    if (b.dataset.d !== distance) b.dataset.d = distance;
     if (i === index) b.setAttribute("aria-current", "true");
     else b.removeAttribute("aria-current");
   });

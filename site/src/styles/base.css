@@ -175,6 +175,8 @@ main:focus {
   border-radius: 6px;
   /* Multiplied, a lighter wash does as much; screened on a dark ground it needs more. */
   background: color-mix(in oklab, var(--song) 34%, transparent);
+  /* Pieces are reused across lines and columns. Animate their arrival only,
+     so a drag never paints a path from the previous line to the next. */
   transform-origin: 0 50%;
   contain: strict;
   transition:
@@ -189,16 +191,6 @@ main:focus {
     opacity: 0;
     scale: 0.92 0.8;
   }
-}
-/* Following a change of selection, the pieces glide to their new lines and lengths; while
-   the page scrolls they stay put on the text. */
-.sel-layer[data-glide="true"] > span {
-  transition:
-    opacity 140ms ease,
-    scale 180ms var(--ease-out),
-    translate 110ms var(--ease-out),
-    width 110ms var(--ease-out),
-    height 110ms var(--ease-out);
 }
 [hidden] {
   display: none !important;
@@ -238,7 +230,7 @@ main:focus {
    be laid out only until just after the first paint (src/scripts/release.ts releases them one
    per idle moment): the page's first layout is split into small tasks. Nothing waits for long:
    with sections skipped, a playing song kept the page working on every frame. */
-:root.split :is(main[data-split] > section:not([data-stage]), main[data-split] ~ footer):not([data-released]) {
+:root.split :is(main[data-split] > section:not([data-stage], [data-opening]), main[data-split] ~ footer):not([data-released]) {
   content-visibility: auto;
   contain-intrinsic-size: auto 900px;
 }

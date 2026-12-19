@@ -61,6 +61,65 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
+test("extending the heading selection into the player leaves no highlights travelling between columns", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 980 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/#app");
+  await laidOut(page);
+  const { counts, offsets } = await page.evaluate(async () => {
+    const start = document.querySelector("[data-head] .line")!.firstChild!;
+    const end = document.querySelectorAll("[data-window] [data-lines] button")[5];
+    const sel = getSelection()!;
+    const next = () => new Promise(requestAnimationFrame);
+    const offsets = [];
+    const counts = [];
+    for (const target of [start, end, start]) {
+      sel.setBaseAndExtent(end, end.childNodes.length, target, 0);
+      await new Promise(resolve => document.addEventListener("selectionchange", resolve, { once: true }));
+      await next();
+      await next();
+      const pieces = document.querySelectorAll<HTMLElement>(".sel-layer > span");
+      counts.push(pieces.length);
+      for (const piece of pieces) {
+        const [x, y] = piece.style.translate.split(" ").map(parseFloat);
+        const box = piece.getBoundingClientRect();
+        // A new piece can grow about its vertical centre, always on its own line.
+        const dx = box.left + scrollX - x;
+        const dy = box.top + box.height / 2 + scrollY - y - piece.offsetHeight / 2;
+        if (Math.abs(dx) > 2 || Math.abs(dy) > 2) offsets.push([dx, dy]);
+      }
+    }
+    return { offsets, counts };
+  });
+  expect(counts[0]).toBeGreaterThan(counts[1]);
+  expect(offsets).toEqual([]);
+});
+
+test("a selected title stays behind the player and returns as the window opens", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#app");
+  await laidOut(page);
+  await page.locator("[data-window] .np-text").evaluate(title => getSelection()!.selectAllChildren(title));
+  await expect(page.locator(".sel-layer > span").first()).toBeVisible();
+  const frames = await page.evaluate(async () => {
+    const bar = document.querySelector("[data-window] .bar")!;
+    const frames = [];
+    for (const p of [1, .73, .66, .5, .73, 1]) {
+      scrollTo(0, Math.round(innerHeight * p));
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const top = bar.getBoundingClientRect().top;
+      const pieces = [...document.querySelectorAll(".sel-layer > span")];
+      frames.push({ p, count: pieces.length, overlap: pieces.some(el => el.getBoundingClientRect().bottom > top + 1) });
+    }
+    return frames;
+  });
+  expect(frames.filter(frame => frame.overlap)).toEqual([]);
+  expect(frames[0].count).toBeGreaterThan(0);
+  expect(frames[3].count).toBe(0);
+  expect(frames.at(-1)!.count).toBe(frames[0].count);
+});
+
 test("copying the selection still yields the text", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");

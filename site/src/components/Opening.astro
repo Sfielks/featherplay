@@ -1,0 +1,144 @@
+---
+import { songs, demoStart } from "../data/songs";
+import { figures } from "../data/numbers";
+import { heroPicks } from "../data/release";
+import { wavePath } from "../sets/free/peaks";
+import { formatTime } from "../demo/player";
+import Icon from "./Icon.astro";
+import DlGlyph from "./DlGlyph.astro";
+import PlayerCredit from "./PlayerCredit.astro";
+import SoundSwitch from "./SoundSwitch.astro";
+import "../styles/opening.css";
+
+const picks = heroPicks();
+const get = Object.fromEntries(picks.map((p) => [`data-get-${p.os}`, p.file.url]));
+const first = songs[0];
+const destinations = [
+  ["H", "top", "Home"], ["A", "app", "The app"],
+  ["T", "tray", "In the tray"], ["N", "light", "Numbers"],
+  ["L", "lyrics", "Lyrics"], ["F", "kept", "Features"],
+  ["Q", "questions", "Questions"], ["D", "download", "Download"],
+];
+---
+
+<section id="top" data-opening aria-labelledby="hero-title" tabindex="-1">
+  <div class="session">
+    <div class="promise">
+      <h1 id="hero-title">Light enough<br class="wide" /> to<br class="small" /> forget it’s<br class="wide" /> <span>running.<svg viewBox="0 0 310 19" aria-hidden="true"><path d="M4 16Q124 -3 305 10Q188 5 78 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span></h1>
+      <p>A free, native YouTube&nbsp;Music player for Windows and Linux. <a href="#light">{figures[0].memoryMB}&nbsp;MB</a> with music playing in the tray.</p>
+      <div class="calls">
+        <a class="btn red" href="#download" data-pick {...get}>
+          <DlGlyph />Download{picks.map((p) => <span class="visually-hidden" data-for={p.os}> featherplay for {p.os === "windows" ? "Windows" : "Linux"}</span>)}
+        </a>
+        <button class="btn tonal" type="button" data-do="toggle" data-play-toggle hidden>
+          <span class="pp"><Icon name="play" size={18} class="i-play" /><Icon name="pause" size={18} class="i-pause" /></span>
+          <span data-play-toggle-text>Play a song</span>
+        </button>
+      </div>
+    </div>
+
+    <a class="skip" href="#app">Skip the record player</a>
+    <div class="picks" role="group" aria-label="Choose a record" inert>
+      {songs.map((s, i) => (
+        <button class="pick" type="button" title={s.title} aria-label={s.title} aria-current={i === 0 ? "true" : undefined} data-do="play" data-song={s.id} draggable="true">
+          <img src={s.cover} alt="" draggable="false" width="72" height="72" />
+        </button>
+        <span class="pick-name" aria-hidden="true">{s.title} · {s.artist}</span>
+      ))}
+      <span class="scribble" aria-hidden="true">pick one<svg viewBox="0 0 76 30"><path d="M75 5Q38 35 4 9M9 24L3 8L22 7"/></svg></span>
+    </div>
+
+    <div class="record-art" inert>
+      <div class="folio">
+        <span class="scribble" aria-hidden="true">take it for a spin<svg viewBox="0 0 95 56"><path d="M3 4Q68 1 77 48M61 36L77 50L87 32"/></svg></span>
+        <div class="rack">
+          <button class="vinyl" type="button" data-piece="record" data-do="toggle" aria-hidden="true" tabindex="-1">
+            <span class="disc"><span class="label">
+              <img src={first.cover} alt="" data-bind="cover" draggable="false" />
+              <svg viewBox="0 0 200 200" aria-hidden="true">
+                <defs><path id="record-ring" d="M100 100m-84 0a84 84 0 1 1 168 0a84 84 0 1 1-168 0"/></defs>
+                <text fill="white" font-size="8.7" font-weight="800" letter-spacing="2.7"><textPath href="#record-ring" textLength="527">FEATHERPLAY  •  STEREO  •  33 ⅓ RPM  •  FEATHERPLAY  •  STEREO  •  33 ⅓ RPM  • </textPath></text>
+              </svg>
+            </span></span>
+          </button>
+          <div class="jackets">
+            {songs.map((s, i) => (
+              <button type="button" class="jacket" tabindex="-1" aria-hidden="true" data-place={i} data-do="play" data-song={s.id}>
+                <img src={s.cover} alt="" width="600" height="600" draggable="false" />
+                <span class="jacket-label"><b>{s.title}</b><span>{s.artist}</span><small>FP / 0{i + 1}</small></span>
+                <span class="code"></span><span class="stamp"><img src="/tri-vane.svg" alt="" draggable="false" />featherplay</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div class="verse" inert>
+        <ol aria-label="Synced lyrics"></ol>
+      </div>
+      <button class="flip" type="button">Show sleeves</button>
+    </div>
+
+    <div class="deck" data-piece="deck" role="group" aria-label="Record player" inert>
+      <div class="record-info">
+        <button class="cover-switch" type="button" aria-label="Show lyrics"><img src={first.cover} data-bind="cover" width="58" height="58" alt="" /></button>
+        <div><b data-bind="title">{first.title}</b><span data-bind="artist">{first.artist}</span></div>
+      </div>
+      <div class="transport">
+        <button type="button" data-do="previous" aria-label="Previous song"><Icon name="prev" size={21} /></button>
+        <button type="button" class="pp" data-do="toggle" data-play-label aria-label="Play"><Icon name="play" class="i-play" /><Icon name="pause" class="i-pause" /></button>
+        <button type="button" data-do="next" aria-label="Next song"><Icon name="next" size={21} /></button>
+      </div>
+      <div class="wave">
+        <span data-bind="at">{formatTime(demoStart.positionMs)}</span>
+        <div class="scrub">
+          <svg viewBox="0 0 560 100" preserveAspectRatio="none" aria-hidden="true">
+            <defs>{songs.map(s => <path id={`wave-${s.id}`} d={wavePath(s.id)} />)}</defs>
+            <use href={`#wave-${first.id}`} />
+            <use href={`#wave-${first.id}`} class="heard" />
+          </svg>
+          <input type="range" min="0" max={first.durationMs} value={demoStart.positionMs} step="1000" aria-label="Seek in song" />
+        </div>
+        <span data-bind="duration">{formatTime(first.durationMs)}</span>
+      </div>
+      <div class="extras">
+        <SoundSwitch icon />
+        <button type="button" class="words-toggle" aria-label="Show lyrics" title="Show lyrics"><Icon name="lyrics" size={19} /></button>
+        <a class="to-tray" href="#tray" aria-label="Minimise to tray" title="Minimise to tray">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 5h18v12H3zM12 6v8m-4-4 4 4 4-4M7 21h10"/></svg>
+        </a>
+      </div>
+    </div>
+    <div class="record-foot">
+      <PlayerCredit compact />
+      <button type="button" class="keys-link" data-keys aria-haspopup="dialog" aria-controls="keys" hidden>
+        <kbd aria-hidden="true">?</kbd> <span>Keyboard shortcuts</span>
+      </button>
+      <a href="#app">Try the app <span aria-hidden="true">↓</span></a>
+    </div>
+  </div>
+</section>
+
+<dialog id="keys" class="glass float live" aria-labelledby="keys-title">
+  <form method="dialog">
+    <div><h2 id="keys-title">Keyboard shortcuts</h2><button class="btn tonal" autofocus>Done</button></div>
+    <dl>
+      <dt>Browse records in a row</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>Browse lyrics in the player</dt><dd><kbd>↑</kbd> <kbd>↓</kbd></dd>
+      <dt>Play a record or lyric line</dt><dd><kbd>Enter</kbd></dd>
+    </dl>
+    <label><input type="checkbox" checked /> Enable single-key shortcuts</label>
+    <dl class="key-actions">
+      <dt>Play or pause</dt><dd><kbd>P</kbd></dd>
+      <dt>Mute or unmute</dt><dd><kbd>M</kbd></dd>
+      <dt>Play a record</dt><dd><kbd>1</kbd> – <kbd>{songs.length}</kbd></dd>
+      <dt>Show this guide</dt><dd><kbd>?</kbd></dd>
+    </dl>
+    <nav aria-label="Jump to a section">
+      {destinations.map(([key, id, label]) => (
+        <a href={`#${id}`} data-jump-key={key} class:list={{ "to-tray": id === "tray" }}>
+          {label}<kbd>{key}</kbd>
+        </a>
+      ))}
+    </nav>
+  </form>
+</dialog>

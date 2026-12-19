@@ -7,11 +7,12 @@ import { HOLDS } from "../src/scripts/story-math";
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const LEN = 2400;
+const origin = (page: Page) => page.locator("[data-stage]").evaluate((el) => Math.round(el.getBoundingClientRect().top + scrollY));
 /** Scrolls to `p` and waits until the story has arrived there: the page where it was sent and
  *  the window drawn at the same place a quarter of a second apart, with no glide running (no
  *  fixed wait: polled). */
 const at = async (page: Page, p: number) => {
-  const y = Math.round(p * LEN);
+  const y = (await origin(page)) + Math.round(p * LEN);
   await page.evaluate((y) => scrollTo(0, y), y);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(y);
   await expect
@@ -40,7 +41,7 @@ const inViewport = async (page: Page, label: string) => {
 };
 
 test("the window takes the three holds: whole and large, the app's real narrow layout, then into the tray with the song still playing", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await expect(page.locator("html")).toHaveAttribute("data-story", "");
   const home = await windowBox(page);
@@ -76,12 +77,12 @@ test("the window takes the three holds: whole and large, the app's real narrow l
 
 test("where the first screen shows the app's narrow layout (1280 x 720), hold 1 shows the whole wide app, resized to it, and the narrow one is home again at the top", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const home = await appWidth(page);
   expect(home).toBeLessThanOrEqual(720);
   // Part-way through the first move: the window resizing, the frame under it.
-  await page.evaluate((y) => scrollTo(0, y), Math.round(0.08 * LEN));
+  await page.evaluate((y) => scrollTo(0, y), (await origin(page)) + Math.round(0.08 * LEN));
   await expect.poll(() => page.locator("[data-ghost]").evaluate((g) => Number(getComputedStyle(g).opacity))).toBeGreaterThan(0.5);
   await expect(page.locator("[data-window]")).toHaveAttribute("data-morph", "");
   await at(page, HOLDS[0]);
@@ -95,11 +96,11 @@ test("where the first screen shows the app's narrow layout (1280 x 720), hold 1 
 });
 
 test("on the way to narrow the window resizes: laid out narrow once, the whole one's still copy fading under it, the cover and the bars on screen all the way", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await at(page, HOLDS[0]);
   const win = page.locator("[data-window]");
-  await page.evaluate((y) => scrollTo(0, y), Math.round(0.3 * LEN));
+  await page.evaluate((y) => scrollTo(0, y), (await origin(page)) + Math.round(0.3 * LEN));
   await expect(win).toHaveAttribute("data-morph", "", { timeout: 2000 });
   expect(await appWidth(page)).toBe(480);
   const mid = await page.evaluate(() => {
@@ -115,18 +116,40 @@ test("on the way to narrow the window resizes: laid out narrow once, the whole o
   expect(await win.evaluate((w) => w.style.clipPath)).toBe("");
 });
 
-test("a scroll that stops part-way through a move is finished the way it was going", async ({ page }) => {
+test("a fast scroll still shows the compact controls and the window resizing, without delaying the page", async ({ page }) => {
   await page.goto("/");
   await wake(page);
+  const top = await origin(page);
+  // Land beyond the heading, already inside the first hold.
+  const fold = Math.round(top + 0.18 * LEN);
+  const opening = page.locator("[data-opening]");
+  await page.evaluate(y => scrollTo(0, y), fold);
+  await expect(opening).toHaveAttribute("data-carry", "compact");
+  expect(await page.evaluate(() => scrollY)).toBe(fold);
+  await expect(opening).not.toHaveAttribute("data-carry");
+  await expect(page.locator('[data-cap="0"]')).toHaveCSS("opacity", "1");
+
+  const narrow = Math.round(top + 0.56 * LEN);
+  await page.evaluate(y => scrollTo(0, y), narrow);
+  const win = page.locator("[data-window]");
+  await expect(win).toHaveAttribute("data-morph", "");
+  expect(await page.evaluate(() => scrollY)).toBe(narrow);
+  await expect(win).not.toHaveAttribute("data-morph", "");
+  expect(await appWidth(page)).toBe(480);
+});
+
+test("a scroll that stops part-way through a move is finished the way it was going", async ({ page }) => {
+  await page.goto("/#app");
+  await wake(page);
   await page.mouse.move(700, 600);
-  await page.evaluate(() => scrollTo(0, 0.21 * 2400));
+  await page.evaluate((y) => scrollTo(0, y + 0.21 * 2400), await origin(page));
   await page.waitForTimeout(400);
-  await page.evaluate(() => scrollTo(0, 0.36 * 2400));
-  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBe(HOLDS[1] * LEN);
+  await page.evaluate((y) => scrollTo(0, y + 0.36 * 2400), await origin(page));
+  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBe((await origin(page)) + HOLDS[1] * LEN);
   // The page's settling glide has ended before the next scroll; then one stop going up.
   await page.waitForTimeout(700);
-  await page.evaluate(() => scrollTo(0, 0.38 * 2400));
-  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBeLessThan(HOLDS[0] * LEN + 4);
+  await page.evaluate((y) => scrollTo(0, y + 0.38 * 2400), await origin(page));
+  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBeLessThan((await origin(page)) + HOLDS[0] * LEN + 4);
 });
 
 for (const [w, h] of [
@@ -139,7 +162,7 @@ for (const [w, h] of [
 ]) {
   test(`at ${w} x ${h} every hold's window lies wholly inside the viewport`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     for (const p of [0, HOLDS[0], HOLDS[1]]) {
       await at(page, p);
@@ -149,7 +172,7 @@ for (const [w, h] of [
 }
 
 test("a dragged window joins the story from where it was put, and is home again back at the top", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const home = await windowBox(page);
   const t = await grip(page);
@@ -166,7 +189,7 @@ test("a dragged window joins the story from where it was put, and is home again 
 });
 
 test("a window sent to the tray by the visitor comes back as the page moves on", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await page.locator("[data-window]").getByRole("button", { name: /^Minimise/ }).click();
   await expect(page.locator("[data-window]")).toHaveAttribute("data-minimised", "");
@@ -176,14 +199,15 @@ test("a window sent to the tray by the visitor comes back as the page moves on",
 });
 
 test('"The app" in the bar goes to the whole window, and the keys go with it', async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#lyrics");
   await page.locator("[data-site-bar]").getByRole("link", { name: "The app" }).click();
-  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBeGreaterThan(HOLDS[0] * LEN - 4);
+  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 3000 }).toBe(await origin(page));
+  await expect(page).toHaveURL(/#app$/);
   await expect(page.locator("[data-stage]")).toBeFocused();
 });
 
 test("the story's flyout in the tray goes when the story stops (the screen made narrow there)", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await at(page, HOLDS[2]);
   await expect(page.locator("#fly-song")).toBeVisible();
@@ -192,8 +216,8 @@ test("the story's flyout in the tray goes when the story stops (the screen made 
   await expect(page.locator("#fly-song")).toBeHidden();
 });
 
-test("the tray's hold is never its words alone: the flyout is there wherever the page rests in it, and comes back from a stray press", async ({ page }) => {
-  await page.goto("/");
+test("the tray opens on entry, stays dismissed and only labels actual playback", async ({ page }) => {
+  await page.goto("/#app");
   await wake(page);
   // Open or not (it stays drawn a moment as it goes, so "visible" wouldn't say).
   const open = () => page.locator("#fly-song").evaluate((f) => f.matches(":popover-open"));
@@ -202,21 +226,30 @@ test("the tray's hold is never its words alone: the flyout is there wherever the
     await at(page, p);
     await expect.poll(open, { message: `at ${p}` }).toBe(true);
   }
-  // A press on the page closes it as any flyout; here it comes back by itself.
+  const note = page.locator("[data-note='playing']");
+  await expect(note).not.toHaveAttribute("data-on", "");
   await page.mouse.click(300, 800);
-  expect(await open()).toBe(false);
-  await expect.poll(open).toBe(true);
-  // Closed on purpose it stays closed, until the page moves.
-  await page.keyboard.press("Escape");
-  await page.waitForTimeout(700);
-  expect(await open()).toBe(false);
   await at(page, 0.9);
+  expect(await open()).toBe(false);
+  await at(page, HOLDS[1]);
+  await page.locator("[data-play-toggle]").evaluate((b: HTMLButtonElement) => b.click());
+  await at(page, HOLDS[2]);
   await expect.poll(open).toBe(true);
+  await expect(note).toHaveAttribute("data-on", "");
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect.poll(() => note.evaluate((n) => Math.round(
+    n.getBoundingClientRect().left - document.querySelector("#fly-song")!.getBoundingClientRect().right,
+  ))).toBe(12);
+  await page.keyboard.press("Escape");
+  await at(page, 0.82);
+  expect(await open()).toBe(false);
+  await expect(note).not.toHaveAttribute("data-on", "");
 });
 
 test("the tray's flyout stays through its beat, though the pointer left the tray icon as the bar became the capsule", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
+  await page.locator("[data-play-toggle]").evaluate((b: HTMLButtonElement) => b.click());
   // The window sent to the tray and back by the tray icon, the pointer left resting on it.
   const tray = page.locator("[data-tray]");
   await tray.click();
@@ -234,7 +267,7 @@ test("the tray's flyout stays through its beat, though the pointer left the tray
 });
 
 test("the keys in the first screen's words, as they leave, go on to the steps rather than to nowhere", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await page.locator("[data-stage] .actions a").first().focus();
   await at(page, 0.1);
@@ -242,7 +275,7 @@ test("the keys in the first screen's words, as they leave, go on to the steps ra
 });
 
 test("a drag the page scrolls under is let go: the story draws the window", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const t = await grip(page);
   await page.mouse.move(t.x + 5, t.y + 5);
@@ -257,12 +290,12 @@ test("a drag the page scrolls under is let go: the story draws the window", asyn
 });
 
 test("a reload part-way through a move is finished the way it was going", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
-  await page.evaluate(() => scrollTo(0, Math.round(0.4 * 2400)));
+  await page.evaluate((y) => scrollTo(0, y + Math.round(0.4 * 2400)), await origin(page));
   await page.waitForTimeout(100);
   await page.reload();
-  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 5000 }).toBe(HOLDS[1] * LEN);
+  await expect.poll(() => page.evaluate(() => scrollY), { timeout: 5000 }).toBe((await origin(page)) + HOLDS[1] * LEN);
 });
 
 for (const [w, h] of [
@@ -272,7 +305,7 @@ for (const [w, h] of [
 ]) {
   test(`at ${w} x ${h} the whole window's words sit under it or, where that leaves it more room, beside it, inside the screen`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     await at(page, HOLDS[0]);
     const win = await windowBox(page);
@@ -293,13 +326,13 @@ for (const [label, use] of [
   test.describe(label, () => {
     test.use(use);
     test("no pinned story: the steps are a switch for the window, the window stays put", async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/#app");
       await wake(page);
       await expect(page.locator("html")).not.toHaveAttribute("data-story", /.*/);
       await expect(page.locator("[data-shape-switch]")).toBeVisible();
       await expect(page.locator("[data-steps] .step[data-picked] h2")).toBeVisible();
       const before = await windowBox(page);
-      await page.evaluate(() => scrollTo(0, 300));
+      await page.evaluate(() => scrollBy(0, 300));
       await page.waitForTimeout(300);
       const after = await windowBox(page);
       expect(Math.round(after.y)).toBe(Math.round(before.y - 300));
@@ -310,7 +343,7 @@ for (const [label, use] of [
 for (const [w, h] of [[761, 600], [800, 600], [900, 800], [1000, 1024]] as const) {
   test(`in the tray's hold the song's flyout leaves the hold's words clear (${w}x${h})`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     // Straight there from the top, the bar still docked as the story starts to move.
     await page.waitForTimeout(800);
@@ -336,7 +369,7 @@ for (const [w, h] of [[761, 600], [800, 600], [900, 800], [1000, 1024]] as const
 for (const [w, h] of [[1366, 768], [1024, 768], [1024, 600]] as const) {
   test(`the whole player's hold shows a bigger window than the narrow one's (${w}x${h})`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     await at(page, HOLDS[0]);
     const whole = await windowBox(page);
@@ -350,13 +383,40 @@ for (const [w, h] of [[1366, 768], [1024, 768], [1024, 600]] as const) {
 for (const [w, h] of [[1100, 600], [1180, 1024], [1440, 900]] as const) {
   test(`"still playing" shows beside the tray's flyout every time (${w}x${h})`, async ({ page }) => {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
+    await page.locator("[data-play-toggle]").evaluate((b: HTMLButtonElement) => b.click());
     for (let i = 0; i < 3; i++) {
       await at(page, HOLDS[1]);
       await at(page, HOLDS[2]);
       await expect(page.locator("#fly-song")).toBeVisible();
       await expect(page.locator("[data-note='playing']")).toHaveAttribute("data-on", "");
     }
+  });
+}
+
+for (const width of [761, 1440]) {
+  test(`the tray and comparison keep one steady memory figure at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/#tray");
+    await wake(page);
+    await at(page, 1);
+    const tray = page.locator("[data-cap] .memory");
+    const lead = page.locator("#light .memory");
+    await expect(tray).toBeVisible();
+    const before = (await tray.boundingBox())!;
+    const end = (await origin(page)) + LEN;
+    await page.evaluate(y => scrollTo(0, y), end + 80);
+    await expect(tray).toBeHidden();
+    const after = (await lead.boundingBox())!;
+    for (const key of ["x", "y", "width", "height"] as const) {
+      expect(Math.abs(after[key] - before[key]), key).toBeLessThan(2);
+    }
+    await page.evaluate(y => scrollTo(0, y), end + 800);
+    await expect(page.locator("#light .sec-head")).toHaveCSS("transform", "none");
+    await expect(page.locator(".lm-rows")).toHaveAttribute("data-drawn", "");
+    await page.evaluate(y => scrollTo(0, y), end - 20);
+    await expect(tray).toBeVisible();
+    await expect(lead).not.toBeInViewport();
   });
 }

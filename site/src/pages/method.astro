@@ -114,7 +114,7 @@ const scripts = [
 >
   <DeskLite />
   <Bar home={false} />
-  <main id="main" tabindex="-1" class="frame method">
+  <main id="main" tabindex="-1" class="inner frame method">
     <svg class="sprite" aria-hidden="true">
       <symbol id="m-folder" viewBox="0 0 16 16"><path d="M1.5 4a1 1 0 0 1 1-1h3.2l1.3 1.4h6.5a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1Z" fill="var(--folder)"></path></symbol>
       <symbol id="m-data" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12.5 5v9.2H4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"></path><path d="M6 8.5h4.5M6 11h4.5" stroke="currentColor" stroke-width="1.1"></path></symbol>
@@ -126,19 +126,27 @@ const scripts = [
     <nav class="index" aria-label="On this page">
       <p class="index-h">On this page</p>
       <ol data-method-index>
-        {parts.map(([id, t]) => <li><a href={`#${id}`}>{t}</a></li>)}
+        {parts.map(([id, t], i) => (
+          <li><a href={`#${id}`}><span class="num" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>{t}</a></li>
+        ))}
       </ol>
     </nav>
 
     <div class="body">
       <header class="head">
-        <h1 class="t-display">How these were measured</h1>
+        <p class="label-line">Performance</p>
+        <h1 class="t-display">How we measured</h1>
         <p class="lede t-lede ink2">
-          All three players were measured on one PC: Pear Desktop and Edge on the evening of 1 November 2026, featherplay
-          {fp.version} in the early hours of 18 December, in both the ways it can draw its window. Every figure on the home
-          page comes from those two measurements but click to sound, which is featherplay {clicksFrom.version}'s of{" "}
-          {clicksFrom.date}, and each one names its files below.
+          We tested all three players on the same PC. We measured Pear Desktop and Edge on 1 November 2026,
+          then featherplay {fp.version} in both drawing modes on 18 December 2026. The click-to-sound figures
+          come from featherplay {clicksFrom.version} on {clicksFrom.date}. The source files for each result are listed below.
         </p>
+        <details class="contents">
+          <summary>On this page</summary>
+          <ol>
+            {parts.map(([id, t]) => <li><a href={`#${id}`}>{t}</a></li>)}
+          </ol>
+        </details>
       </header>
 
       <section class="part" aria-labelledby="setup">
@@ -626,7 +634,7 @@ const scripts = [
     grid-template-columns: var(--index-w) minmax(0, 1fr);
     column-gap: var(--gap);
     align-items: start;
-    padding-block: calc(var(--bar-h) + var(--s8)) clamp(48px, 8vw, 120px);
+    max-width: 100rem;
   }
   .sprite {
     position: absolute;
@@ -645,6 +653,8 @@ const scripts = [
     --index-ink: color-mix(in srgb, var(--ink2) 50%, var(--text));
   }
   .index-h {
+    text-transform: uppercase;
+    letter-spacing: .12em;
     margin-bottom: var(--s3);
     padding-left: var(--s4);
     color: var(--index-ink);
@@ -670,6 +680,12 @@ const scripts = [
     line-height: var(--lh-small);
     text-decoration: none;
     transition: color var(--t-hover) ease;
+  }
+  .index a .num {
+    margin-right: .9rem;
+    font-size: .75rem;
+    font-weight: 750;
+    color: var(--paper);
   }
   .index a::before {
     content: "";
@@ -699,12 +715,18 @@ const scripts = [
   }
   .head {
     max-width: 72rem;
+    padding-bottom: clamp(2.5rem, 4vw, 4rem);
+    border-bottom: 1px solid var(--rule);
+  }
+  .head h1 {
+    margin-top: 1.25rem;
+    font-size: clamp(3.125rem, 5.3vw, 5rem);
   }
   .head + .part {
-    margin-top: var(--s8);
+    margin-top: clamp(2.5rem, 4vw, 4rem);
   }
   .lede {
-    max-width: 52ch;
+    max-width: 60ch;
     margin-top: var(--s5);
   }
   .part {
@@ -1019,14 +1041,18 @@ const scripts = [
       --aside-max: 40rem;
     }
   }
-  /* No room for the index beside the text: it goes, the parts keep their facts beside them. */
+  /* Where the index no longer fits beside the article, offer it under the introduction. */
+  .contents { display: none; }
   @media (width < 1200px) {
     .method {
       grid-template-columns: minmax(0, 1fr);
     }
-    .index {
-      display: none;
-    }
+    .index { display: none; }
+    .contents { display: block; margin-top: 1.25rem; }
+    .contents summary { cursor: pointer; font-weight: 750; padding-block: .625rem; }
+    .contents ol { margin: 0; padding-left: 1.5rem; }
+    .contents li::marker { color: var(--paper); font-variant-numeric: tabular-nums; }
+    .contents a { display: block; padding-block: .625rem; text-underline-offset: .25em; }
   }
   /* A narrow screen: one column, each part's facts after its text. */
   @media (width < 900px) {

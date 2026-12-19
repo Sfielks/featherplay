@@ -1,3 +1,4 @@
+import { release, sizeLabel } from "../src/data/release";
 import { expect, test, type Page } from "@playwright/test";
 import { figures, installFolders, metrics } from "../src/data/numbers";
 import { figureText, NOT_MEASURED } from "../src/data/format";
@@ -47,6 +48,7 @@ test("nothing counts up or races: the figures are final as the table comes into 
 test("pointed at, a row stays and the others step back", async ({ page }) => {
   await page.goto("/");
   await numbers(page).scrollIntoViewIfNeeded();
+  await numbers(page).locator("[data-all-rows]").click();
   const row = numbers(page).locator('tr[data-metric="processes"]');
   await row.hover();
   await expect.poll(() => numbers(page).locator('tr[data-metric="memoryMB"]').evaluate((r) => Number(getComputedStyle(r).opacity))).toBeLessThan(1);
@@ -56,6 +58,7 @@ test("pointed at, a row stays and the others step back", async ({ page }) => {
 test("where a row compares, each figure has a bar to scale; featherplay's own timings have none", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
+  await numbers(page).locator("[data-all-rows]").click();
   const widths = (m: string) =>
     numbers(page)
       .locator(`tr[data-metric="${m}"] td .bar`)
@@ -74,6 +77,7 @@ test("the note points at featherplay's memory while playing, at the owner's size
   for (const [width, height] of [[1280, 1270], [1567, 870], [2560, 1270]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/");
+    await numbers(page).locator("[data-all-rows]").click();
     const note = numbers(page).locator("[data-note='played']");
     await note.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
@@ -170,7 +174,7 @@ test("the sizes are weighed like with like, installed against installed, and dra
   expect(a / b).toBeCloseTo(installed / installFolders.pear.bytes, 2);
   // The exe in its own window, its size as Explorer shows it.
   await expect(leaves(page).locator(".ours")).toContainText("featherplay.exe");
-  await expect(leaves(page).locator(".ours .status")).toContainText("40.55 MB");
+  await expect(leaves(page).locator(".ours .status")).toContainText(sizeLabel(release.portable!));
   await expect(leaves(page)).not.toContainText(/nothing to install|needs no install/i);
 });
 
@@ -260,12 +264,12 @@ test.describe("/method without JavaScript", () => {
   });
 });
 
-test("on a phone the table shows the memory and the processes; its button brings the rest, and takes them away", async ({ page }) => {
+test("the comparison leads with memory and expands to all measurements on mobile and desktop", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   const rows = numbers(page).locator("tbody tr");
   const total = await rows.count();
-  await expect(rows.filter({ visible: true })).toHaveCount(3);
+  await expect(rows.filter({ visible: true })).toHaveCount(0);
   const all = numbers(page).locator("[data-all-rows]");
   await expect(all).toHaveText(`All ${total} measurements`);
   await expect(all).toHaveAttribute("aria-expanded", "false");
@@ -274,9 +278,10 @@ test("on a phone the table shows the memory and the processes; its button brings
   await expect(all).toHaveAttribute("aria-expanded", "true");
   await expect(all).toHaveText("Fewer measurements");
   await all.click();
-  await expect(rows.filter({ visible: true })).toHaveCount(3);
-  // A wider screen has every row and no button.
+  await expect(rows.filter({ visible: true })).toHaveCount(0);
+  // Resizing does not discard the choice.
   await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(rows.filter({ visible: true })).toHaveCount(0);
+  await all.click();
   await expect(rows.filter({ visible: true })).toHaveCount(total);
-  await expect(all).toBeHidden();
 });

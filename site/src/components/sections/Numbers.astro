@@ -11,6 +11,7 @@
 // bars are decoration (hidden from assistive technology); the method page says how each was
 // measured. On a phone each measure is a small table of its own, each figure labelled, with its
 // bar.
+import Memory from "../Memory.astro";
 import { clicksFrom, figures, timings, valueOf, type Metric } from "../../data/numbers";
 import { figureText, NOT_MEASURED } from "../../data/format";
 import { release } from "../../data/release";
@@ -65,17 +66,13 @@ const r4 = (v: number) => +v.toFixed(4);
 // The lead: memory while playing, the one figure a skim should take away, drawn before the table
 // as three bars to one scale (the table's first row has the same figures, with the rest).
 const memTop = Math.max(...figures.map((f) => f.memoryMB));
-// A phone shows the memory and the processes, and the rest when asked (below).
-const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
 ---
 
 <section class="sec sec-numbers frame" id="light" aria-labelledby="light-title">
+  <div class="comparison">
   <div class="sec-head">
     <h2 id="light-title" class="t-title">Light, and it shows</h2>
-    <p class="t-lede ink2">
-      Measured on one Windows PC: featherplay {ours.version} on 18 December 2026, drawing with the graphics card as it does by
-      default, Pear Desktop and Edge on 1 November. Lower is better on every row.
-    </p>
+    <Memory />
   </div>
   <figure class="lead-mem" aria-labelledby="lead-mem-cap">
     <figcaption class="lm-cap" id="lead-mem-cap">Memory with a song playing, window minimised</figcaption>
@@ -94,6 +91,14 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
       }
     </ul>
   </figure>
+  </div>
+  <div class="method">
+    <p>Measured on one Windows PC. We tested featherplay {ours.version} with hardware acceleration on 18 December 2026,
+      and Pear Desktop and Edge on 1 November. <a class="text-link" href="/method">How these were measured</a></p>
+    <button class="btn tonal all-rows" type="button" aria-controls="figures" aria-expanded="false" data-all-rows>
+      All {rows.length} measurements
+    </button>
+  </div>
   <div class="tbl panel">
     <span class="band glass float" aria-hidden="true"></span>
     <table class="figures" id="figures">
@@ -133,7 +138,7 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
           rows.map((r) => {
             const bars = barsOf(r.metric);
             return (
-              <tr data-metric={r.metric} data-phone={phoneRows.has(r.metric) ? "" : undefined} class:list={{ lead: r.lead, solo: !bars }}>
+              <tr data-metric={r.metric} class:list={{ lead: r.lead, solo: !bars }}>
                 <th scope="row">
                   <span class="m">{r.title}</span>
                   <span class="n">{r.note}</span>
@@ -164,20 +169,29 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
         }
       </tbody>
     </table>
-    <button class="btn tonal all-rows" type="button" aria-controls="figures" aria-expanded="false" data-all-rows>
-      All {rows.length} measurements
-    </button>
     <p class="table-foot t-small">
-      <span>We didn’t time Pear Desktop or Edge.</span><a class="text-link" href="/method">How these were measured</a>
+      <span>Lower is better on every row. We didn’t time Pear Desktop or Edge.</span>
     </p>
   </div>
 </section>
 
 <script>
-  // A phone: the rows past memory and processes wait behind a button (CSS hides them only
-  // with script, so without it every row shows).
+  // Animate only the ink. The measurements and their scale are always present.
+  const chart = document.querySelector<HTMLElement>(".lm-rows")!;
+  const reveal = new IntersectionObserver(([entry]) => {
+    // When arriving from below the reader has already passed these bars.
+    if (!entry.isIntersecting) {
+      chart.toggleAttribute("data-waiting", entry.boundingClientRect.top > 0);
+      chart.removeAttribute("data-drawn");
+    } else if (entry.intersectionRatio >= .12 && chart.hasAttribute("data-waiting")) {
+      chart.removeAttribute("data-waiting");
+      chart.setAttribute("data-drawn", "");
+    }
+  }, { threshold: [0, .12] });
+  reveal.observe(chart);
+  // Keep the entire table readable without JavaScript.
   const tbl = document.querySelector<HTMLElement>(".sec-numbers .tbl");
-  const all = tbl?.querySelector<HTMLButtonElement>("[data-all-rows]");
+  const all = document.querySelector<HTMLButtonElement>("[data-all-rows]");
   if (tbl && all) {
     const label = all.textContent!.trim();
     all.addEventListener("click", () => {
@@ -190,10 +204,38 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
 </script>
 
 <style>
+  .comparison {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+    gap: var(--s6);
+    align-items: center;
+  }
+  .comparison .sec-head { display: block; }
+  .comparison :global(.memory) { margin-top: var(--s4); }
+  .comparison .sec-head h2 { transition: opacity var(--t-panel), translate var(--t-panel) var(--ease-out); }
+  .comparison .sec-head[data-follow] h2 { opacity: 0; translate: 0 8px; visibility: hidden; transition: none; }
+  .method {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-top: var(--s7);
+    gap: var(--s5);
+    border-top: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    padding-top: var(--s5);
+    font-size: var(--fs-small);
+    color: var(--ink2);
+  }
+  .method p { max-width: 68ch; }
+  .method .text-link { display: inline-block; }
+  @media (width < 1080px) {
+    .comparison { grid-template-columns: 1fr; gap: var(--s3); }
+    .method { margin-top: var(--s5); }
+  }
   /* ---- The lead: three bars to one scale, featherplay's a sliver in the accent ---- */
   .lead-mem {
     --track: color-mix(in srgb, var(--text) 7%, transparent);
-    margin: var(--s7) 0 0;
+    margin: var(--s4) 0 0;
   }
   .lm-cap {
     color: var(--ink2);
@@ -235,6 +277,16 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
     border-radius: inherit;
     background: color-mix(in srgb, var(--text) 34%, transparent);
   }
+  @media (prefers-reduced-motion: no-preference) {
+    .lm-rows[data-waiting] .lm-bar::after { opacity: 0; }
+    .lm-rows[data-drawn] .lm-bar::after {
+      transform-origin: left;
+      animation: measure-bar var(--t-follow) var(--ease-out) backwards;
+    }
+    .lm-rows[data-drawn] li:nth-child(2) .lm-bar::after { animation-delay: 70ms; }
+    .lm-rows[data-drawn] li:nth-child(3) .lm-bar::after { animation-delay: 140ms; }
+  }
+  @keyframes measure-bar { from { transform: scaleX(.04); } }
   .lm-fig {
     color: var(--ink2);
     font-size: var(--fs-subtitle);
@@ -637,9 +689,6 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
     tr.lead .bar {
       margin-top: var(--s2);
     }
-    :global(:root.js) .tbl:not([data-all]) tbody tr:not([data-phone]) {
-      display: none;
-    }
     .all-rows {
       width: 100%;
       margin-block: var(--s2) var(--s4);
@@ -649,10 +698,5 @@ const phoneRows = new Set<Metric>(["memoryMB", "memoryPausedMB", "processes"]);
   :global(:root:not(.js)) .all-rows {
     display: none;
   }
-  /* The button is a phone's alone. */
-  @media (width >= 760px) {
-    .all-rows {
-      display: none;
-    }
-  }
+  :global(:root.js) .tbl:not([data-all]) { display: none; }
 </style>

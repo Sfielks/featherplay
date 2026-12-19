@@ -1,6 +1,6 @@
 ---
-// The first screen, and the window stepping back as the page moves (the scroll story): one
-// pinned stage. The first screen is the study's composition (src/scripts/first.ts): the
+// The desktop demo and its scroll story share a pinned stage. Its resting layout
+// (src/scripts/first.ts) keeps the
 // headline top left, the sentence and buttons under it, a shelf of sleeves (one per cover) under the
 // words, the window from the middle of the headline's second line as large as the room allows
 // (or the words and the shelf side by side over a full-width window in tall rooms; one column
@@ -11,8 +11,8 @@
 // (src/scripts/shapes.ts); without script they are plain words.
 import Window from "./Window.astro";
 import NowPlaying from "./NowPlaying.astro";
+import Memory from "./Memory.astro";
 import Note from "./Note.astro";
-import DlGlyph from "./DlGlyph.astro";
 import Shelf from "./Shelf.astro";
 import Segmented from "./Segmented.astro";
 import { release, sizeLabel, heroPicks } from "../data/release";
@@ -22,7 +22,6 @@ import { figures } from "../data/numbers";
 // Download section. Every system's line is in the page; CSS shows the one for data-os, so
 // nothing changes under the visitor as the page lands.
 const picks = heroPicks();
-const get = Object.fromEntries(picks.map((p) => [`data-get-${p.os}`, p.file.url]));
 const runsOn = release.linux ? "Windows and Linux" : "Windows 10 and 11";
 const size = (f: Parameters<typeof sizeLabel>[0]) => sizeLabel(f).replace(" ", " ");
 // Its best fact, on the first screen: memory with a song playing and the window minimised, as
@@ -40,29 +39,18 @@ const steps = [
 ];
 ---
 
-<section class="stage" id="app" tabindex="-1" data-stage aria-labelledby="hero-title">
-  <span class="anchor" id="top" aria-hidden="true"></span>
+<section class="stage" id="app" tabindex="-1" data-stage aria-labelledby="app-title">
+  <span class="anchor" id="tray" aria-hidden="true"></span>
   <div class="pin" data-pin>
     <div class="frame first" data-first>
-      <h1 id="hero-title" class="t-display head" data-head><span class="line">Light enough to forget</span> <span class="line">it’s running.</span></h1>
+      <h2 id="app-title" class="t-display head" data-head><span class="line">Try the desktop app</span> <span class="line">right here.</span></h2>
       <div class="col" data-col>
         <p class="t-lede">
-          featherplay is a free, native player for YouTube&nbsp;Music on Windows and Linux. Minimised, it plays in
-          <a class="lede-link" href="#light">{memory}&nbsp;MB of memory</a>.
+          Open the queue, switch songs or send the window to the tray.
         </p>
         <div class="actions">
-          <a class="btn red" href="#download" data-pick {...get}>
-            <DlGlyph />
-            Download
-            {picks.map((p) => <span class="visually-hidden" data-for={p.os}> featherplay for {p.os === "windows" ? "Windows" : "Linux"}</span>)}
-          </a>
-          <button class="btn tonal play-first" type="button" data-do="toggle" data-play-toggle hidden>
-            <span class="pp" aria-hidden="true">
-              <svg class="i-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5.2 V18.8 C8 19.4 8.7 19.8 9.2 19.4 L19.2 12.7 C19.7 12.4 19.7 11.6 19.2 11.3 L9.2 4.6 C8.7 4.2 8 4.6 8 5.2 Z"></path></svg>
-              <svg class="i-pause" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M7 5.5 C7 5.2 7.2 5 7.5 5 H9.5 C9.8 5 10 5.2 10 5.5 V18.5 C10 18.8 9.8 19 9.5 19 H7.5 C7.2 19 7 18.8 7 18.5 Z M14 5.5 C14 5.2 14.2 5 14.5 5 H16.5 C16.8 5 17 5.2 17 5.5 V18.5 C17 18.8 16.8 19 16.5 19 H14.5 C14.2 19 14 18.8 14 18.5 Z"></path></svg>
-            </span>
-            <span data-play-toggle-text>Play a song</span>
-          </button>
+          <a class="btn tonal" href="#download">Get featherplay</a>
+          <a class="btn tonal" href="#light">Numbers</a>
         </div>
         <p class="t-small ink2 meta" data-pick>
           {
@@ -94,7 +82,7 @@ const steps = [
         steps.map((s, i) => (
           <div class="cap" data-cap={i}>
             <p class="t-title">{s.h}</p>
-            <p class="t-lede">{s.p}</p>
+            {s.key === "tray" ? <Memory /> : <p class="t-lede">{s.p}</p>}
           </div>
         ))
       }
@@ -134,10 +122,12 @@ const steps = [
   import { startStory } from "../scripts/story";
   import { startFirst } from "../scripts/first";
   import { startShapes } from "../scripts/shapes";
+  import { bindOpening } from "../scripts/opening";
   import { bindShelf } from "../scripts/shelf";
   const player = bindReplicas();
   if (player) {
     bindPieces(player);
+    bindOpening(player);
     startFirst();
     const shelf = document.querySelector<HTMLElement>("[data-shelf]");
     if (shelf) bindShelf(shelf, player);
@@ -166,7 +156,9 @@ const steps = [
   .stage {
     position: relative;
     overflow-x: clip;
+    scroll-margin-top: calc(-1 * (var(--cap-top) + var(--cap-h) + var(--s4)));
   }
+  :global([data-story]) .anchor { top: 1920px; }
   .anchor {
     position: absolute;
     top: 0;
@@ -223,7 +215,7 @@ const steps = [
     align-content: start;
     gap: var(--s4);
   }
-  /* The memory figure: the lede's own weight, a quiet underline to the numbers that prove it. */
+  /* The alternate platform link sits in the version line. */
   .lede-link {
     color: inherit;
     text-decoration: underline;
@@ -260,10 +252,6 @@ const steps = [
   :global(:root[data-os="linux"]) .meta:has(> [data-for="linux"]) > [data-for="other"],
   :global(:root[data-os="linux-arm"]) .meta:has(> [data-for="linux-arm"]) > [data-for="other"] {
     display: none;
-  }
-  .play-first .pp {
-    width: 18px;
-    height: 18px;
   }
   .slot {
     grid-area: win;
@@ -302,6 +290,7 @@ const steps = [
     opacity: 0;
     visibility: hidden;
   }
+  .cap[data-passing] :global(.memory) { visibility: hidden; }
   /* Focus is moved here (and to the stage) only to carry the keys on: no ring. */
   .stage:focus,
   .steps:focus {
@@ -341,13 +330,12 @@ const steps = [
   :global(:root[data-shapes]) .steps-in {
     padding-top: var(--s5);
   }
-  /* On a desktop the switch is drawn right under the window (shapes.ts places it), its words
-     where they were. */
-  .steps[data-lifted] {
-    position: relative;
-  }
-  .steps[data-lifted] .shapes {
-    position: absolute;
+  /* Keep the switch's grid row when it moves up to the window. Removing
+     that row would pull every target below it up after a deep link lands. */
+  @media (width >= 761px) {
+    .steps[data-lifted] .shapes {
+      position: relative;
+    }
   }
   .shapes :global(legend) {
     position: absolute;

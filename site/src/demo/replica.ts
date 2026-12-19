@@ -546,12 +546,8 @@ function bindReplica(root: HTMLElement, player: Player) {
     );
   };
 
-  /** The one view this window keeps (data-pin-view), if it keeps one. */
-  const pinned = (root.dataset.pinView as View | undefined) || null;
   function render(s: PlayerState) {
-    // A window held to one view (the download card's, on the cover) shows that, whatever the
-    // page's player is on.
-    const view = pinned ?? s.view;
+    const view = s.view;
     const song = s.song;
     const songChanged = (song?.id ?? null) !== last.song;
 
@@ -678,12 +674,12 @@ function bindReplica(root: HTMLElement, player: Player) {
       // compositor: one linear animation from here to the song's end, started again only when
       // the song, play, the place or the page shown changes. Nothing is restyled or laid out
       // per frame, and a line that isn't rendered (a page not shown) waits for its page.
-      const run = `${song.id}|${s.playing}|${s.jumps}|${s.retimes}|${view}`;
-      if (run !== last.run) {
+      const run = moving(s) && !root.hasAttribute("data-away");
+      const runKey = `${song.id}|${run}|${s.jumps}|${s.retimes}|${view}`;
+      if (runKey !== last.run) {
         const fraction = Math.min(1, s.positionMs / song.durationMs);
         const left = Math.max(0, song.durationMs - s.positionMs);
         // Restarted on the next frame with every other line, reads before writes (lines.ts).
-        const run = moving(s) && !root.hasAttribute("data-away");
         setAll(root, "[data-progress]", (el) => runLine({ el, prop: "transform", ends: () => [`scaleX(${fraction})`, "scaleX(1)"], ms: left, run }));
         // The thumb shows only while the line is pointed at or focused, and runs only then: an
         // unseen element's animation isn't given to the compositor, and would restyle the page
@@ -697,7 +693,7 @@ function bindReplica(root: HTMLElement, player: Player) {
           // Pointed at or focused: it runs; otherwise it only takes its place.
           runLine({ el: thumb, prop: "translate", ends, ms: left, run: run && !!seekLine?.matches(":hover, :focus-within") });
         }
-        last.run = run;
+        last.run = runKey;
       }
       const second = Math.floor(s.positionMs / 1000);
       if (second !== last.second) {

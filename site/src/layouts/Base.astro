@@ -26,7 +26,7 @@ const glow = songById(demoStart.songId)!.colour;
 ---
 
 <!doctype html>
-<html lang="en" class:list={{ sys: system }} style={`--song:${glow}`}>
+<html lang="en" data-app={app || undefined} class:list={{ sys: system }} style={`--song:${glow}`}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -62,6 +62,13 @@ const glow = songById(demoStart.songId)!.colour;
       bindAnchors();
       bindNotes();
       bindUnderlines();
+      // Only offer the footer toggles once they work. With no script the links stay visible.
+      for (const button of document.querySelectorAll<HTMLButtonElement>(".foot-links button")) {
+        button.onclick = () => {
+          button.ariaExpanded = button.ariaExpanded === "true" ? "false" : "true";
+        };
+        button.hidden = false;
+      }
       releaseSections();
     </script>
   </body>

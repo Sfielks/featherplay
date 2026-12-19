@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const out = process.env.A11Y_REPORT_DIR || fileURLToPath(new URL("../test-results/a11y", import.meta.url));
 
 for (const theme of ["dark", "light"] as const) {
-  for (const path of ["/", "/method", "/credits", "/404"]) {
+  for (const path of ["/", "/method", "/credits", "/join#ABCD-2345", "/404"]) {
     test(`axe finds no violations on ${path} (${theme})`, async ({ page }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.goto(path);

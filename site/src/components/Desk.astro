@@ -40,27 +40,25 @@ const layers = ["k-ground", "m k-shade", "m k-lit", "m k-hi", "k-sheen", "k-calm
 
 <script>
   import { bindReplicas } from "../demo/replica";
+  import { startBar } from "../scripts/bar";
   import { bindDesk } from "../demo/desk";
   import { visitorMoved } from "../scripts/settled";
   const desk = document.querySelector<HTMLElement>("[data-desk]");
   const player = bindReplicas();
+  startBar(player);
   if (desk && player) bindDesk(desk, player);
-  // The desk's light belongs to the first screen and the footer; under the reading sections it
-  // calms (data-low, .k-calm): once the first screen is past the middle of the window, until
-  // the footer comes into view. It comes back for one section on the way, Make it yours, while
-  // that fills the middle of the window: the app takes its colour from the cover, and there the
-  // page shows it as a cover is picked.
+  // Light the opening, demo and colour picker. Keep the download section
+  // calm when the footer comes into view on its own solid background.
+  const opening = document.querySelector("[data-opening]");
   const stage = document.querySelector("[data-stage]");
-  const foot = document.querySelector("body > footer");
   const yours = document.querySelector("#yours");
   if (desk && stage && "IntersectionObserver" in window) {
-    let past = false;
-    let atFoot = false;
+    const lit = new Set<Element>();
     let atYours = false;
     // Before the visitor has moved the page (a load or a reload partway down, settled.ts) the
     // calm is there at once: the lit corner doesn't flare and fade where the page landed.
     const set = () => {
-      const low = past && !atFoot && !atYours;
+      const low = !lit.size && !atYours;
       if (low === desk.hasAttribute("data-low") && desk.hasAttribute("data-ready")) return;
       const instant = !visitorMoved();
       desk.toggleAttribute("data-ready", true);
@@ -68,8 +66,17 @@ const layers = ["k-ground", "m k-shade", "m k-lit", "m k-hi", "k-sheen", "k-calm
       desk.toggleAttribute("data-low", low);
       if (instant) requestAnimationFrame(() => requestAnimationFrame(() => desk.removeAttribute("data-instant")));
     };
-    new IntersectionObserver(([e]) => ((past = !e.isIntersecting), set()), { rootMargin: "-50% 0px 0px 0px" }).observe(stage);
-    if (foot) new IntersectionObserver(([e]) => ((atFoot = e.isIntersecting), set()), { rootMargin: "0px 0px -15% 0px" }).observe(foot);
+    // The opening and the demo share one field of light, even when the demo
+    // starts below the viewport. Apply a batch of crossings together.
+    const top = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (e.isIntersecting) lit.add(e.target);
+        else lit.delete(e.target);
+      }
+      set();
+    }, { rootMargin: "-50% 0px 0px 0px" });
+    if (opening) top.observe(opening);
+    top.observe(stage);
     if (yours) new IntersectionObserver(([e]) => ((atYours = e.isIntersecting), set()), { rootMargin: "-45% 0px -45% 0px" }).observe(yours);
   }
 </script>
@@ -166,7 +173,7 @@ const layers = ["k-ground", "m k-shade", "m k-lit", "m k-hi", "k-sheen", "k-calm
   }
   /* Calm under reading (data-low): the field's lights covered by the slot's own ground, so the
      sections lie on a nearly even sheet with the song's colour barely there; the grain stays
-     on top, so it is still frost. The light is the first screen's and the footer's; under the
+     on top, so it is still frost. The light is for the opening and the picker. Under the
      sections the lit corner competed with them and took grey text under AA. Hidden at rest
      (nothing extra blended on every frame without a GPU); its 700 ms fade is the compositor's. */
   .k-calm {
@@ -184,12 +191,12 @@ const layers = ["k-ground", "m k-shade", "m k-lit", "m k-hi", "k-sheen", "k-calm
     transition: opacity 700ms ease;
   }
   /* Settling where the page landed (Desk's script): the calm takes its state at once; landing
-     away from the top (boot.js data-away), it is calm from the first paint, until the script
+     away from the top (boot.js data-land-away), it is calm from the first paint, until the script
      knows. */
   .desk[data-instant] .k-calm {
     transition: none;
   }
-  :global(:root[data-away]) .desk:not([data-ready]) .k-calm {
+  :global(:root[data-land-away]) .desk:not([data-ready]) .k-calm {
     opacity: 0.9;
     visibility: visible;
     transition: none;

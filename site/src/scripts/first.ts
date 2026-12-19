@@ -1,21 +1,14 @@
-// The first screen (Stage.astro), composed by measure: the words read where the headline set
+// The desktop demo (Stage.astro), composed by measure: the words read where the headline set
 // itself, src/scripts/first-math.ts decides the arrangement and the sizes, and this places the
 // words, the shelf, the window's room and the two notes. Measured on load, when the fonts arrive
 // and on resize, never per frame. Phones and small rooms stack by CSS alone (data-laid="stack").
-//
-// Then the arrival, once, at load (not on a reload part-way down, not under reduced motion):
-// the light comes up, the headline sharpens line by line, the sentence, the buttons and the
-// line under them follow, the window opens from the tray, the sleeves land 50 ms apart and the
-// notes write themselves in; about 1.3 s. Until it is laid out the first screen isn't shown
-// (it would only jump), so it never shows half-placed.
+// The demo stays hidden until its window is in place.
 
 import { compose, type Plan } from "./first-math";
 import { whenWindow } from "../demo/window";
 import { firstPlaced } from "../demo/lines";
 import { showNoteAt, hideNote, penArrow } from "./notes";
 
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** Marks the sleeves at each row's ends, where their titles open inward (Shelf.astro). */
@@ -43,9 +36,6 @@ export function startFirst(): void {
   const noteWin = first.querySelector<HTMLElement>("[data-note='screenshot']");
   const noteShelf = first.querySelector<HTMLElement>("[data-note='sleeves']");
   let plan: Plan | null = null;
-  let arrived = false;
-  /** The notes are written once everything has landed; till then a relayout doesn't show them. */
-  let landed = false;
 
   const px = (n: number) => `${Math.round(n * 100) / 100}px`;
   /** The phone's window height, for the width it was worked out at. */
@@ -82,7 +72,7 @@ export function startFirst(): void {
       // alone is a toolbar, and keeps it.
       if (vw < 761) {
         if (phoneH?.vw !== vw) {
-          const top = slot.getBoundingClientRect().top + scrollY;
+          const top = slot.getBoundingClientRect().top - first.getBoundingClientRect().top;
           const readable = Math.min((slot.getBoundingClientRect().width * 680) / 480, root.clientHeight - 88);
           phoneH = { vw, h: px(clamp(Math.max(root.clientHeight - top - 12, readable), 250, 752)) };
         }
@@ -157,7 +147,8 @@ export function startFirst(): void {
       if (noteShelf) hideNote(noteShelf);
       return;
     }
-    const top = stage!.getBoundingClientRect().top;
+    // Notes are translated inside the app frame, even when it is below the fold.
+    const top = first.getBoundingClientRect().top;
     const l1 = lines[0].getBoundingClientRect();
     const colBox = col.getBoundingClientRect();
     const words = [l1, lines[1].getBoundingClientRect(), colBox];
@@ -182,10 +173,11 @@ export function startFirst(): void {
       // Right of the headline over the window's middle; else further right; else centred over
       // the window (a tall room, the headline above).
       const xs = [Math.max(l1.right + fs, win.left + ww * 0.48), win.left + ww * 0.6, win.left + (ww - w) / 2];
+      if (p.kind === "tall") xs.unshift(colBox.right + (sh.left - colBox.right - w) / 2);
       let shown = false;
       for (const x of xs) {
         if (x > right) continue;
-        if (showNoteAt(noteWin, x, y, [...words, win, sh])) {
+        if (showNoteAt(noteWin, x, y, [...words, win, sh], top)) {
           shown = true;
           break;
         }
@@ -213,7 +205,7 @@ export function startFirst(): void {
         if (gap >= h + fs * 0.9) {
           const x = sh.left + Math.max(0, (sh.right - sh.left - w) / 2);
           const y = colBox.bottom + (gap - h) * 0.6;
-          if (x + w + fs * 1.5 < win.left && showNoteAt(noteShelf, x, y, avoid)) {
+          if (x + w + fs * 1.5 < win.left && showNoteAt(noteShelf, x, y, avoid, top)) {
             const r = wordsOf(noteShelf);
             // A shallow arc across to the window, its head pointing at the window (not down).
             const from = { x: r.right + fs * 0.3, y: r.top + r.height * 0.55 };
@@ -229,7 +221,7 @@ export function startFirst(): void {
         const x = sh.right + fs * 0.7;
         const row = (sh.bottom - sh.top) / 2;
         const y = Math.max(win.bottom + fs * 1.4, sh.bottom - row / 2 - h / 2);
-        if (x + w < document.documentElement.clientWidth - 8 && y + h < innerHeight - 8 && showNoteAt(noteShelf, x, y, avoid)) {
+        if (x + w < document.documentElement.clientWidth - 8 && y + h < top + innerHeight - 8 && showNoteAt(noteShelf, x, y, avoid, top)) {
           const r = wordsOf(noteShelf);
           const from = { x: r.left + r.width * 0.32, y: r.top - fs * 0.12 };
           penArrow(noteShelf, from, { x: from.x + fs * 0.7, y: win.bottom + fs * 0.15 }, fs * 0.35);
@@ -242,7 +234,7 @@ export function startFirst(): void {
         const x = win.left - w - fs * 1.4;
         const row = (sh.bottom - sh.top) / 2;
         const y = sh.bottom - row / 2 - h / 2;
-        if (x > sh.right + fs * 0.4 && showNoteAt(noteShelf, x, y, avoid)) {
+        if (x > sh.right + fs * 0.4 && showNoteAt(noteShelf, x, y, avoid, top)) {
           const r = wordsOf(noteShelf);
           penArrow(noteShelf, { x: r.right + fs * 0.2, y: r.top + r.height * 0.4 }, { x: win.left - fs * 0.15, y: r.top - fs * 0.2 }, -fs * 0.6);
           placed = true;
@@ -255,7 +247,7 @@ export function startFirst(): void {
         const x = sh.left - w - fs;
         // Above "not a screenshot" where that sits in the same gap.
         const y = Math.min(sh.bottom - h, other ? other.top - fs * 0.7 - h : Infinity);
-        if (win.top > sh.bottom && x > colBox.right + fs * 0.4 && showNoteAt(noteShelf, x, y, avoid)) {
+        if (win.top > sh.bottom && x > colBox.right + fs * 0.4 && showNoteAt(noteShelf, x, y, avoid, top)) {
           const r = wordsOf(noteShelf);
           const from = { x: r.right + fs * 0.1, y: r.bottom - fs * 0.2 };
           // Stacked over "not a screenshot" in the same gap, the two share this one arrow (two
@@ -274,43 +266,6 @@ export function startFirst(): void {
     }
   }
 
-  // ---- The arrival ----
-  function arrive(win: Awaited<typeof whenWindow>) {
-    if (arrived) return;
-    arrived = true;
-    const again = root.dataset.land || scrollY > 4;
-    first.toggleAttribute("data-shown", true);
-    if (reduced() || again) {
-      landed = true;
-      notes();
-      return;
-    }
-    // The visitor moving the page ends the arrival at once: nothing keeps landing out of view.
-    const all: (Animation | undefined)[] = [];
-    addEventListener("scroll", () => all.forEach((a) => a?.finish()), { once: true, passive: true });
-    const rise = (el: Element | null, delay: number, extra: Keyframe = {}) =>
-      el?.animate([{ opacity: 0, translate: "0 8px", ...extra }, { opacity: 1, translate: "0 0", filter: "none" }], { duration: 480, delay, easing: EASE_OUT, fill: "backwards" });
-    // The light: the desk's lit layers come up under the words.
-    // (To the opacity they have: one keyframe, so no style is read.)
-    for (const l of document.querySelectorAll(".desk .slot.front :is(.k-lit, .k-hi)"))
-      all.push(l.animate([{ opacity: 0, offset: 0 }], { duration: 900, easing: "ease-out", fill: "backwards" }));
-    // The headline, line by line, sharpening.
-    lines.forEach((l, i) => all.push(l.animate([{ opacity: 0, filter: "blur(8px)", translate: "0 0.12em" }, { opacity: 1, filter: "blur(0)", translate: "0 0" }], { duration: 480, delay: i * 110, easing: EASE_OUT, fill: "backwards" })));
-    // The sentence, the buttons, the line under them.
-    [...col.children].forEach((c, i) => all.push(rise(c, [200, 280, 340, 380][i] ?? 380)));
-    // The window opens from the tray.
-    win.arrive(450);
-    // The sleeves land 50 ms apart.
-    shelf?.querySelectorAll(".sleeve").forEach((s, i) =>
-      all.push(s.animate([{ opacity: 0, translate: "0 6px", scale: "1.04" }, { opacity: 1, translate: "0 0", scale: "1" }], { duration: 480, delay: 650 + i * 50, easing: EASE_OUT, fill: "backwards" })),
-    );
-    // The notes write themselves in once everything has landed.
-    setTimeout(() => {
-      landed = true;
-      notes();
-    }, 1000);
-  }
-
   // ---- On load, fonts and resize ----
   let frame = 0;
   const relayout = () => {
@@ -320,7 +275,7 @@ export function startFirst(): void {
       measure();
       const win = await whenWindow;
       win.layout();
-      if (landed) notes();
+      if (first.hasAttribute("data-shown")) notes();
     });
   };
   // At load, not while the scripts start (a measure would force the page's first layout inside
@@ -333,7 +288,8 @@ export function startFirst(): void {
     requestAnimationFrame(async () => {
       const win = await whenWindow;
       win.layout();
-      arrive(win);
+      first.toggleAttribute("data-shown", true);
+      notes();
       firstPlaced();
     });
   });

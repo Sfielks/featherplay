@@ -28,7 +28,7 @@ test("the window is never wider or taller than the viewport, and on a wide scree
     [3840, 2160],
   ]) {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     const b = await windowBox(page);
     const vw = await page.evaluate(() => document.documentElement.clientWidth);
@@ -46,7 +46,7 @@ test("the window is never wider or taller than the viewport, and on a wide scree
 test("on a phone the window is the app's compact layout, as wide as the column, its lyrics readable, never taller than a screen", async ({ page }) => {
   for (const [w, h] of [[390, 844], [390, 664], [360, 740]] as const) {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     const r = replica(page);
     expect(await r.evaluate((el) => el.clientWidth)).toBeLessThan(800);
@@ -74,7 +74,7 @@ test("the caption buttons keep one row inside the title bar at every width, neve
     [1440, 900],
   ]) {
     await page.setViewportSize({ width: w, height: h });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     const bar = (await replica(page).locator(".titlebar").boundingBox())!;
     const boxes = [];
@@ -89,7 +89,7 @@ test("the caption buttons keep one row inside the title bar at every width, neve
 });
 
 test("dragged by its title bar, the window moves and stays wholly in view", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const before = await windowBox(page);
   const bar = await grip(page);
@@ -110,7 +110,7 @@ test("dragged by its title bar, the window moves and stays wholly in view", asyn
 });
 
 test("pushed against the screen's side the window snaps to that half, uncovering its desk; the shortcut there takes it home", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const home = await windowBox(page);
   const desk = page.locator("[data-win-gone]");
@@ -170,7 +170,7 @@ test("pushed against the screen's side the window snaps to that half, uncovering
 });
 
 test("maximise fills the screen under the bar; restore and a double-click on the title bar bring it back", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const before = await windowBox(page);
   await caption(page, /^Maximise/).click();
@@ -196,11 +196,11 @@ test("maximise fills the screen under the bar; restore and a double-click on the
 });
 
 test("dragged out of maximised, the window's button says Maximise again", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await caption(page, /^Maximise/).click();
   await expect(win(page)).toHaveAttribute("data-max", "");
-  await page.waitForTimeout(400);
+  await morphed(page);
   const t = await grip(page);
   await page.mouse.move(t.x + 5, t.y + t.height / 2);
   await page.mouse.down();
@@ -212,7 +212,7 @@ test("dragged out of maximised, the window's button says Maximise again", async 
 
 test("on a phone the window can't be maximised, and its button says so", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await expect(caption(page, /^Maximise/)).toHaveAttribute("aria-disabled", "true");
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -220,7 +220,7 @@ test("on a phone the window can't be maximised, and its button says so", async (
 });
 
 test("minimised from the keyboard, the keys go to the tray icon the window went into", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await caption(page, /^Minimise/).focus();
   await page.keyboard.press("Enter");
@@ -229,7 +229,7 @@ test("minimised from the keyboard, the keys go to the tray icon the window went 
 });
 
 test("closed to the tray from the keyboard, the keys go to the tray icon too", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await caption(page, /^Close/).focus();
   await page.keyboard.press("Enter");
@@ -240,7 +240,7 @@ test("closed to the tray from the keyboard, the keys go to the tray icon too", a
 });
 
 test("restored part-way into the tray, the window glides back from where it had got to, no jump", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   // Minimised, and 60 ms into its glide restored (the tray icon): where it starts back from is
   // where it had got to.
@@ -264,16 +264,16 @@ test("restored part-way into the tray, the window glides back from where it had 
 });
 
 test("laid out again part-way through the story (a resize there), the window is still its size back at the top", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const home = await windowBox(page);
-  await page.evaluate(() => scrollTo(0, 0.12 * 2400));
+  await page.evaluate(() => scrollBy(0, 0.12 * 2400));
   await page.waitForTimeout(500);
   await page.setViewportSize({ width: 1441, height: 900 });
   await page.waitForTimeout(200);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(200);
-  await page.evaluate(() => scrollTo(0, 0));
+  await page.locator("#app").evaluate((el) => el.scrollIntoView());
   await expect.poll(async () => Math.round((await windowBox(page)).height)).toBe(Math.round(home.height));
   expect(Math.round((await windowBox(page)).width)).toBe(Math.round(home.width));
 });
@@ -281,11 +281,11 @@ test("laid out again part-way through the story (a resize there), the window is 
 test.describe("where the story doesn't run (a short screen)", () => {
   test.use({ viewport: { width: 1280, height: 560 } });
   test("a maximised window stays on the first screen: scrolled down and resized, it never covers the sections after it", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     await caption(page, /^Maximise/).click();
     await expect(win(page)).toHaveAttribute("data-max", "");
-    await page.evaluate(() => scrollTo(0, 700));
+    await page.evaluate(() => scrollBy(0, 700));
     await page.setViewportSize({ width: 1260, height: 560 });
     await page.waitForTimeout(400);
     const stage = await page.locator("[data-stage]").evaluate((s) => s.getBoundingClientRect().bottom);
@@ -294,7 +294,7 @@ test.describe("where the story doesn't run (a short screen)", () => {
 });
 
 test("while the window is away its shortcut lies where it stood and brings it back, with the note for how it went", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const home = await windowBox(page);
   const place = page.locator("[data-win-gone]");
@@ -353,7 +353,7 @@ test("while the window is away its shortcut lies where it stood and brings it ba
 });
 
 test("minimise sends the window to the tray: hidden and out of the keyboard's way", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await caption(page, /^Minimise/).click();
   await expect(win(page)).toHaveAttribute("data-minimised", "");
@@ -362,7 +362,7 @@ test("minimise sends the window to the tray: hidden and out of the keyboard's wa
 });
 
 test("close asks first, as the app does; Escape keeps the window and gives the focus back", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   const close = caption(page, /^Close/);
   await close.focus();
@@ -381,7 +381,7 @@ test("close asks first, as the app does; Escape keeps the window and gives the f
 
 test("closing to the tray keeps the song playing; closing featherplay stops it", async ({ page }) => {
   await page.route("**/music/**", (r) => r.abort());
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   await replica(page).locator(".bar .fp-play").click();
   await caption(page, /^Close/).click();
@@ -400,25 +400,26 @@ test("closing to the tray keeps the song playing; closing featherplay stops it",
 test("the wheel over the window scrolls the page until the visitor clicks into it", async ({ page }) => {
   // The window still (no scroll story), so the wheel's effect on the page is plain to see.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
+  const origin = await page.evaluate(() => scrollY);
   const lines = (await replica(page).locator("[data-lyrics]").boundingBox())!;
   await page.mouse.move(lines.x + lines.width / 2, lines.y + lines.height / 2);
   await page.mouse.wheel(0, 300);
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
-  await page.evaluate(() => scrollTo(0, 0));
-  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(origin + 100);
+  await page.locator("#app").evaluate((el) => el.scrollIntoView());
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(origin);
   // Clicked into: the wheel is the app's (the lyrics move), the page stays.
   await page.mouse.click(lines.x + 4, lines.y + lines.height - 20);
   const shift = () => replica(page).locator("[data-lines]").evaluate((el) => getComputedStyle(el).transform);
   const t0 = await shift();
   await page.mouse.wheel(0, 200);
   await expect.poll(shift).not.toBe(t0);
-  expect(await page.evaluate(() => scrollY)).toBe(0);
+  expect(await page.evaluate(() => scrollY)).toBe(origin);
 });
 
 test("a selection in the window moves with it: its drawn pieces follow a drag", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
   // The song's title in the window, selected.
   const sel = () =>
@@ -451,7 +452,7 @@ test("a selection in the window moves with it: its drawn pieces follow a drag", 
 for (const [scheme, want] of [["light", "rgba(0, 0, 0, 0.18)"], ["dark", "rgba(0, 0, 0, 0.5)"]] as const) {
   test(`the close question dims the page by the theme's own scrim (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.goto("/");
+    await page.goto("/#app");
     await wake(page);
     await caption(page, /^Close/).click();
     const dialog = page.getByRole("dialog", { name: "Close featherplay?" });

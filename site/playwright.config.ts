@@ -11,7 +11,7 @@ export const wranglerPort = Number(process.env.SITE_WRANGLER_PORT) || 8788;
 const timing = ["**/story.spec.ts", "**/bar.spec.ts", "**/window.spec.ts", "**/theme.spec.ts", "**/lyrics.spec.ts", "**/sound.spec.ts", "**/customise.spec.ts", "**/speed.spec.ts"];
 
 /** Specs worth running in every engine (playwright install firefox webkit). */
-const engines = ["**/sections.spec.ts", "**/no-js.spec.ts"];
+const engines = ["**/opening.spec.ts", "**/sections.spec.ts", "**/no-js.spec.ts"];
 
 // On CI (a smaller, shared Linux runner, .github/workflows/site.yml): twice the waits, one
 // retry with a trace, and an HTML report the workflow uploads when a test fails.

@@ -17,6 +17,12 @@ test("a sound file answers a byte range with 206 and just those bytes (on Cloudf
   expect(whole.headers()["accept-ranges"]).toBe("bytes");
   expect((await whole.body()).length).toBe(size);
 
+  // A metadata probe ignores Range, even though a GET with the same header is partial.
+  const head = await fetch(`${cf}${path}`, { method: "HEAD", headers: { Range: "bytes=1000-1999" } });
+  expect(head.status).toBe(200);
+  expect(head.headers.get("accept-ranges")).toBe("bytes");
+  expect(head.headers.has("content-range")).toBe(false);
+
   const part = await request.get(`${cf}${path}`, { headers: { Range: "bytes=1000-1999" } });
   expect(part.status()).toBe(206);
   expect(part.headers()["content-range"]).toBe(`bytes 1000-1999/${size}`);

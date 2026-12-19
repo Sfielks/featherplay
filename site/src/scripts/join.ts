@@ -6,27 +6,50 @@ import { appLink, hashRoomCode, parseRoomCode } from "../data/room";
 
 const root = document.querySelector<HTMLElement>("[data-join]");
 if (root) {
-  const code = parseRoomCode(location.pathname) ?? hashRoomCode(location.hash);
-  root.dataset.state = code ? "code" : "none";
-  if (code) {
-    for (const el of root.querySelectorAll("[data-join-code]")) el.textContent = code;
-    for (const a of root.querySelectorAll<HTMLAnchorElement>("[data-join-open]")) {
-      a.href = appLink(code);
-      a.hidden = false;
-    }
-    const copy = root.querySelector<HTMLButtonElement>("[data-join-copy]");
-    const said = root.querySelector<HTMLElement>("[data-join-copied]");
-    if (copy && navigator.clipboard) {
-      copy.hidden = false;
-      copy.addEventListener("click", () => {
-        navigator.clipboard.writeText(code).then(
-          () => {
-            if (said) said.textContent = "Code copied";
-            copy.dataset.done = "true";
-          },
-          () => undefined,
-        );
+  const pathCode = parseRoomCode(location.pathname);
+  const label = root.querySelector<HTMLElement>("[data-join-code]")!;
+  const empty = label.textContent;
+  const open = root.querySelector<HTMLAnchorElement>("[data-join-open]")!;
+  const copy = root.querySelector<HTMLButtonElement>("[data-join-copy]")!;
+  const status = root.querySelector<HTMLElement>("[data-join-copied]")!;
+  let code: string | null = null;
+
+  // A second invitation or a history step can change only the fragment.
+  const sync = () => {
+    code = pathCode ?? hashRoomCode(location.hash);
+    root.dataset.state = code ? "code" : "none";
+    label.textContent = code ?? empty;
+    status.textContent = "";
+    if (code) open.href = appLink(code);
+    else open.removeAttribute("href");
+    open.hidden = !code;
+    copy.hidden = !code || !navigator.clipboard;
+  };
+  sync();
+  if (!pathCode) {
+    addEventListener("hashchange", sync);
+    // Keep a fragment invitation in the address when skipping to the content or back to the top.
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href="#main"], a[href="#top"]')) {
+      link.addEventListener("click", (event) => {
+        if (!code || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const top = link.hash === "#top";
+        const target = top ? document.querySelector<HTMLElement>("[data-site-bar] a") : root;
+        target?.focus({ preventScroll: true });
+        if (top) window.scrollTo(0, 0);
+        else root.scrollIntoView();
       });
     }
   }
+
+  copy.addEventListener("click", async () => {
+    const current = code;
+    if (!current) return;
+    try {
+      await navigator.clipboard.writeText(current);
+      if (code === current) status.textContent = "Code copied";
+    } catch {
+      if (code === current) status.textContent = "Select the code to copy it manually.";
+    }
+  });
 }

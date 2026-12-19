@@ -11,7 +11,7 @@ const replica = (page: Page) => page.locator("[data-window] [data-replica]");
 const bar = (page: Page) => replica(page).locator("[data-bar]");
 
 async function ready(page: Page) {
-  await page.goto("/");
+  await page.goto("/#app");
   await wake(page);
 
 }
@@ -166,7 +166,11 @@ test("the playing row shows the app's playing mark, travelling only while playin
 test("hovering Not for me for a moment shows what it does", async ({ page }) => {
   await ready(page);
   const tip = bar(page).locator(".nfm .fp-tip");
-  await bar(page).getByRole("button", { name: "Not for me" }).hover();
+  // hover() can scroll the pinned window back into the fold. Move straight
+  // to the visible button, as a pointer crossing the bar would.
+  await page.evaluate(() => document.fonts.ready);
+  const box = (await bar(page).getByRole("button", { name: "Not for me" }).boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await expect(tip).toHaveCSS("opacity", "1", { timeout: 2000 });
 });
 

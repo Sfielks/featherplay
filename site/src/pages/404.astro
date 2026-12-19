@@ -1,11 +1,4 @@
 ---
-// The 404 as the app's queue would show it: the song that should be playing is missing (a blank
-// cover, "404", page not found), and under it what is up next, the home page's five sections as
-// the app lists songs (each its icon, the bar's, its name and its own title). Beside the queue,
-// the page's own words and two ways on. The two are one spread, set side by side at their own
-// sizes in the middle of the frame, never pushed to its two ends; the spread sits in the room
-// between the bar and the footer, and the footer at the foot of the window: no desk under it.
-// No picture of the app (it read as something to play with, and carried the app's stylesheet).
 import Base from "../layouts/Base.astro";
 import Bar from "../components/Bar.astro";
 import DeskLite from "../components/DeskLite.astro";
@@ -23,51 +16,52 @@ import { sections } from "../data/sections";
 >
   <DeskLite />
   <Bar home={false} />
-  <main id="main" tabindex="-1" class="nf frame">
-    <div class="nf-head">
-      <h1 class="t-display">Not in the queue</h1>
-      <p class="t-lede ink2">The page you asked for isn’t here.<br /> It may have moved, or the link may be wrong.</p>
-      <div class="nf-actions">
-        <a class="btn red" href="/">Back to featherplay</a>
-        <a class="btn tonal" href="/#download"><DlGlyph />Download</a>
+  <main id="main" tabindex="-1" class="inner frame nf">
+    <div class="spread">
+      <div class="intro">
+        <p class="label-line"><span data-nf-code>404</span> / Page not found</p>
+        <h1 class="t-display">Not in the <span>queue<svg viewBox="0 0 310 19" aria-hidden="true"><path d="M4 16Q124 -3 305 10Q188 5 78 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" /></svg></span></h1>
+        <p class="t-lede">The page you asked for isn’t here. It may have moved, or the link may be wrong.</p>
+        <div class="actions">
+          <a class="btn red" href="/">Back to featherplay</a>
+          <a class="btn tonal" href="/#download"><DlGlyph />Download</a>
+        </div>
+      </div>
+      <div class="missing" aria-hidden="true">
+        <div class="outline"></div>
+        <div class="sleeve">
+          <svg viewBox="0 0 400 400" fill="currentColor">
+            <path fill="#92b1dd" d="M0 0H400V400H0Z"></path>
+            <path fill="#7899c9" d="M0 155Q78 119 189 172T400 130V400H0Z"></path>
+            <path fill="#5b7fb8" d="M0 170Q40 164 160 209T400 184V400H0Z"></path>
+            <path fill="#426196" d="M0 218Q132 273 242 222T400 234V400H0Z"></path>
+            <path fill="#304b7c" d="M0 256Q104 236 216 284T400 259V400H0Z"></path>
+            <path fill="#233961" d="M0 304Q71 331 201 298T400 311V400H0Z"></path>
+            <g font-size="12" font-weight="800" letter-spacing="1.25">
+              <text x="20" y="33">featherplay</text>
+              <text x="378" y="33" text-anchor="end">FP / 404</text>
+            </g>
+            <path stroke="currentColor" d="M20 46H380"></path>
+            <circle cx="314" cy="111" r="22" fill="#ffecd0"></circle>
+            <circle cx="325" cy="102" r="22" fill="#92b1dd"></circle>
+            <text x="14" y="378" font-size="102" letter-spacing="-7" font-weight="800" fill="#e1eafd">404</text>
+            <path stroke="#e1eafd" stroke-width="24" stroke-dasharray="1 2 4 2 2 3 1 2 3 1" d="M301 364H379"></path>
+          </svg>
+        </div>
       </div>
     </div>
-    <nav class="nf-queue panel" aria-labelledby="nf-next">
-      <p class="nf-label">Now playing</p>
-      <p class="nf-now">
-        <span class="nf-cover" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-linecap="round">
-            <circle cx="12" cy="12" r="8" stroke-width="1.6" stroke-dasharray="2.6 2.6" />
-            <circle cx="12" cy="12" r="2" stroke-width="1.6" />
-          </svg>
-        </span>
-        <span class="nf-text">
-          <b class="num" data-nf-code>404</b>
-          <span>Page not found</span>
-        </span>
-      </p>
-      <h2 class="nf-label nf-next" id="nf-next">Up next</h2>
-      <ul>
-        {
-          sections.map((s) => (
-            <li>
-              <a class="nf-row" href={`/#${s.id}`}>
-                <span class="nf-ic" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                    {s.parts.map((p) => (
-                      <path d={p.d} />
-                    ))}
-                  </svg>
-                </span>
-                <span class="nf-text">
-                  <b>{s.label}</b>
-                  <span>{s.about}</span>
-                </span>
-                <span class="nf-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span>
-              </a>
-            </li>
-          ))
-        }
+
+    <nav aria-labelledby="nf-next">
+      <h2 class="label-line" id="nf-next">Up next</h2>
+      <ul class="sequence">
+        {sections.map(s => (
+          <li>
+            <a href={`/#${s.id}`}>
+              <b>{s.label}<Icon name="chevronRight" size={16} /></b>
+              <span class="detail">{s.about}</span>
+            </a>
+          </li>
+        ))}
       </ul>
     </nav>
   </main>
@@ -75,174 +69,79 @@ import { sections } from "../data/sections";
 </Base>
 
 <style>
-  /* The page as a column the window's height at least: the main part takes what the bar and the
-     footer leave, so the footer ends at the window's foot however short the page is. (The skip
-     link, the desk and the bar are fixed: they take no room in it.) */
-  :global(body:has(> main.nf)) {
-    display: flex;
-    flex-direction: column;
-  }
-
-  /* One spread: the words and the queue side by side at their own widths, centred in the frame
-     with one measured gap between them, and level with each other; centred, too, in the room
-     between the bar and the footer, a little above its middle, as the eye sets a middle (the
-     footer's own margin is the space under it, the top a step less). One column on a phone and
-     a tablet. */
   .nf {
-    flex: 1 0 auto;
     display: grid;
-    grid-template-columns: minmax(0, max-content) minmax(19rem, 23rem);
-    justify-content: center;
-    align-content: center;
-    align-items: center;
-    column-gap: clamp(var(--s7), 5vw, var(--s9));
-    padding-top: calc(var(--bar-h) + var(--s7));
+    align-content: space-evenly;
+    gap: clamp(3rem, 7vw, 7rem);
   }
-  .nf-head {
-    display: grid;
-    justify-items: start;
-    gap: var(--s4);
+  h1 { max-width: 9ch; padding-bottom: .12em; }
+  h1 span { position: relative; color: var(--paper); }
+  h1 svg { position: absolute; width: 100%; top: 94%; left: 0; }
+  .missing {
+    position: relative;
+    width: 94%;
+    max-width: 67vh;
+    aspect-ratio: 1.45;
+    justify-self: center;
+    color: #142740;
   }
-  /* Its two sentences on two lines where there is room (one line each), wrapped where not. */
-  .nf-head .t-lede {
-    max-width: 46ch;
+  .outline, .sleeve {
+    position: absolute;
+    aspect-ratio: 1;
   }
-  .nf-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--s3);
-    margin-top: var(--s4);
+  .outline {
+    inset: 3% 0 auto auto;
+    width: 65%;
+    clip-path: inset(0 0 0 30%);
+    border: 2px dashed color-mix(in srgb, var(--paper) 66%, transparent);
+    border-radius: 50%;
   }
-
-  /* The queue: the app's queue, the missing song first, then the site's places up next. */
-  .nf-queue {
-    display: grid;
-    padding: var(--s3);
+  .outline::before, .outline::after {
+    content: "";
+    position: absolute;
+    inset: 3%;
+    border-radius: inherit;
+    border: 1px solid var(--rule);
   }
-  .nf-now,
-  .nf-row {
-    display: grid;
-    grid-template-columns: 2.5rem minmax(0, 1fr);
-    gap: var(--s4);
-    align-items: center;
-    padding: var(--s2) var(--s3);
-    border-radius: var(--r-small);
+  .outline::after { inset: 34%; border-style: dashed; }
+  .sleeve {
+    width: 69%;
+    rotate: -8deg;
+    filter: drop-shadow(0 1.2rem 1.2rem #060d2338);
   }
-  /* What should be playing, on the playing row's tint. Its cover: the same tile as the places
-     under it, with the record drawn in dashes in it, the record that isn't there. */
-  .nf-now {
-    background: var(--part-hover);
+  .sleeve svg {
+    display: block;
+    width: 100%;
+    border-radius: 1%;
+    mask: radial-gradient(circle closest-side, transparent 0 32%, black 32.5%);
   }
-  .nf-cover {
-    display: grid;
-    place-items: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: var(--r-control);
-    background: var(--tonal);
-    color: var(--text);
+  .sleeve::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--grain);
+    opacity: .35;
+    mask: radial-gradient(circle closest-side, transparent 0 32%, black 32.5%);
   }
-  /* The queue's two labels, as the app's queue names its parts. */
-  .nf-label {
-    margin: var(--s1) var(--s3) var(--s2);
-    color: var(--ink2);
-    font-size: var(--fs-small);
-    font-weight: var(--fw-bold);
-    line-height: var(--lh-small);
+  @media (prefers-reduced-motion: no-preference) {
+    .sleeve { animation: slip .65s cubic-bezier(.22, 1, .36, 1); }
+    @keyframes slip { from { translate: 18% 0; rotate: -1deg; } }
   }
-  .nf-next {
-    margin-top: var(--s5);
-  }
-  .nf-queue ul {
-    display: grid;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .nf-row {
-    grid-template-columns: 2.5rem minmax(0, 1fr) auto;
-    color: var(--text);
-    text-decoration: none;
-    transition: background-color var(--t-hover) ease;
-  }
-  /* A row is a way somewhere: pointed at or focused, a chevron comes in at its end. */
-  .nf-go {
-    display: grid;
-    color: var(--ink2);
-    opacity: 0;
-    translate: -4px 0;
-    transition:
-      opacity var(--t-hover) ease,
-      translate var(--t-hover) var(--ease-out);
-  }
-  .nf-row:focus-visible .nf-go {
-    opacity: 1;
-    translate: none;
-  }
-  @media (hover: hover) {
-    .nf-row:hover {
-      background: var(--part-hover);
-    }
-    .nf-row:hover .nf-go {
-      opacity: 1;
-      translate: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .nf-go {
-      translate: none;
-    }
-  }
-  .nf-row:active {
-    background: var(--tonal);
-  }
-  .nf-row:focus-visible {
-    outline-offset: -2px;
-  }
-  .nf-ic {
-    display: grid;
-    place-items: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: var(--r-control);
-    background: var(--tonal);
-    color: var(--text);
-  }
-  .nf-text {
-    display: grid;
-    min-width: 0;
-    line-height: var(--lh-small);
-  }
-  .nf-text b {
-    font-weight: var(--fw-bold);
-  }
-  .nf-text span {
-    overflow: hidden;
-    color: var(--ink2);
-    font-size: var(--fs-small);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* A tablet and a phone: one column, the words first; the queue at a list's width, not the
-     page's. */
+  #nf-next { margin-bottom: 1.25rem; }
+  .sequence { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .sequence a { display: block; color: inherit; text-decoration: none; }
+  .sequence b { display: flex; align-items: center; justify-content: space-between; }
+  .sequence a:hover b, .sequence a:focus-visible b { color: var(--paper); text-decoration: underline; text-underline-offset: .2em; }
   @media (width < 960px) {
-    .nf {
-      grid-template-columns: minmax(0, 1fr);
-      justify-content: stretch;
-      align-content: start;
-      row-gap: var(--s7);
-      padding-top: calc(var(--bar-h) + var(--s7));
-    }
-    .nf-queue {
-      max-width: 26rem;
-    }
+    .sequence { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  /* A phone: the two ways on still share one row, with a step less room at their sides. */
-  @media (width < 600px) {
-    .nf-actions .btn {
-      padding-inline: var(--s4);
-    }
+  @media (width < 360px) {
+    .actions { width: 100%; }
+    .actions .btn { flex: 1 0 auto; }
+  }
+  @media (width < 761px) {
+    .missing { width: min(81%, 21rem); margin-block: 1rem; }
+    .sequence { grid-template-columns: minmax(0, 1fr); }
+    .sequence li { padding-top: .875rem; }
   }
 </style>

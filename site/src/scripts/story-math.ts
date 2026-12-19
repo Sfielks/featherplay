@@ -7,6 +7,8 @@
 // carried on by the page's glide, timed in the picture's terms: off at the speed it had, then
 // a long soft landing.
 
+/** Pinned distance in CSS pixels (Stage.astro --story-len). */
+export const LEN = 2400;
 /** The moves, as [from, to] in p. */
 export const MOVES = { a: [0, 0.16], b: [0.27, 0.5], c: [0.6, 0.74] } as const;
 /** Where the page rests for each hold. */
@@ -47,7 +49,12 @@ export function bezier(x1: number, y1: number, x2: number, y2: number): (t: numb
   };
 }
 /** The scroll-driven travel's curve: nearly the scroll itself, its two ends a little eased. */
-export const easeMove = (t: number) => t + (smooth(t) - t) * 0.4;
+export const easeMove = (t: number) => t + (smooth(t) - t) * 0.65;
+
+/** Limit travel per frame, even after a dropped frame. The target is always live. */
+export function approach(value: number, target: number, step: number) {
+  return Math.abs(target - value) <= step ? target : value + Math.sign(target - value) * step;
+}
 
 /** The settling glide's curve: off at once from the visitor's own scroll, a long soft landing. */
 export const easeGlide = bezier(0.2, 0.7, 0.2, 1);
@@ -86,7 +93,8 @@ export function settleTarget(p: number, dir: number): number | null {
   for (const [a, b, back, fwd] of moves) {
     if (p <= a || p >= b) continue;
     const t = (p - a) / (b - a);
-    return dir > 0 ? (t > 0.06 ? fwd : back) : t < 0.94 ? back : fwd;
+    // A small wheel movement at the app section should leave the controls within reach.
+    return dir > 0 ? (t > (back === 0 ? 0.24 : 0.06) ? fwd : back) : t < 0.94 ? back : fwd;
   }
   return null;
 }

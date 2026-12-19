@@ -5,7 +5,7 @@ import { set } from "../../src/sets/free/songs";
 // Written for the free set (its songs, covers and colours), whichever set the site builds.
 const songs = set.songs;
 
-const song = songs[0]; // California Lullabye, 4:13
+const song = songs.find((s) => s.id === "california-lullabye")!; // California Lullabye, 4:13
 
 describe("the tray's tooltip", () => {
   it("names the app and nothing playing before a song is loaded", () => {
@@ -60,11 +60,11 @@ describe("scrobbling", () => {
   it("starts again on another song, and hands back the one that went before if it was scrobbled", () => {
     const listen = createListen();
     run(listen, 0, scrobbleAfterMs(song.durationMs) + 1_000);
-    const r = listen.step({ song: songs[1], playing: true, positionMs: 0 });
+    const r = listen.step({ song: songs[0], playing: true, positionMs: 0 });
     expect(r.scrobbled).toBe(false);
     expect(r.heardMs).toBe(0);
     expect(r.finished?.id).toBe(song.id);
-    expect(listen.step({ song: songs[1], playing: true, positionMs: 250 }).finished).toBeNull();
+    expect(listen.step({ song: songs[0], playing: true, positionMs: 250 }).finished).toBeNull();
   });
 });
 

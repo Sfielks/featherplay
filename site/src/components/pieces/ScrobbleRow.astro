@@ -90,7 +90,7 @@ const half = (scrobbleAfterMs(song.durationMs) / song.durationMs) * 100;
   }
   .sc-state {
     white-space: nowrap;
-    transition: color var(--t-medium) ease;
+    transition: color calc(var(--t-medium) * var(--colour-easing)) ease;
   }
   [data-scrobbled] .sc-state {
     color: var(--accent);
@@ -131,8 +131,8 @@ const half = (scrobbleAfterMs(song.durationMs) / song.durationMs) * 100;
     stroke: var(--ink2);
     stroke-width: 2;
     transition:
-      fill var(--t-small) ease,
-      stroke var(--t-small) ease;
+      fill calc(var(--t-small) * var(--colour-easing)) ease,
+      stroke calc(var(--t-small) * var(--colour-easing)) ease;
   }
   .sc-tick {
     fill: none;
