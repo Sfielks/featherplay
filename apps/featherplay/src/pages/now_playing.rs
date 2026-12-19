@@ -204,11 +204,20 @@ fn show_related_menu(ctx: &Ctx, mut row: TrackRow, x: f32, y: f32, top: f32) {
         return;
     }
     let rating = ctx.with_player(|s| {
-        let seed = s?.current.as_ref()?;
+        let player = s?;
+        let seed = player.current.as_ref()?;
         with_related(&seed.id, |tracks| {
             let track = tracks.iter().find(|t| t.id.0 == row.id.as_str())?;
+            // Radio carries no rating. A restored queue can know it before any page does.
+            let known = song_menu::like_of(&track.id).or_else(|| {
+                player
+                    .upcoming
+                    .iter()
+                    .find(|t| t.id == track.id)
+                    .map(|t| t.like)
+            });
             let mut song = Cow::Borrowed(track);
-            if let Some(like) = song_menu::like_of(&track.id)
+            if let Some(like) = known
                 && like != track.like
             {
                 song.to_mut().like = like;

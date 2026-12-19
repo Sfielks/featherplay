@@ -13,7 +13,7 @@ use featherplay::ui::{
     AlbumData, AppWindow, Frame, Nav, NowPlayingData, PageKind, PlaylistData, QueueData, SongMenu,
     Theme, TrackRow,
 };
-use featherplay::{queue_panel, song_menu};
+use featherplay::{app, queue_panel, song_menu};
 use featherplay_controller::catalog::Source;
 use featherplay_controller::fixtures::{FixtureSet, Fixtures};
 use featherplay_core::model::LikeStatus;
@@ -154,7 +154,8 @@ fn related_menu(page: &str) {
         FixtureSet::Demo
     };
     let fixtures = Fixtures::load_set(set).expect("related fixtures");
-    let mut expected = fixtures.radio().expect("radio").remove(1);
+    let radio = fixtures.radio().expect("radio");
+    let mut expected = radio[1].clone();
     catalog.set(Source::Fixtures(Arc::new(fixtures)));
     let data = ui.global::<NowPlayingData>();
     data.set_tab(1);
@@ -219,6 +220,43 @@ fn related_menu(page: &str) {
                 if tracks[1].id == expected.id
         )));
     }
+
+    // A restored queue can know a rating that neither the radio nor a page has.
+    // Play next from Related still adds a song rather than moving the queued row.
+    let (index, mut queued) = radio
+        .into_iter()
+        .enumerate()
+        .find(|(i, t)| *i != 1 && t.like == LikeStatus::Indifferent)
+        .expect("another unrated song");
+    let overlap = data.get_related().row_data(index).unwrap();
+    assert_eq!(overlap.id, queued.id.0.as_str());
+    queued.like = LikeStatus::Like;
+    let mut player = scene.ctx.player().unwrap();
+    let mut upcoming = player.upcoming.to_vec();
+    upcoming.push(queued.clone());
+    player.upcoming = upcoming.into();
+    app::show_player(&scene.ctx, player);
+    scene.settle();
+    assert!(song_menu::find(&overlap.id).is_none());
+    scene.take_actions();
+    data.invoke_related_menu(overlap.clone(), 100.0, 100.0, 100.0);
+    scene.settle();
+    assert!(menu.get_open());
+    assert!(menu.get_track().liked);
+    assert_eq!(menu.get_queue_index(), -1);
+    label::click(w, "Play next");
+    let actions = scene.take_actions();
+    assert!(!actions.iter().any(|a| matches!(a, Action::Queue(_))));
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, Action::PlayNext(t) if t == &queued))
+    );
+    song_menu::remember_rating(&queued.id, LikeStatus::Indifferent);
+    data.invoke_related_menu(overlap, 100.0, 100.0, 100.0);
+    assert!(menu.get_open());
+    assert!(!menu.get_track().liked);
+    menu.invoke_close();
 
     // Even a valid queue id is stale here. A remembered song also needs a current seed.
     let other = ui.global::<QueueData>().get_upcoming().row_data(0).unwrap();
