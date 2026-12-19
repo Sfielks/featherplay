@@ -3599,8 +3599,8 @@ msgctxt "weekday initial"
 msgid "M"
 msgstr "S"
 
-#: src/pages/stats.rs:1162 src/pages/stats.rs:1164
-msgctxt "weekday initial"
+#: src/pages/stats.rs:1162
+msgctxt "Tuesday initial"
 msgid "T"
 msgstr ""
 
@@ -3609,13 +3609,23 @@ msgctxt "weekday initial"
 msgid "W"
 msgstr "Q"
 
+#: src/pages/stats.rs:1164
+msgctxt "Thursday initial"
+msgid "T"
+msgstr ""
+
 #: src/pages/stats.rs:1165
 msgctxt "weekday initial"
 msgid "F"
 msgstr "S"
 
-#: src/pages/stats.rs:1166 src/pages/stats.rs:1167
-msgctxt "weekday initial"
+#: src/pages/stats.rs:1166
+msgctxt "Saturday initial"
+msgid "S"
+msgstr ""
+
+#: src/pages/stats.rs:1167
+msgctxt "Sunday initial"
 msgid "S"
 msgstr ""
 

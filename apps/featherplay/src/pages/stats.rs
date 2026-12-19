@@ -1159,12 +1159,12 @@ fn weekday_short(d: usize) -> &'static str {
 fn weekday_initial(d: usize) -> &'static str {
     match d {
         0 => tr!("weekday initial" => "M"),
-        1 => tr!("weekday initial" => "T"),
+        1 => tr!("Tuesday initial" => "T"),
         2 => tr!("weekday initial" => "W"),
-        3 => tr!("weekday initial" => "T"),
+        3 => tr!("Thursday initial" => "T"),
         4 => tr!("weekday initial" => "F"),
-        5 => tr!("weekday initial" => "S"),
-        _ => tr!("weekday initial" => "S"),
+        5 => tr!("Saturday initial" => "S"),
+        _ => tr!("Sunday initial" => "S"),
     }
 }
 
