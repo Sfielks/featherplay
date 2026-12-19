@@ -120,6 +120,33 @@ test("a selected title stays behind the player and returns as the window opens",
   expect(frames.at(-1)!.count).toBe(frames[0].count);
 });
 
+test("closing or minimising the app leaves no selection on the desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#app");
+  await laidOut(page);
+  const win = page.locator("[data-window]");
+  const title = win.locator(".np-text");
+  const pieces = page.locator(".sel-layer > span");
+  for (const close of [true, false]) {
+    await title.evaluate(el => getSelection()!.selectAllChildren(el));
+    await expect(pieces.first()).toBeVisible();
+    await win.getByRole("button", { name: close ? /^Close/ : /^Minimise/ }).click();
+    if (close) await page.getByRole("dialog").getByRole("button", { name: "Close featherplay" }).click();
+    await expect(win).toBeHidden();
+    await expect(pieces).toHaveCount(0);
+    await page.locator("[data-site-bar] [data-tray]").click();
+    await expect(win).toBeVisible();
+    await expect.poll(() => win.evaluate(el => el.getAnimations().length)).toBe(0);
+    if (await title.evaluate(el => getSelection()!.containsNode(el, true))) {
+      await expect(pieces.first()).toBeVisible();
+      const bounds = (await title.boundingBox())!;
+      const piece = (await pieces.first().boundingBox())!;
+      expect(piece.y).toBeGreaterThanOrEqual(bounds.y - 4);
+      expect(piece.y).toBeLessThan(bounds.y + bounds.height);
+    }
+  }
+});
+
 test("copying the selection still yields the text", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");

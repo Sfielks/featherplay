@@ -96,7 +96,9 @@ function clipOf(up: Element | null, cache: Map<Element, Clip | null>): Clip | nu
   const cs = getComputedStyle(up);
   let clip = outer;
   const inset = insets.get(up);
-  if (cs.opacity === "0" || cs.visibility === "hidden") {
+  // The window stays visible during its exit animation. Its selection
+  // belongs to the window, so take it off the desktop straight away.
+  if (up.hasAttribute("data-minimised") || cs.opacity === "0" || cs.visibility === "hidden") {
     clip = { left: 0, top: 0, right: 0, bottom: 0 };
   } else if (inset || cs.overflowX !== "visible" || cs.overflowY !== "visible") {
     const r = up.getBoundingClientRect();
@@ -194,6 +196,7 @@ export function bindSelection(): () => void {
   // Reduced motion and forced colours keep the native highlight.
   if (matchMedia("(prefers-reduced-motion: reduce), (forced-colors: active)").matches) return () => {};
   const root = document.documentElement;
+  const win = document.querySelector<HTMLElement>("[data-window]");
   // Under dark ink, multiplied; under light ink, screened (base.css).
   const layers = (["multiply", "screen"] as const).map((blend) => {
     const layer = document.createElement("div");
@@ -221,6 +224,10 @@ export function bindSelection(): () => void {
     const sel = document.getSelection();
     const field = isField(document.activeElement);
     const all = !sel || sel.isCollapsed || field ? [] : mergeLines(lineBoxes(sel, kept)).slice(0, MAX);
+    // A restore sends one placechange at the start of the glide. Follow
+    // selected text until the animation lands, including its last frame.
+    if (win && !win.inert && sel && !sel.isCollapsed && sel.containsNode(win, true)
+      && win.getAnimations().some(a => a.playState === "running")) schedule();
     const x0 = scrollX;
     const y0 = scrollY;
     layers.forEach((layer, k) => {
