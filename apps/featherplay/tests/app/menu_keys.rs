@@ -8,7 +8,10 @@
 
 use featherplay::controller::Action;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{AlbumMenu, PlayOn, SettingsData, SongMenu, Together};
+use featherplay::ui::{
+    AlbumMenu, CardItem, ItemKind, ItemMenu, Nav, PageKind, PlayOn, Player, QueueData,
+    SettingsData, SongMenu, Together,
+};
 use i_slint_core::accessibility::AccessibleStringProperty;
 use i_slint_core::input::FocusReason;
 use i_slint_core::item_tree::{ItemRc, ParentItemTraversalMode};
@@ -245,6 +248,73 @@ fn a_mouse_open_shows_no_ring_until_a_key() {
     tap(&scene, Key::Escape);
     assert!(!menu.get_open());
     assert_eq!(focused(&scene), "More");
+}
+
+#[test]
+fn release_menu_links_to_another_artist_without_changing_playback() {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    scene.open("library").expect("library");
+    scene.sound(true).expect("playing");
+    scene.settle();
+    let menu = scene.ui.global::<ItemMenu>();
+    let nav = scene.ui.global::<Nav>();
+    let player = scene.ui.global::<Player>();
+    let queue = scene.ui.global::<QueueData>();
+    let upcoming = || {
+        queue
+            .get_upcoming()
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    };
+    let playing = player.get_track_id();
+    let before = upcoming();
+    scene.take_actions();
+
+    let open = |artist: &str| {
+        let card = CardItem {
+            kind: ItemKind::Album,
+            id: "MPREb_release".into(),
+            artist_id: artist.into(),
+            ..Default::default()
+        };
+        menu.invoke_show(card, false, 600.0, 300.0, 300.0);
+        scene.settle();
+        tap(&scene, Key::End);
+        assert_eq!(focused(&scene), "Copy link");
+        tap(&scene, Key::UpArrow);
+        assert_eq!(focused(&scene), "Pin");
+        tap(&scene, Key::UpArrow);
+    };
+    open("");
+    assert_eq!(focused(&scene), "Add to queue");
+    tap(&scene, Key::Escape);
+
+    open("UCselected");
+    assert_eq!(focused(&scene), "Go to artist");
+    tap(&scene, Key::Return);
+    assert!(!menu.get_open());
+    assert_eq!(nav.get_page(), PageKind::Artist);
+    assert_eq!(nav.get_page_id(), "UCselected");
+    assert_eq!(player.get_track_id(), playing);
+    assert!(player.get_playing());
+    assert_eq!(upcoming(), before);
+    assert!(!scene.take_actions().iter().any(|a| matches!(
+        a,
+        Action::Play { .. }
+            | Action::Toggle
+            | Action::Queue(_)
+            | Action::PlayNext(_)
+            | Action::AddToQueue(_)
+            | Action::Radio(_)
+    )));
+
+    // On the artist's own page the keys skip the link again.
+    open("UCselected");
+    assert_eq!(focused(&scene), "Add to queue");
+    tap(&scene, Key::Escape);
+    open("UCanother");
+    assert_eq!(focused(&scene), "Go to artist");
 }
 
 #[test]

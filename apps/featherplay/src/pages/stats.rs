@@ -27,7 +27,7 @@ use crate::ui::{
     AppWindow, CardItem, ItemKind, ListenBrainzState, PageKind, SettingsData, SongMenu, StatBar,
     StatFigure, StatMoment, StatSong, StatsData,
 };
-use crate::ui_bridge::{artist_names, model, page_id};
+use crate::ui_bridge::{artist_names, model};
 
 /// Cap on cached artist photo URLs for the session.
 const PHOTOS_CAP: usize = 512;
@@ -559,14 +559,7 @@ fn show_tiles(ctx: &Rc<Ctx>, ui: &AppWindow, v: &View) {
         .iter()
         .map(|t| {
             let r = &t.record;
-            let track = stats::track(r);
-            let by = artist_names(&track.artists);
-            let artist_id = track
-                .artists
-                .iter()
-                .find_map(|artist| page_id(&artist.id.as_ref()?.0))
-                .map(SharedString::from)
-                .unwrap_or_default();
+            let by = artist_names(&stats::track(r).artists);
             CardItem {
                 id: if t.key.starts_with(import::NAMED) {
                     SharedString::new()
@@ -574,7 +567,6 @@ fn show_tiles(ctx: &Rc<Ctx>, ui: &AppWindow, v: &View) {
                     t.key.as_str().into()
                 },
                 kind: ItemKind::Album,
-                artist_id,
                 title: r
                     .album
                     .as_ref()

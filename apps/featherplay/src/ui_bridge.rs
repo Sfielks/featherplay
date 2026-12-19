@@ -87,9 +87,17 @@ pub fn to_rows_after<T: Borrow<Track>>(tracks: &[T], base: usize) -> Vec<TrackRo
 }
 
 /// A catalogue page id. Imported listens can have a name in place of an album id.
-pub(crate) fn page_id(id: &str) -> Option<&str> {
+fn page_id(id: &str) -> Option<&str> {
     let id = id.trim();
     (!id.is_empty() && !id.starts_with(NAMED)).then_some(id)
+}
+
+fn artist_page_id(artists: &[ArtistRef]) -> SharedString {
+    artists
+        .iter()
+        .find_map(|artist| page_id(&artist.id.as_ref()?.0))
+        .map(SharedString::from)
+        .unwrap_or_default()
 }
 
 /// Track `t`'s row as the `i`th of its list (numbered `i + 1`).
@@ -100,12 +108,7 @@ pub fn to_row(t: &Track, i: usize) -> TrackRow {
         index: slint::format!("{}", i + 1),
         title: shown(&t.display_title()),
         artist: shown_artists(&t.artists),
-        artist_id: t
-            .artists
-            .iter()
-            .find_map(|a| page_id(&a.id.as_ref()?.0))
-            .map(SharedString::from)
-            .unwrap_or_default(),
+        artist_id: artist_page_id(&t.artists),
         album: t
             .album
             .as_ref()
@@ -143,12 +146,7 @@ pub fn album_card(a: &AlbumSummary) -> CardItem {
         kind: ItemKind::Album,
         title: shown(&a.title),
         subtitle: shown(&album_subtitle(a)),
-        artist_id: a
-            .artists
-            .iter()
-            .find_map(|artist| page_id(&artist.id.as_ref()?.0))
-            .map(SharedString::from)
-            .unwrap_or_default(),
+        artist_id: artist_page_id(&a.artists),
         cover: Default::default(),
         round: false,
     }
@@ -328,6 +326,27 @@ mod tests {
         let row = to_row(&song, 0);
         assert!(row.artist_id.is_empty());
         assert_eq!(row.album_id, "MPREb_x");
+    }
+
+    #[test]
+    fn release_cards_link_to_the_first_artist_with_a_page() {
+        let mut album = AlbumSummary {
+            id: AlbumId("MPREb_release".into()),
+            title: "Record".into(),
+            artists: track("Song", &["A", "B", "C", "D", "E"]).artists,
+            year: None,
+            thumbnail: None,
+            single: false,
+        };
+        album.artists[0].id = None;
+        album.artists[1].id = Some(ArtistId("  ".into()));
+        album.artists[2].id = Some(ArtistId(" lb:C ".into()));
+        album.artists[3].id = Some(ArtistId(" UCD ".into()));
+        assert_eq!(album_card(&album).artist_id, "UCD");
+        album.single = true;
+        assert_eq!(album_card(&album).artist_id, "UCD");
+        album.artists.truncate(3);
+        assert!(album_card(&album).artist_id.is_empty());
     }
 
     #[test]

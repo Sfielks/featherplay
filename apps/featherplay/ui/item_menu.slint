@@ -5,12 +5,15 @@
 // menu instead (`song`, which Rust opens with the song's row). Release cards also offer
 // Go to artist when their artist ID is available. `ItemMenuLayer`
 // (item_menu_layer.slint, in app.slint) draws it; `src/item_menu.rs` connects the actions.
-// The state alone, importing only the items, so `Card` can open it without an import cycle.
+// The state lives apart from the panel so `Card` can open it without an import cycle.
 import { CardItem, ItemKind } from "parts/items.slint";
+import { Nav, PageKind } from "nav.slint";
 
 export global ItemMenu {
     out property <bool> open;
     out property <CardItem> item;
+    // Decide on open so navigating doesn't remove a row while the menu folds away.
+    out property <bool> show-artist;
     // Opened from a Shortcuts tile: the pin's moves, or Remove from Shortcuts.
     out property <bool> shortcut;
     // Set by Rust on `opened`, before the panel lays out: it's pinned, and the pin can move
@@ -48,6 +51,8 @@ export global ItemMenu {
             self.song(it, x, y, top);
         } else {
             self.item = it;
+            self.show-artist = it.kind == ItemKind.album && it.artist-id != ""
+                && !(Nav.page == PageKind.artist && Nav.page-id == it.artist-id);
             self.shortcut = shortcut;
             self.anchor-x = x;
             self.anchor-y = y;
