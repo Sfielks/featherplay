@@ -181,11 +181,21 @@ test("the deck hands play to the desktop and comes back on reverse scroll", asyn
   await expect(opening).toHaveAttribute("data-carry", "compact");
   await expect(page.locator("[data-win-body]")).toHaveCSS("opacity", "0");
   await playCompact(page);
-  await move(.75);
-  await expect.poll(() => deck.evaluate(el => Number(getComputedStyle(el, "::before").opacity)), { intervals: [16] }).toBeLessThan(.1);
-  await expect(player.locator(".play")).toBeHidden();
-  const before = (await deck.locator(".pp").boundingBox())!;
-  await move(.77);
+  // Compare the last visible frame with the first app controls. The fold
+  // runs through the handoff without waiting for another scroll event.
+  const before = await deck.evaluate(async el => {
+    const play = el.querySelector(".pp")!;
+    const peer = document.querySelector("[data-window] .bar .play")!;
+    const top = scrollY + document.getElementById("app")!.getBoundingClientRect().top;
+    scrollTo(0, Math.round(top * .77));
+    let box = play.getBoundingClientRect();
+    while (getComputedStyle(el).visibility !== "hidden") {
+      if (getComputedStyle(peer).visibility !== "hidden") throw new Error("Two visible play buttons");
+      box = play.getBoundingClientRect();
+      await new Promise(requestAnimationFrame);
+    }
+    return box.toJSON();
+  });
   await expect(deck).toBeHidden();
   const after = (await player.locator(".play").boundingBox())!;
   for (const key of ["x", "y", "width", "height"] as const) {
@@ -241,6 +251,35 @@ test("the compact Play button keeps its position and focus after a record shortc
   expect(await page.evaluate(() => scrollY)).toBe(410);
 });
 
+test("one wheel notch keeps the compact player steady until the window opens", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
+  await page.evaluate(() => scrollTo(0, 410));
+  await expect.poll(() => deckWidth(page)).toBeCloseTo(394, 0);
+  // Both ends used to look right. In between, the player would spread
+  // out and drop, then spring back when the pause timer fired.
+  await page.mouse.move(20, 250);
+  const deck = page.locator("[data-opening] .deck");
+  const left = (await deck.boundingBox())!.x;
+  await page.mouse.wheel(0, 120);
+  const movement = await deck.evaluate(async (el, left) => {
+    const until = performance.now() + 700;
+    let sideways = 0, lowest = 0;
+    do {
+      await new Promise(requestAnimationFrame);
+      const rect = el.getBoundingClientRect();
+      sideways = Math.max(sideways, Math.abs(rect.left - left));
+      lowest = Math.max(lowest, rect.top);
+    } while (performance.now() < until);
+    return { sideways, bounce: lowest - el.getBoundingClientRect().top };
+  }, left);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(530);
+  expect(movement.sideways).toBeLessThan(1);
+  expect(movement.bounce).toBeLessThan(1);
+  expect(await deckWidth(page)).toBeCloseTo(394, 0);
+});
+
 test("pausing the fold leaves a usable player without moving the page", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
@@ -250,17 +289,26 @@ test("pausing the fold leaves a usable player without moving the page", async ({
   await expect(page.locator("[data-first]")).toHaveAttribute("data-shown", "");
   const move = (y: number) => page.evaluate(y => scrollTo(0, y), y);
   await move(135);
-  await expect(opening).toHaveAttribute("data-carry", "fold");
-  const edge = await deck.evaluate(el => {
-    const rect = el.getBoundingClientRect();
-    const width = parseFloat(getComputedStyle(el, "::before").width) * rect.width / el.offsetWidth;
-    return el.querySelector(".extras")!.getBoundingClientRect().right - rect.left - width;
-  });
-  expect(edge).toBeLessThanOrEqual(1);
+  // Allow the scroll and initial layout to paint before starting the fold.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(opening).not.toHaveAttribute("data-carry");
   expect(await page.evaluate(() => scrollY)).toBe(135);
 
-  await move(265);
+  const edge = await deck.evaluate(async el => {
+    scrollTo(0, 265);
+    let overhang = -Infinity;
+    while (!el.closest('[data-carry="compact"]')) {
+      if (el.closest('[data-carry="fold"]')) {
+        const rect = el.getBoundingClientRect();
+        const width = parseFloat(getComputedStyle(el, "::before").width) * rect.width / el.offsetWidth;
+        overhang = Math.max(overhang, el.querySelector(".extras")!.getBoundingClientRect().right - rect.left - width);
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    return overhang;
+  });
+  expect(edge).toBeGreaterThan(-Infinity);
+  expect(edge).toBeLessThanOrEqual(1);
   const width = () => deckWidth(page);
   await expect.poll(width).toBeCloseTo(394, 0);
   expect(await page.evaluate(() => scrollY)).toBe(265);

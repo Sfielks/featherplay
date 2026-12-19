@@ -56,9 +56,8 @@ export function bindHandoff(opening: HTMLElement) {
   const credit = opening.querySelector<HTMLElement>(".record-foot")!;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let render: ((y: number, settled?: number) => void) | undefined;
-  // A pause finishes only the player's shape. The page, its headings and
-  // the scrolling origin stay put. On resuming, map the rest of the gesture
-  // from the visible shape to either edge, so neither direction jumps.
+  // In stacked layouts a pause completes the tuck or the cover's trip
+  // to the header. Resume from that shape without moving the page.
   let anchor: { at: number; shown: number; lo: number; hi: number } | undefined;
   let idle = 0;
   let settling = 0;
@@ -67,14 +66,25 @@ export function bindHandoff(opening: HTMLElement) {
   // Follow a flick at a readable speed. Each frame heads for the latest
   // scroll position, including when the visitor changes direction.
   let cursor: number | undefined;
+  let shape = .09;
+  let destination = .09;
   let last = 0;
   let catchingUp = false;
   function pace(target: number) {
     const now = performance.now();
     const dt = Math.min(32, now - last);
+    // Keep vertical travel tied to the page, but commit to a shape before
+    // animating its width. Otherwise one notch can start opening the window
+    // and the idle timer will pull it straight back. Leave a little room
+    // to reverse at each boundary without toggling between shapes.
+    const foldAt = cursor != null && destination >= .38 ? .19 : .23;
+    const joinAt = cursor != null && destination === .76 ? .61 : .65;
+    const compact = Math.max(.38, Math.min(.49, target));
+    destination = target < foldAt ? .09 : target >= joinAt ? .76 : compact;
+    shape = cursor == null ? destination : approach(shape, destination, dt / 800);
     cursor = approach(cursor ?? target, target, dt / 630);
     last = now;
-    catchingUp = cursor !== target;
+    catchingUp = cursor !== target || shape !== destination;
     if (catchingUp) settling = requestAnimationFrame(update);
     return cursor;
   }
@@ -196,7 +206,9 @@ export function bindHandoff(opening: HTMLElement) {
       // A flick may land just beyond the app heading. Finish the fold while
       // the stage is pinned, but skip it on jumps past the first hold.
       const past = remaining <= 1 && (!wide || cursor == null || scroll > end + HOLDS[0] * LEN || !document.documentElement.hasAttribute("data-story"));
-      if (past || (progress < 0 && !phone.matches) || stage.hasAttribute("data-win-away") || keepDeck) {
+      // On short laptops the opening can exceed one viewport. Keep the
+      // wide deck at its starting point so the first flick still folds it.
+      if (past || (progress < 0 && !wide && !phone.matches) || stage.hasAttribute("data-win-away") || keepDeck) {
         cursor = undefined;
         catchingUp = false;
         anchor = undefined;
@@ -243,9 +255,7 @@ export function bindHandoff(opening: HTMLElement) {
         followFocus(focus, true);
         return;
       }
-      const p = settled ?? (travelAt < .45
-        ? pose(travelAt, .09, .38, .23)
-        : pose(travelAt, .49, .76, .65));
+      const p = shape;
       if (p <= .09) return clear();
       active = true;
       const state = p < .2 ? "fold" : p < .76 ? "compact" : "joined";
@@ -253,7 +263,8 @@ export function bindHandoff(opening: HTMLElement) {
       if (opening.dataset.carry !== state) opening.dataset.carry = state;
       const fold = ease(p, .09, .38);
       const over = ease(travelAt, .16, .6) * fold;
-      const join = ease(p, .49, .73);
+      // Align the controls a full frame (at most 32 / 800) before the swap.
+      const join = ease(p, .49, .72);
       const s = mix(mix(1, small, fold), height / from.height, join);
       const w = mix(mix(from.width, pocket, fold), width, join);
       const left = mix(mix(from.left, x + width - pocket, fold), x, join);
@@ -306,6 +317,7 @@ export function bindHandoff(opening: HTMLElement) {
   const update = () => {
     cancel();
     render?.(scrollY);
+    if (active && !document.getSelection()?.isCollapsed) dispatchEvent(new Event("placechange"));
   };
   // Don't pull a button or the scrubber out from under a held pointer.
   deck.addEventListener("pointerdown", () => {
