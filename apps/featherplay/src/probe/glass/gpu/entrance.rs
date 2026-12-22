@@ -9,6 +9,7 @@ use rune::tooling::{HeadlessScopeGuard, HeadlessStepperConfig, RgbaFrame};
 use rune::{Key, KeyEvent, Mods};
 
 use super::super::{Patch, Rig, TRAVEL};
+use super::kept;
 use crate::Page;
 
 /// A pixel counts as different from this step on, out of 255.
@@ -33,7 +34,7 @@ struct Shot {
     /// Weight of the new view in the picture, and what is left of its way.
     shown: f32,
     left: f32,
-    whole: RgbaFrame,
+    whole: Option<RgbaFrame>,
 }
 
 struct Player {
@@ -121,7 +122,7 @@ impl Player {
             art: Patch::cut(&whole, self.area, self.rig.stepper.scale()),
             shown,
             left,
-            whole,
+            whole: kept().map(|_| whole),
         }
     }
 }
@@ -152,9 +153,7 @@ struct Entrance {
 }
 
 impl Entrance {
-    fn play(motion: ReduceMotion, way: Way, late: f64, travel: Option<f32>) -> Self {
-        let _scope = HeadlessScopeGuard::enter();
-        let mut player = Player::new(motion);
+    fn play(player: &mut Player, way: Way, late: f64, travel: Option<f32>) -> Self {
         let shots = player.open(way, late, travel);
         let still = player.open(way, late, Some(0.));
         let moved: Vec<_> = shots
@@ -219,13 +218,12 @@ impl Entrance {
     }
 
     fn keep(&self, name: &str) {
-        let Some(dir) = std::env::var_os("FEATHERPLAY_TEST_SHOTS") else {
+        let Some(dir) = kept() else {
             return;
         };
-        let dir = std::path::Path::new(&dir);
         std::fs::write(dir.join(format!("entrance-{name}.txt")), self.report()).unwrap();
         for i in [0, 2, 3, 4, 5, 6, 8, FRAMES] {
-            let image = &self.shots[i].whole;
+            let image = self.shots[i].whole.as_ref().unwrap();
             image::save_buffer(
                 dir.join(format!("entrance-{name}-{i:02}.png")),
                 &image.bytes,
@@ -238,68 +236,58 @@ impl Entrance {
     }
 }
 
-fn check(name: &str, way: Way, late: f64) {
-    let entrance = Entrance::play(ReduceMotion::Off, way, late, None);
-    entrance.keep(name);
-    assert!(
-        entrance.seen(),
-        "Now Playing is not seen to enter\n{}",
-        entrance.report()
-    );
+/// Each of these is seen to enter.
+fn check(ways: [(&str, Way, f64); 3]) {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut player = Player::new(ReduceMotion::Off);
+    for (name, way, late) in ways {
+        let entrance = Entrance::play(&mut player, way, late, None);
+        entrance.keep(name);
+        assert!(
+            entrance.seen(),
+            "{name}: Now Playing is not seen to enter\n{}",
+            entrance.report()
+        );
+    }
+}
+
+/// `Uncovered` is the same animation in a commit that never fades.
+#[test]
+fn now_playing_is_seen_to_enter() {
+    check([
+        ("uncovered", Way::Uncovered, 0.),
+        ("click", Way::Click, 0.),
+        ("keyboard", Way::Keyboard, 0.),
+    ]);
+}
+
+/// Nothing covers the uncovered view, so only the lost time can hide it.
+#[test]
+fn now_playing_is_seen_to_enter_after_a_slow_frame() {
+    check([
+        ("late-100", Way::Click, 0.1),
+        ("late-250", Way::Click, 0.25),
+        ("uncovered-late", Way::Uncovered, 0.1),
+    ]);
 }
 
 #[test]
-fn a_plain_entrance_is_seen() {
-    let plain = Entrance::play(ReduceMotion::Off, Way::Uncovered, 0., Some(PLAIN));
+fn an_entrance_is_told_from_a_cut_and_from_a_fade() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut player = Player::new(ReduceMotion::Off);
+    let plain = Entrance::play(&mut player, Way::Uncovered, 0., Some(PLAIN));
     plain.keep("plain");
     let far = plain.strength() > 1.5 * SEEN;
     assert!(plain.seen() && far, "{}", plain.report());
-}
 
-#[test]
-fn a_cut_is_not_seen_as_an_entrance() {
-    let cut = Entrance::play(ReduceMotion::On, Way::Uncovered, 0., Some(PLAIN));
+    let mut player = Player::new(ReduceMotion::On);
+    let cut = Entrance::play(&mut player, Way::Uncovered, 0., Some(PLAIN));
     assert!(cut.between().is_empty(), "{}", cut.report());
     assert_eq!(cut.strength(), 0., "{}", cut.report());
-}
 
-/// The same animation as in the tests below, in a commit that never fades.
-#[test]
-fn now_playing_opened_without_fades_is_seen_to_enter() {
-    check("uncovered", Way::Uncovered, 0.);
-}
-
-/// The pages still fade into each other, which is no entrance by itself.
-#[test]
-fn reduced_motion_opens_now_playing_without_travel() {
-    let fade = Entrance::play(ReduceMotion::On, Way::Click, 0., None);
+    // The pages still fade into each other, which is no entrance by itself.
+    let fade = Entrance::play(&mut player, Way::Click, 0., None);
     let still = fade.shots.iter().all(|shot| shot.left == 0.);
     assert!(still && fade.strength() == 0., "{}", fade.report());
     assert!(!fade.seen(), "{}", fade.report());
-}
-
-#[test]
-fn now_playing_opened_by_a_click_is_seen_to_enter() {
-    check("click", Way::Click, 0.);
-}
-
-#[test]
-fn now_playing_opened_from_the_keyboard_is_seen_to_enter() {
-    check("keyboard", Way::Keyboard, 0.);
-}
-
-#[test]
-fn now_playing_is_seen_to_enter_after_a_100_ms_frame() {
-    check("late-100", Way::Click, 0.1);
-}
-
-#[test]
-fn now_playing_is_seen_to_enter_after_a_250_ms_frame() {
-    check("late-250", Way::Click, 0.25);
-}
-
-/// Nothing covers the view here, so only the lost time can hide it.
-#[test]
-fn now_playing_opened_without_fades_survives_a_slow_first_frame() {
-    check("uncovered-late", Way::Uncovered, 0.1);
 }

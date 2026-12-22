@@ -17,8 +17,8 @@ use rune::{KeyEvent, RenderTier, RendererKind, Runtime};
 use crate::{State, art, shell};
 
 /// Largest step between neighbouring pixels, out of 255, that still counts as
-/// diffuse. `gpu::text_under_a_clear_and_a_solid_bar_is_told_apart` keeps both
-/// controls well away from it.
+/// diffuse. `gpu::Pair::check_controls` keeps both controls
+/// well away from it.
 const SHARP: f32 = 6.;
 /// A step this large in the blank run is one of the bar's own controls.
 const CONTROL: f32 = 4.;
@@ -93,24 +93,24 @@ impl Rig {
     }
 
     /// Wait for the artwork, which decodes in real time, then for the motion.
+    /// Only the result is painted.
     fn rest(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(20);
         let mut still = 0;
-        while still < 20 {
+        while still < 4 {
             assert!(Instant::now() < deadline, "the window never came to rest");
-            let before = self.stepper.runtime().stats.commits;
-            self.step();
-            if !art::perf_ready(self.stepper.state()) {
+            let moving = self.rt().step_headless(0.1);
+            let s = self.stepper.state();
+            if !art::perf_ready(s) {
                 std::thread::park_timeout(Duration::from_millis(2));
-                still = 0;
-            } else if self.stepper.runtime().stats.commits == before
-                && !crate::probe::travels(self.stepper.state())
-            {
-                still += 1;
-            } else {
-                still = 0;
             }
+            still = if moving || !art::perf_ready(s) || crate::probe::travels(s) {
+                0
+            } else {
+                still + 1
+            };
         }
+        self.step();
     }
 
     fn point_at(&mut self, key: &str) -> (f32, f32) {
@@ -144,10 +144,10 @@ impl Rig {
     }
 
     /// The brightness inside the bar, clear of its border and round corners.
-    fn under_bar(&mut self) -> Patch {
+    fn under_bar(&mut self, frame: &RgbaFrame) -> Patch {
         let [x, y, w, h] = self.bar();
         let scale = self.stepper.scale();
-        Patch::cut(&self.pixels(), [x + 20., y + 2., w - 40., h - 4.], scale)
+        Patch::cut(frame, [x + 20., y + 2., w - 40., h - 4.], scale)
     }
 
     /// Where the keyed layers were painted in the last frame, bottom first.

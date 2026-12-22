@@ -4,6 +4,8 @@
 //! Set `FEATHERPLAY_TEST_SHOTS` to a folder to keep the frames.
 mod entrance;
 
+use std::path::PathBuf;
+
 use featherplay_controller::controller::UiEvent;
 use featherplay_store::ReduceMotion;
 use rune::tooling::{HeadlessScopeGuard, HeadlessStepperConfig, RgbaFrame};
@@ -20,14 +22,17 @@ struct Start {
     dark: bool,
     /// Whether the lyrics are already there.
     lyrics: bool,
-    fault: Fault,
 }
 
 const START: Start = Start {
     dark: true,
     lyrics: true,
-    fault: Fault::None,
 };
+
+/// Where to keep the frames, if anywhere. A whole one is 4 MB.
+fn kept() -> Option<PathBuf> {
+    std::env::var_os("FEATHERPLAY_TEST_SHOTS").map(PathBuf::from)
+}
 
 /// Settings with a paused song, and its lyrics loaded. What is wrong
 /// with a value stands under it, so that can put any text on the page.
@@ -57,7 +62,7 @@ struct Shot {
     bar: Patch,
     layers: Vec<Layer>,
     page: Page,
-    whole: RgbaFrame,
+    whole: Option<RgbaFrame>,
 }
 
 struct Run {
@@ -69,7 +74,7 @@ struct Run {
 
 impl Run {
     /// Scroll the marker across the bar and take both controls there. The page
-    /// then ends above the bar again, unless a fault keeps it under it.
+    /// then ends above the bar again.
     fn new(marker: &str, start: Start, config: HeadlessStepperConfig) -> Self {
         FAULT.set(Fault::PageUnderBar);
         let mut rig =
@@ -94,21 +99,31 @@ impl Run {
         );
         rig.point_at("bar-lyrics");
         rig.rest();
-        let mut plant = |fault: Fault| {
-            FAULT.set(fault);
-            rig.rt().update(|_, _| {});
-            rig.rest();
-            rig.under_bar()
-        };
-        let clear = plant(Fault::ClearBar);
-        let solid = plant(Fault::PageUnderBar);
-        plant(start.fault);
+        let [clear, solid] = [Fault::ClearBar, Fault::PageUnderBar].map(|fault| {
+            plant(&mut rig, fault);
+            let frame = rig.pixels();
+            rig.under_bar(&frame)
+        });
         Self {
             rig,
             shots: Vec::new(),
             clear,
             solid,
         }
+    }
+
+    /// Play a journey from Settings at rest.
+    fn play(&mut self, fault: Fault, journey: impl Fn(&mut Self)) {
+        if self.rig.stepper.state().page != Page::Settings {
+            self.rig.rt().update(|s, _| s.back());
+        }
+        plant(&mut self.rig, fault);
+        self.rig.point_at("bar-lyrics");
+        self.rig.rest();
+        assert_eq!(self.rig.stepper.state().page, Page::Settings);
+        self.shots.clear();
+        self.shoot();
+        journey(self);
     }
 
     fn record(&mut self, frames: usize) {
@@ -118,15 +133,33 @@ impl Run {
         }
     }
 
+    /// Record until the movement is over, and five frames of its result.
+    fn arrive(&mut self) {
+        let mut frames = 0;
+        while crate::probe::travels(self.rig.stepper.state()) || frames == 0 {
+            assert!(frames < 40, "still moving");
+            self.record(1);
+            frames += 1;
+        }
+        self.record(5);
+    }
+
     fn shoot(&mut self) {
+        let frame = self.rig.pixels();
         let shot = Shot {
-            bar: self.rig.under_bar(),
+            bar: self.rig.under_bar(&frame),
             layers: self.rig.layers(),
             page: self.rig.stepper.state().page,
-            whole: self.rig.pixels(),
+            whole: kept().map(|_| frame),
         };
         self.shots.push(shot);
     }
+}
+
+fn plant(rig: &mut Rig, fault: Fault) {
+    FAULT.set(fault);
+    rig.rt().update(|_, _| {});
+    rig.rest();
 }
 
 fn note(rig: &mut Rig, marker: &str) -> [f32; 4] {
@@ -138,27 +171,30 @@ fn note(rig: &mut Rig, marker: &str) -> [f32; 4] {
         .rect
 }
 
-/// Run the same journey with and without the marker.
+/// The same journeys with and without the marker.
 struct Pair {
     marked: Run,
     blank: Run,
+    _scope: HeadlessScopeGuard,
 }
 
 impl Pair {
-    fn play(journey: impl Fn(&mut Run)) -> Self {
-        Self::play_with(START, HeadlessStepperConfig::default(), journey)
-    }
-
-    fn play_with(start: Start, config: HeadlessStepperConfig, journey: impl Fn(&mut Run)) -> Self {
-        let _scope = HeadlessScopeGuard::enter();
-        let [marked, blank] = markers().map(|marker| {
-            let mut run = Run::new(&marker, start, config.clone().size(1280., 800.));
-            journey(&mut run);
-            run
-        });
-        let pair = Self { marked, blank };
+    fn new(start: Start, config: HeadlessStepperConfig) -> Self {
+        let scope = HeadlessScopeGuard::enter();
+        let [marked, blank] =
+            markers().map(|marker| Run::new(&marker, start, config.clone().size(1280., 800.)));
+        let pair = Self {
+            marked,
+            blank,
+            _scope: scope,
+        };
         pair.check_controls();
         pair
+    }
+
+    fn play(&mut self, fault: Fault, journey: impl Fn(&mut Run)) {
+        self.marked.play(fault, &journey);
+        self.blank.play(fault, &journey);
     }
 
     fn check_controls(&self) -> (Signal, Signal) {
@@ -203,10 +239,11 @@ impl Pair {
         out
     }
 
-    fn check(&self, name: &str) {
+    /// The page behind it is never readable through the bar.
+    fn hides(&mut self, name: &str, journey: impl Fn(&mut Run)) {
+        self.play(Fault::None, journey);
         let signals = self.signals();
-        if let Some(dir) = std::env::var_os("FEATHERPLAY_TEST_SHOTS") {
-            let dir = std::path::Path::new(&dir);
+        if let Some(dir) = kept() {
             std::fs::write(dir.join(format!("{name}.txt")), self.report()).unwrap();
             let worst = (0..signals.len())
                 .max_by(|&a, &b| signals[a].edge.total_cmp(&signals[b].edge))
@@ -216,7 +253,7 @@ impl Pair {
                 ("worst", worst),
                 ("settled", signals.len() - 1),
             ] {
-                let image = &self.marked.shots[i].whole;
+                let image = self.marked.shots[i].whole.as_ref().unwrap();
                 image::save_buffer(
                     dir.join(format!("{name}-{label}.png")),
                     &image.bytes,
@@ -229,171 +266,112 @@ impl Pair {
         }
         assert!(
             !signals.iter().any(|s| s.sharp()),
-            "the old page is readable through the bar\n{}",
+            "{name}: the old page is readable through the bar\n{}",
             self.report()
         );
     }
+
+    /// The page stays under the song until that has arrived. With a bar that
+    /// lets it through, the same journey has to notice.
+    fn sees_a_leak(&mut self, name: &str, journey: impl Fn(&mut Run)) {
+        self.play(Fault::ClearBar, journey);
+        let signals = self.signals();
+        // The first shot is of Settings alone, the last ones of a song over it.
+        let leaks = signals[1..].iter().filter(|s| s.sharp()).count();
+        assert!(leaks > 2, "{name}: {leaks} frames\n{}", self.report());
+        let settled = &signals[signals.len() - 5..];
+        assert!(settled.iter().all(|s| s.peak < 1.), "{}", self.report());
+    }
 }
 
-fn click_lyrics(run: &mut Run) {
+fn click(run: &mut Run) {
     run.rig.press("bar-lyrics");
-}
-
-#[test]
-fn text_under_a_clear_and_a_solid_bar_is_told_apart() {
-    Pair::play(|_| {});
-}
-
-#[test]
-fn the_controls_hold_at_150_percent_and_120_frames_a_second() {
-    let config = HeadlessStepperConfig::default().scale(1.5).fps(120.);
-    Pair::play_with(START, config, |_| {});
-}
-
-#[test]
-fn lyrics_opened_by_a_click_hides_settings_behind_the_bar() {
-    let pair = Pair::play(|run| {
-        run.shoot();
-        click_lyrics(run);
-        run.record(40);
-        assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
-    });
-    pair.check("click");
-}
-
-#[test]
-fn lyrics_opened_by_a_click_over_an_empty_page_shows_nothing_behind_the_bar() {
-    let pair = Pair::play(|run| {
-        run.rig
-            .rt()
-            .update(|s, _| preferences::search(s, "unmatchedquery".into()));
-        run.rig.rest();
-        run.shoot();
-        click_lyrics(run);
-        run.record(40);
-        assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
-    });
-    pair.check("empty");
-}
-
-#[test]
-fn lyrics_opened_by_its_shortcut_hides_settings_behind_the_bar() {
-    let pair = Pair::play(|run| {
-        run.shoot();
-        run.rig.key(KeyEvent {
-            key: Key::Command('l'),
-            mods: Mods::CMD,
-        });
-        run.record(40);
-        assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
-    });
-    pair.check("shortcut");
+    run.arrive();
+    assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
 }
 
 /// Leave after `frames` of the opening, then open again just as far into the
 /// way back.
 fn reopen(run: &mut Run, frames: usize) {
-    run.shoot();
     for page in [Page::Lyrics, Page::Settings, Page::Lyrics] {
-        if page == Page::Lyrics {
-            click_lyrics(run);
+        let key = if page == Page::Lyrics {
+            "bar-lyrics"
         } else {
-            run.rig.press("song-back");
-        }
+            "song-back"
+        };
+        run.rig.press(key);
         run.record(frames);
         assert_eq!(run.shots.last().unwrap().page, page);
     }
-    run.record(40);
+    run.arrive();
+}
+
+/// How far the reopened ones get before they turn.
+const TURNS: [(&str, usize); 3] = [("early", 2), ("midway", 7), ("late", 13)];
+
+#[test]
+fn the_controls_hold_at_150_percent_and_120_frames_a_second() {
+    Pair::new(START, HeadlessStepperConfig::default().scale(1.5).fps(120.));
 }
 
 #[test]
-fn reopening_lyrics_early_hides_settings_behind_the_bar() {
-    Pair::play(|run| reopen(run, 2)).check("reopen-early");
+fn reopening_lyrics_hides_settings_behind_the_bar() {
+    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
+    for (name, frames) in TURNS {
+        pair.hides(&format!("reopen-{name}"), |run| reopen(run, frames));
+    }
 }
 
 #[test]
-fn reopening_lyrics_midway_hides_settings_behind_the_bar() {
-    Pair::play(|run| reopen(run, 7)).check("reopen-midway");
-}
-
-#[test]
-fn reopening_lyrics_late_hides_settings_behind_the_bar() {
-    Pair::play(|run| reopen(run, 13)).check("reopen-late");
-}
-
-#[test]
-fn reopening_lyrics_in_the_light_theme_hides_settings_behind_the_bar() {
-    let start = Start {
-        dark: false,
-        ..START
-    };
-    let config = HeadlessStepperConfig::default();
-    Pair::play_with(start, config, |run| reopen(run, 7)).check("reopen-light");
-}
-
-#[test]
-fn lyrics_that_are_not_loaded_yet_hide_settings_behind_the_bar() {
-    let start = Start {
-        lyrics: false,
-        ..START
-    };
-    let config = HeadlessStepperConfig::default();
-    Pair::play_with(start, config, |run| reopen(run, 7)).check("not-loaded");
-}
-
-#[test]
-fn lyrics_opened_through_now_playing_hide_settings_behind_the_bar() {
-    let pair = Pair::play(|run| {
-        run.shoot();
+fn opening_lyrics_hides_settings_behind_the_bar() {
+    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
+    pair.hides("click", click);
+    pair.hides("shortcut", |run| {
+        run.rig.key(KeyEvent {
+            key: Key::Command('l'),
+            mods: Mods::CMD,
+        });
+        run.arrive();
+        assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
+    });
+    pair.hides("through-now-playing", |run| {
         run.rig.rt().update(|s, _| s.navigate(Page::NowPlaying));
         run.record(5);
         assert_eq!(run.shots.last().unwrap().page, Page::NowPlaying);
-        run.rig.press("now-lyrics");
-        run.record(40);
-        assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
-        run.rig.press("song-back");
-        run.record(40);
-        assert_eq!(run.shots.last().unwrap().page, Page::Settings);
+        for (key, page) in [("now-lyrics", Page::Lyrics), ("song-back", Page::Settings)] {
+            run.rig.press(key);
+            run.arrive();
+            assert_eq!(run.shots.last().unwrap().page, page);
+        }
     });
-    pair.check("through-now-playing");
+    for run in [&mut pair.marked, &mut pair.blank] {
+        let search = |s: &mut State| preferences::search(s, "unmatchedquery".into());
+        run.rig.rt().update(move |s, _| search(s));
+    }
+    pair.hides("empty", click);
 }
 
-/// The page stays under the song until that has arrived. With a bar that lets
-/// it through, the journeys above have to notice.
-fn sees_a_leak(journey: impl Fn(&mut Run)) {
-    let start = Start {
-        fault: Fault::ClearBar,
+#[test]
+fn a_light_theme_and_late_lyrics_hide_settings_behind_the_bar() {
+    let light = Start {
+        dark: false,
         ..START
     };
-    let pair = Pair::play_with(start, HeadlessStepperConfig::default(), journey);
-    let signals = pair.signals();
-    // The first shot is of Settings alone, the last ones of a song over it.
-    let leaks = signals[1..].iter().filter(|s| s.sharp()).count();
-    assert!(leaks > 2, "{leaks} frames\n{}", pair.report());
-    let settled = &signals[signals.len() - 5..];
-    assert!(settled.iter().all(|s| s.peak < 1.), "{}", pair.report());
+    let late = Start {
+        lyrics: false,
+        ..START
+    };
+    for (name, start) in [("light", light), ("not-loaded", late)] {
+        let mut pair = Pair::new(start, HeadlessStepperConfig::default());
+        pair.hides(name, |run| reopen(run, 7));
+    }
 }
 
 #[test]
-fn a_leak_is_seen_after_a_click() {
-    sees_a_leak(|run| {
-        run.shoot();
-        click_lyrics(run);
-        run.record(40);
-    });
-}
-
-#[test]
-fn a_leak_is_seen_when_reopening_early() {
-    sees_a_leak(|run| reopen(run, 2));
-}
-
-#[test]
-fn a_leak_is_seen_when_reopening_midway() {
-    sees_a_leak(|run| reopen(run, 7));
-}
-
-#[test]
-fn a_leak_is_seen_when_reopening_late() {
-    sees_a_leak(|run| reopen(run, 13));
+fn a_leak_is_seen_however_lyrics_are_opened() {
+    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
+    pair.sees_a_leak("click", click);
+    for (name, frames) in TURNS {
+        pair.sees_a_leak(name, |run| reopen(run, frames));
+    }
 }
