@@ -280,7 +280,12 @@ pub(crate) fn past_bar(el: &mut El, class: size::Class, lists: &[&str], more: f3
     if el.key_ref().is_some_and(|key| lists.contains(&key)) {
         let room = class.foot() - class.page_end();
         let list = std::mem::replace(el, rune::el());
-        let end = rune::el().key("list-end").w_full().h(room).a11y_hidden();
+        // A little more, for the ring round the last row.
+        let end = rune::el()
+            .key("list-end")
+            .w_full()
+            .h(room + 8.)
+            .a11y_hidden();
         *el = list.child(end).scroll_margin(room + 24. + more);
         return;
     }

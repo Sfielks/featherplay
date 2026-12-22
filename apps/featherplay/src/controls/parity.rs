@@ -262,7 +262,7 @@ fn seek_waits_for_stream_duration_and_drops_a_drag_on_track_change() {
 #[test]
 fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(860.);
+    let mut rt = window(480.);
     rt.state.settings.volume_step = 5;
     rt.state.player.as_mut().unwrap().volume = 0.5;
     let mut actions = rt.state.transport.capture_actions();
@@ -473,8 +473,9 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             rt.key_up(Key::Tab.into());
             rt.frame(0.);
             let at = rt.presented_focus_key().unwrap();
-            // The artist's name and the words under the line are stops too.
-            if at != "bar-artist" && !at.starts_with("word-") {
+            // The artist's name, the words under the line and the volume's
+            // slider are stops too.
+            if !["bar-artist", "volume"].contains(&at) && !at.starts_with("word-") {
                 walked.push(at.to_owned());
             }
         }
@@ -672,5 +673,94 @@ fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
             matches!(sent.as_slice(), [Action::SeekTo(at)] if *at == end),
             "Mini, {was} s to {comes} s: {sent:?}"
         );
+    }
+}
+
+/// Everything runs on under the card, so every list can be scrolled until its
+/// last row stands clear of it, and one that takes the focus comes clear by
+/// itself. A press in the gap round the card reaches nothing.
+#[test]
+fn the_last_rows_clear_the_card_and_the_gap_takes_no_press() {
+    const RING: f32 = 4.;
+    let _scope = HeadlessScopeGuard::enter();
+    for (start, list, width) in [
+        ("still-library", "", 480.),
+        ("still-library", "", 1100.),
+        ("still-album", "", 1100.),
+        ("still-settings", "", 860.),
+        ("still-queue", "queue-scroll", 1568.),
+        ("still-home", "sidebar-pages", 1568.),
+    ] {
+        let s = crate::probe::start(start, true).unwrap();
+        let mut rt = shell::app(s).headless_runtime((width, 600.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.settle_all();
+        let list = if list.is_empty() {
+            crate::scene::list(&rt.state)
+        } else {
+            list.to_owned()
+        };
+        let what = format!("{list} at {width}");
+        let [x, top, w, _] = rt.presented(&list).unwrap_or_else(|| panic!("no {what}")).0;
+        let card = rt.presented("player-bar").unwrap().0;
+        let last = |rt: &Runtime<State>| {
+            let inside = format!("/{list}/");
+            let rows = rt.elements().into_iter();
+            let rows = rows.filter(|e| e.focusable && !e.exiting && e.path.contains(&inside));
+            let row =
+                rows.max_by(|a, b| (a.rect[1] + a.rect[3]).total_cmp(&(b.rect[1] + b.rect[3])));
+            let row = row.unwrap_or_else(|| panic!("no rows in {what}"));
+            (row.key.unwrap_or(row.path), row.rect[1] + row.rect[3])
+        };
+        let scroll = |rt: &mut Runtime<State>, by: f32| {
+            rt.wheel_event(
+                rune::WheelEvent::new(0., by)
+                    .precise(true)
+                    .at(x + w * 0.5, top + 12.),
+            );
+            rt.frame(0.);
+            rt.settle_all();
+        };
+        for _ in 0..4 {
+            scroll(&mut rt, -20_000.);
+        }
+        let (row, foot) = last(&rt);
+        assert!(foot + RING <= card[1], "{what}: {row} ends at {foot}");
+        // A little back, so that the card covers some of it.
+        scroll(&mut rt, 40.);
+        rt.update(|_, tx| tx.focus(row.clone(), true));
+        rt.frame(0.);
+        for mods in [rune::Mods::SHIFT, rune::Mods::default()] {
+            rt.key(rune::KeyEvent {
+                key: Key::Tab,
+                mods,
+            });
+            rt.frame(0.);
+        }
+        rt.settle_all();
+        let foot = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .map(|e| e.rect[1] + e.rect[3]);
+        let foot = foot.unwrap_or_else(|| panic!("{row} takes no focus"));
+        assert!(
+            foot + RING <= card[1],
+            "{what}: {row} has the focus at {foot}"
+        );
+        for at in [
+            (card[0] * 0.5, card[1] + 30.),
+            (width * 0.5, card[1] + card[3] + 4.),
+        ] {
+            let under = rt
+                .core()
+                .element_at_with(at.0, at.1, rune::Pick::new().interactive(true))
+                .map(|p| p.path.as_str().to_owned());
+            assert!(
+                under.as_deref().is_some_and(|p| p.contains("/bar-around")),
+                "a press at {at:?} reaches {under:?}"
+            );
+        }
     }
 }

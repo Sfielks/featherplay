@@ -852,7 +852,13 @@ impl Frame {
                 .live_rect(&self.follow(move |at| [0., edge(at), w, h - edge(at)]));
             field = field.live_offset(&self.follow(move |at| [0., -edge(at)]));
             let reach = crate::chrome::HEIGHT;
-            let there = self.follow(move |at| seen((1. - edge(at) / reach).max(0.), stays));
+            // It lies in a layer that comes by itself, and only both together
+            // say whether it can be seen.
+            let there = self.follow(move |at| {
+                let all = seen((5. * at.rise).min(1.), stays);
+                let there = seen((1. - edge(at) / reach).max(0.), stays);
+                (there / all.max(f32::MIN_POSITIVE)).min(1.)
+            });
             head = head.map(|el| el.live_opacity(&there));
             room = room
                 .clip_fade(0., SOFT, 0., 0.)
