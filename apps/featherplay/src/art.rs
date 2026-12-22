@@ -101,7 +101,11 @@ impl Cover {
     }
 
     fn for_size(&self, size: f32, scale: f32) -> &Pixels {
-        let physical = physical_width(size, scale);
+        self.for_pixels(physical_width(size, scale))
+    }
+
+    /// The smallest level that still fills `physical` pixels.
+    fn for_pixels(&self, physical: u32) -> &Pixels {
         self.smaller
             .iter()
             .find(|(side, _)| *side >= physical)
@@ -395,7 +399,13 @@ pub(crate) fn mini_pixels(s: &mut State, visible: bool) -> Option<Pixels> {
     let mut image = std::mem::take(&mut s.art.mini);
     let pixels = image.pixels(s, url.as_deref(), 120);
     s.art.mini = image;
-    pixels
+    // The Mini shows the cover at 64 points at most, on a display whose scale
+    // the main window may not share: a level that fills that up to 350%, not
+    // the largest one Now playing keeps.
+    let cover = url
+        .as_deref()
+        .and_then(|url| s.art.entries.get(url)?.ready.as_ref());
+    pixels.and(cover.map(|cover| cover.for_pixels(224).clone()))
 }
 
 pub(crate) fn trim(s: &mut State) {
