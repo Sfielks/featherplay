@@ -61,7 +61,7 @@ template=$(perl -e '
         }
         my $call = qr/(?:(?<![A-Za-z0-9_])trn?!|\.tr)\(|\/\*\s*tr\s*\*\//;
         if ($app && $file =~ m{/preferences[./]}) {
-            $call = qr/$call|\.(?:heading|field|toggle|switch|choices)\(/;
+            $call = qr/$call|\brow\(|\.text\(/;
         }
         while ($src =~ /$call\s*$str\s*(?:=>\s*$str\s*)?(?:\|\s*$str)?|$str/g) {
             next if defined $4 && !$app;
