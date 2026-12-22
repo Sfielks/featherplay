@@ -330,11 +330,11 @@ fn commit_only_where_they_start_turn_and_rest(movements: &[Movement]) {
         state.player.as_mut().unwrap().playing = false;
         let mut rt = counting_window(state, size, true, 1.);
         if on_song {
-            switches::Popup::press(&mut rt, "bar-current", false);
+            switches::Popup::press(&mut rt, "bar-cover", false);
             frames_to_rest(&mut rt, "open song", false);
         }
         let press = |rt: &mut Runtime<State>, open: bool| {
-            if key == "bar-current" && !open {
+            if key == "bar-cover" && !open {
                 tap_key(rt, Key::Escape);
             } else {
                 switches::Popup::press(rt, key, false);
@@ -378,14 +378,8 @@ fn commit_only_where_they_start_turn_and_rest(movements: &[Movement]) {
 #[test]
 fn the_song_commits_only_where_it_starts_turns_and_rests() {
     commit_only_where_they_start_turn_and_rest(&[
-        ("song", "bar-current", (1280., 800.), false, false),
-        (
-            "song with Up next",
-            "bar-current",
-            (1280., 800.),
-            false,
-            true,
-        ),
+        ("song", "bar-cover", (1280., 800.), false, false),
+        ("song with Up next", "bar-cover", (1280., 800.), false, true),
         ("lyrics", "now-lyrics", (1280., 800.), true, false),
         ("Up next as card", "queue", (1280., 800.), true, false),
     ]);
