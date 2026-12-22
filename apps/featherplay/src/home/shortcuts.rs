@@ -105,6 +105,11 @@ impl Entry {
     }
 }
 
+#[cfg(all(test, feature = "probe"))]
+pub(super) fn place(item: &HomeItem) -> Option<Place> {
+    Entry::card(item).map(|e| e.place())
+}
+
 #[derive(Default)]
 struct Record {
     played: Vec<Entry>,
@@ -384,6 +389,11 @@ enum SidebarRow {
 }
 
 impl Shortcuts {
+    #[cfg(all(test, feature = "probe"))]
+    pub(super) fn settled(&self) -> bool {
+        !self.loading && !self.sidebar_fetching.contains(&true)
+    }
+
     // Keep only indices. Refresh these when the underlying lists change so
     // scrolling the sidebar never scans or copies the catalog.
     fn order_sidebar(&mut self, slot: usize) {

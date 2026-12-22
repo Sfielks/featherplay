@@ -4,10 +4,11 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use featherplay_controller::controller::Action;
+use featherplay_controller::controller::{Action, QueueAction};
+use featherplay_core::model::Track;
 use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
 
-use crate::{Page, State, art, shell};
+use crate::{Page, State, art, browse, home, shell};
 
 const FRAME: f64 = 1. / 60.;
 /// Frames after the page opens: it has seven of its eight points left to
@@ -32,8 +33,9 @@ struct Target {
     at: Option<[f32; 2]>,
     /// How far the hand trembles before it lets go.
     tremble: f32,
-    /// How often it acted, from the requests it sent and what it changed.
-    acted: fn(&State, &[Action]) -> usize,
+    /// How often it did what it is there for, from the requests it sent and
+    /// what it changed since the visit it was pressed in.
+    acted: fn(&State, &[Action], u64) -> usize,
 }
 
 const MENU: Target = Target {
@@ -41,14 +43,24 @@ const MENU: Target = Target {
     key: "album-tools",
     at: None,
     tremble: 0.,
-    acted: |s, _| usize::from(s.menus.album.is_some()),
+    acted: |s, _, _| usize::from(s.menus.album.is_some()),
 };
 const PLAY: Target = Target {
     page: "playlist",
     key: "browse-play-0",
     at: None,
     tremble: 0.,
-    acted: |_, sent| sent.len(),
+    acted: |s, sent, _| {
+        let list = browse::playlist(s).unwrap();
+        for action in sent {
+            let Action::QueueFrom(QueueAction::PlayFrom { tracks, start, .. }, ..) = action else {
+                panic!("asked for something else than the playlist");
+            };
+            let ids = |tracks: &[Track]| tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+            assert_eq!((ids(tracks), *start), (ids(&list.tracks), 0));
+        }
+        sent.len()
+    },
 };
 /// Two points above the next row, which rises to the pointer meanwhile.
 const ROW: Target = Target {
@@ -56,7 +68,7 @@ const ROW: Target = Target {
     key: "playlist-pick-1",
     at: Some([420., 54.]),
     tremble: 1.,
-    acted: |s, _| {
+    acted: |s, _, _| {
         assert!(!crate::playlists::selected(s, 2), "picked the row below");
         usize::from(crate::playlists::selected(s, 1))
     },
@@ -66,20 +78,31 @@ const CARD: Target = Target {
     key: "home-card-0-1",
     at: None,
     tremble: 0.,
-    acted: |s, _| usize::from(s.page == Page::List) * (s.browse.visit as usize - 3),
+    acted: |s, _, visit| {
+        if s.page != Page::List {
+            return 0;
+        }
+        let card = home::card(s, 0, 1);
+        assert!(browse::showing_place(s, &card), "opened another card");
+        (s.browse.visit - visit) as usize
+    },
 };
 
 fn open(page: &str, width: f32) -> (Runtime<State>, art::Held) {
     let covers = art::Held::new();
     let s = super::start(page, true).unwrap();
     let mut rt = shell::app(s).headless_runtime((width, 900.), Env::new(true, 1.));
-    rt.frame(0.);
-    // Some pages load before they ask for covers. No time passes meanwhile.
+    rt.step_headless(0.);
+    // The page and the sidebar load before they ask for all their covers. What
+    // comes later changes what can be pressed. No time passes meanwhile.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while art::perf_ready(&rt.state) {
-        assert!(Instant::now() < deadline, "{page} asked for no covers");
+    while art::perf_ready(&rt.state) || !home::settled(&rt.state) {
+        assert!(
+            Instant::now() < deadline,
+            "{page} did not load, or asked for no covers"
+        );
         std::thread::park_timeout(Duration::from_millis(2));
-        rt.frame(0.);
+        rt.step_headless(0.);
     }
     (rt, covers)
 }
@@ -90,7 +113,7 @@ fn press(target: &Target, after: usize, between: Between, away: [f32; 2]) -> usi
     let (mut rt, covers) = open(target.page, 1280.);
     let mut covers = Some(covers);
     for _ in 0..after {
-        rt.frame(FRAME);
+        rt.step_headless(FRAME);
     }
     let mut received = rt.state.transport.capture_actions();
     let [x, y, w, h] = rt.presented(target.key).unwrap().0;
@@ -99,16 +122,17 @@ fn press(target: &Target, after: usize, between: Between, away: [f32; 2]) -> usi
     let rebuild = |rt: &Runtime<State>| rt.state.post().send(|_: &mut State| ());
 
     rt.pointer_move(x, y);
-    rt.frame(FRAME);
+    rt.step_headless(FRAME);
     rt.pointer_down(x, y);
     match between {
         CoversWhileDown => covers.take().unwrap().land(&rt.state),
         Commits => rebuild(&rt),
         CoversOnRelease => {}
     }
+    let visit = rt.state.browse.visit;
     let commits = rt.stats.commits;
     for _ in 0..4 {
-        rt.frame(FRAME);
+        rt.step_headless(FRAME);
     }
     assert!(between == CoversOnRelease || rt.stats.commits > commits);
 
@@ -122,13 +146,13 @@ fn press(target: &Target, after: usize, between: Between, away: [f32; 2]) -> usi
         Commits => rebuild(&rt),
         CoversWhileDown => {}
     }
-    rt.frame(FRAME);
-    rt.frame(FRAME);
+    rt.step_headless(FRAME);
+    rt.step_headless(FRAME);
     // Pointing at a song prepares it, whether or not it is pressed.
     let sent: Vec<_> = std::iter::from_fn(|| received.try_recv().ok())
         .filter(|a| !matches!(a, Action::Prepare(_) | Action::Prefetch { .. }))
         .collect();
-    (target.acted)(&rt.state, &sent)
+    (target.acted)(&rt.state, &sent, visit)
 }
 
 fn acts_once(target: &Target) {
@@ -198,8 +222,8 @@ fn keeps_paths(pages: &[&str]) {
             let (mut rt, covers) = open(page, width);
             let before = targets(&rt);
             covers.land(&rt.state);
-            rt.frame(0.);
-            rt.frame(0.);
+            rt.step_headless(0.);
+            rt.step_headless(0.);
             assert!(art::perf_ready(&rt.state));
             let after = targets(&rt);
             let moved: Vec<_> = before.difference(&after).collect();

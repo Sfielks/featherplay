@@ -478,6 +478,18 @@ pub(crate) fn perf_ready(s: &State) -> Result<bool, String> {
     Ok(!s.home.loading() && origin(s, s.home.generation).is_some())
 }
 
+/// What a card of the page opens.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn card(s: &State, shelf: usize, i: usize) -> featherplay_controller::place::Place {
+    shortcuts::place(&s.home.shelves()[shelf].items[i]).unwrap()
+}
+
+/// Whether the page, the shortcuts and the sidebar have all they asked for.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn settled(s: &State) -> bool {
+    !s.home.loading() && s.home.shortcuts.settled()
+}
+
 /// The desktop tour counts only cards that open pages, across all shelves.
 #[cfg(all(feature = "perf-harness", not(feature = "probe")))]
 pub(crate) fn perf_card(s: &State, index: usize) -> Option<HomeItem> {
