@@ -55,7 +55,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
   Its `Motion` moves what the layout follows, such as Now playing, Lyrics, Up next and
-  the sidebar. Movement, notices and colour fades run on the window's frame clock,
+  the sidebar. It also raises a new page, which waits while a mouse button is down, and
+  fades the bar's last cover. Movement, notices and colour fades run on the window's frame clock,
   playback positions on real time.
 - `launch.rs` attaches native integrations, the mini player and desktop lyrics once Rune
   supplies a window handle. A Wayland window recreated after hiding gets a fresh handle.

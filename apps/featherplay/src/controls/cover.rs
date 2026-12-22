@@ -1,19 +1,14 @@
 //! Keep the current cover mounted through a track change. Only the outgoing
 //! sleeve fades, so a cache miss still starts the incoming request immediately.
 
-use featherplay_core::model::Track;
-use rune::{Beat, Easing, El, Sequence, Tx, WakeKey};
+use std::time::Duration;
 
-use crate::{State, art};
+use featherplay_core::model::Track;
+use rune::{El, Live, Tx, WakeKey};
+
+use crate::{State, art, ui::motion::Motion};
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-art "));
-const DURATION: f64 = 0.240;
-const FADE: &[Beat] = &[
-    Beat::new(0.),
-    Beat::new(DURATION)
-        .opacity(0.)
-        .easing(Easing::cubic(0.25, 0.1, 0.25, 1.)),
-];
 
 #[derive(Default)]
 pub(super) enum Dissolve {
@@ -22,7 +17,26 @@ pub(super) enum Dissolve {
     Clear,
     Start(String),
     Waiting(String, f64),
-    Fading(String, f64),
+    Fading(String, Fade),
+}
+
+/// How much of the last sleeve still covers the new one. The opacity is live,
+/// so the fade asks for no view commits until the layer goes.
+pub(super) struct Fade {
+    cover: Motion,
+    opacity: Live<f32>,
+}
+
+impl Fade {
+    fn start(tx: &Tx) -> Self {
+        let mut cover = Motion::default();
+        cover.jump(true);
+        cover.step(false, tx.into());
+        Self {
+            cover,
+            opacity: Live::new(1.),
+        }
+    }
 }
 
 pub(super) fn change(s: &mut State, next: Option<&Track>) {
@@ -59,7 +73,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         Idle => return false,
         Clear => return clear(s, tx),
         Start(url) => (url, now + 2.),
-        Waiting(url, until) | Fading(url, until) => (url, *until),
+        Waiting(url, until) => (url, *until),
+        Fading(url, _) => (url, f64::INFINITY),
     };
     let Some(next) = s.current().and_then(art::track_url) else {
         return clear(s, tx);
@@ -76,21 +91,35 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return clear(s, tx);
     }
     if matches!(s.controls.cover, Fading(..)) {
-        return false;
+        return fade(s, tx);
     }
     if !ready && matches!(s.controls.cover, Waiting(..)) {
         return false;
     }
-    // A single deadline bounds a stalled request. Once the image arrives,
-    // Rune drives opacity without more view commits until we drop the layer.
-    let due = if ready { now + DURATION } else { until };
-    tx.wake_at_key(WAKE, due);
+    let old = old.clone();
     s.controls.cover = if ready {
-        Fading(old.clone(), due)
+        tx.cancel_wake(WAKE);
+        tx.wake_after(Duration::ZERO);
+        Fading(old, Fade::start(tx))
     } else {
-        Waiting(old.clone(), due)
+        // A single deadline bounds a stalled request.
+        tx.wake_at_key(WAKE, until);
+        Waiting(old, until)
     };
     true
+}
+
+fn fade(s: &mut State, tx: &mut Tx) -> bool {
+    let Dissolve::Fading(_, fade) = &mut s.controls.cover else {
+        return false;
+    };
+    fade.cover.step(false, (&*tx).into());
+    fade.opacity.set(fade.cover.value());
+    if !fade.cover.moving() {
+        return clear(s, tx);
+    }
+    tx.wake_after(Duration::ZERO);
+    false
 }
 
 fn clear(s: &mut State, tx: &mut Tx) -> bool {
@@ -101,7 +130,7 @@ fn clear(s: &mut State, tx: &mut Tx) -> bool {
 
 pub(super) fn view(s: &State, track: &Track) -> El {
     let tile = s.playing_cover(Some(track), 56.).radius(10.);
-    let Dissolve::Fading(old, until) = &s.controls.cover else {
+    let Dissolve::Fading(old, fade) = &s.controls.cover else {
         return tile;
     };
     if s.wheel.reduced.get() || art::dominant_for(s, old).is_none() {
@@ -111,15 +140,15 @@ pub(super) fn view(s: &State, track: &Track) -> El {
     tile.child(
         overlay
             .fill(rune::Color::TRANSPARENT)
-            .key(format!("bar-fade-{}", until.to_bits()))
-            .sequence(Sequence::new(FADE)),
+            .key("bar-fade")
+            .live_opacity(&fade.opacity),
     )
 }
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure() {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use featherplay_controller::controller::UiEvent;
     use rune::{App, AppSpec, Env, Runtime, tooling::HeadlessScopeGuard};
@@ -169,15 +198,21 @@ fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure(
     rt.state.update_theme();
     assert!(art::current_field(&rt.state).is_some());
     let commits = rt.stats.commits;
+    let opacity = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        let old = all.iter().find(|e| e.key.as_deref() == Some("bar-fade"));
+        old.unwrap().opacity
+    };
+    // The frame that decodes and uploads a sleeve can be late. That costs no
+    // more of the fade than a frame on time.
+    rt.frame(0.3);
+    let first = opacity(&rt);
+    assert!(first > 0.9 && first < 1., "{first}");
     rt.frame(0.12);
-    let old = rt
-        .elements()
-        .into_iter()
-        .find(|e| e.key.as_deref().is_some_and(|k| k.starts_with("bar-fade-")))
-        .unwrap();
-    assert!((old.opacity - 0.198).abs() < 0.03, "{}", old.opacity);
+    let later = opacity(&rt);
+    assert!((later - 0.243).abs() < 0.03, "{later}");
     assert_eq!(rt.stats.commits, commits);
-    rt.frame(0.13);
+    rt.frame(0.4);
     assert!(matches!(rt.state.controls.cover, Dissolve::Idle));
     assert!(rt.wake_deadline().is_none());
 
