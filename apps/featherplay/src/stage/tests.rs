@@ -1,5 +1,5 @@
 //! The stage's journeys on a clock the test holds: turned round, hurried,
-//! interrupted by slow frames, and at rest.
+//! interrupted by slow frames, and at rest. Only the last paints.
 use std::time::{Duration, Instant};
 
 use featherplay_store::ReduceMotion;
@@ -75,10 +75,11 @@ impl Rig {
         let closed = rig.at();
         rig.turn(TICK);
         rig.settle();
-        // The cover only makes room once the words are there.
-        while matches!(journey, Journey::Lyrics) && rig.rt.find("lyric-0").is_none() {
-            std::thread::park_timeout(Duration::from_millis(5));
+        if matches!(journey, Journey::Lyrics) {
+            // The cover only makes room once the words are there.
+            crate::probe::wait(&mut rig.rt.state, |s| Ok(crate::lyrics::ready(s))).unwrap();
             rig.settle();
+            assert!(rig.rt.find("lyric-0").is_some(), "no words");
         }
         let open = rig.at().expect("the mover is not there");
         rig.turn(TICK);
@@ -98,7 +99,7 @@ impl Rig {
         while still < 8 {
             assert!(Instant::now() < deadline, "the window never came to rest");
             let before = self.rt.stats.commits;
-            self.rt.frame(0.1);
+            self.rt.step_headless(0.1);
             if !art::perf_ready(&self.rt.state) {
                 std::thread::park_timeout(Duration::from_millis(1));
                 still = 0;
@@ -117,7 +118,7 @@ impl Rig {
             .state
             .post()
             .send(move |s: &mut State| journey.turn(s));
-        self.rt.frame(dt);
+        self.rt.step_headless(dt);
     }
 
     fn at(&self) -> Option<f32> {
@@ -135,33 +136,58 @@ impl Rig {
             .map_or(0., |at| (at - self.ends[0]) / (self.ends[1] - self.ends[0]))
     }
 
-    /// The movement wants nothing more, and the window is silent soon after.
-    /// Rune still sharpens text that was scaled, and a list that changed is
-    /// read once 0.3 s later. Neither draws the view again.
-    fn assert_rests(&mut self, what: &str) {
+    /// Turn, and let it have the time it may take. One more frame drops what
+    /// only the movement needed.
+    fn turn_and_wait(&mut self) {
+        self.turn(FRAME);
+        self.wait(0.);
+    }
+
+    fn wait(&mut self, mut spent: f64) {
+        while spent < REST + FRAME {
+            self.rt.step_headless(FRAME);
+            spent += FRAME;
+        }
+    }
+
+    /// It is there, the movement wants nothing more, and the window is silent
+    /// soon after. Rune still sharpens text that was scaled, and a list that
+    /// changed is read once 0.3 s later. Neither draws the view again.
+    fn assert_rests(&mut self, open: f32, what: &str) {
+        let what = format!("{:?}, {what}", self.journey);
+        assert!((self.done() - open).abs() < 0.001, "{what}: not there");
         assert!(!self.rt.state.scene.moving(), "{what}: still moving");
         let commits = self.rt.stats.commits;
         let soon = self.rt.next_wake().is_some_and(|d| d.as_secs_f64() < 0.1);
         assert!(!soon, "{what}: asked for the next frame");
-        let mut busy = true;
-        for _ in 0..24 {
-            busy = self.rt.frame(FRAME);
+        for _ in 0..4 {
+            self.rt.frame(0.1);
         }
-        assert!(!busy, "{what}: still drawing");
+        assert!(!self.rt.frame(FRAME), "{what}: still drawing");
         assert_eq!(self.rt.wake_deadline(), None, "{what}: left a wake behind");
         assert_eq!(self.rt.stats.commits, commits, "{what}: drew after rest");
     }
+
+    /// Back to the start, whichever way it was going.
+    fn close(&mut self) {
+        self.settle();
+        if self.done() > 0.5 {
+            self.turn(FRAME);
+            self.settle();
+        }
+    }
 }
 
-fn turning_round_starts_from_the_last_frame_and_its_speed(journey: Journey) {
-    let mut rig = Rig::new(journey, ReduceMotion::Off);
+/// It starts from the last frame and its speed.
+fn turns_round(rig: &mut Rig) {
+    let journey = rig.journey;
     for opening in [true, false] {
         // The closing stage leaves the tree before it is all the way home.
         for frames in [8, 14, 28] {
             rig.turn(TICK);
             let mut last = [rig.at().unwrap_or(rig.ends[0]); 2];
             for _ in 0..frames {
-                rig.rt.frame(TICK);
+                rig.rt.step_headless(TICK);
                 last = [last[1], rig.at().expect("left early")];
             }
             let name = format!("{journey:?}, opening {opening}, {frames} frames");
@@ -173,7 +199,7 @@ fn turning_round_starts_from_the_last_frame_and_its_speed(journey: Journey) {
                 "{name}: jumped from {} to {turned}",
                 last[1]
             );
-            rig.rt.frame(TICK);
+            rig.rt.step_headless(TICK);
             let (before, after) = (last[1] - last[0], rig.at().unwrap() - turned);
             // The spring cannot pull harder than this between two frames.
             let pull = 2. * 400. * rig.span() * (TICK * TICK) as f32;
@@ -189,144 +215,100 @@ fn turning_round_starts_from_the_last_frame_and_its_speed(journey: Journey) {
     }
 }
 
-fn ten_quick_reversals_end_where_the_last_one_points(journey: Journey) {
-    let mut rig = Rig::new(journey, ReduceMotion::Off);
+fn ten_quick_reversals_end_where_the_last_one_points(rig: &mut Rig) {
     for turns in [10, 11] {
         for i in 0..turns {
             rig.turn(FRAME);
             for _ in 0..i % 4 {
-                rig.rt.frame(FRAME);
-                assert!((-0.001..=1.001).contains(&rig.done()), "{journey:?}");
+                rig.rt.step_headless(FRAME);
+                assert!((-0.001..=1.001).contains(&rig.done()), "{:?}", rig.journey);
             }
         }
-        let mut spent = 0.;
-        while spent < REST + FRAME {
-            rig.rt.frame(FRAME);
-            spent += FRAME;
-        }
-        let open = f32::from(turns % 2 == 1);
-        assert!((rig.done() - open).abs() < 0.001, "{journey:?}, {turns}");
-        rig.assert_rests(&format!("{journey:?} after {turns} turns"));
+        rig.wait(0.);
+        rig.assert_rests(f32::from(turns % 2 == 1), &format!("{turns} turns"));
     }
 }
 
-fn every_journey_rests_by_its_deadline_and_asks_for_nothing_more(journey: Journey) {
-    let mut rig = Rig::new(journey, ReduceMotion::Off);
-    for open in [1., 0.] {
-        rig.turn(FRAME);
-        let mut spent = 0.;
-        while spent < REST {
-            rig.rt.frame(FRAME);
-            spent += FRAME;
-        }
-        // One more frame drops what only the movement needed.
-        rig.rt.frame(FRAME);
-        assert!((rig.done() - open).abs() < 0.001, "{journey:?}");
-        rig.assert_rests(&format!("{journey:?} to {open}"));
-    }
-}
-
-fn reduced_motion_arrives_in_the_first_frame(journey: Journey) {
-    let mut rig = Rig::new(journey, ReduceMotion::On);
-    for open in [1., 0.] {
-        rig.turn(FRAME);
-        for _ in 0..12 {
-            assert!((rig.done() - open).abs() < 0.001, "{journey:?} travelled");
-            rig.rt.frame(FRAME);
-        }
-        rig.settle();
-        rig.assert_rests(&format!("{journey:?} to {open}"));
-    }
-}
-
-fn a_slow_first_frame_delays_the_start(journey: Journey) {
+fn a_slow_first_frame_delays_the_start(rig: &mut Rig) {
     for late in [0.1, 0.25] {
-        let mut rig = Rig::new(journey, ReduceMotion::Off);
+        rig.close();
         rig.turn(FRAME);
-        rig.rt.frame(late);
+        rig.rt.step_headless(late);
         let done = rig.done();
         assert!(
             done > 0. && done < 0.06,
-            "{journey:?}: a {late} s frame used up {done} of the way"
+            "{:?}: a {late} s frame used up {done} of the way",
+            rig.journey
         );
     }
 }
 
-fn a_slow_frame_midway_keeps_time_and_never_overshoots(journey: Journey) {
+fn a_slow_frame_midway_keeps_time_and_never_overshoots(rig: &mut Rig) {
     for late in [0.1, 0.25] {
-        let run = |slow: bool| {
-            let mut rig = Rig::new(journey, ReduceMotion::Off);
+        let [slow, steady] = [true, false].map(|slow| {
+            rig.close();
             rig.turn(FRAME);
             for _ in 0..4 {
-                rig.rt.frame(FRAME);
+                rig.rt.step_headless(FRAME);
             }
             let before = rig.done();
             if slow {
-                rig.rt.frame(late);
+                rig.rt.step_headless(late);
             } else {
                 for _ in 0..(late * 240.).round() as usize {
-                    rig.rt.frame(TICK);
+                    rig.rt.step_headless(TICK);
                 }
             }
             let after = rig.done();
-            assert!(
-                before < after && after <= 1.,
-                "{journey:?}: {before} to {after}"
-            );
-            let mut spent = 4. * FRAME + late;
-            while spent < REST + FRAME {
-                rig.rt.frame(FRAME);
-                spent += FRAME;
-            }
-            rig.assert_rests(&format!("{journey:?}, {late} s frame"));
+            assert!(before < after && after <= 1., "{before} to {after}");
+            rig.wait(4. * FRAME + late);
+            rig.assert_rests(1., &format!("{late} s frame"));
             after * rig.span()
-        };
-        let (slow, steady) = (run(true), run(false));
-        assert!((slow - steady).abs() < 1., "{journey:?}: {slow}, {steady}");
+        });
+        assert!((slow - steady).abs() < 1., "{slow}, {steady}");
     }
 }
 
-/// Every check for every journey, one test each so they run side by side.
-macro_rules! journeys {
-    ($($name:ident: $journey:ident,)*) => {$(
-        mod $name {
-            use super::Journey::$journey as JOURNEY;
-
-            #[test]
-            fn turns_round() {
-                super::turning_round_starts_from_the_last_frame_and_its_speed(JOURNEY);
-            }
-
-            #[test]
-            fn survives_ten_quick_reversals() {
-                super::ten_quick_reversals_end_where_the_last_one_points(JOURNEY);
-            }
-
-            #[test]
-            fn rests() {
-                super::every_journey_rests_by_its_deadline_and_asks_for_nothing_more(JOURNEY);
-            }
-
-            #[test]
-            fn does_not_travel_with_reduced_motion() {
-                super::reduced_motion_arrives_in_the_first_frame(JOURNEY);
-            }
-
-            #[test]
-            fn waits_for_a_slow_first_frame() {
-                super::a_slow_first_frame_delays_the_start(JOURNEY);
-            }
-
-            #[test]
-            fn keeps_time_through_a_slow_frame() {
-                super::a_slow_frame_midway_keeps_time_and_never_overshoots(JOURNEY);
-            }
-        }
-    )*};
+fn keeps_its_word(journey: Journey) {
+    let mut rig = Rig::new(journey, ReduceMotion::Off);
+    turns_round(&mut rig);
+    rig.close();
+    for open in [1., 0.] {
+        rig.turn_and_wait();
+        rig.assert_rests(open, "in time");
+    }
+    ten_quick_reversals_end_where_the_last_one_points(&mut rig);
+    a_slow_first_frame_delays_the_start(&mut rig);
+    a_slow_frame_midway_keeps_time_and_never_overshoots(&mut rig);
 }
 
-journeys! {
-    now_playing: NowPlaying,
-    lyrics: Lyrics,
-    up_next: UpNext,
+#[test]
+fn the_song_keeps_time_however_it_is_turned() {
+    keeps_its_word(Journey::NowPlaying);
+}
+
+#[test]
+fn the_lyrics_keep_time_however_they_are_turned() {
+    keeps_its_word(Journey::Lyrics);
+}
+
+#[test]
+fn up_next_keeps_time_however_it_is_turned() {
+    keeps_its_word(Journey::UpNext);
+}
+
+#[test]
+fn nothing_travels_with_reduced_motion() {
+    for journey in [Journey::NowPlaying, Journey::Lyrics, Journey::UpNext] {
+        let mut rig = Rig::new(journey, ReduceMotion::On);
+        for open in [1., 0.] {
+            rig.turn(FRAME);
+            for _ in 0..12 {
+                assert!((rig.done() - open).abs() < 0.001, "{journey:?} travelled");
+                rig.rt.step_headless(FRAME);
+            }
+            rig.settle();
+            rig.assert_rests(open, "reduced");
+        }
+    }
 }
