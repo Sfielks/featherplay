@@ -34,7 +34,7 @@ pub(crate) use panel::{
     destination, entering, microphone, note, peek, pill_label, poll_panel, showing, sung, toggle,
 };
 #[cfg(all(test, feature = "probe"))]
-mod regressions;
+pub(crate) mod regressions;
 mod strip;
 mod sweep;
 mod view;

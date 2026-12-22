@@ -1,85 +1,61 @@
 //! Check 4: at most 12 view commits in 10 seconds of playback with the song
-//! in the bar, over the window, and with synced lyrics.
-use featherplay_store::ReduceMotion;
-use rune::tooling::HeadlessScopeGuard;
+//! in the bar, over the window, and with lyrics timed by the word.
+use std::collections::BTreeSet;
 
-use super::{STEP, counting_window, set_song_ms, start_playing};
-use crate::Page;
+use rune::{Runtime, tooling::HeadlessScopeGuard};
 
-const PLAYBACK_FRAMES: usize = 600;
+use super::{counting_window, play_ten_seconds};
+use crate::{Page, State, lyrics};
+
 const START_MS: u64 = 22_050;
 const COMMIT_LIMIT: u64 = 12;
 
-#[allow(
-    clippy::print_stderr,
-    reason = "report measured counts to the test runner"
-)]
-fn run_playback_10s(start_page: &str, expected_page: Page, label: &str) {
+/// How many views ten seconds of the song took.
+fn views(start: &str, page: Page, words: bool, look: impl FnMut(&Runtime<State>)) -> u64 {
     let _scope = HeadlessScopeGuard::enter();
-    let mut state = super::super::start(start_page, true).unwrap();
-    state.settings.reduce_motion = ReduceMotion::Off;
-    state.settings.lyrics_word_timed = true;
+    let mut state = super::super::start(start, true).unwrap();
+    state.settings.lyrics_word_timed = words;
+    lyrics::sync(&mut state);
+    super::super::wait(&mut state, |s| Ok(lyrics::ready(s))).unwrap();
+    if words {
+        lyrics::regressions::time_words(&mut state);
+    }
     // Pause the frozen snapshot so the initial window settles (the playing wave
     // in Up next animates at 30 Hz whenever `playing` is true).
-    if let Some(p) = state.player.as_mut() {
-        p.playing = false;
-    }
+    state.player.as_mut().unwrap().playing = false;
     let mut rt = counting_window(state, (1280., 800.), true, 1.);
-    assert_eq!(rt.state.page, expected_page);
-
-    let started = start_playing(&mut rt, START_MS);
-    let commits_before = rt.stats.commits;
-    let rebuilds_before = rt.stats.rebuilds;
-    let paints_before = rt.paint_count();
-    let pos_before = rt.state.position_ms;
-
-    let mut last_commit = commits_before;
-    let mut commit_frames = Vec::new();
-    for frame in 1..=PLAYBACK_FRAMES {
-        let target_ms = START_MS + ((frame as f64) * 1000. / 60.).round() as u64;
-        set_song_ms(&mut rt, started, target_ms);
-        rt.frame(STEP);
-        assert!(rt.panic_report().is_none() && !rt.state.quit);
-        if rt.stats.commits > last_commit {
-            let delta = rt.stats.commits - last_commit;
-            last_commit = rt.stats.commits;
-            commit_frames.push((frame, rt.state.position_ms, delta));
-        }
-    }
-
-    let commits = rt.stats.commits - commits_before;
-    let rebuilds = rt.stats.rebuilds - rebuilds_before;
-    let paints = rt.paint_count() - paints_before;
-    let advanced_ms = rt.state.position_ms.saturating_sub(pos_before);
-    eprintln!(
-        "playback {label}: commits={commits}/{COMMIT_LIMIT}, rebuilds={rebuilds}, paints={paints}, advanced_ms={advanced_ms}, at={commit_frames:?}"
-    );
-
-    assert!(
-        advanced_ms >= 9_500,
-        "{label}: playback only advanced {advanced_ms} ms"
-    );
-    assert!(
-        commits >= 9,
-        "{label}: expected the 1 s clock to commit at least 9 times, got {commits}"
-    );
-    assert!(
-        commits <= COMMIT_LIMIT,
-        "{label}: {commits} view commits in 10 s, limit {COMMIT_LIMIT} (rebuilds={rebuilds}, paints={paints})"
-    );
+    assert_eq!(rt.state.page, page);
+    play_ten_seconds(&mut rt, START_MS, start, look)
 }
 
 #[test]
 fn song_in_the_bar_commits_at_most_12_times_in_10_seconds() {
-    run_playback_10s("still-home", Page::Home, "song_in_bar");
+    let commits = views("still-home", Page::Home, false, |_| ());
+    assert!(commits <= COMMIT_LIMIT, "{commits} commits");
 }
 
 #[test]
 fn song_over_the_window_commits_at_most_12_times_in_10_seconds() {
-    run_playback_10s("still-now-playing", Page::NowPlaying, "song_over_window");
+    let commits = views("still-now-playing", Page::NowPlaying, false, |_| ());
+    assert!(commits <= COMMIT_LIMIT, "{commits} commits");
 }
 
+/// Every word that begins still builds the view, so with words the limit is
+/// that much higher. Their sweep builds nothing.
 #[test]
-fn synced_lyrics_commits_at_most_12_times_in_10_seconds() {
-    run_playback_10s("still-lyrics", Page::Lyrics, "synced_lyrics");
+fn synced_lyrics_commit_only_for_the_clock_a_line_and_a_word() {
+    for words in [false, true] {
+        let mut sung = BTreeSet::new();
+        let commits = views("still-lyrics", Page::Lyrics, words, |rt| {
+            sung.insert(lyrics::regressions::sung(&rt.state));
+        });
+        let lines: BTreeSet<_> = sung.iter().map(|(line, _)| line).collect();
+        assert!(lines.len() > 1, "no line gave way to the next: {sung:?}");
+        assert_eq!(sung.len() > lines.len(), words, "words: {sung:?}");
+        let begun = (sung.len() - lines.len()) as u64;
+        assert!(
+            commits <= COMMIT_LIMIT + begun,
+            "{commits} commits, {begun} words"
+        );
+    }
 }

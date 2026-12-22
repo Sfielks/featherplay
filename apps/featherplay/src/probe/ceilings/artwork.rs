@@ -4,7 +4,7 @@
 //! Note: `art.rs` keeps its internal `Artwork` cache (`entries` / `videos`)
 //! private; this check drives 300 distinct cover URLs in both the library and
 //! the queue and measures Rune's `ImageAtlas` (`resident_bytes`, `cpu_bytes`)
-//! plus unique decoded `Pixels` mounted in the element tree.
+//! plus the decoded `Pixels` mounted in the element tree.
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -38,81 +38,48 @@ fn stretch_with_unique_covers(tracks: &mut Vec<Track>) {
     }
 }
 
-struct ArtworkMonitor {
-    peak_atlas_resident: usize,
-    peak_atlas_cpu: usize,
-    peak_tree_bytes: usize,
-    unique_signatures: HashSet<(u64, u64)>,
-}
-
-impl ArtworkMonitor {
-    fn new() -> Self {
-        Self {
-            peak_atlas_resident: 0,
-            peak_atlas_cpu: 0,
-            peak_tree_bytes: 0,
-            unique_signatures: HashSet::new(),
+/// Fails when more than the limit is decoded, in the atlas or in the tree.
+fn sample(rt: &Runtime<State>, seen: &mut HashSet<(u64, u64)>, site: &str) {
+    let mut frame = HashSet::new();
+    let mut mounted = 0;
+    let nodes = rt.core().tree.nodes.iter();
+    for pixels in nodes.filter_map(|n| n.vis.pixels.as_ref()) {
+        let (w, h) = pixels.size();
+        if w > 0 && h > 0 && frame.insert(pixels.signature()) {
+            mounted += w as usize * h as usize * 4;
         }
     }
-
-    fn sample(&mut self, rt: &Runtime<State>, site: &str) {
-        let resident = rt.core().images.resident_bytes() as usize;
-        let cpu = rt.core().images.cpu_bytes();
-        let mut frame_seen = HashSet::new();
-        let mut tree_bytes = 0usize;
-        for node in &rt.core().tree.nodes {
-            if let Some(pixels) = node.vis.pixels.as_ref() {
-                let (w, h) = pixels.size();
-                if w > 0 && h > 0 {
-                    let sig = pixels.signature();
-                    self.unique_signatures.insert(sig);
-                    if frame_seen.insert(sig) {
-                        tree_bytes += w as usize * h as usize * 4;
-                    }
-                }
-            }
-        }
-        self.peak_atlas_resident = self.peak_atlas_resident.max(resident);
-        self.peak_atlas_cpu = self.peak_atlas_cpu.max(cpu);
-        self.peak_tree_bytes = self.peak_tree_bytes.max(tree_bytes);
-
-        assert!(
-            resident <= LIMIT_BYTES,
-            "{site}: atlas resident bytes {resident} exceeds 40 MiB ({LIMIT_BYTES})"
-        );
-        assert!(
-            tree_bytes <= LIMIT_BYTES,
-            "{site}: tree mounted pixels {tree_bytes} exceeds 40 MiB ({LIMIT_BYTES})"
-        );
-    }
+    seen.extend(frame);
+    let atlas = rt.core().images.resident_bytes() as usize;
+    assert!(
+        atlas <= LIMIT_BYTES && mounted <= LIMIT_BYTES,
+        "{site}: {atlas} bytes in the atlas, {mounted} mounted, limit {LIMIT_BYTES}"
+    );
 }
 
-fn scroll_one_way(
-    rt: &mut Runtime<State>,
-    scroll_key: &str,
-    direction: f32,
-    monitor: &mut ArtworkMonitor,
-    label: &str,
-) {
-    let (x, y) = rt
-        .find(scroll_key)
-        .unwrap_or_else(|| panic!("{label}: missing scroll view {scroll_key}"));
-    let height = rt.presented(scroll_key).unwrap().0[3];
+fn scroll(rt: &mut Runtime<State>, queue: bool, direction: f32, seen: &mut HashSet<(u64, u64)>) {
+    let key = if queue {
+        "queue-scroll".to_owned()
+    } else {
+        scene::list(&rt.state)
+    };
+    let (x, y) = rt.find(&key).unwrap_or_else(|| panic!("no {key}"));
+    let height = rt.presented(&key).unwrap().0[3];
     for step in 0..10 {
         rt.wheel(x, y, direction * height * 0.8);
         rt.frame(STEP);
         // Let covers for the newly visible band finish decoding.
         let deadline = Instant::now() + Duration::from_secs(10);
         while !art::perf_ready(&rt.state) {
-            assert!(Instant::now() < deadline, "{label}: covers stalled");
+            assert!(Instant::now() < deadline, "covers stalled");
             std::thread::park_timeout(Duration::from_millis(1));
             rt.frame(STEP);
         }
-        monitor.sample(rt, &format!("{label} dir={direction} step={step}"));
+        sample(rt, seen, &format!("{key} {direction} step {step}"));
     }
     rt.pointer_leave();
     settle(rt);
-    monitor.sample(rt, &format!("{label} dir={direction} settled"));
+    sample(rt, seen, &format!("{key} {direction} settled"));
 }
 
 fn setup_long_library_and_queue() -> Runtime<State> {
@@ -176,90 +143,35 @@ fn setup_long_library_and_queue() -> Runtime<State> {
     counting_window(state, (1600., 960.), true, 1.5)
 }
 
-#[allow(
-    clippy::print_stderr,
-    reason = "report measured counts to the test runner"
-)]
-fn finish_monitor(monitor: &ArtworkMonitor, label: &str) {
-    eprintln!(
-        "artwork[{label}]: unique_decoded={}, peak_atlas_resident={} B ({:.2} MiB), peak_atlas_cpu={} B ({:.2} MiB), peak_tree_pixels={} B ({:.2} MiB), limit={} MiB",
-        monitor.unique_signatures.len(),
-        monitor.peak_atlas_resident,
-        monitor.peak_atlas_resident as f64 / (1024. * 1024.),
-        monitor.peak_atlas_cpu,
-        monitor.peak_atlas_cpu as f64 / (1024. * 1024.),
-        monitor.peak_tree_bytes,
-        monitor.peak_tree_bytes as f64 / (1024. * 1024.),
-        LIMIT_BYTES / (1024 * 1024),
-    );
-    assert!(
-        monitor.unique_signatures.len() >= 15,
-        "{label}: expected many covers decoded while scrolling, saw only {}",
-        monitor.unique_signatures.len()
-    );
-    assert!(
-        monitor.peak_atlas_resident > 0,
-        "{label}: atlas reported 0 resident bytes"
-    );
-}
-
-fn scroll_key(rt: &Runtime<State>, queue_side: bool) -> String {
-    if queue_side {
-        "queue-scroll".to_owned()
-    } else {
-        scene::list(&rt.state)
-    }
-}
-
-fn run_down_and_up(queue_side: bool, label: &str) {
+/// Down and up, then down, away and up again: what a page keeps when it is
+/// left does not show in a scroll there and back.
+fn stays_within_40_mib(queue: bool) {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = setup_long_library_and_queue();
-    let mut monitor = ArtworkMonitor::new();
-    monitor.sample(&rt, &format!("{label}: initial library + queue"));
-
-    let key = scroll_key(&rt, queue_side);
-    scroll_one_way(&mut rt, &key, -1., &mut monitor, &format!("{label} down"));
-    scroll_one_way(&mut rt, &key, 1., &mut monitor, &format!("{label} up"));
-    finish_monitor(&monitor, label);
-}
-
-fn run_away_and_back(queue_side: bool, label: &str) {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut rt = setup_long_library_and_queue();
-    let mut monitor = ArtworkMonitor::new();
-    monitor.sample(&rt, &format!("{label}: initial library + queue"));
-
-    let key = scroll_key(&rt, queue_side);
-    scroll_one_way(&mut rt, &key, -1., &mut monitor, &format!("{label} before"));
-
-    // Go away (Home, NowPlaying, Settings) and back to Library + Queue.
+    let mut seen = HashSet::new();
+    sample(&rt, &mut seen, "library and queue");
+    scroll(&mut rt, queue, -1., &mut seen);
+    scroll(&mut rt, queue, 1., &mut seen);
+    scroll(&mut rt, queue, -1., &mut seen);
     for page in [Page::Home, Page::NowPlaying, Page::Settings, Page::Library] {
         switches::visit(&mut rt, page);
         settle(&mut rt);
-        monitor.sample(&rt, &format!("{label}: visit {page:?}"));
+        sample(&rt, &mut seen, &format!("visit {page:?}"));
     }
-
-    let key = scroll_key(&rt, queue_side);
-    scroll_one_way(&mut rt, &key, 1., &mut monitor, &format!("{label} after"));
-    finish_monitor(&monitor, label);
+    scroll(&mut rt, queue, 1., &mut seen);
+    assert!(seen.len() >= 15, "only {} covers decoded", seen.len());
+    assert!(
+        rt.core().images.resident_bytes() > 0,
+        "nothing in the atlas"
+    );
 }
 
 #[test]
-fn long_library_scroll_down_and_up_stays_within_40_mib_decoded() {
-    run_down_and_up(false, "library_sweep");
+fn a_long_library_stays_within_40_mib_decoded() {
+    stays_within_40_mib(false);
 }
 
 #[test]
-fn long_queue_scroll_down_and_up_stays_within_40_mib_decoded() {
-    run_down_and_up(true, "queue_sweep");
-}
-
-#[test]
-fn long_library_away_and_back_stays_within_40_mib_decoded() {
-    run_away_and_back(false, "library_return");
-}
-
-#[test]
-fn long_queue_away_and_back_stays_within_40_mib_decoded() {
-    run_away_and_back(true, "queue_return");
+fn a_long_queue_stays_within_40_mib_decoded() {
+    stays_within_40_mib(true);
 }

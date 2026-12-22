@@ -1,85 +1,42 @@
 //! Check 3: at most one backdrop blur drawn in any frame.
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use rune::{Key, KeyEvent, Mods, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
 
-use super::super::switches;
-use super::{POPUPS, STEP, backdrop_blurs, frosted_window, settle};
+use super::super::switches::{self, POPUPS, Popup};
+use super::{STEP, backdrop_blurs, frosted_window, settle};
 use crate::State;
 
-struct BlurAudit {
-    max_blurs: usize,
-    frames: usize,
-    worst_site: String,
-    violations: BTreeMap<String, (usize, Vec<String>)>,
+const WIDE: (f32, f32) = (1280., 800.);
+/// The sidebar is a drawer.
+const DRAWER: (f32, f32) = (960., 700.);
+/// Up next is a sheet too.
+const SHEET: (f32, f32) = (900., 700.);
+
+fn window(page: &str, size: (f32, f32)) -> Runtime<State> {
+    frosted_window(super::super::start(page, true).unwrap(), size, true)
 }
 
-impl BlurAudit {
-    fn new() -> Self {
-        Self {
-            max_blurs: 0,
-            frames: 0,
-            worst_site: String::new(),
-            violations: BTreeMap::new(),
-        }
+/// Whether this frame has a blur. Fails when it has two.
+fn blurred(rt: &Runtime<State>, what: &str) -> bool {
+    let n = backdrop_blurs(rt);
+    if n > 1 {
+        let all = rt.elements().into_iter();
+        let found: Vec<_> = all
+            .filter(|e| e.backdrop_blur > 0. && !e.exiting && e.opacity * e.layer_opacity > 0.)
+            .map(|e| e.key.unwrap_or(e.path))
+            .collect();
+        panic!("{what}: {n} blurs in one frame: {found:?}");
     }
+    n == 1
+}
 
-    fn inspect(&mut self, rt: &Runtime<State>, scenario: &str, detail: &str) {
-        self.frames += 1;
-        let n = backdrop_blurs(rt);
-        if n > self.max_blurs {
-            self.max_blurs = n;
-            self.worst_site = detail.to_owned();
-        }
-        if n > 1 {
-            let entry = self
-                .violations
-                .entry(scenario.to_owned())
-                .or_insert_with(|| (0, Vec::new()));
-            if n > entry.0 {
-                let blur_els: Vec<_> = rt
-                    .elements()
-                    .into_iter()
-                    .filter(|e| {
-                        e.backdrop_blur > 0. && !e.exiting && e.opacity * e.layer_opacity > 0.
-                    })
-                    .map(|e| e.key.unwrap_or(e.path))
-                    .collect();
-                *entry = (n, blur_els);
-            }
-        }
-    }
-
-    fn step(&mut self, rt: &mut Runtime<State>, frames: usize, scenario: &str) {
-        for i in 0..frames {
-            rt.frame(STEP);
-            self.inspect(rt, scenario, &format!("{scenario} frame {}", i + 1));
-        }
-    }
-
-    #[allow(
-        clippy::print_stderr,
-        reason = "report measured counts to the test runner"
-    )]
-    fn finish(&self, label: &str, require_blur: bool) {
-        eprintln!(
-            "backdrop_blur {label}: {} frames, max={}/1 ({}), violations={:?}",
-            self.frames, self.max_blurs, self.worst_site, self.violations
-        );
-        assert!(self.frames > 0, "{label}: inspected 0 frames");
-        if require_blur {
-            assert!(
-                self.max_blurs >= 1,
-                "{label}: never observed any backdrop blur instance"
-            );
-        }
-        assert!(
-            self.max_blurs <= 1,
-            "{label}: more than one backdrop blur drawn in a single frame: {:#?}",
-            self.violations
-        );
-    }
+/// Whether any of these frames has one.
+fn step(rt: &mut Runtime<State>, frames: usize, what: &str) -> bool {
+    (0..frames).fold(false, |seen, _| {
+        rt.frame(STEP);
+        blurred(rt, what) | seen
+    })
 }
 
 fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {
@@ -88,100 +45,79 @@ fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {
     rt.key_up(event);
 }
 
-fn check_popups(slice: &[(&str, &switches::Popup)], label: &str) {
+#[test]
+fn main_views_draw_no_backdrop_blur() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut audit = BlurAudit::new();
-    for &(name, popup) in slice {
-        let state = super::super::start(popup.page, true).unwrap();
-        let mut rt = frosted_window(state, (1280., 800.), true);
-        audit.inspect(&rt, &format!("{name} before"), &format!("{name} before"));
-        popup.open(&mut rt, false);
-        audit.step(&mut rt, 16, &format!("{name} open"));
-        popup.close(&mut rt, false);
-        audit.step(&mut rt, 16, &format!("{name} close"));
-    }
-    audit.finish(label, true);
-}
-
-fn check_main_views(pages: &[crate::Page], label: &str) {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut audit = BlurAudit::new();
-    let state = super::super::start("still-queue", true).unwrap();
-    let mut rt = frosted_window(state, (1280., 800.), true);
-    for &page in pages {
+    let mut rt = window("still-queue", WIDE);
+    for page in switches::PAGES {
         switches::visit(&mut rt, page);
         settle(&mut rt);
         assert!(!rt.instances().is_empty(), "{page:?}: nothing drawn");
-        audit.inspect(&rt, &format!("view {page:?}"), &format!("view {page:?}"));
+        assert_eq!(backdrop_blurs(&rt), 0, "{page:?}");
     }
-    assert_eq!(audit.frames, pages.len());
-    assert_eq!(audit.max_blurs, 0, "main views should draw 0 blurs at rest");
-    audit.finish(label, false);
 }
 
-#[test]
-fn main_views_first_half_draw_no_backdrop_blur() {
-    check_main_views(&switches::PAGES[..6], "main_views_a");
-}
-
-#[test]
-fn main_views_second_half_draw_no_backdrop_blur() {
-    check_main_views(&switches::PAGES[6..], "main_views_b");
-}
-
-#[test]
-fn popups_part_1_draw_at_most_one_backdrop_blur() {
-    check_popups(&POPUPS[..4], "popups_1");
-}
-
-#[test]
-fn popups_part_2_draw_at_most_one_backdrop_blur() {
-    check_popups(&POPUPS[4..8], "popups_2");
-}
-
-#[test]
-fn popups_part_3_draw_at_most_one_backdrop_blur() {
-    check_popups(&POPUPS[8..], "popups_3");
-}
-
-#[test]
-fn overlays_draw_at_most_one_backdrop_blur() {
+fn check_popups(popups: &[Popup]) {
     let _scope = HeadlessScopeGuard::enter();
-    let mut audit = BlurAudit::new();
+    for popup in popups {
+        let mut rt = window(popup.page, WIDE);
+        blurred(&rt, popup.test);
+        popup.open(&mut rt, false);
+        let seen = step(&mut rt, 16, popup.test);
+        assert!(rt.presented(popup.key).is_some(), "no {}", popup.test);
+        assert!(seen, "{} has no blur", popup.test);
+        popup.close(&mut rt, false);
+        step(&mut rt, 16, popup.test);
+    }
+}
 
-    // Sidebar drawer (narrow).
-    let state = super::super::start("still-home", true).unwrap();
-    let mut rt = frosted_window(state, (960., 700.), true);
-    switches::Popup::press(&mut rt, "sidebar", false);
-    audit.step(&mut rt, 24, "drawer open");
-    tap_key(&mut rt, Key::Escape);
-    audit.step(&mut rt, 24, "drawer close");
+#[test]
+fn menus_draw_at_most_one_backdrop_blur() {
+    check_popups(&POPUPS[..6]);
+}
 
-    // Compact Up next sheet (narrow).
-    let state = super::super::start("still-home", true).unwrap();
-    let mut rt = frosted_window(state, (900., 700.), true);
-    switches::Popup::press(&mut rt, "queue", false);
-    audit.step(&mut rt, 24, "compact sheet open");
-    tap_key(&mut rt, Key::Escape);
-    audit.step(&mut rt, 24, "compact sheet close");
+#[test]
+fn dialogs_and_notes_draw_at_most_one_backdrop_blur() {
+    check_popups(&POPUPS[6..]);
+}
 
-    // Close-confirmation dialog.
-    let state = super::super::start("still-home", true).unwrap();
-    let mut rt = frosted_window(state, (1280., 800.), true);
+/// Opened in a narrow window, and one in place of the other.
+#[test]
+fn the_drawer_and_the_sheet_draw_at_most_one_backdrop_blur() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-home", SHEET);
+    for (first, second) in [("sidebar", "queue"), ("queue", "sidebar")] {
+        Popup::press(&mut rt, first, false);
+        assert!(step(&mut rt, 24, first), "{first} has no blur");
+        tap_key(&mut rt, Key::Escape);
+        step(&mut rt, 24, first);
+        settle(&mut rt);
+        Popup::press(&mut rt, first, false);
+        step(&mut rt, 10, first);
+        Popup::press(&mut rt, second, false);
+        assert!(step(&mut rt, 24, second), "{second} has no blur");
+        tap_key(&mut rt, Key::Escape);
+        settle(&mut rt);
+    }
     rt.update(|s, _| s.confirm_close = true);
-    audit.step(&mut rt, 16, "confirm close dialog");
+    assert!(step(&mut rt, 16, "close dialog"));
+}
 
-    audit.finish("overlays", true);
+fn scroll_volume(rt: &mut Runtime<State>) {
+    let (x, y) = rt.find("volume").unwrap();
+    let turn = WheelEvent::new(0., 60.).notch(true).ticks(Some(1.));
+    rt.wheel_event(turn.at(x, y));
+}
+
+fn point_at_seek(rt: &mut Runtime<State>) {
+    let (x, y) = rt.find("seek").unwrap();
+    rt.pointer_move(x, y);
 }
 
 #[test]
 fn search_and_tips_draw_at_most_one_backdrop_blur() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut audit = BlurAudit::new();
-
-    // Search suggestions.
-    let state = super::super::start("home", true).unwrap();
-    let mut rt = frosted_window(state, (1280., 800.), true);
+    let mut rt = window("home", WIDE);
     tap_key(
         &mut rt,
         KeyEvent {
@@ -194,142 +130,48 @@ fn search_and_tips_draw_at_most_one_backdrop_blur() {
     while rt.presented("search-panel").is_none() {
         assert!(Instant::now() < deadline, "no search suggestions");
         std::thread::park_timeout(Duration::from_millis(1));
-        rt.frame(STEP);
-        audit.inspect(&rt, "search wait", "search wait");
+        step(&mut rt, 1, "search");
     }
-    audit.step(&mut rt, 16, "search open");
+    assert!(step(&mut rt, 16, "search"), "the suggestions have no blur");
     tap_key(&mut rt, Key::Escape);
-    audit.step(&mut rt, 16, "search close");
+    step(&mut rt, 16, "search");
 
-    // Seek bar hover tooltip and volume wheel hint.
-    let state = super::super::start("still-now-playing", true).unwrap();
-    let mut rt = frosted_window(state, (1280., 800.), true);
-    let (sx, sy) = rt.find("seek").unwrap();
-    rt.pointer_move(sx, sy);
-    audit.step(&mut rt, 16, "seek tip hover");
+    let mut rt = window("still-now-playing", WIDE);
+    point_at_seek(&mut rt);
+    step(&mut rt, 16, "seek tip");
     rt.pointer_leave();
-    audit.step(&mut rt, 16, "seek tip leave");
-
-    let (vx, vy) = rt.find("volume").unwrap();
-    rt.wheel_event(
-        WheelEvent::new(0., 60.)
-            .notch(true)
-            .ticks(Some(1.))
-            .at(vx, vy),
-    );
-    audit.step(&mut rt, 16, "volume tip wheel");
-
-    audit.finish("search_and_tips", true);
+    step(&mut rt, 16, "seek tip");
+    scroll_volume(&mut rt);
+    step(&mut rt, 16, "volume tip");
+    point_at_seek(&mut rt);
+    step(&mut rt, 16, "both tips");
+    rt.pointer_leave();
+    settle(&mut rt);
+    rt.update(|s, _| s.notice("Test notice"));
+    point_at_seek(&mut rt);
+    step(&mut rt, 16, "seek tip and notice");
 }
 
 #[test]
-fn switching_between_frosted_overlays_draws_at_most_one_backdrop_blur() {
+fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut audit = BlurAudit::new();
-
-    // Drawer closing into compact Up next sheet (narrow).
-    {
-        let state = super::super::start("still-home", true).unwrap();
-        let mut rt = frosted_window(state, (900., 700.), true);
-        switches::Popup::press(&mut rt, "sidebar", false);
-        audit.step(&mut rt, 10, "drawer open before sheet");
-        switches::Popup::press(&mut rt, "queue", false);
-        audit.step(&mut rt, 16, "drawer -> compact sheet");
-    }
-
-    // Compact Up next sheet closing into sidebar drawer (narrow).
-    {
-        let state = super::super::start("still-home", true).unwrap();
-        let mut rt = frosted_window(state, (900., 700.), true);
-        switches::Popup::press(&mut rt, "queue", false);
-        audit.step(&mut rt, 10, "sheet open before drawer");
-        switches::Popup::press(&mut rt, "sidebar", false);
-        audit.step(&mut rt, 16, "compact sheet -> drawer");
-    }
-
-    audit.finish("switching_overlays", true);
-}
-
-#[test]
-fn overlapping_surfaces_draw_at_most_one_backdrop_blur() {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut audit = BlurAudit::new();
-
-    // 1. Toast + Play On popover.
-    {
-        let state = super::super::start("still-home", true).unwrap();
-        let mut rt = frosted_window(state, (1280., 800.), true);
+    for (page, size, opener, key) in [
+        ("still-home", WIDE, "play-on", "bar-popup"),
+        ("still-home", DRAWER, "sidebar", "drawer"),
+        ("still-home", SHEET, "queue", "queue-panel"),
+        ("still-now-playing", WIDE, "now-menu", "dialog-layer"),
+    ] {
+        let mut rt = window(page, size);
         rt.update(|s, _| s.notice("Test notice"));
-        audit.step(&mut rt, 10, "toast before play-on");
-        switches::Popup::press(&mut rt, "play-on", false);
-        audit.step(&mut rt, 16, "toast + play-on");
+        assert!(step(&mut rt, 10, "notice"), "the notice has no blur");
+        Popup::press(&mut rt, opener, false);
+        step(&mut rt, 16, opener);
+        assert!(rt.presented(key).is_some(), "no {key}");
     }
-
-    // 2. Toast + sidebar drawer (narrow).
-    {
-        let state = super::super::start("still-home", true).unwrap();
-        let mut rt = frosted_window(state, (960., 700.), true);
-        rt.update(|s, _| s.notice("Test notice"));
-        audit.step(&mut rt, 10, "toast before drawer");
-        switches::Popup::press(&mut rt, "sidebar", false);
-        audit.step(&mut rt, 16, "toast + drawer");
-    }
-
-    // 3. Toast + compact Up next sheet (narrow).
-    {
-        let state = super::super::start("still-home", true).unwrap();
-        let mut rt = frosted_window(state, (900., 700.), true);
-        rt.update(|s, _| s.notice("Test notice"));
-        audit.step(&mut rt, 10, "toast before compact sheet");
-        switches::Popup::press(&mut rt, "queue", false);
-        audit.step(&mut rt, 16, "toast + compact sheet");
-    }
-
-    // 4. Toast + track dialog.
-    {
-        let state = super::super::start("still-now-playing", true).unwrap();
-        let mut rt = frosted_window(state, (1280., 800.), true);
-        rt.update(|s, _| s.notice("Test notice"));
-        audit.step(&mut rt, 10, "toast before dialog");
-        switches::Popup::press(&mut rt, "now-menu", false);
-        audit.step(&mut rt, 16, "toast + song dialog");
-    }
-
-    // 5. Selection bar + Play On popover on playlist.
-    {
-        let state = super::super::start("playlist", true).unwrap();
-        let mut rt = frosted_window(state, (1280., 800.), true);
-        switches::Popup::press(&mut rt, "playlist-pick-0", false);
-        audit.step(&mut rt, 10, "selection bar");
-        switches::Popup::press(&mut rt, "play-on", false);
-        audit.step(&mut rt, 16, "selection bar + play-on");
-    }
-
-    // 6. Seek hover tip + toast.
-    {
-        let state = super::super::start("still-now-playing", true).unwrap();
-        let mut rt = frosted_window(state, (1280., 800.), true);
-        rt.update(|s, _| s.notice("Test notice"));
-        let (sx, sy) = rt.find("seek").unwrap();
-        rt.pointer_move(sx, sy);
-        audit.step(&mut rt, 16, "toast + seek tip");
-    }
-
-    // 7. Seek hover tip + volume hint simultaneously.
-    {
-        let state = super::super::start("still-now-playing", true).unwrap();
-        let mut rt = frosted_window(state, (1280., 800.), true);
-        let (vx, vy) = rt.find("volume").unwrap();
-        rt.wheel_event(
-            WheelEvent::new(0., 60.)
-                .notch(true)
-                .ticks(Some(1.))
-                .at(vx, vy),
-        );
-        let (sx, sy) = rt.find("seek").unwrap();
-        rt.pointer_move(sx, sy);
-        audit.step(&mut rt, 16, "volume tip + seek tip");
-    }
-
-    audit.finish("overlapping", true);
+    let mut rt = window("playlist", WIDE);
+    Popup::press(&mut rt, "playlist-pick-0", false);
+    assert!(step(&mut rt, 10, "selection"), "the selection has no blur");
+    Popup::press(&mut rt, "play-on", false);
+    step(&mut rt, 16, "selection and play on");
+    assert!(rt.presented("bar-popup").is_some());
 }

@@ -22,23 +22,6 @@ mod transitions;
 
 const STEP: f64 = 1. / 60.;
 
-const POPUPS: &[(&str, &super::switches::Popup)] = &[
-    ("sort_menu", &super::switches::sort_menu::POPUP),
-    ("play_on", &super::switches::play_on::POPUP),
-    ("more_shortcuts", &super::switches::more_shortcuts::POPUP),
-    ("shortcut_menu", &super::switches::shortcut_menu::POPUP),
-    ("sidebar_menu", &super::switches::sidebar_menu::POPUP),
-    ("immersive_menu", &super::switches::immersive_menu::POPUP),
-    ("album_dialog", &super::switches::album_dialog::POPUP),
-    ("song_menu", &super::switches::song_menu::POPUP),
-    (
-        "song_menu_button",
-        &super::switches::song_menu_button::POPUP,
-    ),
-    ("notice", &super::switches::notice::POPUP),
-    ("selection_bar", &super::switches::selection_bar::POPUP),
-];
-
 fn counting_window(state: State, size: (f32, f32), dark: bool, scale: f32) -> Runtime<State> {
     let mut rt = shell::app(state).headless_runtime(size, Env::new(dark, scale));
     rt.check_live_only(false);
@@ -138,46 +121,51 @@ fn set_song_ms(rt: &mut Runtime<State>, started: Instant, target_ms: u64) {
     }
 }
 
-struct SubtreeStats {
-    pub nodes: usize,
-    pub artwork_count: usize,
-    pub artwork_bytes: usize,
+/// Ten seconds of playback from `start_ms`, with a look at every frame. Returns
+/// how often the view was built.
+fn play_ten_seconds(
+    rt: &mut Runtime<State>,
+    start_ms: u64,
+    label: &str,
+    mut look: impl FnMut(&Runtime<State>),
+) -> u64 {
+    let started = start_playing(rt, start_ms);
+    let (first, from) = (rt.stats.commits, rt.state.position_ms);
+    for frame in 1..=600 {
+        set_song_ms(
+            rt,
+            started,
+            start_ms + (f64::from(frame) * 1000. / 60.).round() as u64,
+        );
+        rt.step_headless(STEP);
+        assert!(rt.panic_report().is_none() && !rt.state.quit);
+        look(rt);
+    }
+    let advanced = rt.state.position_ms.saturating_sub(from);
+    assert!(advanced >= 9_500, "{label}: only advanced {advanced} ms");
+    let commits = rt.stats.commits - first;
+    assert!(
+        commits >= 9,
+        "{label}: the clock was only drawn {commits} times"
+    );
+    commits
 }
 
-fn subtree_stats(rt: &Runtime<State>, root_key: Option<&str>) -> SubtreeStats {
+/// How many elements the library has, and how many covers they show.
+fn library_nodes(rt: &Runtime<State>) -> (usize, usize) {
     let nodes = &rt.core().tree.nodes;
-    let root = root_key.and_then(|key| nodes.iter().position(|n| n.key.as_deref() == Some(key)));
-    if root_key.is_some() && root.is_none() {
-        return SubtreeStats {
-            nodes: 0,
-            artwork_count: 0,
-            artwork_bytes: 0,
-        };
-    }
-    let mut count = 0;
-    let mut seen = HashSet::new();
-    let mut artwork_bytes = 0;
-    for (i, node) in nodes.iter().enumerate() {
-        let in_subtree = match root {
-            Some(r) => std::iter::successors(Some(i), |&j| nodes[j].parent()).any(|j| j == r),
-            None => true,
-        };
-        if !in_subtree {
-            continue;
-        }
-        count += 1;
-        if let Some(pixels) = node.vis.pixels.as_ref() {
-            let (w, h) = pixels.size();
-            if w > 0 && h > 0 && seen.insert(pixels.signature()) {
-                artwork_bytes += w as usize * h as usize * 4;
-            }
-        }
-    }
-    SubtreeStats {
-        nodes: count,
-        artwork_count: seen.len(),
-        artwork_bytes,
-    }
+    let within = |i| {
+        std::iter::successors(Some(i), |&i: &usize| nodes[i].parent())
+            .any(|i| nodes[i].key.as_deref() == Some("library-layer"))
+    };
+    let kept: Vec<_> = (0..nodes.len()).filter(|&i| within(i)).collect();
+    let covers: HashSet<_> = kept
+        .iter()
+        .filter_map(|&i| nodes[i].vis.pixels.as_ref())
+        .filter(|pixels| pixels.size().0 > 0)
+        .map(|pixels| pixels.signature())
+        .collect();
+    (kept.len(), covers.len())
 }
 
 pub(super) fn window(state: State) -> Runtime<State> {

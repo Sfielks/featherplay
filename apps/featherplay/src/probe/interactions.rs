@@ -640,7 +640,9 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     }
     assert_eq!(out.last(), Some(&56.));
     assert_eq!(back.last(), Some(&full));
-    press(&mut rt, Key::Escape);
+    // Beside it.
+    rt.pointer_down(700., 350.);
+    rt.pointer_up(700., 350.);
     slide(&mut rt);
     assert!(!rt.state.sidebar.open);
     assert_eq!(edge(&rt), 56.);

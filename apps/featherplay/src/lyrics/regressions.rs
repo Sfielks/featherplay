@@ -1,6 +1,34 @@
 use super::*;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
 
+/// Give every word of the shown lines a time of its own.
+pub(crate) fn time_words(s: &mut State) {
+    let mut sheet = Sheet::default();
+    sheet.lines = s.lyrics.lines().to_vec();
+    for (i, line) in sheet.lines.iter().enumerate() {
+        let next = sheet.lines.get(i + 1).map(|l| l.start);
+        let texts: Vec<_> = line.text.split_whitespace().collect();
+        let long = next.map_or(Duration::from_secs(3), |next| next - line.start);
+        let start = |n: usize| line.start + long * n as u32 / texts.len() as u32;
+        let part = |(n, text): (usize, &&str)| featherplay_lyrics::Part {
+            start: start(n),
+            end: start(n + 1),
+            text: text.to_string(),
+            spaced: n > 0,
+        };
+        sheet
+            .words
+            .push(texts.iter().enumerate().map(part).collect());
+    }
+    install(s, sheet.into(), true);
+}
+
+/// The line that is sung, and how many of its words have begun.
+pub(crate) fn sung(s: &State) -> (Option<usize>, usize) {
+    let active = s.lyrics.active(s.position_ms);
+    (active, s.lyrics.sung(active, s.position_ms))
+}
+
 fn timed_sheet(parts: &[(&str, u64, u64)]) -> Arc<Sheet> {
     let mut sheet = Sheet::default();
     sheet.lines.push(Line {
@@ -89,12 +117,8 @@ fn check_syllable_sweep(mini: bool) {
 }
 
 #[test]
-fn main_syllable_sweep() {
+fn a_syllable_sweeps_in_the_lyrics_and_in_the_mini_player() {
     check_syllable_sweep(false);
-}
-
-#[test]
-fn mini_syllable_sweep() {
     check_syllable_sweep(true);
 }
 
