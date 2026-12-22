@@ -540,36 +540,61 @@ fn a_page_that_is_scrolled_again_stays_there() {
     assert!(now != w.scroll, "the wheel did nothing: {now}");
 }
 
-/// A playlist is read again when it comes back, and may be longer than the
-/// first answer.
-#[test]
-fn a_playlist_comes_back_scrolled_as_it_was_left() {
+/// These pages are read again when they come back, and may first be shorter
+/// than they were. The window is low because the offline lists are short.
+fn comes_back(page: &str) {
     let _scope = HeadlessScopeGuard::enter();
-    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut s = crate::probe::start(page, true).unwrap();
     s.settings.reduce_motion = ReduceMotion::Off;
-    let mut rt = shell::app(s).headless_runtime((1280., 600.), Env::new(true, 1.));
+    let mut rt = shell::app(s).headless_runtime((860., 360.), Env::new(true, 1.));
     rt.frame(0.);
     settle(&mut rt);
+    let was = rt.state.page;
     let list = super::list(&rt.state);
     wheel(&mut rt, &list, 180.);
     settle(&mut rt);
     let left = rt.scroll_offset_f64(&list).unwrap().1;
-    assert!(left > 100., "the playlist did not scroll: {left}");
+    assert!(left > 60., "{page} did not scroll: {left}");
     rt.state
         .post()
         .send(|s: &mut State| s.navigate(Page::Settings));
     play(&mut rt, 1, "away");
     settle(&mut rt);
     rt.state.post().send(|s: &mut State| s.back());
+    play(&mut rt, 1, "back");
     let deadline = Instant::now() + Duration::from_secs(10);
-    while rt.state.scene.returning.is_some() || !browse::perf_ready(&rt.state).unwrap() {
-        assert!(Instant::now() < deadline, "the playlist never came back");
+    while rt.state.scene.returning.is_some()
+        || matches!(was, Page::List | Page::Library | Page::Search)
+            && !browse::perf_ready(&rt.state).unwrap()
+    {
+        assert!(Instant::now() < deadline, "{page} never came back");
         play(&mut rt, 1, "back");
         std::thread::park_timeout(Duration::from_millis(1));
     }
     settle(&mut rt);
+    assert_eq!(rt.state.page, was);
     let list = super::list(&rt.state);
-    assert_eq!(rt.scroll_offset_f64(&list).unwrap().1, left);
+    assert_eq!(rt.scroll_offset_f64(&list).unwrap().1, left, "{page}");
+}
+
+#[test]
+fn a_playlist_comes_back_scrolled_as_it_was_left() {
+    comes_back("playlist");
+}
+
+#[test]
+fn home_comes_back_scrolled_as_it_was_left() {
+    comes_back("home");
+}
+
+#[test]
+fn the_library_comes_back_scrolled_as_it_was_left() {
+    comes_back("library");
+}
+
+#[test]
+fn search_results_come_back_scrolled_as_they_were_left() {
+    comes_back("search");
 }
 
 thread_local! {
