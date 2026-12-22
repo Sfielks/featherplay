@@ -233,8 +233,8 @@ fn every_native_window_goes_through_still() {
     let (bad, windows) = unstill(&sources);
     assert!(bad.is_empty(), "not still: {bad:#?}");
     assert_eq!(
-        windows, 4,
-        "the player, mini player, desktop lyrics and quick search"
+        windows, 5,
+        "the player, mini player, desktop lyrics, quick search and the preview of the lyrics"
     );
 
     // Take it away from one window at a time.
@@ -247,5 +247,5 @@ fn every_native_window_goes_through_still() {
             sources[i].1 = whole;
         }
     }
-    assert_eq!(caught, 4);
+    assert_eq!(caught, 5);
 }

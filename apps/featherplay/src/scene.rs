@@ -92,6 +92,8 @@ pub(crate) struct Scene {
     /// again, and the number of that build.
     built: Cell<Option<Built>>,
     kept: Cell<u64>,
+    /// It was built in this view, and `keep` has yet to see it.
+    loose: Cell<bool>,
     /// The place at the last poll, and what opened each larger one.
     seen: Place,
     openers: [Option<Focus>; 2],
@@ -132,6 +134,7 @@ impl Default for Scene {
             drawn: Cell::default(),
             built: Cell::default(),
             kept: Cell::default(),
+            loose: Cell::default(),
             seen: Place::Bar,
             openers: [None, None],
             seen_sheet: false,
@@ -283,6 +286,10 @@ impl State {
         self.scene.shows_library() && !self.sidebar.open && !self.queue_sheet_open()
     }
 }
+
+/// The library's layer, and what is kept in it.
+const LAYER: &str = "library-layer";
+const LIBRARY: &str = "library-view";
 
 /// Up next docked beside the library, and as a card on the whole window.
 pub(crate) const PANEL: f32 = 400.;
@@ -682,7 +689,6 @@ impl Frame {
     /// and its state, and is neither built nor laid out. On the way there it is
     /// built for what changed in it alone. `look` is what the shell adds to it.
     pub(crate) fn library(&self, s: &State, look: [f32; 6], build: impl FnOnce() -> El) -> El {
-        const KEY: &str = "library-view";
         let scene = &s.scene;
         let covered = self.covered();
         #[cfg(all(test, feature = "probe"))]
@@ -704,7 +710,7 @@ impl Frame {
             Some(built) => !self.library && !again && built == now,
         };
         let view = if keeps {
-            rune::memo::memo_unverified(KEY, scene.kept.get(), || {
+            rune::memo::memo_unverified(LIBRARY, scene.kept.get(), || {
                 // Rune dropped it, as it does when the theme or the scale changes.
                 scene.built.set(None);
                 build()
@@ -714,11 +720,11 @@ impl Frame {
             scene.built.set(Some(now));
             // Built out here, so that what it measures is not tied to what is
             // kept: under the song nothing has a size, and the window's changes.
-            let view = build();
-            rune::memo::memo_unverified(KEY, scene.kept.get(), || view)
+            scene.loose.set(true);
+            build()
         };
         col()
-            .key("library-layer")
+            .key(LAYER)
             .absolute(0., 0.)
             .size(self.size.0, self.size.1)
             .hidden(covered)
@@ -751,6 +757,24 @@ impl Frame {
             .children(layers.sheet.map(|el| gate(self.sheet, watch(el, 3))))
             .children(layers.bar)
     }
+}
+
+/// Keep the library that this view built. What is kept shows nothing of what is
+/// in it, so whatever reads or changes the whole window comes before this.
+pub(crate) fn keep(s: &State, mut root: El) -> El {
+    fn layer(el: &mut El) -> Option<&mut El> {
+        if el.key_ref() == Some(LAYER) {
+            return Some(el);
+        }
+        el.children.iter_mut().find_map(layer)
+    }
+    if s.scene.loose.take()
+        && let Some(view) = layer(&mut root).and_then(|el| el.children.first_mut())
+    {
+        let built = std::mem::replace(view, rune::el());
+        *view = rune::memo::memo_unverified(LIBRARY, s.scene.kept.get(), || built);
+    }
+    root
 }
 
 /// Note whether the focus is in the library's page (0), the song, its card or

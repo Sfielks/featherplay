@@ -778,7 +778,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
                 .child(button("bar-current").on_press(|s: &mut State| s.settings.zoom += 1)),
         ),
     };
-    f.draw(col().key("plain").w_full().h_full(), layers)
+    super::keep(s, f.draw(col().key("plain").w_full().h_full(), layers))
 }
 
 struct Plain {

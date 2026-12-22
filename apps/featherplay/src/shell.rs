@@ -572,7 +572,8 @@ fn close_dialog(s: &State, width: f32) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    ui::motion::still(crate::frosted::one(s, window(s, cx)))
+    let window = crate::frosted::one(s, window(s, cx));
+    ui::motion::still(crate::scene::keep(s, window))
 }
 
 /// From the edge of the page to its text. Pages that have the window to
