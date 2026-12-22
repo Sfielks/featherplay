@@ -8,7 +8,7 @@ use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{Color, Cx, El, Shadow, Tx, el, text};
+use rune::{Color, Cx, El, Shadow, Tx, canvas_live, el, text};
 
 use super::panels::{self, Panel};
 use super::words::{self, Whys};
@@ -88,11 +88,12 @@ impl Places {
         (!self.narrow()).then(|| self.before_edge(140.))
     }
 
-    /// The volume's line and its number, which end at its button.
-    pub(super) fn level(&self) -> Option<[f32; 4]> {
-        let room = ((self.width - self.line.1) * 0.5).floor() - 184.;
-        let wide = room.min(174.);
-        Some([self.volume()? - wide, self.middle - 20., wide, 40.])
+    /// The left and the top edge of the volume's capsule. Its foot lies on the
+    /// button, middle on middle.
+    pub(super) fn capsule(&self) -> Option<[f32; 2]> {
+        let (wide, high) = volume::SIZE;
+        let left = self.volume()? + (TOOL.0 - wide) * 0.5;
+        Some([left, self.middle + wide * 0.5 - high])
     }
 
     /// The middle of Play and of what stands beside it.
@@ -307,20 +308,47 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
 }
 
 /// The tools at the right end: the volume, the lyrics, Up next and More.
-fn tools(b: &Tools<'_>, p: &Places, whys: &Whys, hidden: &[String], slider: Option<El>) -> Vec<El> {
+fn tools(
+    b: &Tools<'_>,
+    p: &Places,
+    whys: &Whys,
+    hidden: &[String],
+    capsule: Option<[El; 2]>,
+) -> Vec<El> {
     let s = b.s;
     let mut out = Vec::new();
     if let Some(x) = p.volume() {
         let (name, glyph) = sliders::mute_label(s);
         let say = Say::new("mute", &name);
-        let top = p.middle - TOOL.1 * 0.5;
         let mut inks = b.inks;
-        if slider.is_some() || s.look.edge.is_some() {
+        if capsule.is_some() {
+            inks = Inks::plain(&s.look);
+        }
+        if capsule.is_some() || s.look.edge.is_some() {
             inks.ink2 = inks.ink;
         }
-        let base = button::round(&s.look, inks, Spot::Bar, say, glyph, On::Never);
-        out.push(volume::button(s, base.absolute(x, top)));
-        // Next to it for the keyboard too.
+        // It is the capsule's foot, and takes all of its width.
+        let foot = p.capsule().filter(|_| s.controls.volume_popup.open());
+        let (spot, at) = match foot {
+            Some([left, top]) => (Spot::Foot, (left, top + volume::SIZE.1 - volume::SIZE.0)),
+            None => (Spot::Bar, (x, p.middle - TOOL.1 * 0.5)),
+        };
+        let base = if capsule.is_some() {
+            let loud = sliders::shows(s).0 >= 0.5;
+            button::marked(&s.look, inks, spot, say, On::Never, |size, ink| {
+                let mark = s
+                    .controls
+                    .shape(move |m, shape| volume::speaker(shape, loud, m.off, ink));
+                canvas_live(&mark).size(size, size).inert().a11y_hidden()
+            })
+        } else {
+            button::round(&s.look, inks, spot, say, glyph, On::Never)
+        };
+        let button = volume::button(s, base.absolute(at.0, at.1));
+        // The slider is next to it for the keyboard too.
+        let (ground, slider) = capsule.map(|[a, b]| (a, b)).unzip();
+        out.extend(ground);
+        out.push(button);
         out.extend(slider);
     }
     let x = p.before_edge(if p.narrow() { 46. } else { 92. });

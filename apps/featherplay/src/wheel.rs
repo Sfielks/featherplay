@@ -200,6 +200,14 @@ impl Wheel {
         Some((distance, if now < self.fine_until { FINE } else { NOTCH }))
     }
 
+    /// The notches of the volume that are still to come.
+    pub(crate) fn volume_left(&self) -> f32 {
+        match &self.glide {
+            Some((Destination::Volume, glide)) => -(glide.distance - glide.done) as f32 / LINE,
+            _ => 0.,
+        }
+    }
+
     /// The platform motion preference first becomes visible to the view,
     /// after the frame's initial poll. Finish a running glide before paint.
     pub fn finish_on_mount(&self) -> Option<El> {

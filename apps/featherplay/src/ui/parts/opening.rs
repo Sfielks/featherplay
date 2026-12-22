@@ -60,34 +60,6 @@ impl<'a, A: 'static> Follow<'a, A> {
         self.followers.live(&self.now, move |at| value(read(at)))
     }
 
-    /// A piece of what slides out to the left, inside its surface. `whole` is
-    /// the width that is uncovered from its right end, `at` the piece's place
-    /// in it, and `ink` its opacity.
-    pub(crate) fn leftward(
-        &self,
-        whole: f32,
-        at: [f32; 4],
-        ink: fn([f32; 2]) -> f32,
-        inside: El,
-    ) -> El {
-        let [x, y, w, h] = at;
-        let hidden = move |size: f32| (whole * (1. - size) - x).clamp(0., w);
-        let shape = self.live(move |[size, _]| [hidden(size), 0., w - hidden(size), h]);
-        let back = self.live(move |[size, _]| [-hidden(size), 0.]);
-        let ink = self.live(move |at| ink(at).clamp(LEAST, 1.));
-        let all = |el: El| el.absolute(0., 0.).size(w, h);
-        el().absolute(x, y)
-            .size(w, h)
-            .inert()
-            .live_opacity(&ink)
-            .child(
-                all(el())
-                    .clip_rounded(0.)
-                    .live_rect(&shape)
-                    .child(all(inside).live_offset(&back)),
-            )
-    }
-
     /// The opacity of what comes in after the surface.
     #[allow(dead_code, reason = "for a surface that opens out of its button")]
     pub(crate) fn ink(&self) -> Live<f32> {
@@ -97,7 +69,6 @@ impl<'a, A: 'static> Follow<'a, A> {
     /// `from` is the button, seen from the top left of the surface, which is
     /// `size` large in the end. `ground` has its colour, edge and shadow, and
     /// `inside` everything on it, in its last place.
-    #[allow(dead_code, reason = "for a surface that opens out of its button")]
     pub(crate) fn sheet(
         &self,
         from: [f32; 4],

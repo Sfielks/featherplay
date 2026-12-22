@@ -10,6 +10,8 @@ use super::*;
 pub(crate) enum Spot {
     /// In the player bar, side by side with the next.
     Bar,
+    /// The same as the foot of what opened out of it.
+    Foot,
     /// Beside Play in it: Previous and Next, then Shuffle and Repeat.
     Skip,
     Order,
@@ -25,13 +27,14 @@ pub(crate) enum Spot {
 
 impl Spot {
     fn in_bar(self) -> bool {
-        matches!(self, Self::Bar | Self::Skip | Self::Order)
+        matches!(self, Self::Bar | Self::Foot | Self::Skip | Self::Order)
     }
 
     /// Width and height of the target, the ground's side, the icon's.
     fn size(self) -> (f32, f32, f32, f32) {
         match self {
             Self::Bar => (36., 40., 36., 19.),
+            Self::Foot => (44., 44., 44., 19.),
             Self::Skip => (36., 40., 36., 22.),
             Self::Order => (36., 40., 36., 18.),
             Self::Tool => (40., 40., 40., 20.),
@@ -56,6 +59,18 @@ pub(crate) enum On {
 }
 
 pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Glyph, on: On) -> El {
+    marked(look, inks, spot, say, on, |size, ink| glyph.el(size, ink))
+}
+
+/// The same with an icon that is drawn, in the size and the ink it is given.
+pub(crate) fn marked(
+    look: &Look,
+    inks: Inks,
+    spot: Spot,
+    say: Say<'_>,
+    on: On,
+    mark: impl FnOnce(f32, Color) -> El,
+) -> El {
     let (w, h, side, icon) = spot.size();
     let lit = matches!(on, On::Tone | On::Icon);
     let mut base = target(look, say, spot.in_bar() || spot == Spot::Row).size(w, h);
@@ -70,7 +85,9 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
     if spot.in_bar() {
         // The target is taller than its ground, and a ring round it is oval.
         base = base.no_focus_ring();
-        ground = ground.focus_ring_for(say.key, 2., -2., look.ink);
+        // As a foot it stays as large as it was before that opened.
+        let within = if spot == Spot::Foot { -6. } else { -2. };
+        ground = ground.focus_ring_for(say.key, 2., within, look.ink);
     }
     let (rest, hover, mut ink, ink_hover) = match (spot, on) {
         (Spot::Cover, _) => {
@@ -96,7 +113,7 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
     if !say.live() {
         ink = ink.alpha(ink.a * 0.42);
     }
-    let mut mark = glyph.el(icon, ink);
+    let mut mark = mark(icon, ink);
     if say.live() {
         mark = mark.group_color(ink_hover);
     }

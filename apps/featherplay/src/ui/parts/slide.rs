@@ -2,7 +2,9 @@
 
 use std::cell::{Cell, OnceCell};
 
-use rune::{Drag, Easing, Live, LiveShape, LoopSpec, Orientation, Phase, Shape, Tx, canvas_live};
+use rune::{
+    Cursor, Drag, Easing, Live, LiveShape, LoopSpec, Orientation, Phase, Shape, Tx, canvas_live,
+};
 
 use super::*;
 
@@ -12,9 +14,11 @@ pub(crate) enum Kind {
     Seek,
     /// The same at the foot of a narrow bar, from 3 to 5.
     Edge,
-    /// The volume. A mark on its level takes the place of a knob, and a hand
-    /// that takes it there moves it from where it is.
+    /// The volume in a menu. A mark on its level takes the place of a knob, and
+    /// a hand that takes it there moves it from where it is.
     Volume,
+    /// The volume in its capsule: upright, with the number in the knob.
+    Level,
     /// On a settings page.
     Setting,
     /// The same, filled from its middle: more to the left, or to the right.
@@ -31,13 +35,14 @@ impl Kind {
             Self::Seek => 26.,
             Self::Edge => 25.,
             Self::Volume => 40.,
+            Self::Level => 44.,
             Self::Hue => 24.,
             _ => 32.,
         }
     }
 
     fn upright(self) -> bool {
-        self == Self::Band
+        matches!(self, Self::Band | Self::Level)
     }
 
     /// Nothing is in the middle, and it goes as far to either side.
@@ -51,6 +56,7 @@ impl Kind {
             Self::Seek => 15.,
             Self::Edge => 9.,
             Self::Volume => 20.,
+            Self::Level => 22.,
             Self::Hue => 12.,
             _ => 16.,
         }
@@ -82,17 +88,38 @@ impl Kind {
     fn knob(self) -> (f32, f32) {
         match self {
             Self::Volume => (2., 10.),
+            Self::Level => (28., 28.),
             _ if self.stays() => (16., 16.),
             _ => (12., 12.),
         }
     }
 
-    /// Room at either end, so that a knob which always shows stays inside.
-    fn inset(self) -> f32 {
+    /// Room at its low and its high end, so that a knob which always shows
+    /// stays inside. A press there goes to that end.
+    fn insets(self) -> [f32; 2] {
         match self {
-            Self::Hue => 12.,
-            Self::Volume => 8.,
-            _ if self.stays() => 8.,
+            // Mute is right under it, and nothing over it.
+            Self::Level => [10., 26.],
+            Self::Hue => [12.; 2],
+            Self::Volume => [8.; 2],
+            _ if self.stays() => [8.; 2],
+            _ => [0.; 2],
+        }
+    }
+
+    /// Where a pointer in the target is, from the low end of the line, and how
+    /// long the line is.
+    fn along(self, [x, y, w, h]: [f32; 4]) -> [f32; 2] {
+        let [low, high] = self.insets();
+        let (x, w) = if self.upright() { (h - y, h) } else { (x, w) };
+        [x - low, (w - low - high).max(1.)]
+    }
+
+    /// How far from the middle of its knob a hand still takes it as it is.
+    fn grip(self) -> f32 {
+        match self {
+            Self::Volume => 3.,
+            Self::Level => 14.,
             _ => 0.,
         }
     }
@@ -114,6 +141,8 @@ struct Paint {
     muted: Option<Color>,
     /// In high contrast the rest of the volume's line is dotted.
     dots: bool,
+    /// The number in a full knob, and in a hollow one.
+    figures: [Color; 2],
 }
 
 impl Paint {
@@ -164,7 +193,20 @@ pub(crate) struct Slide {
     keys: bool,
     paint: Cell<Option<Paint>>,
     line: LiveShape,
-    knob: OnceCell<Live<[f32; 2]>>,
+    /// How far it still has to rise into view, how far it is off, and how far
+    /// it gives in the hand.
+    pose: Cell<[f32; 3]>,
+    knob: OnceCell<Knob>,
+}
+
+/// What moves a knob without a new view. Only `Kind::Level` has more than its
+/// place: its size, the full disc, the hollow one, and the ink of the number.
+struct Knob {
+    at: Live<[f32; 2]>,
+    size: Live<f32>,
+    full: Live<f32>,
+    hollow: Live<f32>,
+    ink: Live<Color>,
 }
 
 /// What a hand or a key did to a slider.
@@ -229,8 +271,21 @@ impl Slide {
         self.pointer().is_some()
     }
 
-    fn knob(&self) -> &Live<[f32; 2]> {
-        self.knob.get_or_init(|| Live::new([0.; 2]))
+    fn knob(&self) -> &Knob {
+        self.knob.get_or_init(|| Knob {
+            at: Live::new([0.; 2]),
+            size: Live::new(1.),
+            full: Live::new(1.),
+            hollow: Live::new(0.),
+            ink: Live::new(Color::TRANSPARENT),
+        })
+    }
+
+    /// For `Kind::Level`: how far it has risen into view, how far it is off
+    /// and how far it is taken, each from 0 to 1. `set` draws it.
+    pub(crate) fn pose(&self, risen: f32, off: f32, taken: f32) -> bool {
+        let pose = [1. - risen, off, taken];
+        self.pose.replace(pose) != pose
     }
 
     pub(crate) fn set(&self, at: f32, marks: &[(f32, f32)]) {
@@ -245,13 +300,15 @@ impl Slide {
         let thick = p.kind.line(p.hot);
         let y = p.kind.top(thick);
         let corner = thick * 0.5;
-        let left = p.kind.inset();
-        let long = p.width - 2. * left;
+        let [left, right] = p.kind.insets();
+        let long = p.width - left - right;
         let x = self.at() * long;
         if p.kind.upright() {
-            self.knob().set([0., left + long - x]);
+            // The hand has it where it is.
+            let down = self.pose.get()[0] * f32::from(!self.held());
+            self.knob().at.set([0., right + long - x * (1. - down)]);
         } else {
-            self.knob().set([left + x, 0.]);
+            self.knob().at.set([left + x, 0.]);
         }
         if p.kind == Kind::Hue {
             return;
@@ -260,6 +317,48 @@ impl Slide {
             self.line.update(|shape| {
                 let shape = shape.view_box(p.width, p.kind.height());
                 p.level(shape, left, long, x)
+            });
+            return;
+        }
+        if p.kind == Kind::Level {
+            let [_, off, taken] = self.pose.get();
+            let knob = self.knob();
+            knob.size.set(1. - 0.06 * taken);
+            knob.full.set(1. - off);
+            knob.hollow.set(off);
+            knob.ink.set(p.figures[usize::from(off > 0.5)]);
+            let y = knob.at.get()[1];
+            self.line.update(|shape| {
+                let (top, foot) = (right, right + long);
+                let bar = |shape: Shape, from: f32, to: f32, thick: f32, ink| {
+                    let rect = [p.kind.top(thick), from, thick, to - from];
+                    shape.rounded_rect(rect, (thick * 0.5).min(rect[3] * 0.5), ink)
+                };
+                let shape = shape.view_box(p.kind.height(), p.width);
+                // A hollow knob shows no line in it.
+                let hollow = off > 0.;
+                let clear = f32::from(hollow) * (p.kind.knob().0 * 0.5 - 0.5);
+                let at = y;
+                let rest = if p.dots { 2. } else { thick };
+                let end = if hollow { at - clear } else { foot };
+                let shape = if end > top {
+                    bar(shape, top, end, rest, p.rail)
+                } else {
+                    shape
+                };
+                if foot - at > clear {
+                    let dim = if p.dots { 0. } else { 0.5 * off };
+                    let shape = if hollow && !p.dots {
+                        // The rest of the line shows through what is dimmed.
+                        bar(shape, at + clear, foot, thick, p.rail)
+                    } else {
+                        shape
+                    };
+                    let ink = p.done.alpha(p.done.a * (1. - dim));
+                    bar(shape, at + clear, foot, thick, ink)
+                } else {
+                    shape
+                }
             });
             return;
         }
@@ -342,6 +441,8 @@ pub(crate) struct Shown<'a> {
     pub tip: Option<(&'a str, &'a str)>,
     /// The volume's own: it is off, and the line shows what comes back.
     pub muted: bool,
+    /// What `Kind::Level` has in its knob.
+    pub number: &'a str,
     /// Goes round what is drawn. The hand has the whole slider meanwhile.
     pub cover: Option<&'a dyn Fn(El) -> El>,
     pub still: bool,
@@ -374,6 +475,7 @@ pub(crate) fn slide<S: 'static>(
         rail: inks.rail,
         muted: shown.muted.then_some(inks.ink2),
         dots: look.edge.is_some(),
+        figures: [look.on_ink, inks.ink2],
     }));
     slide.draw(shown.silences);
     let height = kind.height();
@@ -384,10 +486,6 @@ pub(crate) fn slide<S: 'static>(
     };
     let least = if kind.centred() { -range.end } else { 0. };
     let all = |base: El| base.absolute(0., 0.).size(across, down);
-    let cover = |drawn: El| match shown.cover {
-        Some(cover) => cover(drawn),
-        None => all(drawn),
-    };
     let mut base = el()
         .key(say.key)
         .size(across, down)
@@ -398,8 +496,24 @@ pub(crate) fn slide<S: 'static>(
         .range_value(range.now, least, range.end)
         .range_step(range.step)
         .a11y_value(range.said)
-        .hit()
-        .child(cover(all(canvas_live(&slide.line)).a11y_hidden()));
+        .hit();
+    let line = all(canvas_live(&slide.line)).a11y_hidden();
+    if kind == Kind::Level {
+        // A pointer on the number would hide it from the one who drags it.
+        if slide.held() {
+            base = base.cursor(Cursor::Hidden);
+        }
+        let knob = numbered(look, inks, say.key, shown.number, slide.knob())
+            .live_offset(&slide.knob().at)
+            .absolute(kind.axis() - 14., -14.);
+        let drawn = all(el()).inert().a11y_hidden().child(line).child(knob);
+        base = base.child(match shown.cover {
+            Some(cover) => cover(drawn),
+            None => drawn,
+        });
+    } else {
+        base = base.child(line);
+    }
     if kind.upright() {
         base = base.orientation(Orientation::Vertical);
     }
@@ -421,7 +535,7 @@ pub(crate) fn slide<S: 'static>(
     };
     let mut knob = el()
         .absolute(x, y)
-        .live_offset(slide.knob())
+        .live_offset(&slide.knob().at)
         .size(side, tall)
         .radius(side * 0.5)
         .fill(inks.ink)
@@ -442,13 +556,13 @@ pub(crate) fn slide<S: 'static>(
     } else {
         motion::moves("slider", knob.opacity_motion(motion::fade(motion::HOVER)))
     };
-    base = if kind == Kind::Volume {
-        let round = ringed(all(el()).radius(6.), -2.);
-        base.child(cover(
-            all(el()).inert().a11y_hidden().child(knob).child(round),
-        ))
-    } else {
-        base.child(knob)
+    base = match kind {
+        Kind::Level => base,
+        Kind::Volume => {
+            let round = ringed(all(el()).radius(6.), -2.);
+            base.child(knob).child(round.inert().a11y_hidden())
+        }
+        _ => base.child(knob),
     };
     if let Can::No(why) = say.can {
         // Its ring goes round the knob, where it has one.
@@ -466,16 +580,16 @@ pub(crate) fn slide<S: 'static>(
         let y = -kind.tip() - float::STAMP;
         base = base.child(tip.w(wide).absolute(x, y).inert());
     }
-    let inset = kind.inset();
-    let place = move |[x, y, w, h]: [f32; 4]| {
-        let (x, w) = if kind.upright() { (h - y, h) } else { (x, w) };
-        ((x - inset) / (w - 2. * inset).max(1.)).clamp(0., 1.)
+    let place = move |at: [f32; 4], grip: f32| {
+        let [x, long] = kind.along(at);
+        ((x - grip) / long).clamp(0., 1.)
     };
     let muted = shown.muted;
     base.on_pointer_move_local(move |s: &mut S, e, tx| {
-        let at = place([e.x, e.y, e.w, e.h]);
+        let at = place([e.x, e.y, e.w, e.h], 0.);
         let slide = get(s);
-        if e.pressing || slide.pointer == Some(at) {
+        // The one with a number looks the same under a pointer.
+        if e.pressing || slide.pointer == Some(at) || kind == Kind::Level {
             tx.live_only();
         } else {
             slide.pointer = Some(at);
@@ -488,16 +602,18 @@ pub(crate) fn slide<S: 'static>(
     })
     .on_focus_change(move |s: &mut S, on, tx| get(s).keys = on && tx.focus_visible())
     .on_drag(move |s: &mut S, drag: &mut Drag, tx| {
-        let (x, w) = (drag.x, drag.w);
+        let hand = [drag.x, drag.y, drag.w, drag.h];
         let slide = get(s);
         if drag.phase == Phase::Down {
             let was = slide.at();
-            let off = x - inset - was * (w - 2. * inset);
-            let by_mark = kind == Kind::Volume && !muted && was > 0. && was < 1.;
-            slide.grip = if by_mark && off.abs() < 3. { off } else { 0. };
+            let [x, long] = kind.along(hand);
+            let off = x - was * long;
+            let there = kind != Kind::Volume || !muted && was > 0. && was < 1.;
+            let taken = there && off.abs() < kind.grip();
+            slide.grip = if taken { off } else { 0. };
         }
-        let at = place([x - slide.grip, drag.y, w, drag.h]);
-        let at = if kind == Kind::Volume {
+        let at = place(hand, slide.grip);
+        let at = if matches!(kind, Kind::Volume | Kind::Level) {
             (at * 100.).round() / 100.
         } else {
             at
@@ -537,6 +653,31 @@ pub(crate) fn slide<S: 'static>(
         let at = ((value - least) / (range.end - least).max(f64::EPSILON)) as f32;
         act(s, Slid::Release(at.clamp(0., 1.)), tx);
     })
+}
+
+/// The knob of `Kind::Level`: a round one that carries the number and gives a
+/// little in the hand. Off, it is hollow and keeps the number that comes back.
+fn numbered(look: &Look, inks: Inks, key: &str, number: &str, knob: &Knob) -> El {
+    let (side, _) = Kind::Level.knob();
+    let all = |el: El| el.absolute(0., 0.).size(side, side);
+    let round = || all(el()).radius(side * 0.5);
+    let mut full = round().fill(inks.ink).live_opacity(&knob.full);
+    if look.edge.is_none() {
+        full = full.shadow(1., 4., Color::BLACK.alpha(0.33));
+    }
+    let hollow = round().border(1.5, inks.ink2).live_opacity(&knob.hollow);
+    let disc = round()
+        .focus_ring_for(key, 2., 3., inks.ink)
+        .live_scale(&knob.size)
+        .child(full)
+        .child(hollow);
+    let figures = text(number)
+        .font(Type::Label.style().features("'tnum' 1"))
+        .live_text_color(&knob.ink);
+    el().size(side, side)
+        .child(disc)
+        // Figures have no descenders, so the middle of their line is too low.
+        .child(all(row()).center().pb(1.2).child(figures))
 }
 
 /// Once round the colours, at the lightness of `Kind::Hue`'s own picks.

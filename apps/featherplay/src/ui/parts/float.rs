@@ -19,6 +19,11 @@ fn low(look: &Look, base: El) -> El {
     }
 }
 
+/// A small surface that stands on the bar, with the shadow of a tip.
+pub(crate) fn small(look: &Look, corner: f32) -> El {
+    low(look, el().fill(look.float).radius(corner).hit())
+}
+
 /// As tall as a tip of one line.
 pub(crate) const STAMP: f32 = 28.;
 

@@ -1,7 +1,7 @@
-//! How the volume looks: a line that slides out of its button to the left,
-//! inside the bar, with the number at its end. Where the bar has no room for
-//! it, the number shows alone while the volume changes. What a hand does with
-//! it is in `volume::hand`.
+//! How the volume looks: an upright capsule that opens out of its button, which
+//! stays as its foot and mutes. The knob carries the number. A bar without room
+//! for the button shows the number alone while the volume changes. What a hand
+//! does with it is in `volume::hand`.
 
 mod hand;
 #[cfg(all(test, feature = "probe"))]
@@ -9,7 +9,7 @@ mod tests;
 
 pub(super) use hand::{Popup, RESTS, button, escape, key, name, poll, pressed, said};
 use hand::{SLIDER, elsewhere, keeps_open};
-use rune::{El, col, row};
+use rune::{Color, El, LineCap, Shape, col, el, row};
 
 use super::bar::{Places, TOOL};
 use super::sliders;
@@ -20,20 +20,15 @@ use crate::ui::parts::slide::Kind;
 use crate::ui::parts::{self, Inks, float};
 use crate::ui::tokens::Type;
 
-/// The number's own column, before the line.
-const FIGURES: f32 = 30.;
+/// The capsule. Its foot is as high as it is wide.
+pub(super) const SIZE: (f32, f32) = (44., 220.);
 /// What only shows a number starts this far above the bar.
 const CLEAR: f32 = 8.;
 
-/// On the song's light the line has inks of its own, which are plain in high
-/// contrast.
-pub(super) fn inks(s: &State, lit: bool) -> Inks {
+/// The inks of the slider in More, which are plain in high contrast.
+fn inks(s: &State) -> Inks {
     let look = &s.look;
-    let (inks, rest) = if lit {
-        (Inks::lit(look), look.light.ink3)
-    } else {
-        (Inks::plain(look), look.ink3)
-    };
+    let inks = Inks::plain(look);
     if look.edge.is_some() {
         Inks {
             ink2: inks.ink,
@@ -41,73 +36,104 @@ pub(super) fn inks(s: &State, lit: bool) -> Inks {
             ..inks
         }
     } else {
-        Inks { rail: rest, ..inks }
+        Inks {
+            rail: look.ink3,
+            ..inks
+        }
     }
 }
 
 /// The level that shows, without a sign. While it is muted, the one that
 /// comes back.
 pub(super) fn figure(s: &State) -> String {
-    format!("{}", (sliders::kept(s) * 100.).round())
+    format!("{}", (sliders::shows(s).0 * 100.).round())
 }
 
-/// The line between the times and the button. The hand has all of it from the
-/// first frame, and only what is drawn is uncovered.
-pub(super) fn view(s: &State, p: &Places, at: [f32; 2], still: bool) -> Option<El> {
-    let Some([left, top, width, height]) = p.level() else {
-        s.controls.volume_popup.stands(None);
+/// The capsule's ground, which lies under the button, and its slider, which
+/// lies over it. The hand has all of the slider from the first frame, and only
+/// what is drawn is uncovered.
+pub(super) fn view(s: &State, p: &Places, at: [f32; 2], still: bool) -> Option<[El; 2]> {
+    let popup = &s.controls.volume_popup;
+    let Some([left, top]) = p.capsule() else {
+        popup.stands(None);
         return None;
     };
-    let popup = &s.controls.volume_popup;
-    // With its button, for a tap beside them.
-    popup.stands(Some([at[0] + left, at[1] + top, width + TOOL.0, height]));
+    popup.stands(Some([at[0] + left, at[1] + top, SIZE.0, SIZE.1]));
     if !popup.shown() {
         return None;
     }
-    let inks = inks(s, true);
+    let look = &s.look;
     let follow = Follow::new(&s.controls.followers, s.controls.moves(), |m| m.volume);
-    let line = width - FIGURES;
-    // It is drawn in the slider, which stands in its place itself.
+    // The ground of the button it comes out of.
+    let side = TOOL.0;
+    let inset = (SIZE.0 - side) * 0.5;
+    let from = [inset, SIZE.1 - SIZE.0 + inset, side, side];
+    let sheet = |ground, inside| follow.sheet(from, SIZE, SIZE.0 * 0.5, ground, inside);
+    let ground = float::small(look, SIZE.0 * 0.5).key("volume-capsule");
+    let ground = crate::frosted::Surface::Popover.apply(s, ground);
+    let ground = sheet(ground, el()).key("volume-ground").absolute(left, top);
     let cover = |drawn: El| {
-        let place = [FIGURES, 0., line, height];
-        let drawn = follow.leftward(width, place, |[_, ink]| ink, drawn);
-        drawn.absolute(0., 0.)
+        // The knob rises with the top edge, and shows once there is room.
+        let ink = s.controls.followers.live(&s.controls.moves(), |m| {
+            let [size, ink] = m.volume;
+            ink * ((size - 0.12) / 0.3).clamp(0., 1.)
+        });
+        sheet(el(), el().live_opacity(&ink).child(drawn)).inert()
     };
-    let slider = sliders::volume(s, inks, line, SLIDER, Some(&cover), still);
-    let figure =
-        row()
-            .center_y()
-            .justify_end()
-            .pr(2.)
-            .child(parts::say(&figure(s), Type::Time, inks.ink2));
-    // It comes once the line has made room for it.
-    let late = |[size, ink]: [f32; 2]| ink * ((size - 0.46) / 0.54).clamp(0., 1.);
-    let figure = follow.leftward(width, [0., 0., FIGURES, height], late, figure);
-    let muted = sliders::muted(s).then(|| {
-        let word = parts::say(&s.tr("Muted"), Type::Time, inks.ink2).truncate();
-        let word = row().justify_end().child(word);
-        follow.leftward(width, [0., height, width, 16.], |[_, ink]| ink, word)
-    });
+    let inks = Inks {
+        rail: if look.edge.is_some() {
+            look.ink
+        } else {
+            look.light.rail
+        },
+        ..Inks::plain(look)
+    };
+    let long = SIZE.1 - SIZE.0;
+    let slider = sliders::volume(s, inks, long, SLIDER, Some(&cover), still);
     let around = col()
         .key("volume-around")
         .role("group")
         .label(name(s))
         .absolute(left, top)
-        .size(width, height)
+        .size(SIZE.0, long)
         .hit()
-        .child(slider.absolute(FIGURES, 0.))
-        .child(figure.a11y_hidden())
-        .children(muted.map(El::a11y_hidden));
-    Some(if popup.open() {
+        .child(slider);
+    // It is over the page, where the bar's own wheel does not reach.
+    let around = crate::wheel::bounded(around, sliders::wheel);
+    let around = if popup.open() {
         keeps_open(around)
     } else {
         around.inert()
-    })
+    };
+    Some([ground, around])
+}
+
+/// The speaker on the icons' grid of 20. `off` takes its waves away, the outer
+/// one first, and then its cross grows.
+pub(super) fn speaker(shape: Shape, loud: bool, off: f32, ink: Color) -> Shape {
+    let left = |from: f32| 1. - ((off - from) / 0.35).clamp(0., 1.);
+    let line = |shape: Shape, path: &str, there: f32| {
+        if there <= 0. {
+            return shape;
+        }
+        shape.stroke_svg(path, 1.6, LineCap::Round, ink.alpha(ink.a * there))
+    };
+    let shape = shape.view_box(20., 20.);
+    let shape = line(shape, "M3.5 8v4h2.7l3.6 3V5L6.2 8z", 1.);
+    let shape = line(shape, "M12.7 7.5a3.6 3.6 0 0 1 0 5", left(0.15));
+    let outer = left(0.) * f32::from(loud);
+    let shape = line(shape, "M14.9 5.3a6.7 6.7 0 0 1 0 9.4", outer);
+    let arm = 2. * ((off - 0.5) / 0.5).clamp(0., 1.);
+    if arm < 0.05 {
+        return shape;
+    }
+    let (l, r, t, b) = (15. - arm, 15. + arm, 10. - arm, 10. + arm);
+    line(shape, &format!("M{l} {t}L{r} {b}M{r} {t}L{l} {b}"), 1.)
 }
 
 /// The number alone, over More, while the volume changes in a narrow bar.
 pub(super) fn number(s: &State, p: &Places) -> Option<El> {
-    if p.level().is_some() || !sliders::volume_changing(s) || s.controls.panel.is_some() {
+    if p.volume().is_some() || !sliders::volume_changing(s) || s.controls.panel.is_some() {
         return None;
     }
     let said = said(s);
@@ -124,7 +150,7 @@ pub(super) fn number(s: &State, p: &Places) -> Option<El> {
 
 /// The same line in More, for a bar that has no room for it.
 pub(super) fn in_more(s: &State, width: f32) -> El {
-    let inks = inks(s, false);
+    let inks = inks(s);
     let (say, glyph) = sliders::mute_label(s);
     let say = parts::Say::new("more-mute", &say);
     let never = parts::button::On::Never;

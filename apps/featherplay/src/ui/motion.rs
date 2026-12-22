@@ -432,6 +432,46 @@ impl Swell {
     }
 }
 
+/// A value that follows another one on a critically damped spring. What it
+/// follows may change on the way.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Trail {
+    value: f32,
+    speed: f32,
+    to: f32,
+    last: f64,
+}
+
+impl Trail {
+    pub fn value(self) -> f32 {
+        self.value
+    }
+
+    pub fn moving(self) -> bool {
+        self.value != self.to
+    }
+
+    /// Go towards `to` this many a second, or be there at once.
+    pub fn step(&mut self, to: f32, omega: f32, now: f64, travel: bool) {
+        let rested = !self.moving();
+        let dt = now - self.last;
+        (self.to, self.last) = (to, now);
+        if !travel {
+            (self.value, self.speed) = (to, 0.);
+            return;
+        }
+        // The time it lay still is no part of the way.
+        if rested || dt <= 0. {
+            return;
+        }
+        let spring = Spring::from_omega_zeta(omega, 1.);
+        (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);
+        if (self.value - to).abs() < 0.001 && self.speed.abs() < 0.001 * omega {
+            (self.value, self.speed) = (to, 0.);
+        }
+    }
+}
+
 /// What moves in the last view without another one: each value was handed to an
 /// element with the formula it follows, and `at` runs them all for a new
 /// position. A view is built from the same formulas, so it draws what the last

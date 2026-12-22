@@ -265,6 +265,18 @@ pub(super) fn kept(s: &State) -> f32 {
     }
 }
 
+/// The level to show, and whether it is off. It is where the wheel leads, at
+/// once, and while it is muted the one that comes back.
+pub(super) fn shows(s: &State) -> (f32, bool) {
+    let left = s.wheel.volume_left() * f32::from(s.settings.volume_step) / 100.;
+    let to = (level(s) + left).clamp(0., 1.);
+    match to {
+        _ if to > 0. => (to, false),
+        _ if muted(s) => (kept(s), true),
+        _ => (0., true),
+    }
+}
+
 fn change(s: &mut State, value: f32) {
     s.controls.silenced &= value <= 0.;
     s.controls.volume_popup.changed();
@@ -282,7 +294,11 @@ pub(super) fn wheel(s: &mut State, outside: bool, e: WheelEvent, tx: &mut Tx) ->
     {
         return false;
     }
-    crate::wheel::volume(s, outside, e, tx)
+    let turned = crate::wheel::volume(s, outside, e, tx);
+    if turned {
+        s.controls.volume_popup.changed();
+    }
+    turned
 }
 
 pub(crate) fn wheel_step(s: &mut State, ticks: f32) {
@@ -414,8 +430,7 @@ pub(super) fn percent(value: f32) -> String {
 
 pub(super) fn mute_label(s: &State) -> (String, Glyph) {
     match level(s) {
-        _ if muted(s) => (s.tr("Unmute"), Glyph::Muted),
-        level if level <= 0. => (s.tr("Unmute"), Glyph::VolumeNone),
+        level if level <= 0. => (s.tr("Unmute"), Glyph::Muted),
         level if level < 0.5 => (s.tr("Mute"), Glyph::VolumeLow),
         _ => (s.tr("Mute"), Glyph::Volume),
     }
@@ -438,9 +453,8 @@ pub(super) fn mute(s: &mut State) {
     s.controls.volume_hint = VolumeHint::Until(s.clock + volume::RESTS);
 }
 
-/// The one in the bar and the one in More are never told apart by what they
-/// do, but each remembers its own pointer and width. `cover` uncovers what is
-/// drawn of it.
+/// The one in the capsule and the one in More do the same, and each remembers
+/// its own pointer and length. `cover` uncovers what is drawn of the first.
 pub(super) fn volume(
     s: &State,
     inks: Inks,
@@ -450,18 +464,25 @@ pub(super) fn volume(
     still: bool,
 ) -> El {
     let value = level(s);
-    let (line, get): (_, fn(&mut State) -> &mut Slide) = if key == "more-volume" {
-        (&s.controls.more_volume, |s| &mut s.controls.more_volume)
+    let (kind, line, get): (_, _, fn(&mut State) -> &mut Slide) = if cover.is_none() {
+        (Kind::Volume, &s.controls.more_volume, |s| {
+            &mut s.controls.more_volume
+        })
     } else {
-        (&s.controls.volume, |s| &mut s.controls.volume)
+        (Kind::Level, &s.controls.volume, |s| &mut s.controls.volume)
     };
     let muted = muted(s);
-    line.set(kept(s), &[]);
+    let (hollow, at) = if kind == Kind::Level {
+        (shows(s).1, s.controls.level.value())
+    } else {
+        (muted, kept(s))
+    };
+    line.set(at, &[]);
     let said = if muted { s.tr("Muted") } else { percent(value) };
     slide::slide(
         &s.look,
         inks,
-        Kind::Volume,
+        kind,
         Say::new(key, &volume::name(s)),
         width,
         Range {
@@ -473,7 +494,8 @@ pub(super) fn volume(
         line,
         Shown {
             still,
-            muted,
+            muted: hollow,
+            number: &volume::figure(s),
             cover,
             ..Default::default()
         },
@@ -602,7 +624,8 @@ mod tests {
         s.settings.volume_step = 5;
         s.player.as_mut().unwrap().volume = 0.5;
         let pos = s.position_ms;
-        let size = (1100., 104.);
+        // Room for the capsule above the bar.
+        let size = (1100., 304.);
         let mut spec = AppSpec::without_init("test", size, crate::controls::bar);
         spec.poll = Some(|s, _, tx| {
             let dirty = crate::wheel::poll(s, tx) | poll_hint(s, tx) | volume::poll(s, tx);
@@ -645,7 +668,7 @@ mod tests {
         assert!(matches!(rt.state.controls.volume_hint, VolumeHint::Off));
         assert!(rt.find("volume").is_some());
         rt.pointer_leave();
-        // The line leaves some time after the last change, without a wake
+        // The capsule leaves some time after the last change, without a wake
         // left behind.
         for _ in 0..12 {
             rt.frame(0.05);
@@ -669,13 +692,13 @@ mod tests {
         rt.frame(0.);
         // It was taken by its knob, so it moves from where it is.
         while actions.try_recv().is_ok() {}
-        rt.pointer_move(x - 16., y);
+        rt.pointer_move(x, y + 20.);
         rt.frame(0.);
         expect_volume(&mut actions, 0.38, false);
         rt.frame(1.1);
         rt.frame(1.9);
         assert!(actions.is_empty(), "held for three seconds");
-        rt.pointer_up(x - 16., y);
+        rt.pointer_up(x, y + 20.);
         rt.frame(0.);
         expect_volume(&mut actions, 0.38, true);
         rt.frame(0.42);

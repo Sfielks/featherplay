@@ -108,9 +108,9 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
             .rfind(|(name, _)| *name == layer)
             .map_or(usize::MAX, |(_, at)| *at);
     }
-    // A tip or a note comes and goes over a large surface, which must not
-    // change its look for it.
-    let small = |key: &str| matches!(key, "tip" | "notice");
+    // A tip, a note or the volume comes and goes over a large surface, which
+    // must not change its look for it.
+    let small = |key: &str| matches!(key, "tip" | "notice" | "volume-capsule");
     let front = shown
         .iter()
         .max_by_key(|(at, n, key)| (!small(key), *at, *n));

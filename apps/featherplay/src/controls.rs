@@ -29,7 +29,7 @@ use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
 use rune::{El, LiveShape, Shape};
 
 use crate::State;
-use crate::ui::motion::{self, Followers, Swell};
+use crate::ui::motion::{self, Followers, Swell, Trail};
 use crate::ui::parts::slide::Slide;
 
 #[derive(Default)]
@@ -48,6 +48,12 @@ pub(crate) struct Controls {
     /// When the line moves on by a pixel.
     seek_due: Option<f64>,
     volume: Slide,
+    /// Its knob, on the way to a level that no hand holds it at.
+    level: Trail,
+    /// How far it is off: the speaker's waves, its cross and the hollow knob.
+    off: Swell,
+    /// How far a hand has taken the knob.
+    taken: Swell,
     volume_popup: volume::Popup,
     more_volume: Slide,
     silences: Vec<featherplay_controller::controller::Mark>,
@@ -76,8 +82,9 @@ pub(crate) struct Controls {
 #[derive(Clone, Copy, PartialEq)]
 struct Moves {
     play: f32,
-    /// The slider's size, and what it holds.
+    /// The capsule's size, and what it holds.
     volume: [f32; 2],
+    off: f32,
 }
 
 impl Controls {
@@ -85,6 +92,7 @@ impl Controls {
         Moves {
             play: self.play.value(),
             volume: self.volume_popup.opening().at(),
+            off: self.off.value(),
         }
     }
 
@@ -97,7 +105,7 @@ pub(crate) fn busy(s: &State) -> bool {
     s.controls.panel.is_some() || s.controls.scrub.is_some() || s.controls.volume_drag.is_some()
 }
 
-/// Escape gives a drag up, or else closes the volume's slider.
+/// Escape gives a drag up, or else closes the volume's capsule.
 pub(crate) fn let_go(s: &mut State, tx: &mut rune::Tx) -> bool {
     sliders::let_go(s) || volume::escape(s, tx)
 }
@@ -135,7 +143,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     if moves != was {
         s.controls.followers.at(&moves);
     }
-    if s.controls.play.moving() || s.controls.volume_popup.opening().moving() {
+    let c = &s.controls;
+    let volume =
+        c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();
+    if c.play.moving() || volume {
         tx.wake_after(std::time::Duration::ZERO);
     }
     dirty

@@ -43,6 +43,8 @@ pub(crate) struct Look {
     /// Play, and a switch that is on.
     pub solid: Color,
     pub on_solid: Color,
+    /// Text on a control that is as bright as the ink.
+    pub on_ink: Color,
     pub switch_off: Color,
     pub switch_knob: Color,
     /// What is still to come on a slider.
@@ -182,6 +184,14 @@ impl Look {
             })
             .unwrap_or(ink3);
         let end = if dark { Color::WHITE } else { Color::BLACK };
+        // A theme's solid button need not look like its ink. The ink can be
+        // read on every surface, and so a surface on the ink.
+        let floor = if t.high_contrast { 7. } else { 4.5 };
+        let on_ink = if contrast(base.on_solid, ink) >= floor {
+            base.on_solid
+        } else {
+            base.float
+        };
         Self {
             ground: base.ground,
             raised: base.raised,
@@ -202,6 +212,7 @@ impl Look {
             hover: over(a.hover),
             solid: base.solid,
             on_solid: base.on_solid,
+            on_ink,
             switch_off,
             switch_knob,
             rail,
@@ -419,6 +430,7 @@ mod tests {
             expect(3., "field edge", laid(ground, look.field_edge), ground);
         }
         expect(floor, "on solid", look.on_solid, look.solid);
+        expect(floor, "on ink", look.on_ink, look.ink);
         let l = &look.light;
         let worst = l.band.map_or(look.ground, |band| band.hardest());
         expect(4.5, "ink on the light", l.ink, laid(worst, look.tone));

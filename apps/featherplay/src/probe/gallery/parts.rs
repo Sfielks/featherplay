@@ -150,13 +150,15 @@ fn level<const N: usize>(s: &State, g: &Gallery, key: &str, kind: Kind, can: Can
     }
     let said = format!("{:.0} %", slide.at() * 100.);
     let over = kind == Kind::Volume && slide.pointer().is_some();
+    let number = format!("{:.0}", slide.at() * 100.);
     let (wide, inks) = match kind {
+        Kind::Level => (176., Inks::plain(&s.look)),
         Kind::Volume => (76., Inks::lit(&s.look)),
         Kind::Hue => (320., Inks::plain(&s.look)),
         _ => (148., Inks::plain(&s.look)),
     };
-    let (room, above) = if kind == Kind::Band {
-        ((32., wide), 0.)
+    let (room, above) = if matches!(kind, Kind::Band | Kind::Level) {
+        ((kind.height(), wide), 0.)
     } else {
         ((wide, 64.), 32.)
     };
@@ -176,6 +178,7 @@ fn level<const N: usize>(s: &State, g: &Gallery, key: &str, kind: Kind, can: Can
             slide,
             slide::Shown {
                 tip: over.then_some((said.as_str(), "")),
+                number: &number,
                 still: s.wheel.reduced.get(),
                 ..Default::default()
             },
@@ -530,6 +533,12 @@ pub(super) const ENTRIES: &[Entry] = &[
             }),
             shown("focus", KEYS, k(3), |key| {
                 level::<3>(s, g, key, Kind::Volume, Can::Yes)
+            }),
+            shown("capsule", REST, k(4), |key| {
+                level::<4>(s, g, key, Kind::Level, Can::Yes)
+            }),
+            shown("capsule, focus", KEYS, k(5), |key| {
+                level::<5>(s, g, key, Kind::Level, Can::Yes)
             }),
         ]
     }),

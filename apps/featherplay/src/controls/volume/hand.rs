@@ -1,13 +1,14 @@
-//! What the volume's button and its line do under a hand: when the line opens
-//! and closes, a drag that begins on the button, the keys, and what a reader
-//! is told. How it looks is in `volume`.
+//! What the volume's button and its capsule do under a hand: when the capsule
+//! opens and closes, a drag that begins on the button, the keys, and what a
+//! reader is told. How it looks is in `volume`.
 
 use std::cell::Cell;
 
-use rune::{Drag, El, Key, KeyEvent, Mods, Phase, Tx, WakeKey};
+use rune::{Cursor, Drag, El, Key, KeyEvent, Mods, Phase, Tx, WakeKey};
 
 use super::super::sliders;
 use crate::State;
+use crate::ui::motion::speed;
 use crate::ui::parts::opening::Opening;
 use crate::ui::parts::slide::Slid;
 
@@ -31,7 +32,7 @@ pub(super) const SLIDER: &str = "volume";
 #[derive(Default)]
 pub(crate) struct Popup {
     open: bool,
-    /// The pointer is on the button, and on the line.
+    /// The pointer is on the button, and on the slider.
     over: [bool; 2],
     /// The keyboard is there.
     within: [bool; 2],
@@ -51,7 +52,9 @@ pub(crate) struct Popup {
     /// Escape gives the button the focus back, which opens nothing.
     returns: bool,
     opening: Opening,
-    /// Where the button and the line are in the window. A narrow bar has none.
+    /// The percent that the last view showed.
+    told: u8,
+    /// Where the capsule is in the window. A narrow bar has none.
     place: Cell<Option<[f32; 4]>>,
 }
 
@@ -62,7 +65,7 @@ struct Held {
     along: Option<bool>,
     /// The level it was taken at.
     from: f32,
-    /// It opened the line by resting, so that letting go does nothing more.
+    /// It opened the capsule by resting, so that letting go does nothing more.
     rested: bool,
 }
 
@@ -72,7 +75,7 @@ impl Popup {
         self.open || self.opening.moving()
     }
 
-    pub(super) fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         self.open
     }
 
@@ -80,8 +83,7 @@ impl Popup {
         self.opening
     }
 
-    /// Where the button and the line are in the window: left, top, width and
-    /// height.
+    /// Where the capsule is in the window: left, top, width and height.
     pub(super) fn stands(&self, place: Option<[f32; 4]>) {
         self.place.set(place);
     }
@@ -108,7 +110,7 @@ impl Popup {
     }
 }
 
-/// Whether the bar has the line, and nothing else the hand or the window.
+/// Whether the bar has the volume, and nothing else the hand or the window.
 fn free(s: &State) -> bool {
     super::super::visible(s)
         && s.controls.volume_popup.place.get().is_some()
@@ -146,8 +148,8 @@ fn focus(s: &mut State, part: usize, on: bool, tx: &mut Tx) {
     tx.request_poll();
 }
 
-/// Escape. What a drag was doing has been given up before. A line that is only
-/// about to leave does not take the key from the page.
+/// Escape. What a drag was doing has been given up before. A capsule that is
+/// only about to leave does not take the key from the page.
 pub(crate) fn escape(s: &mut State, tx: &mut Tx) -> bool {
     let popup = &mut s.controls.volume_popup;
     let here = popup.tapped || popup.over != [false; 2] || popup.within != [false; 2];
@@ -179,8 +181,11 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let dragged = s.controls.volume.held();
     let pressed = s.rise.button.get();
     let reduced = s.wheel.reduced.get();
+    let (level, off) = sliders::shows(s);
+    let in_hand = s.controls.volume_drag.is_some();
     let popup = &mut s.controls.volume_popup;
-    let was = (popup.open, popup.shown());
+    let was = (popup.open, popup.shown(), popup.told);
+    popup.told = (level * 100.).round() as u8;
     let changed = std::mem::take(&mut popup.changed);
     if !free {
         popup.close();
@@ -222,7 +227,29 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         }
     }
     popup.opening.step(popup.open, now, reduced);
-    (popup.open, popup.shown()) != was
+    let dirty = (popup.open, popup.shown(), popup.told) != was;
+    // The knob goes to a new level, and it is there already when it comes into
+    // view or into a hand.
+    let from = s.controls.level.value();
+    let travels = was.1 && !in_hand && !reduced;
+    s.controls.level.step(level, speed::TOUCH, now, travels);
+    let at = s.controls.level.value();
+    let popup = &s.controls.volume_popup;
+    // Only ink moves here, so it does with reduced motion too.
+    s.controls.off.step(off, speed::MARK, now, popup.shown());
+    let [risen, _] = popup.opening.at();
+    let shown = popup.shown() && !reduced;
+    s.controls.taken.step(in_hand, speed::TOUCH, now, shown);
+    let taken = if reduced {
+        0.
+    } else {
+        s.controls.taken.value()
+    };
+    let posed = s.controls.volume.pose(risen, s.controls.off.value(), taken);
+    if posed || at != from {
+        s.controls.volume.set(at, &[]);
+    }
+    dirty
 }
 
 /// A mouse and a key mute. So does a finger, which cannot rest on the button:
@@ -296,7 +323,12 @@ fn drag(s: &mut State, drag: &mut Drag, tx: &mut Tx) {
 }
 
 pub(crate) fn button(s: &State, base: El) -> El {
-    // The line says more than a tip would.
+    let base = if s.controls.volume_drag.is_some() {
+        base.cursor(Cursor::Hidden)
+    } else {
+        base
+    };
+    // The capsule says more than a tip would.
     base.expanded(s.controls.volume_popup.open)
         .help("")
         .on_hover_change(|s: &mut State, inside, tx| hover(s, 0, inside, tx))
@@ -375,7 +407,7 @@ pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// The line's own box: it stays while the pointer or the keyboard is in it.
+/// The slider's own box: the capsule stays while the pointer or the keyboard is in it.
 pub(super) fn keeps_open(base: El) -> El {
     base.on_hover_change(|s: &mut State, inside, tx| hover(s, 1, inside, tx))
         .on_focus_within_change(|s: &mut State, within, tx| focus(s, 1, within, tx))

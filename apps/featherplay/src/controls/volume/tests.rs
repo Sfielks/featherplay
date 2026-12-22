@@ -1,4 +1,6 @@
-use rune::{Env, KeyEvent, Mods, Runtime, TouchPhase, WheelEvent, tooling::HeadlessScopeGuard};
+use rune::{
+    Cursor, Env, KeyEvent, Mods, Runtime, TouchPhase, WheelEvent, tooling::HeadlessScopeGuard,
+};
 
 use super::hand::{BUTTON, SLIDER};
 use super::*;
@@ -67,7 +69,8 @@ fn run(rt: &mut Runtime<State>, step: Do) {
         }
         Do::Grab(at) => {
             let [x, y, w, h] = rt.presented(SLIDER).unwrap().0;
-            let (x, y) = (x + 8. + at * (w - 16.), y + h * 0.5);
+            // Its lower end lies 10 above the foot, and the line is 140 long.
+            let (x, y) = (x + w * 0.5, y + h - 10. - at * 140.);
             rt.pointer_move(x, y);
             rt.pointer_down(x, y);
         }
@@ -81,7 +84,7 @@ fn run(rt: &mut Runtime<State>, step: Do) {
 }
 
 #[test]
-fn the_line_opens_stays_and_closes_by_what_the_hand_does() {
+fn the_capsule_opens_stays_and_closes_by_what_the_hand_does() {
     use Do::{Away, Beside, Finger, Focus, Grab, LetGo, Over, Press, Pull, Wait, Wheel};
     const UP: Do = Do::Key(|| rune::Key::Up.into());
     const SMALL: Do = Do::Key(|| KeyEvent {
@@ -100,7 +103,7 @@ fn the_line_opens_stays_and_closes_by_what_the_hand_does() {
         (u8, bool),
         Option<&'static str>,
     );
-    // What the hand does, whether the line is open after it, the level that
+    // What the hand does, whether the capsule is open after it, the level that
     // shows and whether it is muted, and what has the focus.
     #[rustfmt::skip]
     let cases: &[Case] = &[
@@ -137,6 +140,9 @@ fn the_line_opens_stays_and_closes_by_what_the_hand_does() {
         assert_eq!(s.controls.volume_popup.open(), open, "{what}");
         let shows = (sliders::kept(s) * 100.).round() as u8;
         assert_eq!((shows, sliders::muted(s)), level, "{what}");
+        // No pointer lies over the number while a hand moves it.
+        let hidden = rt.cursor() == Cursor::Hidden;
+        assert_eq!(hidden, s.controls.volume_drag.is_some(), "{what}");
         if focus.is_some() {
             assert_eq!(rt.presented_focus_key(), focus, "{what}");
         }
@@ -144,9 +150,10 @@ fn the_line_opens_stays_and_closes_by_what_the_hand_does() {
 }
 
 /// There is a view when it starts, when it turns and when it has gone. The
-/// frames between them only move what the last view drew.
+/// frames between them only move what the last view drew. The number is at a
+/// new level at once, and the knob on its way there.
 #[test]
-fn the_line_moves_without_a_new_view() {
+fn the_capsule_moves_without_a_new_view() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window();
     let views = |rt: &mut Runtime<State>, frames: usize| {
@@ -171,17 +178,32 @@ fn the_line_moves_without_a_new_view() {
     let half = rt.state.controls.volume_popup.opening().at()[0];
     assert!(half > 0.1 && half < 0.99, "{half}");
     assert_eq!(rt.presented(SLIDER).unwrap().0, line);
-    // Nothing of it is drawn on the button.
-    let end = |[x, _, width, _]: [f32; 4]| x + width;
-    let drawn = rt
-        .elements()
-        .into_iter()
-        .filter(|e| e.path.contains(SLIDER));
-    assert!(drawn.map(|e| end(e.rect)).all(|x| x <= end(line) + 0.5));
     rt.key(rune::Key::Escape.into());
     rt.frame(0.);
     assert_eq!(views(&mut rt, 3), 0);
     assert!(rt.state.controls.volume_popup.opening().at()[0] < half);
     assert!(views(&mut rt, 30) <= 1);
     assert!(rt.find(SLIDER).is_none());
+
+    run(&mut rt, Do::Over);
+    run(&mut rt, Do::Wait(0.6));
+    // The wheel leads to 55 in its own time.
+    let (x, y) = rt.find(BUTTON).unwrap();
+    rt.wheel_event(WheelEvent::new(0., 60.).ticks(Some(1.)).at(x, y));
+    rt.frame(1. / 60.);
+    let elements = rt.elements();
+    let mut told = elements.iter().filter(|e| e.path.contains(SLIDER));
+    assert!(told.any(|e| e.text.as_deref() == Some("55")));
+    let knob = rt.state.controls.level.value();
+    assert!(knob < 0.54, "{knob}");
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.state.controls.level.value(), sliders::level(&rt.state));
+    // Mute crosses over in the same view. The knob stays.
+    run(&mut rt, Do::Press);
+    assert_eq!(views(&mut rt, 2), 0);
+    let off = rt.state.controls.off.value();
+    assert!(off > 0. && off < 1., "{off}");
+    assert_eq!(rt.state.controls.level.value(), sliders::kept(&rt.state));
 }
