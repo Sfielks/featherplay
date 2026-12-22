@@ -342,6 +342,8 @@ mod input_regressions;
 #[cfg(test)]
 mod interactions;
 #[cfg(test)]
+mod journeys;
+#[cfg(test)]
 mod motion;
 #[cfg(test)]
 mod presses;
