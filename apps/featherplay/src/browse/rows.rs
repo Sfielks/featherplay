@@ -874,12 +874,8 @@ mod tests {
     }
 
     #[test]
-    fn song_row_history_gestures() {
+    fn songs_in_history_and_stats_take_every_gesture() {
         song_gestures("history");
-    }
-
-    #[test]
-    fn song_row_top_songs_gestures() {
         song_gestures("stats");
     }
 

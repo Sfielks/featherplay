@@ -251,7 +251,7 @@ fn mouse_navigation_consumes_both_edges_but_only_moves_on_release() {
 }
 
 #[test]
-fn window_shortcuts_ignore_extra_modifiers() {
+fn window_shortcuts_ignore_extra_modifiers_and_auto_repeat() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window("home");
     let extra = if cfg!(target_os = "macos") {
@@ -268,12 +268,6 @@ fn window_shortcuts_ignore_extra_modifiers() {
             assert!(!crate::mini::is_open(&rt.state), "opened with {modifier:?}");
         }
     }
-}
-
-#[test]
-fn window_shortcuts_ignore_auto_repeat() {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window("home");
     rt.repeat_key(command('q'));
     rt.key(command('m'));
     rt.repeat_key(command('m'));

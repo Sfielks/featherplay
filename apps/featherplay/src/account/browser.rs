@@ -1085,74 +1085,33 @@ mod firefox_proxy_tests {
     fn http_and_socks_keep_manual_prefs_without_pac() {
         let profile = Path::new("/tmp/signin-manual");
 
-        let http = custom_proxy("http://127.0.0.1:8080");
-        let cfg = firefox_proxy_config(&http, profile).expect("http config");
-        assert_eq!(cfg.pac, None);
-        assert!(cfg.prefs.contains("user_pref(\"network.proxy.type\", 1);"));
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.http\", \"127.0.0.1\");")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.http_port\", 8080);")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.ssl\", \"127.0.0.1\");")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.ssl_port\", 8080);")
-        );
-
-        let socks4 = custom_proxy("socks4://127.0.0.1:1080");
-        let cfg = firefox_proxy_config(&socks4, profile).expect("socks4 config");
-        assert_eq!(cfg.pac, None);
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_version\", 4);")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_remote_dns\", false);")
-        );
-
-        let socks4a = custom_proxy("socks4a://proxy.example:1080");
-        let cfg = firefox_proxy_config(&socks4a, profile).expect("socks4a config");
-        assert_eq!(cfg.pac, None);
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_version\", 4);")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_remote_dns\", true);")
-        );
-
-        let socks5 = custom_proxy("socks5://[::1]:1080");
-        let cfg = firefox_proxy_config(&socks5, profile).expect("socks5 config");
-        assert_eq!(cfg.pac, None);
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks\", \"::1\");")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_version\", 5);")
-        );
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_remote_dns\", false);")
-        );
-
-        let socks5h = custom_proxy("socks5h://proxy.example:1080");
-        let cfg = firefox_proxy_config(&socks5h, profile).expect("socks5h config");
-        assert_eq!(cfg.pac, None);
-        assert!(
-            cfg.prefs
-                .contains("user_pref(\"network.proxy.socks_remote_dns\", true);")
-        );
+        let http = [
+            r#"proxy.http", "127.0.0.1""#,
+            r#"proxy.http_port", 8080"#,
+            r#"proxy.ssl", "127.0.0.1""#,
+            r#"proxy.ssl_port", 8080"#,
+        ];
+        let v4 = r#"proxy.socks_version", 4"#;
+        let v5 = r#"proxy.socks_version", 5"#;
+        let here = r#"proxy.socks_remote_dns", false"#;
+        let there = r#"proxy.socks_remote_dns", true"#;
+        let ipv6 = r#"proxy.socks", "::1""#;
+        for (address, prefs) in [
+            ("http://127.0.0.1:8080", &http[..]),
+            ("socks4://127.0.0.1:1080", &[v4, here]),
+            ("socks4a://proxy.example:1080", &[v4, there]),
+            ("socks5://[::1]:1080", &[ipv6, v5, here]),
+            ("socks5h://[::1]:1080", &[ipv6, v5, there]),
+        ] {
+            let cfg = firefox_proxy_config(&custom_proxy(address), profile).expect(address);
+            assert_eq!(cfg.pac, None, "{address}");
+            for pref in [r#"proxy.type", 1"#].iter().chain(prefs) {
+                let line = format!("user_pref(\"network.{pref});");
+                assert!(cfg.prefs.contains(&line), "{address}: no {line}");
+            }
+        }
+        let auth = custom_proxy("socks5://user:secret@127.0.0.1:1080");
+        assert_eq!(firefox_proxy_prefs(&auth), None);
     }
 
     #[test]

@@ -240,7 +240,10 @@ holds the inputs that once failed, so they run first every time; commit it with 
 For a window test, follow `apps/featherplay/src/probe/interactions.rs`. Find controls by
 role and translated label. Scope a repeated label to a stable key, such as `player-bar`.
 Advance frames while waiting for the controller and decoder, which use wall time.
-Fail with the page, focus and player state if the deadline expires.
+Fail with the page, focus and player state if the deadline expires. Step with
+`rt.step_headless` where a test only reads the tree: it does all that `rt.frame` does but
+paint, in half the time or less. While something loads, step by 0, so that a slow machine
+doesn't use up a movement.
 
 To check what a transition really draws, use `apps/featherplay/src/probe/glass.rs`. It
 steps the window frame by frame offscreen and reads back the pixels, with frosted glass
@@ -264,9 +267,9 @@ frame between its places. The library is still in the tree under the song, so `r
 finds its controls there: Back on the song is `song-back`. A shortcut that acts on the
 library's page has to ask `State::library_live`, or it changes a page nobody sees.
 `probe::switches` goes between every pair of main views and opens the menus, dialogs and
-notes. It fails when an old view stays in the tree, or when an element could move without a
-name. `ui/motion/checks.rs` fails when a native window's view does not end in
-`motion::still`.
+notes. It fails when an old view stays in the tree, when an element could move without a
+name, or when the window is not at rest after 90 frames. `ui/motion/checks.rs` lists the
+native windows and fails when the view of one does not end in `motion::still`.
 
 When something large has to move, keep a `motion::Motion` in the state, step it from `poll`
 and ask for the next frame while it is moving. Lay the view out for where the movement ends,

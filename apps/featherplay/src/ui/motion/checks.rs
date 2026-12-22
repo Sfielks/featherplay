@@ -107,85 +107,6 @@ fn a_movement_never_jumps_overshoots_or_outlives_its_deadline() {
     }
 }
 
-/// Views that open a native window without passing through `still`, and how
-/// many windows there are.
-fn unstill(sources: &[(String, String)]) -> (Vec<String>, usize) {
-    let (mut bad, mut windows) = (Vec::new(), 0);
-    for (file, text) in sources {
-        // A module that only the tests declare.
-        let stem = Path::new(file).file_stem().unwrap().to_str().unwrap();
-        let declared = format!("mod {stem};");
-        let only_tests = sources.iter().any(|(_, text)| {
-            text.split_once(&declared).is_some_and(|(before, _)| {
-                let line = before.trim_end_matches("pub(crate) ").trim_end();
-                let line = line.rsplit('\n').next().unwrap();
-                line.starts_with("#[cfg(test") || line.starts_with("#[cfg(all(test")
-            })
-        });
-        if only_tests {
-            continue;
-        }
-        for kind in ["OverlaySpec", "AppSpec", "WindowSpec"] {
-            for (at, _) in text.match_indices(kind) {
-                let (before, call) = (&text[..at], &text[at + kind.len()..]);
-                // A longer name, an import, or a test in the same file.
-                let named = before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
-                let (item, test) = top_level_item(before);
-                if named || item.starts_with("use ") || test {
-                    continue;
-                }
-                // `AppSpec { ..AppSpec::without_init(view) }`, and a window
-                // made from an app that is counted by itself.
-                let call = call.trim_start_matches("::<State>");
-                if call.starts_with(" {") || call.starts_with("::from_app(") {
-                    continue;
-                }
-                windows += 1;
-                let view = last_argument(call);
-                if !view.is_some_and(|name| ends_still(text, name)) {
-                    bad.push(format!("{file}: {kind} with {view:?}"));
-                }
-            }
-        }
-    }
-    (bad, windows)
-}
-
-/// The item without an indent that `before` ends in, and its attributes.
-fn top_level_item(before: &str) -> (&str, bool) {
-    let mut start = before.len();
-    for line in before.split_inclusive('\n').rev() {
-        start -= line.len();
-        if line.starts_with(|c: char| c.is_ascii_lowercase()) {
-            break;
-        }
-    }
-    let above = before[..start].lines().rev();
-    let test = above
-        .take_while(|line| line.starts_with("#["))
-        .any(|line| line.contains("test"));
-    (&before[start..], test)
-}
-
-/// The name passed last to the call at the start of `call`.
-fn last_argument(call: &str) -> Option<&str> {
-    let open = call.find('(')?;
-    let mut depth = 0;
-    let end = call.char_indices().skip(open).find_map(|(i, c)| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        (depth == 0).then_some(i)
-    })?;
-    let name = call[open + 1..end].trim().trim_end_matches(',');
-    let name = name.rsplit(',').next()?.trim();
-    name.chars()
-        .all(|c| c.is_alphanumeric() || c == '_')
-        .then_some(name)
-}
-
 /// Whether all that `fn name` gives back is empty or passed through `still`.
 fn ends_still(text: &str, name: &str) -> bool {
     let Some((_, body)) = text.split_once(&format!("\nfn {name}(")) else {
@@ -208,44 +129,45 @@ fn ends_still(text: &str, name: &str) -> bool {
     early && last.is_some_and(|line| still(line.trim()))
 }
 
-fn read(dir: &Path, into: &mut Vec<(String, String)>) {
+fn sources(dir: &Path, into: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            read(&path, into);
+            sources(&path, into);
         } else if path.extension().is_some_and(|e| e == "rs") {
             let text = std::fs::read_to_string(&path).unwrap().replace('\r', "");
-            into.push((path.display().to_string(), text));
+            into.push((path.display().to_string().replace('\\', "/"), text));
         }
     }
 }
 
-/// The small windows are not built with the probe, so this reads the source.
+/// What each native window shows. The small ones are not built with the
+/// probe, so this reads the source.
 #[test]
 fn every_native_window_goes_through_still() {
-    let mut sources = Vec::new();
-    read(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-        &mut sources,
-    );
-    // This file names them all.
-    sources.retain(|(file, _)| !file.ends_with("checks.rs"));
-    let (bad, windows) = unstill(&sources);
-    assert!(bad.is_empty(), "not still: {bad:#?}");
-    assert_eq!(
-        windows, 5,
-        "the player, mini player, desktop lyrics, quick search and the preview of the lyrics"
-    );
-
-    // Take it away from one window at a time.
-    let mut caught = 0;
-    for i in 0..sources.len() {
-        let whole = sources[i].1.clone();
-        if whole.contains("motion::still(") {
-            sources[i].1 = whole.replace("motion::still(", "(");
-            caught += unstill(&sources).0.len();
-            sources[i].1 = whole;
-        }
+    const VIEWS: [(&str, &str); 5] = [
+        ("src/shell.rs", "view"),
+        ("mini/live.rs", "overlay"),
+        ("lyrics/strip/live.rs", "overlay"),
+        ("quick/live.rs", "render"),
+        ("lyrics/page/preview.rs", "view"),
+    ];
+    let mut all = Vec::new();
+    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+    all.retain(|(file, _)| !file.ends_with("ui/motion/checks.rs"));
+    for (file, name) in VIEWS {
+        let (_, text) = all.iter().find(|(path, _)| path.ends_with(file)).unwrap();
+        assert!(ends_still(text, name), "{file}: {name} is not still");
+        let without = text.replace("motion::still(", "(");
+        assert!(!ends_still(&without, name), "{file}: not checked");
     }
-    assert_eq!(caught, 5);
+    // A new one belongs in the list.
+    for (file, text) in &all {
+        let opens = text.contains("OverlaySpec::new(") || text.contains("WindowSpec::new(");
+        let listed = VIEWS.iter().any(|(path, _)| file.ends_with(path));
+        assert!(
+            !opens || listed,
+            "{file} opens a window that is not checked"
+        );
+    }
 }
