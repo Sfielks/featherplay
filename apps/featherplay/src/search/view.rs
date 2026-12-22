@@ -1,13 +1,86 @@
 use featherplay_core::text::plain;
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, Cursor, Edge, El, Family, Key, KeyEvent, SelectionStyle, Span, Spring, TextEdit,
-    TextStyle, Transition, Tx, col, el, row, text_input,
+    Align, Color, Cursor, Edge, El, Family, Key, KeyEvent, Mods, SelectionStyle, Span, Spring,
+    TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
 };
 
 use super::{current, dismiss, edited, pick, query, submit};
 use crate::ui::{Icon, Theme, body, face, hit, line, motion, muted, scroll, target, title};
 use crate::{Page, State};
+
+const FIT: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"search  "));
+
+#[derive(Default)]
+pub(super) struct Surface {
+    // At most the last visible height is held while a query is being edited.
+    height: std::cell::Cell<f32>,
+    fit_at: Option<f64>,
+    reveal: motion::Swell,
+    ink: motion::Followers<f32>,
+}
+
+impl Surface {
+    pub(super) fn reset(&mut self) {
+        self.fit_at = None;
+        self.height.set(0.);
+    }
+
+    fn typed(&mut self, now: f64) {
+        self.fit_at = Some(now + 0.4);
+    }
+
+    fn fit(&self, desired: f32, room: f32) -> f32 {
+        let held = if self.fit_at.is_some() {
+            self.height.get()
+        } else {
+            0.
+        };
+        let height = desired.max(held).min(room.max(0.));
+        self.height.set(height);
+        height
+    }
+
+    pub(super) fn poll(&mut self, tx: &mut Tx, desired: Option<f32>, reduced: bool) -> bool {
+        let open = desired.is_some();
+        let speed = if open {
+            motion::speed::REVEAL
+        } else {
+            motion::speed::CLOSE
+        };
+        let before = self.reveal.value();
+        self.reveal.step(open, speed, tx.clock(), !reduced);
+        if self.reveal.value() != before {
+            self.ink.at(&self.reveal.value());
+        }
+        if self.reveal.moving() {
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        let Some(desired) = desired else {
+            tx.cancel_wake(FIT);
+            self.reset();
+            return false;
+        };
+        let Some(at) = self.fit_at else {
+            tx.cancel_wake(FIT);
+            return false;
+        };
+        if desired >= self.height.get() {
+            // A later answer may still arrive before the typing pause ends.
+            tx.cancel_wake(FIT);
+        } else if at > tx.clock() {
+            tx.wake_at_key(FIT, at);
+        } else {
+            self.fit_at = None;
+            tx.cancel_wake(FIT);
+            if !reduced {
+                tx.animated();
+            }
+            return true;
+        }
+        false
+    }
+}
 
 fn clear(s: &mut State, tx: &mut Tx) {
     dismiss(s);
@@ -16,7 +89,14 @@ fn clear(s: &mut State, tx: &mut Tx) {
 }
 
 fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if !event.mods.is_empty() || s.search.edit.is_composing() {
+    if s.search.edit.is_composing() {
+        return false;
+    }
+    if event.key == Key::Enter && event.mods == Mods::CMD && !s.search.shown.results.is_empty() {
+        super::play(s, 0, tx);
+        return true;
+    }
+    if !event.mods.is_empty() {
         return false;
     }
     match event.key {
@@ -30,6 +110,11 @@ fn input_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
                 if let Some(i) = s.search.selected {
                     tx.scroll_into_view(row_key(s, i));
                 }
+            }
+        }
+        Key::Delete if s.search.edit.text.is_empty() && s.search.selected.is_some() => {
+            if let Some(i) = s.search.selected {
+                s.search.forget(i);
             }
         }
         Key::Escape => {
@@ -63,7 +148,10 @@ pub(crate) fn field(s: &State, width: f32) -> El {
                 }
                 true
             })
-            .on_input_change(|s: &mut State, _| edited(s))
+            .on_input_change(|s: &mut State, tx| {
+                s.search.surface.typed(tx.clock());
+                edited(s);
+            })
             .on_input_key(input_key)
             .on_focus_change(|s: &mut State, focused, _| {
                 if !focused {
@@ -103,17 +191,17 @@ pub(crate) fn search_box(
     } else {
         ("search", "search-focus", "search-clear", s.tr("Search"))
     };
-    let hint = if settings || width < 360. {
+    let hint = if settings || width < 380. {
         label.clone()
     } else {
-        s.tr("Search songs, albums, artists, playlists")
+        s.tr("Search songs, albums, artists")
     };
     let face_name = if cfg!(windows) {
         "Segoe UI Variable Text"
     } else {
         "Inter"
     };
-    let style = TextStyle::new(14., 400.)
+    let style = TextStyle::new(14., if settings { 400. } else { 500. })
         .family(Family::Named(face_name))
         .lh(21.);
     let input = text_input(edit, style)
@@ -135,7 +223,10 @@ pub(crate) fn search_box(
         )
         // Leave the first letter just clear of the caret.
         .placeholder(format!(" {hint}"), quiet(t));
-    let fill = if t.themed || !t.dark {
+    let open = !settings && visible(s);
+    let fill = if open {
+        t.panel
+    } else if !settings || t.themed || !t.dark {
         t.raised
     } else {
         Color::srgb(0x262626)
@@ -151,31 +242,44 @@ pub(crate) fn search_box(
         t.overlay(0.251, 0.22)
     };
     let response = motion::fade(motion::HOVER);
+    let corners = if settings {
+        [18.; 4]
+    } else if open {
+        [14., 14., 0., 0.]
+    } else {
+        [11.; 4]
+    };
     let mut rim = el()
         .absolute(0., 0.)
         .size(width, 36.)
-        .radius(18.)
+        .corners(corners)
         .border(1., edge);
     let mut icon = Icon::Search.element(20., quiet(t));
     if edit.focused {
-        rim = rim.border(1.5, t.accent);
+        if settings || t.high_contrast {
+            rim = rim.border(1.5, t.accent);
+        } else if !open {
+            rim = rim.border(1., t.dim);
+        }
         icon = icon.color(t.text);
     } else if !t.hover_held {
         rim = rim.group_border(hover);
         icon = icon.group_color(t.dim);
     }
+    if !settings && width >= 360. {
+        icon = row().size(40., 36.).center().child(icon);
+    }
     let mut bar = row()
         .key(focus_key)
         .size(width, 36.)
         .min_w(0.)
-        .pl(16.)
-        .gap(12.)
-        .radius(18.)
+        .pl(if !settings && width < 360. { 10. } else { 16. })
+        .gap(if !settings && width < 360. { 8. } else { 12. })
+        .corners(corners)
         .center_y()
         .fill(fill)
         .hover_group_pointer()
         .hover_motion(response, response)
-        .focus_within_ring(2., 0., t.accent.alpha(0.32))
         .cursor(Cursor::Text)
         .preserve_focus_on_press(true)
         .on_press(move |_: &mut State, tx: &mut Tx| tx.focus(key, false))
@@ -184,6 +288,9 @@ pub(crate) fn search_box(
         .child(rim)
         .child(icon)
         .child(configure(input));
+    if settings || t.high_contrast {
+        bar = bar.focus_within_ring(2., 0., t.accent.alpha(0.32));
+    }
     // Keep the focused editor's trailing inset at 44 px through letter one.
     if !edit.text.is_empty() {
         let label = s.tr("Clear search");
@@ -197,7 +304,13 @@ pub(crate) fn search_box(
             .help(t.tooltip(&label))
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
         bar = bar.child(motion::clear(button));
-    } else if width >= 400. && !edit.focused {
+    } else if !settings && width >= 380. && !edit.focused {
+        let hint = keycap(t, &s.tr("Ctrl K"), false)
+            .key("search-shortcut")
+            .absolute(width - 62., 7.)
+            .w(50.);
+        return bar.pr(68.).child(motion::clear(hint));
+    } else if settings && width >= 400. && !edit.focused {
         let caps = row()
             .gap(4.)
             .a11y_hidden()
@@ -217,6 +330,26 @@ pub(crate) fn search_box(
     bar.pr(44.)
 }
 
+pub(super) fn visible(s: &State) -> bool {
+    s.search.count() > 0 && s.search.edit.focused && current(s)
+}
+
+fn keycap(t: &Theme, text: &str, primary: bool) -> El {
+    row()
+        .h(22.)
+        .px(7.)
+        .center()
+        .radius(5.)
+        .a11y_hidden()
+        .fill(if primary { t.solid } else { t.hover })
+        .child(line(
+            text,
+            12.,
+            600.,
+            if primary { t.on_solid } else { t.dim },
+        ))
+}
+
 fn row_key(s: &State, index: usize) -> String {
     format!("suggestion-{}-{index}", s.search.revision)
 }
@@ -224,35 +357,29 @@ fn row_key(s: &State, index: usize) -> String {
 fn option(s: &State, index: usize, label: &str, height: f32) -> El {
     let t = &s.theme;
     let revision = s.search.revision;
-    let selected = s.search.selected == Some(index);
-    // The pointer and the arrow keys move one highlight. A stationary
-    // pointer must not leave a second row lit after a keyboard step.
-    let row = target(t, &row_key(s, index), label)
+    target(t, &row_key(s, index), label)
         .w_full()
         .h(height)
-        .pl(8.)
-        .pr(12.)
+        .px(8.)
         .gap(12.)
-        .radius(10.)
-        .motion(Spring::new(0.1, 0.))
-        .fill(if selected {
-            t.hover
-        } else {
-            Color::TRANSPARENT
-        })
+        .radius(9.)
         .press_fill(t.pressed())
         .role("option")
-        .a11y_selected(selected)
+        .a11y_selected(s.search.active() == Some(index))
         .tab_index(-1)
         .keyboard_focus_only()
         .preserve_focus_on_press(true)
-        .on_hover_change(move |s: &mut State, inside, _| {
-            if revision != s.search.revision {
-                return;
-            }
-            if inside && !s.wheel.held() {
+        // Merely replacing rows under a stationary pointer must not steal Enter.
+        .on_pointer_move_local(move |s: &mut State, _, tx| {
+            if revision == s.search.revision && !s.wheel.held() && s.search.selected != Some(index)
+            {
                 s.search.selected = Some(index);
-            } else if s.search.selected == Some(index) {
+            } else {
+                tx.live_only();
+            }
+        })
+        .on_hover_change(move |s: &mut State, inside, _| {
+            if !inside && revision == s.search.revision && s.search.selected == Some(index) {
                 s.search.selected = None;
             }
         })
@@ -260,29 +387,165 @@ fn option(s: &State, index: usize, label: &str, height: f32) -> El {
             if revision == s.search.revision {
                 pick(s, index, tx);
             }
-        });
-    motion::press(row, 0.99)
+        })
 }
 
-pub(crate) fn overlay(s: &State, width: f32, room: f32) -> Option<El> {
-    let search = &s.search;
-    if search.count() == 0 || !search.edit.focused || !current(s) {
+fn icon(s: &State, glyph: Icon) -> El {
+    row()
+        .size(40., 40.)
+        .center()
+        .child(glyph.element(18., s.theme.dim))
+}
+
+fn result(s: &State, index: usize) -> El {
+    let t = &s.theme;
+    let r = &s.search.shown.results[index];
+    let (name, image) = match &r.item {
+        HomeItem::Track(track) => (track.display_title(), s.cover(track, 40.)),
+        HomeItem::Album(a) => (
+            a.title.as_str().into(),
+            s.image(a.thumbnail.as_deref(), 40.),
+        ),
+        HomeItem::Artist(a) => (
+            a.name.as_str().into(),
+            s.image(a.thumbnail.as_deref(), 40.).radius(20.),
+        ),
+        HomeItem::Playlist(p) => (
+            p.title.as_str().into(),
+            s.image(p.thumbnail.as_deref(), 40.),
+        ),
+    };
+    let label = if r.subtitle.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}, {}", r.subtitle)
+    };
+    let (size, leading) = if index == 0 { (17., 24.) } else { (14., 20.) };
+    let mut details = col().grow(1.).min_w(0.).child(
+        title(t, &name, size)
+            .font(
+                TextStyle::new(size, 650.)
+                    .family(Family::Named("Manrope"))
+                    .lh(leading),
+            )
+            .w_full()
+            .help_when_truncated(name.as_ref()),
+    );
+    if !r.subtitle.is_empty() {
+        details = details.child(
+            muted(t, &r.subtitle)
+                .w_full()
+                .help_when_truncated(&r.subtitle),
+        );
+    }
+    let mut item = option(s, index, &label, 56.).child(image).child(details);
+    if index == 0 {
+        let revision = s.search.revision;
+        let label = s.tr("Play {}").replace("{}", &name);
+        item = item.child(
+            target(t, "search-play", &label)
+                .size(36., 36.)
+                .radius(18.)
+                .center()
+                .fill(t.solid)
+                .hover(t.solid.alpha(0.9))
+                .press(t.solid.alpha(0.75))
+                .preserve_focus_on_press(true)
+                .keyboard_focus_only()
+                .help(t.tooltip(&s.tr("Ctrl+Enter")))
+                .on_press(move |s: &mut State, tx: &mut Tx| {
+                    if s.search.revision == revision {
+                        super::play(s, 0, tx);
+                    }
+                })
+                .child(Icon::Play.element(18., t.on_solid)),
+        );
+    }
+    item
+}
+
+fn completion(s: &State, i: usize, index: usize) -> El {
+    let t = &s.theme;
+    let q = &s.search.shown.queries[i];
+    let glyph = if q.history {
+        Icon::History
+    } else {
+        Icon::Search
+    };
+    let mut text = body(t, &q.text)
+        .min_w(0.)
+        .grow(1.)
+        .help_when_truncated(&q.text);
+    if q.typed > 0
+        && q.typed < q.text.len()
+        && q.text.is_char_boundary(q.typed)
+        && plain(&q.text) == q.text
+    {
+        text = text
+            .color(t.dim)
+            .spans(vec![Span::new(q.typed, q.text.len()).bold().color(t.text)]);
+    }
+    let mut item = option(s, index, &q.text, 40.)
+        .child(icon(s, glyph))
+        .child(text);
+    if s.search.edit.text.is_empty() {
+        let revision = s.search.revision;
+        let label = s.tr("Remove {} from searches").replace("{}", &q.text);
+        item = item.child(
+            hit(t, &format!("forget-{revision}-{i}"), &label)
+                .size(28., 28.)
+                .center()
+                .keyboard_focus_only()
+                .preserve_focus_on_press(true)
+                .on_press(move |s: &mut State| {
+                    if s.search.revision == revision {
+                        s.search.forget(i);
+                    }
+                })
+                .child(Icon::Close.element(16., t.dim)),
+        );
+    }
+    item
+}
+
+fn header_height(search: &super::Search) -> f32 {
+    if search.shown_for.is_empty() {
+        34.
+    } else if search.unavailable || search.count() == 1 {
+        40.
+    } else {
+        0.
+    }
+}
+
+pub(super) fn list_height(search: &super::Search) -> f32 {
+    let large = search.shown.results.len() + search.settings.len();
+    header_height(search)
+        + 16.
+        + large as f32 * 56.
+        + (search.count() - large) as f32 * 40.
+        + if large > 0 { 16. } else { 0. }
+}
+
+pub(crate) fn overlay(s: &State, width: f32, room: f32, narrow: bool) -> Option<El> {
+    if !visible(s) {
         return None;
     }
     let t = &s.theme;
+    let search = &s.search;
     let music = &search.shown;
-    let recent = search.edit.text.trim().is_empty();
+    let recent = search.shown_for.is_empty();
+    let reduced = s.wheel.reduced.get();
     let mut items = scroll(&format!("suggestions-{}", search.revision))
         .role("listbox")
         .label(s.tr("Search suggestions"))
         .preserve_focus_on_press(true);
-    let mut height = 0_f32;
+    let mut height = header_height(search);
     if recent {
         let revision = search.revision;
-        height += 34.;
         items = items.child(
             row()
-                .h(34.)
+                .h(height)
                 .center_y()
                 .px(10.)
                 .child(muted(t, &s.tr("Searches")).grow(1.))
@@ -301,148 +564,146 @@ pub(crate) fn overlay(s: &State, width: f32, room: f32) -> Option<El> {
                         }),
                 ),
         );
-    }
-    for (i, q) in music.queries.iter().enumerate() {
-        let icon = if q.history {
-            Icon::History
+    } else if height > 0. {
+        let status = if search.unavailable {
+            s.tr("Suggestions unavailable")
+        } else if search.pending {
+            s.tr("Searching…")
         } else {
-            Icon::Search
+            s.tr("No suggestions found")
         };
-        let mut text = body(t, &q.text)
-            .min_w(0.)
-            .grow(1.)
-            .help_when_truncated(&q.text);
-        if q.typed > 0 && q.text.is_char_boundary(q.typed) && plain(&q.text) == q.text {
-            text = text.spans(vec![Span::new(0, q.typed).bold()]);
-        }
-        items = items.child(
-            option(s, i, &q.text, 40.)
-                .child(icon.element(
-                    20.,
-                    if search.selected == Some(i) {
-                        t.text
-                    } else {
-                        quiet(t)
-                    },
-                ))
-                .child(text),
-        );
-        height += 40.;
+        items = items.child(row().h(height).center_y().px(12.).child(muted(t, &status)));
     }
-    if !music.queries.is_empty() && !music.results.is_empty() {
-        items = items.child(divider(s));
-        height += 9.;
-    }
-    for (i, r) in music.results.iter().enumerate() {
-        let (name, image) = match &r.item {
-            HomeItem::Track(track) => (track.display_title(), s.cover(track, 40.)),
-            HomeItem::Album(a) => (
-                a.title.as_str().into(),
-                s.image(a.thumbnail.as_deref(), 40.),
-            ),
-            HomeItem::Artist(a) => (
-                a.name.as_str().into(),
-                s.image(a.thumbnail.as_deref(), 40.).radius(20.),
-            ),
-            HomeItem::Playlist(p) => (
-                p.title.as_str().into(),
-                s.image(p.thumbnail.as_deref(), 40.),
-            ),
-        };
-        let label = if r.subtitle.is_empty() {
-            name.to_string()
-        } else {
-            format!("{name}, {}", r.subtitle)
-        };
-        let mut details = col().grow(1.).min_w(0.).gap(2.).child(
-            title(t, &name, 14.)
-                .w_full()
-                .help_when_truncated(name.as_ref()),
-        );
-        if !r.subtitle.is_empty() {
-            details = details.child(
-                line(&plain(&r.subtitle), 12., 400., quiet(t))
+    let playable = music.results.len();
+    let queries = playable + search.settings.len();
+    let mut rows = Vec::with_capacity(search.count());
+    let surface = &search.surface;
+    surface.ink.clear();
+    let panel_height = surface.fit(list_height(search), room);
+    let mut mark = None;
+    for i in 0..search.count() {
+        if i == queries && i > 0 {
+            rows.push(
+                row()
+                    .h(16.)
                     .w_full()
-                    .help_when_truncated(&r.subtitle),
+                    .center_y()
+                    .px(8.)
+                    .child(el().w_full().h(1.).fill(t.border)),
             );
+            height += 16.;
         }
-        items = items.child(
-            option(s, music.queries.len() + i, &label, 56.)
-                .child(image)
-                .child(details),
-        );
-        height += 56.;
-    }
-    if !search.settings.is_empty() && height > 0. {
-        items = items.child(divider(s));
-        height += 9.;
-    }
-    for (i, name) in search.settings.iter().enumerate() {
-        let index = music.queries.len() + music.results.len() + i;
-        items = items.child(
-            option(s, index, name, 56.)
-                .child(
-                    row()
-                        .size(40., 40.)
-                        .center()
-                        .radius(10.)
-                        .fill(t.selected())
-                        .border(1., t.border)
-                        .child(Icon::Settings.element(
-                            20.,
-                            if search.selected == Some(index) {
-                                t.text
-                            } else {
-                                t.dim
-                            },
-                        )),
+        let h = if i < queries { 56. } else { 40. };
+        let mut item = if i < playable {
+            result(s, i)
+        } else if i < queries {
+            let name = &search.settings[i - playable];
+            option(s, i, name, h).child(icon(s, Icon::Settings)).child(
+                title(t, name, 14.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .help_when_truncated(name),
+            )
+        } else if search.all() == Some(i) {
+            let label = s
+                .tr("Show all results for “{}”")
+                .replace("{}", search.edit.text.trim());
+            option(s, i, &label, h).child(icon(s, Icon::Search)).child(
+                title(t, &label, 14.)
+                    .grow(1.)
+                    .min_w(0.)
+                    .help_when_truncated(&label),
+            )
+        } else {
+            completion(s, i - queries, i)
+        };
+        if search.active() == Some(i) {
+            let ground = el()
+                .key("search-selection")
+                .absolute(0., 0.)
+                .w_full()
+                .h(h)
+                .offset(0., height)
+                .radius(9.)
+                .fill(t.selected());
+            mark = Some(if reduced {
+                ground
+            } else {
+                motion::moves(
+                    "search-selection",
+                    ground.offset_motion(Spring::from_omega_zeta(motion::speed::MARK, 1.)),
                 )
-                .child(
-                    title(t, name, 14.)
-                        .grow(1.)
-                        .min_w(0.)
-                        .help_when_truncated(name),
-                ),
-        );
-        height += 56.;
+            });
+            if width >= 458. && search.all() != Some(i) {
+                let action = if i >= queries {
+                    s.tr("Search")
+                } else if i < playable && matches!(music.results[i].item, HomeItem::Track(_)) {
+                    s.tr("Play")
+                } else {
+                    s.tr("Open")
+                };
+                item = item.child(muted(t, &action).a11y_hidden());
+            }
+            item = item.child(keycap(t, &s.tr("Enter"), true));
+        }
+        if !reduced {
+            let start = height + 8.;
+            let ink = surface.ink.live(&surface.reveal.value(), move |&p| {
+                if p >= 1. {
+                    1.
+                } else {
+                    ((p * panel_height - start) / 14.).clamp(0.002, 1.)
+                }
+            });
+            item = item.live_opacity(&ink);
+        }
+        rows.push(item);
+        height += h;
     }
+    items = items.children(mark).children(rows);
     let edge = if t.high_contrast {
         t.border
     } else {
         t.overlay(0.051, 0.078)
     };
+    let corners = if narrow { [14.; 4] } else { [0., 0., 14., 14.] };
     let panel = col()
         .key("search-panel")
         .w(width)
-        .h((height + 16.).min(room.max(0.)))
+        .h(panel_height)
         .preserve_focus_on_press(true)
         .hit()
         .on_wheel(|_: &mut State, _, _| true)
         .fill(t.panel)
-        .radius(16.)
-        .clip_rounded(16.)
+        .corners(corners)
+        .clip_corners(corners)
         .shadow(8., 20., Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }))
         .border(1., edge);
-    // Keep the card and the moving rows mounted across answers. The
-    // scroll view itself gets a fresh key so each new result starts at 0.
+    let mut panel = crate::frosted::Surface::Popover.apply(s, panel);
+    if s.frosted.get() && !t.themed {
+        // The tint bounds the luminance range. Set chroma independently so
+        // bright artwork under a row cannot colour its label.
+        let (tint, range, chroma) = if t.dark {
+            (0x1e1e21, 29. / 255., 0.13)
+        } else {
+            (0xfdfdfc, 19. / 255., 0.09)
+        };
+        panel = panel
+            .backdrop_blur(rune::BackdropBlur::new(22.).saturate(chroma / range))
+            .fill(Color::srgb(tint).alpha(1. - range));
+    }
     let rows = col().w_full().h_full().padding(8.).child(items);
-    let reduced = s.wheel.reduced.get();
-    let rows = motion::unfold(rows, Transition::move_edge(Edge::Top), reduced);
-    let panel = crate::frosted::Surface::Popover.apply(s, panel).child(rows);
-    Some(motion::unfold(
-        panel,
-        Transition::reveal(Edge::Top),
-        reduced,
-    ))
-}
-
-fn divider(s: &State) -> El {
-    row()
-        .h(9.)
-        .w_full()
-        .center_y()
-        .px(8.)
-        .child(el().w_full().h(1.).fill(s.theme.border))
+    let panel = panel.child(rows);
+    if reduced {
+        return Some(panel);
+    }
+    let reveal = Spring::from_omega_zeta(motion::speed::REVEAL, 1.);
+    let close = Spring::from_omega_zeta(motion::speed::CLOSE, 1.);
+    Some(
+        motion::unfold(panel, Transition::reveal(Edge::Top), false)
+            .frame_motion(Spring::from_omega_zeta(motion::speed::MOVE, 1.))
+            .transition_motion(reveal, close),
+    )
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -452,6 +713,7 @@ fn pointer_and_arrows_share_one_suggestion_without_taking_text_focus() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home", true).unwrap();
     assert!(super::bind(&mut s));
+    s.search.remember("old");
     s.search.remember("first");
     s.search.remember("second");
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
@@ -463,6 +725,12 @@ fn pointer_and_arrows_share_one_suggestion_without_taking_text_focus() {
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.presented_focus_key(), Some("search"));
+    rt.key(Key::Up.into());
+    rt.key_up(Key::Up.into());
+    rt.key(Key::Delete.into());
+    rt.key_up(Key::Delete.into());
+    rt.frame(0.);
+    assert_eq!(rt.state.search.recent, ["second", "first"]);
     let (x, y) = rt.find(&row_key(&rt.state, 0)).unwrap();
     rt.pointer_move(x, y);
     rt.frame(0.);
@@ -478,4 +746,101 @@ fn pointer_and_arrows_share_one_suggestion_without_taking_text_focus() {
     rt.key_up(Key::Enter.into());
     rt.frame(0.);
     assert_eq!(crate::browse::query(&rt.state), Some("first"));
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn typing_resets_enter_and_the_shortcut_plays_the_top_result() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home", true).unwrap();
+    assert!(super::bind(&mut s));
+    let source = s.source();
+    let featherplay_controller::catalog::Source::Fixtures(set) = source.as_ref() else {
+        unreachable!()
+    };
+    let answer = set.search_suggestions("josh").unwrap();
+    let super::Next::Fetch { ask, .. } = s.search.suggester.edited("josh") else {
+        unreachable!()
+    };
+    s.search.suggester.answered(ask, "josh", answer);
+    s.search.suggester.close();
+    let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(super::focus);
+    rt.frame(0.);
+    rt.key(Key::Text("josh".into()).into());
+    rt.frame(0.);
+    assert!(rt.state.search.all().is_some());
+    rt.key(Key::Up.into());
+    rt.frame(0.);
+    assert_ne!(rt.state.search.active(), rt.state.search.all());
+    rt.key(Key::Text(" ".into()).into());
+    rt.frame(0.);
+    assert_eq!(rt.state.search.active(), rt.state.search.all());
+    let before = rt.state.transport.catalog.request_play();
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::CMD,
+    });
+    rt.frame(0.);
+    assert!(!rt.state.transport.catalog.still_wanted(before));
+    assert!(!visible(&rt.state));
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_shorter_answer_waits_for_typing_to_stop_then_rests() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home", true).unwrap();
+    assert!(super::bind(&mut s));
+    for q in ["one", "two", "three", "four", "five"] {
+        s.search.remember(q);
+    }
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.check_live_only(false);
+    rt.set_paint_keep_copies(true);
+    rt.frame(0.);
+    rt.update(super::focus);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let moving = rt.frame(1. / 60.);
+        if crate::art::perf_ready(&rt.state) && !moving && rt.wake_deadline().is_none() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "moving {moving} wake {:?}",
+            rt.next_wake()
+        );
+        std::thread::park_timeout(std::time::Duration::from_millis(2));
+    }
+    assert!(rt.find("search-panel").is_some());
+    let height = |rt: &rune::Runtime<State>| rt.presented("search-panel").unwrap().0[3];
+    let tall = height(&rt);
+    rt.update(|s, tx| {
+        s.search.edit.text = "no matches".into();
+        s.search.surface.typed(tx.clock());
+        super::show(s, Default::default());
+    });
+    rt.frame(0.);
+    let start = rt.stats.commits;
+    for _ in 0..22 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(height(&rt), tall);
+    assert_eq!(rt.stats.commits, start);
+    for _ in 0..42 {
+        rt.frame(1. / 60.);
+    }
+    assert!(height(&rt) < tall);
+    assert_eq!(rt.stats.commits, start + 1);
+    let count = (rt.stats.commits, rt.paint_count());
+    for _ in 0..60 {
+        assert!(!rt.frame(1. / 60.));
+        assert_eq!(rt.frame_cache_counts().paint_misses, 0);
+        assert_eq!((rt.stats.commits, rt.paint_count()), count);
+        assert!(rt.wake_deadline().is_none());
+    }
 }

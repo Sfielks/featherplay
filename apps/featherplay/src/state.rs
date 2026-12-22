@@ -1284,7 +1284,7 @@ impl State {
         let moved = crate::scene::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
         queue::poll(self, tx);
-        search::poll(self, tx);
+        dirty |= search::poll(self, tx);
         preferences::poll(self, tx);
         dirty |= home::poll_rail(self, tx);
         let held = self.wheel.held();

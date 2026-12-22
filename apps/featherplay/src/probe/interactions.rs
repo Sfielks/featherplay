@@ -479,7 +479,29 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
     wait(&mut rt, "artist completion", |rt| {
         rt.find_by_role("option", "josh woodward").is_ok()
     });
-    press(&mut rt, Key::Down);
+    let mut options = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.role == "option" && !e.exiting)
+        .collect::<Vec<_>>();
+    options.sort_by(|a, b| a.rect[1].total_cmp(&b.rect[1]));
+    assert_eq!(options[0].label.as_deref(), Some("Josh Woodward, Artist"));
+    for option in options {
+        press(&mut rt, Key::Down);
+        let tree = rt.accessibility_tree();
+        let selected = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| {
+                let id = node.author_id()?;
+                (id.starts_with("suggestion-") && node.is_selected() == Some(true)).then_some(id)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(selected, [option.key.as_deref().unwrap()]);
+        if option.label.as_deref() == Some("josh woodward") {
+            break;
+        }
+    }
     press(&mut rt, Key::Enter);
     assert_eq!(rt.state.page, Page::Search);
     assert_eq!(browse::query(&rt.state), Some("josh woodward"));

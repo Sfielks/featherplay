@@ -769,13 +769,16 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
     let side = sidebar::Layout::new(s, class, width, scene.side(), immersive);
-    let header = Header::layout(
+    let mut header = Header::layout(
         width,
         width - scene.clear(),
         &side,
         gutter(class, scene.clear()),
         margins,
     );
+    if s.library() != Page::Settings {
+        header.field_width = header.field_width.min(460.);
+    }
     // The caption buttons need something to drag the window by.
     let handle = (margins != (0., 0.) || cx.chrome_insets().height > 0.)
         .then(|| row().key("handle").w_full().h(chrome::HEIGHT).window_drag());
@@ -897,10 +900,15 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let room = header.field_width.max((width - 32.).min(360.));
     if !immersive
         && !s.page.is_stage()
-        && let Some(suggestions) = search::overlay(s, room, height - chrome::HEIGHT - 18.)
+        && let Some(suggestions) = search::overlay(
+            s,
+            room,
+            height - class.foot() - 54.,
+            room > header.field_width,
+        )
     {
         let x = header.field.min(width - 16. - room).max(0.);
-        root = root.child(suggestions.absolute(x, chrome::HEIGHT + 2.));
+        root = root.child(suggestions.absolute(x, 42.));
     } else {
         let notice = preferences::recovery::overlay(s, width, height, class.foot() + 12.);
         root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));

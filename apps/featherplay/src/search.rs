@@ -31,6 +31,9 @@ pub(crate) struct Search {
     settings: Vec<String>,
     selected: Option<usize>,
     opening: bool,
+    surface: view::Surface,
+    unavailable: bool,
+    pending: bool,
     revision: u64,
     generation: u64,
     timer: Option<JoinHandle<()>>,
@@ -54,7 +57,25 @@ impl Search {
     }
 
     fn count(&self) -> usize {
-        self.shown.queries.len() + self.shown.results.len() + self.settings.len()
+        self.shown.queries.len()
+            + self.shown.results.len()
+            + self.settings.len()
+            + usize::from(!self.shown_for.is_empty())
+    }
+
+    fn all(&self) -> Option<usize> {
+        (!self.shown_for.is_empty()).then(|| self.count() - 1)
+    }
+
+    fn active(&self) -> Option<usize> {
+        self.selected.or_else(|| self.all())
+    }
+
+    fn forget(&mut self, index: usize) {
+        if self.edit.text.is_empty() && index < self.recent.len() {
+            self.recent.remove(index);
+            self.history();
+        }
     }
 
     fn cancel(&mut self) {
@@ -68,18 +89,18 @@ impl Search {
         }
     }
 
-    fn show(&mut self, shown: SearchSuggestions, settings: Vec<String>) {
-        let was_empty = self.count() == 0;
+    fn show(&mut self, shown: SearchSuggestions, settings: Vec<String>, answer: bool) {
         self.revision = self.revision.wrapping_add(1);
         self.selected = None;
-        if shown.queries.is_empty() && shown.results.is_empty() && settings.is_empty() {
-            self.shown_for.clear();
-        } else {
+        self.unavailable = false;
+        self.pending = false;
+        self.shown_for.clear();
+        if answer {
             self.edit.text.trim().clone_into(&mut self.shown_for);
         }
         self.shown = shown;
         self.settings = settings;
-        self.opening = (self.opening || was_empty) && self.count() > 0;
+        self.opening = self.count() > 0;
     }
 
     fn remember(&mut self, query: &str) {
@@ -104,12 +125,23 @@ impl Search {
                 results: Vec::new(),
             },
             Vec::new(),
+            false,
         );
     }
 
-    // The unhighlighted field itself is a stop in both directions.
+    // History has an unselected stop. For a query, the final action is that stop.
     fn step(&mut self, down: bool) {
         let count = self.count();
+        if let Some(i) = self.active()
+            && self.all().is_some()
+        {
+            self.selected = Some(if down {
+                (i + 1) % count
+            } else {
+                (i + count - 1) % count
+            });
+            return;
+        }
         self.selected = match self.selected {
             None if down => (count > 0).then_some(0),
             None => count.checked_sub(1),
@@ -119,16 +151,14 @@ impl Search {
     }
 }
 
-// Catalog replies arrive on a wake. Rune mounts those changes instantly
-// unless requested here. Subsequent answers replace rows in the open card.
-pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
-    if std::mem::take(&mut s.search.opening)
-        && s.search.edit.focused
-        && !s.wheel.reduced.get()
-        && current(s)
-    {
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let open = view::visible(s);
+    let reduced = s.wheel.reduced.get();
+    if std::mem::take(&mut s.search.opening) && open && !reduced {
         tx.animated();
     }
+    let height = open.then(|| view::list_height(&s.search));
+    s.search.surface.poll(tx, height, reduced)
 }
 
 pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
@@ -168,8 +198,9 @@ pub(crate) fn dismiss(s: &mut State) -> bool {
     let search = &mut s.search;
     let open = search.count() > 0;
     search.cancel();
+    search.surface.reset();
     search.suggester.close();
-    search.show(SearchSuggestions::default(), Vec::new());
+    search.show(SearchSuggestions::default(), Vec::new(), false);
     open
 }
 
@@ -211,7 +242,10 @@ fn edited(s: &mut State) {
     let prefix = &s.search.shown_for;
     if s.search.count() > 0 && (prefix.is_empty() || !s.search.edit.text.trim().starts_with(prefix))
     {
-        s.search.show(SearchSuggestions::default(), Vec::new());
+        // Keep the field and the action in place while the new answer is pending.
+        s.search
+            .show(SearchSuggestions::default(), Vec::new(), true);
+        s.search.pending = true;
     }
     let next = s.search.suggester.edited(&s.search.edit.text);
     act(s, next);
@@ -250,7 +284,7 @@ pub(crate) fn tray_changed(s: &mut State) {
 
 fn show(s: &mut State, music: SearchSuggestions) {
     let settings = preferences::suggestions(s, &s.search.edit.text);
-    s.search.show(music, settings);
+    s.search.show(music, settings, true);
 }
 
 fn act(s: &mut State, next: Next) {
@@ -275,16 +309,30 @@ fn act(s: &mut State, next: Next) {
                         return;
                     }
                     if let Ok(rows) = result {
-                        if let Some(rows) = s.search.suggester.answered(ask, &query, rows) {
+                        if let Some(rows) = s.search.suggester.answered(ask, &query, rows)
+                            && query == s.search.edit.text.trim()
+                        {
                             show(s, rows);
                         }
                     } else if query == s.search.edit.text.trim() {
                         // Local settings remain searchable offline. Never cache a failure.
                         show(s, SearchSuggestions::default());
+                        s.search.unavailable = true;
                     }
                 });
             }));
         }
+    }
+}
+
+fn play(s: &mut State, index: usize, tx: &mut Tx) {
+    if current(s)
+        && let Some(result) = s.search.shown.results.get(index)
+    {
+        let item = result.item.clone();
+        dismiss(s);
+        tx.blur();
+        crate::quick::play_item(s, &item);
     }
 }
 
@@ -307,8 +355,30 @@ fn pick(s: &mut State, index: usize, tx: &mut Tx) {
     if !current(s) {
         return;
     }
+    if s.search.all() == Some(index) {
+        tx.blur();
+        search(s, s.search.edit.text.trim().to_owned());
+        return;
+    }
     let rows = &s.search.shown;
-    if let Some(pick) = pick_of(rows, index) {
+    let results = rows.results.len();
+    let completions = results + s.search.settings.len();
+    if (results..completions).contains(&index) {
+        let title = s.search.settings[index - results].clone();
+        dismiss(s);
+        tx.blur();
+        s.search.edit.clear();
+        s.navigate(Page::Settings);
+        preferences::search(s, title);
+        return;
+    }
+    // The catalog stores completions before playable results.
+    let slot = if index < results {
+        rows.queries.len() + index
+    } else {
+        index - completions
+    };
+    if let Some(pick) = pick_of(rows, slot) {
         tx.blur();
         match pick {
             Pick::Search(query) => search(s, query),
@@ -324,17 +394,6 @@ fn pick(s: &mut State, index: usize, tx: &mut Tx) {
                 }
             }
         }
-    } else if let Some(title) = s
-        .search
-        .settings
-        .get(index - rows.queries.len() - rows.results.len())
-        .cloned()
-    {
-        dismiss(s);
-        tx.blur();
-        s.search.edit.clear();
-        s.navigate(Page::Settings);
-        preferences::search(s, title);
     }
 }
 
