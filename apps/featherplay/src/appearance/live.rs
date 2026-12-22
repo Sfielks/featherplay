@@ -290,7 +290,18 @@ impl Appearance {
             return;
         }
         // Rune replaces the HWND once on the first request from Solid.
-        // Clearing the material leaves that surface available for reuse.
+        // Overlap that opaque -> transparent swap on Windows so the new
+        // window draws and shows before the old one hides.
+        #[cfg(all(windows, not(test)))]
+        if next.is_active() && !self.host.active.is_active() {
+            crate::renderer::request_material(next);
+            self.requested = next;
+            return;
+        }
+        #[cfg(all(windows, not(test)))]
+        crate::renderer::cancel_material();
+        // Clearing or switching between materials on an already-transparent
+        // surface stays in place.
         tx.set_window_backdrop(next);
         self.requested = next;
     }

@@ -17,10 +17,22 @@ use super::State;
 thread_local! {
     // The Settings handler and the event loop run on the same thread.
     static REQUEST: Cell<Option<Renderer>> = const { Cell::new(None) };
+    #[cfg(windows)]
+    static MATERIAL: Cell<Option<WindowBackdrop>> = const { Cell::new(None) };
 }
 
 pub(super) fn request(choice: Renderer) {
     REQUEST.set(Some(choice));
+}
+
+#[cfg(windows)]
+pub(super) fn request_material(backdrop: WindowBackdrop) {
+    MATERIAL.set(Some(backdrop));
+}
+
+#[cfg(windows)]
+pub(super) fn cancel_material() {
+    MATERIAL.set(None);
 }
 
 pub(super) fn primary(windows: &mut Windows) -> Option<&mut Host> {
@@ -369,6 +381,120 @@ fn failed_replacement(
     life.hidden_at().is_some() && backdrop.is_active() && creation_error
 }
 
+#[cfg(windows)]
+fn should_overlap_material(
+    backdrop: WindowBackdrop,
+    transparent: bool,
+    has_win: bool,
+    has_gpu: bool,
+    supported: bool,
+) -> bool {
+    backdrop.is_active() && !transparent && has_win && has_gpu && supported
+}
+
+#[cfg(windows)]
+pub(super) fn apply_material(events: &ActiveEventLoop, windows: &mut Windows) {
+    let Some(backdrop) = MATERIAL.take() else {
+        return;
+    };
+    let Some(host) = primary(windows) else {
+        return;
+    };
+    host.in_turn(|host| {
+        if !should_overlap_material(
+            backdrop,
+            host.options.transparent,
+            host.win.is_some(),
+            host.gpu.is_some(),
+            host.app.rt().window_backdrop_supported(backdrop),
+        ) {
+            host.set_window_backdrop(events, backdrop);
+            return;
+        }
+        recreate_for_material_overlap(events, host, backdrop);
+    });
+}
+
+/// Replaces an opaque GPU window with a transparent Mica window while keeping
+/// the old HWND visible until the new one has drawn, uncloaked and flushed.
+#[cfg(windows)]
+fn recreate_for_material_overlap(
+    events: &ActiveEventLoop,
+    host: &mut Host,
+    backdrop: WindowBackdrop,
+) {
+    host.record_live_window_state();
+    let was_minimized = host.win.as_ref().is_some_and(|w| w.is_minimized_native());
+    let had_focus = !was_minimized && host.win.as_ref().is_some_and(|w| w.window.has_focus());
+    let was_concealed = host.native_handle.is_concealed();
+    let old_gpu_ptr = host
+        .gpu
+        .as_ref()
+        .map(|(gpu, _)| std::sync::Arc::as_ptr(gpu).addr());
+
+    if let Some(w) = host.win.as_mut() {
+        w.wait_present_worker();
+        w.first_frame.hide();
+        w.window.set_ime_allowed(false);
+        w.apply_pointer_lock_core(host.app.rt_mut(), false);
+        w.reset_cursor_core(host.app.rt());
+    }
+    host.notify_window_released();
+    host.on_resize_sync_event(rune_host::window::win32::resize_sync::Event::Destroy);
+    if let Some(w) = host.win.as_mut() {
+        let native = &mut w.native;
+        native
+            .native_views
+            .clear_under_visuals(native.mode.handover());
+        native.under_alpha.reset();
+    }
+    host.menus.detach_window();
+    host.app.rt_mut().set_has_native_menubar(false);
+
+    let old_win = host.win.take();
+    host.teardown_native_window_keeping_gpu(true);
+
+    host.window_backdrop = backdrop;
+    host.options.transparent = true;
+    host.backdrop_wants_transparent = false;
+    host.recreating_for_transparency = true;
+    let result = host.try_create(events, None, had_focus);
+    host.recreating_for_transparency = false;
+    host.finish_create(result);
+
+    if let Some(old_win) = old_win {
+        old_win.native.cloak.hold_without_transitions(
+            &old_win.window,
+            std::time::Instant::now(),
+            false,
+        );
+        old_win.hide();
+        drop(old_win);
+    }
+
+    let new_gpu_ptr = host
+        .gpu
+        .as_ref()
+        .map(|(gpu, _)| std::sync::Arc::as_ptr(gpu).addr());
+    if old_gpu_ptr.is_some() && new_gpu_ptr != old_gpu_ptr {
+        let rt = host.app.rt_mut();
+        rt.invalidate_text_atlas();
+        rt.images.invalidate();
+    }
+
+    if let Some(w) = &host.win {
+        if was_minimized {
+            w.window.set_minimized(true);
+        }
+        if was_concealed && !host.native_handle.set_concealed(true) {
+            log::warn!("could not restore concealed state after material swap");
+        }
+    } else {
+        host.clear_backdrop_runtime_state();
+    }
+    host.publish();
+}
+
 /// Rune releases the opaque HWND before trying a transparent one. A failed
 /// replacement leaves the logical window alive with a creation error. Keep
 /// Appearance.requested latched until the user changes their preference.
@@ -420,6 +546,8 @@ pub(super) fn recover_material(events: &ActiveEventLoop, windows: &mut Windows) 
 /// Reuse Rune's transparency-replacement lifecycle, preserving the runtime,
 /// logical WindowHandle, keyboard focus, scroll and restored bounds.
 fn reopen_on_cpu(events: &ActiveEventLoop, host: &mut Host) -> Result<(), &'static str> {
+    #[cfg(windows)]
+    cancel_material();
     let Some(w) = host.shown_win() else {
         return Err(WINDOW_CLOSED);
     };
@@ -487,6 +615,45 @@ mod tests {
         assert!(!warm.pending());
         assert_eq!(policy, CpuFirst::Auto);
         assert!(policy.gpu_owed(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn overlap_material_only_replaces_live_supported_opaque_gpu_windows() {
+        assert!(should_overlap_material(
+            WindowBackdrop::Mica,
+            false,
+            true,
+            true,
+            true
+        ));
+        assert!(should_overlap_material(
+            WindowBackdrop::MicaAlt,
+            false,
+            true,
+            true,
+            true
+        ));
+        for (backdrop, transparent, has_win, has_gpu, supported) in [
+            (WindowBackdrop::None, false, true, true, true),
+            (WindowBackdrop::Mica, true, true, true, true),
+            (WindowBackdrop::Mica, false, false, true, true),
+            (WindowBackdrop::Mica, false, true, false, true),
+            (WindowBackdrop::Mica, false, true, true, false),
+        ] {
+            assert!(!should_overlap_material(
+                backdrop,
+                transparent,
+                has_win,
+                has_gpu,
+                supported
+            ));
+        }
+
+        request_material(WindowBackdrop::Mica);
+        assert_eq!(MATERIAL.get(), Some(WindowBackdrop::Mica));
+        cancel_material();
+        assert_eq!(MATERIAL.get(), None);
     }
 
     #[cfg(windows)]

@@ -100,6 +100,10 @@ impl ApplicationHandler<WakeEvent> for Desktop {
         self.windows.about_to_wait(events);
         if !events.exiting() {
             #[cfg(windows)]
+            if self.switch == Switch::Idle {
+                switch::apply_material(events, &mut self.windows);
+            }
+            #[cfg(windows)]
             switch::recover_material(events, &mut self.windows);
             #[cfg(target_os = "linux")]
             self.warm.observe(&mut self.windows);

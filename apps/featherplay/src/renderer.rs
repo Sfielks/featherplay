@@ -49,6 +49,16 @@ fn save(s: &mut State, choice: Renderer) {
     }
 }
 
+#[cfg(all(windows, not(test), not(feature = "probe")))]
+pub(crate) fn request_material(backdrop: rune::WindowBackdrop) {
+    switch::request_material(backdrop);
+}
+
+#[cfg(all(windows, not(test), not(feature = "probe")))]
+pub(crate) fn cancel_material() {
+    switch::cancel_material();
+}
+
 #[cfg(not(feature = "probe"))]
 pub(crate) fn run(app: rune::App<State>) -> Result<(), String> {
     #[cfg(any(windows, target_os = "linux"))]
