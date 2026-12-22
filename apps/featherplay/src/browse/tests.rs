@@ -10,7 +10,7 @@ fn recordings() -> Source {
 
 #[cfg(feature = "probe")]
 #[track_caller]
-pub(super) fn wait_for(
+pub(crate) fn wait_for(
     rt: &mut rune::Runtime<State>,
     what: &str,
     ready: impl Fn(&rune::Runtime<State>) -> bool,

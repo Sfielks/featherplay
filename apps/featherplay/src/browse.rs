@@ -5,7 +5,7 @@ mod cache;
 mod data;
 pub(crate) mod rows;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod view;
 
 use std::collections::{HashMap, HashSet};

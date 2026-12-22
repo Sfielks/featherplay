@@ -381,11 +381,29 @@ mod tests {
     #[test]
     fn a_guest_or_a_replaced_catalog_cannot_hint_a_liked_song() {
         let _scope = HeadlessScopeGuard::enter();
-        let mut s = crate::probe::start("library", true).unwrap();
-        let actions = s.transport.capture_actions();
+        let s = crate::probe::start("library", true).unwrap();
         let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
+        rt.click("library-songs");
+        crate::browse::tests::wait_for(&mut rt, "liked songs", |rt| {
+            crate::browse::perf_ready(&rt.state) == Ok(true)
+        });
+        settle(&mut rt);
+        let mut actions = rt.state.transport.capture_actions();
         let (x, y) = rt.find("browse-track-0-0").unwrap();
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        // What is asked for. No rows only take back those that were.
+        let mut asked = || {
+            let sent = std::iter::from_fn(|| actions.try_recv().ok());
+            let none = |a: &Action| matches!(a, Action::Prepare(rows) if rows.is_empty());
+            sent.filter(|a| !none(a)).collect::<Vec<_>>()
+        };
+        let hint = asked();
+        assert!(matches!(hint[..], [Action::Prefetch { .. }]), "{hint:?}");
+
+        rt.pointer_leave();
+        rt.frame(0.);
         rt.pointer_move(x, y);
         rt.frame(0.);
         rt.state
@@ -394,13 +412,13 @@ mod tests {
                 TogetherPhase::Open,
             ))));
         settle(&mut rt);
-        assert!(rt.state.following() && actions.is_empty());
+        assert!(rt.state.following() && asked().is_empty());
         rt.state.transport.catalog.set(Source::Unreachable);
         rt.state.event(UiEvent::Together(None));
         rt.pointer_leave();
         rt.frame(0.);
         rt.pointer_move(x, y);
         settle(&mut rt);
-        assert!(actions.is_empty());
+        assert!(asked().is_empty());
     }
 }
