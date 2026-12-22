@@ -1,5 +1,5 @@
 //! Menus, dialogs and notes blur what is behind them, one of them at a time:
-//! `one` leaves the blur to the surface in front and makes the others solid.
+//! `one` picks which, and makes the others solid.
 //! The player bar never blurs: its ground is solid, so a page that leaves
 //! cannot show through it.
 //! Floating windows need a material supplied by the desktop instead,
@@ -75,7 +75,8 @@ impl Surface {
     }
 }
 
-/// Leave the blur to the surface in front. The others keep their colour and
+/// Leave the blur to the surface in front, or the large one under a tip or a
+/// note. The others keep their colour and
 /// become solid, whatever they are and wherever they were built.
 pub(crate) fn one(s: &State, mut root: El) -> El {
     if !s.frosted.get() {
@@ -107,7 +108,12 @@ pub(crate) fn one(s: &State, mut root: El) -> El {
             .rfind(|(name, _)| *name == layer)
             .map_or(usize::MAX, |(_, at)| *at);
     }
-    let front = shown.iter().max();
+    // A tip or a note comes and goes over a large surface, which must not
+    // change its look for it.
+    let small = |key: &str| matches!(key, "tip" | "notice");
+    let front = shown
+        .iter()
+        .max_by_key(|(at, n, key)| (!small(key), *at, *n));
     let key = front.map(|(_, _, key)| key.clone());
     let last = s.front.key.replace(key.clone());
     if key.is_none() {
@@ -418,7 +424,7 @@ mod tests {
         assert_eq!(play(&mut rt, "sheet"), ["queue-panel"]);
         let (x, y) = rt.find("seek").unwrap();
         rt.pointer_move(x, y);
-        assert_eq!(play(&mut rt, "tip over sheet"), ["tip"]);
+        assert_eq!(play(&mut rt, "tip over sheet"), ["queue-panel"]);
         rt.pointer_move(x, 4.);
         assert_eq!(play(&mut rt, "tip gone"), ["queue-panel"]);
 

@@ -500,7 +500,6 @@ fn search_suggestions_popup() {
 }
 
 #[test]
-#[ignore = "State::poll_notice omits tx.cancel_wake(NOTICE) when dismissed, leaving a 3.15 s wake past 90 frames"]
 #[allow(
     clippy::print_stderr,
     reason = "report measured counts to the test runner"

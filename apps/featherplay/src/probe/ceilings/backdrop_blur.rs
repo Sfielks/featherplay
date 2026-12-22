@@ -251,7 +251,6 @@ fn switching_between_frosted_overlays_draws_at_most_one_backdrop_blur() {
 }
 
 #[test]
-#[ignore = "overlapping frosted surfaces draw 2 backdrop blurs in one frame (toast + play-on/drawer/sheet/dialog/seek-tip, selection-bar + play-on, volume-tip + seek-tip)"]
 fn overlapping_surfaces_draw_at_most_one_backdrop_blur() {
     let _scope = HeadlessScopeGuard::enter();
     let mut audit = BlurAudit::new();
