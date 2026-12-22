@@ -8,6 +8,7 @@ use crate::ui::light;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot};
 use crate::ui::parts::list::{Now, Song};
+use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Slid, Slide, silence};
 use crate::ui::parts::{Can, Glyph, Inks, Say, button, choice, cover, float, list, menu, slide};
 
@@ -148,13 +149,18 @@ fn level<const N: usize>(s: &State, g: &Gallery, key: &str, kind: Kind, can: Can
     }
     let said = format!("{:.0} %", slide.at() * 100.);
     let over = kind == Kind::Volume && slide.pointer().is_some();
-    let (wide, inks) = if kind == Kind::Volume {
-        (76., Inks::lit(&s.look))
-    } else {
-        (148., Inks::plain(&s.look))
+    let (wide, inks) = match kind {
+        Kind::Volume => (76., Inks::lit(&s.look)),
+        Kind::Hue => (320., Inks::plain(&s.look)),
+        _ => (148., Inks::plain(&s.look)),
     };
-    el().size(wide, 64.)
-        .child(el().absolute(0., 32.).child(slide::slide(
+    let (room, above) = if kind == Kind::Band {
+        ((32., wide), 0.)
+    } else {
+        ((wide, 64.), 32.)
+    };
+    el().size(room.0, room.1)
+        .child(el().absolute(0., above).child(slide::slide(
             &s.look,
             inks,
             kind,
@@ -532,6 +538,77 @@ pub(super) const ENTRIES: &[Entry] = &[
             }),
             shown("dimmed", REST, k(3), |key| {
                 level::<3>(s, g, key, Kind::Setting, Can::No("Crossfade is off"))
+            }),
+        ]
+    }),
+    entry!("side-slider", Page, |s, g| {
+        vec![
+            shown("rest", REST, "sides:0".into(), |key| {
+                level::<0>(s, g, key, Kind::Sides, Can::Yes)
+            }),
+            shown("focus", KEYS, "sides:1".into(), |key| {
+                level::<1>(s, g, key, Kind::Sides, Can::Yes)
+            }),
+            shown("upright", REST, "band:0".into(), |key| {
+                level::<2>(s, g, key, Kind::Band, Can::Yes)
+            }),
+            shown("upright, focus", KEYS, "band:1".into(), |key| {
+                level::<3>(s, g, key, Kind::Band, Can::Yes)
+            }),
+            shown("colours", REST, "hues:0".into(), |key| {
+                level::<4>(s, g, key, Kind::Hue, Can::Yes)
+            }),
+            shown("colours, focus", KEYS, "hues:1".into(), |key| {
+                level::<5>(s, g, key, Kind::Hue, Can::Yes)
+            }),
+        ]
+    }),
+    entry!("shortcut", Page, |s, _| {
+        let states = hands(
+            None,
+            &[
+                ("listening", REST, Some("Press the new keys")),
+                ("listening, focus", KEYS, Some("Press the new keys")),
+            ],
+        );
+        each("shortcut", &states, |key, listening| {
+            let say = Say::new(key, "Quick search");
+            setting::recorder(&s.look, say, "Ctrl+Alt+Space", listening).on_press(count)
+        })
+    }),
+    entry!("colour", Page, |s, _| {
+        let teal = Hue::Plain(rune::Color::srgb(0x1fa294));
+        let states = hands(
+            (teal, false),
+            &[
+                ("chosen", REST, (teal, true)),
+                ("chosen, focus", KEYS, (teal, true)),
+                ("from the cover", REST, (Hue::Cover, false)),
+                ("any", REST, (Hue::Any, false)),
+            ],
+        );
+        each("colour", &states, |key, (hue, chosen)| {
+            setting::dot(&s.look, Say::new(key, "Teal"), hue, chosen).on_press(count)
+        })
+    }),
+    entry!("setting-words", Page, |s, _| {
+        let look = &s.look;
+        vec![
+            shown("off", REST, "quiet".into(), |_| setting::quiet(look, "Off")),
+            shown("wrong", REST, "wrong".into(), |_| {
+                col().w(320.).child(setting::wrong(
+                    look,
+                    "featherplay already uses Ctrl+Alt+Space for Quick search.",
+                ))
+            }),
+            shown("at work", REST, "progress".into(), |_| {
+                col()
+                    .w(320.)
+                    .child(setting::progress(look, "Fetching your history", 0.4))
+            }),
+            shown("a look", REST, "swatch".into(), |_| {
+                let (ground, accent) = (0x282a36, 0xbd93f9);
+                setting::swatch(look, rune::Color::srgb(ground), rune::Color::srgb(accent))
             }),
         ]
     }),

@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, OnceCell};
 
-use rune::{Drag, Easing, Live, LiveShape, LoopSpec, Phase, Tx, canvas_live};
+use rune::{Drag, Easing, Live, LiveShape, LoopSpec, Orientation, Phase, Tx, canvas_live};
 
 use super::*;
 
@@ -15,14 +15,30 @@ pub(crate) enum Kind {
     Volume,
     /// On a settings page.
     Setting,
+    /// The same, filled from its middle: more to the left, or to the right.
+    Sides,
+    /// Upright, and filled from its middle.
+    Band,
+    /// Along the colours, which are its line.
+    Hue,
 }
 
 impl Kind {
     pub(crate) fn height(self) -> f32 {
         match self {
             Self::Seek | Self::Edge => 26.,
-            Self::Volume | Self::Setting => 32.,
+            Self::Hue => 24.,
+            _ => 32.,
         }
+    }
+
+    fn upright(self) -> bool {
+        self == Self::Band
+    }
+
+    /// Nothing is in the middle, and it goes as far to either side.
+    fn centred(self) -> bool {
+        matches!(self, Self::Sides | Self::Band)
     }
 
     /// The middle of the line, from the top of the target.
@@ -30,7 +46,8 @@ impl Kind {
         match self {
             Self::Seek => 15.,
             Self::Edge => 14.,
-            Self::Volume | Self::Setting => 16.,
+            Self::Hue => 12.,
+            _ => 16.,
         }
     }
 
@@ -53,12 +70,21 @@ impl Kind {
     }
 
     fn knob(self) -> f32 {
-        if self == Self::Setting { 16. } else { 12. }
+        if self.stays() { 16. } else { 12. }
     }
 
     /// Room at either end, so that a knob which always shows stays inside.
     fn inset(self) -> f32 {
-        if self == Self::Setting { 8. } else { 0. }
+        match self {
+            Self::Hue => 12.,
+            _ if self.stays() => 8.,
+            _ => 0.,
+        }
+    }
+
+    /// Its knob shows also when no hand is on it.
+    fn stays(self) -> bool {
+        !matches!(self, Self::Seek | Self::Edge | Self::Volume)
     }
 
     fn seeks(self) -> bool {
@@ -175,6 +201,36 @@ impl Slide {
         let left = p.kind.inset();
         let long = p.width - 2. * left;
         let x = self.at() * long;
+        if p.kind.upright() {
+            self.knob().set([0., left + long - x]);
+        } else {
+            self.knob().set([left + x, 0.]);
+        }
+        if p.kind == Kind::Hue {
+            return;
+        }
+        if p.kind.centred() {
+            let (from, length) = (x.min(long * 0.5), (x - long * 0.5).abs());
+            self.line.update(|shape| {
+                let bar = |from: f32, length: f32| {
+                    if p.kind.upright() {
+                        [y, left + long - from - length, thick, length]
+                    } else {
+                        [left + from, y, length, thick]
+                    }
+                };
+                let size = if p.kind.upright() {
+                    [p.kind.height(), p.width]
+                } else {
+                    [p.width, p.kind.height()]
+                };
+                shape
+                    .view_box(size[0], size[1])
+                    .rounded_rect(bar(0., long), corner, p.rail)
+                    .rounded_rect(bar(from, length), corner.min(length * 0.5), p.done)
+            });
+            return;
+        }
         // What lies between two places, in the ink of the side it is on.
         let run = |mut shape: rune::Shape, from: f32, to: f32, round: [bool; 2]| {
             for (a, b, colour, ends) in [
@@ -213,7 +269,6 @@ impl Slide {
             }
             shape
         });
-        self.knob().set([left + x, 0.]);
     }
 }
 
@@ -269,37 +324,62 @@ pub(crate) fn slide<S: 'static>(
     }));
     slide.draw(shown.silences);
     let height = kind.height();
+    let (across, down) = if kind.upright() {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let least = if kind.centred() { -range.end } else { 0. };
     let mut base = el()
         .key(say.key)
-        .size(width, height)
+        .size(across, down)
         .role("slider")
         .label(say.name)
         .focusable(true)
         .no_focus_ring()
-        .range_value(range.now, 0., range.end)
+        .range_value(range.now, least, range.end)
         .range_step(range.step)
         .a11y_value(range.said)
         .hit()
         .child(
             canvas_live(&slide.line)
                 .absolute(0., 0.)
-                .size(width, height)
+                .size(across, down)
                 .a11y_hidden(),
         );
+    if kind.upright() {
+        base = base.orientation(Orientation::Vertical);
+    }
+    if kind == Kind::Hue {
+        base = base.radius(height * 0.5).linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            HUES.map(|(at, colour)| (at, Color::srgb(colour))),
+        );
+    }
     if say.can == Can::Busy {
         base = base.busy(true).child(sheen(kind, inks, width, shown.still));
     }
     let side = kind.knob();
-    let knob = el()
-        .absolute(-side * 0.5, kind.axis() - side * 0.5)
+    let axis = kind.axis() - side * 0.5;
+    let (x, y) = if kind.upright() {
+        (axis, -side * 0.5)
+    } else {
+        (-side * 0.5, axis)
+    };
+    let mut knob = el()
+        .absolute(x, y)
         .live_offset(slide.knob())
         .size(side, side)
         .radius(side * 0.5)
         .fill(inks.ink)
-        .opacity(f32::from(hot || kind == Kind::Setting))
+        .opacity(f32::from(hot || kind.stays()))
         .focus_ring_for(say.key, 2., 3., inks.ink)
         .inert()
         .a11y_hidden();
+    if kind == Kind::Hue {
+        // It has to be seen on every colour.
+        knob = knob.fill(Color::WHITE).border(1., Color::BLACK.alpha(0.4));
+    }
     base = base.child(if shown.still {
         knob
     } else {
@@ -307,7 +387,7 @@ pub(crate) fn slide<S: 'static>(
     });
     if let Can::No(why) = say.can {
         // Its ring goes round the knob, where it has one.
-        base = if kind == Kind::Setting {
+        base = if kind.stays() {
             base.opacity(0.42)
         } else {
             ring(look, base.radius(6.), false)
@@ -323,9 +403,12 @@ pub(crate) fn slide<S: 'static>(
         base = base.child(tip.w(wide).absolute(x, height - up - float::STAMP).inert());
     }
     let inset = kind.inset();
-    let place = move |x: f32, w: f32| ((x - inset) / (w - 2. * inset).max(1.)).clamp(0., 1.);
+    let place = move |[x, y, w, h]: [f32; 4]| {
+        let (x, w) = if kind.upright() { (h - y, h) } else { (x, w) };
+        ((x - inset) / (w - 2. * inset).max(1.)).clamp(0., 1.)
+    };
     base.on_pointer_move_local(move |s: &mut S, e, tx| {
-        let at = place(e.x, e.w);
+        let at = place([e.x, e.y, e.w, e.h]);
         let slide = get(s);
         if e.pressing || slide.pointer == Some(at) {
             tx.live_only();
@@ -340,9 +423,14 @@ pub(crate) fn slide<S: 'static>(
     })
     .on_focus_change(move |s: &mut S, on, tx| get(s).keys = on && tx.focus_visible())
     .on_drag(move |s: &mut S, drag: &mut Drag, tx| {
-        let at = place(drag.x, drag.w);
+        let at = place([drag.x, drag.y, drag.w, drag.h]);
         let slide = get(s);
         let slid = match drag.phase {
+            // Twice in one place is back to the middle.
+            Phase::Down if kind.centred() && drag.clicks == 2 => {
+                slide.held = None;
+                Slid::Release(0.5)
+            }
             Phase::Down => {
                 slide.keys = false;
                 slide.held = Some(at);
@@ -369,10 +457,21 @@ pub(crate) fn slide<S: 'static>(
         act(s, Slid::End(end), tx);
     })
     .on_set_value(move |s: &mut S, value, tx| {
-        let at = (value / range.end.max(f64::EPSILON)) as f32;
+        let at = ((value - least) / (range.end - least).max(f64::EPSILON)) as f32;
         act(s, Slid::Release(at.clamp(0., 1.)), tx);
     })
 }
+
+/// Once round the colours, at the lightness of `Kind::Hue`'s own picks.
+const HUES: [(f32, u32); 7] = [
+    (0., 0xda3c3c),
+    (1. / 6., 0xdada3c),
+    (2. / 6., 0x3cda3c),
+    (3. / 6., 0x3cdada),
+    (4. / 6., 0x3c3cda),
+    (5. / 6., 0xda3cda),
+    (1., 0xda3c3c),
+];
 
 /// While the song is on its way, a light runs along the line. With reduced
 /// motion the line is a little lighter instead.
