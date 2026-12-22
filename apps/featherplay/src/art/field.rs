@@ -4,7 +4,8 @@
 use image::{GenericImageView, Rgba, imageops};
 use rune::{Color, El, Pixels, el};
 
-const SIDE: usize = 24;
+use crate::ui::light::{Cells, SIDE};
+
 pub(super) const BYTES: usize = SIDE * SIDE * 4 * 2;
 
 pub(crate) struct Field {
@@ -26,7 +27,9 @@ impl Field {
     }
 }
 
-pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field; 2] {
+/// The cover as a few soft patches of colour. `light::cast` makes the song's
+/// light from them.
+fn cells(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Cells {
     let n = SIDE as u32;
     let thumbnail = imageops::resize(cover, n, n, imageops::FilterType::Triangle);
     let mut px: Vec<_> = thumbnail
@@ -48,13 +51,27 @@ pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field;
             }
         }
     }
-    let byte = |v: f32| v.round().clamp(0., 255.) as u8;
-    let rgb = |[r, g, b]: [f32; 3]| Color::srgb_u8(byte(r), byte(g), byte(b));
-    let lab: Vec<_> = px.into_iter().map(|v| rgb(v).to_oklab()).collect();
+    std::array::from_fn(|i| {
+        let [l, a, b, _] = rgb(px[i]).to_oklab();
+        [l, a, b]
+    })
+}
+
+fn byte(v: f32) -> u8 {
+    v.round().clamp(0., 255.) as u8
+}
+
+fn rgb([r, g, b]: [f32; 3]) -> Color {
+    Color::srgb_u8(byte(r), byte(g), byte(b))
+}
+
+pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field; 2] {
+    let n = SIDE as u32;
+    let lab = cells(cover);
     [true, false].map(|dark| {
         let mut bytes = Vec::with_capacity(SIDE * SIDE * 4);
         let mut sum = [0.; 3];
-        for (i, &[l, a, b, _]) in lab.iter().enumerate() {
+        for (i, &[l, a, b]) in lab.iter().enumerate() {
             let c = a.hypot(b).max(f32::EPSILON);
             let (light, k) = if dark {
                 (0.17 + 0.19 * l, c.min(0.10) / c)

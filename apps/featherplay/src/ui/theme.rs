@@ -30,6 +30,8 @@ pub struct Theme {
     pub(crate) dark: bool,
     pub(crate) hover_held: bool,
     pub(crate) themed: bool,
+    /// The colours are the system's, from its own high contrast.
+    pub(crate) system: bool,
     theme_accent: bool,
     tooltips: bool,
 }
@@ -82,6 +84,7 @@ impl Theme {
             dark: p.dark,
             hover_held: false,
             themed: selected.is_some(),
+            system: false,
             theme_accent,
             tooltips: settings.tooltips,
         }
@@ -229,7 +232,7 @@ fn preset(settings: &Settings, dark: bool) -> Color {
     Color::srgb(if dark { night } else { day })
 }
 
-fn contrast(a: Color, b: Color) -> f32 {
+pub(super) fn contrast(a: Color, b: Color) -> f32 {
     let (a, b) = (a.luminance(), b.luminance());
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -248,7 +251,11 @@ fn capped(color: Color) -> Color {
 /// Preserve the original swatch if possible. Otherwise find the closest
 /// readable lightness along its hue, mapping back into the sRGB gamut.
 fn readable(color: Color, dark: bool, surfaces: &[Color]) -> Color {
-    let passes = |c| surfaces.iter().all(|&bg| contrast(c, bg) >= 4.5);
+    readable_at(4.5, color, dark, surfaces)
+}
+
+pub(super) fn readable_at(floor: f32, color: Color, dark: bool, surfaces: &[Color]) -> Color {
+    let passes = |c| surfaces.iter().all(|&bg| contrast(c, bg) >= floor);
     if passes(color) {
         return color;
     }

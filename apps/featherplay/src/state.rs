@@ -119,6 +119,9 @@ pub(crate) struct State {
     /// sets it, together with the scene.
     pub page: Page,
     pub theme: ui::Theme,
+    /// The same choice of colours for the screens of the new design.
+    #[allow(dead_code, reason = "the screens take these as they are rebuilt")]
+    pub(crate) look: ui::look::Look,
     palette: ui::motion::Palette,
     pub browse: browse::Browse,
     pub home: home::Home,
@@ -209,6 +212,7 @@ impl State {
             transport,
             signed_in: false,
             page: Page::Home,
+            look: ui::look::Look::new(&theme),
             theme,
             palette: Default::default(),
             origin,
@@ -1060,6 +1064,7 @@ impl State {
         } else if let Some(colour) = art::current_colour(self) {
             self.theme = self.theme.with_cover(&self.settings, colour);
         }
+        self.look = ui::look::Look::new(&self.theme);
     }
 
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {

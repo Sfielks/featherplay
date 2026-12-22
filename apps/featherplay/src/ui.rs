@@ -1,8 +1,11 @@
 //! Shared typography, controls and paint for the player windows.
 
 mod icons;
+pub(crate) mod light;
+pub(crate) mod look;
 pub mod motion;
 mod theme;
+pub(crate) mod tokens;
 
 pub use icons::{Icon, brand};
 pub use theme::Theme;
@@ -17,7 +20,7 @@ pub const FONTS: &[&[u8]] = &[
     include_bytes!("../ui/fonts/inter/Inter-Latin.ttf"),
 ];
 
-pub(super) fn font(size: f32, weight: f32) -> rune::TextStyle {
+pub(super) const fn font(size: f32, weight: f32) -> rune::TextStyle {
     let face = if cfg!(windows) {
         "Segoe UI Variable Text"
     } else {

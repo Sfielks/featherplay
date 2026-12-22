@@ -36,6 +36,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> Color {
 
 pub(crate) fn force_colors(theme: &mut crate::ui::Theme, colors: rune::SystemContrast) {
     theme.high_contrast = true;
+    theme.system = true;
     theme.dark = colors.window.luminance() < colors.text.luminance();
     theme.bg = colors.window;
     theme.panel = colors.window;

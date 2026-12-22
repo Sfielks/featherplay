@@ -1,0 +1,523 @@
+//! The colours of the design, for the theme that is set. Screens that are
+//! rebuilt take them from here, the others still use `Theme`.
+//!
+//! The default dark and light looks are the design's own numbers. For any
+//! other theme the same parts are worked out from its colours, and whatever is
+//! too faint is moved until it can be read.
+
+use rune::{Color, Shadow};
+
+use super::Theme;
+use super::light::Band;
+use super::theme::{contrast, readable_at};
+
+#[allow(dead_code, reason = "the screens take these as they are rebuilt")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Look {
+    /// Under the library. `appearance::view` leaves it out over Mica.
+    pub ground: Color,
+    /// Fields, and what stands in for a page that is loading.
+    pub raised: Color,
+    /// Menus, dialogs, notices and a row that is being dragged.
+    pub float: Color,
+    /// The player bar, under the light.
+    pub bar: Color,
+    /// Where a cover is missing.
+    pub no_cover: Color,
+
+    /// Titles and text, the second line, and what may be overlooked. The third
+    /// is for plain surfaces, not for a tone.
+    pub ink: Color,
+    pub ink2: Color,
+    pub ink3: Color,
+
+    /// Lines between rows.
+    pub hair: Color,
+    /// Quiet buttons and what is chosen, and the same under the pointer.
+    pub tone: Color,
+    pub tone_hover: Color,
+    /// Rows and plain buttons under the pointer.
+    pub hover: Color,
+    /// Play, and a switch that is on.
+    pub solid: Color,
+    pub on_solid: Color,
+    pub switch_off: Color,
+    pub switch_knob: Color,
+    /// What is still to come on a slider.
+    pub rail: Color,
+    pub field_edge: Color,
+    /// Behind a dialog.
+    pub scrim: Color,
+    /// A button over a cover, and its icon.
+    pub over_cover: (Color, Color),
+
+    /// The logo and Liked songs. An icon colour, never one for text.
+    pub red: Color,
+    /// The dot of what is playing: the user's Accent, red unless they chose
+    /// another or let it follow the cover.
+    pub accent: Color,
+
+    pub lift: [Shadow; 2],
+    pub pop: [Shadow; 2],
+    /// High contrast draws this round surfaces and controls, as it has no
+    /// light, no tones to speak of and no shadows.
+    pub edge: Option<Color>,
+
+    pub light: OnLight,
+}
+
+/// What stands on the song's light, and how bright that light may be.
+#[allow(dead_code, reason = "the screens take these as they are rebuilt")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OnLight {
+    /// None in high contrast: the song lies on the plain ground there.
+    pub band: Option<Band>,
+    pub ink: Color,
+    pub ink2: Color,
+    /// For large text and icons only.
+    pub ink3: Color,
+    pub rail: Color,
+}
+
+struct Alphas {
+    hair: f32,
+    tone: f32,
+    tone_hover: f32,
+    hover: f32,
+    rail: f32,
+    /// On the light the rail has to be seen against any cover.
+    light_rail: f32,
+}
+
+const DARK: Alphas = Alphas {
+    hair: 0.078,
+    tone: 0.102,
+    tone_hover: 0.169,
+    hover: 0.059,
+    rail: 0.22,
+    light_rail: 0.42,
+};
+
+const LIGHT: Alphas = Alphas {
+    hair: 0.071,
+    tone: 0.063,
+    tone_hover: 0.11,
+    hover: 0.039,
+    rail: 0.18,
+    light_rail: 0.502,
+};
+
+const HOME: [u32; 2] = [0xfdfdfc, 0x0f0f10];
+
+/// What a theme decides. The rest of a look follows from it.
+struct Base {
+    dark: bool,
+    ground: Color,
+    raised: Color,
+    float: Color,
+    bar: Color,
+    no_cover: Color,
+    inks: [Color; 3],
+    solid: Color,
+    on_solid: Color,
+    /// What tones and lines are a little of.
+    veil: Color,
+    band: Option<Band>,
+    on_light: [Color; 3],
+}
+
+impl Look {
+    pub(crate) fn new(t: &Theme) -> Self {
+        let base = if t.themed || t.high_contrast {
+            Base::themed(t)
+        } else {
+            Base::plain(t.dark)
+        };
+        Self::build(t, base)
+    }
+
+    fn build(t: &Theme, base: Base) -> Self {
+        let dark = base.dark;
+        let a = if dark { DARK } else { LIGHT };
+        let strength = if t.high_contrast { 2. } else { 1. };
+        let over = |alpha: f32| base.veil.alpha(alpha * strength);
+        let shadow = |y, blur, spread, colour: u32| Shadow {
+            y,
+            blur,
+            spread,
+            color: Color::srgba(colour),
+            ..Shadow::default()
+        };
+        let [ink, ink2, ink3] = base.inks;
+        let rail = over(a.rail);
+        // Marks need 3:1, against everything they can lie on.
+        let mut grounds = vec![base.ground, base.raised, base.float, base.bar];
+        grounds.extend(base.band.map(|band| band.hardest()));
+        let mark = |colour| readable_at(3., colour, dark, &grounds);
+        let (red, accent) = if t.system {
+            (ink, t.playback)
+        } else {
+            let red = Color::srgb(if dark { 0xff3b55 } else { 0xcc1036 });
+            (mark(red), mark(t.playback))
+        };
+        let (switch_off, switch_knob) = if dark || t.system {
+            (rail, ink)
+        } else {
+            (Color::srgb(0x8a8a87), Color::WHITE)
+        };
+        // As faint as 3:1 allows. The ink by itself has more than that.
+        let field_edge = [0.78, 0.86, 0.94]
+            .map(|alpha| ink3.alpha(alpha))
+            .into_iter()
+            .find(|&edge| {
+                let clear = |s| contrast(laid(s, edge), s) >= 3.;
+                clear(base.ground) && clear(base.raised)
+            })
+            .unwrap_or(ink3);
+        let end = if dark { Color::WHITE } else { Color::BLACK };
+        Self {
+            ground: base.ground,
+            raised: base.raised,
+            float: base.float,
+            bar: base.bar,
+            no_cover: base.no_cover,
+            ink,
+            ink2,
+            ink3,
+            hair: if t.high_contrast {
+                t.border
+            } else {
+                over(a.hair)
+            },
+            tone: over(a.tone),
+            tone_hover: over(a.tone_hover),
+            hover: over(a.hover),
+            solid: base.solid,
+            on_solid: base.on_solid,
+            switch_off,
+            switch_knob,
+            rail,
+            field_edge,
+            scrim: Color::BLACK.alpha(0.6),
+            over_cover: (Color::srgba(0x111112e6), Color::WHITE),
+            red,
+            accent,
+            lift: if dark {
+                [
+                    shadow(2., 6., 0., 0x00000066),
+                    shadow(22., 48., -10., 0x000000aa),
+                ]
+            } else {
+                [
+                    shadow(1., 2., 0., 0x0000001f),
+                    shadow(18., 34., -12., 0x00000047),
+                ]
+            },
+            pop: if dark {
+                [
+                    shadow(0., 0., 1., 0xffffff12),
+                    shadow(18., 50., 0., 0x000000aa),
+                ]
+            } else {
+                [
+                    shadow(0., 0., 1., 0x0000000f),
+                    shadow(18., 50., 0., 0x0000002e),
+                ]
+            },
+            edge: t.high_contrast.then_some(t.border),
+            light: OnLight {
+                band: base.band,
+                ink: base.on_light[0],
+                ink2: base.on_light[1],
+                ink3: base.on_light[2],
+                rail: end.alpha(a.light_rail),
+            },
+        }
+    }
+}
+
+impl Base {
+    fn plain(dark: bool) -> Self {
+        let pick = |night: u32, day: u32| Color::srgb(if dark { night } else { day });
+        Self {
+            dark,
+            ground: pick(HOME[1], HOME[0]),
+            raised: pick(0x1a1a1b, 0xf3f3f1),
+            float: pick(0x242425, 0xffffff),
+            bar: pick(0x171718, 0xf4f4f2),
+            no_cover: pick(0x29292b, 0xe3e3e0),
+            inks: [
+                pick(0xf4f4f3, 0x161615),
+                pick(0xb1b1af, 0x575755),
+                pick(0x929290, 0x6b6b68),
+            ],
+            solid: pick(0xf7f7f6, 0x171716),
+            on_solid: pick(0x111112, 0xffffff),
+            veil: pick(0xffffff, 0x000000),
+            band: Some(Band::plain(dark)),
+            on_light: [
+                pick(0xffffff, 0x131312),
+                pick(0xbfbfbd, 0x525250),
+                pick(0x979795, 0x747471),
+            ],
+        }
+    }
+
+    fn themed(t: &Theme) -> Self {
+        let ground = t.bg;
+        // A theme file can call itself dark and not be.
+        let dark = contrast(Color::WHITE, ground) >= contrast(Color::BLACK, ground);
+        let end = if dark { Color::WHITE } else { Color::BLACK };
+        let a = if dark { DARK } else { LIGHT };
+        let (floor, strength) = if t.high_contrast { (7., 2.) } else { (4.5, 1.) };
+        // A surface no ink can be read on together with the ground is not used.
+        let near = |surface: Color| {
+            if contrast(end, surface) >= floor {
+                surface
+            } else {
+                ground
+            }
+        };
+        let (raised, bar) = (near(t.raised), near(t.panel));
+        let float = if dark { raised } else { ground };
+        let surfaces = [ground, raised, float, bar];
+        let home = Color::srgb(HOME[usize::from(dark)]);
+        let band = (!t.high_contrast).then(|| Band::on(ground, home, dark));
+        // On a middling ground a tone in the ink's colour would drown the ink.
+        let deepest = t.hover.alpha(a.tone_hover * strength);
+        let veil = if surfaces
+            .into_iter()
+            .chain(band.map(|band| band.hardest()))
+            .all(|s| contrast(end, laid(s, deepest)) >= 4.5)
+        {
+            t.hover
+        } else if dark {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        };
+        // The system's own colours are the user's choice, down to the last.
+        let on = |floor: f32, colour: Color, grounds: &[Color]| {
+            if t.system {
+                colour
+            } else {
+                readable_at(floor, colour, dark, grounds)
+            }
+        };
+        // Every tone by itself: rounding can put a fainter one a hair past a
+        // stronger one.
+        let toned = |alphas: &[f32]| -> Vec<Color> {
+            let on = |&s: &Color| {
+                alphas
+                    .iter()
+                    .map(move |a| laid(s, veil.alpha(a * strength)))
+            };
+            surfaces.iter().flat_map(on).collect()
+        };
+        let ink = on(floor, t.text, &surfaces);
+        let ink = on(4.5, ink, &toned(&[a.hover, a.tone, a.tone_hover]));
+        let ink2 = on(floor, t.dim, &surfaces);
+        let ink2 = on(4.5, ink2, &toned(&[a.hover, a.tone]));
+        let ink3 = if t.high_contrast {
+            ink2
+        } else {
+            on(floor, t.dim.mix(ground, 0.3), &surfaces)
+        };
+        let on_light = band.map_or([ink, ink2, ink3], |band| {
+            let worst = band.hardest();
+            let grounds = [ground, worst, laid(worst, veil.alpha(a.tone))];
+            [
+                on(4.5, ink, &grounds),
+                on(4.5, ink2, &grounds),
+                on(3., ink3, &grounds),
+            ]
+        });
+        // The label of a button goes by the button, not by the theme.
+        let paper = contrast(Color::WHITE, t.solid) >= contrast(Color::BLACK, t.solid);
+        Self {
+            dark,
+            ground,
+            raised,
+            float,
+            bar,
+            no_cover: raised,
+            inks: [ink, ink2, ink3],
+            solid: t.solid,
+            on_solid: if t.system {
+                t.on_solid
+            } else {
+                readable_at(floor, t.on_solid, paper, &[t.solid])
+            },
+            veil,
+            band,
+            on_light,
+        }
+    }
+}
+
+/// A see-through colour on a solid one, mixed in sRGB as the window does it.
+fn laid(ground: Color, veil: Color) -> Color {
+    let (under, over) = (ground.premul_srgb(1.), veil.alpha(1.).premul_srgb(1.));
+    let [r, g, b] = std::array::from_fn(|i| {
+        let mixed = under[i] + (over[i] - under[i]) * veil.a;
+        (mixed * 255.).round().clamp(0., 255.) as u8
+    });
+    Color::srgb_u8(r, g, b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use featherplay_store::{Accent, AccentColour, ColourTheme, Settings};
+
+    fn check(look: &Look, high: bool, what: &str) {
+        let floor = if high { 7. } else { 4.5 };
+        let surfaces = [look.ground, look.raised, look.float, look.bar];
+        let expect = |floor: f32, name: &str, ink: Color, ground: Color| {
+            let found = contrast(ink, ground);
+            assert!(
+                found >= floor,
+                "{what}: {name} has {found}:1, {ink:?} on {ground:?}"
+            );
+        };
+        for ground in surfaces {
+            expect(floor, "ink", look.ink, ground);
+            expect(floor, "ink2", look.ink2, ground);
+            expect(floor, "ink3", look.ink3, ground);
+            expect(3., "red", look.red, ground);
+            expect(3., "accent", look.accent, ground);
+            for tone in [look.hover, look.tone, look.tone_hover] {
+                expect(4.5, "ink on a tone", look.ink, laid(ground, tone));
+            }
+            for tone in [look.hover, look.tone] {
+                expect(4.5, "ink2 on a tone", look.ink2, laid(ground, tone));
+            }
+        }
+        for ground in [look.ground, look.raised] {
+            expect(3., "field edge", laid(ground, look.field_edge), ground);
+        }
+        expect(floor, "on solid", look.on_solid, look.solid);
+        let l = &look.light;
+        let worst = l.band.map_or(look.ground, |band| band.hardest());
+        expect(4.5, "ink on the light", l.ink, laid(worst, look.tone));
+        expect(4.5, "ink2 on the light", l.ink2, laid(worst, look.tone));
+        expect(3., "ink3 on the light", l.ink3, worst);
+        expect(3., "red on the light", look.red, worst);
+        expect(3., "accent on the light", look.accent, worst);
+    }
+
+    #[test]
+    fn every_theme_and_accent_can_be_read() {
+        for colour_theme in ColourTheme::ALL {
+            for accent in Accent::ALL {
+                for dark in [true, false] {
+                    for theme_accent in [true, false] {
+                        for cover in [None, Some(0xfff3b0), Some(0x0a0a0b), Some(0xff1744)] {
+                            let settings = Settings {
+                                colour_theme,
+                                accent,
+                                theme_accent,
+                                custom_accent: AccentColour(if dark { 0x010101 } else { 0xfefefe }),
+                                ..Settings::default()
+                            };
+                            let mut theme = Theme::new(&settings, dark);
+                            if let Some(cover) = cover {
+                                theme = theme.with_cover(&settings, Color::srgb(cover));
+                            }
+                            check(
+                                &Look::new(&theme),
+                                colour_theme.high_contrast(),
+                                &format!("{colour_theme:?} {accent:?} {cover:06x?} {dark}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A theme file can hold any colours. Whatever it says, the text is there.
+    #[test]
+    fn a_theme_file_cannot_make_the_text_unreadable() {
+        // Enough different colours for the job, and the same every time.
+        let mut seed = 0x2545_f491_u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            Color::srgb(seed >> 8)
+        };
+        let settings = Settings {
+            colour_theme: ColourTheme::Nord,
+            ..Settings::default()
+        };
+        let mut theme = Theme::new(&settings, true);
+        for i in 0..4000 {
+            theme.dark = i % 2 == 0;
+            theme.bg = if i % 8 == 0 {
+                // The grounds that leave the least room either way.
+                Color::from_oklab([0.52 + i as f32 / 4000. * 0.1, 0., 0., 1.])
+            } else {
+                next()
+            };
+            (theme.panel, theme.raised) = (next(), next());
+            (theme.text, theme.dim, theme.playback) = (next(), next(), next());
+            (theme.solid, theme.on_solid) = (next(), next());
+            theme.hover = next().alpha(0.09);
+            check(&Look::new(&theme), false, &format!("file {i}: {theme:?}"));
+        }
+    }
+
+    #[test]
+    fn the_systems_high_contrast_is_taken_as_it_is() {
+        let mut theme = Theme::new(&Settings::default(), true);
+        let colors = rune::SystemContrast {
+            window: Color::srgb(0x202020),
+            text: Color::srgb(0xffd700),
+            link: Color::srgb(0x75e9fc),
+            highlight: Color::srgb(0x8ee3f0),
+            highlight_text: Color::srgb(0x263b50),
+            disabled: Color::srgb(0x808080),
+            button: Color::srgb(0x202020),
+            button_text: Color::srgb(0xffd700),
+        };
+        crate::appearance::force_colors(&mut theme, colors);
+        let look = Look::new(&theme);
+        for surface in [look.ground, look.raised, look.float, look.bar] {
+            assert_eq!(surface, colors.window);
+        }
+        for ink in [look.ink, look.ink2, look.ink3, look.light.ink2] {
+            assert_eq!(ink, colors.text);
+        }
+        assert_eq!((look.solid, look.on_solid), (theme.solid, theme.on_solid));
+        assert!(look.edge.is_some() && look.light.band.is_none());
+    }
+
+    /// The design's colours are only right as long as nobody adjusts them.
+    #[test]
+    fn the_default_looks_are_the_colours_of_the_design() {
+        for (dark, inks, on_light) in [
+            (
+                true,
+                [0xf4f4f3, 0xb1b1af, 0x929290],
+                [0xffffff, 0xbfbfbd, 0x979795],
+            ),
+            (
+                false,
+                [0x161615, 0x575755, 0x6b6b68],
+                [0x131312, 0x525250, 0x747471],
+            ),
+        ] {
+            let look = Look::new(&Theme::new(&Settings::default(), dark));
+            assert_eq!([look.ink, look.ink2, look.ink3], inks.map(Color::srgb));
+            let l = look.light;
+            assert_eq!([l.ink, l.ink2, l.ink3], on_light.map(Color::srgb));
+            assert_eq!(look.ground, Color::srgb(HOME[usize::from(dark)]));
+            let red = if dark { 0xff3b55 } else { 0xcc1036 };
+            assert_eq!(
+                (look.red, look.accent),
+                (Color::srgb(red), Color::srgb(red))
+            );
+        }
+    }
+}
