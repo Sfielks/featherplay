@@ -57,6 +57,10 @@ pub(crate) fn side_lyrics(s: &State) -> bool {
     !s.hidden && s.queue_visible() && tab(s) == Tab::Lyrics
 }
 
+pub(crate) fn dragging(s: &State) -> bool {
+    s.queue.dragging.is_some()
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) {
     let visible = !s.hidden
         && s.queue_visible()

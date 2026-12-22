@@ -276,10 +276,11 @@ pub fn scroll(id: &str) -> El {
 /// Room under the last row of the page's own lists, which run on under the
 /// player bar: the last row can be scrolled clear of it, and one that is asked
 /// for or has the focus is. `more` is what stands above the bar as well.
-pub(crate) fn past_bar(el: &mut El, class: size::Class, lists: &[&str], more: f32) {
+pub(crate) fn past_bar(s: &crate::State, el: &mut El, lists: &[&str], more: f32) {
     if el.key_ref().is_some_and(|key| lists.contains(&key)) {
+        let class = s.class();
         let room = class.foot() - class.page_end();
-        let list = std::mem::replace(el, rune::el());
+        let list = crate::wheel::past_bar(s, std::mem::replace(el, rune::el()), room);
         // A little more, for the ring round the last row.
         let end = rune::el()
             .key("list-end")
@@ -290,7 +291,7 @@ pub(crate) fn past_bar(el: &mut El, class: size::Class, lists: &[&str], more: f3
         return;
     }
     for child in &mut el.children {
-        past_bar(child, class, lists, more);
+        past_bar(s, child, lists, more);
     }
 }
 

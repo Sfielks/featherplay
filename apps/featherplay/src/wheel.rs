@@ -5,7 +5,7 @@ pub(crate) mod anchor;
 
 use std::{cell::Cell, rc::Rc};
 
-use rune::{App, El, Tx, WheelEvent, WindowPointerKind};
+use rune::{App, DragAutoScroll, El, Tx, WheelEvent, WindowPointerKind};
 
 use crate::State;
 
@@ -13,6 +13,8 @@ const LINE: f32 = 60.;
 const NOTCH: f64 = 0.180;
 const FINE: f64 = 0.060;
 const FINE_HOLD: f64 = 0.500;
+/// A dragged row scrolls its list from this far above the player bar.
+const EDGE: f32 = 48.;
 
 pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let middle = state.wheel.middle.pointer.clone();
@@ -22,6 +24,7 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let touched = state.scene.touched.clone();
     let wake = state.wake();
     let bar_top = state.wheel.bar_top.clone();
+    let foot = state.wheel.foot.clone();
     app.with_state(state)
         .wheel_line(LINE)
         .on_window_pointer(move |event| {
@@ -42,6 +45,10 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
                 // A page that waited for this goes on rising.
                 WindowPointerKind::Up if button.replace(false) => wake(),
                 _ => {}
+            }
+            let low = button.get() && pos[1] > bar_top.get() * 0.5;
+            if foot.replace(low) != low {
+                wake();
             }
             let held = anchor.get();
             match event.kind() {
@@ -97,6 +104,10 @@ pub(crate) fn bounded(
 pub(crate) struct Wheel {
     middle: anchor::Middle,
     pub bar_top: Rc<Cell<f32>>,
+    /// The pointer is held down in the lower half of the window.
+    foot: Rc<Cell<bool>>,
+    /// The last view was built for a row that is dragged there.
+    low: Cell<bool>,
     pressed: Rc<Cell<bool>>,
     press_frame: Option<u64>,
     anchor: Rc<Cell<Option<[f32; 2]>>>,
@@ -311,9 +322,34 @@ pub(crate) fn volume(s: &mut State, outside: bool, e: WheelEvent, tx: &mut Tx) -
     turn(s, None, outside, e, tx)
 }
 
+/// The list that a dragged row scrolls when it is held over the player bar.
+pub(crate) fn dragged(s: &State) -> String {
+    s.wheel.low.set(low(s));
+    if crate::queue::dragging(s) {
+        return "queue-scroll".to_owned();
+    }
+    crate::scene::list(s)
+}
+
+fn low(s: &State) -> bool {
+    s.wheel.foot.get() && (crate::queue::dragging(s) || crate::playlists::dragging(s))
+}
+
+/// Rune scrolls a list whose row is held near either end. This one runs on
+/// under the player bar for `room`, so on its way down the row has to be near
+/// the bar. Rune only looks where the row is when it moves, so this is set
+/// before it gets there.
+pub(crate) fn past_bar(s: &State, list: El, room: f32) -> El {
+    if low(s) && list.key_ref() == Some(&dragged(s)) {
+        let edge = DragAutoScroll::new(EDGE + room, 2400.);
+        return list.scroll_drag_auto_scroll(edge.max_zone_fraction(0.5));
+    }
+    list
+}
+
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let ticks = s.wheel.poll(tx);
-    let dirty = anchor::poll(s, tx);
+    let dirty = anchor::poll(s, tx) | (low(s) != s.wheel.low.get());
     if ticks == 0. {
         return dirty;
     }
@@ -368,5 +404,33 @@ impl Glide {
             t * (lead * u * u + self.distance * t * (3. - 2. * t)),
             u * (lead * (1. - 3. * t) + 6. * self.distance * t) / self.duration,
         )
+    }
+}
+
+/// The list runs on under the player bar, and still sets off before the row
+/// is covered.
+#[cfg(feature = "probe")]
+#[test]
+fn a_song_of_up_next_scrolls_its_list_from_above_the_bar() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("queue", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1600., 600.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.5);
+    let at = |rt: &rune::Runtime<State>| rt.scroll_offset_f64("queue-scroll").unwrap().1;
+    let (x, y) = rt.find("upcoming-1").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y + 8.);
+    rt.frame(1. / 60.);
+    assert!(crate::queue::dragging(&rt.state));
+    let bar = rt.presented("player-bar").unwrap().0[1];
+    for (y, scrolls) in [(bar - EDGE - 8., false), (bar - 8., true)] {
+        let before = at(&rt);
+        for _ in 0..20 {
+            rt.pointer_move(x, y);
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(at(&rt) > before, scrolls, "{} above the bar", bar - y);
     }
 }

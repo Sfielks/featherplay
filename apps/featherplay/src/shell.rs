@@ -688,7 +688,7 @@ fn library(
             0.
         };
         let list = crate::scene::list(s);
-        ui::past_bar(&mut inside, class, &[&list, "preferences-index"], picks);
+        ui::past_bar(s, &mut inside, &[&list, "preferences-index"], picks);
     }
     let mut page = col()
         .key("page-content")

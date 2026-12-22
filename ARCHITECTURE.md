@@ -71,7 +71,8 @@ Under `apps/featherplay/src/`, start with these modules.
   the width of the window, and what has no place there is in More (`controls/more.rs`), in one
   order. `ground` alone decides what the card is made of. The page runs on under the card and
   fades there. `Class::foot` in `ui/size.rs` is the room the card takes, and a list ends with
-  `ui::past_bar`, so that its last row clears the card. `controls/words.rs` picks the words
+  `ui::past_bar`, so that its last row clears the card and a dragged one scrolls it before it
+  is under the card. `controls/words.rs` picks the words
   under the song's line that say what is wrong or set, and why a control is dimmed.
   `controls/light.rs` paints the song's light on the card and fades it between songs.
   `controls/volume.rs` draws the volume's line, which slides out of its button inside the bar,

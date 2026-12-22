@@ -667,10 +667,15 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
         .key("bar-around")
         .absolute(0., y)
         .size(window.0, p.class.foot());
-    let around = if window.0 < BAR_STANDS {
-        around.hit()
-    } else {
-        around
+    // A row held over it scrolls the list it came from, and the wheel does not.
+    let holds = |el: El| {
+        el.wheel_scrolls(crate::wheel::dragged(s))
+            .on_wheel(|_: &mut State, _, _| true)
     };
-    around.child(bar.absolute(x, 0.))
+    if window.0 < BAR_STANDS {
+        holds(around.hit()).child(bar.absolute(x, 0.))
+    } else {
+        let card = el().absolute(x, 0.).size(p.width, p.class.bar());
+        around.child(holds(card).child(bar))
+    }
 }

@@ -158,12 +158,7 @@ fn panel(
     let mut list = queue::view(s, cx, list_w, false).h(list_h);
     if kind == Panel::Dock {
         // Beside the page it runs on under the bar, as the page does.
-        crate::ui::past_bar(
-            &mut list,
-            s.class(),
-            &["queue-scroll", "related-scroll"],
-            0.,
-        );
+        crate::ui::past_bar(s, &mut list, &["queue-scroll", "related-scroll"], 0.);
         list = list.clip_fade(0., 0., 0., FADE);
     }
     let x = w - PANEL;

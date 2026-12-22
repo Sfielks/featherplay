@@ -372,6 +372,10 @@ fn loaded<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
     browse::playlist(s)
 }
 
+pub(crate) fn dragging(s: &State) -> bool {
+    s.playlists.reorder.dragging()
+}
+
 pub(crate) fn has_picks(s: &State) -> bool {
     let selection = &s.playlists.selection;
     !selection.indices.is_empty()
@@ -380,7 +384,7 @@ pub(crate) fn has_picks(s: &State) -> bool {
 }
 
 pub(crate) fn selection_visible(s: &State) -> bool {
-    has_picks(s) && s.library_live() && !s.playlists.reorder.dragging()
+    has_picks(s) && s.library_live() && !dragging(s)
 }
 
 pub(crate) fn clear_selection(s: &mut State) {
