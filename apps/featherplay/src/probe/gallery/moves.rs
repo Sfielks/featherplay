@@ -81,7 +81,14 @@ pub(super) const ENTRIES: &[Entry] = &[
             let say = Say::new("moved", if g.open { "Pause" } else { "Play" });
             let still = s.wheel.reduced.get();
             stage(
-                Some(button::play(&s.look, say, button::PLAY, g.open, still)),
+                Some(button::play(
+                    &s.look,
+                    say,
+                    button::PLAY,
+                    g.open,
+                    still,
+                    button::still_mark(g.open),
+                )),
                 "move-play",
             )
         },

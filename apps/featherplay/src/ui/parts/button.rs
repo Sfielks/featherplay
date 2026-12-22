@@ -1,5 +1,7 @@
 //! Buttons: round ones with an icon, the one solid Play, pills and words.
 
+use rune::{LiveShape, Shape, canvas_live};
+
 use super::*;
 
 /// Where a round button stands. It decides the target, the ground inside it
@@ -103,10 +105,75 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
 
 pub(crate) const PLAY: f32 = 44.;
 
-/// The one solid button of a view. Both icons stay in place and change over,
-/// so a second press can turn them round halfway. So does its shape: while it
-/// plays, a square with round corners covers the circle.
-pub(crate) fn play(look: &Look, say: Say<'_>, side: f32, playing: bool, still: bool) -> El {
+/// Play at 0 and Pause at 1, on the icons' grid of 20. In between, the two
+/// halves of the triangle are on their way to the two bars.
+pub(crate) fn play_mark(shape: Shape, at: f32, ink: Color) -> Shape {
+    const HALVES: [([[f32; 2]; 4], [f32; 2]); 2] = [
+        (
+            [[6.95, 3.75], [10.6, 6.27], [10.6, 13.73], [6.95, 16.25]],
+            [5.5, 8.7],
+        ),
+        (
+            [[10.6, 6.27], [16., 10.], [16., 10.], [10.6, 13.73]],
+            [11.3, 14.5],
+        ),
+    ];
+    let shape = shape.view_box(20., 20.);
+    if at <= 0. {
+        let whole = [[6.95, 3.75], [16., 10.], [6.95, 16.25]];
+        return shape.fill(rounded(&whole, 0.75), ink);
+    }
+    HALVES
+        .into_iter()
+        .fold(shape, |shape, (half, [left, right])| {
+            let bar = [[left, 3.8], [right, 3.8], [right, 16.2], [left, 16.2]];
+            let mix = |a: f32, b: f32| a + (b - a) * at;
+            let points: [[f32; 2]; 4] =
+                std::array::from_fn(|i| [mix(half[i][0], bar[i][0]), mix(half[i][1], bar[i][1])]);
+            shape.fill(rounded(&points, 0.75 * (1. - at)), ink)
+        })
+}
+
+/// The same where nothing moves it.
+#[cfg(feature = "probe")]
+pub(crate) fn still_mark(playing: bool) -> impl FnOnce(Color) -> LiveShape {
+    move |ink| LiveShape::new(play_mark(Shape::new(), f32::from(playing), ink))
+}
+
+/// A convex shape, clockwise, this much larger all round and round at its
+/// corners.
+fn rounded(points: &[[f32; 2]], by: f32) -> Vec<[f32; 2]> {
+    const STEPS: usize = 6;
+    let n = points.len();
+    let away = |i: usize| {
+        let ([ax, ay], [bx, by]) = (points[i % n], points[(i + 1) % n]);
+        (ax - bx).atan2(by - ay)
+    };
+    let mut out = Vec::with_capacity(n * (STEPS + 1));
+    for (i, [x, y]) in points.iter().enumerate() {
+        let from = away(i + n - 1);
+        let turn = (away(i) - from).rem_euclid(std::f32::consts::TAU);
+        for step in 0..=STEPS {
+            let (sin, cos) = (from + turn * step as f32 / STEPS as f32).sin_cos();
+            out.push([x + by * cos, y + by * sin]);
+        }
+    }
+    out
+}
+
+/// The one solid button of a view. Its icon and its shape follow what plays,
+/// and a second press turns them round halfway: while it plays, a square with
+/// round corners covers the circle.
+///
+/// `mark` draws the icon in the ink it is given.
+pub(crate) fn play(
+    look: &Look,
+    say: Say<'_>,
+    side: f32,
+    playing: bool,
+    still: bool,
+    mark: impl FnOnce(Color) -> LiveShape,
+) -> El {
     let live = say.live();
     let ink = if live {
         look.on_solid
@@ -115,20 +182,11 @@ pub(crate) fn play(look: &Look, say: Say<'_>, side: f32, playing: bool, still: b
     };
     let size = (side * 0.48).round();
     let at = (side - size) * 0.5;
-    let icon = |glyph: Glyph, shown: bool| {
-        let mark = glyph
-            .el(size, ink)
-            .absolute(at, at)
-            .opacity(f32::from(shown));
-        if still {
-            return mark;
-        }
-        let mark = mark
-            .scale(if shown { 1. } else { 0.6 })
-            .scale_motion(motion::FAST)
-            .opacity_motion(motion::FAST);
-        motion::moves("play", mark)
-    };
+    let icon = canvas_live(&mark(ink))
+        .absolute(at, at)
+        .size(size, size)
+        .inert()
+        .a11y_hidden();
     let corner = (side * 0.32).round();
     let ground = |corner: f32| {
         let base = el().absolute(0., 0.).size(side, side).radius(corner);
@@ -153,11 +211,7 @@ pub(crate) fn play(look: &Look, say: Say<'_>, side: f32, playing: bool, still: b
     } else if let Some(edge) = look.edge {
         base = base.border(1., edge);
     }
-    let base = base
-        .child(ground(side * 0.5))
-        .child(square)
-        .child(icon(Glyph::Play, !playing))
-        .child(icon(Glyph::Pause, playing));
+    let base = base.child(ground(side * 0.5)).child(square).child(icon);
     told(base, say)
 }
 

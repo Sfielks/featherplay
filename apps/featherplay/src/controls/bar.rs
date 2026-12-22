@@ -260,7 +260,10 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
         let space = s.tr("Space");
         let say = Say::new("play", &name).hint(&space).can(whys.song());
         let top = y - side * 0.5;
-        let play = button::play(&s.look, say, side, playing, still);
+        let play = button::play(&s.look, say, side, playing, still, |ink| {
+            s.controls
+                .shape(move |m, shape| button::play_mark(shape, m.play, ink))
+        });
         let play = lid(s, "play", play, top).absolute(play_x - side * 0.5, top);
         out.push(if player.is_some() {
             play.on_press(|s: &mut State| {
@@ -645,6 +648,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
     let b = Tools { s, inks };
     let whys = Whys::new(s);
     let told = words::view(s, inks, &p);
+    s.controls.followers.clear();
     let seek_y = if p.narrow() { 57. } else { 50. };
     // In the order the eye reads, which is the one the keyboard goes in.
     let mut bar = crate::wheel::bounded(ground(s, &p), sliders::wheel)

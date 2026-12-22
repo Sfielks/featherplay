@@ -380,7 +380,15 @@ pub(super) const ENTRIES: &[Entry] = &[
         each("play", &states, |key, (playing, can)| {
             let name = if playing { "Pause" } else { "Play" };
             let say = Say::new(key, name).hint("Space").can(can);
-            button::play(&s.look, say, button::PLAY, playing, s.wheel.reduced.get()).on_press(count)
+            button::play(
+                &s.look,
+                say,
+                button::PLAY,
+                playing,
+                s.wheel.reduced.get(),
+                button::still_mark(playing),
+            )
+            .on_press(count)
         })
     }),
     entry!("tool-button", Song, |s, _| {

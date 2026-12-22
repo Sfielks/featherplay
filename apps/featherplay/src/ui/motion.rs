@@ -376,6 +376,62 @@ impl Motion {
     }
 }
 
+/// One movement between 0 and 1 on a spring of its own speed, for a part that
+/// opens and closes by itself. Turned round, it goes on from where it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Swell {
+    value: f32,
+    speed: f32,
+    open: bool,
+    last: f64,
+    /// No frame has moved it yet.
+    fresh: bool,
+}
+
+impl Swell {
+    pub fn value(self) -> f32 {
+        self.value
+    }
+
+    pub fn moving(self) -> bool {
+        self.value != f32::from(self.open)
+    }
+
+    /// Go towards an end on a critically damped spring, this many a second, or
+    /// arrive at once.
+    pub fn step(&mut self, open: bool, omega: f32, now: f64, travel: bool) {
+        let to = f32::from(open);
+        if !travel {
+            *self = Self {
+                value: to,
+                open,
+                ..Self::default()
+            };
+            return;
+        }
+        if self.open != open {
+            self.open = open;
+            self.last = now;
+            self.fresh = true;
+            return;
+        }
+        let mut dt = (now - self.last).max(0.);
+        self.last = now;
+        if !self.moving() || dt == 0. {
+            return;
+        }
+        if std::mem::take(&mut self.fresh) {
+            // The frame that started it may have been a long one.
+            dt = dt.min(FIRST);
+        }
+        let spring = Spring::from_omega_zeta(omega, 1.);
+        (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);
+        if (self.value - to).abs() < 0.002 && self.speed.abs() < 0.002 * omega {
+            (self.value, self.speed) = (to, 0.);
+        }
+    }
+}
+
 /// What moves in the last view without another one: each value was handed to an
 /// element with the formula it follows, and `at` runs them all for a new
 /// position. A view is built from the same formulas, so it draws what the last

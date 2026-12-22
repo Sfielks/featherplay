@@ -25,9 +25,10 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{SleepState, SpeakersState, UiEvent};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
-use rune::El;
+use rune::{El, LiveShape, Shape};
 
 use crate::State;
+use crate::ui::motion::{self, Followers, Swell};
 use crate::ui::parts::slide::Slide;
 
 #[derive(Default)]
@@ -35,6 +36,10 @@ pub(crate) struct Controls {
     releases: now_playing::Releases,
     cover: cover::Dissolve,
     morph_play: bool,
+    /// Play into Pause and back.
+    play: Swell,
+    /// What follows the moves in the last view of the bar.
+    followers: Followers<Moves>,
     light: light::Light,
     /// The song a drag on the seek line began in.
     scrub: Option<TrackId>,
@@ -62,6 +67,24 @@ pub(crate) struct Controls {
     visualizer: visualizer::Visualizer,
 }
 
+/// What moves in the bar without a new view, each from 0 to 1.
+#[derive(Clone, Copy, PartialEq)]
+struct Moves {
+    play: f32,
+}
+
+impl Controls {
+    fn moves(&self) -> Moves {
+        Moves {
+            play: self.play.value(),
+        }
+    }
+
+    fn shape(&self, draw: impl Fn(&Moves, Shape) -> Shape + 'static) -> LiveShape {
+        self.followers.shape(&self.moves(), draw)
+    }
+}
+
 pub(crate) fn busy(s: &State) -> bool {
     s.controls.panel.is_some() || s.controls.scrub.is_some() || s.controls.volume_drag.is_some()
 }
@@ -78,13 +101,31 @@ fn visible(s: &State) -> bool {
 pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     // The controller acknowledges a toggle on a later poll. Rune normally
     // snaps changes on frames without input, including a media-key toggle.
-    if std::mem::take(&mut s.controls.morph_play) && visible(s) {
+    let flips = std::mem::take(&mut s.controls.morph_play) && visible(s);
+    if flips {
         tx.animated();
     }
+    let was = s.controls.moves();
+    let playing = s
+        .player
+        .as_deref()
+        .is_some_and(|p| p.current.is_some() && p.playing);
+    let turns = !s.wheel.reduced.get() && (flips || s.controls.play.moving());
+    s.controls
+        .play
+        .step(playing, motion::speed::MARK, tx.clock(), turns);
     now_playing::poll(s);
     words::poll(s, tx);
     sliders::poll(s, tx);
-    visualizer::poll(s, tx) | sliders::poll_hint(s, tx)
+    let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx);
+    let moves = s.controls.moves();
+    if moves != was {
+        s.controls.followers.at(&moves);
+    }
+    if s.controls.play.moving() {
+        tx.wake_after(std::time::Duration::ZERO);
+    }
+    dirty
 }
 
 pub(crate) fn event(s: &mut State, event: &UiEvent) {
