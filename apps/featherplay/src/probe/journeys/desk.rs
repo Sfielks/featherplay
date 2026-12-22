@@ -4,7 +4,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::{Action, PlayerState, QueueAction, UiEvent};
-use featherplay_core::model::{LikeStatus, Track, TrackId};
+use featherplay_core::model::{Track, TrackId};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedReceiver;
 
