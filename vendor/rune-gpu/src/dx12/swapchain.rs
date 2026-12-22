@@ -5,6 +5,7 @@
 
 #![allow(unsafe_code)]
 
+mod d3d11_present;
 mod policy;
 
 use std::fmt;
@@ -25,6 +26,8 @@ use super::sync::{Dx12Queue, Dx12SyncState};
 use super::upload::{Dx12Texture, Dx12TextureView};
 use crate::types;
 
+use d3d11_present::D3d11Present;
+pub(crate) use d3d11_present::{PresentDeviceSlot, prepare as prepare_d3d11_present};
 use policy::{
     FramePermitState, PresentSync, SwapchainResizeKey, WaitableHandle, build_default_config,
     build_surface_capabilities, build_swapchain_desc1, classify_present_error,
@@ -66,7 +69,9 @@ impl std::error::Error for SurfaceError {}
 /// Live configured swapchain resources owned inside [`SwapchainState::Configured`].
 pub struct ConfiguredSwapchain {
     pub raw: IDXGISwapChain3,
+    /// The back buffers, or the one picture D3D11 copies into them (`d3d11`).
     pub buffers: Vec<Dx12Texture>,
+    buffer_count: u32,
     /// Cached default view paired 1:1 with `buffers`; cleared before `ResizeBuffers`,
     /// replacement, `unconfigure`, or drop so RTV/SRV descriptors and backbuffer refs release.
     default_views: Vec<Dx12TextureView>,
@@ -84,6 +89,8 @@ pub struct ConfiguredSwapchain {
     generation: u64,
     waitable_gen: u64,
     pub(crate) sync: Arc<Dx12SyncState>,
+    /// Shows the pictures in D3D12's place. Last, so that `raw` drops first.
+    d3d11: Option<Arc<Mutex<D3d11Present>>>,
 }
 
 impl ConfiguredSwapchain {
@@ -94,8 +101,13 @@ impl ConfiguredSwapchain {
             is_composition: self.is_composition,
             has_waitable: self.has_waitable,
             use_flip_discard: self.use_flip_discard,
+            through_d3d11: self.d3d11.is_some(),
         }
     }
+}
+
+fn lock(d3d11: &Mutex<D3d11Present>) -> std::sync::MutexGuard<'_, D3d11Present> {
+    d3d11.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Explicit swapchain lifecycle state machine.
@@ -259,6 +271,12 @@ impl Dx12Surface {
         self.present_sync.take_count_untracked()
     }
 
+    /// Returns `true` once after a picture that could not be shown and has to be drawn again.
+    #[must_use]
+    pub fn take_redraw(&self) -> bool {
+        self.present_sync.take_redraw()
+    }
+
     /// Selects `DXGI_SWAP_EFFECT_FLIP_DISCARD` on subsequent [`Self::configure`] calls when
     /// `prefer` is `true` (for example when retained partial damage is disabled). Toggling this
     /// forces swapchain recreation because DXGI forbids changing `SwapEffect` via `ResizeBuffers`.
@@ -274,6 +292,58 @@ impl Dx12Surface {
         guard.dirty_rects.clear();
         if !matches!(&guard.state, SwapchainState::Configured(sc) if sc.use_flip_discard) {
             guard.dirty_rects.extend_from_slice(rects);
+        }
+    }
+
+    /// Creates the swap chain `presenter` (a D3D12 queue or a D3D11 device) presents to.
+    fn create_swapchain(
+        &self,
+        factory: &IDXGIFactory4,
+        presenter: &impl DxWrapper,
+        desc: &DXGI_SWAP_CHAIN_DESC1,
+        is_composition: bool,
+    ) -> Result<IDXGISwapChain1, SurfaceError> {
+        match (&self.target, is_composition) {
+            (SurfaceTargetKind::Hwnd(hwnd), false) => {
+                // SAFETY: `factory`, `presenter`, and `hwnd` are live; LUID validated.
+                let sc = unsafe {
+                    factory.CreateSwapChainForHwnd(
+                        presenter,
+                        *hwnd,
+                        desc,
+                        None,
+                        None,
+                    )
+                }
+                .map_err(|e| {
+                    SurfaceError::Other(format!("CreateSwapChainForHwnd: {}", hr_message(e)))
+                })?;
+                // SAFETY: disable DXGI Alt+Enter interception on our HWND.
+                unsafe {
+                    factory.MakeWindowAssociation(
+                        *hwnd,
+                        DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER,
+                    )
+                }
+                .ok();
+                Ok(sc)
+            }
+            (SurfaceTargetKind::Hwnd(_), true) | (SurfaceTargetKind::ExternalVisual(_), _) => {
+                // SAFETY: `factory` and `presenter` are live; LUID validated.
+                unsafe {
+                    factory.CreateSwapChainForComposition(
+                        presenter,
+                        desc,
+                        None,
+                    )
+                }
+                .map_err(|e| {
+                    SurfaceError::Other(format!(
+                        "CreateSwapChainForComposition: {}",
+                        hr_message(e)
+                    ))
+                })
+            }
         }
     }
 
@@ -390,11 +460,22 @@ impl Dx12Surface {
         self.present_sync.clear_count_untracked();
         guard.dirty_rects.clear();
         let use_flip_discard = guard.prefer_flip_discard;
+        let mut d3d11 = D3d11Present::for_surface(device, config);
+        // Only the owner of a visual can commit a new swap chain to it, so when D3D11 has failed
+        // the owner makes the surface again. The visual shows the last picture until then.
+        if same_device
+            && d3d11.is_none()
+            && matches!(self.target, SurfaceTargetKind::ExternalVisual(_))
+            && matches!(&guard.state, SwapchainState::Configured(sc) if sc.d3d11.is_some())
+        {
+            return Err(SurfaceError::Other("the visual's D3D11 swap chain failed".into()));
+        }
         let resize_key = SwapchainResizeKey {
             allow_tearing,
             is_composition,
             has_waitable,
             use_flip_discard,
+            through_d3d11: d3d11.is_some(),
         };
         // Detach DirectComposition when switching back to opaque HWND or switching devices.
         if (!is_composition || !same_device) && guard.dcomp.is_bound() {
@@ -430,6 +511,7 @@ impl Dx12Surface {
                 };
                 existing.default_views.clear();
                 existing.buffers.clear();
+                existing.d3d11 = None;
                 // SAFETY: all back buffer references were released and GPU queue is idle.
                 if let Err(err) = unsafe {
                     existing.raw.ResizeBuffers(
@@ -442,6 +524,15 @@ impl Dx12Surface {
                 } {
                     if guard.dcomp.is_bound() {
                         let _ = guard.dcomp.step(DCompEvent::Reset);
+                    }
+                    if d3d11.is_some() && d3d11_present::give_up(&device.raw, &hr_message(err)) {
+                        drop((existing, d3d11, guard, present_guard));
+                        return match self.target {
+                            SurfaceTargetKind::Hwnd(_) => self.configure(device, queue, config),
+                            SurfaceTargetKind::ExternalVisual(_) => Err(SurfaceError::Other(
+                                "the visual's D3D11 swap chain failed".into(),
+                            )),
+                        };
                     }
                     let code = err.0 as u32;
                     if super::is_dxgi_device_lost_hresult(code) {
@@ -472,46 +563,18 @@ impl Dx12Surface {
                     flags,
                     select_swap_effect(use_flip_discard),
                 );
-                let sc1: IDXGISwapChain1 = match (&self.target, is_composition) {
-                    (SurfaceTargetKind::Hwnd(hwnd), false) => {
-                        // SAFETY: `factory`, `queue`, and `hwnd` are live; LUID & queue validated.
-                        let sc = unsafe {
-                            self.factory.CreateSwapChainForHwnd(
-                                queue.raw_queue(),
-                                *hwnd,
-                                &sc_desc,
-                                None,
-                                None,
-                            )
+                let through_d3d11 = d3d11.as_ref().map(|d| {
+                    let d = d.device();
+                    self.create_swapchain(&d.factory, &d.device, &sc_desc, is_composition)
+                });
+                let sc1 = match through_d3d11 {
+                    Some(Ok(sc)) => sc,
+                    other => {
+                        if let Some(Err(why)) = other {
+                            d3d11_present::give_up(&device.raw, &why.to_string());
+                            d3d11 = None;
                         }
-                        .map_err(|e| {
-                            SurfaceError::Other(format!("CreateSwapChainForHwnd: {}", hr_message(e)))
-                        })?;
-                        // SAFETY: disable DXGI Alt+Enter interception on our HWND.
-                        unsafe {
-                            self.factory.MakeWindowAssociation(
-                                *hwnd,
-                                DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER,
-                            )
-                        }
-                        .ok();
-                        sc
-                    }
-                    (SurfaceTargetKind::Hwnd(_), true) | (SurfaceTargetKind::ExternalVisual(_), _) => {
-                        // SAFETY: `factory` and `queue` are live; LUID & queue validated.
-                        unsafe {
-                            self.factory.CreateSwapChainForComposition(
-                                queue.raw_queue(),
-                                &sc_desc,
-                                None,
-                            )
-                        }
-                        .map_err(|e| {
-                            SurfaceError::Other(format!(
-                                "CreateSwapChainForComposition: {}",
-                                hr_message(e)
-                            ))
-                        })?
+                        self.create_swapchain(&self.factory, queue.raw_queue(), &sc_desc, is_composition)?
                     }
                 };
                 let sc3 = sc1
@@ -552,10 +615,14 @@ impl Dx12Surface {
             usage: config.usage | types::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[] as &[types::TextureFormat],
         };
-        for idx in 0..buffer_count {
-            // SAFETY: `idx < buffer_count` on live `swapchain3`.
-            let res: ID3D12Resource = unsafe { swapchain3.GetBuffer(idx) }
-                .map_err(|e| SurfaceError::Other(format!("GetBuffer({idx}): {}", hr_message(e))))?;
+        let drawn_into = if d3d11.is_some() { 1 } else { buffer_count };
+        for idx in 0..drawn_into {
+            let res: ID3D12Resource = match &d3d11 {
+                Some(d) => d.picture().clone(),
+                // SAFETY: `idx < buffer_count` on live `swapchain3`.
+                None => unsafe { swapchain3.GetBuffer(idx) }
+                    .map_err(|e| SurfaceError::Other(format!("GetBuffer({idx}): {}", hr_message(e))))?,
+            };
             let mut tex = device.texture_from_raw(res, &tex_desc, D3D12_RESOURCE_STATE_PRESENT);
             let view = tex.init_default_view_cache().map_err(|e| {
                 if e.is_device_lost() {
@@ -588,6 +655,7 @@ impl Dx12Surface {
         guard.state = SwapchainState::Configured(Box::new(ConfiguredSwapchain {
             raw: swapchain3,
             buffers,
+            buffer_count,
             default_views,
             format: config.format,
             width: config.width,
@@ -603,6 +671,7 @@ impl Dx12Surface {
             generation: guard.next_generation,
             waitable_gen,
             sync: Arc::clone(&device.sync),
+            d3d11: d3d11.map(|d| Arc::new(Mutex::new(d))),
         }));
         drop(guard);
         drop(present_guard);
@@ -658,6 +727,9 @@ impl Dx12Surface {
             let SwapchainState::Configured(sc) = &mut guard.state else {
                 return Err(SurfaceError::Lost);
             };
+            if sc.d3d11.as_deref().is_some_and(|d| lock(d).is_broken()) {
+                return Err(SurfaceError::Outdated);
+            }
             let waitable = matches!(self.waitable_mode, types::Dx12UseFrameLatencyWaitableObject::Wait)
                 .then(|| sc.waitable.clone())
                 .flatten();
@@ -692,9 +764,14 @@ impl Dx12Surface {
         let SwapchainState::Configured(sc) = &mut guard.state else {
             return Err(SurfaceError::Lost);
         };
-        // SAFETY: `sc.raw` is a live `IDXGISwapChain3`, serialized against `Present1` and
-        // `ResizeBuffers` by `present_guard`.
-        let idx = unsafe { sc.raw.GetCurrentBackBufferIndex() } as usize;
+        let through_d3d11 = sc.d3d11.is_some();
+        let idx = if through_d3d11 {
+            0
+        } else {
+            // SAFETY: `sc.raw` is a live `IDXGISwapChain3`, serialized against `Present1` and
+            // `ResizeBuffers` by `present_guard`.
+            unsafe { sc.raw.GetCurrentBackBufferIndex() as usize }
+        };
         let Some(texture) = sc.buffers.get(idx).cloned() else {
             sc.permit.on_drop_unpresented();
             return Err(SurfaceError::Outdated);
@@ -709,6 +786,7 @@ impl Dx12Surface {
             present_sync: Arc::clone(&self.present_sync),
             sync,
             generation,
+            through_d3d11,
             presented: false,
         })
     }
@@ -744,7 +822,7 @@ impl Dx12Surface {
     pub fn buffer_count(&self) -> Option<u32> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match &guard.state {
-            SwapchainState::Configured(sc) => Some(sc.buffers.len() as u32),
+            SwapchainState::Configured(sc) => Some(sc.buffer_count),
             _ => None,
         }
     }
@@ -804,6 +882,7 @@ pub struct Dx12SurfaceTexture {
     present_sync: Arc<PresentSync>,
     sync: Arc<Dx12SyncState>,
     generation: u64,
+    pub(crate) through_d3d11: bool,
     presented: bool,
 }
 
@@ -862,7 +941,7 @@ impl Dx12SurfaceTexture {
         // never blocks another window's queue submission, readback, or idle wait.
         let present_sync = Arc::clone(&self.present_sync);
         let mut present_guard = present_sync.lock();
-        let (raw, sync_interval, flags, mut dirty) = {
+        let (raw, d3d11, sync_interval, flags, mut dirty) = {
             let submit_guard = self.sync.submit_lock.lock().unwrap_or_else(|e| e.into_inner());
             if allow_fallback
                 && (self.sync.removed.load(Ordering::Acquire) || self.sync.upload_ring.has_staged())
@@ -908,7 +987,7 @@ impl Dx12SurfaceTexture {
             let raw = sc.raw.clone();
             self.presented = true;
             sc.permit.on_present_called();
-            (raw, sync_interval, flags, dirty)
+            (raw, sc.d3d11.clone(), sync_interval, flags, dirty)
         };
         let params = DXGI_PRESENT_PARAMETERS {
             DirtyRectsCount: dirty.len() as u32,
@@ -916,11 +995,34 @@ impl Dx12SurfaceTexture {
             pScrollRect: std::ptr::null_mut(),
             pScrollOffset: std::ptr::null_mut(),
         };
-        // SAFETY: `raw` is a live `IDXGISwapChain3` serialized against `ResizeBuffers`,
-        // `GetCurrentBackBufferIndex`, and teardown by `present_guard`; `params` and `dirty`
-        // outlive `Present1`. `ID3D12CommandQueue` is free-threaded, and `ExecuteCommandLists`
-        // for this frame already returned before `present()`.
-        let hr = unsafe { raw.Present1(sync_interval, flags, &params) };
+        let mut d3d11 = d3d11.as_deref().map(lock);
+        let copied = match &mut d3d11 {
+            Some(d) => d.copy(&self.sync.queue, &raw, &dirty),
+            None => Ok(()),
+        };
+        let mut hr = match copied {
+            // SAFETY: `raw` is a live `IDXGISwapChain3` serialized against `ResizeBuffers`,
+            // `GetCurrentBackBufferIndex`, and teardown by `present_guard`; `params` and `dirty`
+            // outlive `Present1`. `ID3D12CommandQueue` is free-threaded, and `ExecuteCommandLists`
+            // for this frame already returned before `present()`.
+            Ok(()) => unsafe { raw.Present1(sync_interval, flags, &params) },
+            Err(failed) => failed,
+        };
+        if let Some(d) = &mut d3d11 {
+            if !hr.is_err()
+                && let Err(failed) = d.presented(&self.sync.queue, hr)
+            {
+                hr = failed;
+            }
+            if hr.is_err() && d.failed(&self.sync.device, hr) {
+                // The next acquire finds the surface outdated, and its owner configures it again.
+                present_sync.mark_count_untracked();
+                present_sync.ask_redraw();
+                present_guard.record_completed();
+                return Ok(());
+            }
+        }
+        drop(d3d11);
         drop(raw);
         present_guard.record_completed();
         if !present_increments_count(hr) {

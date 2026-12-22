@@ -158,6 +158,17 @@ impl SurfaceTexture {
         }
     }
 
+    /// Submits nothing behind the wait for D3D11's copy, so that a queue found idle means, as it
+    /// does when D3D12 presents, that the picture is in the swap chain.
+    fn settle_d3d11_copy(&self, through_d3d11: bool) {
+        if through_d3d11 {
+            let queue = Dx12Queue { sync: Arc::clone(&self.device.sync) };
+            if let Err(err) = queue.submit([]) {
+                self.report_transition_error(&err);
+            }
+        }
+    }
+
     /// Presents via `IDXGISwapChain1::Present1` directly when the backbuffer is already in
     /// `D3D12_RESOURCE_STATE_PRESENT` with no pending staged uploads; otherwise submits a fallback
     /// `"dx12_present"` transition encoder (flushing any staged uploads) before presenting.
@@ -165,8 +176,12 @@ impl SurfaceTexture {
     /// so the waitable frame-latency permit is retained for the next acquire.
     pub fn present(mut self) {
         let Some(st) = self.raw.take() else { return };
+        let through_d3d11 = st.through_d3d11;
         let present_res = match st.try_present_if_ready() {
-            Ok(()) => return,
+            Ok(()) => {
+                self.settle_d3d11_copy(through_d3d11);
+                return;
+            }
             Err(TryPresentError::Surface(err)) => Err(err),
             Err(TryPresentError::NeedsTransition(st)) => {
                 let transition_res = self
@@ -191,6 +206,9 @@ impl SurfaceTexture {
                 st.present()
             }
         };
+        if present_res.is_ok() {
+            self.settle_d3d11_copy(through_d3d11);
+        }
         if let Err(err) = present_res {
             if matches!(err, SurfaceError::Lost) {
                 mark_sync_device_lost(
@@ -310,7 +328,7 @@ impl<'window> Surface<'window> {
     }
 
     #[must_use]
-    pub const fn take_present_uncommitted(&self) -> bool { false }
+    pub fn take_present_uncommitted(&self) -> bool { self.raw.take_redraw() }
 
     pub fn unconfigure(&self) {
         self.raw.unconfigure();

@@ -10,7 +10,7 @@ involved. Paths are relative to the repository root.
 |---|---|
 | `apps/featherplay` | Native startup, Rune views, window state, the desktop integrations and the offline probe. Rust and app tests live in `src/`. Fonts and logo artwork live in `ui/`. |
 | `crates/*` | The libraries for playback, catalogue access, storage, integrations, platform services and the window-independent controller. |
-| `vendor/` | Audio dependencies patched through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
+| `vendor/` | Audio dependencies and Rune's GPU backend, patched through `[patch]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
 | `packaging/` | The Inno Setup installer, the Linux AppImage and archive (`packaging/linux/`), the winget and Scoop manifests, the third-party licence list, and the release signing scripts. |
 | `site/` | The website: static Astro pages on Cloudflare, plus one small Worker that serves `/music/*` in byte ranges (`site/README.md`). |
 | `docs/` | User-facing docs, such as `docs/local-api.md`. |
@@ -622,10 +622,11 @@ featherplay (app) ─┬─ controller ─┬─ lastfm ────── proxy
 The vendored crates are
 `vendor/opus-decoder` (rustfft in place of a naive DFT),
 `vendor/symphonia-core` (its FFT tables built on first use, not stored in the binary, and
-memory for a packet that follows the bytes the stream really has) and
+memory for a packet that follows the bytes the stream really has),
 `vendor/cpal` (its ALSA host opening a PCM it doesn't list, such as a sound-server output by
 name, stopping WASAPI output wakeups while paused, and sleeping the PulseAudio worker while
-corked). Each `VENDORED.md` lists its changes by number.
+corked) and `vendor/rune-gpu` (Direct3D 12 pictures shown through Direct3D 11 on AMD cards, whose
+driver otherwise keeps a core busy while the window is idle). Each `VENDORED.md` lists its changes by number.
 
 ## Where things live
 

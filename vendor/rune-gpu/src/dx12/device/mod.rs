@@ -423,7 +423,9 @@ impl Dx12Adapter {
             cmd_sigs: Arc::new(OnceLock::new()),
             error_hub: Arc::clone(&sync.error_hub),
             counters: Arc::new(Dx12Counters::default()),
+            d3d11: Arc::default(),
         };
+        super::swapchain::prepare_d3d11_present(&device);
         let queue = Dx12Queue { sync };
         Ok((device, queue))
     }
@@ -451,6 +453,8 @@ pub struct Dx12Device {
     pub(crate) cmd_sigs: Arc<OnceLock<CommandSignatures>>,
     pub(crate) error_hub: Arc<ErrorHub>,
     pub(crate) counters: Arc<Dx12Counters>,
+    /// The D3D11 device that shows this device's pictures, on AMD cards (`d3d11_present`).
+    pub(crate) d3d11: super::swapchain::PresentDeviceSlot,
 }
 
 impl Dx12Device {

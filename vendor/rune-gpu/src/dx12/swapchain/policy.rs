@@ -42,6 +42,7 @@ pub(crate) struct SwapchainResizeKey {
     pub is_composition: bool,
     pub has_waitable: bool,
     pub use_flip_discard: bool,
+    pub through_d3d11: bool,
 }
 
 impl SwapchainResizeKey {
@@ -56,6 +57,7 @@ impl SwapchainResizeKey {
             next.is_composition,
             next.has_waitable,
         ) && self.use_flip_discard == next.use_flip_discard
+            && self.through_d3d11 == next.through_d3d11
     }
 }
 
@@ -168,6 +170,8 @@ pub(super) struct PresentSync {
     /// non-`S_OK` status such as `DXGI_STATUS_OCCLUDED`) so optimistic `PresentCount` tracking
     /// re-seeds synchronously on the next tracked frame.
     count_untracked: AtomicBool,
+    /// Set when a picture could not be shown and has to be drawn again.
+    redraw: AtomicBool,
 }
 
 impl PresentSync {
@@ -186,6 +190,16 @@ impl PresentSync {
     #[inline]
     pub(super) fn mark_count_untracked(&self) {
         self.count_untracked.store(true, Ordering::Release);
+    }
+
+    #[inline]
+    pub(super) fn ask_redraw(&self) {
+        self.redraw.store(true, Ordering::Release);
+    }
+
+    #[inline]
+    pub(super) fn take_redraw(&self) -> bool {
+        self.redraw.swap(false, Ordering::AcqRel)
     }
 
     #[inline]
@@ -836,6 +850,7 @@ mod tests {
             is_composition: true,
             has_waitable: true,
             use_flip_discard: false,
+            through_d3d11: false,
         };
         let discard = SwapchainResizeKey { use_flip_discard: true, ..seq };
         assert!(seq.can_resize_to(seq));
