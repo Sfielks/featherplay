@@ -524,4 +524,91 @@ mod tests {
         assert!(rt.find(key).is_none());
         assert!(rt.find("pref-edit-Custom app ID").is_some());
     }
+
+    /// Where the Discord chapter ends up at one window width.
+    #[cfg(feature = "probe")]
+    #[derive(Debug)]
+    struct Chapter {
+        list: f32,
+        /// From the end of the last row to the next chapter.
+        gap: f32,
+        /// The same distance after the chapter above.
+        normal: f32,
+        preview: bool,
+    }
+
+    #[cfg(feature = "probe")]
+    fn chapter(width: f32, status: Status, on: bool) -> Chapter {
+        let mut s = crate::probe::start("still-settings-discord", true).unwrap();
+        s.settings.reduce_motion = featherplay_store::ReduceMotion::On;
+        s.settings.discord = on;
+        s.preferences.services.discord = Some(status);
+        let mut rt = crate::shell::app(s).headless_runtime((width, 900.), rune::Env::new(true, 1.));
+        for _ in 0..4 {
+            rt.frame(0.1);
+        }
+        let elements = rt.elements();
+        let rect = |key: &str| {
+            let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+            found.unwrap_or_else(|| panic!("no {key}")).rect
+        };
+        // Rows sit in rounded panels. The preview's own card is not one.
+        let panel = rt.state.theme.panel;
+        let after = |tab: Tab, next: Tab| {
+            let [x, y, _, h] = rect(&format!("preferences-section-{}", tab as usize));
+            let end = elements
+                .iter()
+                .filter(|e| e.radius == 16. && e.effective_fill == Some(panel))
+                .map(|e| e.rect)
+                .filter(|r| r[0] == x && r[1] >= y && r[1] < y + h)
+                .map(|r| r[1] + r[3])
+                .fold(f32::NAN, f32::max);
+            rect(&format!("preferences-section-{}", next as usize))[1] - end
+        };
+        // Probe builds leave out Local API, so Window comes next.
+        Chapter {
+            list: rect(index::LIST)[2],
+            gap: after(Tab::Discord, Tab::Window),
+            normal: after(Tab::Scrobbling, Tab::Discord),
+            preview: rt.find("pref-discord-preview").is_some(),
+        }
+    }
+
+    /// 1920 is wide enough for the page to grow for the preview.
+    #[cfg(feature = "probe")]
+    const WIDTHS: [f32; 3] = [860., 1280., 1920.];
+
+    // `cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(unavailable_discord)'`
+    #[cfg(feature = "probe")]
+    #[test]
+    #[ignore = "known fault: an unavailable Discord still reserves room for its preview"]
+    fn unavailable_discord_leaves_no_block_before_the_next_chapter() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let mut faults = Vec::new();
+        for width in WIDTHS {
+            for on in [false, true] {
+                let c = chapter(width, Status::Unavailable, on);
+                if (c.gap - c.normal).abs() > 1. || c.list > 920. {
+                    faults.push(format!("{width} px, switched on {on}: {c:?}"));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn connected_discord_keeps_its_preview_and_the_normal_gap() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        for (width, preview, list) in [
+            (860., false, 708.),
+            (1280., true, 920.),
+            (1920., true, 1352.),
+        ] {
+            let c = chapter(width, Status::Connected, true);
+            assert_eq!((c.preview, c.list), (preview, list), "{width} px: {c:?}");
+            assert_eq!(c.normal, 40., "{width} px: {c:?}");
+            assert!((c.gap - c.normal).abs() <= 1., "{width} px: {c:?}");
+        }
+    }
 }

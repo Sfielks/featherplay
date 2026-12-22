@@ -252,7 +252,7 @@ default. Run them with
 cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(/^probe::glass::gpu::/)'
 ```
 
-Set `FEATHERPLAY_TEST_SHOTS` to an existing folder to keep the first, worst and last frame
+Set `FEATHERPLAY_TEST_SHOTS` to an existing folder to keep the frames that matter
 of each journey and a list of what every frame drew.
 
 ### Linux tests

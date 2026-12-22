@@ -4,6 +4,8 @@
 //! Run the known failures with
 //! `cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(/^probe::glass::gpu::/)'`.
 //! Set `FEATHERPLAY_TEST_SHOTS` to a folder to keep the frames.
+mod entrance;
+
 use featherplay_controller::controller::UiEvent;
 use featherplay_core::model::ArtistRef;
 use featherplay_store::ReduceMotion;

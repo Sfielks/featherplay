@@ -25,12 +25,19 @@ const CONTROL: f32 = 4.;
 
 thread_local! {
     static WITHOUT_BLUR: Cell<bool> = const { Cell::new(false) };
+    static TRAVEL: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
 /// Read by `frosted::bar`. The sharp control keeps the bar's tint and drops only
 /// its blur, which is how a leak looks.
 pub(crate) fn without_blur() -> bool {
     WITHOUT_BLUR.get()
+}
+
+/// Read by `stage::Frame::layers`: how much Now Playing grows as it opens, in
+/// place of the app's own 0.04.
+pub(crate) fn travel() -> Option<f32> {
+    TRAVEL.get()
 }
 
 fn require_hardware(tier: RenderTier, adapter: &str) -> Result<(), String> {

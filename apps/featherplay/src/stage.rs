@@ -282,6 +282,11 @@ impl Frame {
                 )
                 .child(el().h(BAR_CLEAR))
                 .children(note);
+            #[cfg(all(test, feature = "probe"))]
+            let stage = match crate::probe::glass::travel() {
+                Some(travel) => stage.scale(1. - travel * (1. - self.k)),
+                None => stage,
+            };
             field = field.child(stage);
             if leaving {
                 field = field.inert();
