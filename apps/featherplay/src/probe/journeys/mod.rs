@@ -227,14 +227,12 @@ fn random_journeys_keep_the_window_sound() {
 }
 
 #[test]
-#[ignore = "a menu of Home keeps the focus and all input while the song opens over it"]
 fn a_menu_of_home_lets_go_when_the_song_opens() {
     let steps = [(Click("home-shortcuts-more"), 20), (Ctrl('l'), 40)];
     play("still-home", &steps).unwrap();
 }
 
 #[test]
-#[ignore = "the drawer keeps the focus and all input for the half second it takes to leave"]
 fn the_drawer_lets_go_as_it_leaves() {
     let steps = [(Width(480), 1), (Ctrl('b'), 30), (Click("settings"), 9)];
     play("still-library", &steps).unwrap();

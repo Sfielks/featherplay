@@ -187,10 +187,13 @@ impl Layout {
         };
         let dismiss = |s: &mut State| s.sidebar.open = false;
         let scrim = Color::srgb(0).alpha(self.shade * if s.theme.dark { 0.702 } else { 0.4 });
-        let panel = navigation(s, self.edge, h, self.labels)
+        let mut panel = navigation(s, self.edge, h, self.labels)
             .absolute(x, 0.)
-            .hit()
-            .modal(true, dismiss);
+            .hit();
+        if s.sidebar.open {
+            // Not on its way out, or it would hold on to the focus and all input.
+            panel = panel.modal(true, dismiss);
+        }
         let overlay = col()
             .absolute(0., y)
             .size(width, h)
