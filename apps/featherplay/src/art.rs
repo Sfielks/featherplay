@@ -508,6 +508,49 @@ pub(crate) fn current_field(s: &State) -> Option<&field::Field> {
     Some(&cover.fields.as_ref()?[usize::from(!s.theme.dark)])
 }
 
+/// Covers wait here until a test says which frame they land in.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) struct Held(tokio::sync::SemaphorePermit<'static>);
+
+#[cfg(all(test, feature = "probe"))]
+impl Held {
+    pub(crate) fn new() -> Self {
+        Self(load::hold())
+    }
+
+    /// Finish every request at the start of the next frame, where the
+    /// loader's own results arrive.
+    pub(crate) fn land(self, s: &State) {
+        s.post().send(move |s: &mut State| {
+            let waiting: Vec<_> = s
+                .art
+                .iter()
+                .filter_map(|(crop, url, entry)| {
+                    let job = entry.loading.as_ref()?;
+                    job.task.abort();
+                    Some((crop, url.clone(), job.ticket))
+                })
+                .collect();
+            // A result keeps its permit until the player takes it, so the
+            // loader's own tasks must be gone before this frame waits.
+            drop(self.0);
+            for some in waiting.chunks(load::AT_ONCE) {
+                let jobs: Vec<_> = some
+                    .iter()
+                    .map(|(crop, url, _)| {
+                        let read = load::read(s.source(), url.clone(), *crop, 640);
+                        s.transport.runtime.spawn(read)
+                    })
+                    .collect();
+                for ((crop, url, ticket), job) in some.iter().zip(jobs) {
+                    let cover = s.transport.runtime.block_on(job).unwrap();
+                    s.art.finish(url, *crop, *ticket, cover);
+                }
+            }
+        });
+    }
+}
+
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn prime_field(s: &mut State, track: &Track) -> rune::Color {
     let url = Arc::<str>::from(track_url(track).unwrap().as_ref());

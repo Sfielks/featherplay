@@ -324,6 +324,8 @@ mod interactions;
 #[cfg(test)]
 mod motion;
 #[cfg(test)]
+mod presses;
+#[cfg(test)]
 mod radio_art;
 #[cfg(test)]
 mod switches;

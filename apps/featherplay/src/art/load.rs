@@ -21,7 +21,15 @@ pub(super) use live::Disk;
 mod url;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-static WORKERS: Semaphore = Semaphore::const_new(4);
+pub(super) const AT_ONCE: usize = 4;
+static WORKERS: Semaphore = Semaphore::const_new(AT_ONCE);
+
+/// Keep covers from landing until the guard is dropped.
+#[cfg(all(test, feature = "probe"))]
+pub(super) fn hold() -> SemaphorePermit<'static> {
+    let all = WORKERS.try_acquire_many(AT_ONCE as u32);
+    all.expect("covers already loading")
+}
 
 pub(super) struct Decoded {
     pub cover: super::Cover,
