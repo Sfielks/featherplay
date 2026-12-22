@@ -218,3 +218,10 @@ fn the_drawer_lets_go_as_it_leaves() {
     let steps = [(Width(480), 1), (Ctrl('b'), 30), (Click("settings"), 9)];
     play("still-library", &steps).unwrap();
 }
+
+#[test]
+fn a_new_song_leaves_nothing_behind_at_rest() {
+    play("still-home", &[(Next, 8), (Skip, 3)]).unwrap();
+    let steps = [(Wheel(108), 3), (Skip, 13), (Click("dismiss-notice"), 4)];
+    play("still-home", &steps).unwrap();
+}

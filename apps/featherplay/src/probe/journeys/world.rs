@@ -27,6 +27,8 @@ struct World {
     gate: Option<Gate>,
     /// Whether frames are painted, which takes twice as long.
     paint: bool,
+    /// The last frame asked for another one.
+    moving: bool,
     /// Something was chosen that stays, such as a tab or another account.
     chose: bool,
     look: Look,
@@ -106,6 +108,7 @@ impl World {
             desk,
             gate: None,
             paint: false,
+            moving: false,
             chose: false,
             size,
             tasks: 0,
@@ -131,7 +134,9 @@ impl World {
             } else {
                 self.rt.step_headless(dt)
             };
-        if !drew && self.rt.stats.commits == commits {
+        // The frame a movement lands on paints its end, but asks for no other.
+        let landed = std::mem::replace(&mut self.moving, drew) && !drew;
+        if !drew && !landed && self.rt.stats.commits == commits {
             // The same picture as before, which has been looked at.
             return Ok(false);
         }
