@@ -2,7 +2,7 @@
 mod rise;
 mod sidebar;
 pub(crate) use rise::{Rise, poll as poll_rise};
-pub(crate) use sidebar::{Sidebar, poll as poll_sidebar};
+pub(crate) use sidebar::{Fade, Fold, Shift, Sidebar, poll as poll_sidebar};
 
 use crate::scene::PANEL;
 use crate::ui::size::{self, Class};
@@ -287,6 +287,29 @@ struct Header {
     field: f32,
     field_width: f32,
     logo: Option<f32>,
+    /// All three as the sidebar folds.
+    places: Places,
+}
+
+#[derive(Clone, Copy)]
+struct Places {
+    left: f32,
+    logo: bool,
+    start: f32,
+}
+
+impl Places {
+    fn logo(self, fold: f32) -> f32 {
+        self.left + 14. + 12. * fold
+    }
+
+    fn lead(self, fold: f32) -> f32 {
+        self.left + if self.logo { 116. - 36. * fold } else { 12. }
+    }
+
+    fn field(self, fold: f32) -> f32 {
+        self.start + (self.lead(1.) + 164. - self.start) * fold
+    }
 }
 
 impl Header {
@@ -300,39 +323,42 @@ impl Header {
         let fold = side.fold();
         let integrated = left + right > 0.;
         let end = (width - right - if integrated { 48. } else { 16. }).min(edge - 16.);
-        let logo = (integrated && end - left >= 470.).then_some(left + 14. + 12. * fold);
+        let mut places = Places {
+            left,
+            logo: integrated && end - left >= 470.,
+            start: 0.,
+        };
         // Keep the search affordance clear of the approved room action.
         // Interpolate both endpoints so a reversal never crosses a width threshold.
-        let open = left + if logo.is_some() { 116. } else { 12. };
-        let closed = left + if logo.is_some() { 80. } else { 12. };
-        let lead = open + (closed - open) * fold;
-        let start = (open + 164.).max(240. + gutter);
-        let field = start + (closed + 164. - start) * fold;
+        places.start = (places.lead(0.) + 164.).max(240. + gutter);
+        let field = places.field(fold);
         let limit = if side.forced { 440. } else { 600. };
         Self {
-            lead,
+            lead: places.lead(fold),
             field,
             field_width: (end - field).clamp(72., limit),
-            logo,
+            logo: places.logo.then(|| places.logo(fold)),
+            places,
         }
     }
 
-    fn view(&self, s: &State, labels: f32) -> El {
+    fn view(&self, s: &State, fold: &Fold) -> El {
         let t = &s.theme;
+        let places = self.places;
         let mut bar = row()
             .key("page-header")
             .w_full()
             .h(chrome::HEIGHT)
             .window_drag();
         if let Some(x) = self.logo {
-            bar = bar.child(ui::brand(20.).key("header-brand").absolute(x, 14.));
-            if labels > 0. {
-                bar = bar.child(
-                    title(t, "featherplay", 14.)
-                        .key("wordmark")
-                        .absolute(x + 24., 13.)
-                        .layer_opacity(labels),
-                );
+            let shift = fold.shift(move |fold| [places.logo(fold), 0.]);
+            let brand = ui::brand(20.).key("header-brand").absolute(x, 14.);
+            bar = bar.child(shift.on(brand));
+            if fold.labelled() {
+                let name = title(t, "featherplay", 14.)
+                    .key("wordmark")
+                    .absolute(x + 24., 13.);
+                bar = bar.child(shift.on(fold.fade().on(name)));
             }
         }
         let toggle = if s.sidebar.expandable(s) {
@@ -375,7 +401,10 @@ impl Header {
             search::field(s, self.field_width)
         };
         chrome::hits(s, &[(self.lead, 156.), (self.field, self.field_width)]);
-        bar.child(buttons).child(input.absolute(self.field, 6.))
+        let lead = fold.shift(move |fold| [places.lead(fold), 0.]);
+        let field = fold.shift(move |fold| [places.field(fold), 0.]);
+        bar.child(lead.on(buttons))
+            .child(field.on(input.absolute(self.field, 6.)))
     }
 }
 
@@ -632,17 +661,22 @@ fn library(
     } else {
         main_height + bar
     };
+    s.sidebar.inline.clear();
+    let fold = side.within(s);
     let mut view = col().w_full().h_full();
     if let Some(header) = header {
         view = view
             .child(
-                el().key("sidebar-top")
+                sidebar::to_edge(&fold, el().key("sidebar-top"))
+                    .w(side.edge)
+                    .h(chrome::HEIGHT)
                     .absolute(0., 0.)
-                    .size(side.edge, chrome::HEIGHT)
                     .fill(s.theme.sidebar()),
             )
-            .children(browse::top_wash(s, side.edge, available))
-            .child(header.view(s, side.labels));
+            .children(
+                browse::top_wash(s, side.edge, available).map(|wash| sidebar::beside(&fold, wash)),
+            )
+            .child(header.view(s, &fold));
     } else {
         view = view.children(handle);
     }
@@ -670,12 +704,12 @@ fn library(
         .child(content(s, cx, main_width, gutter));
     view = view.child(body.child(crate::scene::watch(page, 0)));
     if runs_on && header.is_some() && background.a > 0. {
-        view = view.child(
-            el().key("page-foot")
-                .absolute(side.edge, main_height + chrome::HEIGHT - 24.)
-                .size(available, 24.)
-                .gradient(background.alpha(0.), background),
-        );
+        let foot = el()
+            .key("page-foot")
+            .absolute(side.edge, main_height + chrome::HEIGHT - 24.)
+            .size(available, 24.)
+            .gradient(background.alpha(0.), background);
+        view = view.child(sidebar::beside(&fold, foot));
     }
     view
 }
@@ -738,7 +772,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     s.queue_layout(compact);
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
-    let side = sidebar::Layout::new(s, class, width, scene.pushed(), immersive);
+    let side = sidebar::Layout::new(s, class, width, scene.side(), immersive);
     let header = Header::layout(
         width,
         width - scene.clear(),

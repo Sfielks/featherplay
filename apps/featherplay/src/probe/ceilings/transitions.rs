@@ -307,32 +307,22 @@ fn docked_queue_panels() {
     eprintln!("transitions docked_queue_panels: max={max_frames}/{MAX_FRAMES} frames ({worst})");
 }
 
+/// Its name, what starts it, the window, and whether the song and Up next are
+/// there from the start.
+type Movement = (&'static str, &'static str, (f32, f32), bool, bool);
+
 /// A movement builds the view for the press, where it turns and where it rests,
-/// however many frames it takes. Each is opened, closed, opened and turned
-/// round halfway.
-#[test]
+/// however many frames it takes, and once more where the sidebar's labels come
+/// or go. Each is opened, closed, opened and turned round halfway.
 #[allow(
     clippy::print_stderr,
     reason = "report measured counts to the test runner"
 )]
-fn movements_commit_only_where_they_start_turn_and_rest() {
-    const MOST: u64 = 4;
+fn commit_only_where_they_start_turn_and_rest(movements: &[Movement]) {
+    const MOST: u64 = 5;
     let _scope = HeadlessScopeGuard::enter();
     let mut over = Vec::new();
-    for (label, key, size, on_song, docked) in [
-        ("song", "bar-current", (1280., 800.), false, false),
-        (
-            "song with Up next",
-            "bar-current",
-            (1280., 800.),
-            false,
-            true,
-        ),
-        ("lyrics", "now-lyrics", (1280., 800.), true, false),
-        ("Up next as card", "queue", (1280., 800.), true, false),
-        ("Up next beside", "queue", (1600., 900.), false, false),
-        ("Up next as sheet", "queue", (900., 700.), false, false),
-    ] {
+    for &(label, key, size, on_song, docked) in movements {
         let mut state = super::super::start("still-home", true).unwrap();
         state.settings.reduce_motion = ReduceMotion::Off;
         state.settings.queue_open = docked;
@@ -350,6 +340,11 @@ fn movements_commit_only_where_they_start_turn_and_rest() {
                 switches::Popup::press(rt, key, false);
             }
         };
+        // The covers it shows load once.
+        for open in [true, false] {
+            press(&mut rt, open);
+            frames_to_rest(&mut rt, label, false);
+        }
         for (way, open, turned) in [
             ("open", true, None),
             ("close", false, None),
@@ -361,7 +356,10 @@ fn movements_commit_only_where_they_start_turn_and_rest() {
                 for _ in 0..frames {
                     rt.frame(STEP);
                 }
-                assert!(rt.state.scene.moving(), "{label} {way}: rested early");
+                assert!(
+                    crate::probe::travels(&rt.state),
+                    "{label} {way}: rested early"
+                );
                 press(&mut rt, !open);
             }
             let frames = frames_to_rest(&mut rt, label, false);
@@ -375,6 +373,40 @@ fn movements_commit_only_where_they_start_turn_and_rest() {
         }
     }
     assert!(over.is_empty(), "built from frame to frame: {over:#?}");
+}
+
+#[test]
+fn the_song_commits_only_where_it_starts_turns_and_rests() {
+    commit_only_where_they_start_turn_and_rest(&[
+        ("song", "bar-current", (1280., 800.), false, false),
+        (
+            "song with Up next",
+            "bar-current",
+            (1280., 800.),
+            false,
+            true,
+        ),
+        ("lyrics", "now-lyrics", (1280., 800.), true, false),
+        ("Up next as card", "queue", (1280., 800.), true, false),
+    ]);
+}
+
+#[test]
+fn up_next_and_the_sidebar_commit_only_where_they_start_turn_and_rest() {
+    commit_only_where_they_start_turn_and_rest(&[
+        ("Up next beside", "queue", (1600., 900.), false, false),
+        // The sidebar makes room for it.
+        ("Up next for labels", "queue", (1100., 760.), false, false),
+        ("Up next as sheet", "queue", (900., 700.), false, false),
+        ("sidebar", "sidebar", (1280., 800.), false, false),
+        (
+            "sidebar over the page",
+            "sidebar",
+            (960., 700.),
+            false,
+            false,
+        ),
+    ]);
 }
 
 #[test]

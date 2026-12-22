@@ -334,7 +334,7 @@ pub(crate) fn run() -> Result<(), String> {
 /// Whether something is on its way. No commit says so.
 #[cfg(test)]
 pub(crate) fn travels(s: &State) -> bool {
-    s.scene.moving()
+    s.scene.moving() || s.sidebar.moving()
 }
 
 #[cfg(test)]

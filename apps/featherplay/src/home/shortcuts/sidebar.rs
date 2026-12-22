@@ -1,5 +1,6 @@
 //! The rail and the full sidebar share one selection and the same virtual list.
 use super::*;
+use crate::shell::{Fade, Fold, Shift};
 use crate::{menus, playlists, ui};
 use featherplay_controller::controller::{PlayingFrom, QueueAction};
 use featherplay_controller::link::{Link, share_link};
@@ -8,7 +9,6 @@ use rune::{GrowthSpec, ScrollFade, Tx};
 
 const ROW: f32 = 40.;
 const WIDE: f32 = 224.;
-const RAIL: f32 = 56.;
 
 impl Shortcuts {
     pub(in crate::home) fn dismiss_sidebar_menu(&mut self) {
@@ -121,16 +121,17 @@ pub(super) fn ensure(s: &mut State) {
     );
 }
 
-pub(crate) fn sidebar(s: &State, width: f32, opacity: f32, shared_scroll: bool) -> El {
-    let fold = ((WIDE - width) / (WIDE - RAIL)).clamp(0., 1.);
-    let mut group = col().w(width).pb(8.);
+pub(crate) fn sidebar(s: &State, fold: &Fold, shared_scroll: bool) -> El {
+    let labelled = fold.labelled();
+    let fade = fold.fade();
+    let mut group = col().w_full().pb(8.);
     if !shared_scroll {
         group = group.grow(1.).shrink().min_h(0.).clip_rounded(0.);
     }
     let source = s.source();
     if !same_login(s, &source) {
-        if opacity > 0. && !s.signed_in && matches!(&*source, Source::SignedOut(_)) {
-            group = group.child(sign_in(s).layer_opacity(opacity));
+        if labelled && !s.signed_in && matches!(&*source, Source::SignedOut(_)) {
+            group = group.child(fade.on(sign_in(s)));
         }
         return group;
     }
@@ -141,16 +142,14 @@ pub(crate) fn sidebar(s: &State, width: f32, opacity: f32, shared_scroll: bool) 
     // Keep labels at their full width while the shell slides. Only the cover
     // column and the list's top edge move as the controls fade away.
     let top = if create { 92. } else { 52. };
-    let height = top + (8. - top) * fold;
-    let mut header = col().w(WIDE).h(height);
-    if opacity > 0. {
-        header = header.child(chips(s).absolute(0., 12.).layer_opacity(opacity));
+    let height = move |fold: f32| top + (8. - top) * fold;
+    let mut header = fold.height(col().w(WIDE), height);
+    if labelled {
+        header = header.child(fade.on(chips(s).absolute(0., 12.)));
         if create {
-            header = header.child(
-                new_playlist(s)
-                    .absolute(0., height - ROW)
-                    .layer_opacity(opacity),
-            );
+            let row = new_playlist(s).absolute(0., height(fold.fold) - ROW);
+            let shift = fold.shift(move |fold| [0., height(fold)]);
+            header = header.child(shift.on(fade.on(row)));
         }
     }
     group = group.child(header);
@@ -166,6 +165,14 @@ pub(crate) fn sidebar(s: &State, width: f32, opacity: f32, shared_scroll: bool) 
             .scroll_margin(24.)
     };
     if count > 0 {
+        let look = Look {
+            fold: fold.fold,
+            // Only a list at rest as a rail names its covers in tips.
+            tips: fold.railed(),
+            labelled,
+            shift: fold.shift(|fold| [6. * fold, 0.]),
+            fade,
+        };
         list = list.child(
             col()
                 .key("sidebar-rows")
@@ -177,7 +184,7 @@ pub(crate) fn sidebar(s: &State, width: f32, opacity: f32, shared_scroll: bool) 
                     count,
                     ROW,
                     move |_: &State, i| sidebar_key(kind, i).into(),
-                    move |s: &State, i| sidebar_item(s, kind, i, fold, opacity),
+                    move |s: &State, i| sidebar_item(s, kind, i, &look),
                 )
                 // The keys describe positions. Activation captures a place, never an index.
                 .virtual_rows_version(slot)
@@ -189,19 +196,18 @@ pub(crate) fn sidebar(s: &State, width: f32, opacity: f32, shared_scroll: bool) 
                 })
                 .virtual_overscan(0.5, 0.25),
         );
-    } else if opacity > 0. && shortcuts.refreshed[slot] {
+    } else if labelled && shortcuts.refreshed[slot] {
         let empty = match kind {
             Kind::Playlist => s.tr("Playlists you make or save show up here."),
             Kind::Album => s.tr("Albums you save show up here."),
             Kind::Artist => s.tr("Artists you follow show up here."),
         };
         list = list.child(
-            ui::line(&empty, 12., 400., s.theme.dim)
+            fade.on(ui::line(&empty, 12., 400., s.theme.dim)
                 .wrap()
                 .w(WIDE)
                 .px(12.)
-                .pt(4.)
-                .opacity(opacity),
+                .pt(4.)),
         );
     }
     if let Some(menu) = context_menu(s) {
@@ -308,7 +314,16 @@ pub(crate) fn liked_menu(s: &State, link: El) -> El {
     })
 }
 
-fn sidebar_item(s: &State, kind: Kind, i: usize, fold: f32, opacity: f32) -> El {
+/// How a row is drawn on the way between the two widths.
+struct Look {
+    fold: f32,
+    tips: bool,
+    labelled: bool,
+    shift: Shift,
+    fade: Fade,
+}
+
+fn sidebar_item(s: &State, kind: Kind, i: usize, look: &Look) -> El {
     let Some((entry, pin)) = s.home.shortcuts.sidebar_entry(kind, i) else {
         return el();
     };
@@ -336,7 +351,7 @@ fn sidebar_item(s: &State, kind: Kind, i: usize, fold: f32, opacity: f32) -> El 
         .w_full()
         .radius(10.)
         .a11y_selected(active)
-        .child(art.absolute(10. + 6. * fold, 8.))
+        .child(look.shift.on(art.absolute(10. + 6. * look.fold, 8.)))
         .on_secondary_press({
             let source = source.clone();
             let place = place.clone();
@@ -361,7 +376,7 @@ fn sidebar_item(s: &State, kind: Kind, i: usize, fold: f32, opacity: f32) -> El 
             .hover(Color::TRANSPARENT)
             .press(t.overlay(0.082, 0.075));
     }
-    if fold == 1. && !t.hover_held {
+    if look.tips && !t.hover_held {
         let tip = if entry.subtitle.is_empty() {
             name.to_string()
         } else {
@@ -369,22 +384,17 @@ fn sidebar_item(s: &State, kind: Kind, i: usize, fold: f32, opacity: f32) -> El 
         };
         item = item.help(t.tooltip(&tip));
     }
-    if opacity > 0. {
+    if look.labelled {
         item = item.child(
-            ui::body(t, &name)
+            look.fade.on(ui::body(t, &name)
                 .color(if active { t.text } else { t.dim })
                 .w(if pin { 152. } else { 172. })
-                .opacity(opacity)
                 .help_when_truncated(name.as_ref())
-                .absolute(44., (ROW - 21.) / 2.),
+                .absolute(44., (ROW - 21.) / 2.)),
         );
         if pin {
-            item = item.child(
-                Icon::Pin
-                    .element(14., t.dim)
-                    .absolute(WIDE - 24., 13.)
-                    .opacity(opacity),
-            );
+            let pin = Icon::Pin.element(14., t.dim).absolute(WIDE - 24., 13.);
+            item = item.child(look.fade.on(pin));
         }
     }
     item
@@ -755,6 +765,7 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
     use std::time::{Duration, Instant};
 
+    const RAIL: f32 = 56.;
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("home", true).unwrap();
     let slot = Kind::Album as usize;
@@ -766,11 +777,8 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
         s,
         |s, cx| {
             let width = cx.window_size().0;
-            let labels = if width == WIDE { 1. } else { 0. };
-            col()
-                .w_full()
-                .h_full()
-                .child(sidebar(s, width, labels, false))
+            let fold = Fold::still(s, width != WIDE);
+            col().w_full().h_full().child(sidebar(s, &fold, false))
         },
         (WIDE, 234.),
         Env::new(true, 1.),

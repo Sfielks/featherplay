@@ -285,6 +285,11 @@ impl Scene {
     pub(crate) fn moving(&self) -> bool {
         self.slides.get().moving()
     }
+
+    /// How far Up next is out beside the library.
+    pub(crate) fn beside(&self) -> f32 {
+        self.slides.get().side.value()
+    }
 }
 
 impl State {
@@ -509,8 +514,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if slides.at() != was {
         s.scene.followers.at(&slides.at());
     }
-    // The sidebar still folds from view to view.
-    slides.marks() != s.scene.marks.get() || slides.side.moving() && layout.class == Class::Wide
+    slides.marks() != s.scene.marks.get()
 }
 
 fn focus(tx: &Tx) -> Option<Focus> {
@@ -726,11 +730,6 @@ impl Frame {
         PANEL * self.end().side
     }
 
-    /// The same as it is drawn.
-    pub(crate) fn pushed(&self) -> f32 {
-        PANEL * self.slides.side.value()
-    }
-
     pub(crate) fn clear(&self) -> f32 {
         if self.slides.clear && self.layout.beside < self.size.0 {
             self.push().max(self.layout.beside)
@@ -786,7 +785,7 @@ impl Frame {
         let now = Built {
             changes: scene.changes,
             layout: self.layout,
-            room: [self.size.0, self.size.1, self.pushed(), self.clear()],
+            room: [self.size.0, self.size.1, self.push(), self.clear()],
             look,
         };
         // Rune asks again within a frame when something the view measured moved.

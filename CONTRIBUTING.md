@@ -271,8 +271,8 @@ name. `ui/motion/checks.rs` fails when a native window's view does not end in
 When something large has to move, keep a `motion::Motion` in the state, step it from `poll`
 and ask for the next frame while it is moving. Lay the view out for where the movement ends,
 take what differs on the way from `motion::Followers`, and let `poll` ask for a new view only
-where the movement starts, turns or rests. `movements_commit_only_where_they_start_turn_and_rest`
-in `probe/ceilings/transitions.rs` counts the views. A `Motion` can turn round at any moment,
+where the movement starts, turns or rests. `commit_only_where_they_start_turn_and_rest` in
+`probe/ceilings/transitions.rs` counts the views. A `Motion` can turn round at any moment,
 and a slow first frame delays it instead of using it up. `stage/tests.rs` shows how to
 step one in a test. The first frame of a movement counts for at most 1/60 s, so draw one
 before you jump ahead. Take the time from `tx.clock()`, never from `Instant::now()`,
