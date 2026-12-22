@@ -325,12 +325,7 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     let _scope = HeadlessScopeGuard::enter();
     // Let the cover load but control exactly when the result reaches the bar.
     let s = crate::probe::start("still-home", true).unwrap();
-    let mut rt = Runtime::new(
-        s,
-        |s, cx| super::bar(s, cx, 1100.),
-        (1100., 84.),
-        Env::new(true, 1.),
-    );
+    let mut rt = Runtime::new(s, super::bar, (1100., 84.), Env::new(true, 1.));
     rt.frame(0.);
     let mut actions = rt.state.transport.capture_actions();
     let (x, y) = rt.find("repeat").unwrap();
@@ -399,8 +394,9 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     assert!(rt.find("bar-popup").is_none());
 }
 
-/// Whatever happens, nothing in the bar goes to another place, and what a
-/// width leaves out is in More, in one order.
+/// The bar reads from the left, by eye and by Tab. Whatever happens and at any
+/// zoom, nothing in it goes to another place, and what a width leaves out is in
+/// More, in one order.
 #[test]
 fn every_state_keeps_the_places_and_more_holds_the_rest() {
     use featherplay_controller::controller::{SpeakerOutput, SpeakersState};
@@ -414,6 +410,33 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         "bar-lyrics",
         "queue",
         "more",
+    ];
+    const ORDER: [&str; 15] = [
+        "bar-current",
+        "like",
+        "bar-dislike",
+        "shuffle",
+        "previous",
+        "play",
+        "next",
+        "repeat",
+        "seek",
+        "mute",
+        "volume",
+        "play-on",
+        "more",
+        "bar-lyrics",
+        "queue",
+    ];
+    // Here the line lies over all of them.
+    const NARROW: [&str; 7] = [
+        "bar-current",
+        "play",
+        "next",
+        "bar-lyrics",
+        "queue",
+        "more",
+        "seek",
     ];
     const ALL: [(&str, &str); 11] = [
         ("like", "more-like"),
@@ -453,6 +476,43 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
                     "{} lies on {} at {width}",
                     FIXED[i],
                     FIXED[j]
+                );
+            }
+        }
+        let mut order = if width < 800. {
+            NARROW.to_vec()
+        } else {
+            ORDER.to_vec()
+        };
+        order.retain(|key| rt.find(key).is_some());
+        rt.update(|_, tx| tx.focus("bar-current", true));
+        rt.frame(0.);
+        let mut walked = vec!["bar-current".to_owned()];
+        while walked.len() < order.len() {
+            rt.key(Key::Tab.into());
+            rt.key_up(Key::Tab.into());
+            rt.frame(0.);
+            let at = rt.presented_focus_key().unwrap();
+            // The artist's name and the words under the line are stops too.
+            if at != "bar-artist" && !at.starts_with("word-") {
+                walked.push(at.to_owned());
+            }
+        }
+        assert_eq!(walked, order, "{width}");
+        order.retain(|key| width >= 800. || *key != "seek");
+        assert!(
+            order.is_sorted_by_key(|key| rt.presented(key).unwrap().0[0]),
+            "{width}"
+        );
+        for zoom in [80, 150, 100] {
+            let k = f32::from(zoom) / 100.;
+            rt.update(|s, _| s.settings.zoom = zoom);
+            rt.set_viewport((width * k, 680. * k), 1.);
+            rt.frame(0.);
+            for (now, first) in places(&rt).iter().zip(&first) {
+                assert!(
+                    now.iter().zip(first).all(|(a, b)| (a - b).abs() < 0.51),
+                    "{now:?} was {first:?}, {zoom} % at {width}"
                 );
             }
         }

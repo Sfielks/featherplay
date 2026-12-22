@@ -1,7 +1,7 @@
 //! The transport, current track and Now playing page share the controller's projection.
 
 mod bar;
-pub(crate) use bar::{bar, cover_middle, measured};
+pub(crate) use bar::{bar, cover_middle, measured, outer};
 mod cover;
 pub(crate) use cover::{pending as pending_cover, poll as poll_cover};
 mod light;

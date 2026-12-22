@@ -533,8 +533,7 @@ mod tests {
         s.player.as_mut().unwrap().volume = 0.5;
         let pos = s.position_ms;
         let size = (1100., 84.);
-        let mut spec =
-            AppSpec::without_init("test", size, |s, cx| crate::controls::bar(s, cx, 1100.));
+        let mut spec = AppSpec::without_init("test", size, crate::controls::bar);
         spec.poll = Some(|s, _, tx| crate::wheel::poll(s, tx) | poll_hint(s, tx));
         let mut rt = App::new(spec)
             .with_state(s)

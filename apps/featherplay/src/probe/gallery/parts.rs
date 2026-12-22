@@ -922,7 +922,7 @@ pub(super) const ENTRIES: &[Entry] = &[
                             .child(sleeve.absolute(70., 40.)),
                     )
                     .child(cover::lay(
-                        &cover::bar(look, &cells, 0.4),
+                        &cover::bar(look, &cells, 0.4, None),
                         (280., 84.),
                         (0., 0.),
                     )),

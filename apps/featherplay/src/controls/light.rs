@@ -15,6 +15,8 @@ pub(super) struct Light(RefCell<Option<Lit>>);
 struct Lit {
     of: Of,
     pixels: Pixels,
+    /// The same with the room's light in it, and where that began.
+    open: Option<(u8, Pixels)>,
 }
 
 /// What it was painted for.
@@ -23,13 +25,15 @@ struct Of {
     sleeve: Arc<str>,
     band: Band,
     ground: Color,
-    /// Where the song begins, in percent of the bar.
-    from: u8,
+    /// Where the song's part ends, in percent of the bar.
+    zone: u8,
 }
 
-/// Whole under the song, which starts at `from`, and falling off to the left.
-/// There is none in high contrast, nor without a cover.
-pub(super) fn view(s: &State, size: (f32, f32), from: f32) -> El {
+/// Whole under the song, up to `zone`, and falling off to the right. While the
+/// song is open its room begins at `room`, and the light is whole under that
+/// too, so that the two are one. There is none in high contrast, nor without a
+/// cover.
+pub(super) fn view(s: &State, size: (f32, f32), zone: f32, room: Option<f32>) -> El {
     // It always has its place, so that a cover which arrives while a button is
     // held does not move that button in the tree.
     let base = el()
@@ -48,23 +52,43 @@ pub(super) fn view(s: &State, size: (f32, f32), from: f32) -> El {
         sleeve,
         band,
         ground: s.look.bar,
-        from: (from * 100.).round() as u8,
+        zone: percent(zone),
     };
     if lit.as_ref().is_none_or(|lit| lit.of != of) {
-        *lit = art::playing_cells(s).map(|cells| Lit {
-            pixels: cover::bar(
-                &s.look,
-                &cast(Some(&cells), band),
-                f32::from(of.from) / 100.,
-            ),
+        *lit = paint(s, band, of.zone, None).map(|pixels| Lit {
+            pixels,
+            open: None,
             of,
         });
     }
-    let Some(lit) = lit.as_ref() else {
+    let Some(lit) = lit.as_mut() else {
         return base;
     };
-    let light = cover::lay(&lit.pixels, size, (0., 0.))
-        .key(&*lit.of.sleeve)
-        .absolute(0., 0.);
-    base.child(motion::crossfade(light, Curve::linear(0.5)))
+    let room = room.map(percent);
+    if let Some(from) = room
+        && lit.open.as_ref().is_none_or(|(at, _)| *at != from)
+    {
+        lit.open = paint(s, band, lit.of.zone, room).map(|pixels| (from, pixels));
+    }
+    let layer = |pixels: &Pixels, key: &str, curve| {
+        let light = cover::lay(pixels, size, (0., 0.)).key(key);
+        motion::crossfade(light.absolute(0., 0.), curve)
+    };
+    let sleeve = &lit.of.sleeve;
+    let open = lit.open.as_ref().filter(|_| room.is_some());
+    base.child(layer(&lit.pixels, sleeve, Curve::linear(0.5)))
+        .children(open.map(|(_, pixels)| {
+            let key = format!("open-{sleeve}");
+            layer(pixels, &key, Curve::linear(0.2))
+        }))
+}
+
+fn percent(share: f32) -> u8 {
+    (share * 100.).round() as u8
+}
+
+fn paint(s: &State, band: Band, zone: u8, room: Option<u8>) -> Option<Pixels> {
+    let share = |percent: u8| f32::from(percent) / 100.;
+    let light = cast(Some(&art::playing_cells(s)?), band);
+    Some(cover::bar(&s.look, &light, share(zone), room.map(share)))
 }

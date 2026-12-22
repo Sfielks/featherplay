@@ -232,7 +232,7 @@ fn ground(look: &Look, g: &Gallery, on: Ground, base: El) -> El {
         (Ground::Bar, None) => base.fill(look.bar),
         (Ground::Bar, Some(light)) => base
             .fill(look.bar)
-            .child(lay(cover::bar(look, &light, 0.6))),
+            .child(lay(cover::bar(look, &light, 0.4, None))),
         (Ground::Song, None) => base.fill(look.ground),
         (Ground::Song, Some(light)) => base.fill(look.ground).child(lay(cover::room(&light))),
     }

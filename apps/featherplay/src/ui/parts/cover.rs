@@ -73,9 +73,11 @@ pub(crate) fn room(light: &Cells) -> Pixels {
     paint(96, 96, |u, v| sample(light, u, v * 0.94))
 }
 
-/// The light as it lies on the bar: whole under the song, which starts at
-/// `from` of its width, and falling off to the bar's own tone at the left.
-pub(crate) fn bar(look: &Look, light: &Cells, from: f32) -> Pixels {
+/// The light as it lies on the bar: whole under the song, which has the first
+/// `zone` of its width, and falling off to the bar's own tone at the right.
+/// Under an open room, from `room` on, it is whole again and has the colours of
+/// the light right above it.
+pub(crate) fn bar(look: &Look, light: &Cells, zone: f32, room: Option<f32>) -> Pixels {
     let lab = |c: Color| {
         let [l, a, b, _] = c.to_oklab();
         [l, a, b]
@@ -83,14 +85,25 @@ pub(crate) fn bar(look: &Look, light: &Cells, from: f32) -> Pixels {
     let tone = lab(look.bar);
     let veil = lab(look.light.ink);
     paint(256, 16, |x, y| {
-        let u = (x - from) / (1. - from);
-        let k = if u >= 0. {
+        let at = |u: f32| sample(light, u, 0.94 + 0.06 * y);
+        let mix = |a: [f32; 3], b: [f32; 3], k: f32| -> [f32; 3] {
+            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+        };
+        let k = if x <= zone {
             1.
         } else {
-            0.46 + 0.54 * smooth(x / from).powf(1.3)
+            0.46 + 0.54 * smooth((1. - x) / (1. - zone)).powf(1.3)
         };
-        let c = sample(light, u, 0.94 + 0.06 * y);
-        std::array::from_fn(|i| tone[i] + (c[i] - tone[i]) * k + (veil[i] - tone[i]) * 0.06)
+        let mut c = mix(tone, at(x / zone), k);
+        if let Some(from) = room {
+            let k = if x >= from {
+                1.
+            } else {
+                smooth(1. - (from - x) / (from * 0.5).min(0.24))
+            };
+            c = mix(c, at((x - from) / (1. - from)), k);
+        }
+        std::array::from_fn(|i| c[i] + (veil[i] - tone[i]) * 0.06)
     })
 }
 

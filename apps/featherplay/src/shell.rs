@@ -813,7 +813,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         })
     };
     let bar = !choosing && lyrics::controls_visible(s);
-    let bar_top = height - class.bar();
+    let bar_top = controls::outer((width, height))[1];
     s.wheel.bar_top.set(if bar { bar_top } else { height });
     let layers = crate::scene::Layers {
         library,
@@ -826,7 +826,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         sheet: compact
             .then(|| crate::stage::sheet(s, cx, &scene))
             .flatten(),
-        bar: bar.then(|| controls::bar(s, cx, width).absolute(0., bar_top)),
+        bar: bar.then(|| controls::bar(s, cx)),
     };
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
