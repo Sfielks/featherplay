@@ -85,6 +85,9 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
         row().gap(32.)
     }
     .w_full();
+    // A decoded cover inserts the wash before both siblings. Their keys keep
+    // the buttons on the same paths: Rune looks a waiting press up by path
+    // after that commit, and would drop it.
     if let Some(tint) = tint(s) {
         head = head.child(
             el().key("header-wash")
@@ -111,7 +114,7 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
     } else {
         s.image(data.cover.as_deref(), size)
     };
-    head = head.child(cover.radius(10.).shadow(
+    head = head.child(cover.key("header-cover").radius(10.).shadow(
         8.,
         24.,
         Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }),
@@ -141,7 +144,7 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
     };
     let font = if stacked { 32. } else { 48. };
     let text_width = if stacked { width } else { width - size - 32. };
-    let mut info = col().w(text_width).min_w(0.);
+    let mut info = col().key("header-info").w(text_width).min_w(0.);
     if !stacked {
         info = info.min_h(size).justify_end();
     }

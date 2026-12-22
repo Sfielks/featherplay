@@ -270,6 +270,12 @@ step one in a test. The first frame of a movement counts for at most 1/60 s, so 
 before you jump ahead. Take the time from `tx.clock()`, never from `Instant::now()`,
 unless it belongs to the sound or the network.
 
+Rune numbers children without a key and finds the button a press belongs to by that path.
+A child that comes and goes, such as the wash behind a cover, shifts the ones after it even
+if it has a key itself. A click released in that same frame is then lost. Put such a child
+last or give its siblings keys. `probe/presses.rs` presses and releases while covers arrive,
+and fails when a cover changes the path of anything that can be pressed.
+
 ### Linux tests
 
 CI runs on Ubuntu x86_64 and aarch64. Install the [Linux packages](#linux) above and
