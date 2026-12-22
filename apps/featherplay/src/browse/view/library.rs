@@ -470,7 +470,11 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
         .child(s.browse.shelf.coming.body(body(s, &m)));
     let mut wide = row().w_full().items_start().child(left);
     if m.aside > 0. && lead(s) {
-        wide = wide.child(aside(s, &m).ml(m.gut).sticky_top(0.));
+        // It has no height of its own. Rune would keep a card with the focus
+        // clear of all of it, although it is beside the cards.
+        let aside = aside(s, &m).absolute(0., 0.);
+        let held = el().w(m.aside).h(0.).ml(m.gut).child(aside);
+        wide = wide.child(held.sticky_top(0.));
     }
     let mut view = col().w_full().grow(1.).min_h(0.).child(page.child(wide));
     if let Some(open) = s.browse.order.open {

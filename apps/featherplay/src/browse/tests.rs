@@ -192,6 +192,62 @@ fn active_library_tab_refresh_keeps_the_scrolled_list() {
     assert_eq!(rt.presented("library-tools").unwrap().0, tools);
 }
 
+/// The arrows bring each card clear of the tools above and the player bar
+/// below, with the last added album beside the cards and without it.
+#[cfg(feature = "probe")]
+#[test]
+fn the_arrows_keep_a_card_clear_of_the_tools_and_the_bar() {
+    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+    const RING: f32 = 4.;
+    let _scope = HeadlessScopeGuard::enter();
+    for width in [480., 1100.] {
+        let s = crate::probe::start("still-library", true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((width, 600.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.settle_all();
+        let beside = rt.presented("last-added").unwrap().0[0] > width * 0.5;
+        assert_eq!(beside, width > 1000.);
+        let card = |rt: &Runtime<State>, focused: bool| {
+            let mut all = rt.elements().into_iter();
+            all.find(|e| {
+                let key = e.key.as_deref().unwrap_or_default();
+                key.starts_with("card-") && (e.focused || !focused)
+            })
+        };
+        let first = card(&rt, false).unwrap().key.unwrap();
+        rt.update(|_, tx| tx.focus(first, true));
+        rt.frame(0.);
+        let bar = rt.presented("player-bar").unwrap().0[1];
+        for key in [Key::Down, Key::Up] {
+            let mut last = String::new();
+            let mut steps = 0;
+            loop {
+                rt.key(key.clone().into());
+                rt.key_up(key.clone().into());
+                rt.frame(0.);
+                rt.settle_all();
+                // Down stays on the last row, Up goes on to the tools.
+                let Some(at) = card(&rt, true) else { break };
+                let name = at.key.unwrap();
+                if name == last {
+                    break;
+                }
+                let [_, tools, _, high] = rt.presented("library-tools").unwrap().0;
+                let (top, foot) = (at.rect[1], at.rect[1] + at.rect[3]);
+                assert!(
+                    top - RING >= tools + high && foot + RING <= bar,
+                    "{key:?} at {width}: {name} is from {top} to {foot}"
+                );
+                last = name;
+                steps += 1;
+            }
+            assert!(steps > 3, "{key:?} at {width} went {steps} rows");
+        }
+    }
+}
+
 /// What was liked, saved or deleted elsewhere since a list was read shows up on
 /// the way back to it, on its own page and in All. Until then the old rows are
 /// there, and those in sight stay where they are.
