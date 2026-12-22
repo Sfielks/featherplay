@@ -13,6 +13,7 @@ mod startup_apps;
 mod update;
 mod window;
 
+pub(crate) use dropdown::close as close_dropdown;
 pub(crate) use index::{interrupt, page_key, poll, wheel};
 #[cfg(all(feature = "perf-harness", not(feature = "probe")))]
 pub(crate) use update::{perf_about, perf_check, perf_restart};

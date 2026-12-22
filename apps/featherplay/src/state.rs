@@ -559,7 +559,10 @@ impl State {
     pub(crate) fn dismiss_overlays(&mut self) {
         self.sidebar.open = false;
         self.hide_compact_queue();
+        // These are drawn over every layer, so they would stay over the song.
         browse::close_sort(self);
+        home::close_menus(self);
+        preferences::close_dropdown(self);
         menus::close(self);
     }
 

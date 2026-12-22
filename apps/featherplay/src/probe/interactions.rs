@@ -261,6 +261,61 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     assert_eq!(rt.state.page, Page::Lyrics);
 }
 
+/// A page's own menus are drawn over every layer, so they go with the page
+/// when the song covers it, and do not come back with it.
+#[test]
+fn the_song_closes_the_menus_of_the_page_it_covers() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, anchor, secondary, menu) in [
+        ("still-library", "browse-sort", false, "browse-sort-menu"),
+        ("still-home", "home-shortcuts-more", false, "home-more-menu"),
+        (
+            "still-home",
+            "home-shortcut-0",
+            true,
+            "home-shortcut-actions",
+        ),
+        ("still-home", "liked-songs", true, "sidebar-menu"),
+        (
+            "still-settings-discord",
+            "pref-Time",
+            false,
+            "preferences-options",
+        ),
+    ] {
+        let state = super::start(page, true).unwrap();
+        let mut rt = shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(1.);
+        // The one in Settings is far down its page.
+        rt.update(|_, tx| tx.scroll_key_to(anchor, 200.));
+        rt.frame(1.);
+        if secondary {
+            let (x, y) = rt.find(anchor).unwrap();
+            rt.secondary_down(x, y);
+            rt.secondary_up(x, y);
+        } else {
+            rt.click(anchor);
+        }
+        rt.frame(0.1);
+        assert!(rt.find(menu).is_some(), "{menu} did not open");
+        press(
+            &mut rt,
+            KeyEvent {
+                key: Key::Command('l'),
+                mods: Mods::CMD,
+            },
+        );
+        rt.frame(0.1);
+        rt.frame(1.);
+        assert_eq!(rt.state.page, Page::Lyrics);
+        assert!(rt.find(menu).is_none(), "{menu} is over the song");
+        rt.update(|s, _| s.back());
+        rt.frame(0.1);
+        assert!(rt.find(menu).is_none(), "{menu} came back");
+    }
+}
+
 /// Tab stays in the sheet and the player bar, whatever is under them, and the
 /// focus goes back to what opened the sheet.
 #[test]

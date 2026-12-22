@@ -212,6 +212,13 @@ pub(crate) fn reset(s: &mut State) {
     };
 }
 
+/// Close what Home and the sidebar have open over themselves.
+pub(crate) fn close_menus(s: &mut State) {
+    shortcuts::close_popup(s);
+    s.home.shortcuts.dismiss_sidebar_menu();
+    s.home.charts.open = false;
+}
+
 pub(crate) fn enter(s: &mut State, page: Page, explore: Option<Tab>) {
     if s.home
         .origin
@@ -222,8 +229,6 @@ pub(crate) fn enter(s: &mut State, page: Page, explore: Option<Tab>) {
     } else if s.home.task.is_some() {
         s.home.invalidate();
     }
-    s.home.shortcuts.dismiss_sidebar_menu();
-    s.home.charts.open = false;
     // A login or identity switch can leave the user on Account or Settings.
     // Home primes the sidebar in select(), other pages need that first visit too.
     if !s.home.sidebar_started && s.signed_in && s.transport.catalog.accepts_write(&s.source()) {

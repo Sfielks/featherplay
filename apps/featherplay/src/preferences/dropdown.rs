@@ -6,7 +6,7 @@ use rune::{Align, Color, FocusGroupAxis, Key, Side};
 use super::{Form, State, save};
 use crate::ui::{Icon, hit, line, transient_popup};
 
-fn close(s: &mut State) {
+pub(crate) fn close(s: &mut State) {
     s.preferences.dropdown = None;
 }
 

@@ -433,7 +433,7 @@ enum Popup {
     Actions(Place, Option<rune::PointerPress>),
 }
 
-fn close_popup(s: &mut State) {
+pub(super) fn close_popup(s: &mut State) {
     s.home.shortcuts.popup = None;
 }
 
