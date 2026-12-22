@@ -192,11 +192,20 @@ fn silence_tip_and_seek_target_follow_the_displayed_mark() {
         .find_by_role_in("player-bar", "slider", "Seek")
         .unwrap()
         .rect;
-    // Inside the minimum eight-point mark, beyond its actual audio interval.
-    let (x, y) = (x + w / 2. + 3., y + h / 2.);
-    for (marked, fraction) in [(true, 0.501), (false, 0.5 + 3. / w)] {
-        let marks = if marked { vec![(0.499, 0.501)] } else { vec![] };
-        report(&mut rt, UiEvent::Silences(marks));
+    let y = y + h / 2.;
+    // Inside the least eight points of a mark, beyond its own silence. One at
+    // an end of the line stays on the line.
+    let middle = w / 2. + 3.;
+    for (mark, at, fraction) in [
+        (Some((0.499, 0.501)), middle, 0.501),
+        (Some((0., 0.002)), 6., 0.002),
+        (Some((0.998, 1.)), w - 6., 1.),
+        (Some((0.499, 0.501)), w / 2. + 9., 0.5 + 9. / w),
+        (None, middle, 0.5 + 3. / w),
+    ] {
+        let x = x + at;
+        let marked = mark.is_some_and(|(_, end)| end == fraction);
+        report(&mut rt, UiEvent::Silences(mark.into_iter().collect()));
         rt.pointer_move(x, y);
         rt.frame(0.);
         rt.frame(0.2);
