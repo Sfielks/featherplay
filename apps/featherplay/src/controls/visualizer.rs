@@ -150,6 +150,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         tx.wake_at_key(WAKE, now + FRAME);
         return true;
     };
+    // Covered or minimised: the bars stay as they are, and go on from there
+    // when the window shows again (Rune polls once at the change).
+    if !tx.window_visible() {
+        tx.cancel_wake(WAKE);
+        return false;
+    }
     if now >= r.last + FRAME {
         let elapsed = now - r.last;
         r.last = now;

@@ -31,7 +31,8 @@ fn live(s: &State) -> bool {
 }
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
-    let playing = !s.hidden && live(s);
+    // Nothing waves while the window is covered or minimised.
+    let playing = !s.hidden && tx.window_visible() && live(s);
     let mark = &mut s.queue.mark;
     let queue = visible && mark.queue.shown > 0;
     let cover = mark.cover.shown > 0;

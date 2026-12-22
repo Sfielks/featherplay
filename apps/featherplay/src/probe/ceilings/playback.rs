@@ -3,9 +3,10 @@
 //! 6 with synced lyrics on the song's page.
 use std::collections::BTreeSet;
 
+use featherplay_store::BarVisualizer;
 use rune::{Runtime, tooling::HeadlessScopeGuard};
 
-use super::{counting_window, play_ten_seconds};
+use super::{STEP, clock_current, counting_window, play_ten_seconds, set_song_ms, start_playing};
 use crate::{Page, State, lyrics};
 
 const START_MS: u64 = 22_050;
@@ -60,4 +61,41 @@ fn synced_lyrics_commit_at_most_6_times_in_10_seconds() {
         assert_eq!(sung.len() > lines.len(), words, "words: {sung:?}");
         assert!(commits <= LYRICS_LIMIT, "{commits} commits, words: {words}");
     }
+}
+
+/// Covered or minimised, the window wakes for the clock and the seek line, not
+/// for the bars or the playing wave. Shown again, its clock is current at once
+/// and the bars go on.
+#[test]
+fn a_window_out_of_sight_rests_its_motion() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut state = super::super::start("still-now-playing", true).unwrap();
+    state.settings.bar_visualizer = BarVisualizer::Blocks;
+    state.player.as_mut().unwrap().playing = false;
+    let mut rt = counting_window(state, (1280., 800.), true, 1.);
+    let started = start_playing(&mut rt, START_MS);
+    rt.set_live_visible(false);
+    let mut wakes = BTreeSet::new();
+    for frame in 1..=180 {
+        set_song_ms(&mut rt, started, START_MS + frame * 1_000 / 60);
+        if let Some(at) = rt.wake_deadline().filter(|&at| at <= rt.clock() + STEP) {
+            wakes.insert((at * 1e6) as u64);
+        }
+        rt.frame(STEP);
+    }
+    assert!(
+        wakes.len() <= 12,
+        "{} wakes in 3 s out of sight",
+        wakes.len()
+    );
+    rt.set_live_visible(true);
+    rt.frame(STEP);
+    assert!(
+        clock_current(&rt),
+        "the clock was behind when the window showed"
+    );
+    assert!(
+        rt.wake_deadline().is_some_and(|at| at <= rt.clock() + 0.05),
+        "the bars did not go on"
+    );
 }
