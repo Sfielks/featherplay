@@ -124,7 +124,7 @@ struct Hover {
 }
 
 fn version(s: &State) -> (u64, u64) {
-    match s.page {
+    match s.library() {
         Page::Home | Page::Explore => (s.browse.generation, s.home.prepare_generation()),
         _ => s.browse.prepare_version(),
     }

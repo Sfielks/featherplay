@@ -259,7 +259,13 @@ pub(crate) fn transient_popup(close: fn(&mut crate::State)) -> El {
 }
 
 pub fn scroll(id: &str) -> El {
-    crate::wheel::listen(plain_scroll(id), id)
+    let name = id.to_owned();
+    crate::wheel::listen(plain_scroll(id), id).on_scroll_offset_state(
+        move |s: &mut crate::State, position, tx| {
+            crate::scene::scrolled(s, &name, position.offset[1]);
+            tx.live_only();
+        },
+    )
 }
 
 pub fn plain_scroll(id: &str) -> El {

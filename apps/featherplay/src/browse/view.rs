@@ -30,15 +30,15 @@ fn empty_groups(s: &State) -> bool {
 }
 
 pub(crate) fn can_find(s: &State) -> bool {
-    (s.page == Page::Library && (s.signed_in || !empty_groups(s)))
-        || (s.page == Page::List && s.browse.content.list_id().is_some() && !empty_groups(s))
+    (s.library() == Page::Library && (s.signed_in || !empty_groups(s)))
+        || (s.library() == Page::List && s.browse.content.list_id().is_some() && !empty_groups(s))
 }
 
 pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
     let b = &s.browse;
     let t = &s.theme;
     let mut page = col().w_full().grow(1.).min_h(0.);
-    match s.page {
+    match s.library() {
         Page::Library => {
             page = page.pt(22.).child(title(t, &s.tr("Library"), 40.).h(48.));
             if can_find(s) {
@@ -86,7 +86,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> E
 }
 
 pub(crate) fn collection_open(s: &State) -> bool {
-    s.page == Page::List
+    s.library() == Page::List
         && matches!(
             s.browse.detail,
             Some(Detail::Playlist(_) | Detail::Album(_))
@@ -124,8 +124,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
     // Collection rows travel all the way to the bar. Keep the final
     // clearance inside the scrollable content, beyond the last row.
     // Selected rows can scroll past the floating controls, including the last song.
-    let underlap = crate::frosted::underlap(s)
-        + if collection { 10. } else { 0. }
+    let underlap = if collection { 10. } else { 0. }
         + if collection && crate::playlists::has_picks(s) {
             64.
         } else {
@@ -138,16 +137,16 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         .scroll_margin(underlap)
         .pb(14. + underlap)
         .gap(if collection { 16. } else { 14. });
-    if s.page == Page::Library {
+    if s.library() == Page::Library {
         let grid = !matches!(b.tab, Tab::Liked | Tab::Songs) && !s.settings.library_list_view;
         page = page.mt(8.).pt(if grid { 24. } else { 16. });
-    } else if s.page == Page::Search {
+    } else if s.library() == Page::Search {
         page = page.pt(16.);
     }
-    if s.page == Page::List {
+    if s.library() == Page::List {
         if collection {
             let opacity = wash_opacity(s).clone();
-            page = page.mt(-10.).pt(32.).on_scroll_offset(move |pos| {
+            page = page.mt(-10.).pt(32.).chain_scroll_offset(move |pos| {
                 opacity.set(1. - (pos.offset[1] / crate::chrome::HEIGHT).clamp(0., 1.));
             });
             // Toggling off the last pick can leave a Shift-click anchor.
@@ -200,10 +199,10 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
     }
 
     if b.task.is_some() {
-        if empty_groups(s) && matches!(s.page, Page::Search | Page::Library) {
+        if empty_groups(s) && matches!(s.library(), Page::Search | Page::Library) {
             return page.child(loading(s, width));
         }
-        if s.page != Page::Library && (!collection || empty_groups(s)) {
+        if s.library() != Page::Library && (!collection || empty_groups(s)) {
             page = page.child(muted(t, &s.tr("Loading")));
         }
     } else if b.error.is_some() || data.partial {
@@ -211,7 +210,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
     }
     if empty_groups(s) {
         if b.task.is_none() && b.error.is_none() && !data.partial {
-            if s.page == Page::Search {
+            if s.library() == Page::Search {
                 let link =
                     super::query(s).is_some_and(|q| matches!(link::parse(q), Some(Link::Track(_))));
                 let heading = if link {
@@ -238,7 +237,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         page = page.child(find(s, width));
     }
     if b.order.shown.as_ref().is_some_and(Vec::is_empty) {
-        if s.page == Page::List {
+        if s.library() == Page::List {
             let message = if data.podcast {
                 tr!("No episodes match “{}”", plain(&b.order.find.text))
             } else {
@@ -260,7 +259,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
             .as_ref()
             .map_or_else(|| g.rows.len(), Vec::len);
         let tracks = g.rows.tracks().is_some();
-        let show_play = tracks && n != 0 && s.page == Page::List && !collection;
+        let show_play = tracks && n != 0 && s.library() == Page::List && !collection;
         if !g.name.is_empty() || show_play || g.more.is_some() {
             let mut bar = row().w_full().center_y().gap(10.);
             if !g.name.is_empty() {
@@ -292,7 +291,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
             page = page.child(bar);
         }
         if n != 0 {
-            let inset = if tracks || s.page == Page::Library && s.settings.library_list_view {
+            let inset = if tracks || s.library() == Page::Library && s.settings.library_list_view {
                 8.
             } else {
                 0.
@@ -432,7 +431,7 @@ fn toggle_saved(s: &mut State, generation: u64) {
 fn loading(s: &State, width: f32) -> El {
     let placeholder = |w, h| el().size(w, h).radius(5.).fill(s.theme.raised);
     let mut list = col().w_full().role("status").label(s.tr("Loading"));
-    let grid = if s.page == Page::Search {
+    let grid = if s.library() == Page::Search {
         matches!(
             s.browse.search,
             Some((
@@ -662,7 +661,7 @@ fn card_view(s: &State) -> El {
 fn find(s: &State, width: f32) -> El {
     let b = &s.browse;
     let t = &s.theme;
-    let label = s.tr(match s.page {
+    let label = s.tr(match s.library() {
         Page::List if b.content.podcast => "Find an episode",
         Page::List => "Find in playlist",
         _ => match b.tab {
@@ -775,7 +774,7 @@ fn find(s: &State, width: f32) -> El {
         .child(glyph)
         .child(field);
     if !b.order.find.text.is_empty() {
-        if s.page == Page::List
+        if s.library() == Page::List
             && let Some(indices) = &b.order.shown
             && let Some(group) = b.content.groups.first()
         {
@@ -789,7 +788,7 @@ fn find(s: &State, width: f32) -> El {
                 .on_press(clear_filter),
         );
     }
-    let cards = s.page == Page::Library && !matches!(b.tab, Tab::Liked | Tab::Songs);
+    let cards = s.library() == Page::Library && !matches!(b.tab, Tab::Liked | Tab::Songs);
     let mut bar = row()
         .w_full()
         .center_y()
@@ -806,7 +805,9 @@ fn failure(s: &State) -> El {
     let t = &s.theme;
     let error = s.browse.error.as_ref();
     let msg = match error {
-        Some(ApiError::SignInRequired) if s.page == Page::Library => "Sign in to see your library",
+        Some(ApiError::SignInRequired) if s.library() == Page::Library => {
+            "Sign in to see your library"
+        }
         Some(ApiError::SignInRequired) => "Sign in to see this.",
         Some(ApiError::AuthExpired) => "Your session has ended. Sign in to see this.",
         Some(ApiError::NotFound) => "This isn't available.",
@@ -844,7 +845,7 @@ fn failure(s: &State) -> El {
 
 fn empty(s: &State) -> String {
     let b = &s.browse;
-    s.tr(match s.page {
+    s.tr(match s.library() {
         Page::Library => match b.tab {
             Tab::Songs => "Songs you save show up here",
             Tab::Liked => "Songs you like show up here",

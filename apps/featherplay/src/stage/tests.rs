@@ -139,7 +139,7 @@ impl Rig {
     /// Rune still sharpens text that was scaled, and a list that changed is
     /// read once 0.3 s later. Neither draws the view again.
     fn assert_rests(&mut self, what: &str) {
-        assert!(!self.rt.state.stage.moving(), "{what}: still moving");
+        assert!(!self.rt.state.scene.moving(), "{what}: still moving");
         let commits = self.rt.stats.commits;
         let soon = self.rt.next_wake().is_some_and(|d| d.as_secs_f64() < 0.1);
         assert!(!soon, "{what}: asked for the next frame");

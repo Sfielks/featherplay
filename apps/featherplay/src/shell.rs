@@ -78,7 +78,8 @@ fn playback_space(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+pub(crate) fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    s.scene.touched.set(true);
     if !tx.text_focused()
         && matches!(
             event.key,
@@ -100,6 +101,7 @@ fn key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let handled = dispatch_key(s, event, tx);
     s.rise.keyboard(tx.key_repeat());
+    crate::scene::key(s, tx);
     handled
 }
 
@@ -244,7 +246,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             if menus::close(s) || search::dismiss(s) || lyrics::exit_immersive(s) {
                 return true;
             }
-            s.back();
+            s.escape();
         }
         Key::Left if event.mods.alt => s.back(),
         Key::Right if event.mods.alt => s.forward(),
@@ -261,11 +263,10 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn content(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
-    match s.page {
+    match s.library() {
         Page::Home | Page::Explore | Page::History => home::view(s, cx, width, gutter),
         Page::Library | Page::Search | Page::List => browse::view(s, cx, width, gutter),
-        Page::NowPlaying => unreachable!("Now playing is drawn by the full window stage"),
-        Page::Lyrics => lyrics::view(s, cx, width),
+        Page::NowPlaying | Page::Lyrics => unreachable!("the song is not a page of the library"),
         Page::Room => rooms::view(s, cx, width),
         Page::Settings => preferences::view(s, cx, width),
         Page::Account => account::view(s, cx, width),
@@ -362,7 +363,7 @@ impl Header {
                     .on_press(State::forward),
             )
             .child(rooms::button(s).size(36., 36.).radius(18.));
-        let input = if s.page == Page::Settings {
+        let input = if s.library() == Page::Settings {
             preferences::search_bar(s, self.field_width)
         } else {
             search::field(s, self.field_width)
@@ -375,7 +376,6 @@ impl Header {
 fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<El>) {
     let t = &s.theme;
     let active = s.page.is_stage();
-    let back = if active { "back" } else { "leaving-back" };
     let lead = left + 12.;
     let right_edge = width - right - 16.;
     let label = s.settings.lyrics.then(|| s.tr(lyrics::pill_label(s)));
@@ -395,12 +395,17 @@ fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<E
         .h(chrome::HEIGHT)
         .window_drag()
         .child(
-            icon_button(t, back, &s.tr("Back"), Icon::Back, false)
+            icon_button(t, "song-back", &s.tr("Back"), Icon::Back, false)
                 .absolute(lead, 6.)
                 .size(36., 36.)
                 .on_press(State::back),
         )
-        .child(rooms::button(s).absolute(lead + 40., 6.).size(36., 36.));
+        .child(
+            rooms::button(s)
+                .key("song-room")
+                .absolute(lead + 40., 6.)
+                .size(36., 36.),
+        );
     let from = s.player.as_deref().map(|p| &p.queue.playing_from);
     let source = from.map(|p| &p.label).filter(|text| !text.is_empty());
     let source_width = if let Some(text) = source.filter(|_| end - start >= 84.) {
@@ -568,9 +573,118 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::motion::still(window(s, cx))
 }
 
+fn gutter(width: f32, side: &sidebar::Layout, scene: &crate::scene::Frame) -> f32 {
+    let available = width - side.rail - scene.clear();
+    if !scene.layout.compact || available >= 720. {
+        40.
+    } else if available >= 520. {
+        24.
+    } else {
+        20.
+    }
+}
+
+/// The library's header, sidebar and page. Without a header the page has the
+/// window to itself.
+fn library(
+    s: &State,
+    cx: &mut Cx<State>,
+    side: &sidebar::Layout,
+    scene: &crate::scene::Frame,
+    header: Option<&Header>,
+    handle: Option<El>,
+    background: Color,
+) -> El {
+    let (width, height) = cx.window_size();
+    let rail = side.rail;
+    let available = (width - rail - scene.clear()).max(1.);
+    let gutter = gutter(width, side, scene);
+    let main_width = (available - 2. * gutter).max(1.);
+    let main_height = (height - chrome::HEIGHT - 98.).max(1.);
+    #[cfg(all(test, feature = "probe"))]
+    let main_height = if crate::probe::glass::fault() == crate::probe::glass::Fault::None {
+        main_height
+    } else {
+        main_height + 98.
+    };
+    let mut view = col().w_full().h_full();
+    if let Some(header) = header {
+        view = view
+            .child(
+                el().key("sidebar-top")
+                    .absolute(0., 0.)
+                    .size(side.edge, chrome::HEIGHT)
+                    .fill(s.theme.sidebar()),
+            )
+            .children(browse::top_wash(s, side.edge, available))
+            .child(header.view(s, side.labels));
+    } else {
+        view = view.children(handle);
+    }
+    // A decoded cover inserts the wash before both siblings. Keep queued
+    // button presses and the list's scroll state on the same paths.
+    let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
+    if rail > 0. {
+        body = body.child(side.inline(s, main_height));
+    }
+    let home = s.library() == Page::Home;
+    let runs_on = home || browse::collection_open(s);
+    let page = col()
+        .key("page-content")
+        .live_offset(&s.rise.translation)
+        .w(available)
+        .h(if header.is_none() {
+            height - 98.
+        } else {
+            main_height
+        })
+        .min_h(0.)
+        .px(gutter)
+        .pt(if home { 0. } else { 10. })
+        .pb(if runs_on { 0. } else { 10. })
+        .child(content(s, cx, main_width, gutter));
+    view = view.child(body.child(crate::scene::watch(page, 0)));
+    if runs_on && header.is_some() && background.a > 0. {
+        view = view.child(
+            el().key("page-foot")
+                .absolute(side.edge, main_height + chrome::HEIGHT - 24.)
+                .size(available, 24.)
+                .gradient(background.alpha(0.), background),
+        );
+    }
+    view
+}
+
+/// The lyrics on their own, with nothing beside them.
+fn lines_page(s: &State, cx: &mut Cx<State>, handle: Option<El>) -> El {
+    let (width, height) = cx.window_size();
+    let gutter = if width >= 720. {
+        40.
+    } else if width >= 520. {
+        24.
+    } else {
+        20.
+    };
+    col()
+        .key("lyrics-window")
+        .absolute(0., 0.)
+        .size(width, height)
+        .children(handle)
+        .child(
+            col()
+                .key("lyrics-page")
+                .w(width)
+                .h(height - 98.)
+                .min_h(0.)
+                .px(gutter)
+                .py(10.)
+                .child(lyrics::view(s, cx, (width - 2. * gutter).max(1.))),
+        )
+}
+
 fn window(s: &State, cx: &mut Cx<State>) -> El {
     let background = crate::appearance::view(s, cx);
-    crate::frosted::begin(s, cx, background);
+    crate::frosted::begin(s, cx);
     s.wheel.reduced.set(cx.is_reduced_motion());
     let (width, height) = cx.window_size();
     let dark = cx.system_dark();
@@ -598,157 +712,67 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .children(chrome::buttons(s, cx));
     }
     let choosing = account::pending(s);
-    let immersive = choosing || lyrics::immersive(s);
+    let lines = !choosing && lyrics::immersive(s);
+    let immersive = choosing || lines;
     let compact = width < 72. + 340. + 540.;
     s.queue_layout(compact);
-    let stage = crate::stage::Frame::new(s, cx, immersive, compact, background);
-    let side = sidebar::Layout::new(
-        s,
-        width,
-        stage.push,
-        immersive || (stage.open && stage.k == 1.),
-    );
-    let rail = side.rail;
-    let available = (width - rail - stage.push).max(1.);
-    let gutter = if !compact || available >= 720. {
-        40.
-    } else if available >= 520. {
-        24.
-    } else {
-        20.
-    };
-    let main_width = (available - 2. * gutter).max(1.);
+    let scene = crate::scene::Frame::new(s, cx, immersive, compact, !choosing);
     let margins = chrome::margins(s, cx);
-    let header = Header::layout(width, width - stage.push, &side, gutter, margins);
-    let main_height = (height - chrome::HEIGHT - 98.).max(1.);
-    let fading = !immersive && ((stage.open && stage.k < 1.) || (!stage.open && stage.k > 0.));
-    let mut fading_shell = None;
-    let mut root = col()
+    let side = sidebar::Layout::new(s, width, scene.push(), immersive);
+    let header = Header::layout(
+        width,
+        width - scene.clear(),
+        &side,
+        gutter(width, &side, &scene),
+        margins,
+    );
+    // The caption buttons need something to drag the window by.
+    let handle = (margins != (0., 0.) || cx.chrome_insets().height > 0.)
+        .then(|| row().key("handle").w_full().h(chrome::HEIGHT).window_drag());
+    let root = col()
         .key("featherplay")
         .w_full()
         .h_full()
         .fill(background)
         .on_key(playback_space)
         .children(s.wheel.finish_on_mount());
+    let library = scene.library(s, || {
+        let header = (!immersive).then_some(&header);
+        library(s, cx, &side, &scene, header, handle.clone(), background)
+    });
     if immersive {
         chrome::hits(s, &[]);
-        if margins != (0., 0.) || cx.chrome_insets().height > 0. {
-            root = root.child(row().w_full().h(chrome::HEIGHT).window_drag());
-        }
-    } else if !stage.open {
-        root = root.child(
-            el().absolute(0., 0.)
-                .size(side.edge, chrome::HEIGHT)
-                .fill(s.theme.sidebar())
-                .layer_opacity(1. - stage.k),
-        );
-        if let Some(wash) = browse::top_wash(s, side.edge, available) {
-            root = root.child(wash.layer_opacity(1. - stage.k));
-        }
-        if fading {
-            root = root.child(el().h(chrome::HEIGHT));
-        } else {
-            root = root.child(header.view(s, side.labels));
-        }
     }
-    if !stage.open {
-        // A decoded cover inserts the wash before both siblings. Keep queued
-        // button presses and the list's scroll state on the same paths.
-        let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
-        if rail > 0. {
-            body = body.child(if fading {
-                el().w(rail)
-            } else {
-                side.inline(s, main_height)
-            });
-        }
-        let home = s.page == Page::Home;
-        let underlap = crate::frosted::underlap(s);
-        let page = col()
-            .key("page-content")
-            .live_offset(&s.rise.translation)
-            .w(available)
-            .h(if immersive {
-                height - 98.
-            } else {
-                main_height + underlap
-            })
-            .min_h(0.)
-            .px(gutter)
-            .pt(if home { 0. } else { 10. })
-            .pb(if home || browse::collection_open(s) {
-                0.
-            } else {
-                10.
-            })
-            .child(content(s, cx, main_width, gutter));
-        root = root.child(body.child(page));
-        if underlap > 0. {
-            root = root
-                .child(
-                    el().absolute(rail, height - 28.)
-                        .size(available, 18.)
-                        .gradient(background.alpha(0.), background),
-                )
-                .child(
-                    el().absolute(width - 10., height - 98.)
-                        .size(10., underlap)
-                        .fill(background),
-                );
-        } else if (home || browse::collection_open(s)) && !immersive && background.a > 0. {
-            root = root.child(
-                el().absolute(side.edge, main_height + chrome::HEIGHT - 24.)
-                    .size(available, 24.)
-                    .gradient(background.alpha(0.), background),
-            );
-        }
+    let (dock, card) = if immersive {
+        (None, None)
     } else {
-        root = root.child(el().grow(1.));
-    }
-    if fading {
-        // Keep one copy of the sidebar above the field. Its old controls
-        // cannot receive focus or a press through Now Playing.
-        let mut layer = col()
-            .key("fading-shell")
-            .absolute(0., 0.)
-            .size(width, height - 98.)
-            .layer_opacity(1. - stage.k);
-        if !stage.open {
-            layer = layer.child(header.view(s, side.labels));
-        }
-        if rail > 0. {
-            layer = layer.child(side.inline(s, main_height).absolute(0., chrome::HEIGHT));
-        }
-        if stage.open {
-            layer = layer.inert();
-        }
-        fading_shell = Some(layer);
-    }
-    root = stage.layers(s, cx, root, fading_shell, |end| {
-        now_header(s, end, (margins.0, (margins.1 - (width - end)).max(0.)))
-    });
-    if fading && stage.open && side.edge > 0. {
-        // The departing sidebar covers live controls on the new page.
-        root = root.child(
-            el().key("leaving-sidebar")
-                .absolute(0., chrome::HEIGHT)
-                .size(side.edge, main_height)
-                .role("group")
-                .on_press(|_: &mut State, tx: &mut Tx| tx.live_only())
-                .on_wheel(|_: &mut State, _, tx| {
-                    tx.live_only();
-                    true
-                }),
-        );
-    }
+        crate::stage::panels(s, cx, &scene, background.a == 0.)
+    };
+    let song = if lines {
+        Some(lines_page(s, cx, handle))
+    } else {
+        (!immersive && scene.song_shown()).then(|| {
+            crate::stage::song(s, cx, &scene, |end| {
+                now_header(s, end, (margins.0, (margins.1 - (width - end)).max(0.)))
+            })
+        })
+    };
     let bar = !choosing && lyrics::controls_visible(s);
     s.wheel.bar_top.set(if bar { height - 98. } else { height });
-    if !immersive && !stage.open {
-        root = root.children(side.drawer(s, width, height));
-    }
-    if bar {
-        root = root.child(controls::bar(s, cx, width).absolute(0., height - 98.));
-    }
+    let layers = crate::scene::Layers {
+        library,
+        dock,
+        drawer: (!immersive && !scene.covered())
+            .then(|| side.drawer(s, width, height))
+            .flatten(),
+        song,
+        card,
+        sheet: compact
+            .then(|| crate::stage::sheet(s, cx, &scene))
+            .flatten(),
+        bar: bar.then(|| controls::bar(s, cx, width).absolute(0., height - 98.)),
+    };
+    let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
         root = lyrics::immersive_surface(s, root, width, height);
     }
@@ -814,7 +838,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(ui::motion::note(toast, s.wheel.reduced.get()));
     }
     if !immersive
-        && !stage.open
+        && !s.page.is_stage()
         && let Some(suggestions) =
             search::overlay(s, header.field_width, height - chrome::HEIGHT - 18.)
     {

@@ -102,7 +102,7 @@ impl Cache {
                 // A live success, auth failure or navigation advances generation.
                 // A network failure may arrive first and still use this preview.
                 if s.home.generation == generation
-                    && s.page == Page::Home
+                    && s.library() == Page::Home
                     && s.home.feed.shelves.is_empty()
                     && !feed.shelves.is_empty()
                     && recent(feed.saved, now())

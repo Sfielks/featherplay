@@ -531,17 +531,17 @@ pub(crate) fn bar(s: &State, cx: &Cx<State>, width: f32) -> El {
         .border(1., t.border)
         .hit();
     bar = crate::wheel::bounded(bar, sliders::wheel);
-    if s.frosted.get().is_none() {
-        bar = bar.shadow(
-            4.,
-            14.,
-            Color::BLACK.alpha(if t.dark { 0.25 } else { 0.11 }),
-        );
-    }
-    if let Some(material) = s.frosted.get() {
-        bar = crate::frosted::bar(s, bar, material);
-        paint.dim = t.dim.mix(t.text, if t.dark { 0.38 } else { 0.55 });
-        rail = t.overlay(0.28, 0.25);
+    bar = bar.shadow(
+        4.,
+        14.,
+        Color::BLACK.alpha(if t.dark { 0.25 } else { 0.11 }),
+    );
+    #[cfg(all(test, feature = "probe"))]
+    let clear = crate::probe::glass::fault() == crate::probe::glass::Fault::ClearBar;
+    #[cfg(not(all(test, feature = "probe")))]
+    let clear = false;
+    if clear {
+        bar = bar.fill(t.panel.alpha(0.5));
     } else if !t.themed
         && let Some(field) = art::current_field(s)
     {

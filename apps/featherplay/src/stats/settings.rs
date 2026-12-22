@@ -123,7 +123,7 @@ pub(crate) fn warm(s: &mut State) {
 fn refresh(s: &mut State) {
     s.stats.past.saved = None;
     warm(s);
-    if s.page == Page::Stats && s.settings.keep_listening_stats {
+    if s.library() == Page::Stats && s.settings.keep_listening_stats {
         enter(s);
     }
 }

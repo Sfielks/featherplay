@@ -19,6 +19,7 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let pressed = state.wheel.pressed.clone();
     let anchor = state.wheel.anchor.clone();
     let button = state.rise.button.clone();
+    let touched = state.scene.touched.clone();
     let wake = state.wake();
     let bar_top = state.wheel.bar_top.clone();
     app.with_state(state)
@@ -29,6 +30,12 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
             let pos = event.pos();
             if middle.observe(event.kind(), pos) {
                 wake();
+            }
+            if matches!(
+                event.kind(),
+                WindowPointerKind::Down | WindowPointerKind::Scroll
+            ) {
+                touched.set(true);
             }
             match event.kind() {
                 WindowPointerKind::Down => button.set(true),

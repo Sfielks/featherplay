@@ -245,11 +245,11 @@ Fail with the page, focus and player state if the deadline expires.
 To check what a transition really draws, use `apps/featherplay/src/probe/glass.rs`. It
 steps the window frame by frame offscreen and reads back the pixels, with frosted glass
 on. These tests need a hardware GPU. On any other adapter they fail with `NOT RUN`, and
-the `ci` profile leaves them out. Faults that are known but not fixed yet are ignored by
-default. Run them with
+the `ci` profile leaves them out. The player bar is solid, and the leak tests plant a
+clear one to show that they would see an old page through it. Run them with
 
 ```
-cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(/^probe::glass::gpu::/)'
+cargo nextest run -p featherplay --features probe -E 'test(/^probe::glass::gpu::/)'
 ```
 
 Set `FEATHERPLAY_TEST_SHOTS` to an existing folder to keep the frames that matter
@@ -258,7 +258,10 @@ of each journey and a list of what every frame drew.
 Rune fades whatever a commit adds or removes and springs whatever it moves. featherplay
 turns that off once per window, with `motion::still` in `apps/featherplay/src/ui/motion.rs`.
 To animate something, give it one of the named transitions in that file or add one, and
-wrap the element after its children are in place. `probe::switches` goes between every
+wrap the element after its children are in place. What the song covers or uncovers goes
+through `scene.rs`, and `scene/tests.rs` checks the layers, input, focus and scroll in every
+frame between its places. The library is still in the tree under the song, so `rt.find`
+finds its controls there: Back on the song is `song-back`. `probe::switches` goes between every
 pair of main views and opens the menus, dialogs and notes. It fails when an old view
 stays in the tree, or when an element could move without a name. `ui/motion/checks.rs`
 fails when a native window's view does not end in `motion::still`.

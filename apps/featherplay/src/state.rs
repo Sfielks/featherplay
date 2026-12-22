@@ -111,10 +111,12 @@ pub(crate) struct State {
     pub player: Option<Box<PlayerState>>,
     pub position_ms: u64,
     pub settings: Settings,
-    pub frosted: Cell<Option<rune::WindowBackdrop>>,
+    pub frosted: Cell<bool>,
     pub(crate) renderer: crate::renderer::RendererSwitch,
     pub transport: Transport,
     pub signed_in: bool,
+    /// What is in front: the song's view, or the library's page. Only `show`
+    /// sets it, together with the scene.
     pub page: Page,
     pub theme: ui::Theme,
     palette: ui::motion::Palette,
@@ -123,7 +125,7 @@ pub(crate) struct State {
     pub search: search::Search,
     pub queue: queue::Queue,
     pub wheel: crate::wheel::Wheel,
-    pub stage: crate::stage::Motion,
+    pub(crate) scene: crate::scene::Scene,
     pub sidebar: crate::shell::Sidebar,
     pub rise: crate::shell::Rise,
     // Narrow windows show Up next in place of the page. That temporary
@@ -222,7 +224,7 @@ impl State {
             focus_search: false,
             quit: false,
             compact_queue: Cell::new(None),
-            frosted: Cell::new(None),
+            frosted: Cell::new(false),
             renderer: Default::default(),
             confirm_close: false,
             remember_close: true,
@@ -242,7 +244,7 @@ impl State {
             search: Default::default(),
             queue: Default::default(),
             wheel: Default::default(),
-            stage: Default::default(),
+            scene: Default::default(),
             sidebar: Default::default(),
             rise: Default::default(),
             lyrics: Default::default(),
@@ -366,6 +368,29 @@ impl State {
         }
     }
 
+    /// The page of the library, also while the song covers it.
+    pub(crate) fn library(&self) -> Page {
+        self.scene.library()
+    }
+
+    /// Put a page on screen without starting any of its work.
+    pub(crate) fn show(&mut self, page: Page) {
+        use crate::scene::{Place, View};
+        match page {
+            Page::NowPlaying => self.scene.open(Place::Whole, View::Cover),
+            Page::Lyrics => self.scene.open(Place::Whole, View::Lyrics),
+            _ => {
+                if self.library() != page || !self.scene.loaded() {
+                    self.scene.enter(page);
+                }
+                if self.scene.place() == Place::Whole {
+                    self.scene.close();
+                }
+            }
+        }
+        self.page = page;
+    }
+
     pub fn navigate(&mut self, page: Page) {
         self.navigate_with(page, |_| {});
     }
@@ -412,7 +437,7 @@ impl State {
         // the same playlist. Match the route independently of the rows.
         if browse::Visit::capture(self).is_playlist(id) {
             self.return_to_previous(false);
-        } else if self.page == Page::Library {
+        } else if self.library() == Page::Library {
             browse::refresh(self);
         }
     }
@@ -441,12 +466,55 @@ impl State {
                 if remember_current {
                     self.forward.push(browse::Visit::capture(self));
                 }
-                let (page, explore) = previous.restore(&mut self.browse);
-                self.enter_tab(page, explore);
+                self.revisit(previous);
                 return;
             }
         }
         self.enter(Page::Home);
+    }
+
+    /// Go to a page of the history. Under the song it is still there as it
+    /// was. Otherwise it is entered again and scrolled to where it was left.
+    fn revisit(&mut self, visit: browse::Visit) {
+        if self.page.is_stage() && visit.is_under(self) {
+            return self.uncover();
+        }
+        let spot = visit.spot();
+        let (page, explore) = visit.restore(&mut self.browse);
+        self.enter_tab(page, explore);
+        if !page.is_stage() {
+            self.scene.restore(&spot);
+        }
+    }
+
+    fn uncover(&mut self) {
+        self.dismiss_overlays();
+        self.wheel.stop();
+        self.scene.close_sheet();
+        let page = self.library();
+        lyrics::entering(self, page);
+        self.show(page);
+        // Playing and rating songs changes these. They stay as they are until
+        // the answer comes.
+        match page {
+            Page::Home | Page::Explore | Page::History => home::uncovered(self),
+            Page::Library => browse::refresh(self),
+            Page::Stats => stats::uncovered(self),
+            Page::Account => account::enter(self),
+            _ => {}
+        }
+        self.sync_panels();
+        crate::prepare::page_changed(self);
+    }
+
+    /// Escape takes the song back one step before it leaves the page.
+    pub fn escape(&mut self) {
+        let beside = self.scene.place() == crate::scene::Place::Beside;
+        if beside && !self.sidebar.open && !self.queue_sheet_open() {
+            self.scene.close();
+        } else {
+            self.back();
+        }
     }
 
     pub fn forward(&mut self) {
@@ -456,8 +524,7 @@ impl State {
         while let Some(next) = self.forward.pop() {
             if self.allowed(next.page) {
                 self.history.push(browse::Visit::capture(self));
-                let (page, explore) = next.restore(&mut self.browse);
-                self.enter_tab(page, explore);
+                self.revisit(next);
                 break;
             }
         }
@@ -487,27 +554,39 @@ impl State {
         self.dismiss_overlays();
         self.wheel.stop();
         if self.page != page {
-            self.stage.close_sheet();
-        }
-        if self.page == Page::Settings && page != Page::Settings {
-            preferences::leave(self);
-        }
-        if self.page == Page::Room && page != Page::Room {
-            rooms::dismiss(self);
-        }
-        if self.initialized {
-            self.rise.enter(self.page, page);
+            self.scene.close_sheet();
         }
         lyrics::entering(self, page);
-        self.page = page;
-        search::page_changed(self);
-        home::enter(self, page, explore);
-        browse::enter(self, page);
-        if page == Page::Account {
-            account::enter(self);
-        }
-        if page == Page::Stats {
-            stats::enter(self);
+        if page.is_stage() {
+            // The library stays as it is under the song.
+            search::dismiss(self);
+            if !self.scene.loaded() {
+                home::enter(self, page, None);
+            }
+            self.show(page);
+        } else {
+            let left = self.library();
+            if left == Page::Settings && page != Page::Settings {
+                preferences::leave(self);
+            }
+            if left == Page::Room && page != Page::Room {
+                rooms::dismiss(self);
+            }
+            if self.initialized {
+                self.rise.enter(self.page, page);
+            }
+            // Even the same page starts again from the top.
+            self.scene.enter(page);
+            self.show(page);
+            search::page_changed(self);
+            home::enter(self, page, explore);
+            browse::enter(self, page);
+            if page == Page::Account {
+                account::enter(self);
+            }
+            if page == Page::Stats {
+                stats::enter(self);
+            }
         }
         self.sync_panels();
         crate::prepare::page_changed(self);
@@ -739,11 +818,16 @@ impl State {
         art::reset(self);
         stats::reset(self);
         lyrics::reset(self);
+        let mut library = self.library();
         if matches!(
-            self.page,
+            library,
             Page::List | Page::Search | Page::History | Page::Stats
         ) {
-            self.page = Page::Home;
+            library = Page::Home;
+        }
+        self.scene.forget(library);
+        if !self.page.is_stage() {
+            self.page = library;
         }
     }
 
@@ -1155,7 +1239,7 @@ impl State {
             hidden || self.page != Page::List || self.wheel.reduced.get(),
         );
         dirty |= lyrics::poll_panel(self, tx);
-        dirty |= crate::stage::poll(self, tx);
+        dirty |= crate::scene::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
         queue::poll(self, tx);
         search::poll(self, tx);

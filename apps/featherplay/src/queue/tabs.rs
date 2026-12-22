@@ -98,7 +98,7 @@ impl Motion {
 
 pub(super) fn poll(s: &mut State, tx: &mut Tx, visible: bool) {
     let (at, count) = target(s);
-    let snap = !visible || s.stage.moving() || s.wheel.reduced.get();
+    let snap = !visible || s.scene.moving() || s.wheel.reduced.get();
     let Some(motion) = s.queue.tabs.get_mut() else {
         return;
     };
@@ -129,7 +129,7 @@ pub(super) fn view(s: &State, width: f32, sheet: bool) -> El {
     // The stage can show two panels of different widths during a handover.
     motion.width.set(span);
     motion.paint(t);
-    pill = if s.stage.moving() {
+    pill = if s.scene.moving() {
         pill.absolute(4. + selected * segment, 4.)
             .size(segment - 8., 32.)
     } else {

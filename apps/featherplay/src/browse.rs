@@ -67,6 +67,7 @@ impl Discography {
     }
 }
 
+#[derive(PartialEq)]
 enum Request {
     Library(Tab),
     Search(String, SearchFilter),
@@ -155,6 +156,10 @@ impl Order {
 }
 
 impl Browse {
+    pub(crate) fn loading(&self) -> bool {
+        self.task.is_some()
+    }
+
     fn current(&self, pick: Pick) -> bool {
         pick.generation == self.generation && pick.revision == self.order.revision
     }
@@ -208,6 +213,7 @@ pub(crate) struct Visit {
     pub page: Page,
     route: Option<Request>,
     explore: Option<crate::home::Tab>,
+    spot: crate::scene::Spot,
 }
 
 impl Visit {
@@ -215,12 +221,31 @@ impl Visit {
         matches!(&self.route, Some(Request::List(d)) if d.is_playlist(id))
     }
 
+    /// Whether the library shows this playlist, also under the song.
+    pub(crate) fn shows_playlist(s: &State, id: &PlaylistId) -> bool {
+        matches!(s.browse.request(s.library()), Some(Request::List(d)) if d.is_playlist(id))
+    }
+
     pub fn capture(s: &State) -> Self {
         Self {
             page: s.page,
             route: s.browse.request(s.page),
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
+            spot: s.scene.spot(),
         }
+    }
+
+    /// Whether the library still holds this page under the song.
+    pub(crate) fn is_under(&self, s: &State) -> bool {
+        let page = s.library();
+        s.scene.loaded()
+            && self.page == page
+            && self.route == s.browse.request(page)
+            && (page != Page::Explore || self.explore.as_ref() == Some(&s.home.tab))
+    }
+
+    pub(crate) fn spot(&self) -> crate::scene::Spot {
+        self.spot.clone()
     }
 
     pub fn restore(self, b: &mut Browse) -> (Page, Option<crate::home::Tab>) {
@@ -276,7 +301,7 @@ fn select_library(s: &mut State, tab: Tab) {
 }
 
 pub(crate) fn showing_place(s: &State, place: &Place) -> bool {
-    if s.page != Page::List {
+    if s.library() != Page::List {
         return false;
     }
     match (s.browse.detail.as_ref(), place) {
@@ -288,13 +313,14 @@ pub(crate) fn showing_place(s: &State, place: &Place) -> bool {
 }
 
 pub(crate) fn showing_liked(s: &State) -> bool {
-    s.page == Page::List
+    s.library() == Page::List
         && matches!(&s.browse.detail, Some(Detail::Playlist(id))
         if featherplay_ytm::convert::bare_playlist_id(&id.0) == "LM")
 }
 
 pub(crate) fn refresh(s: &mut State) {
-    start(s, s.page, s.page == Page::Library);
+    let page = s.library();
+    start(s, page, page == Page::Library);
 }
 
 #[cfg(any(feature = "perf-harness", feature = "probe"))]
@@ -455,7 +481,7 @@ pub(crate) fn repeat_fixture(s: &mut State) -> Result<(), String> {
 
 pub(crate) fn playlist(s: &State) -> Option<&Playlist> {
     let b = &s.browse;
-    if s.page != Page::List || b.task.is_some() || b.error.is_some() || b.content.partial {
+    if s.library() != Page::List || b.task.is_some() || b.error.is_some() || b.content.partial {
         return None;
     }
     let Rows::Playlist(p) = &b.content.groups.first()?.rows else {
@@ -690,6 +716,7 @@ async fn fetch(
 }
 
 fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) {
+    let library = s.library();
     let catalog = &s.transport.catalog;
     let b = &mut s.browse;
     let active = generation == b.generation && b.task.is_some();
@@ -722,11 +749,11 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if !data.accept_cache() {
                 return;
             }
-            if s.page == Page::List {
+            if library == Page::List {
                 data.apply_ratings(&s.menus);
             }
             b.content.replace(data);
-            if s.page == Page::Library
+            if library == Page::Library
                 && complete
                 && (!cached || matches!(&*origin, Source::Unreachable))
                 && let Some(Rows::Cards(items)) = b.content.groups.first().map(|g| &g.rows)
@@ -864,11 +891,11 @@ impl Pick {
         };
         match action {
             Action::Menu => s.open_track_menu(track.clone(), source),
-            Action::Shuffle if b.content.podcast || s.page == Page::Search => {}
+            Action::Shuffle if b.content.podcast || s.library() == Page::Search => {}
             Action::Cover if rows::current(s, track) => {
                 s.send(featherplay_controller::controller::Action::Toggle);
             }
-            Action::Play | Action::Cover if s.page == Page::Search => {
+            Action::Play | Action::Cover if s.library() == Page::Search => {
                 s.pick_song(track.clone(), source);
             }
             Action::Play | Action::Cover | Action::Shuffle => {
@@ -891,7 +918,7 @@ impl Pick {
                     crate::quick::shuffle(&mut queue);
                     start = 0;
                 }
-                let from = match (&group.rows, s.page, b.detail.as_ref()) {
+                let from = match (&group.rows, s.library(), b.detail.as_ref()) {
                     (Rows::Playlist(p), _, _) => Some(PlayingFrom::on_page(
                         &p.summary.title,
                         Place::Playlist(p.summary.id.clone()),

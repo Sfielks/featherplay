@@ -100,6 +100,15 @@ impl Preferences {
     }
 }
 
+/// What scrolls, which is another list while searching.
+pub(crate) fn list_key(s: &State) -> &'static str {
+    if Query::new(&s.preferences.search.text, 2).is_empty() {
+        index::LIST
+    } else {
+        index::FILTERED
+    }
+}
+
 pub(crate) fn leave(s: &mut State) {
     s.preferences.search = TextEdit::default();
     s.preferences.reset_edits();
@@ -492,37 +501,25 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
         width
     };
     let inset = if width < 500. { 14. } else { 24. };
-    let underlap = crate::frosted::underlap(s);
     let shift = |offset: f32| [0., (84. - offset).clamp(0., 84.)];
     let index_shift = rune::Live::new(shift(prefs.position.offset[1]));
     let mut nav = scroll("preferences-index")
         .live_offset(&index_shift)
-        .scroll_margin(underlap)
         .on_key_preview(index::page_key)
         .w(184.)
         .pt(22.)
         .gap(2.)
-        .pb(16. + underlap);
-    let list = if searching {
-        index::FILTERED
-    } else {
-        index::LIST
-    };
+        .pb(16.);
+    let list = list_key(s);
     let top = cx.layout_with(list, |r| r[1]);
     let mut sections = Vec::new();
-    let mut content = scroll(list)
-        .scroll_margin(underlap)
-        .w(panel)
-        .min_w(0.)
-        .pt(20.)
-        .pb(36. + underlap)
-        .child(
-            title(t, &s.tr("Settings"), if width < 500. { 32. } else { 40. })
-                .key("preferences-title")
-                .w_full()
-                .max_lines(0)
-                .wrap_anywhere(),
-        );
+    let mut content = scroll(list).w(panel).min_w(0.).pt(20.).pb(36.).child(
+        title(t, &s.tr("Settings"), if width < 500. { 32. } else { 40. })
+            .key("preferences-title")
+            .w_full()
+            .max_lines(0)
+            .wrap_anywhere(),
+    );
     let mut found = false;
     for (tab, name) in TABS {
         let heading = s.tr(name);
@@ -655,6 +652,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
             if indexed {
                 index_shift.set(shift(position.offset[1]));
             }
+            crate::scene::scrolled(s, list_key(s), position.offset[1]);
             index::scrolled(s, tx, position, &sections);
         });
     let mut page = row().grow(1.).min_h(0.).min_w(0.);

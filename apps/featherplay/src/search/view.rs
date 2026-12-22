@@ -92,7 +92,7 @@ pub(crate) fn search_box(
     configure: impl FnOnce(El) -> El,
 ) -> El {
     let t = &s.theme;
-    let settings = s.page == Page::Settings;
+    let settings = s.library() == Page::Settings;
     let (key, focus_key, clear_key, label) = if settings {
         (
             "preferences-search",

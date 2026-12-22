@@ -50,7 +50,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, sheet: bool) -> El
         Tab::Lyrics => ("lyrics-pane", crate::lyrics::side(s, cx, width - 32.)),
     };
     let pane = col().key(key).w_full().grow(1.).min_h(0.).child(contents);
-    panel.child(if s.stage.moving() {
+    panel.child(if s.scene.moving() {
         pane
     } else {
         motion::pane(pane, cx.is_reduced_motion())

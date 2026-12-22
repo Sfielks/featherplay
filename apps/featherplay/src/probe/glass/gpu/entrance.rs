@@ -114,14 +114,9 @@ impl Player {
 
     fn shoot(&mut self) -> Shot {
         let whole = self.rig.pixels();
-        let layers = self.rig.layers();
-        let old = layers
-            .iter()
-            .find(|l| l.key == "page-body")
-            .map_or(0., |l| l.opacity);
-        let (shown, left) = cover(&mut self.rig).map_or((0., 0.), |(rect, opacity)| {
-            ((1. - old) * opacity, rect[1] - self.top)
-        });
+        // The page that leaves lies under the view.
+        let (shown, left) =
+            cover(&mut self.rig).map_or((0., 0.), |(rect, opacity)| (opacity, rect[1] - self.top));
         Shot {
             art: Patch::cut(&whole, self.area, self.rig.stepper.scale()),
             shown,

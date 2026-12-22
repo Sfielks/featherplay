@@ -1,9 +1,13 @@
-//! The player blurs its own scrolling content. Floating windows instead need
-//! a material supplied by the desktop, confirmed separately for each window.
+//! Menus, dialogs and notes blur what is behind them. The player bar never
+//! does: its ground is solid, so a page that leaves cannot show through it.
+//! Floating windows need a material supplied by the desktop instead,
+//! confirmed separately for each window.
 use featherplay_store::Renderer;
-use rune::{Color, Cx, El, RenderTier, WindowBackdrop};
+#[cfg(not(feature = "probe"))]
+use rune::WindowBackdrop;
+use rune::{Color, Cx, El, RenderTier};
 
-use crate::{Page, State, ui::Theme};
+use crate::{State, ui::Theme};
 
 const SIGMA: f32 = 22.;
 
@@ -14,42 +18,14 @@ fn available<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
         && cx.system_contrast().is_none()
 }
 
-/// Resolve once per view, before building any of the sheets or scroll areas.
-/// A pending or rejected Mica request still has an opaque page background.
-pub(crate) fn begin(s: &State, cx: &Cx<State>, background: Color) {
-    let active = s.settings.frosted_glass
-        && s.settings.renderer == Renderer::Gpu
-        && available(cx, &s.theme)
-        && cx.blur_allowed();
-    s.frosted.set(active.then(|| {
-        if background.a == 0. {
-            cx.window_backdrop()
-        } else {
-            WindowBackdrop::None
-        }
-    }));
-}
-
-/// Extend scrolling pages to the foot of the bar. The matching extra
-/// bottom padding keeps the last item reachable at the same scroll offset,
-/// and scroll_margin keeps keyboard focus above the bar.
-pub(crate) fn underlap(s: &State) -> f32 {
-    if s.frosted.get() == Some(WindowBackdrop::None)
-        && matches!(
-            s.page,
-            Page::Home
-                | Page::History
-                | Page::Explore
-                | Page::Library
-                | Page::Search
-                | Page::List
-                | Page::Settings
-        )
-    {
-        88.
-    } else {
-        0.
-    }
+/// Resolve once per view, before building any of the sheets.
+pub(crate) fn begin(s: &State, cx: &Cx<State>) {
+    s.frosted.set(
+        s.settings.frosted_glass
+            && s.settings.renderer == Renderer::Gpu
+            && available(cx, &s.theme)
+            && cx.blur_allowed(),
+    );
 }
 
 pub(crate) enum Surface {
@@ -61,7 +37,7 @@ pub(crate) enum Surface {
 
 impl Surface {
     pub(crate) fn apply(self, s: &State, panel: El) -> El {
-        if s.frosted.get().is_none() {
+        if !s.frosted.get() {
             return panel;
         }
         let t = &s.theme;
@@ -93,41 +69,6 @@ fn tinted(t: &Theme, base: Color, amount: f32) -> Color {
     } else {
         base.mix(a, amount).alpha(base.a)
     }
-}
-
-pub(crate) fn bar(s: &State, mut bar: El, material: WindowBackdrop) -> El {
-    let t = &s.theme;
-    // Both the ambient cover field and the wallpaper behind Mica already
-    // supply a diffuse background. Neither needs another blur pass.
-    let color = if s.page.is_stage() {
-        Color::srgba(if t.dark { 0x12121666 } else { 0xffffff7a })
-    } else if material == WindowBackdrop::MicaAlt {
-        Color::srgba(if t.dark { 0x16161a47 } else { 0xffffff66 })
-    } else if material.is_active() {
-        Color::srgba(if t.dark { 0x18181c40 } else { 0xffffff5e })
-    } else {
-        if underlap(s) > 0. {
-            bar = bar.backdrop_blur(SIGMA);
-            #[cfg(all(test, feature = "probe"))]
-            if crate::probe::glass::without_blur() {
-                bar = bar.backdrop_blur(0.);
-            }
-        }
-        Color::srgba(if t.dark { 0x1414189e } else { 0xf9f9fbad })
-    };
-    let base = if t.themed {
-        t.panel.alpha(color.a)
-    } else {
-        color
-    };
-    let amount = if t.dark { 0.07 } else { 0.20 };
-    let strength = if t.themed && s.settings.theme_accent {
-        0.4
-    } else {
-        1.
-    };
-    bar.fill(tinted(t, base, amount * strength))
-        .border(1., t.overlay(0.141, 0.122))
 }
 
 #[cfg(not(feature = "probe"))]
@@ -227,16 +168,14 @@ fn live_glass_tracks_render_tier_and_user_preferences_with_a_dialog_open() {
                 .find(|e| e.key.as_deref() == Some(key))
                 .unwrap()
         };
-        for key in ["player-bar", "actions-panel"] {
-            let surface = get(key);
-            assert_eq!(surface.backdrop_blur, if on { SIGMA } else { 0. }, "{key}");
-            assert_eq!(surface.fill.a < 1., on, "{key}");
-        }
+        let dialog = get("actions-panel");
+        assert_eq!(dialog.backdrop_blur, if on { SIGMA } else { 0. });
+        assert_eq!(dialog.fill.a < 1., on);
+        // The bar is solid either way, and no page runs on under it.
+        let bar = get("player-bar");
+        assert_eq!((bar.backdrop_blur, bar.fill.a), (0., 1.));
         let page = get("page-content").rect;
-        let bar = get("player-bar").rect;
-        let bottom = if on { bar[1] + bar[3] } else { bar[1] };
-        assert!((page[1] + page[3] - bottom).abs() < 1.);
-        assert_eq!(get("home-feed").inset[3], if on { 112. } else { 24. });
+        assert!((page[1] + page[3] - bar.rect[1]).abs() < 1.);
     };
     rt.set_render_tier(Some(RenderTier::SoftwareGpu));
     check(&mut rt, false);

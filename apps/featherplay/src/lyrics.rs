@@ -375,7 +375,7 @@ pub(crate) fn sync(s: &mut State) {
         if !s.hidden
             && s.settings.lyrics
             && s.page == Page::NowPlaying
-            && s.stage.holds_lyrics()
+            && s.scene.holds_lyrics()
             && let (Some(key), Some(track)) = (&s.lyrics.request, s.current())
             && key.id == track.id
         {
@@ -669,12 +669,12 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
     assert!(!crate::queue::side_lyrics(&rt.state));
     // The full view keeps the lookup alive until the closing slide settles.
     for _ in 0..32 {
-        if !rt.state.stage.holds_lyrics() {
+        if !rt.state.scene.holds_lyrics() {
             break;
         }
         rt.frame(1. / 60.);
     }
-    assert!(!rt.state.stage.holds_lyrics());
+    assert!(!rt.state.scene.holds_lyrics());
     assert!(rt.state.lyrics.request.is_none());
 }
 

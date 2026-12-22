@@ -44,6 +44,13 @@ Under `apps/featherplay/src/`, start with these modules.
   and composes the header, navigation, current page, Up next, player bar and overlays.
   The default size is 1280×800 and the minimum is 860×600. A narrow window collapses
   the sidebar and can show Up next in place of the page.
+- `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
+  or over the whole window), which view of it shows, the order of the layers, which of
+  them takes input and where the focus goes back to. It owns the one movement of each. The
+  library stays in the tree under the song, hidden and not built once it is covered. The
+  scene also remembers where a page was scrolled, and brings it back there. `stage.rs` and
+  `shell.rs` only draw what its `Frame` hands them. No screen puts the song beside the
+  library yet.
 - `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and
   each feature's state. `State::enter` starts the work for a page. An account change
   replaces the catalogue source and clears the old account's page state and pending work.
@@ -54,8 +61,7 @@ Under `apps/featherplay/src/`, start with these modules.
   across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
-  Its `Motion` moves what the layout follows, such as Now playing, Lyrics, Up next and
-  the sidebar. It also raises a new page, which waits while a mouse button is down, and
+  Its `Motion` moves what the layout follows, such as the scene and the sidebar. It also raises a new page, which waits while a mouse button is down, and
   fades the bar's last cover. Movement, notices and colour fades run on the window's frame clock,
   playback positions on real time.
 - `launch.rs` attaches native integrations, the mini player and desktop lyrics once Rune

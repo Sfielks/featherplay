@@ -244,7 +244,7 @@ fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
 fn refresh(s: &mut State, id: &PlaylistId) {
     s.browse.forget_playlist(id);
     // A rename or add can also overtake a new visit's first page.
-    if s.page == Page::Library || browse::Visit::capture(s).is_playlist(id) {
+    if s.library() == Page::Library || browse::Visit::shows_playlist(s, id) {
         browse::refresh(s);
     }
 }
@@ -252,7 +252,7 @@ fn refresh(s: &mut State, id: &PlaylistId) {
 fn created(s: &mut State, id: PlaylistId, name: &str) {
     s.playlists.created.insert(id);
     s.notice(s.tr("Saved to {}").replace("{}", name));
-    if s.page == Page::Library {
+    if s.library() == Page::Library {
         browse::refresh(s);
     }
 }

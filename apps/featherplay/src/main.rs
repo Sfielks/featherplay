@@ -34,6 +34,7 @@ mod queue;
 mod quick;
 mod renderer;
 mod rooms;
+mod scene;
 mod search;
 mod shell;
 mod stage;

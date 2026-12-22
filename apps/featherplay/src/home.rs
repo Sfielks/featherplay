@@ -103,7 +103,7 @@ impl Home {
         }
     }
 
-    fn loading(&self) -> bool {
+    pub(crate) fn loading(&self) -> bool {
         self.task.is_some() || (self.tab == Tab::Charts && self.charts.task.is_some())
     }
 
@@ -243,6 +243,34 @@ pub(crate) fn enter(s: &mut State, page: Page, explore: Option<Tab>) {
             select(s, tab);
         }
         _ => {}
+    }
+}
+
+/// What scrolls in each tab.
+pub(crate) fn list_key(home: &Home) -> &'static str {
+    match home.tab {
+        Tab::Feed => "home-feed",
+        Tab::Releases => "home-releases",
+        Tab::Charts => "home-charts",
+        Tab::Moods => "home-moods",
+        Tab::Mood(_) => "home-mood",
+        Tab::History => "home-history",
+    }
+}
+
+/// The page comes out from under the song. Read again what may have changed
+/// meanwhile, and leave the page as it is until the answer comes.
+pub(crate) fn uncovered(s: &mut State) {
+    let stale = match s.home.tab {
+        Tab::Feed => s
+            .home
+            .fetched
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30 * 60)),
+        Tab::History => s.signed_in,
+        _ => false,
+    };
+    if stale {
+        request(s, false);
     }
 }
 
@@ -392,7 +420,7 @@ fn request(s: &mut State, append: bool) {
                 }
                 return;
             }
-            if !charts && s.page != page {
+            if !charts && s.library() != page {
                 s.home.appending = false;
                 return;
             }
@@ -431,7 +459,7 @@ fn request(s: &mut State, append: bool) {
 /// retained row if a reload, navigation or account change replaced that response.
 fn origin(s: &State, generation: u64) -> Option<Arc<Source>> {
     let source = s.home.origin.as_ref()?;
-    (s.page == s.home.tab.page()
+    (s.library() == s.home.tab.page()
         && s.home.generation == generation
         && s.transport.catalog.accepts_write(source))
     .then(|| source.clone())

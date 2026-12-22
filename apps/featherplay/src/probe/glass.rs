@@ -4,7 +4,7 @@
 //! Send input with the raw edges below. Rune's own click helpers finish every
 //! animation first, so a second click would never interrupt the first.
 //!
-//! The bar only blurs on a confirmed hardware GPU. `Rig::new` refuses any other
+//! Glass is only drawn on a confirmed hardware GPU. `Rig::new` refuses any other
 //! adapter with an error starting `NOT RUN`, and callers must fail on it.
 mod gpu;
 
@@ -17,24 +17,33 @@ use rune::{KeyEvent, RenderTier, RendererKind, Runtime};
 use crate::{State, art, shell};
 
 /// Largest step between neighbouring pixels, out of 255, that still counts as
-/// diffuse. `gpu::blurred_and_sharp_text_under_the_bar_are_told_apart` keeps
-/// both controls well away from it.
+/// diffuse. `gpu::text_under_a_clear_and_a_solid_bar_is_told_apart` keeps both
+/// controls well away from it.
 const SHARP: f32 = 6.;
 /// A step this large in the blank run is one of the bar's own controls.
 const CONTROL: f32 = 4.;
 
 thread_local! {
-    static WITHOUT_BLUR: Cell<bool> = const { Cell::new(false) };
+    static FAULT: Cell<Fault> = const { Cell::new(Fault::None) };
     static TRAVEL: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
-/// Read by `frosted::bar`. The sharp control keeps the bar's tint and drops only
-/// its blur, which is how a leak looks.
-pub(crate) fn without_blur() -> bool {
-    WITHOUT_BLUR.get()
+/// Faults the leak tests plant, to show that they would see them.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Fault {
+    None,
+    /// The library's page runs on under the bar.
+    PageUnderBar,
+    /// And the bar lets it through, tinted but without a blur.
+    ClearBar,
 }
 
-/// Read by `stage::Frame::layers`: how much Now Playing grows as it opens, in
+/// Read by the bar and by the library's page.
+pub(crate) fn fault() -> Fault {
+    FAULT.get()
+}
+
+/// Read by `stage::song`: how much Now Playing grows as it opens, in
 /// place of the app's own 0.04.
 pub(crate) fn travel() -> Option<f32> {
     TRAVEL.get()
@@ -130,15 +139,6 @@ impl Rig {
 
     fn bar(&mut self) -> [f32; 4] {
         self.rt().presented("player-bar").expect("no player bar").0
-    }
-
-    fn bar_blur(&mut self) -> f32 {
-        self.rt()
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("player-bar") && !e.exiting)
-            .expect("no player bar")
-            .backdrop_blur
     }
 
     /// The brightness inside the bar, clear of its border and round corners.

@@ -13,7 +13,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
     let t = &s.theme;
     let mut page = scroll("stats")
         .on_unmount(|s: &mut State, tx| {
-            if s.page != Page::Stats {
+            if s.library() != Page::Stats {
                 s.stats.invalidate();
             }
             tx.live_only();

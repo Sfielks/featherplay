@@ -187,7 +187,7 @@ pub(super) fn card_size(size: CardSize, width: f32) -> (f32, f32) {
 
 pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) -> El {
     let generation = s.browse.generation;
-    let compact = !tracks && s.page == crate::Page::Library && s.settings.library_list_view;
+    let compact = !tracks && s.library() == crate::Page::Library && s.settings.library_list_view;
     // Rune rebuilds mounted cells on hover changes. Changing the key
     // version as well would make it check every offscreen row.
     let version = (generation, s.browse.order.revision, compact);
@@ -394,7 +394,7 @@ impl Song {
         let seek = matches!(self, Self::Browse(_)) && episode && current && !s.following();
         let show_album = width >= 640.
             && !seek
-            && !matches!(s.browse.detail, Some(super::Detail::Album(_)) if s.page == Page::List);
+            && !matches!(s.browse.detail, Some(super::Detail::Album(_)) if s.library() == Page::List);
         let alpha = if skip.is_some() { 0.45 } else { 1. };
         let artist = line(&caption, 12., 400., t.dim.alpha(alpha))
             .h(16.)
@@ -477,7 +477,7 @@ impl Song {
         }
         if rate {
             let liked = crate::menus::rating(s, track) == LikeStatus::Like;
-            let liked_list = (s.page == Page::Library && s.browse.tab == Tab::Liked)
+            let liked_list = (s.library() == Page::Library && s.browse.tab == Tab::Liked)
                 || matches!(self, Self::Browse(_))
                     && s.browse.content.list_id().is_some_and(|id| {
                         featherplay_ytm::convert::bare_playlist_id(&id.0) == "LM"

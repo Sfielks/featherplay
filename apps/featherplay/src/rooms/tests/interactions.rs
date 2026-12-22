@@ -131,10 +131,15 @@ fn room_button_stays_beside_navigation_and_clear_of_the_window_controls() {
         // The narrow queue is a sheet whose backdrop consumes all header presses.
         assert_eq!(rt.state.queue_visible(), width > 860.);
         let [x, _, w, _] = rt.find_by_role("button", "With Sam").unwrap().rect;
-        let [back, _, bw, _] = rt.presented("back").unwrap().0;
+        let (back, button) = if rt.state.page.is_stage() {
+            ("song-back", "song-room")
+        } else {
+            ("back", "room")
+        };
+        let [back, _, bw, _] = rt.presented(back).unwrap().0;
         let right = rt.presented("caption").map_or(width, |(rect, _)| rect[0]);
         assert!(back + bw <= x && x + w <= right);
-        rt.click("room");
+        rt.click(button);
         assert_eq!(rt.state.page, Page::Room);
     }
 }

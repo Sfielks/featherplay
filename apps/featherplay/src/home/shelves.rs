@@ -76,7 +76,7 @@ impl super::Home {
 impl State {
     pub(crate) fn home_song(&self, shelf: usize, index: usize) -> Option<&Track> {
         let home = &self.home;
-        if self.page != home.tab.page() || home.origin.is_none() {
+        if self.library() != home.tab.page() || home.origin.is_none() {
             return None;
         }
         match home.shelves().get(shelf)?.items.get(index)? {

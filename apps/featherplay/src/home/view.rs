@@ -17,19 +17,18 @@ pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
     let t = &s.theme;
     let home = &s.home;
     let tab = &home.tab;
-    let (key, empty) = match tab {
-        Tab::Feed => ("home-feed", "Nothing on Home yet"),
-        Tab::Releases => ("home-releases", "No new releases right now"),
-        Tab::Charts => ("home-charts", "No charts for this country"),
-        Tab::Moods => ("home-moods", "No moods or genres right now"),
-        Tab::Mood(_) => ("home-mood", "No playlists here yet"),
-        Tab::History => ("home-history", "Songs you play show up here"),
+    let empty = match tab {
+        Tab::Feed => "Nothing on Home yet",
+        Tab::Releases => "No new releases right now",
+        Tab::Charts => "No charts for this country",
+        Tab::Moods => "No moods or genres right now",
+        Tab::Mood(_) => "No playlists here yet",
+        Tab::History => "Songs you play show up here",
     };
     let bleed = if *tab == Tab::Feed { gutter } else { 0. };
-    let underlap = crate::frosted::underlap(s);
-    let mut page = scroll(key).scroll_margin(underlap).pb(underlap).gap(14.);
+    let mut page = scroll(super::list_key(home)).gap(14.);
     if *tab == Tab::Feed {
-        page = page.w(width + bleed).pt(32.).pb(24. + underlap).gap(32.);
+        page = page.w(width + bleed).pt(32.).pb(24.).gap(32.);
     }
     if *tab == Tab::History {
         page = page.child(title(t, &s.tr("History"), 28.));
@@ -144,7 +143,7 @@ fn tabs(s: &State, width: f32) -> El {
 fn failure(s: &State, error: &ApiError) -> El {
     let t = &s.theme;
     let msg = match error {
-        ApiError::SignInRequired if s.page == Page::History => "Sign in to see your history",
+        ApiError::SignInRequired if s.library() == Page::History => "Sign in to see your history",
         ApiError::SignInRequired => "Sign in to see this.",
         ApiError::AuthExpired => "Your session has ended. Sign in to see this.",
         _ if s.home.appending => "More of Home didn’t load",

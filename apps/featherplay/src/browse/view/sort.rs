@@ -16,7 +16,7 @@ fn choices(s: &State) -> &'static [Choice] {
         (Artist, Ascending, "Artist"),
         (DateAdded, Ascending, "Date added"),
     ];
-    if s.page == Page::Library {
+    if s.library() == Page::Library {
         &[
             (Custom, Ascending, "Default"),
             (Title, Ascending, "A to Z"),
@@ -31,7 +31,7 @@ fn choices(s: &State) -> &'static [Choice] {
 
 fn selected(s: &State, (sort, direction, _): Choice) -> bool {
     let order = &s.browse.order;
-    order.sort == sort && (s.page != Page::Library || order.direction == direction)
+    order.sort == sort && (s.library() != Page::Library || order.direction == direction)
 }
 
 fn close(s: &mut State) {
@@ -56,7 +56,7 @@ pub(super) fn button(s: &State, width: f32) -> El {
         .find(|&c| selected(s, c))
         .unwrap_or(options[0]);
     let mut name = s.tr(choice.2);
-    if s.page == Page::List && s.browse.order.direction == SortDirection::Descending {
+    if s.library() == Page::List && s.browse.order.direction == SortDirection::Descending {
         name.push_str(" ↓");
     }
     let label = s.tr("Sort by");
@@ -84,7 +84,11 @@ pub(super) fn button(s: &State, width: f32) -> El {
         false
     })
     .on_press(open);
-    let min_field = if s.page == Page::Library { 220. } else { 320. };
+    let min_field = if s.library() == Page::Library {
+        220.
+    } else {
+        320.
+    };
     if width < min_field + 82. + name.chars().count() as f32 * 7. {
         button = button.w(36.).help(t.tooltip(&format!("{label} · {name}")));
     } else {
@@ -127,7 +131,7 @@ pub(super) fn menu(s: &State) -> El {
         .focus_group_wrap(true);
     for &choice @ (sort, direction, label) in choices(s) {
         let active = selected(s, choice);
-        let key = if s.page == Page::Library {
+        let key = if s.library() == Page::Library {
             format!("library-{sort:?}-{direction:?}")
         } else {
             format!("order-{sort:?}")
@@ -154,16 +158,15 @@ pub(super) fn menu(s: &State) -> El {
                 return;
             }
             close(s);
+            let playlist = s.library() == Page::List;
             let order = &mut s.browse.order;
             // Rune also permits reversing a playlist order by picking it again.
-            order.direction = if s.page == Page::List
-                && order.sort == sort
-                && order.direction == SortDirection::Ascending
-            {
-                SortDirection::Descending
-            } else {
-                direction
-            };
+            order.direction =
+                if playlist && order.sort == sort && order.direction == SortDirection::Ascending {
+                    SortDirection::Descending
+                } else {
+                    direction
+                };
             order.sort = sort;
             super::reorder(s);
         }));

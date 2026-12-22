@@ -723,7 +723,7 @@ fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
                                 "Removed {} from your library"
                             };
                             s.notice(s.tr(msg).replace("{}", &t.title));
-                            if s.page == Page::Library {
+                            if s.library() == Page::Library {
                                 browse::refresh(s);
                             }
                         }

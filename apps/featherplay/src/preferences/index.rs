@@ -64,11 +64,7 @@ pub(crate) fn page_key(s: &mut State, e: &rune::KeyEvent, tx: &mut Tx) -> bool {
     if !e.mods.is_empty() || tx.text_focused() {
         return false;
     }
-    let list = if super::Query::new(&s.preferences.search.text, 2).is_empty() {
-        LIST
-    } else {
-        FILTERED
-    };
+    let list = super::list_key(s);
     match e.key {
         rune::Key::Home => tx.scroll_to_instant(list, 0., 0.),
         rune::Key::End => tx.scroll_to_bottom_instant(list),

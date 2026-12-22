@@ -135,6 +135,7 @@ pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
     s.sidebar.open = false;
     s.hide_compact_queue();
     if s.page.is_stage() {
+        s.scene.forget_opener();
         s.back();
     }
     // Both the window shortcut and a forwarded quick search can return

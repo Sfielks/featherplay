@@ -438,7 +438,7 @@ fn close_popup(s: &mut State) {
 }
 
 fn active(s: &State, source: &Arc<Source>) -> bool {
-    s.page == Page::Home
+    s.library() == Page::Home
         && s.home.tab == Tab::Feed
         && s.settings.shortcuts
         && same_login(s, source)

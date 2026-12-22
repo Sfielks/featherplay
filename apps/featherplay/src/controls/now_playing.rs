@@ -374,8 +374,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyric
     let (cover_font, cover_line) = if compact { (24., 33.) } else { (32., 44.) };
     let caption = REST + 2. * cover_line + extra;
     let window = cx.window_size().0;
-    let (size, visual) = crate::stage::cover(s, window, (height - caption).max(160.));
-    let layout = crate::stage::layout_width(s, window);
+    let (size, visual) = crate::scene::cover(s, window, (height - caption).max(160.));
+    let layout = crate::scene::layout_width(s, window);
     let target = lyrics_layout(s, window, width, height, size, layout);
     let showing = lyrics::showing(s);
     let scrollable = lyrics_k == 0. && (notice.is_some() || visual + caption > height);
@@ -639,7 +639,7 @@ mod tests {
             &featherplay_controller::controller::UiEvent::Unreachable,
         );
         assert!(s.controls.releases.known.is_empty());
-        s.page = crate::Page::Home;
+        s.show(crate::Page::Home);
         poll(&mut s);
         assert!(s.controls.releases.pending.is_none());
     }

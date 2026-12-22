@@ -1,7 +1,7 @@
 //! Switches between every pair of main views and looks at each frame's tree.
 //! Rune fades whatever a commit adds or removes unless told not to. A view
 //! that has been left may stay only inside a transition from `ui::motion`, or
-//! in one of the layers `stage` moves itself. Menus, dialogs and notes keep
+//! in one of the layers `scene` moves itself. Menus, dialogs and notes keep
 //! their own short transitions, which the second half checks.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -27,15 +27,8 @@ const PAGES: [Page; 12] = [
     Page::Stats,
 ];
 
-/// Drawn by `stage` on its own clock, and gone when that stops.
-const STAGE: [&str; 6] = [
-    "now-field",
-    "fading-shell",
-    "leaving-sidebar",
-    "queue-panel",
-    "departing-card",
-    "departing-panel",
-];
+/// Moved by `scene` on its own clock, and gone when that stops.
+const STAGE: [&str; 3] = ["now-field", "queue-panel", "queue-card"];
 
 #[derive(Clone, Copy, Debug)]
 enum Input {
@@ -58,7 +51,7 @@ struct Seen {
 fn look(rt: &Runtime<State>) -> Vec<Seen> {
     let core = rt.core();
     let nodes = &core.tree.nodes;
-    let moving = rt.state.stage.moving();
+    let moving = rt.state.scene.moving();
     (0..nodes.len())
         .map(|i| {
             let named = nodes[i].cold.trace_name.is_some();
@@ -124,7 +117,11 @@ fn visit(rt: &mut Runtime<State>, page: Page) {
 
 /// Lyrics and Now Playing share a history entry, so Back never joins them.
 fn switch(rt: &mut Runtime<State>, input: Input, between_stages: bool) {
-    let target = if between_stages { "now-lyrics" } else { "back" };
+    let target = match (between_stages, rt.state.page.is_stage()) {
+        (true, _) => "now-lyrics",
+        (false, true) => "song-back",
+        (false, false) => "back",
+    };
     match input {
         Input::Pointer => {
             let (x, y) = rt.find(target).unwrap();

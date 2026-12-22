@@ -59,6 +59,15 @@ fn directory() -> std::path::PathBuf {
     featherplay_store::stats::dir(&featherplay_store::Paths::resolve())
 }
 
+/// Count again and show the last figures until then.
+pub(crate) fn uncovered(s: &mut State) {
+    let (data, expanded) = (s.stats.data.take(), s.stats.expanded);
+    enter(s);
+    s.stats.loading &= data.is_none();
+    s.stats.data = data;
+    s.stats.expanded = expanded;
+}
+
 pub(crate) fn enter(s: &mut State) {
     s.stats.invalidate();
     s.stats.past.confirm = false;
@@ -93,7 +102,7 @@ pub(crate) fn enter(s: &mut State) {
                 return;
             }
             s.stats.loading = false;
-            if s.page == Page::Stats && s.settings.keep_listening_stats {
+            if s.library() == Page::Stats && s.settings.keep_listening_stats {
                 s.stats.data = data.ok();
                 #[cfg(not(feature = "probe"))]
                 if s.stats.data.as_ref().is_some_and(|view| view.nothing) {
@@ -106,7 +115,7 @@ pub(crate) fn enter(s: &mut State) {
 
 fn origin(s: &State, generation: u64) -> Option<Arc<Source>> {
     let source = s.stats.origin.as_ref()?;
-    (s.page == Page::Stats
+    (s.library() == Page::Stats
         && s.settings.keep_listening_stats
         && s.stats.generation == generation
         && (!cfg!(feature = "probe") || matches!(source.as_ref(), Source::Fixtures(_)))

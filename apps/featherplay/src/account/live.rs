@@ -378,7 +378,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
             if accepted {
                 // State::event enters this page after dispatch. Don't start
                 // Home twice or add the completed picker to Back history.
-                s.page = Page::Home;
+                s.show(Page::Home);
             } else if s.page == Page::Account {
                 enter(s);
             } else if s.account.expired {

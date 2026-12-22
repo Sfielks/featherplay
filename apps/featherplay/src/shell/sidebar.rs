@@ -246,7 +246,7 @@ fn account(s: &State, fold: f32, labels: f32) -> El {
         .h(56.)
         .gap(6.)
         .px(6. + 6. * fold)
-        .a11y_selected(s.page == Page::Account)
+        .a11y_selected(s.library() == Page::Account)
         .child(avatar)
         .on_press(|s: &mut State| s.navigate(Page::Account));
     if labels > 0. {
@@ -270,7 +270,7 @@ fn navigation(s: &State, width: f32, height: f32, labels: f32) -> El {
         let selected = if liked {
             browse::showing_liked(s)
         } else {
-            s.page == page
+            s.library() == page
         };
         let label = s.tr(name);
         let ink = if selected { t.text } else { t.dim };

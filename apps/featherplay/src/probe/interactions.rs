@@ -56,6 +56,16 @@ fn wait(rt: &mut Runtime<State>, what: &str, ready: impl Fn(&Runtime<State>) -> 
     }
 }
 
+/// Kept under the song: not drawn, and out of reach.
+fn covered(rt: &Runtime<State>, key: &str) -> bool {
+    let elements = rt.elements();
+    let found: Vec<_> = elements
+        .iter()
+        .filter(|e| e.key.as_deref() == Some(key))
+        .collect();
+    !found.is_empty() && found.iter().all(|e| e.rect[2] == 0. && !e.focused)
+}
+
 #[test]
 fn space_controls_playback_after_clicking_next_or_a_setting() {
     let _scope = HeadlessScopeGuard::enter();
@@ -207,7 +217,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     rt.frame(0.02);
     rt.frame(0.5);
     assert!(rt.find("queue-panel").is_some());
-    assert!(rt.find("library").is_none(), "sidebar over the song");
+    assert!(covered(&rt, "library"), "sidebar over the song");
     press(&mut rt, Key::Escape);
     rt.frame(0.02);
     rt.frame(0.5);
@@ -219,7 +229,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     rt.click("close-queue");
     rt.frame(0.02);
     rt.frame(0.5);
-    rt.click("back");
+    rt.click("song-back");
     rt.frame(0.02);
     rt.frame(0.5);
     rt.click("queue");
@@ -235,7 +245,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     );
     rt.frame(0.02);
     rt.frame(0.5);
-    rt.click("back");
+    rt.click("song-back");
     rt.frame(0.02);
     rt.frame(0.5);
     rt.click("library");
@@ -368,7 +378,10 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
     });
     rt.click("bar-current");
     assert_eq!(rt.state.page, Page::NowPlaying);
-    assert!(rt.find("sidebar").is_none() && rt.find("search").is_none());
+    // On its way out it is still drawn, and takes nothing.
+    let elements = rt.elements();
+    let library = elements.iter().find(|e| e.key.as_deref() == Some("search"));
+    assert!(library.unwrap().inert);
     shortcut(&mut rt, 'k');
     assert_eq!(rt.presented_focus_key(), Some("search"));
     assert!(rt.find("bar-current").is_some());
