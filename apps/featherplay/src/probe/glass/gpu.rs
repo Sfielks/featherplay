@@ -307,26 +307,11 @@ fn reopen(run: &mut Run, frames: usize) {
 }
 
 /// How far the reopened ones get before they turn.
-const EARLY: usize = 2;
-const LATER: [(&str, usize); 2] = [("midway", 7), ("late", 13)];
+const TURNS: [usize; 3] = [2, 7, 13];
 
 #[test]
 fn the_controls_hold_at_150_percent_and_120_frames_a_second() {
     Pair::new(START, HeadlessStepperConfig::default().scale(1.5).fps(120.));
-}
-
-#[test]
-fn reopening_lyrics_early_hides_settings_behind_the_bar() {
-    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
-    pair.hides("reopen-early", |run| reopen(run, EARLY));
-}
-
-#[test]
-fn reopening_lyrics_later_hides_settings_behind_the_bar() {
-    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
-    for (name, frames) in LATER {
-        pair.hides(&format!("reopen-{name}"), |run| reopen(run, frames));
-    }
 }
 
 #[test]
@@ -341,6 +326,11 @@ fn opening_lyrics_hides_settings_behind_the_bar() {
         run.arrive();
         assert_eq!(run.shots.last().unwrap().page, Page::Lyrics);
     });
+}
+
+#[test]
+fn lyrics_through_now_playing_or_over_an_empty_page_hide_it_behind_the_bar() {
+    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
     pair.hides("through-now-playing", |run| {
         run.rig.rt().update(|s, _| s.navigate(Page::NowPlaying));
         run.record(5);
@@ -358,33 +348,39 @@ fn opening_lyrics_hides_settings_behind_the_bar() {
     pair.hides("empty", click);
 }
 
-#[test]
-fn a_light_theme_and_late_lyrics_hide_settings_behind_the_bar() {
-    let light = Start {
-        dark: false,
-        ..START
-    };
-    let late = Start {
-        lyrics: false,
-        ..START
-    };
-    for (name, start) in [("light", light), ("not-loaded", late)] {
-        let mut pair = Pair::new(start, HeadlessStepperConfig::default());
-        pair.hides(name, |run| reopen(run, 7));
-    }
-}
-
-#[test]
-fn a_leak_is_seen_when_lyrics_open_or_turn_early() {
-    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
-    pair.sees_a_leak("click", click);
-    pair.sees_a_leak("early", |run| reopen(run, EARLY));
-}
-
-#[test]
-fn a_leak_is_seen_when_lyrics_turn_later() {
-    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
-    for (name, frames) in LATER {
+/// Reopening after each of the turns, and in the light theme or before the
+/// lyrics are there. Each is a test, as one window takes a while to read back.
+fn reopened(name: &str, start: Start, frames: usize, fault: Fault) {
+    let mut pair = Pair::new(start, HeadlessStepperConfig::default());
+    if fault == Fault::None {
+        pair.hides(name, |run| reopen(run, frames));
+    } else {
         pair.sees_a_leak(name, |run| reopen(run, frames));
     }
+}
+
+macro_rules! reopened {
+    ($($name:ident $start:expr, $frames:expr, $fault:ident;)*) => {$(
+        #[test]
+        fn $name() {
+            reopened(stringify!($name), $start, $frames, Fault::$fault);
+        }
+    )*};
+}
+
+reopened! {
+    reopening_early_hides_settings START, TURNS[0], None;
+    reopening_midway_hides_settings START, TURNS[1], None;
+    reopening_late_hides_settings START, TURNS[2], None;
+    reopening_in_the_light_theme_hides_settings Start { dark: false, ..START }, TURNS[1], None;
+    reopening_before_the_lyrics_are_there_hides_settings Start { lyrics: false, ..START }, TURNS[1], None;
+    a_leak_is_seen_when_reopening_early START, TURNS[0], ClearBar;
+    a_leak_is_seen_when_reopening_midway START, TURNS[1], ClearBar;
+    a_leak_is_seen_when_reopening_late START, TURNS[2], ClearBar;
+}
+
+#[test]
+fn a_leak_is_seen_when_lyrics_open() {
+    let mut pair = Pair::new(START, HeadlessStepperConfig::default());
+    pair.sees_a_leak("click", click);
 }
