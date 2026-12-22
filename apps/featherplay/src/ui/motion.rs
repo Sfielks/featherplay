@@ -230,6 +230,27 @@ impl Palette {
     }
 }
 
+/// The speeds of the design, one for each kind of movement: a critically damped
+/// spring, this many a second. 99 % of the way takes 6.6 divided by it, so 83 ms
+/// at 80 and 415 at 16. Lines of lyrics have their own time.
+#[allow(dead_code, reason = "the screens take them as they are rebuilt")]
+pub(crate) mod speed {
+    /// A press, a pointer over something, ink that leaves.
+    pub(crate) const TOUCH: f32 = 80.;
+    /// A shape that turns, a heart, a switch, ink that arrives, a note.
+    pub(crate) const MARK: f32 = 48.;
+    /// A menu, a list or the volume going away.
+    pub(crate) const CLOSE: f32 = 42.;
+    /// A cover or the words of the next song, rows that close a gap.
+    pub(crate) const MOVE: f32 = 36.;
+    /// A menu, a list or the volume coming, and the song's page going back.
+    pub(crate) const REVEAL: f32 = 30.;
+    /// The song's page opening, and Up next becoming a card on it.
+    pub(crate) const EXPAND: f32 = 16.;
+    /// Every colour that comes from a cover.
+    pub(crate) const LIGHT: f32 = 16.;
+}
+
 /// The app's one spring: critically damped, 20 per second.
 const SPRING: Spring = Spring::from_omega_zeta(20., 1.);
 /// When a movement ends, whatever is left of it. From rest that is 0.07 %.
