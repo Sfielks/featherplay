@@ -166,12 +166,17 @@ fn the_capsule_moves_without_a_new_view() {
     // The covers of the page come from other threads.
     let mut quiet = 0;
     for _ in 0..500 {
-        quiet = if views(&mut rt, 1) == 0 { quiet + 1 } else { 0 };
+        let still = views(&mut rt, 1) == 0 && crate::art::perf_ready(&rt.state);
+        quiet = if still { quiet + 1 } else { 0 };
         if quiet == 40 {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
+    assert_eq!(quiet, 40);
+    // Whatever the controller says builds a view, whenever it comes.
+    let (_controller, silence) = std::sync::mpsc::channel();
+    rt.state.transport.events = silence;
     run(&mut rt, Do::Focus);
     let line = rt.presented(SLIDER).unwrap().0;
     assert_eq!(views(&mut rt, 5), 0);
@@ -200,9 +205,7 @@ fn the_capsule_moves_without_a_new_view() {
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.state.controls.level.value(), sliders::level(&rt.state));
-    // Mute crosses over in the same view. The knob stays. The controller's
-    // answer builds one whenever it comes, so none comes here.
-    let _actions = rt.state.transport.capture_actions();
+    // Mute crosses over in the same view. The knob stays.
     run(&mut rt, Do::Press);
     assert_eq!(views(&mut rt, 2), 0);
     let off = rt.state.controls.off.value();
