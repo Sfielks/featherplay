@@ -425,7 +425,9 @@ impl Popup {
     fn fades(&self) {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window(self.page, ReduceMotion::Off);
-        rt.state.player.as_mut().map(|p| p.playing = false);
+        if let Some(p) = &mut rt.state.player {
+            p.playing = false;
+        }
         assert_eq!(self.shown(&rt), 0.);
         self.open(&mut rt, false);
         let opening = self.play(&mut rt);

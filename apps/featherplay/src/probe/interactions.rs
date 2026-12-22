@@ -163,7 +163,9 @@ fn play_daily_mix_and_replace_the_first_upcoming_row() {
         !rt.state.player.as_ref().unwrap().playing
     });
     rt.click_by_role_in("player-bar", "button", &rt.state.tr("Up next"));
-    rt.frame(0.24);
+    // The first frame of a movement counts as a short one.
+    rt.frame(0.02);
+    rt.frame(0.5);
     let before = rt.state.player.as_ref().unwrap().upcoming.clone();
     for (action, index) in [("song-up", 1), ("song-down", 0)] {
         let (x, y) = rt.find(&format!("upcoming-{index}")).unwrap();
