@@ -12,7 +12,7 @@ use rune::{Env, Key, KeyEvent, Mods, NodeId, Runtime, tooling::HeadlessScopeGuar
 
 use crate::{Page, State, art, browse, home, shell};
 
-const PAGES: [Page; 12] = [
+pub(super) const PAGES: [Page; 12] = [
     Page::Home,
     Page::Explore,
     Page::Library,
@@ -31,7 +31,7 @@ const PAGES: [Page; 12] = [
 const STAGE: [&str; 3] = ["now-field", "queue-panel", "queue-card"];
 
 #[derive(Clone, Copy, Debug)]
-enum Input {
+pub(super) enum Input {
     Pointer,
     Enter,
     /// A window shortcut, which lands its whole commit.
@@ -70,7 +70,7 @@ fn look(rt: &Runtime<State>) -> Vec<Seen> {
         .collect()
 }
 
-fn rest(rt: &mut Runtime<State>) {
+pub(super) fn rest(rt: &mut Runtime<State>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut still = 0;
     while still < 4 {
@@ -89,7 +89,7 @@ fn rest(rt: &mut Runtime<State>) {
 }
 
 /// Go there the way the app does, without input, and wait for its content.
-fn visit(rt: &mut Runtime<State>, page: Page) {
+pub(super) fn visit(rt: &mut Runtime<State>, page: Page) {
     rt.state.post().send(move |s| match page {
         Page::List => {
             let Source::Fixtures(set) = s.transport.catalog.source() else {
@@ -116,7 +116,7 @@ fn visit(rt: &mut Runtime<State>, page: Page) {
 }
 
 /// Lyrics and Now Playing share a history entry, so Back never joins them.
-fn switch(rt: &mut Runtime<State>, input: Input, between_stages: bool) {
+pub(super) fn switch(rt: &mut Runtime<State>, input: Input, between_stages: bool) {
     let target = match (between_stages, rt.state.page.is_stage()) {
         (true, _) => "now-lyrics",
         (false, true) => "song-back",
@@ -268,18 +268,18 @@ views! {
 }
 
 /// Something that opens over a view and closes again.
-struct Popup {
-    page: &'static str,
-    opener: &'static str,
-    secondary: bool,
+pub(super) struct Popup {
+    pub(super) page: &'static str,
+    pub(super) opener: &'static str,
+    pub(super) secondary: bool,
     /// Pressed to close it, in place of the space beside it.
-    closer: Option<&'static str>,
-    key: &'static str,
-    name: &'static str,
+    pub(super) closer: Option<&'static str>,
+    pub(super) key: &'static str,
+    pub(super) name: &'static str,
 }
 
 impl Popup {
-    fn press(rt: &mut Runtime<State>, key: &str, secondary: bool) {
+    pub(super) fn press(rt: &mut Runtime<State>, key: &str, secondary: bool) {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
         rt.pointer_move(x, y);
         if secondary {
@@ -291,7 +291,7 @@ impl Popup {
         }
     }
 
-    fn open(&self, rt: &mut Runtime<State>, by_key: bool) {
+    pub(super) fn open(&self, rt: &mut Runtime<State>, by_key: bool) {
         if by_key {
             let elements = rt.elements();
             let opener = elements
@@ -306,7 +306,7 @@ impl Popup {
         }
     }
 
-    fn close(&self, rt: &mut Runtime<State>, by_key: bool) {
+    pub(super) fn close(&self, rt: &mut Runtime<State>, by_key: bool) {
         if by_key {
             rt.key(Key::Escape.into());
             rt.key_up(Key::Escape.into());
@@ -383,7 +383,7 @@ impl Popup {
         }
     }
 
-    fn window(&self, motion: ReduceMotion) -> Runtime<State> {
+    pub(super) fn window(&self, motion: ReduceMotion) -> Runtime<State> {
         let mut state = super::start(self.page, true).unwrap();
         state.settings.reduce_motion = motion;
         let mut rt = shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
@@ -406,8 +406,8 @@ fn pose(rt: &Runtime<State>, key: &str) -> Vec<String> {
 
 macro_rules! popups {
     ($($test:ident $page:literal $opener:literal $secondary:literal $closer:expr, $key:literal $name:literal;)*) => {$(
-        mod $test {
-            const POPUP: super::Popup = super::Popup {
+        pub(super) mod $test {
+            pub(in crate::probe) const POPUP: super::Popup = super::Popup {
                 page: $page,
                 opener: $opener,
                 secondary: $secondary,

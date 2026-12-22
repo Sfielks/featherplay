@@ -10,10 +10,10 @@ serial-perf = { max-threads = 1 }
 # With a dozen of these at once Windows handed one the software adapter, which they refuse.
 glass = { max-threads = 4 }
 
-# Keep the 4K runs isolated. Each starts a controller, decodes demo media and
-# steps the headless Rune window on a virtual clock.
+# Keep the 4K memory and CPU-time runs isolated. Deterministic counting checks
+# under `probe::ceilings::` run in parallel.
 [[profile.default.overrides]]
-filter = 'package(featherplay) & test(/^probe::ceilings::/)'
+filter = 'package(featherplay) & test(/^probe::ceilings::(paused_now_playing_stops_drawing|scrolling_a_long_queue_keeps_only_the_nearby_rows_mounted)$/)'
 test-group = 'serial-perf'
 threads-required = 'num-test-threads'
 
