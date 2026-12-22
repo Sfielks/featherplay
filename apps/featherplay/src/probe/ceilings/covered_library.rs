@@ -48,9 +48,38 @@ fn measure_covered(
         );
     }
 
-    // Raise the song over the library and settle until fully covered.
+    // Raise the song over the library and settle until fully covered. Only
+    // the press and what comes of it build the page.
+    let builds = |rt: &rune::Runtime<crate::State>| rt.state.scene.builds.get();
+    let before = builds(&rt);
     switches::Popup::press(&mut rt, "bar-current", false);
+    let mut frames = 0;
+    while frames == 0 || rt.state.scene.moving() {
+        rt.frame(STEP);
+        frames += 1;
+    }
+    let opening = builds(&rt) - before;
     settle(&mut rt);
+    let before = builds(&rt);
+    for width in 1..=20 {
+        rt.set_viewport((1280. + width as f32, 800. - width as f32), 1.);
+        rt.frame(STEP);
+    }
+    let resized = builds(&rt) - before;
+    rt.set_viewport((1280., 800.), 1.);
+    settle(&mut rt);
+    eprintln!(
+        "covered_library {label}: {opening} builds in {frames} frames of opening, {resized} in 20 frames of a covered resize"
+    );
+    assert!(
+        frames > 20,
+        "{label}: the song did not rise: {frames} frames"
+    );
+    assert!(
+        opening <= 3,
+        "{label}: {opening} builds while the song opened"
+    );
+    assert_eq!(resized, 0, "{label}: built while resizing under the song");
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert_eq!(rt.state.library(), expected_library);
     assert_eq!(rt.state.scene.place(), scene::Place::Whole);

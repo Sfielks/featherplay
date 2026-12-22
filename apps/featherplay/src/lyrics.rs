@@ -373,10 +373,10 @@ pub(crate) fn sync(s: &mut State) {
     }
     let visible = (s.settings.lyrics && lines_visible(s)) || desktop_visible(s);
     if !visible || s.current().is_none() {
-        // Keep only this song's outgoing lines through the cover transition.
+        // Keep only this song's outgoing lines, until the cover has taken their
+        // place or the song has left.
         if !s.hidden
             && s.settings.lyrics
-            && s.page == Page::NowPlaying
             && s.scene.holds_lyrics()
             && let (Some(key), Some(track)) = (&s.lyrics.request, s.current())
             && key.id == track.id

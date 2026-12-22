@@ -50,12 +50,14 @@ Under `apps/featherplay/src/`, start with these modules.
 - `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
   or over the whole window), which view of it shows, the order of the layers, which of
   them takes input and where the focus goes back to. It owns the one movement of each. The
-  library stays in the tree under the song, hidden and not built once it is covered. The
-  scene also remembers where a page was scrolled, and brings it back there. Code outside
-  the page that acts on it, such as a shortcut or a menu, asks `State::library_live`
-  first: it is false under the song, the queue sheet and the sidebar's drawer. A reply
-  to an earlier edit asks `State::library`, which names the page wherever it is.
-  The queue sheet takes the input from all but the player bar. `stage.rs` and
+  library stays in the tree under the song, hidden and not built once it is covered. While
+  the song opens, the library is built again only when a poll or a handler changed
+  something (`Scene::polled`); on the way back it is built in every frame. The scene also
+  remembers where a page was scrolled and what was searched for in Settings, and brings the
+  page back that way. Code outside the page that acts on it, such as a shortcut or a menu,
+  asks `State::library_live` first: it is false under the song, the queue sheet and the
+  sidebar's drawer. A reply to an earlier edit asks `State::library`, which names the page
+  wherever it is. The queue sheet takes the input from all but the player bar. `stage.rs` and
   `shell.rs` only draw what its `Frame` hands them. No screen puts the song beside the
   library yet.
 - `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and

@@ -49,12 +49,26 @@ pub(crate) struct Spot(Rc<RefCell<Left>>);
 struct Left {
     offset: f32,
     focus: Option<Focus>,
+    /// What was searched for in the page itself, which decides its list.
+    find: String,
 }
 
 struct Return {
     to: Left,
+    /// What is to get the focus. Rune scrolls to it when it does.
+    focus: Option<String>,
     /// Polls left to get there once the page has its content.
     tries: u8,
+}
+
+/// Everything the library is built from. It is as it was while this is.
+#[derive(Clone, Copy, PartialEq)]
+struct Built {
+    changes: u64,
+    layout: Layout,
+    /// The window, and what is taken from the page's right.
+    room: [f32; 4],
+    look: [f32; 6],
 }
 
 pub(crate) struct Scene {
@@ -67,8 +81,16 @@ pub(crate) struct Scene {
     loaded: bool,
     layout: Cell<Option<Layout>>,
     slides: Cell<Slides>,
-    covered: Cell<bool>,
-    /// The library as it was built when it was last covered.
+    /// Counts what may have changed the library: all but the scene's movement.
+    changes: u64,
+    /// Rune's number for the frame of the last poll, and how many there were.
+    frame: u64,
+    polls: u64,
+    /// The poll the library was last drawn after.
+    drawn: Cell<u64>,
+    /// What the library was last built from, none if it must not be shown
+    /// again, and the number of that build.
+    built: Cell<Option<Built>>,
     kept: Cell<u64>,
     /// The place at the last poll, and what opened each larger one.
     seen: Place,
@@ -89,6 +111,9 @@ pub(crate) struct Scene {
     /// Set by the window's wheel and buttons. Input of any kind wins over
     /// bringing a page back to its place.
     pub(crate) touched: Rc<Cell<bool>>,
+    /// How often the library was built.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) builds: Cell<usize>,
 }
 
 impl Default for Scene {
@@ -101,7 +126,11 @@ impl Default for Scene {
             loaded: false,
             layout: Cell::default(),
             slides: Cell::default(),
-            covered: Cell::default(),
+            changes: 0,
+            frame: 0,
+            polls: 0,
+            drawn: Cell::default(),
+            built: Cell::default(),
             kept: Cell::default(),
             seen: Place::Bar,
             openers: [None, None],
@@ -114,6 +143,8 @@ impl Default for Scene {
             leaving: None,
             returning: None,
             touched: Rc::default(),
+            #[cfg(all(test, feature = "probe"))]
+            builds: Cell::default(),
         }
     }
 }
@@ -138,6 +169,7 @@ impl Scene {
         }
         self.place = place;
         self.view = view;
+        self.changes += 1;
     }
 
     /// One step back: from the whole window to where the song was before.
@@ -147,6 +179,7 @@ impl Scene {
         } else {
             Place::Bar
         };
+        self.changes += 1;
     }
 
     /// Whether the song leaves the library to be seen and used, wholly or
@@ -168,11 +201,27 @@ impl Scene {
         self.loaded = true;
     }
 
-    /// The account changed. What the library showed is gone.
+    /// The account changed. What the library showed is gone, with the way back
+    /// to it. The song stays where it is.
     pub(crate) fn forget(&mut self, page: Page) {
         self.library = page;
         self.loaded = false;
+        self.built.set(None);
+        self.spot = Spot::default();
+        self.leaving = None;
         self.returning = None;
+        self.openers = [None, None];
+        self.sheet_opener = None;
+        self.had = None;
+    }
+
+    /// Something other than the scene's movement asks for a new view. A second
+    /// poll in one frame follows a handler, which may have changed anything.
+    pub(crate) fn polled(&mut self, tx: &Tx, dirty: bool) {
+        if std::mem::replace(&mut self.frame, tx.frame_id()) == tx.frame_id() || dirty {
+            self.changes += 1;
+        }
+        self.polls += 1;
     }
 
     pub(crate) fn spot(&self) -> Spot {
@@ -184,8 +233,19 @@ impl Scene {
         self.touched.set(false);
         self.returning = Some(Return {
             to: spot.0.borrow().clone(),
+            focus: None,
             tries: 4,
         });
+    }
+
+    /// The page's list gave way to another one, which starts at its top.
+    pub(crate) fn at_top(&self) {
+        self.spot.0.borrow_mut().offset = 0.;
+    }
+
+    /// Keep what was searched for in the page, as it is left.
+    pub(crate) fn keep_find(&self, text: &str) {
+        self.spot.0.borrow_mut().find = text.to_owned();
     }
 
     /// Something else takes the focus as the song closes.
@@ -236,6 +296,22 @@ pub(crate) struct Layout {
     pub reduced: bool,
     /// The song beside the library.
     beside: f32,
+}
+
+impl Layout {
+    /// The same arrangement, apart from widths that follow the window.
+    fn resembles(self, other: Self) -> bool {
+        Self {
+            beside: other.beside,
+            ..self
+        } == other
+    }
+}
+
+impl Spot {
+    pub(crate) fn find(&self) -> String {
+        self.0.borrow().find.clone()
+    }
 }
 
 /// One movement for each thing that moves on its own.
@@ -441,7 +517,8 @@ fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 4])
 }
 
 /// Scroll a page that came back to where it was left, and focus what had the
-/// focus there.
+/// focus there. The list reports where it is a frame later, so this goes on
+/// until it does. A page may first be shorter than it was.
 fn go_back(s: &mut State, tx: &mut Tx) {
     if s.scene.touched.take() {
         s.scene.returning = None;
@@ -451,16 +528,21 @@ fn go_back(s: &mut State, tx: &mut Tx) {
     };
     // Focusing scrolls to what gets the focus, so the offset comes after it.
     if let Some((key, ring)) = back.to.focus.take() {
+        back.focus = Some(key.clone());
         tx.focus_when_shown(key, ring);
-    }
-    if back.tries == 0 {
-        s.scene.returning = None;
-        return;
     }
     let offset = back.to.offset;
     if s.browse.loading() || s.home.loading() {
         // The content wakes the window when it comes.
         return;
+    }
+    let there = (s.scene.spot.0.borrow().offset - offset).abs() < 0.5;
+    if back.tries == 0 || there && back.focus.is_none() {
+        s.scene.returning = None;
+        return;
+    }
+    if back.focus.as_deref() == tx.focused() {
+        back.focus = None;
     }
     let list = list(s);
     if let Some(back) = &mut s.scene.returning {
@@ -486,7 +568,7 @@ pub(crate) struct Frame {
     pub layout: Layout,
     place: Place,
     slides: Slides,
-    size: (f32, f32),
+    pub size: (f32, f32),
     /// Whether the library is there to be used, but for the queue sheet.
     library: bool,
     /// The queue sheet is open and takes the input from all but the bar.
@@ -511,11 +593,17 @@ impl Frame {
             beside: class.song(size.0),
         };
         let mut slides = s.scene.slides.get();
-        if s.scene.layout.replace(Some(layout)) != Some(layout) {
+        let before = s.scene.layout.replace(Some(layout));
+        if !before.is_some_and(|before| before.resembles(layout)) {
             // First paint, resize across a breakpoint or changed accessibility
             // setting. The new layout has no old edge to glide from.
+            let held = slides.words.value() > 0.;
             slides.update(s, layout, Tick::NONE, true);
             s.scene.slides.set(slides);
+            if held && slides.words.value() == 0. {
+                // The next poll no longer sees them end.
+                s.post().send(lyrics::sync);
+            }
         }
         Self {
             layout,
@@ -591,19 +679,43 @@ impl Frame {
     }
 
     /// The library. While it is covered it stays mounted, keeps its scroll
-    /// and its state, and is neither built nor laid out.
-    pub(crate) fn library(&self, s: &State, build: impl FnOnce() -> El) -> El {
+    /// and its state, and is neither built nor laid out. On the way there it is
+    /// built for what changed in it alone. `look` is what the shell adds to it.
+    pub(crate) fn library(&self, s: &State, look: [f32; 6], build: impl FnOnce() -> El) -> El {
         const KEY: &str = "library-view";
         let scene = &s.scene;
         let covered = self.covered();
-        if covered && !scene.covered.get() {
-            scene.kept.set(scene.kept.get() + 1);
-        }
-        scene.covered.set(covered);
-        let view = if covered {
-            rune::memo::memo_unverified(KEY, scene.kept.get(), build)
+        #[cfg(all(test, feature = "probe"))]
+        let build = || {
+            scene.builds.set(scene.builds.get() + 1);
+            build()
+        };
+        let now = Built {
+            changes: scene.changes,
+            layout: self.layout,
+            room: [self.size.0, self.size.1, self.push(), self.clear()],
+            look,
+        };
+        // Rune asks again within a frame when something the view measured moved.
+        let again = scene.drawn.replace(scene.polls) == scene.polls;
+        let keeps = match scene.built.get() {
+            None => false,
+            Some(_) if covered => true,
+            Some(built) => !self.library && !again && built == now,
+        };
+        let view = if keeps {
+            rune::memo::memo_unverified(KEY, scene.kept.get(), || {
+                // Rune dropped it, as it does when the theme or the scale changes.
+                scene.built.set(None);
+                build()
+            })
         } else {
-            build().key(KEY)
+            scene.kept.set(scene.kept.get() + 1);
+            scene.built.set(Some(now));
+            // Built out here, so that what it measures is not tied to what is
+            // kept: under the song nothing has a size, and the window's changes.
+            let view = build();
+            rune::memo::memo_unverified(KEY, scene.kept.get(), || view)
         };
         col()
             .key("library-layer")

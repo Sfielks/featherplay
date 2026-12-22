@@ -111,11 +111,17 @@ pub(crate) fn list_key(s: &State) -> &'static str {
 }
 
 pub(crate) fn leave(s: &mut State) {
+    s.scene.keep_find(&s.preferences.search.text);
     s.preferences.search = TextEdit::default();
     s.preferences.reset_edits();
     s.preferences.seen.fill(false);
     interrupt(s);
     services::leave(s);
+}
+
+/// Back in the page, with the search it was left with.
+pub(crate) fn find_again(s: &mut State, text: String) {
+    s.preferences.search = TextEdit::new(text);
 }
 
 // Keep the dependent controls visible when opening a setting from search.
@@ -266,6 +272,7 @@ pub(crate) fn search(s: &mut State, title: String) {
     s.preferences.reset_edits();
     interrupt(s);
     s.preferences.search = TextEdit::new(title);
+    s.scene.at_top();
 }
 
 pub(crate) fn select_query(s: &mut State) {
@@ -340,7 +347,9 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
         }
         Change::Language(_) => {
             crate::i18n::Language::new(&s.settings);
-            s.preferences.search = TextEdit::default();
+            if !std::mem::take(&mut s.preferences.search).text.is_empty() {
+                s.scene.at_top();
+            }
             crate::lyrics::sync(s);
         }
         Change::Accent(_)
@@ -363,6 +372,7 @@ pub(crate) fn save(s: &mut State, change: Change) -> bool {
 pub(crate) fn search_bar(s: &State, width: f32) -> El {
     let clear = |s: &mut State, tx: &mut Tx| {
         s.preferences.search = TextEdit::default();
+        s.scene.at_top();
         s.preferences.reset_edits();
         s.preferences.index_locked = false;
         tx.focus("preferences-search", false);
@@ -372,6 +382,7 @@ pub(crate) fn search_bar(s: &State, width: f32) -> El {
         input
             .on_edit(|s: &mut State| &mut s.preferences.search)
             .on_input_change(|s: &mut State, tx| {
+                s.scene.at_top();
                 s.preferences.reset_edits();
                 s.preferences.index_locked = false;
                 tx.scroll_key_to("preferences-title", 20.);
@@ -631,8 +642,10 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
         let label = featherplay_core::tr!("Search music for “{}”", prefs.search.text.trim());
         content = content.child(options().pt(20.).child(
             button(t, "preferences-search-music", &label, false).on_press(|s: &mut State| {
-                let query = s.preferences.search.text.trim().to_owned();
-                crate::search::search(s, query);
+                // This ends the search here, also for the way back.
+                let search = std::mem::take(&mut s.preferences.search);
+                s.scene.at_top();
+                crate::search::search(s, search.text.trim().to_owned());
             }),
         ));
     }
@@ -654,7 +667,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
             if indexed {
                 index_shift.set(shift(position.offset[1]));
             }
-            crate::scene::scrolled(s, list_key(s), position.offset[1]);
+            crate::scene::scrolled(s, list, position.offset[1]);
             index::scrolled(s, tx, position, &sections);
         });
     let mut page = row().grow(1.).min_h(0.).min_w(0.);

@@ -3,7 +3,7 @@
 //! without asking the catalog to rebuild on each animation frame.
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use rune::{Live, Tx};
+use rune::{Live, Tx, WakeKey};
 
 use crate::{Page, State, menus, ui::motion::Motion};
 
@@ -11,6 +11,7 @@ const DISTANCE: f32 = 8.;
 /// Rune does not report a release the system swallows, as it may after a
 /// window drag. The page must not stay short of its place for that.
 const LONGEST_HOLD: f64 = 1.;
+const HOLD: WakeKey = WakeKey::new(u64::from_be_bytes(*b"risehold"));
 
 pub(crate) struct Rise {
     pub(super) translation: Live<[f32; 2]>,
@@ -21,6 +22,8 @@ pub(crate) struct Rise {
     pub(crate) button: Rc<Cell<bool>>,
     /// When the page stopped for it.
     held: Option<f64>,
+    /// Whether a wake is set for the end of the longest hold.
+    timed: bool,
 }
 
 impl Default for Rise {
@@ -33,6 +36,7 @@ impl Default for Rise {
             arrival,
             button: Rc::default(),
             held: None,
+            timed: false,
         }
     }
 }
@@ -61,12 +65,23 @@ impl Rise {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
+    let hold = step(s, tx);
+    if let Some(left) = hold {
+        tx.wake_after_key(HOLD, Duration::from_secs_f64(left));
+    } else if s.rise.timed {
+        tx.cancel_wake(HOLD);
+    }
+    s.rise.timed = hold.is_some();
+}
+
+/// Move the page, or say how long it still waits for a held button.
+fn step(s: &mut State, tx: &mut Tx) -> Option<f64> {
     if !s.rise.pending && !s.rise.arrival.moving() {
-        return;
+        return None;
     }
     if s.hidden || s.wheel.reduced.get() || s.page.is_stage() || menus::visible(s) {
         s.rise.finish();
-        return;
+        return None;
     }
     let rise = &mut s.rise;
     if std::mem::take(&mut rise.pending) {
@@ -80,8 +95,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         let left = LONGEST_HOLD - (now - *rise.held.get_or_insert(now));
         if left > 0. {
             rise.arrival.hold();
-            tx.wake_after(Duration::from_secs_f64(left));
-            return;
+            return Some(left);
         }
     } else {
         rise.held = None;
@@ -92,6 +106,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     if rise.arrival.moving() {
         tx.wake_after(Duration::ZERO);
     }
+    None
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -157,8 +172,12 @@ fn a_page_waits_for_a_held_button_and_goes_on_from_there() {
         "jumped from {held} to {}",
         y(&rt)
     );
-    steps(&mut rt, 30);
+    while rt.state.rise.arrival.moving() {
+        steps(&mut rt, 1);
+    }
     assert_eq!(y(&rt), first - DISTANCE);
+    steps(&mut rt, 2);
+    assert_eq!(rt.wake_deadline(), None, "the hold outlives the press");
 
     // A release the window never hears about.
     rt.state.rise.enter(Page::Home, Page::Library);

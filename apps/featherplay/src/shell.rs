@@ -596,7 +596,7 @@ fn library(
     handle: Option<El>,
     background: Color,
 ) -> El {
-    let (width, height) = cx.window_size();
+    let (width, height) = scene.size;
     let rail = side.rail;
     let available = (width - rail - scene.clear()).max(1.);
     let gutter = gutter(scene.layout.class, scene.clear());
@@ -732,7 +732,9 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         .fill(background)
         .on_key(playback_space)
         .children(s.wheel.finish_on_mount());
-    let library = scene.library(s, || {
+    let Color { r, g, b, a, .. } = background;
+    let look = [margins.0, margins.1, r, g, b, a];
+    let library = scene.library(s, look, || {
         let header = (!immersive).then_some(&header);
         library(s, cx, &side, &scene, header, handle.clone(), background)
     });

@@ -496,6 +496,9 @@ impl State {
         self.enter_tab(page, explore);
         if !page.is_stage() {
             self.scene.restore(&spot);
+            if page == Page::Settings {
+                preferences::find_again(self, spot.find());
+            }
         }
     }
 
@@ -1263,7 +1266,7 @@ impl State {
             hidden || self.page != Page::List || self.wheel.reduced.get(),
         );
         dirty |= lyrics::poll_panel(self, tx);
-        dirty |= crate::scene::poll(self, tx);
+        let moved = crate::scene::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
         queue::poll(self, tx);
         search::poll(self, tx);
@@ -1281,7 +1284,8 @@ impl State {
         #[cfg(feature = "probe")]
         mini::poll_follow(self, tx);
         dirty |= controls::poll(self, tx);
-        dirty && !hidden
+        self.scene.polled(tx, dirty);
+        (dirty || moved) && !hidden
     }
 }
 

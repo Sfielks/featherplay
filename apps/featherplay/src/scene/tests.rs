@@ -4,7 +4,6 @@
 //!
 //! `Window` drives the real screens. `Plain` drives the scene alone, with
 //! simple content, because no screen puts the song beside the library yet.
-use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use featherplay_controller::controller::UiEvent;
@@ -327,6 +326,85 @@ fn lyrics_opened_through_now_playing_go_back_to_the_page() {
     }
 }
 
+/// The lines leave with the song. Only then are they let go, also when a
+/// resize ends the movement.
+#[test]
+fn the_lines_stay_on_the_song_until_it_has_left() {
+    let loaded = |rt: &Runtime<State>| rt.state.lyrics.next_cue(0, false).is_some();
+    let mut w = Window::new(|| with_lyrics(settings(true)));
+    w.go(Page::Lyrics, "open");
+    settle(&mut w.rt);
+    for turned in [true, false] {
+        let line = w.rt.presented("lyric-0").expect("no lines").0;
+        escape(&mut w.rt);
+        play(&mut w.rt, 1, "closing");
+        assert_eq!(w.rt.presented("lyric-0").map(|l| l.0), Some(line));
+        while song(&w.rt) > 0. {
+            assert!(w.rt.find("lyric-0").is_some(), "at {}", song(&w.rt));
+            play(&mut w.rt, 1, "closing");
+            if turned && song(&w.rt) < 0.5 {
+                w.go(Page::Lyrics, "turned");
+                assert!(w.rt.find("lyric-0").is_some(), "turned");
+                settle(&mut w.rt);
+                break;
+            }
+        }
+    }
+    play(&mut w.rt, 2, "closed");
+    assert!(!loaded(&w.rt), "the lines outlive the song");
+
+    for (width, still) in [(601., true), (900., false)] {
+        w.rt.set_viewport((600., 800.), 1.);
+        settle(&mut w.rt);
+        w.go(Page::Lyrics, "narrow");
+        settle(&mut w.rt);
+        w.go(Page::NowPlaying, "narrow");
+        play(&mut w.rt, 5, "narrow");
+        w.rt.set_viewport((width, 800.), 1.);
+        w.rt.frame(FRAME);
+        assert_eq!(w.rt.state.scene.moving(), still, "resized to {width}");
+        settle(&mut w.rt);
+        assert!(!loaded(&w.rt), "the lines outlive a resize to {width}");
+        w.go(Page::Settings, "back");
+        settle(&mut w.rt);
+    }
+}
+
+/// What a replaced account had on the page, and the way back to it, go at
+/// once, also under the song.
+#[test]
+fn a_covered_page_leaves_with_its_account() {
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("library", true).unwrap();
+    let mut rt = shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    settle(&mut rt);
+    let list = super::list(&rt.state);
+    let row = focusable(&rt, &list);
+    let focused = row.clone();
+    rt.update(move |_, tx| tx.focus(&focused, true));
+    play(&mut rt, 2, "focused");
+    assert_eq!(focus(&rt), Some((row.clone(), true)));
+    rt.state.post().send(|s| s.navigate(Page::NowPlaying));
+    settle(&mut rt);
+    let held = |rt: &Runtime<State>| {
+        let elements = rt.elements();
+        let old = |e: &&str| *e == list || *e == row;
+        elements
+            .iter()
+            .filter_map(|e| e.key.as_deref())
+            .any(|e| old(&e))
+    };
+    assert!(held(&rt), "nothing was kept under the song");
+    assert!(rt.state.scene.openers.iter().any(Option::is_some));
+    rt.state.post().send(|s| s.event(UiEvent::Unreachable));
+    rt.frame(FRAME);
+    assert_eq!(rt.state.scene.place(), Place::Whole);
+    assert!(!held(&rt), "the old page is still there");
+    assert!(rt.state.scene.openers.iter().all(Option::is_none));
+    assert_eq!(rt.state.scene.spot.0.borrow().offset, 0.);
+}
+
 /// Back is where the page under it has its sidebar and its rows. A press there
 /// belongs to the song from the first frame it is drawn in, and to the page
 /// from the first frame the song leaves in.
@@ -399,20 +477,20 @@ fn focus(rt: &Runtime<State>) -> Option<(String, bool)> {
     Some((e.key?, e.focus_visible))
 }
 
-/// Something in Settings that takes the focus and is in view.
-fn focusable(rt: &Runtime<State>) -> String {
+/// Something in a list that takes the focus and is in view.
+fn focusable(rt: &Runtime<State>, list: &str) -> String {
     let elements = rt.elements();
     let e = elements
         .iter()
         .find(|e| {
             e.focusable
                 && e.key.is_some()
-                && e.path.split('/').any(|part| part == LIST)
+                && e.path.split('/').any(|part| part == list)
                 && e.visible[3] == e.rect[3]
                 && e.rect[1] > 200.
                 && e.rect[1] < 500.
         })
-        .expect("nothing to focus in Settings");
+        .expect("nothing to focus in the list");
     e.key.clone().unwrap()
 }
 
@@ -424,7 +502,7 @@ fn the_focus_returns_to_what_opened_the_song() {
     };
     for frames in [2, 9, REST] {
         let mut w = Window::new(|| with_lyrics(settings(true)));
-        let key = focusable(&w.rt);
+        let key = focusable(&w.rt, LIST);
         let wanted = key.clone();
         w.rt.update(move |_, tx| tx.focus(&wanted, true));
         play(&mut w.rt, 2, "focused");
@@ -457,7 +535,7 @@ fn there_and_back(input: Input, focused: bool) {
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
     };
-    let key = focused.then(|| focusable(&w.rt));
+    let key = focused.then(|| focusable(&w.rt, LIST));
     if let Some(key) = key.clone() {
         w.rt.update(move |_, tx| tx.focus(&key, true));
         play(&mut w.rt, 2, "focused");
@@ -504,6 +582,7 @@ fn there_and_back(input: Input, focused: bool) {
             assert_eq!(place(&w.rt), Some(left), "{input:?}, frame {frame}");
         }
     }
+    assert!(w.rt.state.scene.returning.is_none(), "still scrolling");
     settle(&mut w.rt);
     assert_eq!(w.rt.state.page, Page::Settings);
     assert_eq!(place(&w.rt), Some(left), "{input:?}, at rest");
@@ -539,6 +618,54 @@ fn a_page_that_is_scrolled_again_stays_there() {
     settle(&mut w.rt);
     let now = w.rt.scroll_offset_f64(LIST).unwrap().1;
     assert!(now != w.scroll, "the wheel did nothing: {now}");
+}
+
+/// A search in Settings is part of where the page was left. A new visit has
+/// none, and a list that took another's place starts at its top.
+#[test]
+fn settings_come_back_with_their_search() {
+    let mut w = Window::new(|| settings(true));
+    let left = |rt: &Runtime<State>| {
+        let list = super::list(&rt.state);
+        let at = rt.scroll_offset_f64(&list).unwrap().1;
+        (list, at)
+    };
+    w.rt.update(|s, _| crate::preferences::search(s, "play".into()));
+    settle(&mut w.rt);
+    let list = super::list(&w.rt.state);
+    assert_ne!(list, LIST);
+    wheel(&mut w.rt, &list, 200.);
+    settle(&mut w.rt);
+    let was = left(&w.rt);
+    assert!(was.1 > 100., "the results did not scroll: {was:?}");
+    let back = |w: &mut Window| {
+        w.rt.state
+            .post()
+            .send(|s: &mut State| s.navigate(Page::History));
+        w.rt.frame(FRAME);
+        settle(&mut w.rt);
+        w.go(Page::Settings, "back");
+        settle(&mut w.rt);
+    };
+    back(&mut w);
+    assert_eq!(left(&w.rt), was);
+
+    w.rt.update(|s, _| crate::preferences::search(s, String::new()));
+    settle(&mut w.rt);
+    let was = left(&w.rt);
+    back(&mut w);
+    assert_eq!(left(&w.rt), was, "the offset of the results");
+
+    w.rt.update(|s, _| crate::preferences::search(s, "play".into()));
+    settle(&mut w.rt);
+    for page in [Page::History, Page::Settings] {
+        w.rt.state
+            .post()
+            .send(move |s: &mut State| s.navigate(page));
+        w.rt.frame(FRAME);
+        settle(&mut w.rt);
+    }
+    assert_eq!(left(&w.rt), (LIST.to_owned(), 0.), "a new visit");
 }
 
 /// These pages are read again when they come back, and may first be shorter
@@ -598,10 +725,6 @@ fn search_results_come_back_scrolled_as_they_were_left() {
     comes_back("search");
 }
 
-thread_local! {
-    static BUILT: Cell<usize> = const { Cell::new(0) };
-}
-
 /// The scene with a list for a library and boxes for the rest.
 fn plain(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
@@ -612,15 +735,16 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
             .focusable(true)
             .on_press(|_: &mut State| {})
     };
-    let library = f.library(s, || {
-        BUILT.set(BUILT.get() + 1);
+    let library = f.library(s, [0.; 6], || {
         let list = col()
             .key(LIST)
             .w_full()
             .h(h - 98.)
             .min_h(0.)
             .scroll(rune::ScrollSpec::default());
-        let page = list.children((0..60).map(|i| button(&format!("row-{i}"))));
+        let page = list
+            .children((0..60).map(|i| button(&format!("row-{i}"))))
+            .child(el().key(format!("zoom-{}", s.settings.zoom)));
         let page = watch(page, 0);
         col().child(col().key("page").w((w - f.clear()).max(1.)).child(page))
     });
@@ -651,7 +775,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
                 .absolute(0., h - 98.)
                 .size(w, 98.)
                 .hit()
-                .child(button("bar-current")),
+                .child(button("bar-current").on_press(|s: &mut State| s.settings.zoom += 1)),
         ),
     };
     f.draw(col().key("plain").w_full().h_full(), layers)
@@ -836,31 +960,80 @@ fn every_pair_of_places_and_views_in_a_wide_window() {
     every_pair(1500.);
 }
 
-/// Hidden, it keeps its place without being built again. Beside the song it is
-/// as alive as alone.
+/// Under the song the library is built for the press that opened it and for
+/// what changes in it, not for the frames of the movement, a covered window
+/// that is resized, or a commit it has no part in. On its way back, and beside
+/// the song, it is as alive as alone.
 #[test]
-fn a_covered_library_is_not_built() {
+fn a_library_under_the_song_is_not_built() {
     let mut p = Plain::new(1280.);
-    let built = |p: &mut Plain| {
-        let before = BUILT.get();
-        for _ in 0..5 {
-            p.rt.update(|_, _| {});
-            p.rt.frame(FRAME);
-        }
-        BUILT.get() - before
+    let built = |p: &mut Plain, act: &mut dyn FnMut(&mut Plain)| {
+        let before = p.rt.state.scene.builds.get();
+        act(p);
+        p.rt.state.scene.builds.get() - before
     };
-    for (to, builds) in [
-        ((Place::Whole, View::Cover), 0),
-        ((Place::Beside, View::Cover), 5),
-        ((Place::Whole, View::Lyrics), 0),
-        ((Place::Bar, View::Cover), 5),
+    for (to, opening, commits, resized) in [
+        ((Place::Whole, View::Cover), 1..=2, 0, 0),
+        ((Place::Beside, View::Cover), 10..=99, 5, 5),
+        ((Place::Whole, View::Lyrics), 1..=2, 0, 0),
+        ((Place::Bar, View::Cover), 10..=99, 5, 5),
     ] {
-        p.go(to, "covered");
-        play(&mut p.rt, REST, "covered");
-        assert_eq!(built(&mut p), builds, "{to:?}");
+        let there = built(&mut p, &mut |p| {
+            p.go(to, "covered");
+            play(&mut p.rt, REST, "covered");
+        });
+        let same = built(&mut p, &mut |p| {
+            for _ in 0..5 {
+                p.rt.state.post().send(|_| {});
+                p.rt.frame(FRAME);
+            }
+        });
+        let wider = built(&mut p, &mut |p| {
+            for width in [1290., 1300., 1310., 1300., 1280.] {
+                p.rt.set_viewport((width, 800.), 1.);
+                p.rt.frame(FRAME);
+            }
+        });
+        assert!(opening.contains(&there), "{to:?}: {there} on the way");
+        assert_eq!((same, wider), (commits, resized), "{to:?}");
         assert_rests(&mut p.rt, "covered");
         p.check(to, "covered");
     }
+}
+
+/// What changes the page shows in the next frame, whoever changed it, while
+/// any of the page can be seen.
+#[test]
+fn a_library_that_changes_under_the_song_is_never_stale() {
+    let mut p = Plain::new(1280.);
+    let shows = |p: &Plain| {
+        let key = format!("zoom-{}", p.rt.state.settings.zoom);
+        p.rt.elements().iter().any(|e| e.key.as_ref() == Some(&key))
+    };
+    p.go((Place::Whole, View::Cover), "opening");
+    for frame in 0..12 {
+        match frame % 3 {
+            // A load that comes in, and a press on the song or its bar.
+            0 => p.rt.state.post().send(|s| s.settings.zoom += 1),
+            1 => {
+                let (x, y) = p.rt.find("bar-current").unwrap();
+                p.rt.pointer_down(x, y);
+                p.rt.pointer_up(x, y);
+            }
+            _ => {}
+        }
+        let before = p.rt.state.settings.zoom;
+        play(&mut p.rt, 1, "opening");
+        let after = p.rt.state.settings.zoom;
+        assert_eq!(after - before, u8::from(frame % 3 != 2), "frame {frame}");
+        assert!(shows(&p), "frame {frame} is stale");
+    }
+    play(&mut p.rt, REST, "covered");
+    p.rt.state.post().send(|s| s.settings.zoom += 1);
+    play(&mut p.rt, 1, "covered");
+    assert!(!shows(&p), "built under the song");
+    p.go((Place::Bar, View::Cover), "back");
+    assert!(shows(&p), "the first frame back is stale");
 }
 
 /// From the library, beside it, whole, and back a step at a time.
