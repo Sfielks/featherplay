@@ -42,7 +42,7 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
   Settings > Playback. Songs you add to the queue play before Autoplay's.
 - Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
-  Scroll to read ahead, then choose **Synced lyrics** to follow the song again. Turn off
+  Scroll to read ahead, then choose **Back to the line** to follow the song again. Turn off
   **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,
   featherplay checks LRCLIB's timing against the original. If only the original's timing
   is available, you can still read the words or use **Sync by tapping**.
@@ -129,7 +129,8 @@ All off until you turn them on, except Match song volumes.
 - Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
 - `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through
-  Repeat. `Ctrl+L` shows or hides lyrics when enabled. `Ctrl+M` toggles the mini player.
+  Repeat. `Ctrl+L` shows or hides lyrics when enabled. Where the window has no
+  room for both, showing them closes **Up next**. `Ctrl+M` toggles the mini player.
 - `F` opens and closes the song's page. On it, `W` leaves the words alone and `T` shows
   their translation.
 - `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter

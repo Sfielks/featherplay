@@ -528,6 +528,10 @@ impl Slides {
         ] {
             slide.follow(open, tick, travel);
         }
+        if self.rise.value() == 0. {
+            // Nobody sees the card yet, so it has nowhere to come from.
+            self.card.jump(self.card.open());
+        }
         if !up && self.rise.value() == 0. {
             self.words.jump(false);
             self.list.jump(false);

@@ -464,61 +464,10 @@ impl Swell {
     }
 }
 
-/// A value that follows another one on a critically damped spring. What it
-/// follows may change on the way.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Trail {
-    value: f32,
-    speed: f32,
-    to: f32,
-    last: f64,
-    /// It was pushed, and no frame has moved it yet.
-    fresh: bool,
-}
-
-impl Trail {
-    pub fn value(self) -> f32 {
-        self.value
-    }
-
-    pub fn moving(self) -> bool {
-        self.value != self.to
-    }
-
-    /// Be this much further from where it goes, and come from there.
-    pub fn push(&mut self, by: f32, now: f64) {
-        self.value += by;
-        (self.last, self.fresh) = (now, true);
-    }
-
-    /// Go towards `to` this many a second, or be there at once.
-    pub fn step(&mut self, to: f32, omega: f32, now: f64, travel: bool) {
-        let rested = !self.moving();
-        let mut dt = now - self.last;
-        (self.to, self.last) = (to, now);
-        if !travel {
-            (self.value, self.speed) = (to, 0.);
-            return;
-        }
-        // The time it lay still is no part of the way.
-        if rested || dt <= 0. {
-            return;
-        }
-        if std::mem::take(&mut self.fresh) {
-            dt = dt.min(FIRST);
-        }
-        let spring = Spring::from_omega_zeta(omega, 1.);
-        (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);
-        if (self.value - to).abs() < 0.001 && self.speed.abs() < 0.001 * omega {
-            (self.value, self.speed) = (to, 0.);
-        }
-    }
-}
-
 /// One value on its way to any place, on a critically damped spring. A new
 /// place or speed is taken up from where it is and how fast it goes.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Glide {
+pub(crate) struct Trail {
     value: f32,
     speed: f32,
     to: f32,
@@ -528,7 +477,7 @@ pub(crate) struct Glide {
     fresh: bool,
 }
 
-impl Glide {
+impl Trail {
     /// At rest there.
     pub fn at(value: f32) -> Self {
         Self {
@@ -554,6 +503,12 @@ impl Glide {
         *self = Self::at(to);
     }
 
+    /// Be this much further from where it goes, and come from there.
+    pub fn push(&mut self, by: f32, now: f64) {
+        self.value += by;
+        (self.last, self.fresh) = (now, true);
+    }
+
     /// Set off, or turn round.
     pub fn go(&mut self, to: f32, omega: f32, now: f64) {
         if !self.moving() && to != self.to {
@@ -576,7 +531,7 @@ impl Glide {
         }
         let spring = Spring::from_omega_zeta(self.omega, 1.);
         (self.value, self.speed) = spring.sample(self.value, self.speed, self.to, dt as f32);
-        if (self.value - self.to).abs() < 0.002 && self.speed.abs() < 0.002 * self.omega {
+        if (self.value - self.to).abs() < 0.001 && self.speed.abs() < 0.001 * self.omega {
             (self.value, self.speed) = (self.to, 0.);
         }
     }

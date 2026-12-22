@@ -105,7 +105,12 @@ fn run(s: &mut State, tx: &Tx) {
         c.run.omega = omega;
     } else if c.run.moving() {
         let omega = c.run.omega;
-        c.run.lag.step(0., omega, now, travels && !held);
+        if travels && !held {
+            c.run.lag.go(0., omega, now);
+        } else {
+            c.run.lag.jump(0.);
+        }
+        c.run.lag.step(now);
     } else {
         return;
     }

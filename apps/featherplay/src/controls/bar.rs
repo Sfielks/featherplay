@@ -468,7 +468,7 @@ fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
 /// Its tip shows the line that is being sung.
 fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
     let s = b.s;
-    let on = lyrics::showing(s);
+    let on = lyrics::showing(s) && !lyrics::covered(s);
     let name = s.tr(if on { "Hide lyrics" } else { "Show lyrics" });
     let off = s.tr("Lyrics are off in Settings");
     let can = if s.settings.lyrics {

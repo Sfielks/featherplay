@@ -406,6 +406,11 @@ fn taken(s: &State, window: [f32; 2]) -> bool {
     .hidden
 }
 
+/// Whether Up next is open now in the place of the words.
+pub(crate) fn gives_way(s: &State) -> bool {
+    s.queue_visible() && !lyrics::immersive(s) && taken(s, s.song.window.get())
+}
+
 /// Whether the cover is between the bar and the page.
 fn flies(f: &Frame) -> bool {
     f.rise().moving() || f.alone().moving()

@@ -8,7 +8,7 @@ use super::sets::{Share, Turn};
 use super::travel::Trips;
 use super::{Body, Inks, Stage, song, viewport, word};
 use crate::scene::smooth;
-use crate::ui::motion::{Glide, Motion, speed};
+use crate::ui::motion::{Motion, Trail, speed};
 
 const SMALL: f32 = 0.93;
 /// Where on the way to the next song its words begin.
@@ -129,9 +129,9 @@ pub(super) struct Layer {
     pub turn: Option<(Turn, bool)>,
     /// A song's words on their way in, from which side, and out. And when they
     /// may set off, while that is still to come.
-    comes: Glide,
+    comes: Trail,
     side: f32,
-    goes: Glide,
+    goes: Trail,
     pub due: Option<f64>,
     /// Whether all of it was drawn whole.
     whole: bool,
@@ -254,9 +254,9 @@ impl Layer {
             hush: (1., Trips::default()),
             voices: Vec::new(),
             turn: None,
-            comes: Glide::at(1.),
+            comes: Trail::at(1.),
             side: 0.,
-            goes: Glide::at(0.),
+            goes: Trail::at(0.),
             due: None,
             whole: true,
             dots: [0, 1, 2].map(|_| Live::new(0.26)),
@@ -729,7 +729,7 @@ impl Layer {
 
     /// Take the place of another song's words from this moment on.
     pub fn come(&mut self, side: f32, due: f64) {
-        self.comes = Glide::at(0.);
+        self.comes = Trail::at(0.);
         (self.side, self.due) = (side, Some(due));
     }
 
@@ -739,7 +739,7 @@ impl Layer {
 
     /// Make room for another song's.
     pub fn quit(&mut self, reduced: bool, clock: f64) {
-        self.comes = Glide::at(self.comes.value());
+        self.comes = Trail::at(self.comes.value());
         self.due = None;
         let pace = if reduced { speed::MARK } else { speed::MOVE };
         self.goes.go(1., pace, clock / 1000.);

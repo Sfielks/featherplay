@@ -62,8 +62,22 @@ pub(crate) fn entering(s: &mut State, next: Page) {
     }
 }
 
+/// Whether the words are wanted, but Up next has their place.
+pub(crate) fn covered(s: &State) -> bool {
+    s.page == Page::Lyrics
+        && s.settings.lyrics
+        && !s.lyrics.karaoke
+        && matches!(status(s), Match::Found | Match::Looking)
+        && crate::song::gives_way(s)
+}
+
+/// Show the words, and put Up next away where it has their place, or hide them.
 pub(crate) fn toggle(s: &mut State) {
     if !s.settings.lyrics || s.current().is_none() {
+        return;
+    }
+    if covered(s) {
+        s.toggle_queue();
         return;
     }
     if showing(s) {
@@ -80,6 +94,9 @@ pub(crate) fn toggle(s: &mut State) {
                 s.lyrics.panel.hold = false;
                 super::reload(s);
             }
+            if covered(s) {
+                s.toggle_queue();
+            }
         }
     }
 }
@@ -87,13 +104,13 @@ pub(crate) fn toggle(s: &mut State) {
 /// The bar's microphone and its shortcut. Pressed twice, it leaves you where
 /// you were.
 pub(crate) fn microphone(s: &mut State) {
-    if s.lyrics.panel.way_back && s.page.is_stage() {
+    if s.lyrics.panel.way_back && s.page.is_stage() && !covered(s) {
         s.back();
         return;
     }
-    let library = !s.page.is_stage();
+    let back = s.lyrics.panel.way_back || !s.page.is_stage();
     toggle(s);
-    s.lyrics.panel.way_back = library && s.page.is_stage();
+    s.lyrics.panel.way_back = back && s.page.is_stage();
 }
 
 pub(super) fn peeking(s: &State) -> bool {

@@ -557,6 +557,7 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    s.settings.nowplaying_side_open = false;
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
     wait_lines(&mut rt);
@@ -599,7 +600,7 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
         key: Key::Command('l'),
         mods: Mods::CMD,
     };
-    press(&mut rt, shortcut);
+    press(&mut rt, shortcut.clone());
     arrive(&mut rt);
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert_eq!(cover(&rt), large);
@@ -609,5 +610,40 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     assert!(left.is_empty(), "words over the cover: {left:?}");
     // The line that is sung brings the words back.
     rt.click("now-line");
+    arrive(&mut rt);
     assert_eq!(rt.state.page, Page::Lyrics);
+
+    // Up next takes their place in this window. The button and its key put it
+    // away again, also from the library, and half-way.
+    let words = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        let mut keys = all.iter().filter_map(|e| e.key.as_deref());
+        keys.any(|k| k.starts_with("lyrics-page-") && k.contains("-line-"))
+    };
+    assert!(words(&rt));
+    rt.click("queue");
+    arrive(&mut rt);
+    assert!(!words(&rt) && rt.find("queue-card").is_some());
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert!(words(&rt) && rt.find("queue-card").is_none());
+    rt.click("queue");
+    rt.frame(0.02);
+    rt.frame(0.05);
+    press(&mut rt, shortcut.clone());
+    arrive(&mut rt);
+    assert!(words(&rt) && rt.find("queue-card").is_none());
+    rt.click("queue");
+    arrive(&mut rt);
+    rt.click("song-back");
+    arrive(&mut rt);
+    rt.click("bar-lyrics");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.scene.card().value(),
+        0.,
+        "Up next flew over the page"
+    );
+    arrive(&mut rt);
+    assert!(words(&rt) && rt.state.page == Page::Lyrics);
 }

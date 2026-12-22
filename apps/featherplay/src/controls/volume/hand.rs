@@ -232,7 +232,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     // view or into a hand.
     let from = s.controls.level.value();
     let travels = was.1 && !in_hand && !reduced;
-    s.controls.level.step(level, speed::TOUCH, now, travels);
+    if travels {
+        s.controls.level.go(level, speed::TOUCH, now);
+    } else {
+        s.controls.level.jump(level);
+    }
+    s.controls.level.step(now);
     let at = s.controls.level.value();
     let popup = &s.controls.volume_popup;
     // Only ink moves here, so it does with reduced motion too.

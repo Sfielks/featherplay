@@ -9,7 +9,7 @@ use featherplay_controller::controller::PlayerState;
 use featherplay_core::model::Track;
 use rune::{Color, El, Live, Tx, WakeKey, el};
 
-use crate::ui::motion::{Glide, speed};
+use crate::ui::motion::{Trail, speed};
 use crate::ui::parts::cover::cover;
 use crate::{State, art};
 
@@ -48,7 +48,7 @@ struct Sleeve {
     id: u32,
     /// None for an empty one.
     url: Option<String>,
-    way: Glide,
+    way: Trail,
     /// 1 from the right, -1 from the left, 0 where it lies.
     from: f32,
     marks: RefCell<Vec<Marks>>,
@@ -86,7 +86,7 @@ impl Sleeve {
 
 impl Sleeves {
     fn push(&mut self, url: Option<String>, from: Option<f32>, now: f64) {
-        let mut way = Glide::default();
+        let mut way = Trail::default();
         match from {
             None => way.jump(1.),
             Some(0.) => way.go(1., speed::MARK, now),
@@ -144,7 +144,7 @@ impl Sleeves {
 
 /// The way the names of the song arrive: at once, and then the last few points.
 pub(crate) struct Names {
-    way: Glide,
+    way: Trail,
     /// The side the song came from.
     pub(crate) from: f32,
     /// A song came that no poll has seen, when the last one did, and when its
@@ -158,7 +158,7 @@ pub(crate) struct Names {
 
 impl Default for Names {
     fn default() -> Self {
-        let mut way = Glide::default();
+        let mut way = Trail::default();
         way.jump(1.);
         Self {
             way,

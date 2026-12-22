@@ -302,6 +302,11 @@ fn leaves_nothing(at: usize) {
     for by in 1..=if at < 6 { 6 } else { 5 } {
         let to = PAGES[(at + by) % PAGES.len()];
         let stages = from.is_stage() && to.is_stage();
+        if stages && crate::lyrics::covered(&rt.state) {
+            // Up next has the place of the words: the first press puts it away.
+            switch(&mut rt, Input::Pointer, true);
+            rest(&mut rt);
+        }
         let there = gives_way(&mut rt, to, |rt| match stages {
             true => switch(rt, Input::Pointer, true),
             false => go(rt, to),

@@ -10,7 +10,7 @@ use super::{Host, Inks, key, song};
 use crate::scene::smooth;
 use crate::ui;
 use crate::ui::look::Look;
-use crate::ui::motion::{Glide, speed};
+use crate::ui::motion::{Trail, speed};
 use crate::ui::parts::{self, Glyph, Say};
 
 pub(super) const HEIGHT: f32 = 44.;
@@ -37,12 +37,12 @@ pub(super) struct Reader<'a> {
 }
 
 pub(super) struct Back {
-    seen: Glide,
+    seen: Trail,
     /// Its way from its place, and up over the strip.
-    off: Glide,
-    lift: Glide,
+    off: Trail,
+    lift: Trail,
     /// 1 with the line in it.
-    told: Glide,
+    told: Trail,
     up: bool,
     /// The line went by to the other side: it leaves this one first.
     swaps: bool,
@@ -63,10 +63,10 @@ pub(super) struct Back {
 impl Default for Back {
     fn default() -> Self {
         Self {
-            seen: Glide::default(),
-            off: Glide::default(),
-            lift: Glide::default(),
-            told: Glide::default(),
+            seen: Trail::default(),
+            off: Trail::default(),
+            lift: Trail::default(),
+            told: Trail::default(),
             up: false,
             swaps: false,
             out: false,

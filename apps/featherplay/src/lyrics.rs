@@ -36,8 +36,8 @@ pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
 pub(crate) use mount::{page_place, page_view, poll_page};
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
-    Match, destination, entering, microphone, peek, poll_panel, searched, showing, status, sung,
-    toggle,
+    Match, covered, destination, entering, microphone, peek, poll_panel, searched, showing, status,
+    sung, toggle,
 };
 #[cfg(all(test, feature = "probe"))]
 pub(crate) mod regressions;
