@@ -26,7 +26,7 @@ use super::sync::{Dx12Queue, Dx12SyncState};
 use super::upload::{Dx12Texture, Dx12TextureView};
 use crate::types;
 
-use d3d11_present::D3d11Present;
+use d3d11_present::{D3d11Present, DEVICE_REMOVED};
 pub(crate) use d3d11_present::{PresentDeviceSlot, prepare as prepare_d3d11_present};
 use policy::{
     FramePermitState, PresentSync, SwapchainResizeKey, WaitableHandle, build_default_config,
@@ -269,12 +269,6 @@ impl Dx12Surface {
     #[must_use]
     pub fn take_present_count_untracked(&self) -> bool {
         self.present_sync.take_count_untracked()
-    }
-
-    /// Returns `true` once after a picture that could not be shown and has to be drawn again.
-    #[must_use]
-    pub fn take_redraw(&self) -> bool {
-        self.present_sync.take_redraw()
     }
 
     /// Selects `DXGI_SWAP_EFFECT_FLIP_DISCARD` on subsequent [`Self::configure`] calls when
@@ -727,7 +721,7 @@ impl Dx12Surface {
             let SwapchainState::Configured(sc) = &mut guard.state else {
                 return Err(SurfaceError::Lost);
             };
-            if sc.d3d11.as_deref().is_some_and(|d| lock(d).is_broken()) {
+            if sc.d3d11.is_some() && d3d11_present::gave_up() {
                 return Err(SurfaceError::Outdated);
             }
             let waitable = matches!(self.waitable_mode, types::Dx12UseFrameLatencyWaitableObject::Wait)
@@ -989,13 +983,16 @@ impl Dx12SurfaceTexture {
             sc.permit.on_present_called();
             (raw, sc.d3d11.clone(), sync_interval, flags, dirty)
         };
+        let mut d3d11 = d3d11.as_deref().map(lock);
+        if d3d11.as_ref().is_some_and(|d| d.copies_all()) {
+            dirty.clear();
+        }
         let params = DXGI_PRESENT_PARAMETERS {
             DirtyRectsCount: dirty.len() as u32,
             pDirtyRects: if dirty.is_empty() { std::ptr::null_mut() } else { dirty.as_mut_ptr() },
             pScrollRect: std::ptr::null_mut(),
             pScrollOffset: std::ptr::null_mut(),
         };
-        let mut d3d11 = d3d11.as_deref().map(lock);
         let copied = match &mut d3d11 {
             Some(d) => d.copy(&self.sync.queue, &raw, &dirty),
             None => Ok(()),
@@ -1014,14 +1011,13 @@ impl Dx12SurfaceTexture {
             {
                 hr = failed;
             }
-            if hr.is_err() && d.failed(&self.sync.device, hr) {
-                // The next acquire finds the surface outdated, and its owner configures it again.
-                present_sync.mark_count_untracked();
-                present_sync.ask_redraw();
-                present_guard.record_completed();
-                return Ok(());
+            if hr.is_err() {
+                d.failed(&self.sync.device, hr);
+                hr = DEVICE_REMOVED;
             }
         }
+        // D3D12 may be well, and is made to count as lost once the locks are free.
+        let retire = (d3d11.is_some() && hr.is_err()).then(|| Arc::clone(&self.sync));
         drop(d3d11);
         drop(raw);
         present_guard.record_completed();
@@ -1030,7 +1026,9 @@ impl Dx12SurfaceTexture {
         }
         if let Some(err) = classify_present_error(hr) {
             if matches!(err, SurfaceError::Lost) {
-                self.sync.removed.store(true, Ordering::Release);
+                if retire.is_none() {
+                    self.sync.removed.store(true, Ordering::Release);
+                }
                 let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if matches!(&guard.state, SwapchainState::Configured(sc) if sc.generation == self.generation)
                 {
@@ -1040,6 +1038,9 @@ impl Dx12SurfaceTexture {
             present_guard.record_error(&err);
             drop(self);
             drop(present_guard);
+            if let Some(sync) = retire {
+                sync.retire();
+            }
             return Err(TryPresentError::Surface(err));
         }
         drop(self);

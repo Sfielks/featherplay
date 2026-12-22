@@ -170,8 +170,6 @@ pub(super) struct PresentSync {
     /// non-`S_OK` status such as `DXGI_STATUS_OCCLUDED`) so optimistic `PresentCount` tracking
     /// re-seeds synchronously on the next tracked frame.
     count_untracked: AtomicBool,
-    /// Set when a picture could not be shown and has to be drawn again.
-    redraw: AtomicBool,
 }
 
 impl PresentSync {
@@ -190,16 +188,6 @@ impl PresentSync {
     #[inline]
     pub(super) fn mark_count_untracked(&self) {
         self.count_untracked.store(true, Ordering::Release);
-    }
-
-    #[inline]
-    pub(super) fn ask_redraw(&self) {
-        self.redraw.store(true, Ordering::Release);
-    }
-
-    #[inline]
-    pub(super) fn take_redraw(&self) -> bool {
-        self.redraw.swap(false, Ordering::AcqRel)
     }
 
     #[inline]

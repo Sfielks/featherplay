@@ -143,7 +143,7 @@ impl fmt::Debug for SurfaceTexture {
 
 #[cold]
 #[inline(never)]
-fn mark_sync_device_lost(sync: &Dx12SyncState, message: String) {
+pub(crate) fn mark_sync_device_lost(sync: &Dx12SyncState, message: String) {
     sync.removed.store(true, Ordering::Release);
     sync.fail_and_run_pending_maps_on_loss();
     sync.error_hub.mark_lost_now(crate::types::DeviceLostReason::Unknown, message);
@@ -328,7 +328,7 @@ impl<'window> Surface<'window> {
     }
 
     #[must_use]
-    pub fn take_present_uncommitted(&self) -> bool { self.raw.take_redraw() }
+    pub const fn take_present_uncommitted(&self) -> bool { false }
 
     pub fn unconfigure(&self) {
         self.raw.unconfigure();

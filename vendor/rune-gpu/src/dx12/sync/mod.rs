@@ -12,6 +12,7 @@ mod pool_tests;
 #[cfg(test)]
 mod preamble_tests;
 
+pub(crate) use drain::WinEvent;
 pub use drain::{DRAIN_MARKER_SLOTS, DrainTracker, Dx12Fence, RemovalFence};
 use crate::retire::{CallbackRetireGuard, CallbackRetireTracker};
 
@@ -20,6 +21,7 @@ use std::iter::Peekable;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rune_alloc::{SmallBuf, SmallBufIntoIter, SmallVec};
 
@@ -814,6 +816,20 @@ impl Dx12SyncState {
         };
         let _ = self.idle_fence.wait(&self.device, idle_serial, None)?;
         Ok(submitted)
+    }
+
+    /// Has a device that is well count as lost. Its GPU finishes first, and nothing is submitted
+    /// in between, for the owner of a lost device frees what the GPU may still be using.
+    pub(crate) fn retire(&self) {
+        let _no_submits = self.submit_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.removal_fence.is_removed(&self.device) {
+            let serial = self.idle_fence.next_serial();
+            // SAFETY: the queue and fence are live, and `submit_lock` orders the signal.
+            if unsafe { self.queue.Signal(&self.idle_fence.raw, serial) }.is_ok() {
+                self.idle_fence.wait(&self.device, serial, Some(Duration::from_secs(2))).ok();
+            }
+        }
+        self.removed.store(true, Ordering::Release);
     }
 
     fn drain_removed_and_reap(&self) {

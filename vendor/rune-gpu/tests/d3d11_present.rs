@@ -7,10 +7,13 @@
 use std::ffi::c_void;
 use std::num::NonZeroIsize;
 use std::ptr;
+use std::process::Command;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use raw_window_handle::{RawWindowHandle, Win32WindowHandle};
 use rune_gpu::dx12::exports::{
-    CurrentSurfaceTexture, Device, Instance, Queue, Surface, Texture,
+    CurrentSurfaceTexture, Device, Instance, Queue, Surface, SurfaceTexture, Texture,
 };
 use rune_gpu::types::{
     BufferDescriptor, BufferUsages, CommandEncoderDescriptor, CompositeAlphaMode, DeviceDescriptor, Extent3d,
@@ -25,6 +28,8 @@ use rune_gpu::win_com::{
 use rune_win32::Win32::Foundation::{HWND, RECT};
 
 const PICTURES: usize = 60;
+/// Names the failure a process of its own is to go through, as D3D11 is given up for good.
+const FAILURE: &str = "D3D11_PRESENT_TEST_FAILURE";
 /// A window, the same resized, and a see-through one. Widths whose rows are whole multiples of the
 /// 256 bytes a D3D12 copy needs.
 const SURFACES: [(u32, u32, CompositeAlphaMode); 3] = [
@@ -67,6 +72,17 @@ impl Window {
         };
         assert!(!hwnd.is_null());
         Self(hwnd)
+    }
+
+    /// To be dropped before the window.
+    fn surface(&self, instance: &Instance) -> Surface<'static> {
+        let handle = Win32WindowHandle::new(NonZeroIsize::new(self.0 as isize).unwrap());
+        let target = SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: None,
+            raw_window_handle: RawWindowHandle::Win32(handle),
+        };
+        // SAFETY: the callers keep the window longer.
+        unsafe { instance.create_surface_unsafe(target) }.unwrap()
     }
 }
 
@@ -128,22 +144,18 @@ fn shown_by_d3d11(surface: &Surface<'_>) -> Option<Vec<u8>> {
     }
 }
 
+fn set_way(way: &str) {
+    // SAFETY: this file has one test, which changes it only while no other thread reads it.
+    unsafe { std::env::set_var("RUNE_D3D11_PRESENT", way) };
+}
+
 /// Draws the pictures as Rune's host does: into a kept texture, of which the parts that changed
 /// over the last back buffers are copied to the surface. Returns what was shown each time, and how
 /// many pictures D3D11 showed.
 fn run(device: &Device, queue: &Queue, instance: &Instance, way: &str) -> (Vec<Vec<u8>>, usize) {
-    // SAFETY: this file has one test, and no other thread reads the environment.
-    unsafe { std::env::set_var("RUNE_D3D11_PRESENT", way) };
+    set_way(way);
     let window = Window::new();
-    let handle = Win32WindowHandle::new(NonZeroIsize::new(window.0 as isize).unwrap());
-    // SAFETY: the surface is declared after the window, so it drops first.
-    let surface = unsafe {
-        instance.create_surface_unsafe(SurfaceTargetUnsafe::RawHandle {
-            raw_display_handle: None,
-            raw_window_handle: RawWindowHandle::Win32(handle),
-        })
-    }
-    .unwrap();
+    let surface = window.surface(instance);
     let adapter = pollster(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
     let mut noise = 0x9E37_79B9_u32;
     let mut random = move |below: u32| {
@@ -202,41 +214,30 @@ fn run(device: &Device, queue: &Queue, instance: &Instance, way: &str) -> (Vec<V
             let part = Extent3d { width: rw, height: rh, depth_or_array_layers: 1 };
             queue.write_texture(to, &pixels, rows, part);
 
-            loop {
-                let frame = match surface.get_current_texture() {
-                    CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => f,
-                    CurrentSurfaceTexture::Outdated => {
-                        // New back buffers, which lack everything.
-                        surface.configure(device, &config);
-                        damage.clear();
-                        continue;
-                    }
-                    other => panic!("no picture to draw into: {other:?}"),
-                };
-                let buffers = surface.buffer_count().unwrap() as usize;
-                if damage.len() > buffers {
-                    // What the back buffer lacks, which was drawn `buffers` pictures ago.
-                    let lacks = &damage[damage.len() - buffers..];
-                    assert!(frame.texture.set_next_copy_subrects(lacks));
-                }
-                let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
-                enc.copy_texture_to_texture(whole(&kept), whole(&frame.texture), size);
-                enc.copy_texture_to_buffer(
-                    whole(&frame.texture),
-                    TexelCopyBufferInfo { buffer: &readback, layout },
-                    size,
-                );
-                queue.submit([enc.finish()]);
-                if damage.len() > 1 && !all {
-                    let (left, top) = (x as i32, y as i32);
-                    let (right, bottom) = (left + rw as i32, top + rh as i32);
-                    surface.set_present_rects(&[RECT { left, top, right, bottom }]);
-                }
-                frame.present();
-                if !surface.take_present_uncommitted() {
-                    break;
-                }
+            let frame = acquire(&surface).expect("a picture to draw into");
+            let buffers = surface.buffer_count().unwrap() as usize;
+            if damage.len() > buffers {
+                // What the back buffer lacks, which was drawn `buffers` pictures ago.
+                let lacks = &damage[damage.len() - buffers..];
+                assert!(frame.texture.set_next_copy_subrects(lacks));
             }
+            let mut enc = device.create_command_encoder(&CommandEncoderDescriptor::default());
+            enc.copy_texture_to_texture(whole(&kept), whole(&frame.texture), size);
+            enc.copy_texture_to_buffer(
+                whole(&frame.texture),
+                TexelCopyBufferInfo { buffer: &readback, layout },
+                size,
+            );
+            queue.submit([enc.finish()]);
+            let (left, top) = (x as i32, y as i32);
+            let (right, bottom) = (left + rw as i32, top + rh as i32);
+            if picture == 0 && way == "1" {
+                // Too little for new back buffers: D3D12's present fails, D3D11's is to show all.
+                surface.set_present_rects(&[RECT { left, top, right: 1, bottom: 1 }]);
+            } else if !all {
+                surface.set_present_rects(&[RECT { left, top, right, bottom }]);
+            }
+            frame.present();
             shown.push(match shown_by_d3d11(&surface) {
                 Some(pixels) => {
                     by_d3d11 += 1;
@@ -257,26 +258,90 @@ fn run(device: &Device, queue: &Queue, instance: &Instance, way: &str) -> (Vec<V
     (shown, by_d3d11)
 }
 
+fn acquire(surface: &Surface<'_>) -> Result<SurfaceTexture, CurrentSurfaceTexture> {
+    match surface.get_current_texture() {
+        CurrentSurfaceTexture::Success(f) | CurrentSurfaceTexture::Suboptimal(f) => Ok(f),
+        other => Err(other),
+    }
+}
+
 fn pollster<T>(future: impl std::future::Future<Output = T>) -> T {
     rune_core::task::block_on(future)
 }
 
+/// D3D11 fails at the second picture of a window, which another thread presents after the owner
+/// has looked for errors, as Rune's present worker does.
+fn go_through(way: &str) {
+    set_way(way);
+    let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
+    let new_device = || pollster(adapter.request_device(&DeviceDescriptor::default())).unwrap();
+    let ((device, queue), (other_device, other_queue)) = (new_device(), new_device());
+    let (window, other_window) = (Window::new(), Window::new());
+    let (surface, other) = (window.surface(&instance), other_window.surface(&instance));
+    let config = surface.get_default_config(&adapter, 320, 200).unwrap();
+    surface.configure(&device, &config);
+    other.configure(&other_device, &config);
+    queue.present(acquire(&surface).unwrap());
+    other_queue.present(acquire(&other).unwrap());
+    assert!(shown_by_d3d11(&surface).is_some() && shown_by_d3d11(&other).is_some());
+
+    let (woken, wakes) = mpsc::channel();
+    device.set_device_lost_callback(move |_, why| woken.send(why).unwrap());
+    let frame = acquire(&surface).unwrap();
+    assert!(!surface.take_present_uncommitted());
+    std::thread::spawn(move || queue.present(frame)).join().unwrap();
+    // Well before `retire` stops waiting for a queue that is stuck.
+    let why = wakes.recv_timeout(Duration::from_secs(1));
+    assert!(why.is_ok(), "{way}: the owner is not woken, or D3D12 still waits for D3D11");
+    assert!(device.is_lost() && !other_device.is_lost());
+
+    // A window on another device leaves D3D11 too, before it shows anything more through it.
+    assert!(matches!(acquire(&other), Err(CurrentSurfaceTexture::Outdated)), "{way}");
+    other.configure(&other_device, &config);
+    other_queue.present(acquire(&other).unwrap());
+    // The owner of the lost device starts again on the same window.
+    drop(surface);
+    let ((device, queue), surface) = (new_device(), window.surface(&instance));
+    surface.configure(&device, &config);
+    queue.present(acquire(&surface).unwrap());
+    assert!(shown_by_d3d11(&surface).is_none() && shown_by_d3d11(&other).is_none());
+    device.poll(PollType::wait_indefinitely()).unwrap();
+    assert!(!device.is_lost() && !other_device.is_lost());
+}
+
 #[test]
 fn d3d11_shows_the_pictures_d3d12_would_and_d3d12_takes_over_when_it_fails() {
+    if let Ok(way) = std::env::var(FAILURE) {
+        return go_through(&way);
+    }
     let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
     let adapter = pollster(instance.request_adapter(&RequestAdapterOptions::default())).unwrap();
     let (device, queue) = pollster(adapter.request_device(&DeviceDescriptor::default())).unwrap();
 
     let (expected, by_d3d11) = run(&device, &queue, &instance, "0");
     assert_eq!((expected.len(), by_d3d11), (PICTURES, 0));
-    // The failing run is last: after it the process stays with D3D12.
-    for (way, through_d3d11) in [("1", PICTURES), ("fail:10", 9)] {
-        let (shown, by_d3d11) = run(&device, &queue, &instance, way);
-        assert_eq!(by_d3d11, through_d3d11, "{way}");
-        for (n, (shown, expected)) in shown.iter().zip(&expected).enumerate() {
-            let wrong = shown.iter().zip(expected).filter(|(a, b)| a != b).count();
-            assert_eq!(wrong, 0, "{way}: bytes of picture {n} that differ");
-        }
+    let (shown, by_d3d11) = run(&device, &queue, &instance, "1");
+    assert_eq!(by_d3d11, PICTURES);
+    for (n, (shown, expected)) in shown.iter().zip(&expected).enumerate() {
+        let wrong = shown.iter().zip(expected).filter(|(a, b)| a != b).count();
+        assert_eq!(wrong, 0, "bytes of picture {n} that differ");
     }
     assert!(!device.is_lost());
+
+    for way in ["fail:2", "lose:2"] {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        let mut child = child.env(FAILURE, way).arg("--nocapture").spawn().unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > end {
+                child.kill().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(status.success(), "{way}");
+    }
 }

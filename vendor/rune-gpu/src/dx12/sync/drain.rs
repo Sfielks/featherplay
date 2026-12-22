@@ -31,14 +31,18 @@ pub(crate) fn compute_wait_deadline(
     timeout.and_then(|d| now.checked_add(d))
 }
 
-struct WinEvent(HANDLE);
+pub(crate) struct WinEvent(HANDLE);
 // SAFETY: Win32 event `HANDLE`s are kernel objects safe to move across threads.
 unsafe impl Send for WinEvent {}
 // SAFETY: Win32 wait/signal calls on kernel event handles are thread-safe.
 unsafe impl Sync for WinEvent {}
 
 impl WinEvent {
-    fn new() -> Result<Self, Dx12Error> {
+    pub(crate) fn raw(&self) -> HANDLE {
+        self.0
+    }
+
+    pub(crate) fn new() -> Result<Self, Dx12Error> {
         // SAFETY: creates an unnamed auto-reset unsignaled event.
         let handle = unsafe { CreateEventA(ptr::null(), 0, 0, ptr::null()) };
         if handle.is_null() {
