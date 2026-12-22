@@ -9,7 +9,7 @@ use rune::{El, LiveRegion, Tx, el, row};
 
 use super::bar::{Places, lid, measured};
 use super::panels::{self, Panel};
-use super::sliders;
+use super::{said, sliders};
 use crate::ui::parts::{self, Can, Inks, Say, button};
 use crate::ui::size::Class;
 use crate::ui::tokens::Type;
@@ -196,6 +196,8 @@ pub(super) struct Told {
     pub under: Option<El>,
     /// In the artist's place, where there is nothing under the line.
     pub song: Option<El>,
+    /// A short message, over what else is told there.
+    pub said: Option<El>,
     /// What only More tells.
     pub hidden: Vec<String>,
 }
@@ -290,27 +292,29 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         return Told {
             song,
             hidden,
+            said: said::view(s, inks, p, f32::MAX).map(|(line, _)| line),
             ..Default::default()
         };
     }
     let (x, room) = p.line;
     let under = el().key("bar-under").absolute(x, TOP).size(room, 22.);
+    let covered = |words: El| s.controls.said.covers(s, words);
+    let alone = || said::view(s, inks, p, room).map(|(line, _)| line);
     if let Some(trouble) = trouble {
+        let failure = failure(s, inks, trouble, false);
+        let line = row().w_full().justify_center().child(failure);
         return Told {
-            under: Some(
-                under.child(
-                    row()
-                        .w_full()
-                        .justify_center()
-                        .child(failure(s, inks, trouble, false)),
-                ),
-            ),
+            under: Some(covered(under.child(line))),
             hidden: text(&words),
+            said: alone(),
             ..Default::default()
         };
     }
     let Some((now, end)) = sliders::clocks(s) else {
-        return Told::default();
+        return Told {
+            said: alone(),
+            ..Default::default()
+        };
     };
     // Both have the room of the longer one, so the words never move with them.
     let clock = measured(&"0".repeat(end.len()), 12., 400.).max(32.);
@@ -333,19 +337,23 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         }
         line = line.child(draw(s, inks, word, TOP));
     }
+    // The clocks stay beside a message, unless it needs their room.
+    let (said, aside) = said::view(s, inks, p, between).unzip();
+    let aside = aside == Some(true);
+    let line = if aside { line } else { covered(line) };
+    let under = under
+        .child(figures(&now).absolute(0., 0.))
+        .child(line)
+        .child(
+            row()
+                .absolute(room - clock, 0.)
+                .w(clock)
+                .justify_end()
+                .child(figures(&end)),
+        );
     Told {
-        under: Some(
-            under
-                .child(figures(&now).absolute(0., 0.))
-                .child(line)
-                .child(
-                    row()
-                        .absolute(room - clock, 0.)
-                        .w(clock)
-                        .justify_end()
-                        .child(figures(&end)),
-                ),
-        ),
+        under: Some(if aside { covered(under) } else { under }),
+        said,
         hidden: text(&words[shown..]),
         ..Default::default()
     }

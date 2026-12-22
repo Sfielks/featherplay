@@ -97,6 +97,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui::past_bar`, so that its last row clears the card and a dragged one scrolls it before it
   is under the card. `controls/words.rs` picks the words
   under the song's line that say what is wrong or set, and why a control is dimmed.
+  `controls/said.rs` shows a short message in their place, with at most one button: other parts
+  hand it to `controls::tell`.
   `controls/light.rs` paints the song's light on the card. A new song's colour flows out of its
   cover, and Shuffle sends one wave through it. Both only change the bytes of one small picture.
   `controls/order.rs` draws Shuffle and Repeat, which have the song's colour while they are on.

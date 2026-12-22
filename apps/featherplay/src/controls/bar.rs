@@ -142,6 +142,17 @@ impl Places {
         self.words().1 + 24.
     }
 
+    /// A short message: its left and top edge, the most it may take, and how
+    /// far down in it its text is.
+    pub(super) fn said(&self) -> (f32, f32, f32, f32) {
+        if self.narrow() {
+            // Its button's own margin may take the gap before Play.
+            (self.words().0, 29., self.name + 8., self.second() - 29.)
+        } else {
+            (self.line.0, 64., self.line.1, 2.)
+        }
+    }
+
     fn title(&self) -> Type {
         if self.narrow() {
             Type::SmallBarTitle
@@ -202,6 +213,14 @@ pub(crate) struct Place {
     pub words: Live<[f32; 2]>,
     /// Its tone at rest and under the pointer.
     pub tones: [Color; 2],
+}
+
+/// What stands with the song's words goes with them.
+fn closer(lit: Option<&Lit>, el: El) -> El {
+    match lit.and_then(|lit| lit.place.as_ref()) {
+        Some(place) => el.live_offset(&place.words),
+        None => el,
+    }
 }
 
 /// The side of that place, and how much closer the song's words come to it.
@@ -509,8 +528,8 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
     // What is said in the artist's place may be longer than the name.
     let room = if under.is_some() { p.name } else { p.takes(s) };
     let out = lit.and_then(|lit| lit.place.as_ref());
-    let closer = out.map_or(0., |_| place(p.window).1);
-    let wide = text_x + room + 10. - closer;
+    let less = out.map_or(0., |_| place(p.window).1);
+    let wide = text_x + room + 10. - less;
     // In a narrow bar the line is under it.
     let (height, inset, corner) = if p.narrow() {
         (57., 5., 11.)
@@ -649,10 +668,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
                 )
         }
     };
-    let along = |el: El| match out {
-        Some(out) => el.live_offset(&out.words),
-        None => el,
-    };
+    let along = |el: El| closer(lit, el);
     // The next song's name is there at once, and then moves to its place.
     let words = el()
         .key("bar-names")
@@ -668,6 +684,11 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
             .w(room),
     ));
     let second = under.unwrap_or_else(|| credit(b, track, &by));
+    let second = if p.narrow() {
+        s.controls.said.covers(s, second)
+    } else {
+        second
+    };
     base.child(words.child(along(second.max_w(room).absolute(text_x, p.second()))))
 }
 
@@ -772,24 +793,23 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let inks = Inks::lit(look);
     let b = Tools { s, inks };
     let whys = Whys::new(s);
-    let told = words::view(s, inks, &p);
     s.controls.followers.clear();
+    let told = words::view(s, inks, &p);
     s.controls.along.set(p.along());
     let seek_y = if p.narrow() { 57. } else { 48. };
     // In the order the eye reads, which is the one the keyboard goes in.
     let mut bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
         .children(visualizer::view(s, cx, &p))
         .child(song(&b, &p, told.song, lit.as_ref()))
-        .children(heart(&b, &p, &whys).map(|heart| {
-            let out = lit.as_ref().and_then(|lit| lit.place.as_ref());
-            match out {
-                Some(out) => heart.live_offset(&out.words),
-                None => heart,
-            }
-        }))
+        .children(heart(&b, &p, &whys).map(|heart| closer(lit.as_ref(), heart)))
         .children(transport(&b, &p, &whys))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
         .children(told.under)
+        .children(told.said.map(|said| match p.narrow() {
+            // It stands in the artist's place.
+            true => closer(lit.as_ref(), said),
+            false => said,
+        }))
         .children(tools(
             &b,
             &p,

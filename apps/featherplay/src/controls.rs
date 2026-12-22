@@ -16,6 +16,9 @@ pub(crate) use panels::play_on;
 pub(crate) use panels::{
     SpeakerNotice, active_speaker, network_speakers, pick_device, pick_speaker, speaker_notice,
 };
+mod said;
+#[allow(unused_imports, reason = "the messages move there with the notices")]
+pub(crate) use said::{Message, tell};
 mod sliders;
 pub(crate) use sliders::{flush_volume, step as step_volume, wheel_step};
 mod visualizer;
@@ -48,6 +51,7 @@ pub(crate) struct Controls {
     /// Where the cover and Shuffle are along the bar, from the last view.
     along: std::cell::Cell<[f32; 2]>,
     order: order::Order,
+    said: said::Said,
     /// The line on its way to another place.
     run: sliders::Run,
     /// The song a drag on the seek line began in.
@@ -96,6 +100,8 @@ struct Moves {
     /// The volume, as its waves show it.
     level: f32,
     order: order::Drawn,
+    /// The short message, and what it stands in for.
+    said: f32,
 }
 
 impl Controls {
@@ -106,6 +112,7 @@ impl Controls {
             off: self.off.value(),
             level: self.level.value(),
             order: self.order.drawn(self.light.song()),
+            said: self.said.shown(),
         }
     }
 
@@ -155,7 +162,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     now_playing::poll(s);
     words::poll(s, tx);
     sliders::poll(s, tx);
-    let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx) | volume::poll(s, tx);
+    let dirty = visualizer::poll(s, tx)
+        | sliders::poll_hint(s, tx)
+        | volume::poll(s, tx)
+        | said::poll(s, tx);
     let shuffled = order::poll(s, tx);
     let along = s.controls.along.get();
     light::poll(s, tx, along, shuffled);
@@ -166,7 +176,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let c = &s.controls;
     let volume =
         c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();
-    let song = c.light.moving() || c.order.moving() || c.run.moving();
+    let song = c.light.moving() || c.order.moving() || c.run.moving() || c.said.moving();
     if c.play.moving() || volume || song {
         tx.wake_after(std::time::Duration::ZERO);
     }
