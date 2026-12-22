@@ -226,8 +226,13 @@ pub(crate) fn open(s: &mut State, mut track: Track, source: Arc<Source>) {
 }
 
 pub(crate) fn anchor(s: &mut State, tx: &mut Tx) {
+    let button = tx.focused().map(str::to_owned);
+    anchor_to(s, tx, button);
+}
+
+fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<String>) {
     if popup_open(s) {
-        s.menus.anchor = tx.focused().map(|key| Anchor::Button(key.to_owned()));
+        s.menus.anchor = button.map(Anchor::Button);
         // A modal normally takes the first live action. After clicking,
         // Down should select that action and Enter alone should do nothing.
         if tx.press_point().is_some() || !tx.focus_visible() {

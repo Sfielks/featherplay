@@ -395,7 +395,7 @@ mod tests {
         let mut rt = window("still-now-playing", (1280., 800.));
         rt.update(|s, _| s.notice("Saved"));
         assert_eq!(play(&mut rt, "note"), ["notice"]);
-        press(&mut rt, "now-menu");
+        crate::lyrics::open_song_menu(&mut rt);
         assert_eq!(play(&mut rt, "menu over note"), ["actions-panel"]);
         escape(&mut rt);
         assert_eq!(play(&mut rt, "menu gone"), ["notice"]);

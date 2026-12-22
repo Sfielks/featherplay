@@ -154,13 +154,17 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
-    rt.update(|_, tx| tx.focus("now-menu", true));
+    // It is the last row of the menu of "...", which it takes the place of.
+    rt.update(|_, tx| tx.focus("lyrics-menu", true));
     rt.frame(0.);
     let mut actions = rt.state.transport.capture_actions();
     press(&mut rt, Key::Enter);
+    press(&mut rt, Key::End);
+    assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+    press(&mut rt, Key::Enter);
     assert_eq!(rt.presented_focus_key(), Some("song-next"));
     let [x, y, w, h] = rt.presented("actions-panel").unwrap().0;
-    assert_eq!(x, rt.presented("now-menu").unwrap().0[0]);
+    assert_eq!(x, rt.presented("lyrics-menu").unwrap().0[0]);
     assert_eq!(w, 256.);
     assert!(
         y >= crate::chrome::HEIGHT && y + h <= 760. - 84.,
@@ -192,13 +196,13 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     press(&mut rt, Key::Down);
     assert_eq!(rt.presented_focus_key(), Some("song-radio"));
     press(&mut rt, Key::Escape);
-    assert_eq!(rt.presented_focus_key(), Some("now-menu"));
-    rt.click("now-menu");
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"));
+    crate::lyrics::open_song_menu(&mut rt);
     press(&mut rt, Key::Down);
     assert_eq!(rt.presented_focus_key(), Some("song-next"));
     press(&mut rt, Key::Down);
     press(&mut rt, Key::Enter);
-    assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"));
     assert!(!visible(&rt.state));
     rt.state.transport.restore_actions();
     let mut sent = std::iter::from_fn(|| actions.try_recv().ok())
@@ -260,7 +264,7 @@ fn outside_wheel_dismisses_the_menu_without_turning_the_volume() {
     let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
-    rt.click("now-menu");
+    crate::lyrics::open_song_menu(&mut rt);
     rt.frame(0.2);
     assert!(song_open(&rt.state));
     let before = rt.state.player.as_ref().unwrap().volume;

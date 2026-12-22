@@ -30,6 +30,8 @@ mod mount;
 mod options;
 pub(crate) mod page;
 mod panel;
+#[cfg(all(test, feature = "probe"))]
+pub(crate) use menu::open_song_menu;
 pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
 pub(crate) use mount::{page_place, page_view, poll_page};
 pub(crate) use options::open as choose;

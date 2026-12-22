@@ -285,7 +285,7 @@ fn song_picker_wraps_over_virtual_rows_and_back() {
     let s = crate::probe::start("now-playing", true).unwrap();
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
-    rt.click("now-menu");
+    crate::lyrics::open_song_menu(&mut rt);
     rt.click("song-add");
     rt.frame(0.);
     rt.update(|s, tx| {

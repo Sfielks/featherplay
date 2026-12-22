@@ -11,6 +11,17 @@ pub(crate) fn button(action: impl Fn(&mut State) + 'static) -> impl Fn(&mut Stat
     }
 }
 
+/// For a row of a menu, which goes with it: the button of that menu stays.
+pub(crate) fn from(
+    button: &'static str,
+    action: impl Fn(&mut State) + 'static,
+) -> impl Fn(&mut State, &mut Tx) {
+    move |s, tx| {
+        action(s);
+        super::anchor_to(s, tx, Some(button.to_owned()));
+    }
+}
+
 pub(crate) fn secondary(
     action: impl Fn(&mut State) + 'static,
 ) -> impl Fn(&mut State, PointerPress, &mut Tx) {

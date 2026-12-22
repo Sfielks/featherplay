@@ -426,7 +426,7 @@ fn panel(s: &State, above: bool) -> El {
         }
         let name = s.tr("Song menu");
         let song = menu::item(look, Say::new("now-menu", &name), Row::default());
-        rows.push(song.on_press(menus::opener::button(|s: &mut State| {
+        rows.push(song.on_press(menus::opener::from(TRIGGER, |s: &mut State| {
             close(s);
             song_menu(s);
         })));
@@ -456,6 +456,14 @@ fn panel(s: &State, above: bool) -> El {
         crate::frosted::Surface::Popover.apply(s, base),
         s.wheel.reduced.get(),
     )
+}
+
+/// Open the song's menu as a hand does, over "...".
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn open_song_menu(rt: &mut rune::Runtime<State>) {
+    rt.click(TRIGGER);
+    rt.frame(1. / 60.);
+    rt.click("now-menu");
 }
 
 /// What the player can do with this song.

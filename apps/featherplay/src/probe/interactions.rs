@@ -209,6 +209,8 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     let mut rt = shell::app(state).headless_runtime((900., 700.), Env::new(true, 1.));
     rt.frame(0.);
     assert!(rt.find("queue-panel").is_none(), "covered Now playing");
+    // The page has its colours, and with them its title, from the next frame on.
+    rt.frame(0.);
     let (_, album_y) = rt.find("now-album").expect("visible album link");
     assert!(
         album_y + 12. < 700. - 84.,

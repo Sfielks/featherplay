@@ -164,7 +164,11 @@ fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
         let mut rt = window(page, size);
         rt.update(|s, _| s.notice("Test notice"));
         assert!(step(&mut rt, 10, "notice"), "the notice has no blur");
-        Popup::press(&mut rt, opener, false);
+        if opener == "now-menu" {
+            crate::lyrics::open_song_menu(&mut rt);
+        } else {
+            Popup::press(&mut rt, opener, false);
+        }
         step(&mut rt, 16, opener);
         assert!(rt.presented(key).is_some(), "no {key}");
     }
