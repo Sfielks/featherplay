@@ -263,14 +263,15 @@ pub(crate) mod speed {
     pub(crate) const REVEAL: f32 = 30.;
     /// The song's page opening, and Up next becoming a card on it.
     pub(crate) const EXPAND: f32 = 16.;
-    /// Every colour that comes from a cover.
-    pub(crate) const LIGHT: f32 = 16.;
+    /// Every colour that comes from a cover. `ui::light::Change` is its law.
+    pub(crate) const LIGHT: f32 = 11.;
 }
 
-/// The app's one spring: critically damped, 20 per second.
-const SPRING: Spring = Spring::from_omega_zeta(20., 1.);
-/// When a movement ends, whatever is left of it. From rest that is 0.07 %.
-const REST: f64 = 0.485;
+/// How fast a movement goes that names no speed.
+const PACE: f32 = 20.;
+/// When a movement ends, whatever is left of it: this divided by its speed.
+/// From rest that is 0.07 %.
+const REST: f64 = 9.7;
 /// The share of the way that no longer shows.
 const NEAR: f32 = 0.0006;
 /// The most the first frame of a movement may take of it.
@@ -316,9 +317,23 @@ pub(crate) struct Motion {
     last: f64,
     /// The frame that set off, then the first one that took any time.
     first: [u64; 2],
+    /// Its speed towards the open end and back, from `speed`.
+    pace: Option<[f32; 2]>,
 }
 
 impl Motion {
+    pub fn paced(there: f32, back: f32) -> Self {
+        Self {
+            pace: Some([there, back]),
+            ..Self::default()
+        }
+    }
+
+    fn spring(self) -> Spring {
+        let pace = self.pace.map_or(PACE, |p| p[usize::from(!self.open())]);
+        Spring::from_omega_zeta(pace, 1.)
+    }
+
     pub fn value(self) -> f32 {
         self.value
     }
@@ -334,9 +349,13 @@ impl Motion {
 
     /// Arrive without travel.
     pub fn jump(&mut self, open: bool) {
-        *self = Self::default();
-        self.target = f32::from(open);
-        self.value = self.target;
+        let at = f32::from(open);
+        *self = Self {
+            value: at,
+            target: at,
+            pace: self.pace,
+            ..Self::default()
+        };
     }
 
     /// Go towards an end. A new one is taken up from the value and the speed
@@ -368,10 +387,11 @@ impl Motion {
             dt = dt.min(FIRST - self.spent);
         }
         self.spent += dt;
-        (self.value, self.speed) = SPRING.sample(self.value, self.speed, self.target, dt as f32);
+        let spring = self.spring();
+        (self.value, self.speed) = spring.sample(self.value, self.speed, self.target, dt as f32);
         let near =
-            (self.value - self.target).abs() < NEAR && self.speed.abs() < NEAR * SPRING.omega();
-        if near || self.spent >= REST {
+            (self.value - self.target).abs() < NEAR && self.speed.abs() < NEAR * spring.omega();
+        if near || self.spent >= REST / f64::from(spring.omega()) {
             self.jump(open);
         }
     }
@@ -489,6 +509,73 @@ impl Trail {
         (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);
         if (self.value - to).abs() < 0.001 && self.speed.abs() < 0.001 * omega {
             (self.value, self.speed) = (to, 0.);
+        }
+    }
+}
+
+/// One value on its way to any place, on a critically damped spring. A new
+/// place or speed is taken up from where it is and how fast it goes.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Glide {
+    value: f32,
+    speed: f32,
+    to: f32,
+    omega: f32,
+    last: f64,
+    /// No frame has moved it yet.
+    fresh: bool,
+}
+
+impl Glide {
+    /// At rest there.
+    pub fn at(value: f32) -> Self {
+        Self {
+            value,
+            to: value,
+            ..Self::default()
+        }
+    }
+
+    pub fn value(self) -> f32 {
+        self.value
+    }
+
+    pub fn goal(self) -> f32 {
+        self.to
+    }
+
+    pub fn moving(self) -> bool {
+        self.value != self.to
+    }
+
+    pub fn jump(&mut self, to: f32) {
+        *self = Self::at(to);
+    }
+
+    /// Set off, or turn round.
+    pub fn go(&mut self, to: f32, omega: f32, now: f64) {
+        if !self.moving() && to != self.to {
+            self.last = now;
+            self.fresh = true;
+        }
+        (self.to, self.omega) = (to, omega);
+    }
+
+    /// Move on to this time.
+    pub fn step(&mut self, now: f64) {
+        let mut dt = (now - self.last).max(0.);
+        self.last = now;
+        if !self.moving() || dt == 0. {
+            return;
+        }
+        if std::mem::take(&mut self.fresh) {
+            // The frame that started it may have been a long one.
+            dt = dt.min(FIRST);
+        }
+        let spring = Spring::from_omega_zeta(self.omega, 1.);
+        (self.value, self.speed) = spring.sample(self.value, self.speed, self.to, dt as f32);
+        if (self.value - self.to).abs() < 0.002 && self.speed.abs() < 0.002 * self.omega {
+            (self.value, self.speed) = (self.to, 0.);
         }
     }
 }

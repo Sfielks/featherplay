@@ -48,6 +48,61 @@ const LIGHT: Band = Band {
     none: 0.945,
 };
 
+/// How a new song's colours take over what is shown: one value from 0 to 1, at
+/// `speed::LIGHT`, and each place takes its part later the farther it is from
+/// the cover. The way between two hues never goes through grey.
+#[derive(Clone, Copy)]
+pub(crate) struct Change {
+    /// How long one place takes, as a share of the whole way.
+    pub wide: f32,
+    /// How much of the two colours' strength is always there.
+    pub keep: f32,
+    /// How much lighter a place is half-way.
+    pub glow: f32,
+}
+
+impl Change {
+    pub(crate) const BAR: Self = Self {
+        wide: 1.6,
+        keep: 0.9,
+        glow: 0.012,
+    };
+    pub(crate) const PAGE: Self = Self {
+        wide: 1.8,
+        keep: 0.7,
+        glow: 0.008,
+    };
+
+    /// Whether every place has the new colour.
+    pub(crate) fn over(way: f32) -> bool {
+        way * 1.03 >= 1.
+    }
+
+    /// How much of the new colour a place has: `away` is 0 at the cover and 1
+    /// at the far end.
+    pub(crate) fn at(&self, way: f32, away: f32) -> f32 {
+        let way = (way * 1.03).min(1.) * (1. + self.wide);
+        let part = ((way - away) / self.wide).clamp(0., 1.);
+        part * (2. - part)
+    }
+
+    /// Between two colours in OKLab.
+    pub(crate) fn between(&self, from: [f32; 3], to: [f32; 3], at: f32) -> [f32; 3] {
+        let mix = |a: f32, b: f32| a + (b - a) * at;
+        let [l, a, b] = std::array::from_fn(|k| mix(from[k], to[k]));
+        let least = self.keep * mix(from[1].hypot(from[2]), to[1].hypot(to[2]));
+        let strong = a.hypot(b);
+        let k = if 1e-5 < strong && strong < least {
+            least / strong
+        } else {
+            1.
+        };
+        let glow = self.glow * 4. * at * (1. - at);
+        let k = k * (1. + 8. * glow);
+        [l + glow, a * k, b * k]
+    }
+}
+
 impl Band {
     pub(crate) fn dark(&self) -> bool {
         self.dark
@@ -173,6 +228,30 @@ pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
 
 #[cfg(test)]
 mod tests {
+    /// Blue to orange, the pair that goes through grey when it is mixed evenly.
+    #[test]
+    fn a_new_songs_colour_leaves_the_cover_and_never_turns_grey() {
+        let (blue, orange) = ([0.25, -0.02, -0.09], [0.3, 0.06, 0.07]);
+        let strong = |c: [f32; 3]| c[1].hypot(c[2]);
+        for law in [Change::BAR, Change::PAGE] {
+            for away in [0., 1.] {
+                for (way, end) in [(0., blue), (1., orange)] {
+                    let shown = law.between(blue, orange, law.at(way, away));
+                    let far = (0..3).map(|i| (shown[i] - end[i]).abs());
+                    assert!(far.fold(0., f32::max) < 1e-5, "{way}: {shown:?}");
+                }
+            }
+            for n in 1..20 {
+                let way = n as f32 / 20.;
+                let [near, far] = [0., 1.].map(|away| law.at(way, away));
+                assert!(near > far, "{way}: {near} {far}");
+                let shown = strong(law.between(blue, orange, near));
+                let least = law.keep * strong(blue).min(strong(orange));
+                assert!(shown >= least, "{way}: {shown} under {least}");
+            }
+        }
+    }
+
     use super::super::{Theme, look::Look};
     use super::*;
     use featherplay_store::{ColourTheme, Settings};
