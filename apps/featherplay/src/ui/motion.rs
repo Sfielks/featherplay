@@ -65,11 +65,6 @@ pub(crate) fn moves(name: &'static str, el: El) -> El {
     named(name, el).frame_motion(Anim::INSTANT)
 }
 
-/// The same for one that travels because its parent lays it out elsewhere.
-pub(crate) fn travels(name: &'static str, el: El) -> El {
-    named(name, el)
-}
-
 /// A menu or a small panel beside its button.
 pub(crate) fn menu(el: El, reduced: bool) -> El {
     if reduced {

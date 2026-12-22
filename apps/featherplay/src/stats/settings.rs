@@ -9,10 +9,10 @@ use featherplay_controller::{
     stats, task,
 };
 use featherplay_core::{tr, trn};
-use rune::{El, col, el, row};
+use rune::{El, col, el};
 
 use super::{count, date, enter, reset};
-use crate::ui::{body, button, muted, section};
+use crate::ui::{body, button, muted};
 use crate::{Page, State};
 
 #[derive(Default)]
@@ -22,7 +22,6 @@ pub(super) struct Past {
     saved: Option<(u32, Option<i64>)>,
     import: Option<Progress>,
     failed: bool,
-    pub(super) confirm: bool,
     pub(super) removing: bool,
 }
 
@@ -150,7 +149,6 @@ fn start(s: &mut State) {
     {
         let past = &mut s.stats.past;
         past.revision = past.revision.wrapping_add(1);
-        past.confirm = false;
         past.failed = false;
         past.import = Some(Progress::default());
     }
@@ -165,7 +163,7 @@ fn stop(s: &mut State) {
     }
 }
 
-fn toggle(s: &mut State) {
+pub(crate) fn toggle(s: &mut State) {
     let on = !s.settings.keep_listening_stats;
     #[cfg(not(feature = "probe"))]
     if !s.send(Action::Account(AccountAction::Set(
@@ -195,10 +193,8 @@ fn remove(s: &mut State, what: Remove) {
     if s.page != Page::Settings || past.removing || past.import.is_some() {
         return;
     }
-    match what {
-        Remove::All if !past.confirm => return,
-        Remove::Imported if !matches!(past.saved, Some((1.., _))) => return,
-        _ => {}
+    if what == Remove::Imported && !matches!(past.saved, Some((1.., _))) {
+        return;
     }
     past.removing = true;
     past.revision = past.revision.wrapping_add(1);
@@ -300,84 +296,49 @@ pub(super) fn past_controls(s: &State, empty: bool) -> El {
     group
 }
 
-pub(crate) fn settings(s: &State, width: f32) -> El {
-    let t = &s.theme;
-    let on = s.settings.keep_listening_stats;
+/// The key of a button, its name and what it does.
+type Act = (&'static str, &'static str, fn(&mut State));
+
+/// Past listens in Settings: how it stands, and the one thing to do about it.
+pub(crate) struct PastRow {
+    pub line: String,
+    pub failed: bool,
+    /// How much of an import is done.
+    pub share: Option<f32>,
+    pub act: Option<Act>,
+}
+
+pub(crate) fn past(s: &State) -> PastRow {
     let past = &s.stats.past;
-    let detail = tr!(
-        "Stats in the sidebar, and play counts on artist and album pages and the song menu. Kept on this PC; nothing is sent. Off: they're hidden, and nothing new is recorded."
-    );
-    let label = tr!("Listening stats");
-    let mut group = col()
-        .gap(10.)
-        .key("stats-controls")
-        .on_unmount(|s: &mut State, tx| {
-            s.stats.past.confirm = false;
-            tx.live_only();
-        })
-        .child(section(t, tr!("Stats")))
-        .child(
-            row()
-                .center_y()
-                .justify_between()
-                .gap(8.)
-                .child(body(t, label).grow(1.).max_lines(0).wrap_anywhere())
-                .child(
-                    button(
-                        t,
-                        "stats-enabled",
-                        if on { tr!("On") } else { tr!("Off") },
-                        on,
-                    )
-                    .min_w(66.)
-                    .role("switch")
-                    .checked(on)
-                    .label(label)
-                    .on_press(|s: &mut State| toggle(s)),
-                ),
-        )
-        .child(
-            muted(t, detail)
-                .max_lines(0)
-                .wrap_anywhere()
-                .max_w(width.min(620.)),
-        );
-    if on {
-        group = group
-            .child(body(t, tr!("Past listens")))
-            .child(past_controls(s, false));
+    let share = past.import.as_ref().and_then(|job| match job.counts {
+        Some((n, Some(total))) if total > 0 => Some(n as f32 / total as f32),
+        _ => None,
+    });
+    let act: Option<Act> = match &past.import {
+        Some(job) => (!job.stopping).then_some(("stats-stop", tr!("Stop"), stop)),
+        None if past.can_start() => Some(("stats-import", tr!("Bring in"), start)),
+        None if !past.removing && matches!(past.saved, Some((1.., _))) => {
+            Some(("stats-remove", tr!("Take them out"), |s| {
+                remove(s, Remove::Imported);
+            }))
+        }
+        None => None,
+    };
+    PastRow {
+        line: past.line(),
+        failed: past.failed,
+        share,
+        act,
     }
-    if past.removing || past.import.is_some() {
-        return group;
-    }
-    group = group.child(body(t, tr!("Clear listening stats")));
-    if past.confirm {
-        group
-            .child(
-                muted(
-                    t,
-                    tr!("Clear every play kept on this PC? This can't be undone."),
-                )
-                .max_lines(0)
-                .wrap_anywhere(),
-            )
-            .child(
-                row()
-                    .gap(8.)
-                    .child(
-                        button(t, "stats-cancel", tr!("Cancel"), false)
-                            .on_press(|s: &mut State| s.stats.past.confirm = false),
-                    )
-                    .child(
-                        button(t, "stats-confirm", tr!("Clear"), true)
-                            .on_press(|s: &mut State| remove(s, Remove::All)),
-                    ),
-            )
-    } else {
-        group.child(muted(t, tr!("Removes every play kept on this PC. Scrobbles you sent stay where they are.")).max_lines(0).wrap_anywhere())
-            .child(button(t, "stats-clear", tr!("Clear…"), false).self_start()
-                .on_press(|s: &mut State| s.stats.past.confirm = true))
-    }
+}
+
+/// Nothing can be cleared while listens come in or go.
+pub(crate) fn busy(s: &State) -> bool {
+    s.stats.past.removing || s.stats.past.import.is_some()
+}
+
+pub(crate) fn clear(s: &mut State) {
+    remove(s, Remove::All);
 }
 
 #[cfg(test)]

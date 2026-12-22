@@ -1,48 +1,56 @@
+//! Colours, languages and what draws the window.
+
 use featherplay_controller::controller::{AccountAction, Action, Change, QueueAction};
-use featherplay_core::i18n;
-use featherplay_platform::{Feature, supports};
+use featherplay_core::{i18n, tr};
 use featherplay_store::{
-    Accent, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme, LyricsSize, ReduceMotion,
-    Renderer, Settings, StripSize, TRANSLATION_FOLLOWS_APP, ThemeMode,
+    Accent, AccentColour, ColourTheme, Renderer, Settings, TRANSLATION_FOLLOWS_APP, ThemeMode,
 };
+use rune::{Align, Color, El, Tx, col, el, row};
 
-use super::{Form, State, editor::Field, options};
-#[cfg(not(feature = "probe"))]
-use crate::ui::button;
+use super::editor::Field;
+use super::form::{Answer, End, Form, Row};
+use super::table::{Entry, own_colours};
+use super::{State, save};
+use crate::ui::parts::setting::{self, Hue};
+use crate::ui::parts::slide::{Kind, Range, Shown, Slid, slide};
+use crate::ui::parts::{self, Inks, Say};
+use crate::ui::tokens::Type;
 
-fn languages(f: &mut Form<'_>, lyrics: bool) {
+pub(super) fn languages(f: &Form<'_>, e: &Entry, lyrics: bool) -> Row {
     let p = &f.s.settings;
-    let (name, selected, first) = if lyrics {
+    let (selected, first) = if lyrics {
         (
-            "Translation language",
             p.lyrics_translation_target.as_str(),
-            (TRANSLATION_FOLLOWS_APP, /* tr */ "Same as the app"),
+            (TRANSLATION_FOLLOWS_APP, "Same as the app"),
         )
     } else {
-        (
-            "Language",
-            p.language.as_str(),
-            ("system", /* tr */ "System"),
-        )
+        (p.language.as_str(), ("system", "System"))
     };
-    let choices = [first, ("en", /* tr */ "English")].into_iter().chain(
-        i18n::languages()
-            .iter()
-            .filter(|l| !lyrics || l.code != "qps-ploc")
-            .map(|l| (l.code, l.name)),
-    );
-    let current = choices
-        .clone()
-        .find(|(code, _)| *code == selected)
-        .unwrap_or(first)
-        .0;
-    if lyrics {
-        f.choices(name, current, choices, |_, v| {
-            Change::LyricsTranslationTarget(v.into())
-        });
-    } else {
-        f.choices(name, current, choices, |_, v| Change::Language(v.into()));
-    }
+    let own = i18n::languages()
+        .iter()
+        .filter(|l| !lyrics || l.code != "qps-ploc")
+        .map(|l| Answer::new(l.code, l.name.to_owned()));
+    let answers: Vec<_> = [first, ("en", "English")]
+        .into_iter()
+        .map(|(code, name)| Answer::new(code, f.tr(name)))
+        .chain(own)
+        .collect();
+    let now = answers
+        .iter()
+        .map(|a| a.value)
+        .find(|code| *code == selected)
+        .unwrap_or(first.0);
+    f.answers(e, Some(now), None, answers, move |s, code| {
+        let code = code.into();
+        save(
+            s,
+            if lyrics {
+                Change::LyricsTranslationTarget(code)
+            } else {
+                Change::Language(code)
+            },
+        );
+    })
 }
 
 fn contrast(dark: bool) -> ColourTheme {
@@ -97,139 +105,126 @@ pub(super) fn save_theme(s: &mut State, change: Change) -> bool {
     true
 }
 
-fn appearance(f: &mut Form<'_>) {
-    let s = f.s;
+/// The names of the themes, in the order of `ColourTheme::ALL`, with the ground
+/// and the accent that a swatch shows.
+const THEMES: [(&str, u32, u32); 9] = [
+    ("Default", 0x0f0f10, 0xe8e8e6),
+    ("Catppuccin Mocha", 0x1e1e2e, 0xcba6f7),
+    ("Catppuccin Latte", 0xeff1f5, 0x8839ef),
+    ("Dracula", 0x282a36, 0xbd93f9),
+    ("Nord", 0x2e3440, 0x88c0d0),
+    ("Gruvbox Dark", 0x282828, 0xfabd2f),
+    ("Gruvbox Light", 0xfbf1c7, 0xb57614),
+    ("High contrast dark", 0x000000, 0xffff00),
+    ("High contrast light", 0xffffff, 0x0000c0),
+];
+
+fn theme_name(s: &State) -> String {
     let p = &s.settings;
-    f.choices(
-        "Appearance",
-        p.theme,
-        [
-            (ThemeMode::Dark, /* tr */ "Dark"),
-            (ThemeMode::Light, "Light"),
-            (ThemeMode::System, "System"),
-        ],
-        |_, v| Change::Theme(v),
-    );
-    let themes = ColourTheme::ALL.into_iter().zip([
-        "Default",
-        "Catppuccin Mocha",
-        "Catppuccin Latte",
-        "Dracula",
-        "Nord",
-        "Gruvbox Dark",
-        "Gruvbox Light",
-        /* tr */ "High contrast dark",
-        /* tr */ "High contrast light",
-    ]);
-    f.choices("Theme", p.colour_theme, themes, |_, v| {
-        Change::ColourTheme(v)
-    });
-    #[cfg(not(feature = "probe"))]
-    if f.matches("Custom themes") {
-        custom_themes(f);
-    }
-    if p.colour_theme != ColourTheme::Default && !p.colour_theme.high_contrast() {
-        f.toggle(
-            "Use the theme’s accent",
-            |p| p.theme_accent,
-            Change::ThemeAccent,
-        );
-    }
-    if p.colour_theme == ColourTheme::Default
-        || (!p.theme_accent && !p.colour_theme.high_contrast())
-    {
-        f.choices(
-            "Accent",
-            p.accent,
-            Accent::ALL.into_iter().zip([
-                "From the cover",
-                "Red",
-                "Rose",
-                "Amber",
-                "Teal",
-                "Violet",
-                "Custom…",
-            ]),
-            |_, v| Change::Accent(v),
-        );
-        if p.accent == Accent::Custom {
-            f.edit(Field::Accent);
-        }
-    }
-    f.choices(
-        "Player bar visualizer",
-        p.bar_visualizer,
-        BarVisualizer::ALL
-            .into_iter()
-            .zip(["Off", /* tr */ "Bars", /* tr */ "Line"]),
-        |_, v| Change::BarVisualizer(v),
-    );
-    f.choices(
-        "Card size",
-        p.card_size,
-        CardSize::ALL
-            .into_iter()
-            .zip([/* tr */ "Compact", "Standard", "Large"]),
-        |_, v| Change::CardSize(v),
-    );
-    f.heading("Accessibility");
-    f.choices(
-        "Zoom",
-        p.zoom,
-        Settings::ZOOMS
-            .into_iter()
-            .zip(["80%", "90%", "100%", "110%", "120%", "130%", "140%", "150%"]),
-        |_, v| Change::Zoom(v),
-    );
-    f.choices(
-        "Reduce motion",
-        p.reduce_motion,
-        ReduceMotion::ALL.into_iter().zip(["System", "On", "Off"]),
-        |_, v| Change::ReduceMotion(v),
-    );
-    let system_dark = s.system_dark;
-    f.switch("High contrast", p.colour_theme.high_contrast(), move |p| {
-        Change::ColourTheme(if p.colour_theme.high_contrast() {
-            ColourTheme::Default
-        } else {
-            contrast(dark(p.theme, system_dark))
-        })
-    });
-    languages(f, false);
+    ColourTheme::ALL
+        .iter()
+        .position(|theme| *theme == p.colour_theme)
+        .map(|i| s.tr(THEMES[i].0))
+        .or_else(|| p.custom_theme.clone())
+        .unwrap_or_default()
 }
 
-#[cfg(not(feature = "probe"))]
-fn custom_themes(f: &mut Form<'_>) {
-    let s = f.s;
-    let p = &s.settings;
-    let mut list = options();
-    for (index, name) in crate::ui::theme_names().into_iter().enumerate() {
-        let selected = p.colour_theme == ColourTheme::Custom
-            && p.custom_theme.as_deref() == Some(name.as_str());
-        list = list.child(
-            button(
-                &s.theme,
-                &format!("pref-theme-custom-{index}"),
-                &name,
-                selected,
-            )
-            .on_press(move |s: &mut State| {
-                if super::save(s, Change::CustomTheme(Some(name.clone())))
-                    && s.settings.colour_theme != ColourTheme::Custom
-                {
-                    super::save(s, Change::ColourTheme(ColourTheme::Custom));
-                }
-            }),
-        );
+fn own_themes() -> Vec<String> {
+    #[cfg(not(feature = "probe"))]
+    return crate::ui::theme_names();
+    #[cfg(feature = "probe")]
+    Vec::new()
+}
+
+#[derive(Clone, PartialEq)]
+enum Pick {
+    Built(ColourTheme),
+    Own(String),
+}
+
+pub(super) fn appearance(f: &Form<'_>, e: &Entry) -> Row {
+    let p = &f.s.settings;
+    let modes = [
+        (ThemeMode::Dark, "Dark"),
+        (ThemeMode::Light, "Light"),
+        (ThemeMode::System, "System"),
+    ];
+    if own_colours(p.colour_theme) {
+        let mode = modes
+            .iter()
+            .find(|(mode, _)| *mode == p.theme)
+            .map_or_else(String::new, |(_, name)| f.tr(name));
+        return f.quiet(&f.tr("Set by the theme")).text(tr!(
+            "{0} brings its own light or dark. Your choice, {1}, comes back with the Default theme.",
+            theme_name(f.s),
+            mode
+        ));
     }
-    list = list.child(
-        button(
-            &s.theme,
-            "pref-theme-folder",
-            &s.tr("Open themes folder"),
-            false,
+    f.pick(e, p.theme, modes, |_, v| Change::Theme(v))
+}
+
+pub(super) fn theme(f: &Form<'_>, e: &Entry) -> Row {
+    let p = &f.s.settings;
+    let mut answers: Vec<_> = ColourTheme::ALL
+        .into_iter()
+        .zip(THEMES)
+        .map(|(theme, (name, ground, accent))| Answer {
+            swatch: Some((Color::srgb(ground), Color::srgb(accent))),
+            ..Answer::new(Pick::Built(theme), f.tr(name))
+        })
+        .collect();
+    let mut own = own_themes();
+    if let Some(name) = &p.custom_theme
+        && p.colour_theme == ColourTheme::Custom
+        && !own.contains(name)
+    {
+        own.push(name.clone());
+    }
+    answers.extend(own.into_iter().enumerate().map(|(i, name)| Answer {
+        head: (i == 0).then(|| f.tr("Your themes")),
+        ..Answer::new(Pick::Own(name.clone()), name)
+    }));
+    let now = match (p.colour_theme, &p.custom_theme) {
+        (ColourTheme::Custom, Some(name)) => Pick::Own(name.clone()),
+        (theme, _) => Pick::Built(theme),
+    };
+    let row = f.answers(e, Some(now), None, answers, |s, pick| match pick {
+        Pick::Built(theme) => {
+            save(s, Change::ColourTheme(theme));
+        }
+        Pick::Own(name) => {
+            if save(s, Change::CustomTheme(Some(name)))
+                && s.settings.colour_theme != ColourTheme::Custom
+            {
+                save(s, Change::ColourTheme(ColourTheme::Custom));
+            }
+        }
+    });
+    if !own_colours(p.colour_theme) {
+        return row;
+    }
+    let name = theme_name(f.s);
+    row.text(if f.s.theme.dark {
+        tr!(
+            "{} is a dark theme. Appearance applies to the Default theme.",
+            name
         )
-        .on_press(|s: &mut State| {
+    } else {
+        tr!(
+            "{} is a light theme. Appearance applies to the Default theme.",
+            name
+        )
+    })
+}
+
+pub(super) fn custom_themes(f: &Form<'_>) -> Row {
+    let folder = f.pill(
+        "pref-theme-folder",
+        &f.tr("Open themes folder"),
+        |s: &mut State| {
+            if cfg!(feature = "probe") {
+                return;
+            }
             let post = s.post();
             s.transport.runtime.spawn_blocking(move || {
                 let dir = featherplay_store::Paths::resolve().themes();
@@ -239,275 +234,355 @@ fn custom_themes(f: &mut Form<'_>) {
                     post.send(|s: &mut State| s.notice(s.tr("Couldn't open the themes folder.")));
                 }
             });
-        }),
+        },
     );
-    if !s.preferences.refreshing_themes {
-        list = list.child(
-            button(&s.theme, "pref-theme-refresh", &s.tr("Refresh"), false).on_press(
-                |s: &mut State| {
-                    if std::mem::replace(&mut s.preferences.refreshing_themes, true) {
-                        return;
-                    }
-                    let post = s.post();
-                    s.transport.runtime.spawn_blocking(move || {
-                        crate::ui::load_themes(&featherplay_store::Paths::resolve().themes());
-                        post.send(|s: &mut State| {
-                            s.preferences.refreshing_themes = false;
-                            s.update_theme();
-                        });
-                    });
-                },
-            ),
-        );
-    }
-    f.field("Custom themes", list, true);
+    let refresh = f.pill("pref-theme-refresh", &f.tr("Refresh"), refresh_themes);
+    Row::new(End::Under, [folder, refresh])
 }
 
-pub(super) fn lyrics(f: &mut Form<'_>) {
+#[cfg(feature = "probe")]
+fn refresh_themes(_: &mut State) {}
+
+#[cfg(not(feature = "probe"))]
+fn refresh_themes(s: &mut State) {
+    if std::mem::replace(&mut s.preferences.refreshing_themes, true) {
+        return;
+    }
+    let post = s.post();
+    s.transport.runtime.spawn_blocking(move || {
+        crate::ui::load_themes(&featherplay_store::Paths::resolve().themes());
+        post.send(|s: &mut State| {
+            s.preferences.refreshing_themes = false;
+            s.update_theme();
+        });
+    });
+}
+
+/// The names of the accents, in the order of `Accent::ALL`, and the fixed ones'
+/// colours.
+const ACCENTS: [(&str, u32); 7] = [
+    ("From the cover", 0),
+    ("Red", 0xe5484d),
+    ("Rose", 0xe54886),
+    ("Amber", 0xd98a1f),
+    ("Teal", 0x1fa294),
+    ("Violet", 0x8b6be8),
+    ("Custom…", 0),
+];
+
+pub(super) fn accent(f: &Form<'_>, e: &Entry) -> Row {
     let p = &f.s.settings;
-    f.heading("Finding lyrics");
-    f.toggle("Show lyrics", |p| p.lyrics, Change::Lyrics);
-    if !p.lyrics {
-        return;
+    if p.colour_theme.high_contrast() || (own_colours(p.colour_theme) && p.theme_accent) {
+        return f.quiet(&f.tr("Set by the theme"));
     }
-    if !cfg!(feature = "probe") {
-        f.toggle(
-            "Look up synced lyrics on LRCLIB",
-            |p| p.lyrics_lrclib,
-            Change::LyricsLrclib,
-        );
-        f.toggle(
-            "Lyrics timed by the word",
-            |p| p.lyrics_word_timed,
-            Change::LyricsWordTimed,
-        );
-        f.heading("Translation");
-        f.toggle(
-            "Translate",
-            |p| p.lyrics_translation,
-            Change::LyricsTranslation,
-        );
-        if p.lyrics_translation {
-            languages(f, true);
-        }
-        f.toggle(
-            "Romanize",
-            |p| p.lyrics_romanization,
-            Change::LyricsRomanization,
-        );
-    }
-    f.heading("On screen");
-    f.choices(
-        "Text size",
-        p.lyrics_size,
-        LyricsSize::ALL
-            .into_iter()
-            .zip(["Small", "Medium", "Large"]),
-        |_, v| Change::LyricsSize(v),
-    );
-    f.toggle(
-        "Lyrics glow and depth",
-        |p| p.lyrics_effects,
-        Change::LyricsEffects,
-    );
-    f.toggle("Mini player lyrics", |p| p.mini_lyrics, Change::MiniLyrics);
-    if supports(Feature::DesktopLyrics) {
-        f.switch("Desktop lyrics", p.desktop_lyrics.on, |p| {
-            let mut strip = p.desktop_lyrics.clone();
-            strip.on = !strip.on;
-            Change::DesktopLyrics(strip)
-        });
-        if p.desktop_lyrics.on {
-            f.switch("Lock desktop lyrics", p.desktop_lyrics.locked, |p| {
-                let mut strip = p.desktop_lyrics.clone();
-                strip.locked = !strip.locked;
-                Change::DesktopLyrics(strip)
+    let mut dots = f.group(&e.label(f.s)).gap(10.);
+    let mut chosen = String::new();
+    let mut answers = String::new();
+    for (i, (accent, (name, colour))) in Accent::ALL.into_iter().zip(ACCENTS).enumerate() {
+        let name = f.tr(name);
+        let hue = match accent {
+            Accent::Cover => Hue::Cover,
+            Accent::Custom => Hue::Any,
+            _ => Hue::Plain(Color::srgb(colour)),
+        };
+        answers = answers + " " + &name;
+        let on = accent == p.accent;
+        let key = format!("pref-{}-{i}", e.name);
+        let dot = setting::dot(f.look, Say::new(&key, &name), hue, on)
+            .focus_selected(on)
+            .on_press(move |s: &mut State| {
+                save(s, Change::Accent(accent));
             });
-            f.choices(
-                "Desktop lyrics size",
-                p.desktop_lyrics.size,
-                StripSize::ALL.into_iter().zip(["Small", "Medium", "Large"]),
-                |p, v| {
-                    let mut strip = p.desktop_lyrics.clone();
-                    strip.size = v;
-                    Change::DesktopLyrics(strip)
-                },
-            );
+        dots = dots.child(dot);
+        if on {
+            chosen = name;
         }
     }
+    let name = parts::say(&chosen, Type::SecondLine, f.look.ink2).pl(4.);
+    let mut row = Row::new(End::Under, [dots, name]);
+    row.answers = answers;
+    if p.accent == Accent::Custom {
+        row = row.under([colour(f)]).under(f.wrong_in(Field::Colour));
+    }
+    row
 }
 
-pub(super) fn window(f: &mut Form<'_>) {
+/// A colour for every hue, about as bright and as strong as the fixed ones.
+fn coloured(hue: f32) -> AccentColour {
+    let a = hue.rem_euclid(360.) / 60.;
+    let part = |x: f32| (255. * (x.clamp(0., 1.) * 0.62 + 0.235)).round() as u32;
+    let [r, g, b] = [
+        part((a - 3.).abs() - 1.),
+        part(2. - (a - 2.).abs()),
+        part(2. - (a - 4.).abs()),
+    ];
+    AccentColour(r << 16 | g << 8 | b)
+}
+
+fn hue(colour: AccentColour) -> f32 {
+    let [r, g, b] = [16, 8, 0].map(|by| (colour.0 >> by & 0xff) as f32);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let span = most - least;
+    if span == 0. {
+        return 0.;
+    }
+    let sixth = if most == r {
+        (g - b) / span
+    } else if most == g {
+        2. + (b - r) / span
+    } else {
+        4. + (r - g) / span
+    };
+    (sixth * 60.).rem_euclid(360.)
+}
+
+fn slid(s: &mut State, slid: Slid, tx: &mut Tx) {
+    let now = hue(s.settings.custom_accent);
+    let next = match slid {
+        Slid::Release(at) => at * 360.,
+        Slid::Step(by) => (now + 5. * by as f32).clamp(0., 359.),
+        Slid::End(true) => 359.,
+        Slid::End(false) => 0.,
+        Slid::To(at) => {
+            let colour = coloured(at * 360.).0 as i32;
+            if s.preferences.slides.said.replace(colour) == colour {
+                tx.live_only();
+            }
+            return;
+        }
+        Slid::Grab | Slid::Cancel => return,
+    };
+    s.preferences.drafts.drop(Field::Colour);
+    save(s, Change::CustomAccent(coloured(next.min(359.))));
+}
+
+/// The line of colours, the code of the one that is chosen, and what becomes
+/// of it here.
+fn colour(f: &Form<'_>) -> El {
     let s = f.s;
-    let p = &s.settings;
-    f.heading("Start and close");
-    #[cfg(not(feature = "probe"))]
-    super::startup_apps::controls(f);
-    let tray = crate::desktop::can_hide(s);
-    // The probe models an enabled login entry without registering one.
-    #[cfg(not(feature = "probe"))]
-    let at_login = s.preferences.startup_apps.login == Some(true);
-    #[cfg(feature = "probe")]
-    let at_login = true;
-    if at_login {
-        f.toggle(
-            if tray {
-                "Start in the tray"
-            } else {
-                /* tr */
-                "Start minimised"
-            },
-            |p| p.start_in_tray,
-            Change::StartInTray,
-        );
-    }
-    if tray {
-        f.choices(
-            "When I close the window",
-            p.close_action,
-            [
-                (CloseAction::Ask, "Ask"),
-                (CloseAction::Quit, "Close featherplay"),
-                (CloseAction::Tray, "Keep playing in the tray"),
-            ],
-            |_, v| Change::CloseAction(v),
-        );
-        f.toggle(
-            "Turn off the mini player",
-            |p| p.tray_click_opens_window,
-            Change::TrayClickOpensWindow,
-        );
-    }
-    f.heading("Look and language");
-    appearance(f);
-    f.heading("Notifications and hints");
-    f.toggle(
-        "Track notifications",
-        |p| p.notifications,
-        Change::Notifications,
+    let slider = &s.preferences.slides.hue;
+    let picked = if slider.held() {
+        coloured((slider.at() * 360.).min(359.))
+    } else {
+        slider.set(hue(s.settings.custom_accent) / 360., &[]);
+        s.settings.custom_accent
+    };
+    let code = picked.to_string();
+    let label = f.tr("Custom colour");
+    let range = Range {
+        now: hue(picked).round().into(),
+        end: 360.,
+        step: 5.,
+        said: &code,
+    };
+    let shown = Shown {
+        still: f.still,
+        ..Shown::default()
+    };
+    let line = slide(
+        f.look,
+        Inks::plain(f.look),
+        Kind::Hue,
+        Say::new("pref-Hue", &label),
+        f.col,
+        range,
+        slider,
+        shown,
+        |s: &mut State| &mut s.preferences.slides.hue,
+        slid,
     );
-    f.toggle("Show tooltips", |p| p.tooltips, Change::Tooltips);
-    f.toggle(
-        "Show settings in search suggestions",
-        |p| p.settings_in_suggestions,
-        Change::SettingsInSuggestions,
-    );
-    f.toggle(
-        "Collapse sidebar",
-        |p| p.sidebar_collapsed,
-        Change::SidebarCollapsed,
-    );
-    f.toggle(
-        "Show library as a list",
-        |p| p.library_list_view,
-        Change::LibraryListView,
-    );
-    let name = /* tr */ "Now playing side panel";
-    let toggle = super::switch_control(s, "pref-side-panel", name, p.nowplaying_side_open)
-        .on_press(|s: &mut State| {
-            let open = !s.settings.nowplaying_side_open;
-            if s.send(Action::Queue(QueueAction::SidePanelOpen(open))) {
-                s.settings.nowplaying_side_open = open;
-            }
-        });
-    f.field(name, options().child(toggle), false);
-    if supports(Feature::GlobalHotkeys) {
-        f.heading("Keyboard shortcuts");
-        f.switch("Global hotkeys", p.hotkeys.is_some(), |p| {
-            Change::Hotkeys(p.hotkeys.is_none().then(super::editor::default_keys))
-        });
-        if p.hotkeys.is_some() {
-            for field in [Field::PlayPause, Field::Next, Field::Previous] {
-                f.edit(field);
-            }
-        }
-        f.toggle(
-            "Quick search from anywhere",
-            |p| p.quick_search,
-            Change::QuickSearch,
+    let text = s.preferences.drafts.text(Field::Colour);
+    let dirty = !text.is_empty() && text != code;
+    let drawn = if slider.held() {
+        Color::srgb(picked.0)
+    } else {
+        s.theme.accent
+    };
+    let as_is = drawn == Color::srgb(picked.0);
+    let told = if as_is {
+        f.tr("Drawn as picked.")
+    } else {
+        f.tr("Drawn a little differently here, so it stays readable.")
+    };
+    let seen = row()
+        .gap(10.)
+        .center_y()
+        .shrink()
+        .child(el().size(24., 24.).radius(12.).fill(drawn).a11y_hidden())
+        .child(
+            parts::words(&told, Type::SecondLine, f.look.ink2)
+                .shrink()
+                .min_w(0.),
         );
-        if p.quick_search {
-            f.edit(Field::QuickSearch);
-        }
-    }
-    f.heading("Display");
-    if supports(Feature::OwnTitleBar) {
-        f.choices(
-            "Title bar",
-            p.system_title_bar,
-            [(false, /* tr */ "Integrated"), (true, "System")],
-            |_, value| Change::SystemTitleBar(value),
-        );
-        #[cfg(target_os = "linux")]
-        if f.matches("Title bar") && p.system_title_bar != s.transport.settings.system_title_bar {
-            f.note(&s.tr("Restart featherplay to change the title bar."));
-        }
-    }
-    if supports(Feature::Backdrop) {
-        f.choices(
-            "Background",
-            p.backdrop,
-            [
-                (Backdrop::Solid, /* tr */ "Solid"),
-                (Backdrop::Mica, /* tr */ "Mica"),
-                (Backdrop::MicaAlt, /* tr */ "Mica Alt"),
-            ],
-            |_, v| Change::Backdrop(v),
-        );
-        #[cfg(all(windows, not(feature = "probe")))]
-        if f.matches("Background")
-            && let Some(message) = s.appearance.background_note(p)
-        {
-            f.note(&s.tr(message));
-        }
-    }
-    f.toggle("Frosted glass", |p| p.frosted_glass, Change::FrostedGlass);
-    f.choices(
-        "Draw with",
-        p.renderer,
-        [
-            (Renderer::Gpu, /* tr */ "Graphics card"),
-            (Renderer::Software, /* tr */ "Processor"),
-        ],
-        |_, v| Change::Renderer(v),
-    );
-    if !f.matches("Draw with") {
-        return;
-    }
-    #[cfg(not(feature = "probe"))]
-    if let Some(tier) = s.appearance.renderer() {
-        f.note(&s.tr(if tier.is_hardware() {
-            "Drawing with the graphics card"
+    let field = f
+        .field(Field::Colour, &f.tr("Colour code"), code, "")
+        .w(104.);
+    let typed = row()
+        .gap(8.)
+        .center_y()
+        .child(field)
+        .children(dirty.then(|| f.save(Field::Colour)));
+    col().w_full().pt(2.).gap(12.).child(line).child(
+        row()
+            .w_full()
+            .gap(16.)
+            .center_y()
+            .flex_wrap()
+            .child(typed)
+            .child(seen),
+    )
+}
+
+pub(super) fn zoom(f: &Form<'_>, e: &Entry) -> Row {
+    let now = f.s.settings.zoom;
+    let said = format!("{now}%");
+    let step = |s: &mut State, by: i32| {
+        let now = s.settings.zoom;
+        let next = if by < 0 {
+            Settings::ZOOMS.into_iter().rev().find(|&z| z < now)
         } else {
-            "Drawing with the processor"
-        }));
+            Settings::ZOOMS.into_iter().find(|&z| z > now)
+        };
+        if let Some(next) = next {
+            save(s, Change::Zoom(next));
+        }
+    };
+    let value = parts::say(&said, Type::Button, f.look.ink)
+        .role("status")
+        .label(&said)
+        .min_w(76.)
+        .align(Align::Center);
+    let goes = [
+        Settings::ZOOMS.first().is_some_and(|&z| z < now),
+        Settings::ZOOMS.last().is_some_and(|&z| z > now),
+    ];
+    let steps = f.steps(
+        &e.label(f.s),
+        &said,
+        value,
+        [/* tr */ "Zoom out", /* tr */ "Zoom in"],
+        goes,
+        step,
+    );
+    let mut row = Row::new(End::Beside, []);
+    if now != Settings::ZOOM {
+        let reset = f.word("pref-reset-Zoom", &f.tr("Reset"), |s: &mut State| {
+            save(s, Change::Zoom(Settings::ZOOM));
+        });
+        row.controls.push(reset);
     }
-    if let Some(renderer) = s.renderer.pending() {
-        f.note(&s.tr(match renderer {
+    row.controls.push(steps);
+    row
+}
+
+pub(super) fn side_panel(f: &Form<'_>, e: &Entry) -> Row {
+    f.switch(e, f.s.settings.nowplaying_side_open, |s: &mut State| {
+        let open = !s.settings.nowplaying_side_open;
+        if s.send(Action::Queue(QueueAction::SidePanelOpen(open))) {
+            s.settings.nowplaying_side_open = open;
+        }
+    })
+}
+
+pub(super) fn high_contrast(f: &Form<'_>, e: &Entry) -> Row {
+    f.switch(
+        e,
+        f.s.settings.colour_theme.high_contrast(),
+        |s: &mut State| {
+            let p = &s.settings;
+            let theme = if p.colour_theme.high_contrast() {
+                ColourTheme::Default
+            } else {
+                contrast(dark(p.theme, s.system_dark))
+            };
+            save(s, Change::ColourTheme(theme));
+        },
+    )
+}
+
+pub(super) fn title_bar(f: &Form<'_>, e: &Entry) -> Row {
+    let p = &f.s.settings;
+    let row = f.pick(
+        e,
+        p.system_title_bar,
+        [(false, "Integrated"), (true, "System")],
+        |_, v| Change::SystemTitleBar(v),
+    );
+    #[cfg(target_os = "linux")]
+    if p.system_title_bar != f.s.transport.settings.system_title_bar {
+        return row.text(f.tr("Restart featherplay to change the title bar."));
+    }
+    row
+}
+
+pub(super) fn background(f: &Form<'_>, e: &Entry) -> Row {
+    use featherplay_store::Backdrop;
+
+    let p = &f.s.settings;
+    let row = f.pick(
+        e,
+        p.backdrop,
+        [
+            (Backdrop::Solid, "Solid"),
+            (Backdrop::Mica, "Mica"),
+            (Backdrop::MicaAlt, "Mica Alt"),
+        ],
+        |_, v| Change::Backdrop(v),
+    );
+    #[cfg(all(windows, not(feature = "probe")))]
+    if let Some(why) = f.s.appearance.background_note(p) {
+        return row.under([f.note(&f.tr(why))]);
+    }
+    row
+}
+
+pub(super) fn draw_with(f: &Form<'_>, e: &Entry) -> Row {
+    let s = f.s;
+    let answers = [
+        (Renderer::Gpu, "Graphics card"),
+        (Renderer::Software, "Processor"),
+    ];
+    let answers = answers
+        .into_iter()
+        .map(|(value, label)| Answer::new(value, f.tr(label)))
+        .collect();
+    let row = f.answers(e, Some(s.settings.renderer), None, answers, |s, choice| {
+        crate::renderer::request(s, choice);
+    });
+    if let Some(next) = s.renderer.pending() {
+        return row.text(f.tr(match next {
             Renderer::Gpu => "Switching to the graphics card…",
             Renderer::Software => "Switching to the processor…",
         }));
-    } else if let Some(reason) = s.renderer.failure() {
-        f.note(&s.tr(reason));
     }
+    if let Some(why) = s.renderer.failure() {
+        return row.under([f.wrong(&f.tr(why))]);
+    }
+    #[cfg(not(feature = "probe"))]
+    if let Some(tier) = s.appearance.renderer()
+        && tier.is_hardware() != (s.settings.renderer == Renderer::Gpu)
+    {
+        return row.under([f.note(&f.tr(if tier.is_hardware() {
+            "Drawing with the graphics card"
+        } else {
+            "Drawing with the processor"
+        }))]);
+    }
+    row
 }
 
-pub(super) fn home(f: &mut Form<'_>) {
-    let p = &f.s.settings;
-    f.toggle("Shortcuts", |p| p.shortcuts, Change::Shortcuts);
-    if p.shortcuts {
-        f.toggle(
-            "Suggest from what you play",
-            |p| p.shortcut_suggestions,
-            Change::ShortcutSuggestions,
-        );
+#[cfg(test)]
+#[test]
+fn a_hue_survives_the_colour_it_is_kept_as() {
+    for degrees in 0..360 {
+        let degrees = degrees as f32;
+        assert!((hue(coloured(degrees)) - degrees).abs() < 1.);
     }
 }
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
 fn high_contrast_follows_appearance_and_the_opposite_card_changes_it() {
-    use super::save;
     use ColourTheme::{CatppuccinMocha, HighContrastDark, HighContrastLight};
     use ThemeMode::{Dark, Light, System};
 

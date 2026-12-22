@@ -1,0 +1,232 @@
+//! What friends see on Discord, from the same model that is sent there.
+
+use std::time::{Duration, SystemTime};
+
+use featherplay_controller::controller::now_playing;
+use featherplay_core::tr;
+use featherplay_integrations::{NowPlaying, discord};
+use featherplay_store::{DiscordOptions, DiscordStatusText};
+use rune::{El, col, el, row};
+
+use crate::State;
+use crate::preferences::form::Form;
+use crate::ui::look::Look;
+use crate::ui::motion;
+use crate::ui::parts;
+use crate::ui::tokens::{Type, radius};
+
+pub(super) const STATUS: &str = "discord-status";
+pub(super) const ACTIVITY: &str = "discord-activity";
+pub(super) const LINKS: &str = "discord-links";
+pub(super) const TIME: &str = "discord-time";
+pub(super) const BUTTON: &str = "discord-button";
+
+fn sample() -> NowPlaying {
+    NowPlaying {
+        track_id: Some("sample".into()),
+        title: tr!("Song title").into(),
+        artist: tr!("Artist").into(),
+        artist_id: Some("sample".into()),
+        album: Some(tr!("Album").into()),
+        album_id: None,
+        art_url: None,
+        playing: true,
+        position: Duration::from_secs(72),
+        duration: Some(Duration::from_secs(210)),
+        speed: 1.,
+    }
+}
+
+/// What the status says in a list of members.
+fn status(o: &DiscordOptions, card: &discord::Card) -> String {
+    let named = match card.status_text {
+        DiscordStatusText::App => None,
+        DiscordStatusText::Artist => card.state.as_deref(),
+        DiscordStatusText::Title => Some(card.details.as_str()),
+    };
+    match named {
+        Some(name) => tr!("Listening to {}", name),
+        None if o.valid_custom_app_id().is_some() => tr!("Listening to Custom app").into(),
+        None => tr!("Listening to featherplay").into(),
+    }
+}
+
+/// The option under the pointer lights the part it changes. The two share
+/// their hover, so no new view is needed for it.
+fn lit(look: &Look, part: &'static str, reach: f32, node: El) -> El {
+    let ground = el()
+        .w_full()
+        .h_full()
+        .radius(radius::FIELD)
+        .group_fill(look.tone);
+    let at = Some(-reach);
+    node.child(motion::row(
+        el().pin(at, at, at, at)
+            .hover_group_shared(part)
+            .hover_passes_below()
+            .child(ground)
+            .a11y_hidden(),
+    ))
+}
+
+fn clock(time: Duration) -> String {
+    let secs = time.as_secs();
+    if secs >= 3600 {
+        format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
+pub(in crate::preferences) fn view(f: &Form<'_>) -> El {
+    let (s, look): (&State, _) = (f.s, f.look);
+    let o = &s.settings.discord_options;
+    // Paused it shows what friends will see again on resume.
+    let track = s.current().map_or_else(sample, |track| {
+        now_playing(track, true, Duration::from_millis(s.position_ms))
+    });
+    let card = discord::card(&track, SystemTime::now(), o);
+    let line = |value: &str, style, colour, linked: bool| {
+        let word = parts::say(value, style, colour).help_when_truncated(value);
+        let line = linked.then(|| {
+            el().pin(Some(0.), None, Some(0.), Some(1.))
+                .h(1.)
+                .fill(look.rail)
+        });
+        col().max_w_full().child(word).children(line)
+    };
+    let small = |value: &str| parts::say(value, Type::SecondLine, look.ink2);
+    let mut song = lit(look, LINKS, 6., col().items_start()).child(line(
+        &card.details,
+        Type::RowTitle,
+        look.ink,
+        card.details_url.is_some(),
+    ));
+    if let Some(artist) = &card.state {
+        song = song.child(line(
+            artist,
+            Type::SecondLine,
+            look.ink2,
+            card.state_url.is_some(),
+        ));
+    }
+    let time = match (card.start, card.end, track.duration) {
+        (_, Some(_), Some(total)) => {
+            let done = (track.position.as_secs_f32() / total.as_secs_f32()).clamp(0., 1.);
+            let rail = el()
+                .grow(1.)
+                .h(4.)
+                .radius(2.)
+                .fill(look.rail)
+                .child(el().w_frac(done).h(4.).radius(2.).fill(look.ink));
+            Some(
+                row()
+                    .w_full()
+                    .gap(10.)
+                    .center_y()
+                    .child(parts::say(&clock(track.position), Type::Time, look.ink2))
+                    .child(rail)
+                    .child(parts::say(&clock(total), Type::Time, look.ink2)),
+            )
+        }
+        (Some(_), None, _) => {
+            let time = tr!("{} elapsed", clock(track.position));
+            Some(row().child(parts::say(&time, Type::Time, look.ink2)))
+        }
+        _ => None,
+    };
+    let words = col()
+        .grow(1.)
+        .flex_basis(0.)
+        .min_w(0.)
+        .gap(8.)
+        .child(song)
+        .children(time.map(|time| lit(look, TIME, 6., time)));
+    let cover = s
+        .current()
+        .map_or_else(|| s.image(None, 72.), |track| s.cover(track, 72.));
+    let heading = status(o, &card);
+    let activity = row().w_full().gap(14.).center_y().child(cover).child(words);
+    let mut face = lit(
+        look,
+        ACTIVITY,
+        0.,
+        col()
+            .w_full()
+            .padding(16.)
+            .radius(radius::SURFACE)
+            .fill(look.bar),
+    )
+    .key("pref-discord-preview")
+    .role("group")
+    .label(tr!("Discord preview"))
+    .gap(10.)
+    .child(lit(look, STATUS, 6., row().items_start()).child(small(&heading)))
+    .child(activity);
+    if let Some(edge) = look.edge {
+        face = face.border(1., edge);
+    }
+    if let Some((label, _)) = &card.button {
+        // A picture of the button. It cannot be pressed.
+        let face_of = row()
+            .w_full()
+            .h(32.)
+            .mt(4.)
+            .center()
+            .gap(8.)
+            .radius(16.)
+            .fill(look.tone);
+        face = face.child(lit(look, BUTTON, 0., face_of).child(parts::say(
+            label,
+            Type::Button,
+            look.ink,
+        )));
+    }
+    let mut under = Vec::new();
+    if card.button.is_some() {
+        under.push(f.note(tr!("Discord shows this button to others, not to you.")));
+    }
+    if s.current().is_none() {
+        under.push(f.note(tr!("Nothing is playing, so a sample song stands in.")));
+    }
+    col()
+        .w_full()
+        .pt(6.)
+        .pb(10.)
+        .gap(8.)
+        .child(parts::say(
+            tr!("Preview · how friends see you"),
+            Type::Label,
+            look.ink2,
+        ))
+        .child(face)
+        .children(under)
+}
+
+#[cfg(test)]
+#[test]
+fn the_card_uses_the_music_and_only_a_valid_custom_id() {
+    let mut options = DiscordOptions::default();
+    let mut track = sample();
+    track.title = "Evening".into();
+    track.artist = "Sample Artist".into();
+    for (choice, name) in [
+        (DiscordStatusText::Artist, "Sample Artist"),
+        (DiscordStatusText::Title, "Evening"),
+    ] {
+        options.status_text = choice;
+        let card = discord::card(&track, SystemTime::now(), &options);
+        assert_eq!(status(&options, &card), tr!("Listening to {}", name));
+        assert!(card.details_url.is_some() && card.state_url.is_some());
+    }
+    options.status_text = DiscordStatusText::App;
+    for (id, expected) in [
+        ("invalid", tr!("Listening to featherplay")),
+        ("123456789012345678", tr!("Listening to Custom app")),
+        ("", tr!("Listening to featherplay")),
+    ] {
+        options.custom_app_id = id.into();
+        let card = discord::card(&track, SystemTime::now(), &options);
+        assert_eq!(status(&options, &card), expected);
+    }
+}

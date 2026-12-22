@@ -5,7 +5,6 @@
 mod entrance;
 
 use featherplay_controller::controller::UiEvent;
-use featherplay_core::model::ArtistRef;
 use featherplay_store::ReduceMotion;
 use rune::tooling::{HeadlessScopeGuard, HeadlessStepperConfig, RgbaFrame};
 use rune::{Key, KeyEvent, Mods, WheelEvent};
@@ -30,8 +29,8 @@ const START: Start = Start {
     fault: Fault::None,
 };
 
-/// Settings with a paused song, and its lyrics loaded. The page lists blocked
-/// artists by name, so one of those can put any text on it.
+/// Settings with a paused song, and its lyrics loaded. What is wrong
+/// with a value stands under it, so that can put any text on the page.
 fn settings(marker: &str, start: Start) -> State {
     let mut s = crate::probe::start("still-settings", start.dark).unwrap();
     s.settings.reduce_motion = ReduceMotion::Off;
@@ -45,10 +44,7 @@ fn settings(marker: &str, start: Start) -> State {
         s.back();
     }
     assert_eq!(s.page, Page::Settings);
-    s.filters.artists.push(ArtistRef {
-        name: marker.to_owned(),
-        id: None,
-    });
+    preferences::preview_text(&mut s, marker.to_owned());
     s
 }
 

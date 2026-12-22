@@ -593,18 +593,10 @@ fn accessibility_controls_and_zoom_keys_update_the_view_and_request_saves() {
     press(&mut rt, Key::Text("accessibility".into()));
     let sent = actions(&mut rt, |rt| {
         rt.click_by_role("switch", &rt.state.tr("Mono"));
-        let increase = format!(
-            "{} {}, {}",
-            rt.state.tr("Increase"),
-            rt.state.tr("Balance"),
-            rt.state.tr("Centre")
-        );
-        rt.focus_by_role("button", &increase);
-        press(rt, Key::Enter);
-        let motion = format!("{}, {}", rt.state.tr("Reduce motion"), rt.state.tr("On"));
-        rt.click_by_role("button", &motion);
-        let zoom = format!("{}, {}", rt.state.tr("Zoom"), rt.state.tr("110%"));
-        rt.click_by_role("button", &zoom);
+        rt.focus_by_role("slider", &rt.state.tr("Balance"));
+        press(rt, Key::Right);
+        rt.click_by_role("radio", &rt.state.tr("On"));
+        rt.click_by_role("button", &rt.state.tr("Zoom in"));
         assert_eq!(rt.state.settings.zoom, 110);
         for (c, expected) in [('=', 120), ('0', 100)] {
             press(

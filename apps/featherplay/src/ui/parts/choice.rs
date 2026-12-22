@@ -128,6 +128,11 @@ pub(crate) fn field(
 
 /// The value a setting has now. It opens the list of the others.
 pub(crate) fn value(look: &Look, say: Say<'_>, now: &str, open: bool) -> El {
+    valued(look, say, None, now, open)
+}
+
+/// The same with a mark before it, such as the colours of a theme.
+pub(crate) fn valued(look: &Look, say: Say<'_>, mark: Option<El>, now: &str, open: bool) -> El {
     let live = say.live();
     let ink = if live { look.ink } else { look.ink3 };
     let mut base = target(look, say, false)
@@ -148,6 +153,7 @@ pub(crate) fn value(look: &Look, say: Say<'_>, now: &str, open: bool) -> El {
         base = felt(base, 0.97).hover_fill(look.tone_hover);
     }
     let base = base
+        .children(mark)
         .child(
             super::say(now, Type::Button, ink)
                 .shrink()

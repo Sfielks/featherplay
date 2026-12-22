@@ -4,9 +4,14 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::{Form, Page, State, Tab};
+use rune::El;
+
+use super::State;
+use super::form::{End, Form, Row};
+use super::table::Tab;
+use crate::Page;
 use featherplay_controller::{
-    controller::{Change, UiEvent},
+    controller::UiEvent,
     log, task,
     updates::{
         self, Banner, CheckError, Kind, Notice, Remote, Running, Stamp, Status, Trigger,
@@ -306,32 +311,29 @@ fn checked(status: &Status, now: u64) -> String {
     }
 }
 
-pub(super) fn controls(f: &mut Form<'_>, cx: &rune::Cx<State>) {
+/// Whether this copy can fetch its own updates.
+pub(super) fn downloads() -> bool {
+    updates::status().kind.downloads()
+}
+
+fn release(f: &Form<'_>, key: &str, label: &'static str, notes: bool) -> El {
+    f.pill(key, &f.tr(label), move |s: &mut State| {
+        open_release(s, notes);
+    })
+}
+
+/// What is known about a newer version, and what can be done with it.
+pub(super) fn row(f: &Form<'_>) -> Row {
     let s = f.s;
     let status = updates::status();
-    f.toggle(
-        "Check for updates",
-        |p| p.check_for_updates,
-        Change::CheckForUpdates,
-    );
-    if status.kind.downloads() && s.settings.check_for_updates {
-        f.toggle(
-            "Install updates automatically",
-            |p| p.install_updates,
-            Change::InstallUpdates,
-        );
-    }
-    if !f.matches("Check for updates") && !f.matches("Restart to update") {
-        return;
-    }
-    let Some(release) = status.stamp.newer(updates::CURRENT) else {
+    let Some(latest) = status.stamp.newer(updates::CURRENT) else {
         let now = updates::now_unix();
         // The player can be paused for the entire cooldown. Refresh the
         // relative time and enable the button without relying on player events.
         let stamp = &status.stamp;
         if stamp.answered > 0 && stamp.error.is_none() {
             let next_minute = now + 60 - now.saturating_sub(stamp.answered) % 60;
-            cx.wake_at_unix((next_minute * 1000) as i64);
+            f.cx.wake_at_unix((next_minute * 1000) as i64);
         }
         let retry = stamp
             .checked
@@ -340,37 +342,45 @@ pub(super) fn controls(f: &mut Form<'_>, cx: &rune::Cx<State>) {
         if retry > now
             && let Ok(ms) = i64::try_from(retry.saturating_mul(1000))
         {
-            cx.wake_at_unix(ms);
+            f.cx.wake_at_unix(ms);
         }
-        let line = checked(&status, now);
-        if !line.is_empty() {
-            f.note(&line);
-        }
-        if can_check(&status, now) {
+        let row = if can_check(&status, now) {
             let label = if status.stamp.error.is_some() {
                 "Try again"
             } else {
                 "Check for updates"
             };
-            f.action("pref-check-now", label, |s| {
+            f.press("pref-check-now", label, |s| {
                 check(s);
-            });
-        }
-        return;
+            })
+        } else {
+            Row::default()
+        };
+        return row.text(checked(&status, now));
     };
     let banner = status.banner(s.settings.install_updates);
-    f.note(&match banner {
-        Banner::Unverified => tr!("The update to {} couldn't be verified", release.version),
-        Banner::InstallFailed => tr!("The update to {} didn't install", release.version),
+    let out = match banner {
+        Banner::Unverified => tr!("The update to {} couldn't be verified", latest.version),
+        Banner::InstallFailed => tr!("The update to {} didn't install", latest.version),
         Banner::Ready | Banner::Install => {
-            tr!("featherplay {} is ready to install", release.version)
+            tr!("featherplay {} is ready to install", latest.version)
         }
-        _ => tr!("featherplay {} is out", release.version),
+        _ => tr!("featherplay {} is out", latest.version),
+    };
+    let mut row = Row::new(End::Beside, []).text(match banner {
+        Banner::Downloading => format!("{out}. {}", f.tr("Downloading the update…")),
+        Banner::Starting => format!("{out}. {}", f.tr("Starting the update…")),
+        Banner::DownloadFailed => format!("{out}. {}", f.tr("The download didn't finish.")),
+        _ => out,
     });
+    if !matches!(
+        banner,
+        Banner::None | Banner::Unverified | Banner::Starting | Banner::CannotInstall
+    ) {
+        row.controls
+            .push(release(f, "pref-release-notes", "What's new", true));
+    }
     match banner {
-        Banner::None => return,
-        Banner::Downloading => f.note(&s.tr("Downloading the update…")),
-        Banner::Starting => f.note(&s.tr("Starting the update…")),
         Banner::Ready | Banner::InstallFailed | Banner::Install | Banner::Handed => {
             if !status.running && !status.restarting {
                 let label = match banner {
@@ -378,54 +388,47 @@ pub(super) fn controls(f: &mut Form<'_>, cx: &rune::Cx<State>) {
                     Banner::InstallFailed => "Try again",
                     _ => "Install update",
                 };
-                f.action("pref-restart", label, |s| {
+                let install = f.pill("pref-restart", &f.tr(label), |s| {
                     restart(s);
                 });
+                row.controls.push(install);
             }
             if let Some((version, command)) = &s.preferences.update.command
-                && *version == release.version
+                && *version == latest.version
             {
-                f.note(&s.tr("The installer couldn't open the package."));
-                show_command(f, command);
+                row = row
+                    .under([f.wrong(&f.tr("The installer couldn't open the package."))])
+                    .under([show_command(f, command)]);
             }
         }
-        Banner::DownloadFailed => {
-            f.note(&s.tr("The download didn't finish."));
-            if !status.running {
-                f.action("pref-retry-download", "Try again", |s| {
-                    start(s, Trigger::Retry);
-                });
-            }
+        Banner::DownloadFailed if !status.running => {
+            let again = f.pill("pref-retry-download", &f.tr("Try again"), |s| {
+                start(s, Trigger::Retry);
+            });
+            row.controls.push(again);
         }
-        Banner::Scoop => show_command(f, "scoop update featherplay"),
+        Banner::Scoop => row = row.under([show_command(f, "scoop update featherplay")]),
         Banner::Get | Banner::CannotInstall | Banner::Unverified => {
-            f.action("pref-release", "Get it", |s| open_release(s, false));
+            row.controls
+                .push(release(f, "pref-release", "Get it", false));
         }
+        _ => {}
     }
-    if !matches!(
-        banner,
-        Banner::Unverified | Banner::Starting | Banner::CannotInstall
-    ) {
-        f.action("pref-release-notes", "What's new", |s| {
-            open_release(s, true)
-        });
-    }
+    row
 }
 
-fn show_command(f: &mut Form<'_>, command: &str) {
-    f.note(command);
-    let command = command.to_owned();
-    f.entries.push(
-        crate::ui::button(&f.s.theme, "pref-copy-command", &f.s.tr("Copy"), false)
-            .self_start()
-            .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.copy(command.clone())),
-    );
+fn show_command(f: &Form<'_>, command: &str) -> El {
+    let copied = command.to_owned();
+    let copy = f
+        .pill("pref-copy-command", &f.tr("Copy"), |_| {})
+        .on_press(move |_: &mut State, tx: &mut rune::Tx| tx.copy(copied.clone()));
+    super::about::command(f, command, copy)
 }
 
 #[cfg(feature = "perf-harness")]
 pub(crate) fn perf_about(s: &mut State) {
     s.navigate(Page::Settings);
-    s.preferences.editor = None;
+    s.preferences.open = None;
     s.preferences.tab = Tab::About;
     s.preferences.search = rune::TextEdit::new(s.tr("About"));
 }

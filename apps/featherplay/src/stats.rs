@@ -18,7 +18,7 @@ use format::{count, plays};
 
 pub(crate) use format::date;
 pub(crate) use page::view;
-pub(crate) use settings::{event, settings, warm};
+pub(crate) use settings::{busy, clear, event, past, toggle, warm};
 pub(crate) use tops::{activate, top_song};
 
 #[derive(Default)]
@@ -51,7 +51,6 @@ pub(crate) fn reset(s: &mut State) {
     // and the single in-flight job, including the lock against concurrent clear.
     s.stats.invalidate();
     s.stats.photos = tops::Photos::default();
-    s.stats.past.confirm = false;
 }
 
 #[cfg(not(feature = "probe"))]
@@ -70,7 +69,6 @@ pub(crate) fn uncovered(s: &mut State) {
 
 pub(crate) fn enter(s: &mut State) {
     s.stats.invalidate();
-    s.stats.past.confirm = false;
     if !s.settings.keep_listening_stats || s.stats.past.removing {
         return;
     }

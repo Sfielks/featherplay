@@ -85,7 +85,7 @@ fn visible(s: &State) -> Option<&Arc<Problem>> {
         || menus::visible(s)
         || account::pending(s)
         || s.page == Page::Account
-        || s.preferences.editor.is_some()
+        || s.preferences.editing()
         || s.toast.is_some()
     {
         return None;
@@ -184,7 +184,7 @@ pub(crate) fn overlay(s: &State, width: f32, _height: f32, above: f32) -> Option
     let primary = problem.clone();
     let close = problem.clone();
     let source = s.source();
-    let mut actions = super::options().child(
+    let mut actions = row().flex_wrap().gap(6.).center_y().child(
         ui::button(t, "recovery-action", action, true).on_press(move |s: &mut State| {
             if (matches!(primary.as_ref(), Problem::Lastfm) || same_account(s, &source))
                 && primary.dismiss(s)

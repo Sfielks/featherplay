@@ -1,132 +1,18 @@
+//! How it sounds and where it plays: the bands, the balance and the devices.
+
 use featherplay_controller::controller::{Action, Change};
-use featherplay_store::{Equalizer, Loudness, Settings, SkipSilence, StreamingQuality};
-use rune::row;
+use featherplay_core::model::ArtistRef;
+use featherplay_core::{tr, trn};
+use featherplay_store::{Equalizer, Settings};
+use rune::{Align, El, GrowthSpec, Tx, col, el, row};
 
-use super::{Form, State, options, save};
+use super::form::{Answer, End, Form, Row};
+use super::table::Entry;
+use super::{Open, State, save};
 use crate::controls;
-use crate::ui::{body, button};
-
-pub(super) fn playback(f: &mut Form<'_>) {
-    let s = f.s;
-    let p = &s.settings;
-    f.heading("What plays");
-    f.toggle(
-        "Prefer song versions",
-        |p| p.prefer_song_versions,
-        Change::PreferSongVersions,
-    );
-    f.toggle(
-        "Autoplay similar songs when a list ends",
-        |p| p.autoplay,
-        Change::Autoplay,
-    );
-    f.toggle(
-        "Skip non-music in radio",
-        |p| p.skip_non_music_in_radio,
-        Change::SkipNonMusicInRadio,
-    );
-    if !cfg!(feature = "probe") && (f.matches("Skip non-music parts") || f.matches("SponsorBlock"))
-    {
-        f.toggle("SponsorBlock", |p| p.sponsorblock, Change::Sponsorblock);
-    }
-    f.toggle(
-        "Skip songs I've disliked",
-        |p| p.skip_disliked,
-        Change::SkipDisliked,
-    );
-    f.toggle(
-        "Skip explicit songs",
-        |p| p.skip_explicit,
-        Change::SkipExplicit,
-    );
-    if f.matches("Blocked artists") {
-        f.entries
-            .push(crate::ui::title(&s.theme, &s.tr("Blocked artists"), 16.));
-        if s.filters.artists.is_empty() {
-            f.note(&s.tr("None yet. Block an artist from a song's menu or the artist's page."));
-        }
-        for (i, artist) in s.filters.artists.iter().enumerate().rev() {
-            let artist = artist.clone();
-            f.entries.push(
-                row()
-                    .gap(10.)
-                    .center_y()
-                    .child(
-                        body(&s.theme, &artist.name)
-                            .grow(1.)
-                            .max_lines(0)
-                            .wrap_anywhere(),
-                    )
-                    .child(
-                        button(
-                            &s.theme,
-                            &format!("pref-unblock-{i}"),
-                            &s.tr("Unblock"),
-                            false,
-                        )
-                        .label(format!("{}, {}", s.tr("Unblock artist"), artist.name))
-                        .on_press(move |s: &mut State| {
-                            if s.filters.blocks(&artist) {
-                                s.send(Action::BlockArtist(artist.clone(), false));
-                            }
-                        }),
-                    ),
-            );
-        }
-    }
-    f.heading("Between songs");
-    f.choices(
-        "Skip silence",
-        p.skip_silence,
-        [
-            (SkipSilence::Off, "Off"),
-            (SkipSilence::StartAndEnd, "Start and end"),
-            (SkipSilence::Everywhere, "Everywhere"),
-        ],
-        |_, v| Change::SkipSilence(v),
-    );
-    f.choices(
-        "Crossfade",
-        p.crossfade,
-        Settings::CROSSFADES
-            .into_iter()
-            .zip(["Off", "2 s", "5 s", "8 s", "12 s"]),
-        |_, v| Change::Crossfade(v),
-    );
-    if p.crossfade > 0 {
-        f.toggle("Fade on skip", |p| p.fade_on_skip, Change::FadeOnSkip);
-    }
-    f.finish_group();
-    f.toggle("Sleep timer", |p| p.sleep_timer, Change::SleepTimer);
-    if p.sleep_timer {
-        f.choices(
-            "Fade out",
-            p.sleep_fade,
-            Settings::SLEEP_FADES
-                .into_iter()
-                .zip(["No fade", "10 s", "20 s", "30 s"]),
-            |_, v| Change::SleepFade(v),
-        );
-    }
-    f.heading("Speed and volume");
-    f.choices(
-        "Playback speed",
-        p.playback_speed,
-        Settings::SPEEDS
-            .into_iter()
-            .zip(["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"]),
-        |_, v| Change::PlaybackSpeed(v),
-    );
-    f.choices(
-        "Volume step",
-        p.volume_step,
-        Settings::VOLUME_STEPS
-            .into_iter()
-            .zip(["1%", "2%", "5%", "10%"]),
-        |_, v| Change::VolumeStep(v),
-    );
-    super::services::connection(f);
-}
+use crate::ui::parts::slide::{Kind, Range, Shown, Slid, Slide, slide};
+use crate::ui::parts::{self, Inks, Say, choice};
+use crate::ui::tokens::Type;
 
 pub(super) fn scan(s: &mut State) {
     if cfg!(feature = "probe") || s.preferences.scanning {
@@ -143,62 +29,73 @@ pub(super) fn scan(s: &mut State) {
     });
 }
 
-fn output(f: &mut Form<'_>) {
-    let s = f.s;
-    let t = &s.theme;
-    let selected = s.settings.output_device.as_deref();
-    let active = controls::active_speaker(s);
-    let mut list = options().child(
-        button(
-            t,
-            "pref-default-device",
-            &s.tr("System default"),
-            active.is_none() && selected.is_none(),
-        )
-        .on_press(|s: &mut State| controls::pick_device(s, None)),
-    );
-    for (i, device) in super::devices(s).iter().enumerate() {
-        let id = device.id.clone();
-        list = list.child(
-            button(
-                t,
-                &format!("pref-device-{i}"),
-                &device.name,
-                active.is_none() && selected == Some(id.as_str()),
-            )
-            .help(device.name.clone())
-            .on_press(move |s: &mut State| controls::pick_device(s, Some(id.clone()))),
-        );
-    }
-    for (i, speaker) in controls::network_speakers(s).iter().enumerate() {
-        let id = speaker.id.clone();
-        let label = format!("{} · {}", speaker.name, s.tr("Network speaker"));
-        list = list.child(
-            button(
-                t,
-                &format!("pref-speaker-{i}"),
-                &label,
-                active == Some(id.as_str()),
-            )
-            .on_press(move |s: &mut State| controls::pick_speaker(s, &id)),
-        );
-    }
-    if s.preferences.scanning {
-        list = list.child(body(t, &s.tr("Searching…")));
-    } else {
-        list =
-            list.child(button(t, "pref-devices-refresh", &s.tr("Refresh"), false).on_press(scan));
-    }
-    f.field("Output device", list, true);
-    if active.is_none()
-        && let Some(id) = selected
-        && !super::devices(s).iter().any(|d| d.id == id)
-    {
-        f.note(id);
-    }
+#[derive(Clone, PartialEq)]
+enum Output {
+    Pc(Option<String>),
+    Speaker(String),
 }
 
-fn preset(p: &Settings, value: Equalizer) -> Change {
+pub(super) fn output(f: &Form<'_>, e: &Entry) -> Row {
+    let s = f.s;
+    let selected = s.settings.output_device.as_deref();
+    let speaker = controls::active_speaker(s);
+    let devices = super::devices(s);
+    let mut answers = vec![Answer {
+        head: Some(f.tr("This PC")),
+        ..Answer::new(Output::Pc(None), f.tr("System default"))
+    }];
+    answers.extend(
+        devices
+            .iter()
+            .map(|d| Answer::new(Output::Pc(Some(d.id.clone())), d.name.clone())),
+    );
+    let gone = selected.filter(|id| !devices.iter().any(|d| d.id == *id));
+    if let Some(id) = gone {
+        answers.push(Answer {
+            small: f.tr("Not connected"),
+            ..Answer::new(Output::Pc(Some(id.to_owned())), id.to_owned())
+        });
+    }
+    for (i, speaker) in controls::network_speakers(s).iter().enumerate() {
+        answers.push(Answer {
+            head: (i == 0).then(|| f.tr("On your network")),
+            ..Answer::new(Output::Speaker(speaker.id.clone()), speaker.name.clone())
+        });
+    }
+    let now = match speaker {
+        Some(id) => Output::Speaker(id.to_owned()),
+        None => Output::Pc(selected.map(str::to_owned)),
+    };
+    // A list also when there are three of them: names of devices are long.
+    let said = answers
+        .iter()
+        .find(|a| a.value == now)
+        .map_or_else(|| f.tr("System default"), |a| a.label.clone());
+    let mut row = f.answers(
+        e,
+        Some(now),
+        Some(said),
+        answers,
+        |s, output| match output {
+            Output::Pc(id) => controls::pick_device(s, id),
+            Output::Speaker(id) => controls::pick_speaker(s, &id),
+        },
+    );
+    if s.preferences.scanning {
+        row.text = Some(f.tr("Searching…"));
+    } else {
+        if gone.is_some() && speaker.is_none() {
+            row.text = Some(
+                f.tr("Not connected now. Playback moves to the system default until it's back."),
+            );
+        }
+        let refresh = f.word("pref-devices-refresh", &f.tr("Refresh"), scan);
+        row.controls.insert(0, refresh);
+    }
+    row
+}
+
+pub(super) fn preset(p: &Settings, value: Equalizer) -> Change {
     let mut bands = p.equalizer_bands;
     // The first edit starts at the audible preset. Later edits keep the custom curve.
     if value == Equalizer::Custom && bands == [0; 5] {
@@ -207,6 +104,7 @@ fn preset(p: &Settings, value: Equalizer) -> Change {
     Change::Equalizer(value, bands)
 }
 
+/// A setting with nothing in its middle, and as much to either side.
 #[derive(Clone, Copy)]
 enum Level {
     Band(usize),
@@ -214,135 +112,281 @@ enum Level {
 }
 
 impl Level {
-    fn step(self, p: &Settings, delta: i8) -> Option<Change> {
-        let adjust = |n: i8, max: i8| {
-            if delta == 0 {
-                0
-            } else {
-                n.saturating_add(delta).clamp(-max, max)
-            }
-        };
+    fn most(self) -> i8 {
         match self {
-            Self::Balance => Some(Change::Balance(adjust(p.balance, Settings::BALANCE_MAX))),
+            Self::Band(_) => Equalizer::MAX_DB,
+            Self::Balance => Settings::BALANCE_MAX,
+        }
+    }
+
+    fn now(self, p: &Settings) -> i8 {
+        match self {
+            Self::Band(i) => p.equalizer_bands[i],
+            Self::Balance => p.balance,
+        }
+    }
+
+    fn set(self, p: &Settings, value: i8) -> Option<Change> {
+        let value = value.clamp(-self.most(), self.most());
+        match self {
+            Self::Balance => Some(Change::Balance(value)),
             Self::Band(i) if p.equalizer == Equalizer::Custom => {
                 let mut bands = p.equalizer_bands;
-                let slot = bands.get_mut(i)?;
-                *slot = adjust(*slot, Equalizer::MAX_DB);
+                *bands.get_mut(i)? = value;
                 Some(Change::Equalizer(p.equalizer, bands))
             }
             _ => None,
         }
     }
 
-    fn show(self, f: &mut Form<'_>, name: &'static str, value: String) {
-        let s = f.s;
-        let mut controls = options();
-        for (delta, label, action) in [
-            (-1, "−", /* tr */ "Decrease"),
-            (0, value.as_str(), "Reset"),
-            (1, "+", /* tr */ "Increase"),
-        ] {
-            controls = controls.child(
-                button(&s.theme, &format!("pref-{name}-{delta}"), label, false)
-                    .label(format!("{} {}, {value}", s.tr(action), s.tr(name)))
-                    .help(s.tr(action))
-                    .on_press(move |s: &mut State| {
-                        if let Some(change) = self.step(&s.settings, delta) {
-                            save(s, change);
-                        }
-                    }),
-            );
+    fn at(self, value: i8) -> f32 {
+        (f32::from(value) / f32::from(self.most()) + 1.) * 0.5
+    }
+
+    /// The nearest step. The middle holds a little.
+    fn value(self, at: f32) -> i8 {
+        let value = (at * 2. - 1.) * f32::from(self.most());
+        if value.abs() < 0.7 {
+            0
+        } else {
+            value.round() as i8
         }
-        f.field(name, controls, false);
+    }
+
+    fn slid(self, s: &mut State, slid: Slid, tx: &mut Tx) {
+        let now = self.now(&s.settings);
+        let next = match slid {
+            Slid::Release(at) => self.value(at),
+            Slid::Step(by) => now.saturating_add(by.clamp(-24, 24) as i8),
+            Slid::End(true) => self.most(),
+            Slid::End(false) => -self.most(),
+            Slid::To(at) => {
+                // Its number stands beside it, and changes in steps.
+                let value = self.value(at).into();
+                if s.preferences.slides.said.replace(value) == value {
+                    tx.live_only();
+                }
+                return;
+            }
+            Slid::Grab | Slid::Cancel => return,
+        };
+        if next != now
+            && let Some(change) = self.set(&s.settings, next)
+        {
+            save(s, change);
+        }
+    }
+
+    /// Where it stands, also while it is held.
+    fn follow(self, s: &State, slide: &Slide) -> i8 {
+        if slide.held() {
+            return self.value(slide.at());
+        }
+        let now = self.now(&s.settings);
+        slide.set(self.at(now), &[]);
+        now
     }
 }
 
-pub(super) fn sound(f: &mut Form<'_>) {
-    let s = f.s;
-    let p = &s.settings;
-    f.heading("How it sounds");
-    f.toggle(
-        "Match song volumes",
-        |p| p.match_volumes,
-        Change::MatchVolumes,
-    );
-    f.choices(
-        "Even out loudness",
-        p.loudness,
-        [
-            (Loudness::Off, "Off"),
-            (Loudness::Light, "Light"),
-            (Loudness::Strong, "Strong"),
-        ],
-        |_, v| Change::Loudness(v),
-    );
-    f.choices(
-        "Equalizer",
-        p.equalizer,
-        Equalizer::ALL
-            .into_iter()
-            .zip(["Off", "Bass", "Treble", "Vocal", "Custom…"]),
-        preset,
-    );
-    if p.equalizer == Equalizer::Custom {
-        for (i, label) in ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"]
-            .into_iter()
-            .enumerate()
-        {
-            Level::Band(i).show(f, label, format!("{:+} dB", p.equalizer_bands[i]));
-        }
-        if f.matches("Equalizer") {
-            f.entries.push(options().child(
-                button(&s.theme, "pref-reset-eq", &s.tr("Reset"), false).on_press(
-                    |s: &mut State| {
-                        save(s, Change::Equalizer(Equalizer::Off, [0; 5]));
-                    },
-                ),
-            ));
-        }
+/// The sliders of the page.
+#[derive(Default)]
+pub(super) struct Slides {
+    balance: Slide,
+    bands: [Slide; 5],
+    pub hue: Slide,
+    /// The step that the one in the hand was last drawn at.
+    pub said: std::cell::Cell<i32>,
+}
+
+const BANDS: [&str; 5] = ["60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz"];
+
+fn band<const I: usize>(f: &Form<'_>) -> El {
+    let look = f.look;
+    let slider = &f.s.preferences.slides.bands[I];
+    let level = Level::Band(I);
+    let now = level.follow(f.s, slider);
+    let (key, name) = (format!("pref-{}", BANDS[I]), f.tr(BANDS[I]));
+    let said = match now {
+        0 => "0".to_owned(),
+        1.. => format!("+{now}"),
+        _ => format!("−{}", now.unsigned_abs()),
+    };
+    let range = Range {
+        now: now.into(),
+        end: level.most().into(),
+        step: 1.,
+        said: &format!("{said} dB"),
+    };
+    let shown = Shown {
+        still: f.still,
+        ..Shown::default()
+    };
+    col()
+        .w(44.)
+        .gap(4.)
+        .items_center()
+        .child(parts::say(&said, Type::Button, look.ink))
+        .child(slide(
+            look,
+            Inks::plain(look),
+            Kind::Band,
+            Say::new(&key, &name),
+            124.,
+            range,
+            slider,
+            shown,
+            |s: &mut State| &mut s.preferences.slides.bands[I],
+            |s: &mut State, slid, tx| Level::Band(I).slid(s, slid, tx),
+        ))
+        .child(parts::say(&name, Type::Time, look.ink2))
+}
+
+pub(super) fn bands(f: &Form<'_>) -> El {
+    let side = col()
+        .gap(12.)
+        .items_start()
+        .child(f.note(
+            &f.tr("Decibels. Boosts turn the overall level down a little, so nothing distorts."),
+        ))
+        .child(f.pill("pref-reset-eq", &f.tr("Reset"), |s: &mut State| {
+            save(s, Change::Equalizer(Equalizer::Custom, [0; 5]));
+        }));
+    let all = row()
+        .role("group")
+        .label(f.tr("Equalizer"))
+        .gap(14.)
+        .children([
+            band::<0>(f),
+            band::<1>(f),
+            band::<2>(f),
+            band::<3>(f),
+            band::<4>(f),
+        ]);
+    if f.col < 500. {
+        col().w_full().gap(12.).child(all).child(side)
+    } else {
+        row()
+            .w_full()
+            .gap(22.)
+            .items_start()
+            .child(all)
+            .child(side.grow(1.).flex_basis(0.).pt(22.))
     }
-    f.toggle("Mono", |p| p.mono, Change::Mono);
-    Level::Balance.show(
-        f,
-        "Balance",
-        match p.balance.cmp(&0) {
-            std::cmp::Ordering::Less => format!("{} {}", s.tr("Left"), p.balance.unsigned_abs()),
-            std::cmp::Ordering::Equal => s.tr("Centre"),
-            std::cmp::Ordering::Greater => format!("{} {}", s.tr("Right"), p.balance),
-        },
+}
+
+pub(super) fn balance(f: &Form<'_>, e: &Entry) -> Row {
+    let slider = &f.s.preferences.slides.balance;
+    let now = Level::Balance.follow(f.s, slider);
+    let share = u32::from(now.unsigned_abs()) * 100 / Settings::BALANCE_MAX as u32;
+    let said = match now {
+        0 => f.tr("Centre"),
+        1.. => tr!("{}% right", share),
+        _ => tr!("{}% left", share),
+    };
+    let key = format!("pref-{}", e.name);
+    let label = e.label(f.s);
+    let range = Range {
+        now: now.into(),
+        end: Settings::BALANCE_MAX.into(),
+        step: 1.,
+        said: &said,
+    };
+    let shown = Shown {
+        still: f.still,
+        ..Shown::default()
+    };
+    let slider = slide(
+        f.look,
+        Inks::plain(f.look),
+        Kind::Sides,
+        Say::new(&key, &label),
+        148.,
+        range,
+        slider,
+        shown,
+        |s: &mut State| &mut s.preferences.slides.balance,
+        |s: &mut State, slid, tx| Level::Balance.slid(s, slid, tx),
     );
-    f.heading("Where it plays");
-    f.choices(
-        "Streaming quality",
-        p.streaming_quality,
-        [
-            (StreamingQuality::High, "High"),
-            (StreamingQuality::Standard, "Standard"),
-        ],
-        |_, v| Change::StreamingQuality(v),
-    );
-    if !cfg!(feature = "probe") {
-        if f.matches("Output device") {
-            output(f);
-        }
-        f.toggle(
-            "Keep playing when the output device changes",
-            |p| p.keep_playing_on_output_device_change,
-            Change::KeepPlayingOnOutputDeviceChange,
-        );
-        f.toggle(
-            "Find speakers on the network",
-            |p| p.find_speakers,
-            Change::FindSpeakers,
-        );
-        if p.find_speakers {
-            f.toggle(
-                "Keep the PC awake while playing on a speaker",
-                |p| p.keep_awake_on_speaker,
-                Change::KeepAwakeOnSpeaker,
-            );
-        }
+    let word = parts::say(&said, Type::Button, f.look.ink)
+        .min_w(62.)
+        .align(Align::End);
+    Row::new(End::Beside, [word, slider])
+}
+
+const ARTIST: f32 = 44.;
+
+pub(super) fn blocked(f: &Form<'_>, e: &Entry) -> Row {
+    let artists = &f.s.filters.artists;
+    if artists.is_empty() {
+        return Row::default()
+            .text(f.tr("None yet. Block an artist from a song's menu or the artist's page."));
     }
+    let n = artists.len();
+    let count = trn!("{n} artist" | "{n} artists" % n);
+    let open = f.s.preferences.open == Some(Open::Blocked);
+    let (key, label) = (format!("pref-{}", e.name), e.label(f.s));
+    let fold = choice::value(f.look, Say::new(&key, &label), &count, open)
+        .role("button")
+        .on_press(move |s: &mut State| {
+            s.preferences.open = (!open).then_some(Open::Blocked);
+        });
+    let list = open.then(|| {
+        // The newest first.
+        let nth = |s: &State, i: usize| -> Option<ArtistRef> {
+            let all = &s.filters.artists;
+            all.len()
+                .checked_sub(i + 1)
+                .and_then(|i| all.get(i))
+                .cloned()
+        };
+        col()
+            .key("pref-blocked")
+            .role("list")
+            .label(&label)
+            .w_full()
+            .growth(GrowthSpec::default())
+            .virtual_rows(
+                n,
+                ARTIST,
+                move |s: &State, i| {
+                    nth(s, i)
+                        .map_or_else(String::new, |a| {
+                            format!("pref-blocked-{:?}-{}", a.id, a.name)
+                        })
+                        .into()
+                },
+                move |s: &State, i| nth(s, i).map_or_else(el, |a| artist(s, a)),
+            )
+    });
+    Row::new(End::Beside, [fold]).under(list)
+}
+
+fn artist(s: &State, artist: ArtistRef) -> El {
+    let look = &s.look;
+    let label = format!("{}, {}", s.tr("Unblock artist"), artist.name);
+    let key = format!("pref-unblock-{:?}-{}", artist.id, artist.name);
+    let name = s.tr("Unblock");
+    row()
+        .role("listitem")
+        .w_full()
+        .h(ARTIST)
+        .gap(12.)
+        .center_y()
+        .child(
+            parts::say(&artist.name, Type::Text, look.ink)
+                .grow(1.)
+                .flex_basis(0.)
+                .help_when_truncated(&artist.name),
+        )
+        .child(
+            parts::button::words(Inks::plain(look), look, Say::new(&key, &name), false)
+                .label(label)
+                .on_press(move |s: &mut State| {
+                    if s.filters.blocks(&artist) {
+                        s.send(Action::BlockArtist(artist.clone(), false));
+                    }
+                }),
+        )
 }
 
 #[cfg(test)]
@@ -357,16 +401,20 @@ mod tests {
         };
         preset(&p, Equalizer::Custom).apply(&mut p);
         assert_eq!(p.equalizer_bands, [8, 0, 0, 0, 0]);
-        for delta in [1, -1] {
+        for by in [1, -1] {
             for _ in 0..30 {
-                Level::Band(0).step(&p, delta).unwrap().apply(&mut p);
-                Level::Balance.step(&p, delta).unwrap().apply(&mut p);
+                for level in [Level::Band(0), Level::Balance] {
+                    let next = level.now(&p) + by;
+                    level.set(&p, next).unwrap().apply(&mut p);
+                    let now = level.now(&p);
+                    assert_eq!(level.value(level.at(now)), now);
+                }
             }
-            assert_eq!(p.balance, delta * Settings::BALANCE_MAX);
-            assert_eq!(p.equalizer_bands, [delta * Equalizer::MAX_DB, 0, 0, 0, 0]);
+            assert_eq!(p.balance, by * Settings::BALANCE_MAX);
+            assert_eq!(p.equalizer_bands, [by * Equalizer::MAX_DB, 0, 0, 0, 0]);
         }
         preset(&p, Equalizer::Off).apply(&mut p);
-        assert!(Level::Band(0).step(&p, 1).is_none());
+        assert!(Level::Band(0).set(&p, 1).is_none());
         preset(&p, Equalizer::Custom).apply(&mut p);
         assert_eq!(p.equalizer_bands[0], -Equalizer::MAX_DB);
     }

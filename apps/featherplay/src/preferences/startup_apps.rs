@@ -3,9 +3,10 @@
 use featherplay_controller::task;
 use featherplay_platform::autostart::{Autostart, launch_path};
 
-use super::{Form, State, options};
+use super::State;
+use super::form::{Form, Row};
+use super::table::Entry;
 
-#[derive(Default)]
 pub(super) struct Entries {
     busy: bool,
     pub(super) login: Option<bool>,
@@ -13,8 +14,20 @@ pub(super) struct Entries {
     menu: Option<featherplay_platform::app_menu::State>,
 }
 
+impl Default for Entries {
+    fn default() -> Self {
+        Self {
+            busy: false,
+            // The probe has no desktop to ask, and shows it turned on.
+            login: cfg!(feature = "probe").then_some(true),
+            #[cfg(target_os = "linux")]
+            menu: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
-enum Entry {
+enum Which {
     Login,
     #[cfg(target_os = "linux")]
     Menu,
@@ -24,8 +37,11 @@ pub(super) fn refresh(s: &mut State) {
     request(s, None);
 }
 
-fn request(s: &mut State, change: Option<(Entry, bool)>) {
-    if s.preferences.startup_apps.busy || s.transport.catalog.fixtures().is_some() {
+fn request(s: &mut State, change: Option<(Which, bool)>) {
+    if cfg!(feature = "probe")
+        || s.preferences.startup_apps.busy
+        || s.transport.catalog.fixtures().is_some()
+    {
         return;
     }
     s.preferences.startup_apps.busy = true;
@@ -33,7 +49,7 @@ fn request(s: &mut State, change: Option<(Entry, bool)>) {
     task::blocking_detached(&s.transport.runtime, move || {
         let mut failed = false;
         let login = Autostart::for_user().ok().map(|app| {
-            if let Some((Entry::Login, on)) = change {
+            if let Some((Which::Login, on)) = change {
                 failed = if on {
                     launch_path().and_then(|path| app.enable(&path))
                 } else {
@@ -43,14 +59,14 @@ fn request(s: &mut State, change: Option<(Entry, bool)>) {
             }
             app.state().on()
         });
-        if matches!(change, Some((Entry::Login, _))) && login.is_none() {
+        if matches!(change, Some((Which::Login, _))) && login.is_none() {
             failed = true;
         }
         #[cfg(target_os = "linux")]
         let menu = featherplay_platform::installer::running_appimage().and_then(|(image, dir)| {
             use featherplay_platform::app_menu::{AppMenu, State};
             let menu = AppMenu::for_user().ok()?;
-            if let Some((Entry::Menu, on)) = change
+            if let Some((Which::Menu, on)) = change
                 && !matches!(menu.state(&image), State::ByOtherApp(_))
             {
                 failed = if on {
@@ -63,7 +79,7 @@ fn request(s: &mut State, change: Option<(Entry, bool)>) {
             Some(menu.state(&image))
         });
         #[cfg(target_os = "linux")]
-        if matches!(change, Some((Entry::Menu, _))) && menu.is_none() {
+        if matches!(change, Some((Which::Menu, _))) && menu.is_none() {
             failed = true;
         }
         post.send(move |s: &mut State| {
@@ -80,42 +96,50 @@ fn request(s: &mut State, change: Option<(Entry, bool)>) {
     });
 }
 
-fn toggle(f: &mut Form<'_>, entry: Entry, name: &'static str, on: bool) {
-    let s = f.s;
-    let control = super::switch_control(s, &format!("pref-{name}"), name, on)
-        .on_press(move |s: &mut State| request(s, Some((entry, !on))));
-    f.field(name, options().child(control), false);
+/// Whether it starts with the desktop, once the desktop has said so.
+pub(super) fn at_login(s: &State) -> Option<bool> {
+    s.preferences.startup_apps.login
 }
 
-pub(super) fn controls(f: &mut Form<'_>) {
-    if f.s.transport.catalog.fixtures().is_some() {
-        return;
+#[cfg(not(target_os = "linux"))]
+pub(super) fn menu_shown(_: &State) -> bool {
+    false
+}
+
+/// Only an AppImage puts itself there.
+#[cfg(target_os = "linux")]
+pub(super) fn menu_shown(s: &State) -> bool {
+    s.preferences.startup_apps.menu.is_some()
+}
+
+pub(super) fn login(f: &Form<'_>, e: &Entry) -> Row {
+    match at_login(f.s) {
+        Some(on) => f.switch(e, on, move |s: &mut State| {
+            request(s, Some((Which::Login, !on)));
+        }),
+        None if f.s.preferences.startup_apps.busy => f.quiet(&f.tr("Checking…")),
+        None => f.press("pref-refresh-login", "Check startup settings", refresh),
     }
-    let entries = &f.s.preferences.startup_apps;
-    let label = if cfg!(windows) {
-        "Start when you sign in to Windows"
-    } else {
-        "Start when you log in"
-    };
-    if let Some(on) = entries.login {
-        toggle(f, Entry::Login, label, on);
-    } else if !entries.busy && f.matches(label) {
-        f.action(
-            "pref-refresh-login",
-            /* tr */ "Check startup settings",
-            refresh,
-        );
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(menu) = &entries.menu
-        && f.matches("Show in the app menu")
-    {
-        use featherplay_platform::app_menu::State;
-        match menu {
-            State::ByOtherApp(_) => f.note(&f.s.tr("Another app manages this app menu entry.")),
-            State::On | State::Off => {
-                toggle(f, Entry::Menu, "Show in the app menu", *menu == State::On)
-            }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn menu(_: &Form<'_>, _: &Entry) -> Row {
+    Row::default()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn menu(f: &Form<'_>, e: &Entry) -> Row {
+    use featherplay_platform::app_menu::State as Menu;
+
+    match f.s.preferences.startup_apps.menu {
+        Some(Menu::ByOtherApp(_)) => f
+            .quiet(&f.tr("Unavailable"))
+            .text(f.tr("Another app manages this app menu entry.")),
+        ref menu => {
+            let on = matches!(menu, Some(Menu::On));
+            f.switch(e, on, move |s: &mut State| {
+                request(s, Some((Which::Menu, !on)));
+            })
         }
     }
 }
