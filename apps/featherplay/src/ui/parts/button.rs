@@ -1,0 +1,196 @@
+//! Buttons: round ones with an icon, the one solid Play, pills and words.
+
+use super::*;
+
+/// Where a round button stands. It decides the target, the ground inside it
+/// and where the ring goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    /// In the player bar, side by side with the next.
+    Bar,
+    /// Over the song and its lyrics.
+    Tool,
+    /// In a section's head and a panel's.
+    Head,
+    /// At the end of a song's row.
+    Row,
+    /// Over a cover, on a ground of its own.
+    Cover,
+}
+
+impl Spot {
+    /// Width and height of the target, the ground's side, the icon's.
+    fn size(self) -> (f32, f32, f32, f32) {
+        match self {
+            Self::Bar => (36., 40., 36., 20.),
+            Self::Tool => (40., 40., 40., 20.),
+            Self::Head => (30., 30., 30., 18.),
+            Self::Row => (32., 32., 32., 18.),
+            Self::Cover => (32., 32., 32., 18.),
+        }
+    }
+}
+
+/// How a button that is on shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum On {
+    /// Not a switch: it does something once.
+    #[default]
+    Never,
+    Off,
+    /// By a ground: shuffle, lyrics, an open menu.
+    Tone,
+    /// By its filled icon alone: Like, Not for me.
+    Icon,
+}
+
+pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Glyph, on: On) -> El {
+    let (w, h, side, icon) = spot.size();
+    let lit = matches!(on, On::Tone | On::Icon);
+    let mut base = target(look, say, spot == Spot::Bar || spot == Spot::Row).size(w, h);
+    base = base.radius(h * 0.5);
+    if on != On::Never {
+        base = base.checked(lit);
+    }
+    let mut ground = el()
+        .absolute((w - side) * 0.5, (h - side) * 0.5)
+        .size(side, side)
+        .radius(side * 0.5);
+    let (rest, hover, mut ink, ink_hover) = match (spot, on) {
+        (Spot::Cover, _) => {
+            let (fill, ink) = look.over_cover;
+            (fill, fill.alpha(1.), ink, ink)
+        }
+        (_, On::Tone) => (look.tone, look.tone_hover, inks.ink, inks.ink),
+        (_, On::Icon) => (Color::TRANSPARENT, look.hover, inks.ink, inks.ink),
+        _ => (Color::TRANSPARENT, look.hover, inks.ink2, inks.ink),
+    };
+    if on == On::Tone
+        && let Some(edge) = look.edge
+    {
+        ground = ground.border(1., edge);
+    }
+    if say.live() {
+        ground = ground.fill(rest).group_fill(hover);
+        base = felt(base, 0.96);
+    } else if spot == Spot::Cover {
+        ground = ground.fill(rest);
+    }
+    if !say.live() {
+        ink = ink.alpha(ink.a * 0.42);
+    }
+    let mut mark = glyph.el(icon, ink);
+    if say.live() {
+        mark = mark.group_color(ink_hover);
+    }
+    told(base.child(ground).child(mark), say)
+}
+
+pub(crate) const PLAY: f32 = 46.;
+
+/// The one solid button of a view. Both icons stay in place and change over,
+/// so a second press can turn them round halfway.
+pub(crate) fn play(look: &Look, say: Say<'_>, side: f32, playing: bool, still: bool) -> El {
+    let live = say.live();
+    let ink = if live {
+        look.on_solid
+    } else {
+        look.ink2.alpha(0.42)
+    };
+    let size = (side * 0.48).round();
+    let at = (side - size) * 0.5;
+    let icon = |glyph: Glyph, shown: bool| {
+        let mark = glyph
+            .el(size, ink)
+            .absolute(at, at)
+            .opacity(f32::from(shown));
+        if still {
+            return mark;
+        }
+        let mark = mark
+            .scale(if shown { 1. } else { 0.6 })
+            .scale_motion(motion::FAST)
+            .opacity_motion(motion::FAST);
+        motion::moves("play", mark)
+    };
+    let mut base = target(look, say, false)
+        .size(side, side)
+        .radius(side * 0.5)
+        .fill(if live { look.solid } else { look.tone });
+    if live {
+        base = felt(base, 0.96).hover(look.on_solid.alpha(0.1));
+    } else if let Some(edge) = look.edge {
+        base = base.border(1., edge);
+    }
+    let base = base
+        .child(icon(Glyph::Play, !playing))
+        .child(icon(Glyph::Pause, playing));
+    told(base, say)
+}
+
+/// A button with a word. A view has at most one that is solid. It keeps its
+/// width unless the caller lets it shrink.
+pub(crate) fn pill(look: &Look, say: Say<'_>, solid: bool, glyph: Option<Glyph>) -> El {
+    let height = tokens::height::TAB;
+    let live = say.live();
+    let ink = match (live, solid) {
+        (true, true) => look.on_solid,
+        (true, false) => look.ink,
+        _ => look.ink2,
+    };
+    let mut base = target(look, say, false)
+        .h(height)
+        .px(14.)
+        .gap(8.)
+        .radius(tokens::radius::control(height));
+    base = match (live, solid) {
+        (true, true) => felt(base.fill(look.solid), 0.97).hover(look.on_solid.alpha(0.1)),
+        (true, false) => felt(base.fill(look.tone), 0.97).hover_fill(look.tone_hover),
+        _ => base.fill(look.tone),
+    };
+    if !(live && solid)
+        && let Some(edge) = look.edge
+    {
+        base = base.border(1., edge);
+    }
+    if let Some(glyph) = glyph {
+        base = base.child(glyph.el(18., ink));
+    }
+    let word = super::say(say.name, Type::Button, ink).help_when_truncated(say.name);
+    let base = base.child(word);
+    match say.can {
+        Can::No(why) => base.help(why),
+        _ => base,
+    }
+}
+
+/// A word that does something. The line under it comes with the pointer, and
+/// stays when it stands among other text.
+pub(crate) fn words(inks: Inks, look: &Look, say: Say<'_>, lined: bool) -> El {
+    let live = say.live();
+    let ink = if lined && live { inks.ink } else { inks.ink2 };
+    let rest = f32::from(lined);
+    let mut line = el()
+        .absolute(0., 19.)
+        .w_full()
+        .h(1.)
+        .fill(ink)
+        .opacity(1.)
+        .a11y_hidden();
+    line = if live {
+        line.group_opacity(rest, 1.).group_fill(inks.ink)
+    } else {
+        line.opacity(0.)
+    };
+    let word =
+        super::say(say.name, Type::Button, ink).group_color(if live { inks.ink } else { ink });
+    let mut base = target(look, say, false).h(24.).radius(4.).shrink();
+    if live {
+        base = felt(base, 1.);
+    }
+    let base = base.child(word).child(line);
+    match say.can {
+        Can::No(why) => base.help(why),
+        _ => base,
+    }
+}

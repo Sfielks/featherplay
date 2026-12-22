@@ -50,6 +50,8 @@ pub(crate) mod width {
     pub(crate) const DIALOG: f32 = 440.;
     pub(crate) const SHORTCUTS: f32 = 720.;
     pub(crate) const NOTICE: f32 = 388.;
+    /// A tip goes on to a second line from here.
+    pub(crate) const TIP: f32 = 380.;
 }
 
 pub(crate) mod radius {
@@ -83,6 +85,8 @@ pub(crate) enum Type {
     Section,
     /// The one line of an empty page.
     Empty,
+    /// The name at the top of a small panel.
+    PanelHead,
     RowTitle,
     SettingTitle,
     Text,
@@ -109,6 +113,7 @@ impl Type {
             Self::LongSongTitle => title(17., 22., -0.01),
             Self::Section => title(18., 24., -0.01),
             Self::Empty => title(20., 26., -0.01),
+            Self::PanelHead => title(15., 20., -0.01),
             Self::RowTitle => font(14., 600.).lh(20.),
             Self::SettingTitle => font(15., 600.).lh(21.),
             Self::Text => font(14., 400.).lh(20.),

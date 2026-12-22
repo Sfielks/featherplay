@@ -8,6 +8,12 @@ pub const HOVER: Curve = Curve::linear(0.1);
 pub const FAST: Curve = Curve::tween(0.14, EASE_OUT);
 pub const REDUCED_FAST: Curve = Curve::tween(0.1, EASE_OUT);
 pub const MORPH: Spring = Spring::new(0.24, 0.25);
+/// The knob of a switch, from one end to the other.
+#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
+pub(crate) const SLIDE: Curve = Curve::tween(0.18, EASE_OUT);
+/// The colours of a switch, done when its knob is.
+#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
+pub(crate) const TURN: Spring = Spring::new(0.12, 0.);
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
 const PRESS: Curve = Curve::tween(0.1, EASE_OUT);
 const RELEASE: Spring = Spring::new(0.32, 0.2);
@@ -66,6 +72,28 @@ pub(crate) fn menu(el: El, reduced: bool) -> El {
     }
     let exit = Curve::tween(0.12, EASE_OUT);
     shown("menu", el, Transition::opacity(), FAST, exit)
+}
+
+/// A menu, a panel or a tip of the new design, growing out of its button.
+#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
+pub(crate) fn pop(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let grow = Transition::opacity().combined(Transition::scale(0.97));
+    let (enter, exit) = (Curve::tween(0.15, EASE_OUT), Curve::tween(0.12, EASE_OUT));
+    shown("pop", el, grow, enter, exit).enter_in_instant()
+}
+
+/// A notice of the new design, coming up over the bar.
+#[allow(dead_code, reason = "the screens take it as they are rebuilt")]
+pub(crate) fn rise(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let rise = Transition::opacity().combined(Transition::offset(0., 6.));
+    let (enter, exit) = (Curve::tween(0.2, EASE_OUT), Curve::tween(0.16, EASE_OUT));
+    shown("rise", el, rise, enter, exit).enter_in_instant()
 }
 
 /// The layer that holds a dialog or a song's menu, with its scrim.

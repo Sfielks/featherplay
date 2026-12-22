@@ -1,0 +1,199 @@
+//! What floats over the page: tips, notices and dialogs. Each is solid here.
+//! Where the glass setting is on, `frosted::Surface` puts the blur in.
+
+use rune::{HelpLook, LiveRegion, Shadow, Side};
+
+use super::*;
+use crate::ui::tokens::{floating, radius, space, width};
+
+/// A surface over the page, with its edge and its shadow.
+pub(crate) fn surface(look: &Look, corner: f32) -> El {
+    floating(look, col().fill(look.float).radius(corner).hit())
+}
+
+/// A small one, which must not shade what it points at.
+fn low(look: &Look, base: El) -> El {
+    match look.edge {
+        Some(edge) => base.border(1., edge),
+        None => look.low.into_iter().fold(base, El::box_shadow),
+    }
+}
+
+pub(crate) const STAMP: f32 = 24.;
+
+/// Room for the figures and the word, whatever the figures are.
+pub(crate) fn stamp_width(what: &str, more: &str) -> f32 {
+    let long = |s: &str, wide: f32| {
+        s.chars()
+            .map(|c| {
+                if matches!(c, ':' | ' ' | '.' | 'i' | 'l') {
+                    3.
+                } else {
+                    wide
+                }
+            })
+            .sum::<f32>()
+    };
+    let more = if more.is_empty() {
+        0.
+    } else {
+        7. + long(more, 6.3)
+    };
+    (16. + long(what, 6.7) + more).ceil()
+}
+
+/// The time under the pointer, over the line.
+pub(crate) fn stamp(look: &Look, what: &str, more: &str) -> El {
+    let mut base = row()
+        .key("tip")
+        .h(STAMP)
+        .px(8.)
+        .gap(7.)
+        .center()
+        .radius(7.)
+        .fill(look.float)
+        .a11y_hidden()
+        .child(
+            text(what)
+                .font(Type::Label.style().features("'tnum' 1"))
+                .color(look.ink),
+        );
+    if !more.is_empty() {
+        base = base.child(say(more, Type::Time, look.ink2));
+    }
+    low(look, base)
+}
+
+/// How Rune draws the tip of a control: its name, then its keys in the second
+/// ink, or under it the reason it cannot be used.
+pub(crate) fn tips(look: &Look) -> HelpLook {
+    let mut tip = HelpLook::system(true);
+    let shadows: [Option<Shadow>; 2] = if look.edge.is_some() {
+        [None; 2]
+    } else {
+        look.low.map(Some)
+    };
+    tip.fill = look.float;
+    tip.ink = look.ink;
+    tip.ring = look.edge.map(|edge| (1., edge));
+    tip.radius = 8.;
+    tip.padding = [10., 6.];
+    tip.font = Type::Label.style();
+    tip.line = Some(Type::Time.style());
+    tip.max_w = Some(width::TIP);
+    tip.gap = [8., 8.];
+    tip.side = Side::Top;
+    tip.shadows = [shadows[0], shadows[1], None, None];
+    tip.key.fill = Color::TRANSPARENT;
+    tip.key.ink = look.ink2;
+    tip.key.font = Type::Time.style();
+    tip.key.height = 16.;
+    tip.key.pad_x = 0.;
+    tip.key.lead = 9.;
+    tip.key.upper = false;
+    tip
+}
+
+/// A message over the bar: a line with at most one thing to do about it.
+pub(crate) fn notice(look: &Look, key: &str, line: &str, action: Option<El>) -> El {
+    let tail = if action.is_some() { 8. } else { 18. };
+    let mut base = floating(look, row().fill(look.float).radius(21.).hit())
+        .key(key)
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .label(line)
+        .h(42.)
+        .pl(18.)
+        .pr(tail)
+        .gap(14.)
+        .center_y()
+        .max_w(width::NOTICE)
+        .child(
+            say(line, Type::Text, look.ink)
+                .shrink()
+                .help_when_truncated(line),
+        );
+    if let Some(action) = action {
+        base = base.child(action);
+    }
+    base
+}
+
+/// A longer one: what happened, what it means, and how to go on. All of its
+/// text shows, however long.
+pub(crate) fn report(
+    look: &Look,
+    key: &str,
+    wide: f32,
+    (title, body): (&str, &str),
+    action: Option<El>,
+    close: El,
+) -> El {
+    let mut told = col()
+        .grow(1.)
+        .min_w(0.)
+        .gap(2.)
+        .child(words(title, Type::RowTitle, look.ink))
+        .child(words(body, Type::SecondLine, look.ink2));
+    if let Some(action) = action {
+        told = told.child(row().pt(8.).child(action));
+    }
+    floating(look, row().fill(look.float).radius(radius::SURFACE).hit())
+        .key(key)
+        .role("status")
+        .live_region(LiveRegion::Polite)
+        .label(title)
+        .description(body)
+        .w(wide.min(width::NOTICE))
+        .pt(14.)
+        .pr(10.)
+        .pb(14.)
+        .pl(18.)
+        .gap(8.)
+        .items_start()
+        .child(told)
+        .child(close)
+}
+
+/// The one thing to do about a notice.
+pub(crate) fn action(look: &Look, say: Say<'_>) -> El {
+    button::pill(look, say, false, None)
+        .h(28.)
+        .px(12.)
+        .radius(14.)
+}
+
+/// A question or a small form in the middle of the window. The caller puts it
+/// in a layer with `look.scrim` and makes that modal.
+pub(crate) fn dialog(
+    look: &Look,
+    key: &str,
+    room: f32,
+    (title, body): (&str, &str),
+    inside: Option<El>,
+    buttons: Vec<El>,
+) -> El {
+    let mut base = surface(look, radius::SURFACE)
+        .key(key)
+        .role("dialog")
+        .label(title)
+        .w(width::DIALOG.min(room - 2. * space::EDGE))
+        .padding(24.)
+        .child(words(title, Type::Section, look.ink).role("heading"));
+    if !body.is_empty() {
+        base = base
+            .description(body)
+            .child(words(body, Type::Text, look.ink2).pt(8.));
+    }
+    if let Some(inside) = inside {
+        base = base.child(col().w_full().pt(16.).child(inside));
+    }
+    base.child(
+        row()
+            .w_full()
+            .pt(24.)
+            .gap(8.)
+            .justify_end()
+            .children(buttons),
+    )
+}

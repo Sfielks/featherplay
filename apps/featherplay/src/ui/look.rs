@@ -24,6 +24,8 @@ pub(crate) struct Look {
     pub bar: Color,
     /// Where a cover is missing.
     pub no_cover: Color,
+    /// The bars that keep the place of what is loading.
+    pub still: Color,
 
     /// Titles and text, the second line, and what may be overlooked. The third
     /// is for plain surfaces, not for a tone.
@@ -59,6 +61,10 @@ pub(crate) struct Look {
 
     pub lift: [Shadow; 2],
     pub pop: [Shadow; 2],
+    /// Under a tip, which must not shade what it points at.
+    pub low: [Shadow; 2],
+    /// Round a cover, so that a dark one ends somewhere.
+    pub rim: Color,
     /// High contrast draws this round surfaces and controls, as it has no
     /// light, no tones to speak of and no shadows.
     pub edge: Option<Color>,
@@ -117,6 +123,7 @@ struct Base {
     float: Color,
     bar: Color,
     no_cover: Color,
+    still: Color,
     inks: [Color; 3],
     solid: Color,
     on_solid: Color,
@@ -181,6 +188,7 @@ impl Look {
             float: base.float,
             bar: base.bar,
             no_cover: base.no_cover,
+            still: base.still,
             ink,
             ink2,
             ink3,
@@ -224,6 +232,18 @@ impl Look {
                     shadow(18., 50., 0., 0x0000002e),
                 ]
             },
+            low: if dark {
+                [
+                    shadow(0., 0., 1., 0xffffff14),
+                    shadow(3., 10., 0., 0x0000004d),
+                ]
+            } else {
+                [
+                    shadow(0., 0., 1., 0x0000000f),
+                    shadow(3., 10., 0., 0x0000001f),
+                ]
+            },
+            rim: end.alpha(if dark { 0.08 } else { 0.06 }),
             edge: t.high_contrast.then_some(t.border),
             light: OnLight {
                 band: base.band,
@@ -246,6 +266,7 @@ impl Base {
             float: pick(0x242425, 0xffffff),
             bar: pick(0x171718, 0xf4f4f2),
             no_cover: pick(0x29292b, 0xe3e3e0),
+            still: pick(0x202022, 0xebebe8),
             inks: [
                 pick(0xf4f4f3, 0x161615),
                 pick(0xb1b1af, 0x575755),
@@ -341,6 +362,7 @@ impl Base {
             float,
             bar,
             no_cover: raised,
+            still: raised,
             inks: [ink, ink2, ink3],
             solid: t.solid,
             on_solid: if t.system {
@@ -356,7 +378,7 @@ impl Base {
 }
 
 /// A see-through colour on a solid one, mixed in sRGB as the window does it.
-fn laid(ground: Color, veil: Color) -> Color {
+pub(crate) fn laid(ground: Color, veil: Color) -> Color {
     let (under, over) = (ground.premul_srgb(1.), veil.alpha(1.).premul_srgb(1.));
     let [r, g, b] = std::array::from_fn(|i| {
         let mixed = under[i] + (over[i] - under[i]) * veil.a;

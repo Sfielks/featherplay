@@ -1,0 +1,384 @@
+//! The line one drags along: the place in a song, the volume, a setting.
+
+use std::cell::{Cell, OnceCell};
+
+use rune::{Drag, Easing, Live, LiveShape, LoopSpec, Phase, Tx, canvas_live};
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// In a song. The line grows from 4 to 6 under the pointer.
+    Seek,
+    /// The same as the top edge of a narrow bar: square, from 3 to 5.
+    Edge,
+    Volume,
+    /// On a settings page.
+    Setting,
+}
+
+impl Kind {
+    pub(crate) fn height(self) -> f32 {
+        match self {
+            Self::Seek | Self::Edge => 26.,
+            Self::Volume | Self::Setting => 32.,
+        }
+    }
+
+    /// The middle of the line, from the top of the target.
+    fn axis(self) -> f32 {
+        match self {
+            Self::Seek => 15.,
+            Self::Edge => 14.,
+            Self::Volume | Self::Setting => 16.,
+        }
+    }
+
+    fn line(self, hot: bool) -> f32 {
+        match (self, hot) {
+            (Self::Seek, true) => 6.,
+            (Self::Edge, false) => 3.,
+            (Self::Edge, true) => 5.,
+            _ => 4.,
+        }
+    }
+
+    fn knob(self) -> f32 {
+        if self == Self::Setting { 16. } else { 12. }
+    }
+
+    /// Room at either end, so that a knob which always shows stays inside.
+    fn inset(self) -> f32 {
+        if self == Self::Setting { 8. } else { 0. }
+    }
+
+    fn seeks(self) -> bool {
+        matches!(self, Self::Seek | Self::Edge)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Paint {
+    kind: Kind,
+    width: f32,
+    hot: bool,
+    done: Color,
+    rail: Color,
+}
+
+/// What a slider remembers from one view to the next. `set` moves it without
+/// a new view, so playback only repaints the line.
+#[derive(Default)]
+pub(crate) struct Slide {
+    at: Cell<f32>,
+    /// Where it is while it is held. What it stands for changes on release.
+    held: Option<f32>,
+    pointer: Option<f32>,
+    /// The keyboard is on it, and shows its ring.
+    keys: bool,
+    paint: Cell<Option<Paint>>,
+    line: LiveShape,
+    knob: OnceCell<Live<[f32; 2]>>,
+}
+
+/// What a hand or a key did to a slider.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Slid {
+    Grab,
+    To(f32),
+    Release(f32),
+    /// Let go outside, or taken away. It is back where it was.
+    Cancel,
+    Step(i32),
+    /// Home and End.
+    End(bool),
+}
+
+/// At least eight points of a silence show, and the same can be hit.
+fn span((start, end): (f32, f32), width: f32) -> (f32, f32) {
+    let (left, right) = ((start * width).round(), (end * width).round());
+    let length = (right - left).max(8.).min(width);
+    let from = ((left + right - length) * 0.5)
+        .round()
+        .clamp(0., width - length);
+    (from, from + length)
+}
+
+/// The end of the silence at this place on the line.
+pub(crate) fn silence(marks: &[(f32, f32)], width: f32, at: f32) -> Option<f32> {
+    marks.iter().rev().find_map(|&mark| {
+        let (from, to) = span(mark, width);
+        (from..=to).contains(&(at * width)).then_some(mark.1)
+    })
+}
+
+impl Slide {
+    /// 0 to 1, as it is drawn.
+    pub(crate) fn at(&self) -> f32 {
+        self.held.unwrap_or(self.at.get())
+    }
+
+    pub(crate) fn held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Where a press would go: the tip belongs there.
+    pub(crate) fn pointer(&self) -> Option<f32> {
+        self.held
+            .or(self.pointer)
+            .or_else(|| self.keys.then(|| self.at.get()))
+    }
+
+    fn hot(&self) -> bool {
+        self.pointer().is_some()
+    }
+
+    fn knob(&self) -> &Live<[f32; 2]> {
+        self.knob.get_or_init(|| Live::new([0.; 2]))
+    }
+
+    pub(crate) fn set(&self, at: f32, marks: &[(f32, f32)]) {
+        self.at.set(at.clamp(0., 1.));
+        self.draw(marks);
+    }
+
+    fn draw(&self, marks: &[(f32, f32)]) {
+        let Some(p) = self.paint.get() else {
+            return;
+        };
+        let thick = p.kind.line(p.hot);
+        let y = p.kind.axis() - thick * 0.5;
+        let corner = if p.kind == Kind::Edge {
+            0.
+        } else {
+            thick * 0.5
+        };
+        let left = p.kind.inset();
+        let long = p.width - 2. * left;
+        let x = self.at() * long;
+        // What lies between two places, in the ink of the side it is on.
+        let run = |mut shape: rune::Shape, from: f32, to: f32, round: [bool; 2]| {
+            for (a, b, colour, ends) in [
+                (from, to.min(x), p.done, [round[0], round[1] && to <= x]),
+                (from.max(x), to, p.rail, [round[0] && from >= x, round[1]]),
+            ] {
+                if b - a > 0.05 {
+                    let r = ends.map(|on| if on { corner.min((b - a) * 0.5) } else { 0. });
+                    shape = shape.rounded_rect_corners(
+                        [left + a, y, b - a, thick],
+                        [r[0], r[1], r[1], r[0]],
+                        colour,
+                    );
+                }
+            }
+            shape
+        };
+        self.line.update(|shape| {
+            let mut shape = shape.view_box(p.width, p.kind.height());
+            let mut from = 0.;
+            let mut cuts: Vec<_> = marks.iter().map(|&mark| span(mark, long)).collect();
+            cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (a, b) in cuts {
+                if a > from {
+                    shape = run(shape, from, a, [from == 0., false]);
+                }
+                let mut dash = a.max(from) + 2.;
+                while dash < b - 1. {
+                    shape = run(shape, dash, (dash + 3.).min(b), [false; 2]);
+                    dash += 6.;
+                }
+                from = from.max(b);
+            }
+            if from < long {
+                shape = run(shape, from, long, [from == 0., true]);
+            }
+            shape
+        });
+        self.knob().set([left + x, 0.]);
+    }
+}
+
+/// How a slider is told to assistive technology.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Range<'a> {
+    pub now: f64,
+    pub end: f64,
+    pub step: f64,
+    /// In words: "2:41", "70 %".
+    pub said: &'a str,
+}
+
+/// What a slider shows besides its place.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Shown<'a> {
+    pub silences: &'a [(f32, f32)],
+    /// Over the pointer: what is there, and more about it in a second ink.
+    pub tip: Option<(&'a str, &'a str)>,
+    pub still: bool,
+}
+
+/// `get` finds the slider in the app's state, `act` says what a hand did.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a call reads like the part's parts"
+)]
+pub(crate) fn slide<S: 'static>(
+    look: &Look,
+    inks: Inks,
+    kind: Kind,
+    say: Say<'_>,
+    width: f32,
+    range: Range<'_>,
+    slide: &Slide,
+    shown: Shown<'_>,
+    get: fn(&mut S) -> &mut Slide,
+    act: fn(&mut S, Slid, &mut Tx),
+) -> El {
+    // While its song is on the way a slider can still be used.
+    let hot = !matches!(say.can, Can::No(_)) && slide.hot();
+    let done = if kind == Kind::Volume && !hot {
+        inks.ink2
+    } else {
+        inks.ink
+    };
+    slide.paint.set(Some(Paint {
+        kind,
+        width,
+        hot,
+        done,
+        rail: inks.rail,
+    }));
+    slide.draw(shown.silences);
+    let height = kind.height();
+    let mut base = el()
+        .key(say.key)
+        .size(width, height)
+        .role("slider")
+        .label(say.name)
+        .focusable(true)
+        .no_focus_ring()
+        .range_value(range.now, 0., range.end)
+        .range_step(range.step)
+        .a11y_value(range.said)
+        .hit()
+        .child(
+            canvas_live(&slide.line)
+                .absolute(0., 0.)
+                .size(width, height)
+                .a11y_hidden(),
+        );
+    if say.can == Can::Busy {
+        base = base.busy(true).child(sheen(kind, inks, width, shown.still));
+    }
+    let side = kind.knob();
+    let knob = el()
+        .absolute(-side * 0.5, kind.axis() - side * 0.5)
+        .live_offset(slide.knob())
+        .size(side, side)
+        .radius(side * 0.5)
+        .fill(inks.ink)
+        .opacity(f32::from(hot || kind == Kind::Setting))
+        .focus_ring_for(say.key, 2., 3., inks.ink)
+        .inert()
+        .a11y_hidden();
+    base = base.child(if shown.still {
+        knob
+    } else {
+        motion::moves("slider", knob.opacity_motion(motion::fade(motion::HOVER)))
+    });
+    if let Can::No(why) = say.can {
+        // Its ring goes round the knob, where it has one.
+        base = if kind == Kind::Setting {
+            base.opacity(0.42)
+        } else {
+            ring(look, base.radius(6.), false)
+        };
+        return base.aria_disabled(true).description(why).help(why);
+    }
+    if let (Some((what, more)), Some(at)) = (shown.tip, slide.pointer()) {
+        let tip = float::stamp(look, what, more);
+        let wide = float::stamp_width(what, more);
+        let x = (at * width - wide * 0.5).clamp(0., (width - wide).max(0.));
+        let up = if kind == Kind::Edge { 30. } else { 24. };
+        let up = if kind.seeks() { up } else { height };
+        base = base.child(tip.w(wide).absolute(x, height - up - float::STAMP).inert());
+    }
+    let inset = kind.inset();
+    let place = move |x: f32, w: f32| ((x - inset) / (w - 2. * inset).max(1.)).clamp(0., 1.);
+    base.on_pointer_move_local(move |s: &mut S, e, tx| {
+        let at = place(e.x, e.w);
+        let slide = get(s);
+        if e.pressing || slide.pointer == Some(at) {
+            tx.live_only();
+        } else {
+            slide.pointer = Some(at);
+        }
+    })
+    .on_hover_change(move |s: &mut S, inside, _| {
+        if !inside {
+            get(s).pointer = None;
+        }
+    })
+    .on_focus_change(move |s: &mut S, on, tx| get(s).keys = on && tx.focus_visible())
+    .on_drag(move |s: &mut S, drag: &mut Drag, tx| {
+        let at = place(drag.x, drag.w);
+        let slide = get(s);
+        let slid = match drag.phase {
+            Phase::Down => {
+                slide.keys = false;
+                slide.held = Some(at);
+                act(s, Slid::Grab, tx);
+                Slid::To(at)
+            }
+            Phase::Move if slide.held.is_none() => return,
+            Phase::Move => {
+                slide.held = Some(at);
+                Slid::To(at)
+            }
+            Phase::Up if slide.held.take().is_none() => return,
+            Phase::Up if drag.cancelled() => Slid::Cancel,
+            Phase::Up => Slid::Release(at),
+        };
+        act(s, slid, tx);
+    })
+    .on_step(move |s: &mut S, steps, tx| {
+        get(s).keys = true;
+        act(s, Slid::Step(steps), tx);
+    })
+    .on_step_limit(move |s: &mut S, end, tx| {
+        get(s).keys = true;
+        act(s, Slid::End(end), tx);
+    })
+    .on_set_value(move |s: &mut S, value, tx| {
+        let at = (value / range.end.max(f64::EPSILON)) as f32;
+        act(s, Slid::Release(at.clamp(0., 1.)), tx);
+    })
+}
+
+/// While the song is on its way, a light runs along the line. With reduced
+/// motion the line is a little lighter instead.
+fn sheen(kind: Kind, inks: Inks, width: f32, still: bool) -> El {
+    let thick = kind.line(false);
+    let track = el()
+        .absolute(0., kind.axis() - thick * 0.5)
+        .size(width, thick)
+        .radius(thick * 0.5)
+        .inert()
+        .a11y_hidden();
+    if still {
+        return track.fill(inks.ink.alpha(0.28));
+    }
+    let clear = inks.ink.alpha(0.);
+    let light = el()
+        .size(0.3 * width, thick)
+        .linear_gradient(
+            std::f32::consts::FRAC_PI_2,
+            [(0., clear), (0.5, inks.ink.alpha(0.7)), (1., clear)],
+        )
+        .looping(
+            LoopSpec::slide(1.4, [-1., 0.], [3.4, 0.])
+                .easing(Easing::LINEAR)
+                .fps(30.),
+        );
+    track.clip_rounded(thick * 0.5).child(light)
+}

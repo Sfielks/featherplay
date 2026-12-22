@@ -1,0 +1,124 @@
+//! The icons of the new screens, on a 20-unit grid with one weight of line.
+//! `icons::Icon` keeps the 24-unit ones of the screens not yet rebuilt.
+
+use rune::{Color, El, icon};
+
+macro_rules! line {
+    ($path:expr) => {
+        line!($path, "1.6")
+    };
+    ($path:expr, $width:expr) => {
+        concat!(
+            r#"<path fill="none" stroke="currentColor" stroke-width=""#,
+            $width,
+            r#"" stroke-linecap="round" stroke-linejoin="round" d=""#,
+            $path,
+            r#""/>"#
+        )
+    };
+}
+
+macro_rules! solid {
+    ($path:expr) => {
+        concat!(r#"<path fill="currentColor" d=""#, $path, r#""/>"#)
+    };
+}
+
+/// A line icon with its inside filled, for what is on.
+macro_rules! full {
+    ($path:expr) => {
+        concat!(solid!($path), line!($path))
+    };
+}
+
+macro_rules! heart {
+    () => {
+        "M10 16.3S3.3 12.5 3.3 7.9A3.6 3.6 0 0 1 10 6.1a3.6 3.6 0 0 1 6.7 1.8c0 4.6-6.7 8.4-6.7 8.4z"
+    };
+}
+
+macro_rules! repeat {
+    () => {
+        "M4 9.5V8.3A2.8 2.8 0 0 1 6.8 5.5H15.5M13.2 3.2l2.3 2.3-2.3 2.3M16 10.5v1.2a2.8 2.8 0 0 1-2.8 2.8H4.5M6.8 16.8l-2.3-2.3 2.3-2.3"
+    };
+}
+
+// The thumb people know from "Not for me", from a 24-unit grid.
+macro_rules! thumb {
+    ($fill:expr) => {
+        concat!(
+            r#"<g transform="scale(.8333)" fill=""#,
+            $fill,
+            r#"" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">"#,
+            r#"<path d="M7.4 3.9H15.8V14.5L12.8 19.9c-.2.4-.5.5-.9.5-2 0-3.3-2-3-4.2l.3-1.7H6c-1.7 "#,
+            r#"0-2.9-1.5-2.5-3.2l1.3-5.4c.3-1.2 1.3-2 2.6-2z"/>"#,
+            r#"<path d="M18 3.9h.8c1.2 0 2.1.9 2.1 2.1v6.4c0 1.2-.9 2.1-2.1 2.1h-.8z"/></g>"#
+        )
+    };
+}
+
+macro_rules! glyphs {
+    ($($name:ident => $body:expr,)+) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum Glyph { $($name,)+ }
+
+        impl Glyph {
+            #[cfg(feature = "probe")]
+            pub(crate) const ALL: &[Self] = &[$(Self::$name,)+];
+
+            pub(crate) fn el(self, size: f32, colour: Color) -> El {
+                let glyph = match self {
+                    $(Self::$name => {
+                        static GLYPH: rune::Icon = rune::Icon {
+                            name: concat!("part-", stringify!($name)),
+                            view: 20.,
+                            body: $body,
+                        };
+                        &GLYPH
+                    },)+
+                };
+                icon(glyph, size).color(colour).a11y_hidden()
+            }
+        }
+    };
+}
+
+glyphs! {
+    Play => solid!("M6.2 3.7v12.6c0 .6.7 1 1.2.6l9-6.3a.8.8 0 0 0 0-1.3l-9-6.2c-.5-.4-1.2 0-1.2.6z"),
+    Pause => solid!("M5.5 3.8h3.2v12.4H5.5zM11.3 3.8h3.2v12.4h-3.2z"),
+    Previous => solid!("M15.5 4.7v10.6c0 .5-.6.8-1 .5l-7.3-5.3a.6.6 0 0 1 0-1l7.3-5.3c.4-.3 1 0 1 .5zM4.3 4.2h1.7v11.6H4.3z"),
+    Next => solid!("M4.5 4.7v10.6c0 .5.6.8 1 .5l7.3-5.3a.6.6 0 0 0 0-1L5.5 4.2c-.4-.3-1 0-1 .5zM14 4.2h1.7v11.6H14z"),
+    Shuffle => line!("M3 6h2.5c4 0 5 8 9 8H17M3 14h2.5c1.5 0 2.6-1.1 3.5-2.5M11 8.5C11.9 7.1 13 6 14.5 6H17M14.9 3.8 17.1 6l-2.2 2.2M14.9 11.8l2.2 2.2-2.2 2.2"),
+    Repeat => line!(repeat!()),
+    RepeatOne => line!(concat!(repeat!(), "M8.9 8.9l1.3-1v4.3")),
+    Heart => line!(heart!()),
+    Liked => full!(heart!()),
+    ThumbDown => thumb!("none"),
+    Disliked => thumb!("currentColor"),
+    Words => line!("M3.5 5h9M3.5 9h13M3.5 13h11M3.5 17h6"),
+    Queue => line!("M3.5 5h13M3.5 9.5h13M3.5 14h5.5M12.5 11.9v5.2l4.2-2.6z"),
+    Volume => line!("M3.5 8v4h2.7l3.6 3V5L6.2 8zM12.7 7.5a3.6 3.6 0 0 1 0 5M14.9 5.3a6.7 6.7 0 0 1 0 9.4"),
+    Muted => line!("M3.5 8v4h2.7l3.6 3V5L6.2 8zM13 8l4 4M17 8l-4 4"),
+    Speaker => line!("M6.8 3h6.4a1.3 1.3 0 0 1 1.3 1.3v11.4a1.3 1.3 0 0 1-1.3 1.3H6.8a1.3 1.3 0 0 1-1.3-1.3V4.3A1.3 1.3 0 0 1 6.8 3zM10 9.4a2.3 2.3 0 1 0 0 4.6 2.3 2.3 0 0 0 0-4.6zM10 6.1h.01"),
+    More => line!("M4.5 10h.01M10 10h.01M15.5 10h.01", "2.4"),
+    Close => line!("M5.5 5.5l9 9M14.5 5.5l-9 9"),
+    Plus => line!("M10 4v12M4 10h12"),
+    Check => line!("M4.5 10.5l3.7 3.7 7.3-8"),
+    Search => line!("M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM13.1 13.1l3.6 3.6"),
+    Down => line!("M4.8 7.5 10 12.7l5.2-5.2"),
+    Left => line!("M12.5 4.8 7.3 10l5.2 5.2"),
+    Right => line!("M7.5 4.8 12.7 10l-5.2 5.2"),
+    Grow => line!("M11.5 3.5h5v5M8.5 16.5h-5v-5M16.2 3.8l-5 5M3.8 16.2l5-5"),
+    Shrink => line!("M16.5 8.5h-5v-5M3.5 11.5h5v5M11.8 8.2l4.7-4.7M8.2 11.8l-4.7 4.7"),
+    Roman => line!("M3.2 15.5 7 5l3.8 10.5M4.5 12h5M13.5 8.2c1.6-.9 3.6-.2 3.6 1.8v5.5M17.1 11.8c-2.4 0-4 .5-4 2.1 0 2.3 3.2 2.1 4 .1"),
+    Translate => line!("M3 5.2h8M7 3.2v2M9.3 5.2c-.6 3-2.8 5.4-5.8 6.5M4.8 7.8c1 1.9 2.7 3.2 4.9 3.9M10 17l3.5-8 3.5 8M11.2 14.3h4.6"),
+    Speed => line!("M4.2 14.6a7.2 7.2 0 1 1 11.6 0M10 11.4l3.1-3.6"),
+    Timer => line!("M10 5a6.1 6.1 0 1 0 0 12.2A6.1 6.1 0 0 0 10 5zM10 8v3.2l2 1.4M8 2.7h4"),
+    People => line!("M7.6 9.4a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM2.8 16c0-2.7 2-4.4 4.8-4.4s4.8 1.7 4.8 4.4M13 4.3a2.6 2.6 0 0 1 0 5M14.6 11.9c1.7.6 2.7 2 2.7 4.1"),
+    Artist => line!("M10 9.6a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM4.4 16.6c0-3 2.4-4.9 5.6-4.9s5.6 1.9 5.6 4.9"),
+    Link => line!("M8.3 11.7l3.4-3.4M9 6l1.7-1.7a3.3 3.3 0 0 1 4.7 4.7L13.7 10.7M11 14l-1.7 1.7a3.3 3.3 0 0 1-4.7-4.7L6.3 9.3"),
+    Radio => line!("M10 8.6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8zM6.7 6.7a4.7 4.7 0 0 0 0 6.6M13.3 6.7a4.7 4.7 0 0 1 0 6.6M4.3 4.3a8 8 0 0 0 0 11.4M15.7 4.3a8 8 0 0 1 0 11.4"),
+    Note => line!("M8 14.5V4.5l8-1.5v10M8 14.5a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0zM16 13a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0z"),
+    Mini => line!("M3 4.5h14v11H3zM10.5 10h4v3h-4z"),
+    Settings => line!("M3 6h7.2M14.3 6H17M3 14h2.7M9.8 14H17M12.2 3.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2zM7.8 11.9a2.1 2.1 0 1 0 0 4.2 2.1 2.1 0 0 0 0-4.2z"),
+}
