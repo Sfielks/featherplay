@@ -393,6 +393,43 @@ fn long_song_and_artist_stay_inside_the_hovered_button_when_zoomed() {
     }
 }
 
+/// The cover, the transport and the buttons at the right end each have a place
+/// of their own, whichever of the buttons are on.
+#[test]
+fn the_bar_keeps_its_parts_apart_down_to_the_smallest_window() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut wrong = Vec::new();
+    for width in [480., 500., 520., 573., 640., 860.] {
+        for (timer, mini) in [(false, false), (true, false), (true, true)] {
+            let mut rt = window(width);
+            rt.update(|s, _| {
+                s.settings.sleep_timer = timer;
+                s.desktop.has_tray = !mini;
+            });
+            rt.frame(0.);
+            let what = format!("{width}, sleep timer {timer}, mini player {mini}");
+            let ends = |key: &str| {
+                let shown = rt.presented(key).map(|(r, _)| (r[0], r[0] + r[2]));
+                shown.unwrap_or_else(|| panic!("no {key} at {what}"))
+            };
+            assert_eq!(rt.find("sleep").is_some(), timer);
+            assert_eq!(rt.find("bar-mini").is_some(), mini);
+            let (left, _) = ends("bar-current");
+            // The cover lies 8 points in, and is 56 wide.
+            let cover = left + 64.;
+            let tools = ends("bar-tools");
+            let (first, last) = (ends("shuffle").0, ends("repeat").1);
+            if first < cover || last > tools.0 || tools.1 > width - 10. {
+                wrong.push(format!("{what}: {cover}, {first} to {last}, {tools:?}"));
+            }
+            for key in ["queue", "play-on", "mute", "like", "bar-lyrics"] {
+                assert!(ends(key).1 <= width - 10., "{key} at {what}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn repeat_button_cycles_all_three_modes_once_per_click() {
     let _scope = HeadlessScopeGuard::enter();

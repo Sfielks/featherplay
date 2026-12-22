@@ -5,12 +5,15 @@ use featherplay_platform::{Feature, supports, window};
 use featherplay_store::{Backdrop, ColourTheme, Renderer, Settings, ThemeMode};
 use rune::{App, ColorScheme, CpuFirst, Cx, RenderTier, RendererKind, Tx, WindowBackdrop};
 
-use crate::{State, ui::Theme};
+use crate::State;
+use crate::ui::{Theme, size};
 
 #[derive(Default)]
 pub(crate) struct Appearance {
     host: Host,
     scheme: Option<ColorScheme>,
+    /// The zoom that the window's smallest size was set for.
+    zoom: Option<u8>,
     #[cfg(windows)]
     requested: WindowBackdrop,
     #[cfg(windows)]
@@ -245,6 +248,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if a.scheme != Some(scheme) {
         tx.set_color_scheme(scheme);
         a.scheme = Some(scheme);
+    }
+    if a.zoom != Some(s.settings.zoom) {
+        a.zoom = Some(s.settings.zoom);
+        tx.set_window_size_limits(Some(size::least(s.settings.zoom)), None);
     }
     #[cfg(windows)]
     if s.renderer.pending().is_none() {

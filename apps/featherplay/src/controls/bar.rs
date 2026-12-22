@@ -21,6 +21,7 @@ struct Layout {
     stacked: bool,
     mini: bool,
     output_below: bool,
+    mini_below: bool,
     volume_width: f32,
     speed: bool,
     timer: Option<Pill>,
@@ -38,17 +39,26 @@ impl Layout {
             + usize::from(s.settings.lyrics)
             + usize::from(s.settings.sleep_timer);
         let altered_speed = s.settings.playback_speed != 100 && !crate::rooms::following(s);
-        // At high zoom keep the volume slider and all enabled actions reachable.
-        // The narrowest supported window is 860 points at 150% zoom.
+        // Keep all enabled actions reachable down to the narrowest window.
         let buttons = slots as f32 * 40.;
+        // Five or more leave no room for the volume slider there. Its button
+        // stays, and so do the wheel over the bar and the keys.
+        let tight = slots > 4 && width < 496.;
         // With all six actions visible, shorten the second row just enough
-        // to keep a clickable artist beside the cover at maximum zoom.
-        let volume_width = if slots > 5 {
+        // to keep a clickable artist beside the cover at a large zoom. With
+        // few of them that row is the longer one, and shrinks for the cover.
+        let volume_width = if tight {
+            0.
+        } else if slots > 5 {
             (width - 512.).clamp(64., 88.)
         } else {
-            88.
+            (width - 392.).clamp(64., 88.)
         };
-        let volume = VOLUME_FIXED + volume_width;
+        let volume = if tight {
+            BUTTON
+        } else {
+            VOLUME_FIXED + volume_width
+        };
         let inline = buttons + volume + 40.;
         let speed = altered_speed && width >= END + inline + 464. + 64.;
         let mut inline = inline + if speed { 64. } else { 0. };
@@ -82,9 +92,10 @@ impl Layout {
             });
         // Six buttons across would push the transport into the cover at
         // maximum zoom. Put Play on beside the volume on the second row.
-        let output_below = stacked && slots > 5;
+        let output_below = stacked && (slots > 5 || tight);
+        let mini_below = tight && mini;
         let tools = if stacked {
-            let moved = if output_below { 40. } else { 0. };
+            let moved = 40. * (usize::from(output_below) + usize::from(mini_below)) as f32;
             width - 12. - (buttons - 4. - moved).max(volume + 40. + moved)
         } else {
             width - END - inline
@@ -106,6 +117,7 @@ impl Layout {
             stacked,
             mini,
             output_below,
+            mini_below,
             volume_width,
             speed,
             timer,
@@ -416,14 +428,18 @@ fn tools(s: &State, t: &Theme, rail: Color, layout: &Layout) -> El {
                 .on_press(|s: &mut State| s.controls.panel = Some(panels::Panel::Speed)),
         );
     }
+    let mut tail = row().center_y().gap(4.);
     if layout.mini {
         let label = s.tr("Mini player");
-        tools = tools.child(
-            button(t, "bar-mini", &label, Icon::MiniPlayer, false)
-                .description(s.tr("Opens or closes the mini player"))
-                .help(t.tooltip(&format!("{label}\nCtrl+M")))
-                .on_press(crate::mini::toggle),
-        );
+        let mini = button(t, "bar-mini", &label, Icon::MiniPlayer, false)
+            .description(s.tr("Opens or closes the mini player"))
+            .help(t.tooltip(&format!("{label}\nCtrl+M")))
+            .on_press(crate::mini::toggle);
+        if layout.mini_below {
+            tail = tail.child(mini);
+        } else {
+            tools = tools.child(mini);
+        }
     }
     if s.settings.sleep_timer {
         let label = s
@@ -487,7 +503,6 @@ fn tools(s: &State, t: &Theme, rail: Color, layout: &Layout) -> El {
         None => button(t, "play-on", &label, Icon::Outputs, remote),
     };
     let output = output.on_press(panels::play_on);
-    let mut tail = row().center_y().gap(4.);
     if layout.output_below {
         tail = tail.child(output);
     } else {

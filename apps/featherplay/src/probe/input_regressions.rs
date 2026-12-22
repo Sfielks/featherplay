@@ -119,7 +119,7 @@ fn long_speaker_list_scrolls_above_the_bar_without_moving_home() {
             .collect(),
         output: SpeakerOutput::ThisPc,
     }));
-    let mut rt = shell::app(s).headless_runtime((860., 600.), Env::new(true, 1.));
+    let mut rt = shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
     rt.click("play-on");
@@ -287,7 +287,7 @@ fn window_shortcuts_list_includes_sizing_playlist_and_escape_keys_at_maximum_zoo
     let _scope = HeadlessScopeGuard::enter();
     let mut s = super::start("home", true).unwrap();
     s.settings.zoom = 150;
-    let mut rt = shell::app(s).headless_runtime((860., 600.), Env::new(true, 1.));
+    let mut rt = shell::app(s).headless_runtime((720., 600.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
     press(&mut rt, command('/'));

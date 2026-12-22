@@ -312,7 +312,7 @@ mod tests {
         s.event(UiEvent::Unreachable);
         s.event(UiEvent::RefusedByDns(failure::songs_refused_by_network()));
         assert!(!stale.dismiss(&mut s));
-        let mut rt = crate::shell::app(s).headless_runtime((860., 600.), Env::new(true, 1.));
+        let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
         rt.frame(0.);
         assert!(!rt.state.settings.dns_over_https);
         assert!(actions.is_empty());
@@ -335,7 +335,7 @@ mod tests {
         s.desktop.hidden = true;
         s.event(UiEvent::LastfmKeyRefused);
         s.event(UiEvent::Account { signed_in: true });
-        let mut rt = crate::shell::app(s).headless_runtime((860., 600.), Env::new(false, 1.));
+        let mut rt = crate::shell::app(s).headless_runtime((480., 600.), Env::new(false, 1.));
         rt.frame(0.);
         assert!(rt.find("lastfm-refused").is_none());
         while let Ok(action) = actions.try_recv() {

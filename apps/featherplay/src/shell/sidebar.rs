@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use rune::{Color, El, Tx, col, el, row};
 
+use crate::scene::PANEL;
+use crate::ui::size::Class;
 use crate::ui::{self, Icon, hit, line, motion};
 use crate::{Page, State, browse, chrome, home, search};
 
@@ -109,10 +111,12 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub(super) fn new(s: &State, width: f32, push: f32, hidden: bool) -> Self {
+    pub(super) fn new(s: &State, class: Class, width: f32, push: f32, hidden: bool) -> Self {
         let side = &s.sidebar;
-        let small = width < 560.;
-        let forced = !hidden && (width < 1100. || (width < FULL + 340. + 540. && push >= 340.));
+        let small = class == Class::Narrow;
+        // The page keeps its share of the width beside Up next.
+        let tight = class == Class::Wide && width - FULL - PANEL < class.library();
+        let forced = !hidden && (class <= Class::Medium || tight && push >= PANEL);
         let resized = side.forced.replace(forced) != forced;
         let resized = side.small.replace(small) != small || resized;
         if side.open && !forced {
@@ -135,15 +139,10 @@ impl Layout {
         };
         let mut edge = FULL - TRAVEL * motion.edge.value();
         let mut shown = labels(motion.edge.value());
-        // A narrow range of widths fits Up next only alongside the rail.
-        // Couple both edges to its slide, including mid-flight reversals.
-        if (1100. ..FULL + 340. + 540.).contains(&width)
-            && !hidden
-            && !fold
-            && !overlay
-            && !motion.edge.moving()
-        {
-            let k = (push / 340.).clamp(0., 1.);
+        // These widths fit Up next only alongside the rail. Couple both edges
+        // to its slide, including mid-flight reversals.
+        if tight && !hidden && !fold && !overlay && !motion.edge.moving() {
+            let k = (push / PANEL).clamp(0., 1.);
             rail = FULL - TRAVEL * k;
             edge = rail;
             shown = labels(k);

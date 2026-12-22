@@ -348,8 +348,9 @@ Run `cargo run --locked -p featherplay` to switch back to the native player. Bot
 configurations write a binary named `featherplay`.
 
 For UI changes, attach before and after images in both themes. Compare 1100×760,
-1568×980 and 2560×1440. Check the minimum window size (860×600) too, especially
-with Up next open. For colour changes, check light and dark palettes on Home and in
+1568×980 and 2560×1440. Check the minimum window size (480×600) too, especially
+with Up next open. Take sizes, type and colours from `ui/tokens.rs`, `ui/look.rs` and
+`ui/size.rs` instead of writing new numbers in a view. For colour changes, check light and dark palettes on Home and in
 Settings. For player bar changes, check its visualizer settings. Verify window placement,
 tray interaction, system integration and GPU rendering in the native build.
 

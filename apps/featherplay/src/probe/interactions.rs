@@ -387,6 +387,66 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
     assert!(rt.find("bar-current").is_some());
 }
 
+/// The search field is short there. What it suggests has to be readable.
+#[test]
+fn suggestions_have_room_in_the_smallest_window() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = super::start("home", true).unwrap();
+    let mut rt = shell::app(state).headless_runtime((480., 600.), Env::new(true, 1.));
+    rt.frame(0.);
+    shortcut(&mut rt, 'k');
+    press(&mut rt, Key::Text("josh".into()));
+    let label = rt.state.tr("Search suggestions");
+    wait(&mut rt, "completion", |rt| {
+        rt.find_by_role("listbox", &label).is_ok()
+    });
+    rt.frame(1.);
+    let [x, _, w, _] = rt.find_by_role("listbox", &label).unwrap().rect;
+    assert!(w >= 320. && x >= 0. && x + w <= 480., "from {x}, {w} wide");
+}
+
+/// Settings and the account are there, above the player.
+fn footer_in_view(rt: &Runtime<State>) {
+    let (_, settings_y) = rt.find("settings").expect("visible Settings");
+    let (_, account_y) = rt.find("account").expect("visible account");
+    let (_, player_y) = rt.find("play").unwrap_or((0., 600. / rt.zoom()));
+    assert!(
+        settings_y < account_y && account_y < player_y,
+        "footer {settings_y}, {account_y}, bar {player_y}"
+    );
+}
+
+/// A narrow window has no icons at its side. The button opens the whole
+/// sidebar over the page, down to its last entry at the largest zoom.
+#[test]
+fn a_narrow_window_has_a_menu_for_a_sidebar() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (width, zoom) in [(480., 100), (799., 100), (720., 150)] {
+        let mut state = super::start("home", true).unwrap();
+        state.settings.zoom = zoom;
+        let mut rt = shell::app(state).headless_runtime((width, 600.), Env::new(true, 1.));
+        rt.frame(0.);
+        let page = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0;
+        let all = page(&rt);
+        assert_eq!((all[0], all[2]), (0., width * 100. / f32::from(zoom)));
+        assert!(rt.find("settings").is_none(), "a sidebar at {width}");
+        rt.click("sidebar");
+        for _ in 0..32 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.presented("home").unwrap().0[2], 224.);
+        assert_eq!(page(&rt), all, "the menu pushed the page at {width}");
+        footer_in_view(&rt);
+        rt.click("settings");
+        for _ in 0..32 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.state.page, Page::Settings);
+        assert!(rt.find("settings").is_none(), "the menu stayed at {width}");
+        assert_eq!(page(&rt), all);
+    }
+}
+
 #[test]
 fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     let _scope = HeadlessScopeGuard::enter();
@@ -426,17 +486,12 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     }
     drop(rt);
 
-    let mut state = super::start("home", true).unwrap();
-    state.settings.zoom = 150;
-    let mut rt = shell::app(state).headless_runtime((860., 600.), Env::new(true, 1.));
+    let mut rt = {
+        let state = super::start("home", true).unwrap();
+        shell::app(state).headless_runtime((860., 600.), Env::new(true, 1.))
+    };
     rt.frame(0.);
-    let (_, settings_y) = rt.find("settings").expect("visible Settings");
-    let (_, account_y) = rt.find("account").expect("visible account");
-    let (_, player_y) = rt.find("play").unwrap_or((0., 600. / rt.zoom()));
-    assert!(
-        settings_y < account_y && account_y < player_y,
-        "footer {settings_y}, {account_y}, bar {player_y}"
-    );
+    footer_in_view(&rt);
     shortcut(&mut rt, 'b');
     for _ in 0..32 {
         rt.frame(1. / 60.);

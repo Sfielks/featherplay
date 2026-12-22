@@ -15,6 +15,7 @@ use rune::{
 };
 
 use super::{Frame, Layers, Place, View, watch};
+use crate::ui::size::Class;
 use crate::{Page, State, art, browse, lyrics, shell};
 
 const FRAME: f64 = 1. / 60.;
@@ -111,7 +112,7 @@ fn audit(rt: &Runtime<State>, what: &str) {
     let hidden = library.rect[2] == 0.;
     let place = rt.state.scene.place();
     let width = elements[0].rect[2];
-    let beside = place == Place::Beside && super::beside(width) < width;
+    let beside = place == Place::Beside && Class::of(width) > Class::Narrow;
     assert_eq!(
         library.inert || hidden,
         place != Place::Bar && !beside,
@@ -604,7 +605,7 @@ thread_local! {
 /// The scene with a list for a library and boxes for the rest.
 fn plain(s: &State, cx: &mut Cx<State>) -> El {
     let (w, h) = cx.window_size();
-    let f = Frame::new(s, cx, false, w < 952., true);
+    let f = Frame::new(s, cx, Class::of(w), false, true);
     let button = |key: &str| {
         el().key(key.to_owned())
             .size(80., 30.)

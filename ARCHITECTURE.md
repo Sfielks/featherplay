@@ -42,8 +42,11 @@ Under `apps/featherplay/src/`, start with these modules.
 
 - `shell.rs` builds the Rune `App<State>`, wires the setup, poll, key and close handlers,
   and composes the header, navigation, current page, Up next, player bar and overlays.
-  The default size is 1280×800 and the minimum is 860×600. A narrow window collapses
-  the sidebar and can show Up next in place of the page.
+  The default size is 1280×800 and the minimum is 480×600, wider above 100 % zoom so
+  that a view always has 480 points. `ui/size.rs` names the four widths a view can have:
+  narrow under 800 points, medium to 1039, wide to 1399 and extra wide. The shell picks
+  the class once per view. Up next is a sheet in a narrow or medium window. The sidebar is
+  a menu in a narrow one and icons in a medium one.
 - `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
   or over the whole window), which view of it shows, the order of the layers, which of
   them takes input and where the focus goes back to. It owns the one movement of each. The
@@ -60,6 +63,12 @@ Under `apps/featherplay/src/`, start with these modules.
 - `controls.rs` owns the player controls and Now playing. `lyrics.rs` coordinates lyrics
   across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
+  A new or rebuilt view takes its values from four files. `ui/tokens.rs` has the spacing,
+  heights, corners, type, focus ring and shadows. `ui/look.rs` has the colours by their use
+  (`State::look`), made from the `Theme` of `ui/theme.rs` and moved until they can be read.
+  `ui/light.rs` turns a cover into the song's light, with the lightness of the theme and
+  the hue of the record. `ui/size.rs` has what changes with the width of the window.
+  Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
   Its `Motion` moves what the layout follows, such as the scene and the sidebar. It also raises a new page, which waits while a mouse button is down, and
   fades the bar's last cover. Movement, notices and colour fades run on the window's frame clock,

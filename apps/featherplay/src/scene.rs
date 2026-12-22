@@ -16,6 +16,7 @@ use std::time::Duration;
 use rune::{Cx, El, Tx, col};
 
 use crate::ui::motion::{Motion, Tick};
+use crate::ui::size::Class;
 use crate::{Page, State, home, lyrics, preferences};
 
 /// Where the song is, from the smallest to the largest.
@@ -187,19 +188,26 @@ impl Scene {
         self.slides.set(slides);
     }
 
+    /// Before the first view it is as wide as the window opens.
+    pub(crate) fn class(&self) -> Class {
+        self.layout.get().map_or(Class::Wide, |layout| layout.class)
+    }
+
     pub(crate) fn moving(&self) -> bool {
         self.slides.get().moving()
     }
 }
 
+/// Up next docked beside the library, and as a card on the whole window.
+pub(crate) const PANEL: f32 = 400.;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
+    pub class: Class,
+    /// Too narrow for anything to stand beside the page: Up next is a sheet.
     pub compact: bool,
     immersive: bool,
     pub reduced: bool,
-    /// Up next docked beside the library, and as a card on the whole window.
-    pub panel: f32,
-    pub card: f32,
     /// The song beside the library.
     beside: f32,
 }
@@ -283,35 +291,23 @@ impl Slides {
     }
 }
 
-/// The song beside the library, by the width of the window.
-fn beside(width: f32) -> f32 {
-    match width {
-        w if w < 800. => w,
-        w if w < 1040. => 360.,
-        w if w < 1400. => 400.,
-        _ => 480.,
-    }
-}
-
-pub(crate) fn layout_width(s: &State, width: f32) -> (f32, f32) {
-    let panel = s.scene.layout.get().map_or(0., |layout| layout.card);
-    let settled = if s.scene.slides.get().card.open() {
-        width - panel
+/// The width of what the song shows once its card has come to rest.
+pub(crate) fn layout_width(s: &State, width: f32) -> f32 {
+    if s.scene.slides.get().card.open() {
+        width - PANEL
     } else {
         width
-    };
-    (settled, panel)
+    }
 }
 
 /// Keep the artwork request at one of the two settled sizes while the card
 /// slides. The song can scale that image from frame to frame.
 pub(crate) fn cover(s: &State, width: f32, available: f32) -> (f32, f32) {
     let card = s.scene.slides.get().card;
-    let panel = s.scene.layout.get().map_or(0., |layout| layout.card);
     let closed = available
         .min((width * 0.32).clamp(440., 560.))
         .min(width - 48.);
-    let open = available.min(440.).min(width - panel - 48.);
+    let open = available.min(440.).min(width - PANEL - 48.);
     (
         if card.open() { open } else { closed },
         closed + (open - closed) * card.value(),
@@ -456,19 +452,17 @@ impl Frame {
     pub(crate) fn new(
         s: &State,
         cx: &Cx<State>,
+        class: Class,
         immersive: bool,
-        compact: bool,
         covers: bool,
     ) -> Self {
         let size = cx.window_size();
-        let width = size.0;
         let layout = Layout {
-            compact,
+            class,
+            compact: class <= Class::Medium,
             immersive,
             reduced: cx.is_reduced_motion(),
-            panel: if width >= 1280. { 400. } else { 340. },
-            card: if width >= 1100. { 400. } else { 340. },
-            beside: beside(width),
+            beside: class.song(size.0),
         };
         let mut slides = s.scene.slides.get();
         if s.scene.layout.replace(Some(layout)) != Some(layout) {
@@ -516,7 +510,7 @@ impl Frame {
     /// How much of the window's width the docked Up next takes from the page,
     /// and how much the library must leave free on its right in all.
     pub(crate) fn push(&self) -> f32 {
-        self.layout.panel * self.slides.side.value()
+        PANEL * self.slides.side.value()
     }
 
     pub(crate) fn clear(&self) -> f32 {

@@ -291,7 +291,7 @@ fn lyrics_layout(
     width: f32,
     height: f32,
     size: f32,
-    (settled, panel): (f32, f32),
+    settled: f32,
 ) -> LyricsLayout {
     let pad = if window < 520. {
         20.
@@ -323,6 +323,7 @@ fn lyrics_layout(
         };
     }
 
+    let panel = crate::scene::PANEL;
     // Reserve two title lines and both credits. Grow the sleeve beyond
     // one fifth of the stage only once the lyrics have 576 points.
     const GAP: f32 = 64.;
@@ -338,7 +339,7 @@ fn lyrics_layout(
     // Wrap text at the destination width throughout the drawer slide.
     // On very wide screens Up next fits in the margin without moving
     // either column.
-    let card = ((window - width) / panel.max(1.)).clamp(0., 1.);
+    let card = ((window - width) / panel).clamp(0., 1.);
     let edge = sleeve(window) + (sleeve(window - panel) - sleeve(window)) * card;
     let lines_w = (settled - 2. * pad - sleeve(settled) - GAP).min(720.);
     let push = (440. + GAP + 720. + 3. * panel - window).clamp(0., panel);
@@ -375,8 +376,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyric
     let caption = REST + 2. * cover_line + extra;
     let window = cx.window_size().0;
     let (size, visual) = crate::scene::cover(s, window, (height - caption).max(160.));
-    let layout = crate::scene::layout_width(s, window);
-    let target = lyrics_layout(s, window, width, height, size, layout);
+    let settled = crate::scene::layout_width(s, window);
+    let target = lyrics_layout(s, window, width, height, size, settled);
     let showing = lyrics::showing(s);
     let scrollable = lyrics_k == 0. && (notice.is_some() || visual + caption > height);
     let mut page = if scrollable {
@@ -388,7 +389,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyric
     // The drawer can reclaim the list as soon as the full view closes.
     // Never mount two sets of lines with the same keys and follow state.
     if showing || (lyrics_k > 0. && !crate::queue::side_lyrics(s)) {
-        let (lines, expanded) = lyrics::stage_lines(s, cx, layout.0, target.lines);
+        let (lines, expanded) = lyrics::stage_lines(s, cx, settled, target.lines);
         let reveal = (2. * lyrics_k - 1.).max(0.);
         let lines = if showing && reveal > 0. {
             lines

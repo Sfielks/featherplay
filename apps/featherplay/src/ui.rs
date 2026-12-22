@@ -4,6 +4,7 @@ mod icons;
 pub(crate) mod light;
 pub(crate) mod look;
 pub mod motion;
+pub(crate) mod size;
 mod theme;
 pub(crate) mod tokens;
 

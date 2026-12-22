@@ -498,6 +498,7 @@ pub(super) fn poll_hint(s: &mut State, tx: &mut Tx) -> bool {
     dirty
 }
 
+/// The button and the slider, or the button alone where there is no width.
 pub(super) fn volume(s: &State, t: &Theme, rail: rune::Color, width: f32) -> El {
     let value = level(s);
     let percent = format!("{} %", (value * 100.).round() as u8);
@@ -516,6 +517,9 @@ pub(super) fn volume(s: &State, t: &Theme, rail: rune::Color, width: f32) -> El 
             set(s, restore, true);
         }
     });
+    if width == 0. {
+        return mute;
+    }
     let pressed = s.controls.volume_drag.is_some();
     let changing = pressed || !matches!(s.controls.volume_hint, VolumeHint::Off);
     let reduced = s.wheel.reduced.get();

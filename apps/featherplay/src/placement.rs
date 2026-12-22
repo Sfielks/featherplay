@@ -341,6 +341,8 @@ fn save(s: &mut State, next: WindowPlace) {
 mod tests {
     use super::*;
 
+    const LEAST: (f64, f64) = (480., 600.);
+
     fn normal() -> WindowPlacement {
         WindowPlacement {
             position: (-1800, 60),
@@ -388,6 +390,32 @@ mod tests {
         assert!(state.pending.is_none());
     }
 
+    /// A narrow window comes back as narrow as it was. One saved at a smaller
+    /// zoom comes back with room for the zoom it opens at.
+    #[test]
+    fn the_smallest_window_opens_as_it_was_saved() {
+        let monitor = Monitor {
+            rect: (0, 0, 1920, 1080),
+            work: (0, 0, 1920, 1040),
+            scale: 1.,
+            primary: true,
+        };
+        let saved = WindowPlace {
+            width: 480.,
+            height: 600.,
+            scale: 1.,
+            position: Some([200., 100.]),
+            monitor: None,
+            maximised: false,
+        };
+        for (zoom, width) in [(80, 480.), (100, 480.), (150, 720.)] {
+            let (w, h) = crate::ui::size::least(zoom);
+            let min = (f64::from(w), f64::from(h));
+            let open = opening(saved, &[monitor], min, Frame::default()).unwrap();
+            assert_eq!(open.logical, (width, 600.), "at {zoom} %");
+        }
+    }
+
     #[test]
     fn negative_origin_keeps_logical_size_after_a_dpi_change() {
         let saved = place(normal(), true, None).unwrap();
@@ -398,7 +426,7 @@ mod tests {
             scale: 1.25,
             primary: true,
         };
-        let open = opening(saved, &[monitor], (860., 600.), Frame::default()).unwrap();
+        let open = opening(saved, &[monitor], LEAST, Frame::default()).unwrap();
         assert_eq!(open.position, Some((-1800, 60)));
         assert_eq!(open.pixels, (1250, 800));
         let primary = Monitor {
@@ -407,7 +435,7 @@ mod tests {
             scale: 1.,
             primary: true,
         };
-        let unplugged = opening(saved, &[primary], (860., 600.), Frame::default()).unwrap();
+        let unplugged = opening(saved, &[primary], LEAST, Frame::default()).unwrap();
         assert_eq!(unplugged.position, Some((460, 200)));
     }
 
@@ -434,7 +462,7 @@ mod tests {
     fn wayland_keeps_only_logical_size_and_maximisation() {
         let saved = place(normal(), false, None).unwrap();
         assert_eq!((saved.position, saved.monitor), (None, None));
-        let open = opening(saved, &[], (860., 600.), Frame::default()).unwrap();
+        let open = opening(saved, &[], LEAST, Frame::default()).unwrap();
         assert_eq!(open.position, None);
         assert_eq!(open.logical, (1000., 640.));
         assert!(

@@ -1,12 +1,12 @@
 //! The song on the whole window: the cover or the lyrics, with Up next as a
 //! card beside them, or as a sheet in a narrow window. `scene` decides when
-//! each is there and how far on its way. When the widths agree the docked Up
-//! next and the card are one panel, whose background changes shape. The list
-//! in it only changes size where the change begins.
+//! each is there and how far on its way. With both open the docked Up next and
+//! the card are one panel, whose background changes shape. The list in it only
+//! changes size where the change begins.
 
 use rune::{Color, Cx, El, Tx, col, el};
 
-use crate::scene::Frame;
+use crate::scene::{Frame, PANEL};
 use crate::{State, chrome, controls, queue};
 
 const INSET: f32 = 10.;
@@ -23,7 +23,7 @@ pub(crate) fn song(
     let (w, h) = cx.window_size();
     let own_bar = !s.settings.system_title_bar;
     let k = f.rise();
-    let end = w - f.layout.card * f.card().value();
+    let end = w - PANEL * f.card().value();
     let mut field = col()
         .key("now-field")
         .absolute(0., 0.)
@@ -83,7 +83,7 @@ pub(crate) fn song(
 }
 
 /// Up next docked beside the library, and as the song's card. One panel is
-/// both when their widths agree.
+/// both when the two are open.
 pub(crate) fn panels(
     s: &State,
     cx: &mut Cx<State>,
@@ -97,23 +97,22 @@ pub(crate) fn panels(
         return (None, None);
     }
     let k = f.rise();
-    let same = there(side) && there(card) && f.layout.panel == f.layout.card;
-    if same && f.song_shown() {
+    if there(side) && there(card) && f.song_shown() {
         let out = side.value() + (card.value() - side.value()) * k;
-        let x = w - f.layout.panel * out;
-        let one = panel(s, cx, x, f.layout.panel, k, card.value() == 1., transparent);
+        let x = w - PANEL * out;
+        let one = panel(s, cx, x, PANEL, k, card.value() == 1., transparent);
         return (None, Some(one));
     }
     // A covered list would mount the same rows as the card a second time.
     let dock = (there(side) && !f.covered()).then(|| {
-        let x = w - f.layout.panel * side.value();
-        panel(s, cx, x, f.layout.panel, 0., false, transparent)
+        let x = w - PANEL * side.value();
+        panel(s, cx, x, PANEL, 0., false, transparent)
     });
     let card = (f.song_shown() && there(card)).then(|| {
         // It sets off about 40 ms behind the cover.
         let arrival = ((k - 0.2) / 0.8).max(0.);
-        let x = w - f.layout.card * card.value() + 24. * (1. - arrival);
-        panel(s, cx, x, f.layout.card, 1., card.value() == 1., transparent)
+        let x = w - PANEL * card.value() + 24. * (1. - arrival);
+        panel(s, cx, x, PANEL, 1., card.value() == 1., transparent)
             .key("queue-card")
             .layer_opacity(arrival)
     });

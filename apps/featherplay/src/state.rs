@@ -601,6 +601,12 @@ impl State {
         lyrics::sync(self);
     }
 
+    /// The size class of the window, as the last view found it.
+    #[allow(dead_code, reason = "the screens ask as they are rebuilt")]
+    pub fn class(&self) -> ui::size::Class {
+        self.scene.class()
+    }
+
     pub fn queue_layout(&self, compact: bool) {
         if compact != self.compact_queue.get().is_some() {
             let open = self.queue_visible();

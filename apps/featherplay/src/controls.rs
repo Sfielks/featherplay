@@ -149,7 +149,7 @@ pub(crate) fn next_repeat(mode: RepeatMode) -> RepeatMode {
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
-fn volume_stays_usable_at_minimum_window_size_and_maximum_zoom() {
+fn the_volume_slider_stays_usable_at_maximum_zoom() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("now-playing", true).unwrap();
     s.settings.zoom = 150;

@@ -4,6 +4,7 @@ mod sidebar;
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{Sidebar, poll as poll_sidebar};
 
+use crate::ui::size::{self, Class};
 use crate::ui::{Icon, body, button, hit, icon_button, title};
 use crate::{
     Page, State, account, browse, chrome, controls, desktop, home, lyrics, menus, mini,
@@ -15,7 +16,7 @@ use rune::{App, AppSpec, CloseResponse, Color, Cx, El, Key, KeyEvent, Tx, col, e
 
 pub(crate) fn app(state: State) -> App<State> {
     let spec = AppSpec::<State> {
-        min_size: Some((860., 600.)),
+        min_size: Some(size::least(state.settings.zoom)),
         fonts: ui::FONTS,
         families: ("Inter", "ui-monospace"),
         setup: Some(|s, wake| {
@@ -573,14 +574,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     ui::motion::still(window(s, cx))
 }
 
-fn gutter(width: f32, side: &sidebar::Layout, scene: &crate::scene::Frame) -> f32 {
-    let available = width - side.rail - scene.clear();
-    if !scene.layout.compact || available >= 720. {
+/// From the edge of the page to its text. Pages that have the window to
+/// themselves keep 40 points in a medium one too, until they are rebuilt.
+fn gutter(class: Class, clear: f32) -> f32 {
+    if class == Class::Medium && clear == 0. {
         40.
-    } else if available >= 520. {
-        24.
     } else {
-        20.
+        class.inset()
     }
 }
 
@@ -598,7 +598,7 @@ fn library(
     let (width, height) = cx.window_size();
     let rail = side.rail;
     let available = (width - rail - scene.clear()).max(1.);
-    let gutter = gutter(width, side, scene);
+    let gutter = gutter(scene.layout.class, scene.clear());
     let main_width = (available - 2. * gutter).max(1.);
     let main_height = (height - chrome::HEIGHT - 98.).max(1.);
     #[cfg(all(test, feature = "probe"))]
@@ -656,15 +656,9 @@ fn library(
 }
 
 /// The lyrics on their own, with nothing beside them.
-fn lines_page(s: &State, cx: &mut Cx<State>, handle: Option<El>) -> El {
+fn lines_page(s: &State, cx: &mut Cx<State>, class: Class, handle: Option<El>) -> El {
     let (width, height) = cx.window_size();
-    let gutter = if width >= 720. {
-        40.
-    } else if width >= 520. {
-        24.
-    } else {
-        20.
-    };
+    let gutter = gutter(class, 0.);
     col()
         .key("lyrics-window")
         .absolute(0., 0.)
@@ -714,16 +708,17 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let choosing = account::pending(s);
     let lines = !choosing && lyrics::immersive(s);
     let immersive = choosing || lines;
-    let compact = width < 72. + 340. + 540.;
+    let class = Class::of(width);
+    let compact = class <= Class::Medium;
     s.queue_layout(compact);
-    let scene = crate::scene::Frame::new(s, cx, immersive, compact, !choosing);
+    let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
-    let side = sidebar::Layout::new(s, width, scene.push(), immersive);
+    let side = sidebar::Layout::new(s, class, width, scene.push(), immersive);
     let header = Header::layout(
         width,
         width - scene.clear(),
         &side,
-        gutter(width, &side, &scene),
+        gutter(class, scene.clear()),
         margins,
     );
     // The caption buttons need something to drag the window by.
@@ -749,7 +744,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         crate::stage::panels(s, cx, &scene, background.a == 0.)
     };
     let song = if lines {
-        Some(lines_page(s, cx, handle))
+        Some(lines_page(s, cx, class, handle))
     } else {
         (!immersive && scene.song_shown()).then(|| {
             crate::stage::song(s, cx, &scene, |end| {
@@ -837,12 +832,14 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let toast = crate::frosted::Surface::Toast.apply(s, toast);
         root = root.child(ui::motion::note(toast, s.wheel.reduced.get()));
     }
+    // Under a short field they start further left, to stay readable.
+    let room = header.field_width.max((width - 32.).min(360.));
     if !immersive
         && !s.page.is_stage()
-        && let Some(suggestions) =
-            search::overlay(s, header.field_width, height - chrome::HEIGHT - 18.)
+        && let Some(suggestions) = search::overlay(s, room, height - chrome::HEIGHT - 18.)
     {
-        root = root.child(suggestions.absolute(header.field, chrome::HEIGHT + 2.));
+        let x = header.field.min(width - 16. - room).max(0.);
+        root = root.child(suggestions.absolute(x, chrome::HEIGHT + 2.));
     } else {
         let notice = preferences::recovery::overlay(s, width, height);
         root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));
