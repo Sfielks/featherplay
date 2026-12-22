@@ -133,8 +133,9 @@ All off until you turn them on, except Match song volumes.
 - **Start when you sign in to Windows** in Settings > Window is off by default. Turn it
   on to open featherplay paused when you sign in. With **Start in the tray** it shows
   only the tray icon.
-- The window remembers its size and position. In a narrow window the sidebar folds to
-  icons and **Up next** takes the place of the current page until you close it.
+- The window remembers its size and position. It can be as narrow as 480 pixels. As
+  it gets narrower the sidebar folds to icons, then to a menu, and **Up next** opens over
+  the current page until you close it.
 - **Track notifications** and **Global hotkeys** are in Settings > Window. On
   Linux, media keys go through MPRIS, and the tray works where the desktop has one.
 - **Show in the app menu** (Settings > Window, the Linux AppImage only), off by default, adds
