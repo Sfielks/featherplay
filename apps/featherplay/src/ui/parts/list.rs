@@ -187,6 +187,8 @@ pub(crate) struct Card<'a> {
     pub end: &'a str,
     /// Without a second line, where every card would say the same.
     pub short: bool,
+    /// While cards are picked, whether this one is.
+    pub picked: Option<bool>,
 }
 
 /// How tall the words under a cover are.
@@ -215,7 +217,8 @@ pub(crate) fn over(say: Say<'_>, side: f32, fill: Color, ink: Color, glyph: Glyp
         .radius(side * 0.5)
         .fill(fill)
         .child(glyph.el((side * 0.5).round(), ink));
-    motion::press(base, 0.96)
+    let scale = if glyph == Glyph::Play { 0.94 } else { 0.92 };
+    motion::press(base, scale)
         .focusable(false)
         .focus_group_item(false)
         .help(say.name)
@@ -244,6 +247,37 @@ fn disc(side: f32) -> El {
         .a11y_hidden()
 }
 
+/// Over a cover while cards are picked: a ring in its corner, and round the
+/// whole of it once it is one of them.
+fn picked(look: &Look, side: f32, frame: Frame, on: bool) -> El {
+    let at = if frame == Frame::Round {
+        (side * 0.08).round()
+    } else {
+        8.
+    };
+    let ring = row()
+        .absolute(at, at)
+        .size(24., 24.)
+        .radius(12.)
+        .center()
+        .border(1.5, Color::WHITE);
+    let ring = if on {
+        ring.fill(Color::WHITE).child(Glyph::Check.el(16., black()))
+    } else {
+        ring.fill(Color::BLACK.alpha(0.56))
+    };
+    let mut base = el().absolute(0., 0.).size(side, side).inert();
+    if on {
+        base = base.child(
+            el().absolute(-3., -3.)
+                .size(side + 6., side + 6.)
+                .radius(frame.corner(side) + 3.)
+                .border(3., look.ink),
+        );
+    }
+    base.child(ring)
+}
+
 /// A cover with a name under it. Play and More come over the dark foot of the
 /// cover with the pointer or the keyboard.
 pub(crate) fn card(
@@ -253,6 +287,7 @@ pub(crate) fn card(
     cover: El,
     play: Option<El>,
     more: El,
+    mark: impl FnOnce(El) -> El,
 ) -> El {
     let Card { side, frame, .. } = of;
     let live = !matches!(say.can, Can::No(_));
@@ -262,12 +297,14 @@ pub(crate) fn card(
     } else {
         (look.ink3, look.ink3)
     };
-    let mut art = el().size(side, side);
+    let mut art = motion::press(el().size(side, side), 0.975).group_press();
     if of.now == Now::Playing && frame == Frame::Square && look.edge.is_none() {
         art = art.child(disc(side));
     }
     art = art.child(cover.opacity(if live { 1. } else { 0.4 }));
-    if live {
+    if let Some(on) = of.picked {
+        art = art.child(mark(picked(look, side, frame, on)));
+    } else if live {
         let (big, small) = over_sides(side);
         let (x, y) = if round {
             (((side - big) * 0.5).round(), (side * 0.9 - big).round())
@@ -328,6 +365,7 @@ pub(crate) fn card(
     let response = motion::fade(motion::HOVER);
     target(look, say, false)
         .hover_group()
+        .press_group()
         .hover_motion(response, response)
         .w(side)
         .h(side + card_text(of.short))
@@ -335,6 +373,31 @@ pub(crate) fn card(
         .items_start()
         .justify_start()
         .child(col().w(side).child(art).child(words))
+}
+
+/// A quiet button of the tools, with a word where there is room for one.
+pub(crate) fn tool(look: &Look, of: Say<'_>, glyph: Glyph, word: Option<&str>, open: bool) -> El {
+    let ink = if open { look.ink } else { look.ink2 };
+    let mut base = target(look, of, false)
+        .h(36.)
+        .radius(radius::control(36.))
+        .child(glyph.el(20., ink).group_color(look.ink));
+    base = match word {
+        Some(word) => base
+            .px(8.)
+            .gap(8.)
+            .child(say(word, Type::Button, ink).group_color(look.ink)),
+        None => base.w(36.),
+    };
+    if open {
+        base = base.fill(look.tone);
+    }
+    let base = felt(base, 0.92).hover_fill(look.hover).help(of.name);
+    if of.hint.is_empty() {
+        base
+    } else {
+        base.help_keys([of.hint])
+    }
 }
 
 /// Above a shelf or a list, with its buttons right after the words.

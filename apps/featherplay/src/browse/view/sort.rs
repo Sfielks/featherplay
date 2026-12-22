@@ -187,5 +187,6 @@ fn dismiss_and_pick_library_sort() {
     assert!(rt.state.browse.order.open.is_none());
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Title);
     assert_eq!(rt.state.browse.order.direction, SortDirection::Descending);
-    assert!(rt.state.browse.order.shown.is_some());
+    let shown = &rt.state.browse.order.sections[0];
+    assert!(!shown.is_sorted(), "the playlists are in their own order");
 }

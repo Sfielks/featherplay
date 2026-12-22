@@ -565,7 +565,8 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
         .find_by_role_in("page-content", "button", "Fixture mix")
         .unwrap()
         .rect;
-    let (x, y) = (x + w / 2., y + h / 2.);
+    // On the cover, above Play.
+    let (x, y) = (x + w / 2., y + h / 4.);
     let before = f.reads("playlist_mix");
     for dx in [-18., -6., 6., 18.] {
         rt.pointer_move(x + dx, y);

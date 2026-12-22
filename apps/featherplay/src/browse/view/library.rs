@@ -20,8 +20,7 @@ use super::{
     Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
     failure, reorder, retry, rows,
 };
-use crate::ui::look::Look;
-use crate::ui::parts::list::{self, Card, Frame, Now, dot};
+use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, target};
 use crate::ui::size::Class;
@@ -373,9 +372,16 @@ pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
     if m.tools > TITLE {
         page = page.child(line(s, &m));
     }
+    // A short list keeps the room that the tools were scrolled up by.
+    let least = if s.browse.shelf.top.get() > 0. {
+        m.tall - crate::chrome::HEIGHT - m.class.foot() - 22.
+    } else {
+        0.
+    };
     let left = col()
         .key("library-shelf")
         .w(m.grid)
+        .min_h(least)
         .child(tools(s, &m))
         .child(s.browse.shelf.coming.body(body(s, &m)));
     let mut wide = row().w_full().items_start().child(left);
@@ -524,31 +530,6 @@ fn tools(s: &State, m: &Measure) -> El {
         );
     }
     bar
-}
-
-/// A quiet button of the tools, with a word where there is room for one.
-fn tool(look: &Look, of: Say<'_>, glyph: Glyph, word: Option<&str>, open: bool) -> El {
-    let ink = if open { look.ink } else { look.ink2 };
-    let mut base = target(look, of, false)
-        .h(36.)
-        .radius(radius::control(36.))
-        .child(glyph.el(20., ink).group_color(look.ink));
-    base = match word {
-        Some(word) => base
-            .px(8.)
-            .gap(8.)
-            .child(say(word, Type::Button, ink).group_color(look.ink)),
-        None => base.w(36.),
-    };
-    if open {
-        base = base.fill(look.tone);
-    }
-    let base = felt(base, 0.96).hover_fill(look.hover).help(of.name);
-    if of.hint.is_empty() {
-        base
-    } else {
-        base.help_keys([of.hint])
-    }
 }
 
 fn find(s: &State) -> El {
@@ -1301,9 +1282,10 @@ fn cover_of(
         by: &by,
         end: if album { &of.end } else { "" },
         short: s.browse.tab == Tab::Artists,
+        picked: None,
     };
     let cover = art(s, item, side, of.frame);
-    list::card(&s.look, say, card, cover, play, more)
+    list::card(&s.look, say, card, cover, play, more, |mark| mark)
 }
 
 fn line_of(
@@ -1585,12 +1567,12 @@ mod tests {
             (480., 800., 0., [4, 3, 2]),
             (860., 700., 72., [4, 3, 2]),
             (1100., 760., 72., [5, 4, 3]),
-            (1568., 980., 240., [6, 5, 4]),
-            (2560., 1400., 240., [14, 11, 8]),
+            (1568., 980., 232., [6, 5, 4]),
+            (2560., 1400., 232., [14, 11, 8]),
         ] {
             let class = Class::of(window);
             let right = class.song(window);
-            let closed = if class == Class::Wide { 240. } else { rail };
+            let closed = if class == Class::Wide { 232. } else { rail };
             let sizes = [CardSize::Compact, CardSize::Standard, CardSize::Large];
             for (size, cols) in sizes.into_iter().zip(columns) {
                 let at = |width: f32| {

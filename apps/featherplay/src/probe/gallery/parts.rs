@@ -310,6 +310,7 @@ fn card(s: &State, g: &Gallery, key: &str, (now, can): (Now, Can<'static>)) -> E
         cover::cover(look, 136., picture(g, 1)),
         Some(list::card_play(Say::new(&play, "Play"), 136.).on_press(count)),
         list::card_more(Say::new(&more, "More"), 136.).on_press(count),
+        |mark| mark,
     )
     .on_press(count)
 }
