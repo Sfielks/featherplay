@@ -431,6 +431,13 @@ pub(crate) fn accent(s: &State) -> Option<u32> {
     playing_colours(s).map(|(_, accent)| accent)
 }
 
+/// What all covers kept here take, at every size.
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn kept_bytes(s: &State) -> usize {
+    let covers = s.art.iter().filter_map(|(_, _, e)| e.ready.as_ref());
+    covers.map(|cover| cover.bytes).sum()
+}
+
 #[cfg(all(test, feature = "probe"))]
 pub(crate) fn accent_for(s: &State, url: &str) -> Option<u32> {
     s.art.entries.get(url)?.ready.as_ref()?.accent

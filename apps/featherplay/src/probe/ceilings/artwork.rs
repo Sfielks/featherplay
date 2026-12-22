@@ -1,10 +1,8 @@
 //! Check 5: decoded artwork stays within 40 MiB while scrolling a long library
 //! and a long queue, and going there and back.
 //!
-//! Note: `art.rs` keeps its internal `Artwork` cache (`entries` / `videos`)
-//! private; this check drives 300 distinct cover URLs in both the library and
-//! the queue and measures Rune's `ImageAtlas` (`resident_bytes`, `cpu_bytes`)
-//! plus the decoded `Pixels` mounted in the element tree.
+//! Both have 300 covers of their own. What counts is what `art` keeps, what
+//! Rune's atlas holds and what is mounted in the tree.
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
@@ -38,7 +36,7 @@ fn stretch_with_unique_covers(tracks: &mut Vec<Track>) {
     }
 }
 
-/// Fails when more than the limit is decoded, in the atlas or in the tree.
+/// Fails when more than the limit is decoded: kept, in the atlas or in the tree.
 fn sample(rt: &Runtime<State>, seen: &mut HashSet<(u64, u64)>, site: &str) {
     let mut frame = HashSet::new();
     let mut mounted = 0;
@@ -51,9 +49,10 @@ fn sample(rt: &Runtime<State>, seen: &mut HashSet<(u64, u64)>, site: &str) {
     }
     seen.extend(frame);
     let atlas = rt.core().images.resident_bytes() as usize;
+    let kept = art::kept_bytes(&rt.state);
     assert!(
-        atlas <= LIMIT_BYTES && mounted <= LIMIT_BYTES,
-        "{site}: {atlas} bytes in the atlas, {mounted} mounted, limit {LIMIT_BYTES}"
+        kept.max(atlas).max(mounted) <= LIMIT_BYTES,
+        "{site}: {kept} bytes kept, {atlas} in the atlas, {mounted} mounted, limit {LIMIT_BYTES}"
     );
 }
 
