@@ -5,18 +5,19 @@ use super::{Overlay, State, Track, field::Field, playing_entry, prepare_field, t
 use featherplay_controller::controller::PlayerState;
 use rune::{Color, Pixels};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const TURN: Duration = Duration::from_millis(1200);
-const FIELD_STEP: Duration = Duration::from_millis(45);
+const TURN: f64 = 1.2;
+const FIELD_STEP: f64 = 0.045;
 
+/// Its times are on the window's frame clock.
 pub(super) struct Turn {
     from: Arc<str>,
     to: Arc<str>,
-    start: Instant,
-    mid: Instant,
-    end: Instant,
-    due: Instant,
+    start: f64,
+    mid: f64,
+    end: f64,
+    due: f64,
     prefetch: Overlay,
     frame: Option<Frame>,
 }
@@ -31,7 +32,7 @@ fn enabled(s: &State) -> bool {
     !s.hidden && !s.wheel.reduced.get() && !s.theme.high_contrast
 }
 
-pub(crate) fn begin_turn(s: &mut State, incoming: &Track, mid: Instant, fade: Duration) {
+pub(crate) fn begin_turn(s: &mut State, incoming: &Track, mid: f64, fade: Duration) {
     if !enabled(s) {
         return;
     }
@@ -42,8 +43,8 @@ pub(crate) fn begin_turn(s: &mut State, incoming: &Track, mid: Instant, fade: Du
         return;
     }
     let from = from.clone();
-    let span = TURN.min(fade);
-    let start = mid - span / 2;
+    let span = TURN.min(fade.as_secs_f64());
+    let start = mid - span / 2.;
     let mut prefetch = Overlay::default();
     prefetch.pixels(s, Some(&to), 120);
     s.art.turn = Some(Turn {
@@ -58,7 +59,7 @@ pub(crate) fn begin_turn(s: &mut State, incoming: &Track, mid: Instant, fade: Du
     });
 }
 
-pub(crate) fn next_turn(s: &State) -> Option<Instant> {
+pub(crate) fn next_turn(s: &State) -> Option<f64> {
     Some(s.art.turn.as_ref()?.due)
 }
 
@@ -92,7 +93,7 @@ fn release(s: &mut State, mut turn: Turn, incoming: Option<&PlayerState>) {
 
 /// One small field serves Now playing, the bar and Home. Skip missed frames,
 /// but always sample the crossing and land on the exact cached destination.
-pub(crate) fn advance_turn(s: &mut State, now: Instant) -> bool {
+pub(crate) fn advance_turn(s: &mut State, now: f64) -> bool {
     let Some(turn) = &s.art.turn else {
         return false;
     };
@@ -108,7 +109,7 @@ pub(crate) fn advance_turn(s: &mut State, now: Instant) -> bool {
     let mut turn = s.art.turn.take().unwrap();
     prepare_field(s, &turn.from);
     prepare_field(s, &turn.to);
-    let t = (now - turn.start).as_secs_f32() / (turn.end - turn.start).as_secs_f32();
+    let t = ((now - turn.start) / (turn.end - turn.start)) as f32;
     let amount = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
     turn.frame = blend(s, &turn, amount);
     // If the sleeve is late, wait for the worker's own wake. Don't poll a

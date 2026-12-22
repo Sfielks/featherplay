@@ -51,7 +51,7 @@ impl Undo {
             .undo
             .as_ref()
             .is_some_and(|shown| Arc::ptr_eq(shown, self))
-            || !s.notice_active()
+            || s.toast.is_none()
             || !self.current(s)
         {
             return;

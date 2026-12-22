@@ -258,12 +258,12 @@ pub(crate) fn blocked_pick(s: &mut State) {
 
 pub(crate) fn details_button(s: &State) -> rune::El {
     let revision = s.rooms.revision;
-    let deadline = s.toast.as_ref().map(|(_, end)| *end);
+    let notice = s.toast.as_ref().map(|(_, id)| *id);
     crate::ui::button(&s.theme, "room-details", &s.tr("Room details"), true).on_press(
         move |s: &mut State| {
             if s.rooms.revision == revision
                 && following(s)
-                && s.consume_notice(ToastAction::RoomDetails, deadline)
+                && s.consume_notice(ToastAction::RoomDetails, notice)
             {
                 details(s);
             }

@@ -101,9 +101,9 @@ pub(crate) fn speaker_notice(s: &State, action: SpeakerNotice) -> El {
         SpeakerNotice::Pause => "Pause",
         SpeakerNotice::Why => "Why?",
     });
-    let expires = s.toast.as_ref().map(|(_, end)| *end);
+    let notice = s.toast.as_ref().map(|(_, id)| *id);
     button(&s.theme, "speaker-notice", &label, true).on_press(move |s: &mut State| {
-        if !s.consume_notice(ToastAction::Speaker(action), expires) {
+        if !s.consume_notice(ToastAction::Speaker(action), notice) {
             return;
         }
         if action == SpeakerNotice::Why {

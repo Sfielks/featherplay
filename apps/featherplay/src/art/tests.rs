@@ -73,7 +73,7 @@ fn the_bar_inherits_a_late_crossfade_request_and_releases_it_on_unmount() {
     prime_field(&mut s, &outgoing);
     let incoming = s.player.as_ref().unwrap().upcoming[0].clone();
     let url: Arc<str> = track_url(&incoming).unwrap().as_ref().into();
-    let mid = Instant::now() + Duration::from_secs(1);
+    let mid = 1.;
     begin_turn(&mut s, &incoming, mid, Duration::from_secs(2));
     end_turn(&mut s, None);
     assert!(!s.art.entries.contains_key(&url), "cancel before crossing");

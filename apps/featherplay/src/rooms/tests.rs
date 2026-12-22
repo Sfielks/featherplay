@@ -379,7 +379,6 @@ fn blocked_song_stays_in_the_playlist_until_details_are_requested() {
 #[test]
 fn selection_keeps_guest_feedback_until_the_listener_can_act() {
     use rune::{Env, Key, tooling::HeadlessScopeGuard};
-    use std::time::Instant;
 
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-playlist", true).unwrap();
@@ -392,10 +391,9 @@ fn selection_keeps_guest_feedback_until_the_listener_can_act() {
     rt.click("browse-track-0-0");
     rt.frame(0.);
     assert!(rt.find("room-details").is_none());
-    // Simulate each deadline without relying on wall-clock sleeps.
+    // Longer than any notice stays by itself.
     let expire = |rt: &mut rune::Runtime<State>| {
-        rt.update(|s, _| s.toast.as_mut().unwrap().1 = Instant::now());
-        rt.frame(0.01);
+        rt.frame(6.);
         assert!(rt.state.toast.is_some(), "dismissed a held notice");
     };
     expire(&mut rt);

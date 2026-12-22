@@ -79,13 +79,18 @@ pub(crate) struct NoticeHold {
     pub hover: bool,
     pub focus: bool,
     paused: bool,
+    /// When it goes, on the frame clock. The first poll after it was raised
+    /// sets this, since an idle window's clock stands still.
+    end: Option<f64>,
 }
 
-const NOTICE_DURATION: Duration = Duration::from_secs(5);
+const NOTICE_DURATION: f64 = 5.;
 
 struct Crossing {
     next: Box<PlayerState>,
-    at: Instant,
+    /// On the frame clock, with the colour that turns around it.
+    at: f64,
+    /// When the player reported `next`. Its position runs on real time.
     sampled: Instant,
 }
 
@@ -155,7 +160,11 @@ pub(crate) struct State {
     pub undo: Option<Arc<crate::undo::Undo>>,
     pub toast_action: Option<ToastAction>,
     pub notice_hold: NoticeHold,
-    pub toast: Option<(String, Instant)>,
+    /// The message, and a number that no other notice has.
+    pub toast: Option<(String, u64)>,
+    notices: u64,
+    /// The frame clock at the latest poll.
+    clock: f64,
     pub waker: Arc<OnceLock<Wake>>,
     pub system_dark: bool,
     pub system_contrast: Option<rune::SystemContrast>,
@@ -220,6 +229,8 @@ impl State {
             toast_action: None,
             notice_hold: NoticeHold::default(),
             toast: None,
+            notices: 0,
+            clock: 0.,
             undo: None,
             system_dark: true,
             system_contrast: None,
@@ -285,15 +296,16 @@ impl State {
 
     pub fn notice(&mut self, message: impl Into<String>) {
         self.dismiss_notice();
-        self.toast = Some((message.into(), Instant::now() + NOTICE_DURATION));
+        self.notices += 1;
+        self.toast = Some((message.into(), self.notices));
         (self.post.wake)();
     }
 
     fn poll_notice(&mut self, tx: &mut rune::Tx) -> bool {
         const NOTICE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"notice  "));
-        let Some((_, end)) = &self.toast else {
+        if self.toast.is_none() {
             return false;
-        };
+        }
         if self.notice_hold.hover
             || self.notice_hold.focus
             || crate::playlists::selection_visible(self)
@@ -304,35 +316,29 @@ impl State {
             }
             return false;
         }
-        let now = Instant::now();
-        if std::mem::take(&mut self.notice_hold.paused) {
+        let released = std::mem::take(&mut self.notice_hold.paused);
+        if released {
             // Give the listener a full interval after revealing a waiting notice.
             // The controller independently owns the removal deadline.
-            if let Some((_, end)) = &mut self.toast {
-                *end = now + NOTICE_DURATION;
-            }
-            tx.wake_after_key(NOTICE, NOTICE_DURATION);
-            return true;
+            self.notice_hold.end = None;
         }
-        if *end <= now {
+        let end = *self
+            .notice_hold
+            .end
+            .get_or_insert(self.clock + NOTICE_DURATION);
+        if end <= self.clock {
             self.dismiss_notice();
             return true;
         }
-        tx.wake_after_key(NOTICE, *end - now);
-        false
-    }
-
-    pub fn notice_active(&self) -> bool {
-        self.toast
-            .as_ref()
-            .is_some_and(|(_, end)| self.notice_hold.paused || *end > Instant::now())
+        tx.wake_at_key(NOTICE, end);
+        released
     }
 
     /// A queued press must never consume the notice that replaced it.
-    pub fn consume_notice(&mut self, action: ToastAction, expires: Option<Instant>) -> bool {
+    pub fn consume_notice(&mut self, action: ToastAction, notice: Option<u64>) -> bool {
         if self.toast_action != Some(action)
-            || !self.notice_active()
-            || self.toast.as_ref().map(|(_, end)| *end) != expires
+            || notice.is_none()
+            || self.toast.as_ref().map(|(_, id)| *id) != notice
         {
             return false;
         }
@@ -344,6 +350,7 @@ impl State {
         self.toast = None;
         self.toast_action = None;
         self.notice_hold.paused = false;
+        self.notice_hold.end = None;
         self.undo = None;
     }
 
@@ -747,6 +754,7 @@ impl State {
     // The engine switches its queue on the first sample. Keep the louder song
     // on screen until the equal-power crossing, including its running clock.
     fn project_player(&mut self, next: Box<PlayerState>, now: Instant) -> Option<Box<PlayerState>> {
+        let clock = self.clock;
         let pending = self.crossing.take();
         // The field keeps moving after the held state has been delivered.
         // A cut must stop it on either side of the crossing.
@@ -774,11 +782,11 @@ impl State {
             let at = if let Some(held) = pending {
                 held.at
             } else {
-                let at = now + duration / 2;
+                let at = clock + duration.as_secs_f64() / 2.;
                 art::begin_turn(self, incoming, at, duration);
                 at
             };
-            if at > now
+            if at > clock
                 && let Some(shown) = self.player.as_mut()
             {
                 shown.volume = next.volume;
@@ -799,14 +807,15 @@ impl State {
     }
 
     fn advance_crossing(&mut self, now: Instant) -> bool {
+        let clock = self.clock;
         let changed = self
             .crossing
             .as_ref()
-            .is_some_and(|c| now >= c.at || (self.hidden && !self.secondary_visible()));
+            .is_some_and(|c| clock >= c.at || (self.hidden && !self.secondary_visible()));
         if changed {
             self.finish_crossing(now);
         }
-        art::advance_turn(self, now) || changed
+        art::advance_turn(self, clock) || changed
     }
 
     fn finish_crossing(&mut self, now: Instant) {
@@ -970,6 +979,7 @@ impl State {
     }
 
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
+        self.clock = tx.clock();
         let mut dirty = self.drain();
         if dirty && self.page == Page::Room && tx.focus_visible() {
             rooms::restore_focus(self, tx);
@@ -1049,7 +1059,7 @@ impl State {
             dirty = true;
         }
         if let Some(at) = art::next_turn(self).or_else(|| self.crossing.as_ref().map(|c| c.at)) {
-            tx.wake_after_key(CROSSING, at.saturating_duration_since(Instant::now()));
+            tx.wake_at_key(CROSSING, at);
         } else {
             tx.cancel_wake(CROSSING);
         }
@@ -1244,19 +1254,36 @@ fn crossfade_centres_the_field_on_the_song_change() {
     assert_ne!(before, after);
     s.update_theme();
     let now = Instant::now();
-    let at = |ms| now + Duration::from_millis(ms);
-    for (fade, start, mid, end) in [(5000, 1900, 2500, 3100), (400, 0, 200, 400)] {
+    s.clock = 100.;
+    let at = |ms: u64| 100. + ms as f64 / 1000.;
+    let advance = |s: &mut State, ms: u64| {
+        // Past the rounding of a sum of seconds.
+        s.clock = at(ms) + 1e-6;
+        let changed = s.advance_crossing(now + Duration::from_millis(ms));
+        s.clock = at(0);
+        changed
+    };
+    for (fade, start, mid, end) in [
+        (12_000, 5400, 6000, 6600),
+        (5000, 1900, 2500, 3100),
+        (2000, 400, 1000, 1600),
+        (1000, 0, 500, 1000),
+        (400, 0, 200, 400),
+    ] {
         s.event(UiEvent::Player(outgoing.clone()));
         incoming.crossfade = Some(Duration::from_millis(fade));
         assert!(s.project_player(incoming.clone(), now).is_none());
-        assert_eq!(art::next_turn(&s), Some(at(start)));
+        assert!((art::next_turn(&s).unwrap() - at(start)).abs() < 1e-6);
         assert_eq!(art::current_field(&s).unwrap().mean, before);
+        if start > 0 {
+            assert!(!advance(&mut s, start - 1), "turned early");
+        }
         for (ms, amount) in [
             ((start + mid) / 2, 0.146447),
             (mid, 0.5),
             ((mid + end) / 2, 0.853553),
         ] {
-            assert!(s.advance_crossing(at(ms)));
+            assert!(advance(&mut s, ms));
             s.update_theme();
             let shown = if ms < mid { &outgoing } else { &incoming };
             assert_eq!(s.current(), shown.current.as_ref());
@@ -1270,15 +1297,15 @@ fn crossfade_centres_the_field_on_the_song_change() {
                 "field at {ms} ms: {actual:?}, expected {expected:?}"
             );
         }
-        assert!(s.advance_crossing(at(end)));
+        assert!(advance(&mut s, end));
         assert_eq!(art::current_field(&s).unwrap().mean, after);
         assert!(art::next_turn(&s).is_none());
-        assert!(!s.advance_crossing(at(end + 1)));
+        assert!(!advance(&mut s, end + 1));
     }
 
     s.event(UiEvent::Player(outgoing.clone()));
     assert!(s.project_player(incoming.clone(), now).is_none());
-    s.advance_crossing(at(100));
+    advance(&mut s, 100);
     let mut replaced = incoming.clone();
     replaced.current = outgoing.current.clone();
     s.event(UiEvent::Player(replaced));
@@ -1286,7 +1313,7 @@ fn crossfade_centres_the_field_on_the_song_change() {
     assert_eq!(art::current_field(&s).unwrap().mean, before);
 
     assert!(s.project_player(incoming.clone(), now).is_none());
-    s.advance_crossing(at(250));
+    advance(&mut s, 250);
     let mut paused = incoming.clone();
     paused.playing = false;
     s.event(UiEvent::Player(paused));
@@ -1297,8 +1324,8 @@ fn crossfade_centres_the_field_on_the_song_change() {
     s.wheel.reduced.set(true);
     assert!(s.project_player(incoming.clone(), now).is_none());
     assert!(art::next_turn(&s).is_none());
-    assert!(!s.advance_crossing(at(199)));
-    assert!(s.advance_crossing(at(200)));
+    assert!(!advance(&mut s, 199));
+    assert!(advance(&mut s, 200));
     assert_eq!(art::current_field(&s).unwrap().mean, after);
 }
 
@@ -1314,15 +1341,17 @@ fn crossfade_changes_the_song_once_at_the_crossing_unless_interrupted() {
     b.crossfade = Some(Duration::from_secs(8));
     b.position = Duration::ZERO;
     let now = Instant::now();
+    let after = |s: &mut State, seconds: u64| {
+        s.clock = seconds as f64;
+        now + Duration::from_secs(seconds)
+    };
     s.event(UiEvent::Player(a.clone()));
     assert!(s.project_player(b.clone(), now).is_none());
     assert_eq!(s.current(), a.current.as_ref());
     b.position = Duration::from_secs(1);
-    assert!(s.project_player(b.clone(), now + b.position).is_none());
-    assert_eq!(
-        s.crossing.as_ref().unwrap().at,
-        now + Duration::from_secs(4)
-    );
+    let later = after(&mut s, 1);
+    assert!(s.project_player(b.clone(), later).is_none());
+    assert_eq!(s.crossing.as_ref().unwrap().at, 4.);
     let mut commands = s.transport.capture_actions();
     controls::step_volume(&mut s, -1);
     let Ok(Action::SetVolume {
@@ -1333,7 +1362,8 @@ fn crossfade_changes_the_song_once_at_the_crossing_unless_interrupted() {
         panic!("missing volume adjustment");
     };
     assert_ne!(adjusted, b.volume);
-    s.advance_crossing(now + Duration::from_secs(4));
+    let crossing = after(&mut s, 4);
+    s.advance_crossing(crossing);
     assert_eq!(s.current(), b.current.as_ref());
     assert_eq!(s.position_ms, 4000);
     controls::flush_volume(&mut s);
@@ -1360,15 +1390,95 @@ fn crossfade_changes_the_song_once_at_the_crossing_unless_interrupted() {
     }
 
     s.hidden = true;
+    s.clock = 0.;
     b.position = Duration::ZERO;
     s.event(UiEvent::Player(a.clone()));
     assert!(s.project_player(b.clone(), now).is_some());
     mini::toggle(&mut s);
     assert!(s.project_player(b.clone(), now).is_none());
     assert_eq!(s.current(), a.current.as_ref());
-    s.advance_crossing(now + Duration::from_secs(4));
+    let crossing = after(&mut s, 4);
+    s.advance_crossing(crossing);
     assert_eq!(s.current(), b.current.as_ref());
     assert_eq!(s.position_ms, 4000);
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn the_field_turns_one_way_about_twenty_times_a_second() {
+    let mut s = crate::probe::start("still-now-playing", true).unwrap();
+    let outgoing = s.player.clone().unwrap();
+    let mut incoming = outgoing.clone();
+    incoming.current = Some(incoming.upcoming[0].clone());
+    incoming.crossfade = Some(Duration::from_millis(1200));
+    let before = art::prime_field(&mut s, outgoing.current.as_ref().unwrap());
+    let after = art::prime_field(&mut s, incoming.current.as_ref().unwrap());
+    let now = Instant::now();
+    assert!(s.project_player(incoming, now).is_none());
+    let way = |c: rune::Color| (c.r - before.r) + (c.g - before.g) + (c.b - before.b);
+    let whole = way(after);
+    let mut turned = vec![0.];
+    for frame in 0..75 {
+        s.clock = f64::from(frame) * 0.016;
+        if s.advance_crossing(now) {
+            turned.push(way(art::current_field(&s).unwrap().mean) / whole);
+        }
+    }
+    // Every third frame at 60 Hz, and once more for the crossing itself.
+    assert!((25..=27).contains(&turned.len()), "{} blends", turned.len());
+    assert!(turned.is_sorted(), "went back: {turned:?}");
+    let steps: Vec<_> = turned.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(
+        steps[1] < steps[12] / 4.,
+        "set off at full speed: {steps:?}"
+    );
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn only_a_crossfade_into_another_song_holds_the_last_one() {
+    let mut s = crate::probe::start("still-now-playing", true).unwrap();
+    let mut a = s.player.clone().unwrap();
+    a.playing = true;
+    let mut b = a.clone();
+    b.current = Some(a.upcoming[0].clone());
+    b.crossfade = Some(Duration::from_secs(5));
+    let mut c = b.clone();
+    c.current = Some(a.upcoming[1].clone());
+    let but = |p: &PlayerState, change: fn(&mut PlayerState)| {
+        let mut p = Box::new(p.clone());
+        change(&mut p);
+        p
+    };
+    let cut = but(&b, |p| p.crossfade = None);
+    let paused = but(&b, |p| p.playing = false);
+    let resent = but(&a, |p| p.crossfade = Some(Duration::from_secs(5)));
+    let shows = |s: &mut State, next: &PlayerState| {
+        s.event(UiEvent::Player(Box::new(next.clone())));
+        s.crossing.is_none() && s.current() == next.current.as_ref()
+    };
+    for (next, shown) in [(&cut, true), (&paused, true), (&resent, true), (&b, false)] {
+        assert!(shows(&mut s, &a));
+        assert_eq!(shows(&mut s, next), shown);
+    }
+    s.player = None;
+    s.crossing = None;
+    assert!(shows(&mut s, &b), "nothing was there to hold");
+
+    // While it holds: the same song again, a pause, a seek, and another song.
+    let next_cut = but(&c, |p| p.crossfade = None);
+    for (next, shown) in [
+        (&b, false),
+        (&paused, true),
+        (&cut, true),
+        (&next_cut, true),
+        (&c, true),
+    ] {
+        assert!(shows(&mut s, &a));
+        assert!(!shows(&mut s, &b));
+        assert_eq!(shows(&mut s, next), shown);
+        assert_eq!(s.current() == a.current.as_ref(), !shown);
+    }
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -1404,4 +1514,54 @@ fn a_catalog_replacement_invalidates_visible_and_pending_song_actions() {
         s.toast.is_some(),
         "an offline rating must explain why it failed"
     );
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_notice_counts_its_time_in_frames_even_after_an_idle_hour() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(3600.);
+    rt.update(|s, _| s.notice("Saved"));
+    rt.frame(0.);
+    rt.frame(4.9);
+    assert!(rt.find("notice").is_some(), "left early");
+    rt.frame(0.2);
+    assert!(rt.state.toast.is_none(), "outlived its five seconds");
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_crossfade_follows_the_frames_it_is_drawn_in() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-now-playing", true).unwrap();
+    let mut outgoing = s.player.clone().unwrap();
+    outgoing.playing = true;
+    outgoing.audible = true;
+    let mut incoming = outgoing.clone();
+    incoming.current = Some(incoming.upcoming[0].clone());
+    incoming.crossfade = Some(Duration::from_secs(2));
+    let before = art::prime_field(&mut s, outgoing.current.as_ref().unwrap());
+    let after = art::prime_field(&mut s, incoming.current.as_ref().unwrap());
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|s, _| {
+        s.event(UiEvent::Player(outgoing.clone()));
+        s.event(UiEvent::Player(incoming.clone()));
+    });
+    let field = |rt: &rune::Runtime<State>| art::current_field(&rt.state).unwrap().mean;
+    rt.frame(0.3);
+    assert_eq!(field(&rt), before, "turned before its time");
+    rt.frame(0.5);
+    assert_eq!(rt.state.current(), outgoing.current.as_ref());
+    assert!(field(&rt) != before, "the colour has not set off");
+    // One slow frame over the crossing: the picture stays with the sound.
+    rt.frame(0.25);
+    assert_eq!(rt.state.current(), incoming.current.as_ref());
+    assert!(field(&rt) != after, "the colour did not finish its turn");
+    rt.frame(0.6);
+    assert_eq!(field(&rt), after);
+    assert!(art::next_turn(&rt.state).is_none(), "left a wake behind");
 }
