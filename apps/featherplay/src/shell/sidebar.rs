@@ -10,7 +10,7 @@ use rune::live::LiveValue;
 use rune::{Color, El, Live, Tx, col, el, row};
 
 use crate::ui::motion::{self, Followers};
-use crate::ui::size::Class;
+use crate::ui::size::{BAR_STANDS, Class};
 use crate::ui::{self, Icon, hit, line};
 use crate::{Page, State, browse, chrome, home, search};
 
@@ -172,6 +172,8 @@ pub(super) struct Layout {
     moves: bool,
     overlay: bool,
     small: bool,
+    /// What the player bar takes from its foot.
+    foot: f32,
 }
 
 impl Layout {
@@ -230,6 +232,7 @@ impl Layout {
             moves: motion.moving() || coupled && next.moving(),
             overlay,
             small,
+            foot: if width < BAR_STANDS { class.foot() } else { 0. },
         }
     }
 
@@ -250,9 +253,9 @@ impl Layout {
 
     pub(super) fn inline(&self, s: &State, height: f32) -> El {
         if self.overlay {
-            el().w(self.rail).h_full().fill(s.theme.sidebar())
+            el().w(self.rail).h(height).fill(s.theme.sidebar())
         } else {
-            navigation(s, &self.within(s), height)
+            navigation(s, &self.within(s), height, self.foot)
         }
     }
 
@@ -262,7 +265,7 @@ impl Layout {
             return None;
         }
         let y = if self.small { 0. } else { chrome::HEIGHT };
-        let h = height - y - s.class().bar();
+        let h = height - y;
         let dismiss = |s: &mut State| s.sidebar.open = false;
         let fold = Fold {
             followers: &s.sidebar.overlay,
@@ -270,7 +273,7 @@ impl Layout {
         };
         let shade = if s.theme.dark { 0.702 } else { 0.4 };
         let scrim = fold.follow(move |at| Color::srgb(0).alpha(at.shade * shade));
-        let mut panel = navigation(s, &fold, h).absolute(0., 0.).hit();
+        let mut panel = navigation(s, &fold, h, self.foot).absolute(0., 0.).hit();
         if self.small {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
             panel = panel.live_offset(&slide);
@@ -457,7 +460,9 @@ fn account(s: &State, fold: &Fold, shift: &Shift, fade: &Fade) -> El {
     button
 }
 
-fn navigation(s: &State, fold: &Fold, height: f32) -> El {
+/// Its ground reaches the window's foot, and what stands on it ends above the
+/// player bar, which takes `foot` there.
+fn navigation(s: &State, fold: &Fold, height: f32, foot: f32) -> El {
     let t = &s.theme;
     let labelled = fold.labelled();
     let (shift, fade) = (fold.shift(|fold| [6. * fold, 0.]), fold.fade());
@@ -502,7 +507,7 @@ fn navigation(s: &State, fold: &Fold, height: f32) -> El {
         .h(height)
         .px(8.)
         .pt(4.)
-        .pb(8.)
+        .pb(8. + foot)
         .clip_rounded(0.)
         .fill(t.sidebar());
     let rule = || {
@@ -520,7 +525,7 @@ fn navigation(s: &State, fold: &Fold, height: f32) -> El {
     };
     // Keep Settings and the account reachable at large text scales. Put
     // the links in their own scroller only if the fixed stack cannot fit.
-    let tight = height < primary + 124. + if labelled { 140. } else { 56. };
+    let tight = height - foot < primary + 124. + if labelled { 140. } else { 56. };
     let mut links = if tight {
         ui::scroll("sidebar-pages").w_full()
     } else {

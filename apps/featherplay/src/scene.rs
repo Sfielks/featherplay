@@ -615,12 +615,20 @@ fn go_back(s: &mut State, tx: &mut Tx) {
     tx.wake_after(Duration::ZERO);
 }
 
+/// The song's own layer: its light, the way back at its top, and what else
+/// stands in the light.
+pub(crate) struct Song {
+    pub light: El,
+    pub head: Option<El>,
+    pub room: El,
+}
+
 /// The layers of one frame, as the screens hand them in.
 pub(crate) struct Layers {
     pub library: El,
     pub dock: Option<El>,
     pub drawer: Option<El>,
-    pub song: Option<El>,
+    pub song: Option<Song>,
     pub card: Option<El>,
     pub sheet: Option<El>,
     pub bar: Option<El>,
@@ -817,15 +825,57 @@ impl Frame {
             .child(view)
     }
 
-    /// The one place that orders the layers, fades the song and says which of
-    /// them take input. What is on its way out takes none, so a press goes to
-    /// what is arriving under it.
+    /// The song's light opens from the window's foot, and what stands in it is
+    /// drawn only where the light already is: it comes out softly just under
+    /// the light's edge. Both are cut by boxes that follow the movement. The
+    /// way back takes presses from the first frame, so it is not cut: it comes
+    /// as the light gets there.
+    fn open(&self, song: Song) -> El {
+        /// How long what stands in the light takes to come out of its edge.
+        const SOFT: f32 = 70.;
+        let (w, h) = self.size;
+        let layer = || col().absolute(0., 0.).size(w, h);
+        let mut light = layer().key("now-rise");
+        let (mut field, mut room, mut inner) = (layer().child(song.light), layer(), layer());
+        let mut head = song.head;
+        let mut all = layer().key("now-field");
+        let rise = self.rise();
+        if rise.moving() || rise.value() < 1. {
+            let stays = self.leads();
+            let edge = move |at: &At| (1. - at.rise) * h;
+            // Where the soft part begins. At rest it ends over the window's
+            // top, so that nothing is cut.
+            let from = move |at: &At| edge(at) + (3. * edge(at)).min(80.) - SOFT;
+            let comes = self.follow(move |at| seen((5. * at.rise).min(1.), stays));
+            light = light
+                .clip_rounded(0.)
+                .live_rect(&self.follow(move |at| [0., edge(at), w, h - edge(at)]));
+            field = field.live_offset(&self.follow(move |at| [0., -edge(at)]));
+            let reach = crate::chrome::HEIGHT;
+            let there = self.follow(move |at| seen((1. - edge(at) / reach).max(0.), stays));
+            head = head.map(|el| el.live_opacity(&there));
+            room = room
+                .clip_fade(0., SOFT, 0., 0.)
+                .live_rect(&self.follow(move |at| [0., from(at), w, (h - from(at)).max(0.)]));
+            all = all.live_opacity(&comes);
+            inner = inner.live_offset(&self.follow(move |at| [0., -from(at)]));
+        }
+        if self.slides.whole.moving() {
+            let left = w - self.layout.beside;
+            all = all.live_offset(&self.follow(move |at| [left * (1. - at.whole), 0.]));
+        }
+        all.child(light.child(field))
+            .children(head)
+            .child(room.child(inner.child(song.room)))
+    }
+
+    /// The one place that orders the layers, and says which of them take input.
+    /// What is on its way out takes none, so a press goes to what is arriving
+    /// under it.
     pub(crate) fn draw(&self, root: El, layers: Layers) -> El {
         let library = self.library && !self.sheet;
         let song = self.place != Place::Bar && !self.sheet;
         let gate = |live: bool, el: El| if live { el } else { el.inert() };
-        let stays = self.leads();
-        let left = self.size.0 - self.layout.beside;
         root.child(gate(library, layers.library))
             .children(
                 layers
@@ -833,13 +883,7 @@ impl Frame {
                     .map(|el| gate(library && self.side().open(), el)),
             )
             .children(layers.drawer.map(|el| gate(library, el.key("drawer"))))
-            .children(layers.song.map(|el| {
-                let mut el = el.live_opacity(&self.follow(move |at| seen(at.rise, stays)));
-                if self.slides.whole.moving() {
-                    el = el.live_offset(&self.follow(move |at| [left * (1. - at.whole), 0.]));
-                }
-                gate(song, watch(el, 1))
-            }))
+            .children(layers.song.map(|it| gate(song, watch(self.open(it), 1))))
             .children(
                 layers
                     .card

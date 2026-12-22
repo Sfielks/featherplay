@@ -8,6 +8,9 @@ use super::*;
 pub(crate) enum Spot {
     /// In the player bar, side by side with the next.
     Bar,
+    /// Beside Play in it: Previous and Next, then Shuffle and Repeat.
+    Skip,
+    Order,
     /// Over the song and its lyrics.
     Tool,
     /// In a section's head and a panel's.
@@ -19,10 +22,16 @@ pub(crate) enum Spot {
 }
 
 impl Spot {
+    fn in_bar(self) -> bool {
+        matches!(self, Self::Bar | Self::Skip | Self::Order)
+    }
+
     /// Width and height of the target, the ground's side, the icon's.
     fn size(self) -> (f32, f32, f32, f32) {
         match self {
-            Self::Bar => (36., 40., 36., 20.),
+            Self::Bar => (36., 40., 36., 19.),
+            Self::Skip => (36., 40., 36., 22.),
+            Self::Order => (36., 40., 36., 18.),
             Self::Tool => (40., 40., 40., 20.),
             Self::Head => (30., 30., 30., 18.),
             Self::Row => (32., 32., 32., 18.),
@@ -47,7 +56,7 @@ pub(crate) enum On {
 pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Glyph, on: On) -> El {
     let (w, h, side, icon) = spot.size();
     let lit = matches!(on, On::Tone | On::Icon);
-    let mut base = target(look, say, spot == Spot::Bar || spot == Spot::Row).size(w, h);
+    let mut base = target(look, say, spot.in_bar() || spot == Spot::Row).size(w, h);
     base = base.radius(h * 0.5);
     if on != On::Never {
         base = base.checked(lit);
@@ -56,7 +65,7 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
         .absolute((w - side) * 0.5, (h - side) * 0.5)
         .size(side, side)
         .radius(side * 0.5);
-    if spot == Spot::Bar {
+    if spot.in_bar() {
         // The target is taller than its ground, and a ring round it is oval.
         base = base.no_focus_ring();
         ground = ground.focus_ring_for(say.key, 2., -2., look.ink);
@@ -67,6 +76,7 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
             (fill, fill.alpha(1.), ink, ink)
         }
         (_, On::Tone) => (look.tone, look.tone_hover, inks.ink, inks.ink),
+        (Spot::Skip, _) => (Color::TRANSPARENT, look.hover, inks.ink, inks.ink),
         (_, On::Icon) => (Color::TRANSPARENT, look.hover, inks.ink, inks.ink),
         _ => (Color::TRANSPARENT, look.hover, inks.ink2, inks.ink),
     };
@@ -91,10 +101,11 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
     told(base.child(ground).child(mark), say)
 }
 
-pub(crate) const PLAY: f32 = 46.;
+pub(crate) const PLAY: f32 = 44.;
 
 /// The one solid button of a view. Both icons stay in place and change over,
-/// so a second press can turn them round halfway.
+/// so a second press can turn them round halfway. So does its shape: while it
+/// plays, a square with round corners covers the circle.
 pub(crate) fn play(look: &Look, say: Say<'_>, side: f32, playing: bool, still: bool) -> El {
     let live = say.live();
     let ink = if live {
@@ -118,16 +129,33 @@ pub(crate) fn play(look: &Look, say: Say<'_>, side: f32, playing: bool, still: b
             .opacity_motion(motion::FAST);
         motion::moves("play", mark)
     };
+    let corner = (side * 0.32).round();
+    let ground = |corner: f32| {
+        let base = el().absolute(0., 0.).size(side, side).radius(corner);
+        if live {
+            let hover = look.solid.mix(look.on_solid, 0.1);
+            base.fill(look.solid).group_fill(hover)
+        } else {
+            base.fill(look.tone)
+        }
+    };
+    let square = ground(corner).opacity(f32::from(live && playing));
+    let square = if still {
+        square
+    } else {
+        motion::moves("play-shape", square.opacity_motion(motion::SLIDE))
+    };
     let mut base = target(look, say, false)
         .size(side, side)
-        .radius(side * 0.5)
-        .fill(if live { look.solid } else { look.tone });
+        .radius(if live && playing { corner } else { side * 0.5 });
     if live {
-        base = felt(base, 0.96).hover(look.on_solid.alpha(0.1));
+        base = felt(base, 0.96);
     } else if let Some(edge) = look.edge {
         base = base.border(1., edge);
     }
     let base = base
+        .child(ground(side * 0.5))
+        .child(square)
         .child(icon(Glyph::Play, !playing))
         .child(icon(Glyph::Pause, playing));
     told(base, say)

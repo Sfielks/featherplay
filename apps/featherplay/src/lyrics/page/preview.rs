@@ -43,7 +43,7 @@ impl Preview {
     pub fn place(&self) -> Place {
         let [w, h] = self.size;
         let class = ui::size::Class::of(w);
-        let bar = class.bar();
+        let bar = class.foot();
         if self.whole {
             // The cover as the design has it.
             let side = class.sidebar(false);

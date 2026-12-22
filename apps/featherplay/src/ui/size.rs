@@ -15,6 +15,14 @@ pub(crate) enum Class {
 /// The smallest window, in points before zoom.
 pub(crate) const LEAST: (f32, f32) = (480., 600.);
 
+/// How long a page takes to fade out under the bar.
+pub(crate) const FADE: f32 = 56.;
+
+/// From this width on the bar no longer grows: it stands in the middle, and
+/// what is beside it can be seen and used down to the window's foot.
+pub(crate) const BAR_STANDS: f32 = 1920.;
+pub(crate) const BAR_MOST: f32 = 1432.;
+
 impl Class {
     pub(crate) fn of(width: f32) -> Self {
         match width {
@@ -44,6 +52,28 @@ impl Class {
         self.pick([0., 368., 568., 688.])
     }
 
+    /// The player bar is a card of this height,
+    pub(crate) fn bar(self) -> f32 {
+        self.pick([74., 92., 92., 92.])
+    }
+
+    /// this far from the window's edges.
+    pub(crate) fn bar_gap(self) -> f32 {
+        self.pick([8., 12., 12., 12.])
+    }
+
+    /// What the bar takes from the window's foot, the gap under it included.
+    /// Nothing that has to be read or pressed comes to rest there.
+    pub(crate) fn foot(self) -> f32 {
+        self.bar() + self.bar_gap()
+    }
+
+    /// How far above the window's foot a page is gone. It runs on under the
+    /// bar and fades there, over `FADE`.
+    pub(crate) fn page_end(self) -> f32 {
+        self.bar_gap() + 2.
+    }
+
     /// From the edge of the page to its text.
     pub(crate) fn inset(self) -> f32 {
         self.pick([20., 24., 40., 40.])
@@ -56,15 +86,6 @@ impl Class {
     /// The sidebar: none (a menu instead), its icons, or its names too.
     pub(crate) fn sidebar(self, song_open: bool) -> f32 {
         self.pick([0., 72., if song_open { 72. } else { 232. }, 232.])
-    }
-
-    /// The player bar's height, and the cover in it.
-    pub(crate) fn bar(self) -> f32 {
-        self.pick([76., 84., 84., 84.])
-    }
-
-    pub(crate) fn bar_cover(self) -> f32 {
-        self.pick([48., 56., 56., 56.])
     }
 
     /// The line at the top: the search field, or the way back.

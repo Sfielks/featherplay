@@ -14,7 +14,7 @@ use rune::{
     tooling::HeadlessScopeGuard,
 };
 
-use super::{Frame, Layers, Place, View, watch};
+use super::{Frame, Layers, Place, Song, View, watch};
 use crate::probe::journeys::desk::Gate;
 use crate::ui::size::Class;
 use crate::{Page, State, art, browse, lyrics, shell};
@@ -76,9 +76,14 @@ fn settle(rt: &mut Runtime<State>) {
     }
 }
 
-/// The song's opacity in the last frame, 0 when it is not there.
+/// How much of the window the song's light had in the last frame, 0 when it is
+/// not there.
 fn song(rt: &Runtime<State>) -> f32 {
-    rt.presented("now-field").map_or(0., |(_, opacity)| opacity)
+    let elements = rt.elements();
+    let light = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("now-rise"));
+    light.map_or(0., |e| 1. - e.rect[1] / elements[0].rect[3])
 }
 
 /// What has to hold in every frame, whatever is on its way.
@@ -123,7 +128,8 @@ fn audit(rt: &Runtime<State>, what: &str) {
             place == Place::Bar,
             "{what}: the song's input at {place:?}"
         );
-        assert!(!hidden || song.opacity == 1., "{what}: hidden early");
+        let light = info("now-rise").unwrap();
+        assert!(!hidden || light.rect[1] == 0., "{what}: hidden early");
     } else {
         assert!(place == Place::Bar && !hidden, "{what}: nothing is shown");
     }
@@ -665,7 +671,9 @@ fn comes_back(page: &str) {
     settle(&mut rt);
     let was = rt.state.page;
     let list = super::list(&rt.state);
-    wheel(&mut rt, &list, 180.);
+    // Near its top: the bar lies over the rest in a window this low.
+    let ([x, y, ..], _) = rt.presented(&list).unwrap();
+    rt.wheel_event(WheelEvent::new(0., -180.).at(x + 40., y + 12.));
     settle(&mut rt);
     let left = rt.scroll_offset_f64(&list).unwrap().1;
     assert!(left > 60., "{page} did not scroll: {left}");
@@ -727,7 +735,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
     let song = f.song_shown().then(|| {
         let view = |key: &str, k: f32| el().key(key.to_owned()).size(100. * k, 10.);
         col()
-            .key("now-field")
+            .key("plain-song")
             .absolute(x, 0.)
             .size(width, h)
             .hit()
@@ -740,7 +748,11 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
         library,
         dock: None,
         drawer: None,
-        song,
+        song: song.map(|room| Song {
+            light: el(),
+            head: None,
+            room,
+        }),
         card: None,
         sheet: None,
         bar: Some(
@@ -836,11 +848,11 @@ impl Plain {
             "{what}: the library lost its place"
         );
         if place == Place::Bar {
-            assert!(self.rt.find("now-field").is_none(), "{what}");
+            assert!(self.rt.find("plain-song").is_none(), "{what}");
             assert_eq!(self.rect("page")[2], self.width, "{what}");
             return;
         }
-        let song = self.rect("now-field");
+        let song = self.rect("plain-song");
         let wide = match (place, self.width as u32) {
             (Place::Whole, _) | (_, ..800) => self.width,
             (_, ..1040) => 360.,
@@ -879,9 +891,9 @@ fn every_pair(width: f32) {
                 let what = format!("{what}, turned after {frames}");
                 p.go(to, &what);
                 play(&mut p.rt, frames - 1, &what);
-                let x = p.rt.presented("now-field").map(|(r, _)| r[0]);
+                let x = p.rt.presented("plain-song").map(|(r, _)| r[0]);
                 p.go(from, &what);
-                let turned = p.rt.presented("now-field").map(|(r, _)| r[0]);
+                let turned = p.rt.presented("plain-song").map(|(r, _)| r[0]);
                 if let (Some(x), Some(turned)) = (x, turned) {
                     assert!((x - turned).abs() < STEP * width, "{what}: {x}, {turned}");
                 }

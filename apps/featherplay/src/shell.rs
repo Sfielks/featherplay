@@ -5,7 +5,7 @@ pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{Fade, Fold, Shift, Sidebar, poll as poll_sidebar};
 
 use crate::scene::PANEL;
-use crate::ui::size::{self, Class};
+use crate::ui::size::{self, Class, FADE};
 use crate::ui::{Icon, body, button, hit, icon_button, title};
 use crate::{
     Page, State, account, browse, chrome, controls, desktop, home, lyrics, menus, mini,
@@ -646,21 +646,14 @@ fn library(
     scene: &crate::scene::Frame,
     header: Option<&Header>,
     handle: Option<El>,
-    background: Color,
 ) -> El {
     let (width, height) = scene.size;
     let rail = side.rail;
     let available = (width - rail - scene.clear()).max(1.);
     let gutter = gutter(scene.layout.class, scene.clear());
     let main_width = (available - 2. * gutter).max(1.);
-    let bar = scene.layout.class.bar();
-    let main_height = (height - chrome::HEIGHT - bar).max(1.);
-    #[cfg(all(test, feature = "probe"))]
-    let main_height = if crate::probe::glass::fault() == crate::probe::glass::Fault::None {
-        main_height
-    } else {
-        main_height + bar
-    };
+    let class = scene.layout.class;
+    let main_height = (height - chrome::HEIGHT - class.page_end()).max(1.);
     s.sidebar.inline.clear();
     let fold = side.within(s);
     let mut view = col().w_full().h_full();
@@ -684,34 +677,37 @@ fn library(
     // button presses and the list's scroll state on the same paths.
     let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
     if rail > 0. {
-        body = body.child(side.inline(s, main_height));
+        body = body.child(side.inline(s, height - chrome::HEIGHT));
     }
     let home = s.library() == Page::Home;
-    let runs_on = home || browse::collection_open(s);
-    let page = col()
+    let mut inside = content(s, cx, main_width, gutter);
+    if header.is_some() {
+        let picks = if crate::playlists::has_picks(s) {
+            64.
+        } else {
+            0.
+        };
+        let list = crate::scene::list(s);
+        ui::past_bar(&mut inside, class, &[&list, "preferences-index"], picks);
+    }
+    let mut page = col()
         .key("page-content")
         .live_offset(&s.rise.translation)
         .w(available)
         .h(if header.is_none() {
-            height - bar
+            height - class.foot()
         } else {
             main_height
         })
         .min_h(0.)
         .px(gutter)
         .pt(if home { 0. } else { 10. })
-        .pb(if runs_on { 0. } else { 10. })
-        .child(content(s, cx, main_width, gutter));
-    view = view.child(body.child(crate::scene::watch(page, 0)));
-    if runs_on && header.is_some() && background.a > 0. {
-        let foot = el()
-            .key("page-foot")
-            .absolute(side.edge, main_height + chrome::HEIGHT - 24.)
-            .size(available, 24.)
-            .gradient(background.alpha(0.), background);
-        view = view.child(sidebar::beside(&fold, foot));
+        .child(inside);
+    if header.is_some() {
+        // It runs on under the bar and is gone where the bar ends.
+        page = page.clip_fade(0., 0., 0., FADE);
     }
-    view
+    view.child(body.child(crate::scene::watch(page, 0)))
 }
 
 /// The lyrics on their own, with nothing beside them.
@@ -727,7 +723,7 @@ fn lines_page(s: &State, cx: &mut Cx<State>, class: Class, handle: Option<El>) -
             col()
                 .key("lyrics-page")
                 .w(width)
-                .h(height - class.bar())
+                .h(height - class.foot())
                 .min_h(0.)
                 .px(gutter)
                 .py(10.)
@@ -794,7 +790,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let look = [margins.0, margins.1, r, g, b, a];
     let library = scene.library(s, look, || {
         let header = (!immersive).then_some(&header);
-        library(s, cx, &side, &scene, header, handle.clone(), background)
+        library(s, cx, &side, &scene, header, handle.clone())
     });
     if immersive {
         chrome::hits(s, &[]);
@@ -805,7 +801,11 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         crate::stage::panels(s, cx, &scene, background.a == 0.)
     };
     let song = if lines {
-        Some(lines_page(s, cx, class, handle))
+        Some(crate::scene::Song {
+            light: el(),
+            head: None,
+            room: lines_page(s, cx, class, handle),
+        })
     } else {
         (!immersive && scene.song_shown()).then(|| {
             let header = now_header(s, &scene, margins);
@@ -853,7 +853,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
                 s.notice_hold.focus = false;
                 tx.live_only();
             })
-            .absolute((width - w) * 0.5, bar_top - 14. - 46.)
+            .absolute((width - w) * 0.5, bar_top - 12. - 46.)
             .w(w)
             .h(46.)
             .px(12.)
@@ -902,7 +902,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let x = header.field.min(width - 16. - room).max(0.);
         root = root.child(suggestions.absolute(x, chrome::HEIGHT + 2.));
     } else {
-        let notice = preferences::recovery::overlay(s, width, height, class.bar() + 14.);
+        let notice = preferences::recovery::overlay(s, width, height, class.foot() + 12.);
         root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));
     }
     root = root.child(

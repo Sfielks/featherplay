@@ -16,7 +16,6 @@ use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot, pill, round};
 use crate::ui::parts::menu::{self, Row};
 use crate::ui::parts::{self, Glyph, Inks, Say};
-use crate::ui::size::Class;
 use crate::ui::tokens::Type;
 
 mod speakers;
@@ -43,8 +42,7 @@ pub(super) struct Open {
 }
 
 pub(crate) fn play_on(s: &mut State) {
-    let wide = s.class() >= Class::Wide;
-    open(s, Panel::PlayOn, if wide { "play-on" } else { "more" });
+    open(s, Panel::PlayOn, "more");
 }
 
 pub(super) fn open(s: &mut State, panel: Panel, from: &'static str) {
@@ -320,14 +318,10 @@ fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
     rt.frame(0.);
     let wheel = WheelEvent::new(0., -60.).notch(true).ticks(Some(-1.));
     let (page_x, page_y) = rt.find("home-feed").unwrap();
-    let (bar_x, bar_y) = rt.find("volume").unwrap();
+    let (bar_x, bar_y) = rt.find("mute").unwrap();
     let volume = rt.state.player.as_ref().unwrap().volume;
     let offset = rt.scroll_offset_f64("home-feed").unwrap().1;
-    for (trigger, x, y) in [
-        ("more", page_x, page_y),
-        ("play-on", page_x, page_y),
-        ("word-speed", bar_x, bar_y),
-    ] {
+    for (trigger, x, y) in [("more", page_x, page_y), ("word-speed", bar_x, bar_y)] {
         rt.click(trigger);
         rt.frame(0.);
         assert!(rt.find("bar-popup").is_some(), "{trigger}");
@@ -344,7 +338,7 @@ fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
     assert!(
         rt.state.player.as_ref().unwrap().volume < volume,
         "volume at {:?} after wheel at ({bar_x}, {bar_y}), popup {:?}, reduced {}",
-        rt.presented("volume"),
+        rt.presented("mute"),
         rt.presented("bar-popup"),
         rt.state.wheel.reduced.get(),
     );

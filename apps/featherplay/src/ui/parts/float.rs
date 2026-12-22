@@ -19,7 +19,8 @@ fn low(look: &Look, base: El) -> El {
     }
 }
 
-pub(crate) const STAMP: f32 = 24.;
+/// As tall as a tip of one line.
+pub(crate) const STAMP: f32 = 28.;
 
 /// Room for the figures and the word, whatever the figures are.
 pub(crate) fn stamp_width(what: &str, more: &str) -> f32 {
@@ -39,7 +40,7 @@ pub(crate) fn stamp_width(what: &str, more: &str) -> f32 {
     } else {
         7. + long(more, 6.3)
     };
-    (16. + long(what, 6.7) + more).ceil()
+    (20. + long(what, 6.7) + more).ceil()
 }
 
 /// The time under the pointer, over the line.
@@ -47,10 +48,10 @@ pub(crate) fn stamp(look: &Look, what: &str, more: &str) -> El {
     let mut base = row()
         .key("tip")
         .h(STAMP)
-        .px(8.)
+        .px(10.)
         .gap(7.)
         .center()
-        .radius(7.)
+        .radius(8.)
         .fill(look.float)
         .a11y_hidden()
         .child(

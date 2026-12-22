@@ -60,18 +60,16 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
     let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
     rt.frame(0.);
     let label = rt.state.tr("Play on");
-    assert!(
-        rt.find_by_role_in("player-bar", "button", "On Kitchen")
-            .is_ok()
-    );
-    rt.focus_by_role_in("player-bar", "button", &label);
+    let word = "On Kitchen";
+    assert!(rt.find_by_role_in("player-bar", "button", word).is_ok());
+    rt.focus_by_role_in("player-bar", "button", word);
     let sent = actions(&mut rt, |rt| press(rt, Key::Enter));
     assert!(sent.is_empty(), "{sent:?}");
     assert!(rt.find_by_role("dialog", &label).is_ok());
     assert!(rt.find_all_by_role("menuitemradio", "Kitchen").is_empty());
     press(&mut rt, Key::Escape);
     assert!(rt.find("bar-popup").is_none());
-    assert_eq!(rt.presented_focus_key(), Some("play-on"));
+    assert_eq!(rt.presented_focus_key(), Some("word-out"));
 
     rt.state.settings.find_speakers = true;
     let sent = actions(&mut rt, |rt| {
@@ -91,7 +89,7 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
     );
     assert!(rt.find("bar-popup").is_none());
     let sent = actions(&mut rt, |rt| {
-        rt.click("play-on");
+        rt.click("word-out");
         rt.click("play-speaker-uuid:one");
     });
     let [

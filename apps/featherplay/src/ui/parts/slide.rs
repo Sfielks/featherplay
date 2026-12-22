@@ -10,7 +10,7 @@ use super::*;
 pub(crate) enum Kind {
     /// In a song. The line grows from 4 to 6 under the pointer.
     Seek,
-    /// The same as the top edge of a narrow bar: square, from 3 to 5.
+    /// The same at the foot of a narrow bar, from 3 to 5.
     Edge,
     Volume,
     /// On a settings page.
@@ -26,7 +26,8 @@ pub(crate) enum Kind {
 impl Kind {
     pub(crate) fn height(self) -> f32 {
         match self {
-            Self::Seek | Self::Edge => 26.,
+            Self::Seek => 26.,
+            Self::Edge => 25.,
             Self::Hue => 24.,
             _ => 32.,
         }
@@ -45,18 +46,23 @@ impl Kind {
     fn axis(self) -> f32 {
         match self {
             Self::Seek => 15.,
-            Self::Edge => 14.,
+            Self::Edge => 9.,
             Self::Hue => 12.,
             _ => 16.,
         }
     }
 
-    /// The bar's top edge stays in place, and its line grows downwards.
     fn top(self, thick: f32) -> f32 {
-        if self == Self::Edge {
-            12.
-        } else {
-            self.axis() - thick * 0.5
+        self.axis() - thick * 0.5
+    }
+
+    /// From the foot of its tip to the top of the target. The one over the
+    /// song's line stands clear of the bar.
+    fn tip(self) -> f32 {
+        match self {
+            Self::Seek => 58.,
+            Self::Edge => 65.,
+            _ => 0.,
         }
     }
 
@@ -85,10 +91,6 @@ impl Kind {
     /// Its knob shows also when no hand is on it.
     fn stays(self) -> bool {
         !matches!(self, Self::Seek | Self::Edge | Self::Volume)
-    }
-
-    fn seeks(self) -> bool {
-        matches!(self, Self::Seek | Self::Edge)
     }
 }
 
@@ -193,11 +195,7 @@ impl Slide {
         };
         let thick = p.kind.line(p.hot);
         let y = p.kind.top(thick);
-        let corner = if p.kind == Kind::Edge {
-            0.
-        } else {
-            thick * 0.5
-        };
+        let corner = thick * 0.5;
         let left = p.kind.inset();
         let long = p.width - 2. * left;
         let x = self.at() * long;
@@ -398,9 +396,8 @@ pub(crate) fn slide<S: 'static>(
         let tip = float::stamp(look, what, more);
         let wide = float::stamp_width(what, more);
         let x = (at * width - wide * 0.5).clamp(0., (width - wide).max(0.));
-        let up = if kind == Kind::Edge { 30. } else { 24. };
-        let up = if kind.seeks() { up } else { height };
-        base = base.child(tip.w(wide).absolute(x, height - up - float::STAMP).inert());
+        let y = -kind.tip() - float::STAMP;
+        base = base.child(tip.w(wide).absolute(x, y).inert());
     }
     let inset = kind.inset();
     let place = move |[x, y, w, h]: [f32; 4]| {

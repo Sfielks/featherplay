@@ -73,37 +73,19 @@ pub(crate) fn room(light: &Cells) -> Pixels {
     paint(96, 96, |u, v| sample(light, u, v * 0.94))
 }
 
-/// The light as it lies on the bar: whole under the song, which has the first
-/// `zone` of its width, and falling off to the bar's own tone at the right.
-/// Under an open room, from `room` on, it is whole again and has the colours of
-/// the light right above it.
-pub(crate) fn bar(look: &Look, light: &Cells, zone: f32, room: Option<f32>) -> Pixels {
-    let lab = |c: Color| {
-        let [l, a, b, _] = c.to_oklab();
-        [l, a, b]
-    };
-    let tone = lab(look.bar);
-    let veil = lab(look.light.ink);
+/// What the player bar is made of: the mean of the light at its foot, with the
+/// light itself over it at half strength, so that the card belongs to the room
+/// it floats in and still stands off from it.
+pub(crate) fn bar(light: &Cells, dark: bool) -> Pixels {
+    let (lift, chroma) = if dark { (-0.025, 1.) } else { (0.012, 1.05) };
+    let near = |[l, a, b]: [f32; 3]| [(l + lift).min(0.99), a * chroma, b * chroma];
+    let foot = &light[SIDE * (SIDE - 3)..];
+    let tone = near(std::array::from_fn(|c| {
+        foot.iter().map(|cell| cell[c]).sum::<f32>() / foot.len() as f32
+    }));
     paint(256, 16, |x, y| {
-        let at = |u: f32| sample(light, u, 0.94 + 0.06 * y);
-        let mix = |a: [f32; 3], b: [f32; 3], k: f32| -> [f32; 3] {
-            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
-        };
-        let k = if x <= zone {
-            1.
-        } else {
-            0.46 + 0.54 * smooth((1. - x) / (1. - zone)).powf(1.3)
-        };
-        let mut c = mix(tone, at(x / zone), k);
-        if let Some(from) = room {
-            let k = if x >= from {
-                1.
-            } else {
-                smooth(1. - (from - x) / (from * 0.5).min(0.24))
-            };
-            c = mix(c, at((x - from) / (1. - from)), k);
-        }
-        std::array::from_fn(|i| c[i] + (veil[i] - tone[i]) * 0.06)
+        let lit = near(sample(light, x, 0.9 + 0.1 * y));
+        std::array::from_fn(|c| (tone[c] + lit[c]) * 0.5)
     })
 }
 

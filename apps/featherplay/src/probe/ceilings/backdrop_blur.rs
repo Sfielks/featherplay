@@ -104,7 +104,7 @@ fn the_drawer_and_the_sheet_draw_at_most_one_backdrop_blur() {
 }
 
 fn scroll_volume(rt: &mut Runtime<State>) {
-    let (x, y) = rt.find("volume").unwrap();
+    let (x, y) = rt.find("mute").unwrap();
     let turn = WheelEvent::new(0., 60.).notch(true).ticks(Some(1.));
     rt.wheel_event(turn.at(x, y));
 }
@@ -156,7 +156,7 @@ fn search_and_tips_draw_at_most_one_backdrop_blur() {
 fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
     let _scope = HeadlessScopeGuard::enter();
     for (page, size, opener, key) in [
-        ("still-home", WIDE, "play-on", "bar-popup"),
+        ("still-home", WIDE, "more", "bar-popup"),
         ("still-home", DRAWER, "sidebar", "drawer"),
         ("still-home", SHEET, "queue", "queue-panel"),
         ("still-now-playing", WIDE, "now-menu", "dialog-layer"),
@@ -171,7 +171,7 @@ fn a_notice_under_another_surface_draws_at_most_one_backdrop_blur() {
     let mut rt = window("playlist", WIDE);
     Popup::press(&mut rt, "playlist-pick-0", false);
     assert!(step(&mut rt, 10, "selection"), "the selection has no blur");
-    Popup::press(&mut rt, "play-on", false);
-    step(&mut rt, 16, "selection and play on");
+    Popup::press(&mut rt, "more", false);
+    step(&mut rt, 16, "selection and more");
     assert!(rt.presented("bar-popup").is_some());
 }

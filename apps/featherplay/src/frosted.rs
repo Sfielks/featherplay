@@ -1,7 +1,7 @@
 //! Menus, dialogs and notes blur what is behind them, one of them at a time:
 //! `one` picks which, and makes the others solid.
-//! The player bar never blurs: its ground is solid, so a page that leaves
-//! cannot show through it.
+//! The player bar never blurs: its ground is solid, and the page that runs on
+//! under it cannot show through.
 //! Floating windows need a material supplied by the desktop instead,
 //! confirmed separately for each window.
 use std::cell::{Cell, RefCell};
@@ -286,11 +286,12 @@ fn live_glass_tracks_render_tier_and_user_preferences_with_a_dialog_open() {
         let dialog = get("actions-panel");
         assert_eq!(dialog.backdrop_blur, if on { SIGMA } else { 0. });
         assert_eq!(dialog.fill.a < 1., on);
-        // The bar is solid either way, and no page runs on under it.
+        // The bar is solid either way, over a page that ends under it.
         let bar = get("player-bar");
         assert_eq!((bar.backdrop_blur, bar.fill.a), (0., 1.));
         let page = get("page-content").rect;
-        assert!((page[1] + page[3] - bar.rect[1]).abs() < 1.);
+        let (end, [_, top, _, height]) = (page[1] + page[3], bar.rect);
+        assert!(end > top && end < top + height);
     };
     rt.set_render_tier(Some(RenderTier::SoftwareGpu));
     check(&mut rt, false);

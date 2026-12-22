@@ -7,8 +7,9 @@
 use rune::shape::rounded_rect_points;
 use rune::{Color, Cx, El, LineCap, Tx, canvas_live, col, el};
 
-use crate::scene::{At, Frame, PANEL, seen};
+use crate::scene::{At, Frame, PANEL, Song, seen};
 use crate::ui::motion::Motion;
+use crate::ui::size::FADE;
 use crate::{State, chrome, controls, queue};
 
 const INSET: f32 = 10.;
@@ -22,14 +23,14 @@ pub(crate) fn song(
     cx: &mut Cx<State>,
     f: &Frame,
     (header, note): (El, Option<El>),
-) -> El {
+) -> Song {
     let (w, h) = cx.window_size();
     let own_bar = !s.settings.system_title_bar;
-    let bar = f.layout.class.bar();
-    let (cover_x, cover_y) = controls::cover_middle(w);
+    let foot = f.layout.class.foot();
+    let (cover_x, cover_y) = controls::cover_middle((w, h));
     let end = w - PANEL * f.end().card;
     let mut field = col()
-        .key("now-field")
+        .key("now-light")
         .absolute(0., 0.)
         .size(w, h)
         .fill(s.theme.bg);
@@ -51,7 +52,7 @@ pub(crate) fn song(
             field = field.gradient(s.theme.bg, glow);
         }
     }
-    // The light stays put. Only what stands in it grows, pivoting on the
+    // The light only opens. What stands in it grows too, pivoting on the
     // centre of the bar's cover.
     let from = 0.04;
     #[cfg(all(test, feature = "probe"))]
@@ -60,9 +61,9 @@ pub(crate) fn song(
         .key("now-stage")
         .absolute(0., 0.)
         .size(w, h)
-        .origin(cover_x / w, (h - bar + cover_y) / h)
+        .origin(cover_x / w, cover_y / h)
         .live_scale(&f.follow(move |at| 1. - from * (1. - at.rise)))
-        .child(header)
+        .child(el().h(chrome::HEIGHT))
         .child(
             col()
                 .w(end)
@@ -74,12 +75,16 @@ pub(crate) fn song(
                     s,
                     cx,
                     f,
-                    h - bar - (if own_bar { 64. } else { 72. }) - 24.,
+                    h - foot - (if own_bar { 64. } else { 72. }) - 24.,
                 )),
         )
-        .child(el().h(bar))
+        .child(el().h(foot))
         .children(note);
-    field.child(stage)
+    Song {
+        light: field,
+        head: Some(header.absolute(0., 0.)),
+        room: stage,
+    }
 }
 
 /// What Up next stands on beside the page or the song.
@@ -143,15 +148,24 @@ fn panel(
     let own_bar = !s.settings.system_title_bar;
     let card_top = if own_bar { chrome::HEIGHT } else { INSET };
     let panel_top = if own_bar { chrome::HEIGHT - 4. } else { 0. };
-    let bar = s.class().bar();
-    let card_height = h - bar - INSET - card_top;
+    let card_height = h - s.class().foot() - INSET - card_top;
     // The list takes its other size where the change begins.
     let (list_w, list_h) = if kind == Panel::Dock {
-        (PANEL, h - panel_top - bar)
+        (PANEL, h - panel_top - s.class().page_end())
     } else {
         (PANEL - INSET + 16., card_height - 8.)
     };
-    let list = queue::view(s, cx, list_w, false).h(list_h);
+    let mut list = queue::view(s, cx, list_w, false).h(list_h);
+    if kind == Panel::Dock {
+        // Beside the page it runs on under the bar, as the page does.
+        crate::ui::past_bar(
+            &mut list,
+            s.class(),
+            &["queue-scroll", "related-scroll"],
+            0.,
+        );
+        list = list.clip_fade(0., 0., 0., FADE);
+    }
     let x = w - PANEL;
     let frame = move |k: f32| {
         let size = [PANEL - INSET * k, h - (h - card_height) * k];
@@ -259,18 +273,18 @@ pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
         return None;
     }
     let (w, h) = cx.window_size();
-    let bar_top = h - f.layout.class.bar();
+    let bar_top = h - f.layout.class.foot();
     let width = (w - 2. * INSET).min(640.);
     let height = bar_top - SHEET_TOP - 8.;
     let mut overlay = col()
         .key("queue-overlay")
         .absolute(0., 0.)
-        .size(w, bar_top)
+        .size(w, h)
         .clip_rounded(0.);
     let shade = if s.theme.dark { 0.502 } else { 0.18 };
     overlay = overlay.child(
         el().absolute(0., 0.)
-            .size(w, bar_top)
+            .size(w, h)
             .live_fill(&f.follow(move |at| Color::srgb(0).alpha(shade * at.shade)))
             .hit()
             .on_press(State::toggle_queue)
@@ -340,12 +354,12 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
                 );
                 assert!(stage.scale > 0.96 && stage.scale < 1.);
                 let elements = rt.elements();
-                let field = elements
+                let light = elements
                     .iter()
-                    .find(|e| e.key.as_deref() == Some("now-field"))
+                    .find(|e| e.key.as_deref() == Some("now-rise"))
                     .unwrap()
-                    .opacity;
-                assert!(field > 0. && field < 1.);
+                    .rect;
+                assert!(light[1] > 0. && light[1] < 1000.);
             }
             if !entering && i > 117 {
                 assert!(rt.find("now-stage").is_none());

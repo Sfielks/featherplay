@@ -295,11 +295,15 @@ fn reach(rt: &Runtime<State>, now: &Look) -> Verdict {
 fn jumps(now: &Look, was: &Look) -> Verdict {
     let both = |key: &str| Some((was.find(key)?.rect, now.find(key)?.rect));
     let shown = |key: &str| both(key).filter(|(a, b)| a[2] > 0. && b[2] > 0.);
-    let song = [was, now].map(|l| l.find("now-field").map_or(0., |e| e.opacity));
+    // How much of the window its light has.
+    let song = [was, now].map(|l| {
+        let light = l.find("now-rise").map(|e| e.rect);
+        light.map_or(0., |r| 1. - r[1] / (r[1] + r[3]))
+    });
     // The lyrics on their own replace the song at once.
     let swapped = [was, now].iter().any(|l| l.find("lyrics-window").is_some());
     if (song[0] - song[1]).abs() > STEP && !swapped {
-        return broken("jump", format!("the song's opacity: {song:?}"));
+        return broken("jump", format!("the song's light: {song:?}"));
     }
     let far = |key: &str| match (key, shown(key)) {
         ("page-content", Some((a, b))) => (a[1] - b[1]).abs() > 8.5,

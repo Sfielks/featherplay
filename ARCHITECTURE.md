@@ -66,12 +66,14 @@ Under `apps/featherplay/src/`, start with these modules.
 - `home.rs` handles Home and History. `browse.rs` handles the library, lists and search
   results. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
   and `queue.rs` handle edits and actions for the displayed items.
-- `controls.rs` owns the player controls and Now playing. The bar is in `controls/bar.rs`: its
-  `Places` give every part a fixed place for the width of the window, and what has no place
-  there is in More (`controls/more.rs`), in one order. `controls/words.rs` picks the one word
-  under the title that says what is wrong or set, and why a control is dimmed.
-  `controls/light.rs` paints the song's light behind it, whole under the song at the left and
-  under the song's room while that is open, and fades it between songs.
+- `controls.rs` owns the player controls and Now playing. The bar is in `controls/bar.rs`: a
+  card that floats over the foot of the window. Its `Places` give every part a fixed place for
+  the width of the window, and what has no place there is in More (`controls/more.rs`), in one
+  order. `ground` alone decides what the card is made of. The page runs on under the card and
+  fades there. `Class::foot` in `ui/size.rs` is the room the card takes, and a list ends with
+  `ui::past_bar`, so that its last row clears the card. `controls/words.rs` picks the words
+  under the song's line that say what is wrong or set, and why a control is dimmed.
+  `controls/light.rs` paints the song's light on the card and fades it between songs.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search

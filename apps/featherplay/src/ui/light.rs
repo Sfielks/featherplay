@@ -49,6 +49,10 @@ const LIGHT: Band = Band {
 };
 
 impl Band {
+    pub(crate) fn dark(&self) -> bool {
+        self.dark
+    }
+
     /// The design's own band for the two default grounds.
     pub(crate) fn plain(dark: bool) -> Self {
         if dark { DARK } else { LIGHT }

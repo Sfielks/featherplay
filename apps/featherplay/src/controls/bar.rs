@@ -1,28 +1,27 @@
-//! The player bar. Everything has a fixed place in each width class and
-//! nothing is laid out by its text, so no title and no state moves a button.
+//! The player bar: a card that floats over the foot of the window, with the
+//! song at the left, its transport and its line in the middle and the tools at
+//! the right. Everything has a fixed place at each width and no state moves a
+//! button. Only the heart goes by a text: it stands after the song's name.
 //! What a width has no room for is in More.
 
 use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{Color, Cx, El, Tx, el, text};
+use rune::{Color, Cx, El, Shadow, Tx, el, text};
 
 use super::panels::{self, Panel};
 use super::words::{self, Whys};
 use super::{artists, light, more, next_repeat, sliders, visualizer};
-use crate::scene::Place;
 use crate::ui::parts::button::{self, On, PLAY, Spot};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
-use crate::ui::size::Class;
+use crate::ui::size::{BAR_MOST, BAR_STANDS, Class};
 use crate::ui::tokens::{self, Type};
 use crate::ui::{font, motion};
 use crate::{State, lyrics};
 
 /// The target of a round button.
 const TOOL: (f32, f32) = (36., 40.);
-/// The lyrics and Up next at the right end, and the gap before them.
-const VIEWS: f32 = 94.;
 /// What floats over the bar starts this far above it.
 const CLEAR: f32 = 8.;
 
@@ -31,43 +30,40 @@ const CLEAR: f32 = 8.;
 pub(super) struct Places {
     pub class: Class,
     pub width: f32,
-    /// The middle of the buttons, of the seek line and of the cover.
-    pub axis: f32,
-    /// The left end of the seek line, and its length.
+    /// The middle of the cover, the song's words and the tools.
+    middle: f32,
+    /// The left end of the song's line, and its length.
     pub line: (f32, f32),
-    /// The width of the song's target, which starts at the left edge.
-    pub song: f32,
-    /// Where the song's own part ends and the transport's begins.
-    transport: f32,
+    /// The most the song's name may take.
+    name: f32,
 }
 
 impl Places {
-    pub(super) fn new(width: f32) -> Self {
-        let class = Class::of(width);
-        let (song, transport, left, sound) = match class {
-            Class::Narrow => {
-                // The buttons keep to the right edge.
-                let transport = width - 213.;
-                return Self {
-                    class,
-                    width,
-                    axis: 40.,
-                    line: (0., width),
-                    song: transport - 4.,
-                    transport,
-                };
-            }
-            Class::Medium => (276., 271., 433., 48.),
-            Class::Wide => (276., 318., 558., 204.),
-            Class::ExtraWide => (344., 422., 662., 232.),
+    /// In a window of this width.
+    pub(super) fn new(window: f32) -> Self {
+        let class = Class::of(window);
+        let width = if window >= BAR_STANDS {
+            BAR_MOST
+        } else {
+            (window - 2. * class.bar_gap()).max(1.)
+        };
+        let line = match class {
+            Class::Narrow => width - 28.,
+            Class::Medium => 264.,
+            _ => (2. * (width * 0.185).round()).min(600.),
+        };
+        let side = (width - line) * 0.5;
+        let name = match class {
+            Class::Narrow => width - 268.,
+            Class::Medium => side - 114.,
+            _ => side - 158.,
         };
         Self {
             class,
             width,
-            axis: 42.,
-            line: (left, width - VIEWS - sound - left),
-            song,
-            transport,
+            middle: if class == Class::Narrow { 34. } else { 46. },
+            line: (side.floor(), line),
+            name: name.floor().min(340.),
         }
     }
 
@@ -75,52 +71,94 @@ impl Places {
         self.class == Class::Narrow
     }
 
-    /// Whether the volume and Play on stand in the bar.
-    pub(super) fn sound(&self) -> bool {
+    /// Whether the heart stands in the bar.
+    pub(super) fn likes(&self) -> bool {
         self.class >= Class::Wide
     }
 
-    /// A button this far from the right end of the time and sound.
-    fn beside_line(&self, right: f32) -> f32 {
-        self.width - VIEWS - right - TOOL.0
-    }
-
+    /// A button this far from the bar's right end.
     fn before_edge(&self, right: f32) -> f32 {
         self.width - right - TOOL.0
     }
 
     fn more(&self) -> f32 {
+        self.before_edge(if self.narrow() { 6. } else { 12. })
+    }
+
+    /// None in a narrow bar, whose volume is in More.
+    fn volume(&self) -> Option<f32> {
+        (!self.narrow()).then(|| self.before_edge(140.))
+    }
+
+    /// The middle of Play and of what stands beside it.
+    fn play(&self) -> (f32, f32) {
         if self.narrow() {
-            self.before_edge(8.)
+            (self.width - 138. - 21., 34.)
         } else {
-            self.beside_line(0.)
+            (self.width * 0.5, 31.)
         }
     }
 
-    /// The mute button, and the left end and the length of the line beside it.
-    fn volume(&self) -> (f32, f32, f32) {
-        let wide = if self.class == Class::ExtraWide {
-            102.
+    /// The cover's side, and its distance from the bar's edges.
+    fn cover(&self) -> (f32, f32) {
+        if self.narrow() {
+            (48., 10.)
         } else {
-            76.
+            (64., 14.)
+        }
+    }
+
+    /// Where the song's words begin, and their two lines.
+    fn words(&self) -> (f32, f32) {
+        if self.narrow() {
+            (74., 12.)
+        } else {
+            (100., 24.)
+        }
+    }
+
+    /// The top of the second one.
+    pub(super) fn second(&self) -> f32 {
+        self.words().1 + 24.
+    }
+
+    fn title(&self) -> Type {
+        if self.narrow() {
+            Type::SmallBarTitle
+        } else {
+            Type::BarTitle
+        }
+    }
+
+    /// The room a song's name and artist take.
+    fn takes(&self, s: &State) -> f32 {
+        let long = |text: &str, style: Type| {
+            let (wide, _) = rune::text::measure(text, &[], style.style(), None);
+            wide.ceil()
         };
-        let line = self.width - VIEWS - 82. - wide;
-        (line - 6. - TOOL.0, line, wide)
+        let wide = match s.current() {
+            Some(track) => long(&track.display_title(), self.title())
+                .max(long(&artists(track), Type::SecondLine)),
+            None => long(&s.tr("Nothing playing"), self.title()),
+        };
+        wide.min(self.name)
     }
 }
 
 /// The bar's own rectangle in a window of this size: x, y, width and height.
 /// What stands above the bar asks for its top here.
 pub(crate) fn outer((width, height): (f32, f32)) -> [f32; 4] {
-    let bar = Class::of(width).bar();
-    [0., height - bar, width, bar]
+    let p = Places::new(width);
+    let x = ((width - p.width) * 0.5).floor();
+    [x, height - p.class.foot(), p.width, p.class.bar()]
 }
 
-/// The middle of the cover, which the song grows out of.
-pub(crate) fn cover_middle(width: f32) -> (f32, f32) {
-    let p = Places::new(width);
-    let x = if p.narrow() { 12. } else { 20. };
-    (x + p.class.bar_cover() * 0.5, p.axis)
+/// The middle of the cover in the window, which the song grows out of.
+pub(crate) fn cover_middle(window: (f32, f32)) -> (f32, f32) {
+    let [x, y, ..] = outer(window);
+    let p = Places::new(window.0);
+    let (side, inset) = p.cover();
+    (x + inset + side * 0.5, y + p.middle)
 }
 
 pub(crate) fn measured(text: &str, size: f32, weight: f32) -> f32 {
@@ -156,21 +194,22 @@ pub(super) fn lid(s: &State, key: &str, base: El, top: f32) -> El {
 struct Tools<'a> {
     s: &'a State,
     inks: Inks,
-    axis: f32,
 }
 
 impl Tools<'_> {
+    /// `at` is its left edge and its middle.
     fn round(
         &self,
-        x: f32,
+        spot: Spot,
+        at: (f32, f32),
         say: Say<'_>,
         glyph: Glyph,
         on: On,
         act: impl Fn(&mut State, &mut Tx) + 'static,
     ) -> El {
-        let top = self.axis - TOOL.1 * 0.5;
-        let base = button::round(&self.s.look, self.inks, Spot::Bar, say, glyph, on);
-        let base = lid(self.s, say.key, base, top).absolute(x, top);
+        let top = at.1 - TOOL.1 * 0.5;
+        let base = button::round(&self.s.look, self.inks, spot, say, glyph, on);
+        let base = lid(self.s, say.key, base, top).absolute(at.0, top);
         if say.can == Can::Yes {
             base.on_press(act)
         } else {
@@ -182,30 +221,36 @@ impl Tools<'_> {
 fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
     let s = b.s;
     let player = s.player.as_deref().filter(|p| p.current.is_some());
-    let [shuffle_x, previous_x, play_x, next_x, repeat_x] = match p.class {
-        Class::Narrow => [None, None, Some(0.), Some(51.), None],
-        Class::Medium => [None, Some(13.), Some(55.), Some(107.), None],
-        _ => [Some(13.), Some(51.), Some(93.), Some(145.), Some(183.)],
-    }
-    .map(|x| x.map(|x| p.transport + x));
+    let (play_x, y) = p.play();
+    // From the middle of Play, each by its own middle. A narrow bar has only
+    // Next beside it.
+    let beside = |x: f32| (play_x + x - TOOL.0 * 0.5, y);
+    let wide = |x: f32| (!p.narrow()).then(|| beside(x));
+    let (shuffle, previous, repeat) = (wide(-92.), wide(-48.), wide(92.));
+    let next = wide(48.).unwrap_or((p.before_edge(96.), y));
     let mut out = Vec::new();
-    if let Some(x) = shuffle_x {
+    if let Some(at) = shuffle {
         let on = player.is_some_and(|p| p.shuffle);
         let name = s.tr(if on { "Shuffle on" } else { "Shuffle off" });
         let say = Say::new("shuffle", &name).hint("Ctrl S").can(whys.order());
         let on_as = if on { On::Tone } else { On::Off };
-        out.push(b.round(x, say, Glyph::Shuffle, on_as, move |s, _| {
-            s.send(Action::SetShuffle(!on));
-        }));
+        out.push(
+            b.round(Spot::Order, at, say, Glyph::Shuffle, on_as, move |s, _| {
+                s.send(Action::SetShuffle(!on));
+            }),
+        );
     }
-    if let Some(x) = previous_x {
+    if let Some(at) = previous {
         let name = s.tr("Previous");
         let say = Say::new("previous", &name).hint("Ctrl ←").can(whys.skip());
-        out.push(b.round(x, say, Glyph::Previous, On::Never, |s, _| {
-            s.send(Action::Previous);
-        }));
+        out.push(
+            b.round(Spot::Skip, at, say, Glyph::Previous, On::Never, |s, _| {
+                s.send(Action::Previous);
+            }),
+        );
     }
-    if let Some(x) = play_x {
+    {
+        let side = if p.narrow() { 42. } else { PLAY };
         let playing = player.is_some_and(|p| p.playing);
         let name = s.tr(match (playing, crate::rooms::controls_hidden(s)) {
             (true, true) => "Pause for you",
@@ -214,9 +259,9 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
         });
         let space = s.tr("Space");
         let say = Say::new("play", &name).hint(&space).can(whys.song());
-        let top = p.axis - PLAY * 0.5;
-        let play = button::play(&s.look, say, PLAY, playing, still);
-        let play = lid(s, "play", play, top).absolute(x, top);
+        let top = y - side * 0.5;
+        let play = button::play(&s.look, say, side, playing, still);
+        let play = lid(s, "play", play, top).absolute(play_x - side * 0.5, top);
         out.push(if player.is_some() {
             play.on_press(|s: &mut State| {
                 s.send(Action::Toggle);
@@ -225,14 +270,14 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
             play
         });
     }
-    if let Some(x) = next_x {
-        let name = s.tr("Next");
-        let say = Say::new("next", &name).hint("Ctrl →").can(whys.skip());
-        out.push(b.round(x, say, Glyph::Next, On::Never, |s, _| {
+    let name = s.tr("Next");
+    let say = Say::new("next", &name).hint("Ctrl →").can(whys.skip());
+    out.push(
+        b.round(Spot::Skip, next, say, Glyph::Next, On::Never, |s, _| {
             s.send(Action::Next);
-        }));
-    }
-    if let Some(x) = repeat_x {
+        }),
+    );
+    if let Some(at) = repeat {
         let mode = player.map_or(RepeatMode::Off, |p| p.repeat);
         let (name, glyph) = match mode {
             RepeatMode::Off => ("Repeat off", Glyph::Repeat),
@@ -246,57 +291,51 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
         } else {
             On::Tone
         };
-        out.push(b.round(x, say, glyph, on, move |s, _| {
+        out.push(b.round(Spot::Order, at, say, glyph, on, move |s, _| {
             s.send(Action::SetRepeat(next_repeat(mode)));
         }));
     }
     out
 }
 
-/// The volume, Play on and More. In a narrower bar only More is left.
-fn sound(b: &Tools<'_>, p: &Places, hidden: &[String], still: bool) -> Vec<El> {
+/// The tools at the right end: the volume, the lyrics, Up next and More.
+fn tools(b: &Tools<'_>, p: &Places, whys: &Whys, hidden: &[String]) -> Vec<El> {
     let s = b.s;
     let mut out = Vec::new();
-    let opened = |from: &str| s.controls.panel.is_some_and(|open| open.from == from);
-    if p.sound() {
-        let (mute_x, x, wide) = p.volume();
+    if let Some(x) = p.volume() {
         let (name, glyph) = sliders::mute_label(s);
         let say = Say::new("mute", &name);
-        out.push(b.round(mute_x, say, glyph, On::Never, |s, _| {
+        let at = (x, p.middle);
+        out.push(b.round(Spot::Bar, at, say, glyph, On::Never, |s, _| {
             sliders::mute(s);
         }));
-        out.push(sliders::volume(s, b.inks, wide, false, still).absolute(x, p.axis - 16.));
-        let remote = s.controls.speakers.as_ref();
-        let remote = remote.and_then(|v| panels::active(&v.output));
-        let name = s.tr("Play on");
-        let on = if remote.is_some() || opened("play-on") {
-            On::Tone
-        } else {
-            On::Never
-        };
-        let say = Say::new("play-on", &name);
-        let play_on = b.round(p.beside_line(38.), say, Glyph::Speaker, on, |s, _| {
-            panels::open(s, Panel::PlayOn, "play-on");
-        });
-        out.push(play_on.expanded(opened("play-on")));
     }
+    let x = p.before_edge(if p.narrow() { 46. } else { 92. });
+    out.push(microphone(b, (x, p.middle), whys));
+    if !p.narrow() {
+        let open = s.queue_visible();
+        let name = s.tr(if open { "Close Up next" } else { "Up next" });
+        let on = if open { On::Tone } else { On::Off };
+        let say = Say::new("queue", &name);
+        let at = (p.before_edge(52.), p.middle);
+        out.push(b.round(Spot::Bar, at, say, Glyph::Queue, on, |s, _| {
+            s.toggle_queue();
+        }));
+    }
+    let opened = s.controls.panel.is_some_and(|open| open.from == "more");
     let name = s.tr("More");
-    let on = if opened("more") { On::Tone } else { On::Never };
-    let more = b.round(
-        p.more(),
-        Say::new("more", &name),
-        Glyph::More,
-        on,
-        |s, _| {
-            panels::open(s, Panel::More, "more");
-        },
-    );
-    let mut more = more.expanded(opened("more"));
+    let on = if opened { On::Tone } else { On::Never };
+    let say = Say::new("more", &name);
+    let at = (p.more(), p.middle);
+    let more = b.round(Spot::Bar, at, say, Glyph::More, on, |s, _| {
+        panels::open(s, Panel::More, "more");
+    });
+    let mut more = more.expanded(opened);
     if !hidden.is_empty() {
         let hidden = hidden.join(", ");
         more = more.description(&hidden).child(
             el().key("more-dot")
-                .absolute(TOOL.0 - 12., 10.)
+                .absolute(TOOL.0 - 13., 9.)
                 .size(7., 7.)
                 .radius(3.5)
                 .fill(b.inks.ink)
@@ -311,44 +350,20 @@ fn sound(b: &Tools<'_>, p: &Places, hidden: &[String], still: bool) -> Vec<El> {
     out
 }
 
-/// What the listener thinks of the song, at the end of its part.
-fn marks(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
-    let s = b.s;
-    let mut out = Vec::new();
-    let track = s.current();
-    if p.sound() {
-        let like = more::like(s, track);
-        let say = Say::new("like", &like.name).can(whys.song());
-        let x = p.song + 6.;
-        out.push(b.round(x, say, like.glyph, like.on, |s, _| more::toggle_like(s)));
-        if p.class == Class::ExtraWide {
-            let no = more::dislike(s, track);
-            let say = Say::new("bar-dislike", &no.name).can(whys.song());
-            let x = x + TOOL.0;
-            out.push(b.round(x, say, no.glyph, no.on, |s, _| more::toggle_dislike(s)));
-        }
-    }
-    out
-}
-
-/// The lyrics and Up next, under what they open.
-fn views(b: &Tools<'_>, p: &Places, whys: &Whys) -> [El; 2] {
-    let s = b.s;
-    let (queue_x, words_x) = if p.narrow() { (46., 82.) } else { (10., 46.) };
-    let open = s.queue_visible();
-    let name = s.tr(if open { "Close Up next" } else { "Up next" });
-    let on = if open { On::Tone } else { On::Off };
-    let say = Say::new("queue", &name);
-    [
-        microphone(b, p.before_edge(words_x), whys),
-        b.round(p.before_edge(queue_x), say, Glyph::Queue, on, |s, _| {
-            s.toggle_queue();
-        }),
-    ]
+/// The heart, right after the song's name.
+fn heart(b: &Tools<'_>, p: &Places, whys: &Whys) -> Option<El> {
+    let like = more::like(b.s, b.s.current());
+    let say = Say::new("like", &like.name).can(whys.song());
+    p.likes().then(|| {
+        let at = (p.words().0 + p.takes(b.s) + 12., p.middle);
+        b.round(Spot::Bar, at, say, like.glyph, like.on, |s, _| {
+            more::toggle_like(s);
+        })
+    })
 }
 
 /// Its tip shows the line that is being sung.
-fn microphone(b: &Tools<'_>, x: f32, whys: &Whys) -> El {
+fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
     let s = b.s;
     let on = lyrics::showing(s);
     let name = s.tr(if on { "Hide lyrics" } else { "Show lyrics" });
@@ -360,7 +375,9 @@ fn microphone(b: &Tools<'_>, x: f32, whys: &Whys) -> El {
     };
     let say = Say::new("bar-lyrics", &name).hint("Ctrl L").can(can);
     let on = if on { On::Tone } else { On::Off };
-    let base = b.round(x, say, Glyph::Microphone, on, |s, _| lyrics::microphone(s));
+    let base = b.round(Spot::Bar, at, say, Glyph::Microphone, on, |s, _| {
+        lyrics::microphone(s);
+    });
     if can != Can::Yes {
         return base;
     }
@@ -376,7 +393,7 @@ fn microphone(b: &Tools<'_>, x: f32, whys: &Whys) -> El {
 
 /// A record that looks out behind its sleeve while it plays. Remove this and
 /// its one call to be without it.
-fn disc(s: &State, track: &Track, side: f32, still: bool) -> Option<El> {
+fn disc(s: &State, track: &Track, side: f32, out: f32, still: bool) -> Option<El> {
     if track.video_type == VideoType::Episode
         || s.look.edge.is_some()
         || crate::art::sleeve(s).is_none()
@@ -395,7 +412,7 @@ fn disc(s: &State, track: &Track, side: f32, still: bool) -> Option<El> {
         .border(1., Color::WHITE.alpha(0.24))
         .inert()
         .a11y_hidden()
-        .offset(if playing { side * 0.08 } else { 0. }, 0.);
+        .offset(if playing { out } else { 0. }, 0.);
     Some(if still {
         disc
     } else {
@@ -404,31 +421,30 @@ fn disc(s: &State, track: &Track, side: f32, still: bool) -> Option<El> {
     })
 }
 
-/// One target from the cover to the end of the title, as tall as the bar.
+/// One target from the cover to the end of the name.
 fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
     let s = b.s;
     let look = &s.look;
-    let wide = p.song;
-    let height = p.class.bar();
-    let side = p.class.bar_cover();
-    let (cover_x, text_x, title_y) = if p.narrow() {
-        (12., 76., 19.)
+    let (side, cover) = p.cover();
+    let (text_x, title_y) = p.words();
+    // What is said in the artist's place may be longer than the name.
+    let room = if under.is_some() { p.name } else { p.takes(s) };
+    let wide = text_x + room + 10.;
+    // In a narrow bar the line is under it.
+    let (height, inset, corner) = if p.narrow() {
+        (57., 5., 11.)
     } else {
-        (20., 92., 21.)
+        (p.class.bar(), 8., 12.)
     };
-    let cover_y = p.axis - side * 0.5;
-    let room = wide - text_x - 12.;
-    let inset = if p.narrow() { 4. } else { 12. };
-    let title = if p.class == Class::ExtraWide {
-        Type::SettingTitle
-    } else {
-        Type::RowTitle
-    };
+    let title = p.title();
     let ground = el()
         .key("bar-ground")
-        .absolute(inset, 6.)
-        .size(wide - inset - 4., height - 12.)
-        .radius(9.)
+        .absolute(inset, inset)
+        .size(
+            wide - inset,
+            height - inset - if p.narrow() { 0. } else { inset },
+        )
+        .radius(corner)
         .focus_ring_for("bar-current", 2., 0., b.inks.ink)
         .inert()
         .a11y_hidden();
@@ -443,10 +459,14 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
         let base = parts::target(look, Say::new("bar-current", &name), false);
         return place(base.aria_disabled(true))
             .child(ground)
-            .child(cover::cover(look, side, None).absolute(cover_x, cover_y))
+            .child(
+                cover::cover(look, side, None)
+                    .radius(tokens::radius::BAR_COVER)
+                    .absolute(cover, cover),
+            )
             .child(
                 parts::say(&name, title, b.inks.ink)
-                    .absolute(text_x, p.axis - 11.)
+                    .absolute(text_x, p.middle - 11.)
                     .w(room),
             );
     };
@@ -455,8 +475,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
     let label = tr!("Now playing: {}", name);
     let up = s.page.is_stage();
     let base = parts::target(look, Say::new("bar-current", &label), false);
-    let size = title.style().size;
-    let cut = measured(&name, size, 600.) > room || measured(&by, 13., 400.) > room;
+    let cut = room >= p.name;
     let mut base = parts::felt(place(base), 1.)
         .description(&by)
         .expanded(up)
@@ -483,21 +502,23 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
     let arrow = if up { Glyph::Down } else { Glyph::Up };
     base = base
         .child(ground.group_fill(look.hover))
-        .children(disc(s, track, side, still).map(|d| {
-            el().absolute(cover_x, cover_y)
-                .size(side, side)
-                .inert()
-                .child(d)
-        }))
+        .children(
+            disc(s, track, side, if p.narrow() { 7. } else { 10. }, still).map(|d| {
+                el().absolute(cover, cover)
+                    .size(side, side)
+                    .inert()
+                    .child(d)
+            }),
+        )
         .child(
             tokens::lifted(look, super::cover::view(s, track, side))
                 .key("bar-cover")
-                .absolute(cover_x, cover_y),
+                .absolute(cover, cover),
         )
         .child(
-            el().absolute(cover_x, cover_y)
+            el().absolute(cover, cover)
                 .size(side, side)
-                .radius(3.)
+                .radius(tokens::radius::BAR_COVER)
                 .center()
                 .fill(Color::BLACK.alpha(0.42))
                 .group_opacity(0., 1.)
@@ -513,7 +534,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
                 .w(room),
         );
     let second = under.unwrap_or_else(|| credit(b, track, &by));
-    base.child(second.max_w(room).absolute(text_x, title_y + 20.))
+    base.child(second.max_w(room).absolute(text_x, p.second()))
 }
 
 /// The artist, who has a page when there is just one.
@@ -535,20 +556,14 @@ fn credit(b: &Tools<'_>, track: &Track, by: &str) -> El {
         .on_press(move |s: &mut State| s.open_item(HomeItem::Artist(summary.clone())))
 }
 
-/// The volume while it changes, over its slider or over More.
+/// The volume while it changes, over its button or over More.
 fn level(s: &State, p: &Places) -> Option<El> {
     if !sliders::volume_changing(s) || s.controls.panel.is_some() {
         return None;
     }
     let value = sliders::level(s);
-    let mut said = sliders::percent(value);
-    let middle = if p.sound() {
-        let (_, x, wide) = p.volume();
-        x + wide * value
-    } else {
-        said = format!("{} {said}", s.tr("Volume"));
-        p.more() + TOOL.0 * 0.5
-    };
+    let said = format!("{} {}", s.tr("Volume"), sliders::percent(value));
+    let middle = p.volume().unwrap_or(p.more()) + TOOL.0 * 0.5;
     let wide = float::stamp_width(&said, "");
     let x = (middle - wide * 0.5).clamp(CLEAR, p.width - CLEAR - wide);
     let stamp = float::stamp(&s.look, &said, "")
@@ -560,75 +575,100 @@ fn level(s: &State, p: &Places) -> Option<El> {
 }
 
 /// The bar without its parts, and the only place that decides what it is: its
-/// rectangle, its corners, its tone, the song's light and the edge of high
-/// contrast.
-fn ground(s: &State, p: &Places, [x, y, width, height]: [f32; 4]) -> El {
+/// corners, its tone, the song's light, its edge and its shadow.
+fn ground(s: &State, p: &Places) -> El {
     let look = &s.look;
     #[cfg(all(test, feature = "probe"))]
     let clear = crate::probe::glass::fault() == crate::probe::glass::Fault::ClearBar;
     #[cfg(not(all(test, feature = "probe")))]
     let clear = false;
-    let mut bar = el()
+    let size = (p.width, p.class.bar());
+    let corner = if p.narrow() { 16. } else { 20. };
+    let bar = el()
         .key("player-bar")
-        .absolute(x, y)
-        .size(width, height)
-        .radius(0.)
+        .size(size.0, size.1)
+        .radius(corner)
         .fill(if clear { look.bar.alpha(0.5) } else { look.bar })
         .hit();
-    if !clear {
-        let room = match s.scene.place() {
-            Place::Bar => None,
-            Place::Beside => Some(1. - p.class.song(p.width) / p.width),
-            Place::Whole => Some(0.),
-        };
-        let size = (width, height);
-        bar = bar.child(light::view(s, size, p.transport / p.width, room));
-    }
+    let over = el()
+        .absolute(0., 0.)
+        .size(size.0, size.1)
+        .radius(corner)
+        .inert()
+        .a11y_hidden();
     if let Some(edge) = look.edge {
-        bar = bar.child(el().absolute(0., 0.).size(width, 1.).fill(edge).inert());
+        return bar.child(over.border(1., edge));
     }
-    bar
+    let bar = if clear {
+        bar
+    } else {
+        bar.child(light::view(s, size, corner))
+    };
+    let (shadows, top, low) = if s.theme.dark {
+        let shadows = [
+            (0., 0., 0.5, 0x66),
+            (10., 32., 0., 0x80),
+            (2., 8., 0., 0x4d),
+        ];
+        (shadows, 0xffffff3d, 0xffffff1f)
+    } else {
+        let shadows = [(0., 0., 1., 0x1a), (10., 30., 0., 0x26), (2., 6., 0., 0x1a)];
+        (shadows, 0xffffffff, 0xffffffa6)
+    };
+    let (top, low) = (Color::srgba(top), Color::srgba(low));
+    let bar = shadows
+        .into_iter()
+        .fold(bar, |bar, (y, blur, spread, alpha)| {
+            bar.box_shadow(Shadow {
+                y,
+                blur,
+                spread,
+                color: Color::srgba(alpha),
+                ..Shadow::default()
+            })
+        });
+    bar.child(over.border_linear_gradient(
+        1.,
+        std::f32::consts::PI,
+        [(0., top), (0.4, low), (1., low)],
+    ))
 }
 
 pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
     let look = &s.look;
-    let outer = outer(cx.window_size());
-    let p = Places::new(outer[2]);
+    let window = cx.window_size();
+    let [x, y, ..] = outer(window);
+    let p = Places::new(window.0);
     let still = cx.is_reduced_motion();
     cx.help_look(float::tips(look));
     let inks = Inks::lit(look);
-    let tools = Tools {
-        s,
-        inks,
-        axis: p.axis,
-    };
-    let bar = crate::wheel::bounded(ground(s, &p, outer), sliders::wheel);
+    let b = Tools { s, inks };
     let whys = Whys::new(s);
     let told = words::view(s, inks, &p);
+    let seek_y = if p.narrow() { 57. } else { 50. };
     // In the order the eye reads, which is the one the keyboard goes in.
-    let mut bar = bar
+    let mut bar = crate::wheel::bounded(ground(s, &p), sliders::wheel)
         .children(visualizer::view(s, cx, &p))
-        .child(song(&tools, &p, told.song, still))
-        .children(marks(&tools, &p, &whys))
-        .children(transport(&tools, &p, &whys, still));
-    let seek = sliders::seek(s, inks, &p, &whys, still);
-    let mut above = None;
-    if p.narrow() {
-        // The line is the bar's top edge, and reaches past it.
-        above = Some(seek.absolute(0., -12.));
-        bar =
-            bar.children(views(&tools, &p, &whys))
-                .children(sound(&tools, &p, &told.hidden, still));
-    } else {
-        bar = bar
-            .child(seek.absolute(p.line.0, p.axis - 15.))
-            .children(told.under)
-            .children(sound(&tools, &p, &told.hidden, still))
-            .children(views(&tools, &p, &whys));
-    }
-    bar = bar.children(above).children(level(s, &p));
+        .child(song(&b, &p, told.song, still))
+        .children(heart(&b, &p, &whys))
+        .children(transport(&b, &p, &whys, still))
+        .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
+        .children(told.under)
+        .children(tools(&b, &p, &whys, &told.hidden))
+        .children(level(s, &p));
     if let Some(open) = s.controls.panel {
         bar = bar.child(panels::popup(s, open, &p));
     }
-    bar
+    // A press that just misses the card does nothing, rather than something to
+    // the page that runs on under it.
+    let around = el()
+        .key("bar-around")
+        .absolute(0., y)
+        .size(window.0, p.class.foot());
+    let around = if window.0 < BAR_STANDS {
+        around.hit()
+    } else {
+        around
+    };
+    around.child(bar.absolute(x, 0.))
 }

@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 use data::{Content, Rows};
-pub(crate) use view::{can_find, close_sort, collection_open, top_wash, view};
+pub(crate) use view::{can_find, close_sort, top_wash, view};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {

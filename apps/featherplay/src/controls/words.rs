@@ -131,7 +131,7 @@ fn words(s: &State, class: Class) -> Vec<Word> {
         add("word-loading", Opens::Nothing, s.tr(text), true);
         return out;
     }
-    let small = class <= Class::Medium;
+    let narrow = class == Class::Narrow;
     let output = Opens::Panel(Panel::PlayOn);
     match s.controls.speakers.as_ref().map(|v| &v.output) {
         Some(SpeakerOutput::Connecting { name, .. }) => {
@@ -149,7 +149,7 @@ fn words(s: &State, class: Class) -> Vec<Word> {
         add("word-offline", Opens::Nothing, s.tr("Offline"), true);
     }
     let more = Opens::Panel(Panel::More);
-    if small && p.volume <= 0. {
+    if narrow && p.volume <= 0. {
         add("word-muted", more, s.tr("Muted"), true);
     }
     if s.rooms.view.is_some() {
@@ -172,13 +172,13 @@ fn words(s: &State, class: Class) -> Vec<Word> {
         add("word-speed", Opens::Panel(Panel::Speed), text, false);
     }
     let disliked = s.current().is_some_and(|t| t.like == LikeStatus::Dislike);
-    if disliked && class != Class::ExtraWide {
+    if disliked {
         add("word-dislike", more, s.tr("Not for me"), false);
     }
-    if small && p.shuffle {
+    if narrow && p.shuffle {
         add("word-shuffle", more, s.tr("Shuffle"), false);
     }
-    if small && p.repeat != RepeatMode::Off {
+    if narrow && p.repeat != RepeatMode::Off {
         let text = if p.repeat == RepeatMode::One {
             "Repeat one"
         } else {
@@ -200,10 +200,10 @@ pub(super) struct Told {
     pub hidden: Vec<String>,
 }
 
-const TOP: f32 = 53.;
+const TOP: f32 = 70.;
 /// A dot between two words, with the room on either side of it.
 const DOT: f32 = 17.;
-const MARGIN: f32 = 14.;
+const MARGIN: f32 = 12.;
 
 fn wide(text: &str) -> f32 {
     measured(text, 12., 400.)
@@ -230,6 +230,11 @@ fn draw(s: &State, inks: Inks, word: &Word, top: f32) -> El {
             .pt(2.);
     }
     let key = word.key;
+    // It can be pressed, and says so by its ink.
+    let inks = Inks {
+        ink2: inks.ink,
+        ..inks
+    };
     let base = button::word(inks, &s.look, say, Type::Time, false);
     lid(s, key, base, top).on_press(move |s: &mut State| match opens {
         Opens::Panel(Panel::More) => panels::open(s, Panel::More, "more"),
@@ -273,7 +278,7 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         let loud = words.iter().position(|w| w.loud);
         let song = match (trouble, loud) {
             (Some(trouble), _) => Some(failure(s, inks, trouble, true)),
-            (None, Some(i)) => Some(draw(s, inks, &words[i], p.axis)),
+            (None, Some(i)) => Some(draw(s, inks, &words[i], p.second())),
             _ => None,
         };
         let mut hidden: Vec<String> = text(&words);
@@ -289,10 +294,17 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         };
     }
     let (x, room) = p.line;
-    let under = el().key("bar-under").absolute(x, TOP).size(room, 24.);
+    let under = el().key("bar-under").absolute(x, TOP).size(room, 22.);
     if let Some(trouble) = trouble {
         return Told {
-            under: Some(under.child(failure(s, inks, trouble, false))),
+            under: Some(
+                under.child(
+                    row()
+                        .w_full()
+                        .justify_center()
+                        .child(failure(s, inks, trouble, false)),
+                ),
+            ),
             hidden: text(&words),
             ..Default::default()
         };
@@ -301,10 +313,14 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
         return Told::default();
     };
     // Both have the room of the longer one, so the words never move with them.
-    let clock = measured(&"0".repeat(end.len()), 12., 400.);
+    let clock = measured(&"0".repeat(end.len()), 12., 400.).max(32.);
     let figures = |text: &str| parts::say(text, Type::Time, inks.ink2).pt(2.);
-    let shown = fit(&words, room - 2. * (clock + MARGIN));
-    let mut line = row().absolute(clock + MARGIN, 0.).h(24.);
+    let between = room - 2. * (clock + MARGIN);
+    let shown = fit(&words, between);
+    let mut line = row()
+        .absolute(clock + MARGIN, 0.)
+        .size(between, 22.)
+        .justify_center();
     for (i, word) in words[..shown].iter().enumerate() {
         if i > 0 {
             line = line.child(

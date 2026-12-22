@@ -89,7 +89,7 @@ impl Rows<'_> {
 
 pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     let whys = Whys::new(s);
-    let small = p.class <= Class::Medium;
+    let narrow = p.class == Class::Narrow;
     let track = s.current();
     let player = s.player.as_deref();
     let mut rows = Rows {
@@ -97,7 +97,15 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         groups: Vec::new(),
     };
     rows.group();
-    if small {
+    if narrow {
+        let name = s.tr("Up next");
+        let say = Say::new("more-queue", &name);
+        rows.add(say, Glyph::Queue, "", |s| {
+            close(s);
+            s.toggle_queue();
+        });
+    }
+    if !p.likes() {
         let like = like(s, track);
         let say = Say::new("more-like", &like.name).can(whys.song());
         rows.add(say, like.glyph, "", |s| {
@@ -105,16 +113,14 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
             toggle_like(s);
         });
     }
-    if p.class != Class::ExtraWide {
-        let no = dislike(s, track);
-        let say = Say::new("more-dislike", &no.name).can(whys.song());
-        rows.add(say, no.glyph, "", |s| {
-            close(s);
-            toggle_dislike(s);
-        });
-    }
+    let no = dislike(s, track);
+    let say = Say::new("more-dislike", &no.name).can(whys.song());
+    rows.add(say, no.glyph, "", |s| {
+        close(s);
+        toggle_dislike(s);
+    });
     rows.group();
-    if p.class == Class::Narrow {
+    if narrow {
         let name = s.tr("Previous");
         let say = Say::new("more-previous", &name)
             .hint("Ctrl ←")
@@ -123,8 +129,6 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
             close(s);
             s.send(Action::Previous);
         });
-    }
-    if small {
         // These two are often set together, so the menu stays.
         let on = player.is_some_and(|p| p.shuffle);
         let name = s.tr("Shuffle");
@@ -146,6 +150,17 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         });
     }
     rows.group();
+    let end = match s.controls.speakers.as_ref().map(|v| &v.output) {
+        Some(SpeakerOutput::Playing { name, .. } | SpeakerOutput::Connecting { name, .. }) => {
+            name.clone()
+        }
+        _ => s.tr("This PC"),
+    };
+    let name = s.tr("Play on");
+    let say = Say::new("more-play-on", &name);
+    rows.add(say, Glyph::Speaker, &end, |s| {
+        panels::turn(s, Panel::PlayOn);
+    });
     let host = rooms::following(s).then(|| tr!("Only {} can change this", rooms::host_name(s)));
     let name = s.tr("Playback speed");
     let say = Say::new("more-speed", &name).can(host.as_deref().map_or(Can::Yes, Can::No));
@@ -178,22 +193,9 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         close(s);
         mini::toggle(s);
     });
-    if small {
-        let end = match s.controls.speakers.as_ref().map(|v| &v.output) {
-            Some(SpeakerOutput::Playing { name, .. } | SpeakerOutput::Connecting { name, .. }) => {
-                name.clone()
-            }
-            _ => s.tr("This PC"),
-        };
-        let name = s.tr("Play on");
-        let say = Say::new("more-play-on", &name);
-        rows.add(say, Glyph::Speaker, &end, |s| {
-            panels::turn(s, Panel::PlayOn);
-        });
-        rows.group();
-        if let Some(group) = rows.groups.last_mut() {
-            group.push(volume(s));
-        }
+    rows.group();
+    if let Some(group) = rows.groups.last_mut() {
+        group.push(volume(s));
     }
     let mut out = Vec::new();
     for group in rows.groups.into_iter().filter(|g| !g.is_empty()) {

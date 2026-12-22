@@ -62,6 +62,9 @@ pub(crate) mod radius {
     /// Mini, and other windows of their own.
     pub(crate) const WINDOW: f32 = 12.;
 
+    /// The cover in the player bar.
+    pub(crate) const BAR_COVER: f32 = 6.;
+
     /// Controls are fully round.
     pub(crate) fn control(height: f32) -> f32 {
         height * 0.5
@@ -88,6 +91,9 @@ pub(crate) enum Type {
     /// The name at the top of a small panel.
     PanelHead,
     RowTitle,
+    /// The song in the player bar, and in a narrow one.
+    BarTitle,
+    SmallBarTitle,
     SettingTitle,
     Text,
     SecondLine,
@@ -115,6 +121,8 @@ impl Type {
             Self::Empty => title(20., 26., -0.01),
             Self::PanelHead => title(15., 20., -0.01),
             Self::RowTitle => font(14., 600.).lh(20.),
+            Self::BarTitle => title(15., 22., -0.01),
+            Self::SmallBarTitle => title(14.5, 22., -0.01),
             Self::SettingTitle => font(15., 600.).lh(21.),
             Self::Text => font(14., 400.).lh(20.),
             Self::SecondLine => font(13., 400.).lh(18.),

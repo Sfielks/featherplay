@@ -675,7 +675,7 @@ mod tests {
         );
         assert_eq!(
             rt.presented("lyrics-page").unwrap().0,
-            [28., 216., 644., 460.]
+            [28., 216., 644., 440.]
         );
         assert!(rt.find("now-menu").is_some());
         let [x, y, w, h] = rt.presented("lyrics-menu").unwrap().0;
@@ -713,7 +713,7 @@ mod tests {
         rt.frame(0.);
         rt.frame(0.6);
         let [_, y, _, h] = rt.presented("now-album").unwrap().0;
-        assert!(h > 0. && y + h <= 400. - 84.);
+        assert!(h > 0. && y + h <= 400. - 104.);
         assert!(rt.presented("now-artwork").unwrap().0[2] < 160.);
     }
 
@@ -727,8 +727,8 @@ mod tests {
         rt.frame(0.);
         let cover = rt.presented("now-cover").unwrap().0;
         let menu = rt.presented("now-menu").unwrap().0;
-        assert_eq!(cover, [133., 64., 434., 434.]);
-        assert_eq!(menu, [535., 516., 40., 40.]);
+        assert_eq!(cover, [143., 64., 414., 414.]);
+        assert_eq!(menu, [525., 496., 40., 40.]);
         rt.update(|s, _| {
             let current = s.player.as_mut().unwrap().current.as_mut().unwrap();
             current.title = "An unusually long track title ".repeat(5);
@@ -737,7 +737,7 @@ mod tests {
         assert_eq!(rt.presented("now-cover").unwrap().0, cover);
         assert_eq!(rt.presented("now-menu").unwrap().0, menu);
         let [x, y, _, h] = rt.presented("now-album").unwrap().0;
-        assert_eq!([x, y, h], [133., 632., 20.]);
+        assert_eq!([x, y, h], [143., 612., 20.]);
     }
 
     #[test]

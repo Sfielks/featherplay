@@ -88,7 +88,7 @@ const CONTROLS: [&str; 32] = [
     "now-menu",
     "sleep",
     "bar-speed",
-    "play-on",
+    "more",
     "lyrics-immersive",
     "lyrics-menu",
     "browse-sort",

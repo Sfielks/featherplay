@@ -372,7 +372,8 @@ mod tests {
     fn repeat_search_keeps_the_last_answer_and_a_missing_active_output() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = window();
-        rt.click("play-on");
+        rt.click("more");
+        rt.click("more-play-on");
         assert!(
             rt.find("bar-popup").is_some(),
             "focus {:?}",
@@ -391,7 +392,8 @@ mod tests {
             assert_eq!(rt.find("play-empty").is_some(), !looking);
         }
         rt.key(Key::Escape.into());
-        rt.click("play-on");
+        rt.click("more");
+        rt.click("more-play-on");
         report(&mut rt, SpeakerOutput::ThisPc, true);
         assert!(rt.find("play-looking").is_some());
         let playing = SpeakerOutput::Playing {

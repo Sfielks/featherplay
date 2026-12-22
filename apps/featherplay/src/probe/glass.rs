@@ -32,13 +32,11 @@ thread_local! {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Fault {
     None,
-    /// The library's page runs on under the bar.
-    PageUnderBar,
-    /// And the bar lets it through, tinted but without a blur.
+    /// The bar lets the page under it through, tinted but without a blur.
     ClearBar,
 }
 
-/// Read by the bar and by the library's page.
+/// Read by the bar.
 pub(crate) fn fault() -> Fault {
     FAULT.get()
 }

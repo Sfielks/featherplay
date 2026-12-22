@@ -337,7 +337,7 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     let _scope = HeadlessScopeGuard::enter();
     // Let the cover load but control exactly when the result reaches the bar.
     let s = crate::probe::start("still-home", true).unwrap();
-    let mut rt = Runtime::new(s, super::bar, (1100., 84.), Env::new(true, 1.));
+    let mut rt = Runtime::new(s, super::bar, (1100., 104.), Env::new(true, 1.));
     rt.frame(0.);
     let mut actions = rt.state.transport.capture_actions();
     let (x, y) = rt.find("repeat").unwrap();
@@ -383,6 +383,7 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     rt.update(|_, tx| tx.focus("more", true));
     rt.frame(0.);
     assert_eq!(press(&mut rt, Key::Enter), at("more-dislike"));
+    assert_eq!(press(&mut rt, Key::Down), at("more-play-on"));
     assert_eq!(press(&mut rt, Key::Down), at("more-speed"));
     // Another panel in its place, and back.
     let inside = press(&mut rt, Key::Enter).unwrap();
@@ -394,19 +395,10 @@ fn the_keyboard_goes_into_a_menu_and_comes_back() {
     rt.frame(0.);
     assert_eq!(press(&mut rt, Key::Enter), at("more-speed"));
     assert_eq!(press(&mut rt, Key::Escape), at("more"));
-    // From its own button.
-    rt.update(|_, tx| tx.focus("play-on", true));
-    rt.frame(0.);
-    let inside = press(&mut rt, Key::Enter).unwrap();
-    assert!(
-        inside.starts_with("play-") && inside != "play-on",
-        "{inside}"
-    );
-    assert_eq!(press(&mut rt, Key::Escape), at("play-on"));
     assert!(rt.find("bar-popup").is_none());
 }
 
-/// The bar reads from the left, by eye and by Tab. Whatever happens and at any
+/// The bar goes from the left, by eye and by Tab. Whatever happens and at any
 /// zoom, nothing in it goes to another place, and what a width leaves out is in
 /// More, in one order.
 #[test]
@@ -414,19 +406,10 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
     use featherplay_controller::controller::{SpeakerOutput, SpeakersState};
     use featherplay_core::model::{ArtistId, ArtistRef, LikeStatus};
 
-    const FIXED: [&str; 7] = [
-        "play",
-        "next",
-        "seek",
-        "bar-current",
-        "bar-lyrics",
-        "queue",
-        "more",
-    ];
-    const ORDER: [&str; 15] = [
+    const FIXED: [&str; 6] = ["play", "next", "seek", "bar-current", "bar-lyrics", "more"];
+    const ORDER: [&str; 12] = [
         "bar-current",
         "like",
-        "bar-dislike",
         "shuffle",
         "previous",
         "play",
@@ -434,34 +417,23 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         "repeat",
         "seek",
         "mute",
-        "volume",
-        "play-on",
-        "more",
-        "bar-lyrics",
-        "queue",
-    ];
-    // Here the line lies over all of them.
-    const NARROW: [&str; 7] = [
-        "bar-current",
-        "play",
-        "next",
         "bar-lyrics",
         "queue",
         "more",
-        "seek",
     ];
-    const ALL: [(&str, &str); 11] = [
+    const ALL: [(&str, &str); 12] = [
+        ("queue", "more-queue"),
         ("like", "more-like"),
-        ("bar-dislike", "more-dislike"),
+        ("", "more-dislike"),
         ("previous", "more-previous"),
         ("shuffle", "more-shuffle"),
         ("repeat", "more-repeat"),
+        ("", "more-play-on"),
         ("", "more-speed"),
         ("", "more-sleep"),
         ("", "more-room"),
         ("", "bar-mini"),
-        ("play-on", "more-play-on"),
-        ("volume", "more-volume"),
+        ("mute", "more-volume"),
     ];
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(1568.);
@@ -472,31 +444,27 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         rt.frame(0.);
         let places = |rt: &Runtime<State>| {
             FIXED.map(|key| {
-                rt.presented(key)
-                    .unwrap_or_else(|| panic!("no {key} at {width}"))
-                    .0
+                let at = rt.presented(key);
+                let [x, y, w, h] = at.unwrap_or_else(|| panic!("no {key} at {width}")).0;
+                // The song's target is as long as its name.
+                [x, y, if key == "bar-current" { 0. } else { w }, h]
             })
         };
         let first = places(&rt);
-        for (i, [x, _, w, _]) in first.iter().enumerate() {
-            assert!(*x >= 0. && x + w <= width, "{} at {width}", FIXED[i]);
-            for (j, [other, _, wide, _]) in first.iter().enumerate().skip(i + 1) {
-                // The line of a narrow bar runs over all of them.
-                let line = width < 800. && (i == 2 || j == 2);
-                assert!(
-                    line || x + w <= *other || other + wide <= *x,
-                    "{} lies on {} at {width}",
-                    FIXED[i],
-                    FIXED[j]
-                );
+        let mut order = ORDER.to_vec();
+        order.retain(|key| rt.find(key).is_some());
+        let boxes: Vec<_> = order
+            .iter()
+            .map(|key| (key, rt.presented(key).unwrap().0))
+            .collect();
+        for (i, (key, [x, y, w, h])) in boxes.iter().enumerate() {
+            assert!(*x >= 0. && x + w <= width, "{key} at {width}");
+            for (other, [x2, y2, w2, h2]) in &boxes[i + 1..] {
+                // The line's target may begin 3 points higher than Play ends.
+                let apart = x + w <= *x2 || x2 + w2 <= *x || y + h <= y2 + 3. || y2 + h2 <= *y;
+                assert!(apart, "{key} lies on {other} at {width}");
             }
         }
-        let mut order = if width < 800. {
-            NARROW.to_vec()
-        } else {
-            ORDER.to_vec()
-        };
-        order.retain(|key| rt.find(key).is_some());
         rt.update(|_, tx| tx.focus("bar-current", true));
         rt.frame(0.);
         let mut walked = vec!["bar-current".to_owned()];
@@ -511,7 +479,8 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
             }
         }
         assert_eq!(walked, order, "{width}");
-        order.retain(|key| width >= 800. || *key != "seek");
+        // The line lies under the buttons.
+        order.retain(|key| *key != "seek");
         assert!(
             order.is_sorted_by_key(|key| rt.presented(key).unwrap().0[0]),
             "{width}"

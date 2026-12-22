@@ -999,8 +999,8 @@ pub(super) const ENTRIES: &[Entry] = &[
                             .child(sleeve.absolute(70., 40.)),
                     )
                     .child(cover::lay(
-                        &cover::bar(look, &cells, 0.4, None),
-                        (280., 84.),
+                        &cover::bar(&cells, band.dark()),
+                        (280., 92.),
                         (0., 0.),
                     )),
             });

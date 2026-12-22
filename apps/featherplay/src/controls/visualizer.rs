@@ -38,6 +38,22 @@ impl Drop for Running {
 struct Area {
     span: f32,
     height: f32,
+    /// It leaves out the buttons over the middle of the line.
+    parted: bool,
+    strength: f32,
+}
+
+impl Area {
+    /// How much of it shows this far along.
+    fn shows(self, x: f32) -> f32 {
+        let from = (x - self.span * 0.5).abs();
+        let clear = if self.parted {
+            ((from - 112.) / 26.).clamp(0., 1.)
+        } else {
+            1.
+        };
+        clear * self.strength
+    }
 }
 
 /// The song has come this far across it.
@@ -63,18 +79,20 @@ fn local(s: &State) -> bool {
 
 pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places) -> Option<El> {
     let visualizer = &s.controls.visualizer;
-    // A narrow bar has its line at the top, so there it is a low strip.
-    let (x, y, area) = if p.class == Class::Narrow {
-        let span = p.width - 24.;
-        (12., 65., Area { span, height: 11. })
-    } else {
-        let height = 32.;
-        let area = Area {
-            span: p.line.1,
-            height,
-        };
-        (p.line.0, p.axis - 3. - height, area)
+    // It stands on the line, on either side of the buttons. Where the line is
+    // no wider than they are it is low enough to lie under them.
+    let (height, foot) = match p.class {
+        Class::Narrow => (9., 65.),
+        Class::Medium => (8., 61.),
+        _ => (40., 61.),
     };
+    let area = Area {
+        span: p.line.1,
+        height,
+        parted: p.class >= Class::Wide,
+        strength: if p.class == Class::Narrow { 0.5 } else { 1. },
+    };
+    let (x, y) = (p.line.0, foot - height);
     visualizer
         .area
         .set((!cx.is_reduced_motion()).then_some(area));
@@ -165,16 +183,21 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
+fn faint(ink: Color, shows: f32) -> Color {
+    ink.alpha(ink.a * shows)
+}
+
 fn bars(mut shape: Shape, area: Area, ink: Ink, levels: &[f32]) -> Shape {
     let pitch = area.span / levels.len() as f32;
     let width = (pitch * 0.5).max(3.);
     for (i, &level) in levels.iter().enumerate() {
         let x = i as f32 * pitch + (pitch - width) / 2.;
         let h = (level * area.height).round();
-        if h > 0. {
+        let shows = area.shows(x + width * 0.5);
+        if h > 0. && shows > 0. {
             let round = [1.5, 1.5, 0., 0.];
             let at = [x, area.height - h, width, h];
-            shape = shape.rounded_rect_corners(at, round, ink.at(x));
+            shape = shape.rounded_rect_corners(at, round, faint(ink.at(x), shows));
         }
     }
     shape
@@ -197,7 +220,11 @@ fn waveform(mut shape: Shape, area: Area, ink: Ink, points: &[f32]) -> Shape {
     let mut previous = point(0);
     for i in 1..=last {
         let next = point(i);
-        shape = shape.segment(previous, next, 1.6, LineCap::Round, ink.at(previous[0]));
+        let shows = area.shows(previous[0]);
+        if shows > 0. {
+            let ink = faint(ink.at(previous[0]), shows);
+            shape = shape.segment(previous, next, 1.6, LineCap::Round, ink);
+        }
         previous = next;
     }
     shape
@@ -210,6 +237,8 @@ mod tests {
     const AREA: Area = Area {
         span: 480.,
         height: 32.,
+        parted: false,
+        strength: 1.,
     };
 
     #[test]

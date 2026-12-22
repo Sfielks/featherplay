@@ -230,9 +230,10 @@ fn ground(look: &Look, g: &Gallery, on: Ground, base: El) -> El {
     match (on, light) {
         (Ground::Page, _) => base.fill(look.ground),
         (Ground::Bar, None) => base.fill(look.bar),
-        (Ground::Bar, Some(light)) => base
-            .fill(look.bar)
-            .child(lay(cover::bar(look, &light, 0.4, None))),
+        (Ground::Bar, Some(light)) => base.fill(look.bar).child(lay(cover::bar(
+            &light,
+            look.light.band.is_some_and(|b| b.dark()),
+        ))),
         (Ground::Song, None) => base.fill(look.ground),
         (Ground::Song, Some(light)) => base.fill(look.ground).child(lay(cover::room(&light))),
     }

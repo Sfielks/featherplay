@@ -129,7 +129,7 @@ fn clear(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(super) fn view(s: &State, track: &Track, side: f32) -> El {
-    let radius = crate::ui::tokens::radius::cover(side);
+    let radius = crate::ui::tokens::radius::BAR_COVER;
     let tile = s.playing_cover(Some(track), side).radius(radius);
     let Dissolve::Fading(old, fade) = &s.controls.cover else {
         return tile;

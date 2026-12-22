@@ -122,8 +122,6 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
     let collection = collection_open(s);
     // Let wheel gestures start in either gutter. Keep row highlights eight
     // points wider than the cover and text column on both sides.
-    // Collection rows travel all the way to the bar. Keep the final
-    // clearance inside the scrollable content, beyond the last row.
     // Selected rows can scroll past the floating controls, including the last song.
     let underlap = if collection { 10. } else { 0. }
         + if collection && crate::playlists::has_picks(s) {
@@ -135,7 +133,6 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         .w(width + 2. * gutter)
         .mx(-gutter)
         .px(gutter)
-        .scroll_margin(underlap)
         .pb(14. + underlap)
         .gap(if collection { 16. } else { 14. });
     if s.library() == Page::Library {

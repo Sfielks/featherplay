@@ -73,10 +73,9 @@ struct Run {
 }
 
 impl Run {
-    /// Scroll the marker across the bar and take both controls there. The page
-    /// then ends above the bar again.
+    /// Scroll the marker across the bar and take both controls there.
     fn new(marker: &str, start: Start, config: HeadlessStepperConfig) -> Self {
-        FAULT.set(Fault::PageUnderBar);
+        FAULT.set(Fault::None);
         let mut rig =
             Rig::new(settings(marker, start), config).unwrap_or_else(|why| panic!("{why}"));
         rig.rest();
@@ -99,7 +98,7 @@ impl Run {
         );
         rig.point_at("bar-lyrics");
         rig.rest();
-        let [clear, solid] = [Fault::ClearBar, Fault::PageUnderBar].map(|fault| {
+        let [clear, solid] = [Fault::ClearBar, Fault::None].map(|fault| {
             plant(&mut rig, fault);
             let frame = rig.pixels();
             rig.under_bar(&frame)

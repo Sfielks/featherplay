@@ -540,7 +540,7 @@ mod tests {
         s.settings.volume_step = 5;
         s.player.as_mut().unwrap().volume = 0.5;
         let pos = s.position_ms;
-        let size = (1100., 84.);
+        let size = (1100., 104.);
         let mut spec = AppSpec::without_init("test", size, crate::controls::bar);
         spec.poll = Some(|s, _, tx| crate::wheel::poll(s, tx) | poll_hint(s, tx));
         let mut rt = App::new(spec)
@@ -561,7 +561,7 @@ mod tests {
             assert!((level(&rt.state) - value).abs() < 1e-6);
         }
         rt.frame(0.75);
-        let (x, y) = rt.find("volume").unwrap();
+        let (x, y) = rt.find("mute").unwrap();
         rt.state.settings.volume_step = 2;
         rt.wheel_event(WheelEvent::new(0., -15.).precise(true).at(x, y));
         rt.frame(0.);
@@ -576,37 +576,14 @@ mod tests {
             VolumeHint::Until(_)
         ));
         rt.frame(0.48);
-        assert_eq!(hint(&rt, "52 %"), 1.);
+        assert_eq!(hint(&rt, "Volume 52 %"), 1.);
         rt.frame(0.02);
         assert!(matches!(rt.state.controls.volume_hint, VolumeHint::Off));
         rt.frame(0.06);
-        let opacity = hint(&rt, "52 %");
+        let opacity = hint(&rt, "Volume 52 %");
         assert!(opacity > 0. && opacity < 1., "fade opacity {opacity}");
         rt.frame(0.3);
-        assert_eq!(hint(&rt, "52 %"), 0.);
-        assert!(actions.is_empty());
-        assert!(rt.wake_deadline().is_none());
-
-        // A drag takes over a pending wheel save. Holding it past the
-        // deadline must never persist the preview, only the release.
-        rt.wheel_event(WheelEvent::new(0., 60.).at(x, y));
-        rt.frame(0.);
-        expect_volume(&mut actions, 0.54, false);
-        rt.pointer_down(x, y);
-        rt.frame(0.);
-        expect_volume(&mut actions, 0.5, false);
-        rt.frame(1.1);
-        assert!(actions.is_empty());
-        rt.frame(1.9);
-        assert_eq!(hint(&rt, "50 %"), 1., "held for three seconds");
-        rt.pointer_up(x, y);
-        rt.frame(0.);
-        expect_volume(&mut actions, 0.5, true);
-        rt.frame(0.39);
-        assert_eq!(hint(&rt, "50 %"), 1.);
-        rt.frame(0.02);
-        rt.frame(1.2);
-        assert_eq!(hint(&rt, "50 %"), 0.);
+        assert_eq!(hint(&rt, "Volume 52 %"), 0.);
         assert!(actions.is_empty());
         assert!(rt.wake_deadline().is_none());
     }
