@@ -106,6 +106,9 @@ pub struct PlaylistSummary {
 pub struct Album {
     pub summary: AlbumSummary,
     pub tracks: Vec<Track>,
+    /// Public plays in track order. Empty on albums read before counts were available.
+    #[serde(default)]
+    pub plays: Vec<Option<u64>>,
     /// In the account's library, as the header's save toggle says; `None` where the page has
     /// no toggle (signed out).
     #[serde(default)]

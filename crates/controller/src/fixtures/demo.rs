@@ -375,6 +375,7 @@ impl Demo {
         Album {
             summary: Self::release_of(t),
             tracks: vec![self.track_of(t)],
+            plays: Vec::new(),
             saved: Some(false),
             playlist: None,
         }

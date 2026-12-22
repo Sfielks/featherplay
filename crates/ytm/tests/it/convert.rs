@@ -89,6 +89,14 @@ fn album_tracks_inherit_album_ref() {
     assert_eq!(album.summary.id, id);
     assert_eq!(album.summary.title, "Homework");
     assert_eq!(album.tracks.len(), 16);
+    assert_eq!(album.plays.len(), album.tracks.len());
+    assert_eq!(album.plays[0], Some(4_600_000));
+    assert_eq!(album.plays[11], Some(503_000));
+    let mut old = serde_json::to_value(&album).unwrap();
+    old.as_object_mut().unwrap().remove("plays");
+    let restored: featherplay_ytm::Album = serde_json::from_value(old).unwrap();
+    assert!(restored.plays.is_empty());
+    assert_eq!(restored.tracks, album.tracks);
     let want = AlbumRef {
         id: id.clone(),
         title: "Homework".into(),
