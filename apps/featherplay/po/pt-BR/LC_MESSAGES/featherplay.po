@@ -7,7 +7,7 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=n > 1;\n"
 "X-Language-Name: Português (Brasil)\n"
-"PO-Revision-Date: 2026-12-22 04:05+0000\n"
+"PO-Revision-Date: 2026-12-22 04:34+0000\n"
 "Last-Translator: Lucas Arantes <sfielks@users.noreply.hosted.weblate.org>\n"
 "Language-Team: Portuguese (Brazil) <https://hosted.weblate.org/projects/"
 "featherplay/featherplay/pt_BR/>\n"
@@ -3577,7 +3577,7 @@ msgstr "ter."
 #: src/pages/stats.rs:1151
 msgctxt "weekday"
 msgid "Wed"
-msgstr "Qua."
+msgstr "qua."
 
 #: src/pages/stats.rs:1152
 msgctxt "weekday"
