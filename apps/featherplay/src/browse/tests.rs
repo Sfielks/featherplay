@@ -192,6 +192,100 @@ fn active_library_tab_refresh_keeps_the_scrolled_list() {
     assert_eq!(rt.presented("library-tools").unwrap().0, tools);
 }
 
+/// What was liked, saved or deleted elsewhere since a list was read shows up on
+/// the way back to it, on its own page and in All. Until then the old rows are
+/// there, and those in sight stay where they are.
+#[cfg(feature = "probe")]
+#[test]
+fn a_kept_list_is_shown_at_once_and_read_again() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    fn drop_first(rows: &mut Rows) {
+        match rows {
+            Rows::Cards(items) => drop(items.remove(0)),
+            Rows::Tracks(tracks) => drop(tracks.remove(0)),
+            _ => panic!("not a list of the Library"),
+        }
+    }
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("recorded-playlist", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    let go = |rt: &mut Runtime<State>, tab: Tab| {
+        // The answer waits in the queue until the next frame.
+        let mut shown = 0;
+        rt.update(|s, _| {
+            select_library(s, tab);
+            let group = Tab::SHELVES.iter().position(|t| *t == Tab::Albums).unwrap();
+            let group = if tab == Tab::All { group } else { 0 };
+            let groups = &s.browse.content.groups;
+            shown = groups.get(group).map_or(0, |g| g.rows.len());
+        });
+        wait_for(rt, "a list", |rt| perf_ready(&rt.state) == Ok(true));
+        rt.frame(0.25);
+        shown
+    };
+    let count =
+        |rt: &Runtime<State>, group: usize| rt.state.browse.content.groups[group].rows.len();
+    rt.update(|s, _| library(s));
+    wait_for(&mut rt, "All", |rt| perf_ready(&rt.state) == Ok(true));
+    go(&mut rt, Tab::Liked);
+    let songs = count(&rt, 0);
+    go(&mut rt, Tab::Albums);
+    let albums = count(&rt, 0);
+
+    let stale = |rt: &mut Runtime<State>, tab: Tab| {
+        let kept = &mut rt.state.browse.kept;
+        drop_first(&mut kept.iter_mut().find(|(t, _)| *t == tab).unwrap().1);
+    };
+    stale(&mut rt, Tab::Liked);
+    assert_eq!(go(&mut rt, Tab::Liked), songs - 1, "not shown at once");
+    assert_eq!(count(&rt, 0), songs, "the new song is missing");
+    stale(&mut rt, Tab::Albums);
+    assert_eq!(go(&mut rt, Tab::All), albums - 1, "not shown at once");
+    let group = Tab::SHELVES.iter().position(|t| *t == Tab::Albums).unwrap();
+    assert_eq!(count(&rt, group), albums, "the new album is missing in All");
+
+    go(&mut rt, Tab::Playlists);
+    let lists = count(&rt, 0);
+    let gone = match &rt.state.browse.content.groups[0].rows {
+        Rows::Cards(items) => match &items[0] {
+            HomeItem::Playlist(p) => p.id.clone(),
+            _ => panic!("not a playlist"),
+        },
+        _ => panic!("not cards"),
+    };
+    go(&mut rt, Tab::Albums);
+    rt.update(|s, _| s.playlist_deleted(&gone));
+    let shown = go(&mut rt, Tab::Playlists);
+    assert_eq!(shown, lists - 1, "a deleted playlist came back");
+
+    // One more comes in above what is in sight.
+    go(&mut rt, Tab::Liked);
+    rt.update(|s, tx| {
+        drop_first(&mut s.browse.content.groups[0].rows);
+        s.browse.reorder();
+        tx.scroll_to_instant(format!("browse-{}", s.browse.visit), 0., 600.);
+    });
+    rt.frame(0.25);
+    let titles = |rt: &Runtime<State>| {
+        let tracks = rt.state.browse.content.groups[0].rows.tracks().unwrap();
+        let named: Vec<_> = tracks.iter().map(|t| t.title.clone()).collect();
+        let all = rt.elements();
+        let seen = all.iter().filter(|e| (200. ..600.).contains(&e.rect[1]));
+        seen.filter_map(|e| Some((e.text.clone()?, e.rect[1])))
+            .filter(|(text, _)| named.contains(text))
+            .collect::<Vec<_>>()
+    };
+    let before = titles(&rt);
+    assert!(before.len() > 3, "{before:?}");
+    rt.update(|s, _| refresh(s));
+    wait_for(&mut rt, "the songs", |rt| perf_ready(&rt.state) == Ok(true));
+    rt.frame(0.25);
+    assert_eq!(count(&rt, 0), songs);
+    assert_eq!(titles(&rt), before, "the rows in sight moved");
+}
+
 #[cfg(feature = "probe")]
 #[test]
 fn library_refresh_ignores_late_errors_and_only_clears_rows_on_auth_failure() {

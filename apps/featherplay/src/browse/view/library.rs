@@ -20,6 +20,7 @@ use super::{
     Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
     failure, reorder, retry, rows,
 };
+use crate::Page;
 use crate::ui::parts::list::{self, Card, Frame, Now, dot, tool};
 use crate::ui::parts::menu::{self, Row as Item};
 use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, target};
@@ -61,11 +62,20 @@ pub(crate) struct Shelf {
     pub(crate) room: Cell<Room>,
     /// How far the page is scrolled.
     top: Rc<Cell<f32>>,
+    /// Where it goes with the next frame, so that what is in sight stays.
+    to: Cell<Option<f32>>,
     /// Whether the kinds stand in a row, or behind one button.
     tabs: Cell<bool>,
     /// The card with the focus: its group, and its place there.
     at: Option<(usize, usize)>,
     pub(in crate::browse) coming: super::coming::Coming,
+}
+
+impl Shelf {
+    /// Several answers can come before a frame.
+    fn next_top(&self) -> f32 {
+        self.to.get().unwrap_or(self.top.get())
+    }
 }
 
 /// The measures of the page for one window.
@@ -222,6 +232,80 @@ fn first_seen(s: &State, m: &Measure) -> Option<(usize, usize)> {
             .map(|slot| (block.group, slot))
             .find(|&at| place(s, m, &blocks, at) >= top + TOOLS - 1.)
     })
+}
+
+/// A song or a card, and where it begins.
+pub(in crate::browse) type Seen = (String, f32);
+
+/// Everything on the shelf from the first that is whole under the tools, or
+/// from the start. Only a scrolled page has something to hold on to.
+fn standing(s: &State, from: f32, low: f32) -> Vec<Seen> {
+    let m = Measure::of(s);
+    let b = &s.browse;
+    let mut found = Vec::new();
+    if b.tab.songs() {
+        let tracks = b.content.groups.first().and_then(|g| g.rows.tracks());
+        let start = m.body() + SONGS_HEAD;
+        let first = ((from - start) / height::SONG).ceil().max(0.) as usize;
+        let last = ((low - start) / height::SONG).ceil().max(0.) as usize;
+        for slot in first..last {
+            let track = b.order.index(slot).and_then(|i| tracks?.get(i));
+            let Some(track) = track else { break };
+            found.push((track.id.0.clone(), start + slot as f32 * height::SONG));
+        }
+        return found;
+    }
+    let blocks = blocks(s, &m);
+    for block in blocks.iter().filter(|b| !b.waits) {
+        for slot in 0..block.shown {
+            let y = place(s, &m, &blocks, (block.group, slot));
+            if y >= low {
+                return found;
+            }
+            if y >= from
+                && let Some((_, item)) = item_at(s, block.group, slot)
+            {
+                found.push((card_key(item), y));
+            }
+        }
+    }
+    found
+}
+
+/// What is in sight before an answer changes the list.
+pub(in crate::browse) fn in_sight(s: &State) -> Vec<Seen> {
+    let m = Measure::of(s);
+    let top = s.browse.shelf.next_top();
+    if top <= m.tools {
+        return Vec::new();
+    }
+    standing(s, top + TOOLS - 1., top + m.tall)
+}
+
+/// After it, the first of these that is still there stays where it was.
+pub(in crate::browse) fn hold(s: &State, seen: &[Seen]) {
+    if seen.is_empty() {
+        return;
+    }
+    let now = standing(s, 0., f32::INFINITY);
+    let moved = seen.iter().find_map(|(key, old)| {
+        let same = now.iter().filter(|(k, _)| k == key).map(|(_, y)| y - old);
+        same.min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    });
+    if let Some(by) = moved.filter(|by| *by != 0.) {
+        let shelf = &s.browse.shelf;
+        shelf.to.set(Some(shelf.next_top() + by));
+    }
+}
+
+/// Goes there in the frame that shows the new list.
+pub(in crate::browse) fn poll_top(s: &mut State, tx: &mut Tx) {
+    if let Some(to) = s.browse.shelf.to.take()
+        && s.library() == Page::Library
+    {
+        s.wheel.stop();
+        tx.scroll_to_instant(crate::scene::list(s), 0., to.max(0.));
+    }
 }
 
 pub(crate) fn sorts(tab: Tab, sort: PlaylistSort) -> bool {

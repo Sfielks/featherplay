@@ -107,8 +107,9 @@ pub(crate) struct Browse {
     content: Content,
     error: Option<ApiError>,
     order: Order,
-    // Complete lists of this visit to the Library, by kind. They move between
-    // All and their own page, so a kind that was read is there at once.
+    // Lists of this visit to the Library, by kind. They move between All and
+    // their own page, so a kind that was read is there at once. It is read
+    // again all the same: likes, saves and deletions do not reach these.
     kept: Vec<(Tab, Rows)>,
     /// The order and the words of a Library that is gone back to.
     came: Option<Left>,
@@ -249,24 +250,17 @@ impl Browse {
         self.order.rebuild(&self.content);
     }
 
-    /// Put away the complete lists that are shown.
+    /// Put away the lists that are shown.
     fn keep_lists(&mut self) {
-        let done = self.task.is_none() && self.error.is_none() && !self.content.partial;
         let content = std::mem::take(&mut self.content);
-        if content.all {
-            for (tab, group) in Tab::SHELVES.into_iter().zip(content.groups) {
-                if group.fill == Fill::Ready {
-                    self.keep(tab, group.rows);
-                }
+        let own = [self.tab];
+        let tabs = if content.all { &Tab::SHELVES[..] } else { &own };
+        for (&tab, group) in tabs.iter().zip(content.groups) {
+            if group.rows.len() != 0 {
+                self.kept.retain(|(kept, _)| *kept != tab);
+                self.kept.push((tab, group.rows));
             }
-        } else if done && let Some(group) = content.groups.into_iter().next() {
-            self.keep(self.tab, group.rows);
         }
-    }
-
-    fn keep(&mut self, tab: Tab, rows: Rows) {
-        self.kept.retain(|(kept, _)| *kept != tab);
-        self.kept.push((tab, rows));
     }
 
     fn take_kept(&mut self, tab: Tab) -> Option<Rows> {
@@ -274,11 +268,15 @@ impl Browse {
         Some(self.kept.swap_remove(at).1)
     }
 
-    /// All, with the lists that are there. The others are waited for.
+    /// All, with the lists that are there. Every one is waited for.
     fn shelves(&mut self) -> Content {
-        let groups = Tab::SHELVES.map(|tab| match self.take_kept(tab) {
-            Some(rows) => data::Group::shelf(tab, rows, Fill::Ready),
-            None => data::Group::shelf(tab, Rows::Cards(Vec::new()), Fill::Waiting),
+        let groups = Tab::SHELVES.map(|tab| {
+            let rows = self.take_kept(tab);
+            data::Group::shelf(
+                tab,
+                rows.unwrap_or_else(|| Rows::Cards(Vec::new())),
+                Fill::Waiting,
+            )
         });
         Content {
             all: true,
@@ -413,27 +411,17 @@ fn select_library(s: &mut State, tab: Tab) {
         b.order.sort = PlaylistSort::default();
         b.order.direction = SortDirection::default();
     }
-    let source = b
+    let current = b
         .source
-        .clone()
-        .filter(|src| s.transport.catalog.accepts_write(src));
-    if source.is_none() {
+        .as_ref()
+        .is_some_and(|src| s.transport.catalog.accepts_write(src));
+    if !current {
         b.kept.clear();
     }
-    let content = if tab == Tab::All {
-        Some(b.shelves())
-    } else {
-        b.take_kept(tab).map(Content::single)
-    };
-    if let Some(content) = content {
-        let whole = content.groups.iter().all(|g| g.fill == Fill::Ready);
-        b.content = content;
-        if whole {
-            b.finish_request();
-            b.source = source;
-            b.reorder();
-            return;
-        }
+    if tab == Tab::All {
+        b.content = b.shelves();
+    } else if let Some(rows) = b.take_kept(tab) {
+        b.content = Content::single(rows);
     }
     start(s, Page::Library, true);
     s.browse.reorder();
@@ -931,6 +919,10 @@ async fn fetch(
 
 fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) {
     let library = s.library();
+    let list = library == Page::Library
+        && generation == s.browse.generation
+        && matches!(update, Update::Loaded(_) | Update::Shelf(..));
+    let seen = if list { view::in_sight(s) } else { Vec::new() };
     let catalog = &s.transport.catalog;
     let b = &mut s.browse;
     let active = generation == b.generation && b.task.is_some();
@@ -1085,6 +1077,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
     if active && first {
         tell_sidebar(s, library, &origin);
     }
+    view::hold(s, &seen);
 }
 
 /// The sidebar lists what was opened last, once its page is there to name it.

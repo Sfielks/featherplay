@@ -63,6 +63,18 @@ impl Browse {
         }
     }
 
+    /// A deleted playlist is not shown again with the rows that are kept.
+    pub(crate) fn drop_kept(&mut self, id: &PlaylistId) {
+        for (_, rows) in &mut self.kept {
+            if let super::Rows::Cards(items) = rows {
+                items.retain(|item| match item {
+                    HomeItem::Playlist(p) => bare_playlist_id(&p.id.0) != bare_playlist_id(&id.0),
+                    _ => true,
+                });
+            }
+        }
+    }
+
     pub(crate) fn clear_pages(&mut self) {
         self.ahead = Pages::default();
     }
@@ -212,6 +224,7 @@ fn watch(s: &State, tile: El, detail: Detail) -> El {
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     super::view::poll_coming(s, tx);
+    super::view::poll_top(s, tx);
     let Some(h) = &s.browse.ahead.hover else {
         return;
     };

@@ -443,6 +443,7 @@ impl State {
 
     pub(crate) fn playlist_deleted(&mut self, id: &PlaylistId) {
         self.browse.forget_playlist(id);
+        self.browse.drop_kept(id);
         self.history.retain(|v| !v.is_playlist(id));
         self.forward.retain(|v| !v.is_playlist(id));
         // The reply may arrive after navigation, even during a new load of

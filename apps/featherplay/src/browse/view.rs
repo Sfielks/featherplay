@@ -20,8 +20,8 @@ mod coming;
 mod library;
 mod sort;
 pub(super) use coming::poll as poll_coming;
-pub(super) use library::sorts;
 pub(crate) use library::{Room, Shelf};
+pub(super) use library::{hold, in_sight, poll_top, sorts};
 pub(crate) use sort::close as close_sort;
 
 fn empty_groups(s: &State) -> bool {
