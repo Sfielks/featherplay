@@ -12,7 +12,7 @@ use crate::State;
 
 /// Every worker of the app's runtime waits here, so covers, pages and lyrics
 /// that were asked for arrive together once it is dropped.
-pub(super) struct Gate(#[expect(dead_code, reason = "dropped to open")] Vec<mpsc::Sender<()>>);
+pub(crate) struct Gate(#[expect(dead_code, reason = "dropped to open")] Vec<mpsc::Sender<()>>);
 
 impl Gate {
     pub fn close(runtime: &Handle) -> Self {
@@ -72,7 +72,8 @@ pub(super) struct Desk {
     tracks: Vec<Track>,
     at: usize,
     answers: Vec<UiEvent>,
-    pub rated: Vec<(TrackId, LikeStatus)>,
+    /// Songs it has rated.
+    pub rated: Vec<TrackId>,
 }
 
 impl Desk {
@@ -128,7 +129,7 @@ impl Desk {
                 return self.go(*start, None);
             }
             Action::RateFrom(id, status, _) => {
-                self.rated.push((id.clone(), *status));
+                self.rated.push(id.clone());
                 for track in &mut self.tracks {
                     if track.id == *id {
                         track.like = *status;

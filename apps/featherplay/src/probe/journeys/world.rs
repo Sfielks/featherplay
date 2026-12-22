@@ -1,10 +1,9 @@
 //! The window, driven step by step.
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use featherplay_controller::catalog::Source;
-use featherplay_controller::controller::{Action, UiEvent};
+use featherplay_controller::controller::{Action, PlayerState, UiEvent};
 use featherplay_core::model::{LikeStatus, TrackId};
 use featherplay_store::{ReduceMotion, Settings};
 use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
@@ -21,15 +20,6 @@ const WIDTH: f32 = 1280.;
 const REST: usize = 90;
 /// Beside everything that can be pressed.
 const ASIDE: (f32, f32) = (900., 3.);
-
-thread_local! {
-    static PLAYED: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
-}
-
-/// Journeys and frames of this thread so far.
-pub(super) fn played() -> (usize, usize) {
-    PLAYED.get()
-}
 
 struct World {
     rt: Runtime<State>,
@@ -52,7 +42,7 @@ struct World {
 struct Begun {
     page: Page,
     settings: Settings,
-    player: UiEvent,
+    player: Box<PlayerState>,
     song: Vec<(TrackId, LikeStatus)>,
     picture: Vec<String>,
 }
@@ -102,20 +92,20 @@ impl World {
         let begun = Begun {
             page: s.page,
             settings: s.settings.clone(),
-            player: UiEvent::Player(s.player.clone().unwrap()),
+            player: s.player.clone().unwrap(),
             song: tracks.iter().map(|t| (t.id.clone(), t.like)).collect(),
             picture: Vec::new(),
         };
         let size = (WIDTH, HEIGHT);
         let mut rt = shell::app(s).headless_runtime(size, Env::new(true, 1.));
         rt.pointer_move(ASIDE.0, ASIDE.1);
-        rt.frame(0.);
+        crate::probe::switches::rest(&mut rt);
         let mut w = Self {
             look: Look::new(&rt, size),
             rt,
             desk,
             gate: None,
-            paint: true,
+            paint: false,
             chose: false,
             size,
             tasks: 0,
@@ -123,35 +113,10 @@ impl World {
             begun,
             _scope: scope,
         };
-        w.settle();
         w.tasks = w.rt.state.transport.runtime.metrics().num_alive_tasks();
         w.look = Look::new(&w.rt, size);
         w.begun.picture = audit::picture(&w.look);
-        w.paint = false;
-        PLAYED.set((PLAYED.get().0 + 1, PLAYED.get().1));
         w
-    }
-
-    /// Before the journey starts, real time may pass.
-    fn settle(&mut self) {
-        let mut still = 0;
-        for _ in 0..4000 {
-            let before = self.rt.stats.commits;
-            self.rt.frame(0.1);
-            if art::perf_ready(&self.rt.state)
-                && self.rt.stats.commits == before
-                && !crate::probe::travels(&self.rt.state)
-            {
-                still += 1;
-            } else {
-                still = 0;
-                std::thread::park_timeout(std::time::Duration::from_millis(1));
-            }
-            if still == 12 {
-                return;
-            }
-        }
-        panic!("the window never came to rest");
     }
 
     fn tick(&mut self, dt: f64) -> Result<bool, audit::Broken> {
@@ -166,7 +131,6 @@ impl World {
             } else {
                 self.rt.step_headless(dt)
             };
-        PLAYED.set((PLAYED.get().0, PLAYED.get().1 + 1));
         if !drew && self.rt.stats.commits == commits {
             // The same picture as before, which has been looked at.
             return Ok(false);
@@ -220,13 +184,7 @@ impl World {
             Step::Click(key) => self.press(key, false),
             Step::Menu(key) => self.press(key, true),
             Step::Any(n) => self.any(n.into()),
-            Step::Tab(back) => {
-                let shift = Mods {
-                    shift: back,
-                    ..Mods::default()
-                };
-                self.key(Key::Tab, shift)
-            }
+            Step::Tab(back) => self.key(Key::Tab, if back { Mods::SHIFT } else { Mods::default() }),
             Step::Enter(key) => self.enter(key),
             Step::Escape => self.key(Key::Escape, Mods::default()),
             Step::Ctrl(c) => self.key(Key::Command(c), Mods::CMD),
@@ -293,7 +251,7 @@ impl World {
         if names.len() > 1 && names != ["RateFrom", "Next"] {
             return Err(wrong(format!("asked for {names:?}")));
         }
-        if !allowed.is_empty() && names.iter().any(|n| !allowed.contains(n)) {
+        if !allowed.is_empty() && names.iter().any(|n| !allowed.contains(&n.as_str())) {
             return Err(wrong(format!("asked for {names:?}, not {allowed:?}")));
         }
         Ok(sent)
@@ -375,11 +333,8 @@ impl World {
         let sent = self.asked(if reached && !second { wanted(key) } else { &[] })?;
         // The dialog itself may lie there, and its buttons act.
         if blocked && !hit.contains("/dialog-layer/") && !sent.is_empty() {
-            let names: Vec<_> = sent.iter().map(name).collect();
-            return broken(
-                "blocked",
-                format!("{key} under a dialog asked for {names:?}, by {hit}"),
-            );
+            let what = format!("{key} under a dialog asked for {sent:?}, by {hit}");
+            return broken("blocked", what);
         }
         if !reached || !still || second {
             return Ok(());
@@ -398,7 +353,6 @@ impl World {
         {
             return broken("acted once", format!("{key} rated {id:?}, not {song:?}"));
         }
-        let now = self.rt.state.page;
         let goes = match key {
             "home" => Page::Home,
             "library" => Page::Library,
@@ -410,10 +364,10 @@ impl World {
             "account" => Page::Account,
             _ => return Ok(()),
         };
-        if now != goes {
-            return broken("acted once", format!("{key} went from {page:?} to {now:?}"));
+        match self.rt.state.page {
+            now if now == goes => Ok(()),
+            now => broken("acted once", format!("{key} went from {page:?} to {now:?}")),
         }
-        Ok(())
     }
 
     fn enter(&mut self, key: &'static str) -> Verdict {
@@ -452,12 +406,9 @@ impl World {
         self.frame()?;
         let sent = self.asked(&[])?;
         if blocked && shortcut && (!sent.is_empty() || self.rt.state.page != page) {
-            let (now, names) = (self.rt.state.page, sent.iter().map(name));
-            let names: Vec<_> = names.collect();
-            return broken(
-                "blocked",
-                format!("{key:?} under a dialog: {page:?} to {now:?}, asked for {names:?}"),
-            );
+            let now = self.rt.state.page;
+            let what = format!("{key:?} under a dialog: {page:?} to {now:?}, asked for {sent:?}");
+            return broken("blocked", what);
         }
         Ok(())
     }
@@ -536,17 +487,12 @@ impl World {
         self.rt.pointer_move(ASIDE.0, ASIDE.1);
         self.frame()?;
         let settings = self.begun.settings.clone();
-        let ratings: Vec<_> = self
-            .begun
-            .song
-            .iter()
-            .filter(|(id, _)| self.desk.rated.iter().any(|(r, _)| r == id))
+        let song = self.begun.song.iter();
+        let ratings: Vec<_> = song
+            .filter(|(id, _)| self.desk.rated.contains(id))
             .map(|(id, like)| UiEvent::RatingResult(id.clone(), Some(*like)))
             .collect();
-        let UiEvent::Player(player) = &self.begun.player else {
-            unreachable!()
-        };
-        let player = UiEvent::Player(player.clone());
+        let player = UiEvent::Player(self.begun.player.clone());
         let page = self.begun.page;
         self.rt.state.post().send(move |s: &mut State| {
             s.settings = settings;
@@ -579,20 +525,11 @@ impl World {
     }
 }
 
-fn name(action: &Action) -> &'static str {
-    match action {
-        Action::Toggle => "Toggle",
-        Action::Next => "Next",
-        Action::Previous => "Previous",
-        Action::RateFrom(..) => "RateFrom",
-        Action::QueueFrom(..) => "QueueFrom",
-        Action::Radio { .. } => "Radio",
-        Action::PlayNext(_) => "PlayNext",
-        Action::SetShuffle(_) => "SetShuffle",
-        Action::SetRepeat(_) => "SetRepeat",
-        Action::SeekTo(_) => "SeekTo",
-        _ => "something else",
-    }
+/// Its name alone, without what it carries.
+fn name(action: &Action) -> String {
+    let all = format!("{action:?}");
+    let end = all.find(|c: char| !c.is_alphanumeric());
+    all[..end.unwrap_or(all.len())].to_owned()
 }
 
 /// What this control asks the player for.

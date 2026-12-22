@@ -1,7 +1,7 @@
 //! What has to hold in every frame of a journey, and at its end.
 use std::collections::{HashMap, HashSet};
 
-use rune::{NodeId, Pick, Runtime};
+use rune::{ElementInfo, NodeId, Pick, Runtime};
 
 use crate::scene::Place;
 use crate::{State, menus};
@@ -43,24 +43,22 @@ const FIXED: [&str; 2] = ["player-bar", "library-layer"];
 
 #[derive(Clone)]
 pub(super) struct Item {
+    e: ElementInfo,
     pub id: Option<NodeId>,
-    pub path: String,
-    pub key: Option<String>,
-    pub rect: [f32; 4],
     /// What its lists and the window leave of it.
     pub visible: [f32; 4],
     pub opacity: f32,
-    pub text: Option<String>,
-    pub inert: bool,
-    pub exiting: bool,
-    pub disabled: bool,
-    pub focused: bool,
     pub press: bool,
-    /// It has a colour or a text of its own.
-    shows: bool,
     asked: bool,
     loose: bool,
-    clipped: bool,
+}
+
+impl std::ops::Deref for Item {
+    type Target = ElementInfo;
+
+    fn deref(&self) -> &ElementInfo {
+        &self.e
+    }
 }
 
 impl Item {
@@ -83,16 +81,18 @@ impl Item {
 
     /// The same element, or one inside the other.
     fn family(&self, path: &str) -> bool {
-        let inside = |a: &str, b: &str| {
-            a.strip_prefix(b)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
         inside(path, &self.path) || inside(&self.path, path)
     }
 
     fn cover(&self) -> Option<usize> {
         cover(&self.path)
     }
+}
+
+/// Whether `path` is `within` or something in it.
+fn inside(path: &str, within: &str) -> bool {
+    path.strip_prefix(within)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn cover(path: &str) -> Option<usize> {
@@ -119,15 +119,10 @@ impl Look {
         let moving = rt.state.scene.moving();
         let items = rt.elements().into_iter().map(|e| {
             let i = at.get(e.path.as_str()).copied();
-            let up = || std::iter::successors(i, |&i| nodes[i].parent());
-            let asked = up().any(|i| {
-                nodes[i].cold.trace_name.is_some()
-                    || moving
-                        && nodes[i]
-                            .key
-                            .as_deref()
-                            .is_some_and(|key| LAYERS.contains(&key))
-            });
+            let layer = |key: &str| moving && LAYERS.contains(&key);
+            let [x, y, w, h] = e.visible;
+            let (left, top) = (x.max(0.), y.max(0.));
+            let (right, foot) = ((x + w).min(size.0), (y + h).min(size.1));
             Item {
                 id: i.map(|i| nodes[i].id),
                 press: i.is_some_and(|i| nodes[i].handlers.on_press.is_some()),
@@ -135,24 +130,12 @@ impl Look {
                     && i.is_some_and(|i| {
                         nodes[i].cold.trace_name.is_none() && !nodes[i].instant_changes()
                     }),
-                clipped: e.visible != e.rect,
-                shows: e.fill.a > 0. || e.text.is_some(),
-                asked,
-                path: e.path,
-                key: e.key,
-                rect: e.rect,
-                visible: {
-                    let [x, y, w, h] = e.visible;
-                    let (left, top) = (x.max(0.), y.max(0.));
-                    let (right, foot) = ((x + w).min(size.0), (y + h).min(size.1));
-                    [left, top, (right - left).max(0.), (foot - top).max(0.)]
-                },
+                asked: std::iter::successors(i, |&i| nodes[i].parent()).any(|i| {
+                    nodes[i].cold.trace_name.is_some() || nodes[i].key.as_deref().is_some_and(layer)
+                }),
+                visible: [left, top, (right - left).max(0.), (foot - top).max(0.)],
                 opacity: e.opacity * e.layer_opacity,
-                text: e.text,
-                inert: e.inert,
-                exiting: e.exiting,
-                disabled: e.disabled,
-                focused: e.focused,
+                e,
             }
         });
         Self {
@@ -165,10 +148,6 @@ impl Look {
 
     pub fn find(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|e| e.is(key) && !e.exiting)
-    }
-
-    fn opacity(&self, key: &str) -> f32 {
-        self.find(key).map_or(0., |e| e.opacity)
     }
 }
 
@@ -220,7 +199,8 @@ pub(super) fn layout(now: &Look, rested: bool) -> Verdict {
             || e.asked
             || sliding && e.within("page-content")
             || !rested && e.within("drawer");
-        if out && e.press && !e.inert && !e.clipped && !slides {
+        let clipped = e.e.visible != e.rect;
+        if out && e.press && !e.inert && !clipped && !slides {
             return broken("outside", format!("{} is at {:?}", e.path, e.rect));
         }
     }
@@ -296,12 +276,11 @@ fn reach(rt: &Runtime<State>, now: &Look) -> Verdict {
             if path.ends_with("/lyrics-reveal") {
                 return false;
             }
-            let mut inside = now.items.iter().filter(|i| {
-                i.path
-                    .strip_prefix(path)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-            });
-            inside.next().is_some_and(|first| !first.shows) && inside.next().is_none()
+            let mut all = now.items.iter().filter(|i| inside(&i.path, path));
+            // It has no colour or text of its own, and nothing in it.
+            all.next()
+                .is_some_and(|e| e.fill.a <= 0. && e.text.is_none())
+                && all.next().is_none()
         };
         if front.is_some_and(|path| !e.family(path))
             && (now.moving || !hit.as_deref().is_some_and(empty))
@@ -314,34 +293,28 @@ fn reach(rt: &Runtime<State>, now: &Look) -> Verdict {
 }
 
 fn jumps(now: &Look, was: &Look) -> Verdict {
-    for key in FIXED {
-        if let (Some(a), Some(b)) = (was.find(key), now.find(key))
-            && a.rect[2] > 0.
-            && b.rect[2] > 0.
-            && a.rect != b.rect
-        {
-            return broken("jump", format!("{key}: {:?} to {:?}", a.rect, b.rect));
-        }
-    }
-    let song = (was.opacity("now-field"), now.opacity("now-field"));
+    let both = |key: &str| Some((was.find(key)?.rect, now.find(key)?.rect));
+    let shown = |key: &str| both(key).filter(|(a, b)| a[2] > 0. && b[2] > 0.);
+    let song = [was, now].map(|l| l.find("now-field").map_or(0., |e| e.opacity));
     // The lyrics on their own replace the song at once.
-    let swapped = |l: &Look| l.find("lyrics-window").is_some();
-    if (song.0 - song.1).abs() > STEP && !swapped(now) && !swapped(was) {
+    let swapped = [was, now].iter().any(|l| l.find("lyrics-window").is_some());
+    if (song[0] - song[1]).abs() > STEP && !swapped {
         return broken("jump", format!("the song's opacity: {song:?}"));
     }
-    let panel = |l: &Look| l.find("queue-panel").map(|e| e.rect[0]);
-    if let (Some(a), Some(b)) = (panel(was), panel(now))
-        && (a - b).abs() > STEP * crate::scene::PANEL + 24.
+    let far = |key: &str| match (key, shown(key)) {
+        ("page-content", Some((a, b))) => (a[1] - b[1]).abs() > 8.5,
+        (_, at) => at.is_some_and(|(a, b)| a != b),
+    };
+    if let Some(key) = [FIXED[0], FIXED[1], "page-content"]
+        .into_iter()
+        .find(|key| far(key))
     {
-        return broken("jump", format!("Up next: {a} to {b}"));
+        return broken("jump", format!("{key}: {:?}", both(key)));
     }
-    let page = |l: &Look| l.find("page-content").map(|e| e.rect);
-    if let (Some(a), Some(b)) = (page(was), page(now))
-        && a[2] > 0.
-        && b[2] > 0.
-        && (a[1] - b[1]).abs() > 8.5
+    if let Some((a, b)) = both("queue-panel")
+        && (a[0] - b[0]).abs() > STEP * crate::scene::PANEL + 24.
     {
-        return broken("jump", format!("the page: {a:?} to {b:?}"));
+        return broken("jump", format!("Up next: {a:?} to {b:?}"));
     }
     Ok(())
 }

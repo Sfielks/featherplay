@@ -8,16 +8,15 @@
 //! `FEATHERPLAY_JOURNEYS_FROM` is the first seed. Nextest ends a test after a
 //! minute, so ask for 25 seconds at most or use `cargo test`.
 mod audit;
-mod desk;
+pub(crate) mod desk;
 mod world;
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use proptest::prelude::*;
-use proptest::strategy::ValueTree;
-use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+use proptest::test_runner::{Config, RngAlgorithm, TestError, TestRng, TestRunner};
 
-use audit::Broken;
 use world::play;
 
 /// What a person does, or what reaches the window by itself.
@@ -139,31 +138,6 @@ fn journeys() -> impl Strategy<Value = Vec<(Step, u8)>> {
     prop::collection::vec((step, frames), 1..14)
 }
 
-/// How long a failure may take to shrink.
-const SHRINK: Duration = Duration::from_secs(25);
-
-/// The shortest journey found that breaks the same rule.
-fn shrink(
-    start: &str,
-    tree: &mut impl ValueTree<Value = Vec<(Step, u8)>>,
-    mut why: Broken,
-) -> (Vec<(Step, u8)>, Broken) {
-    let until = Instant::now() + SHRINK;
-    let mut best = tree.current();
-    let mut more = tree.simplify();
-    while more && Instant::now() < until {
-        let steps = tree.current();
-        more = match play(start, &steps) {
-            Err(e) if e.rule == why.rule => {
-                (best, why) = (steps, e);
-                tree.simplify()
-            }
-            _ => tree.complicate(),
-        };
-    }
-    (best, why)
-}
-
 fn setting(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
@@ -176,32 +150,41 @@ const STARTS: [&str; 4] = [
     "still-settings",
 ];
 
-/// Journeys from one page until the time is up, one at least, and the shortest
-/// form of the first that fails.
+/// Journeys from one page until the time is up, one at least: how many, and the
+/// shortest form found of the first that fails.
 fn search(start: &str, seeds: impl Iterator<Item = u64>, time: Duration) -> (String, String) {
-    let mut found = String::new();
     let begun = Instant::now();
+    let mut played = 0;
     for seed in seeds {
         let mut bytes = [0; 32];
         bytes[..8].copy_from_slice(&seed.to_le_bytes());
+        let config = Config {
+            max_shrink_time: 25_000,
+            failure_persistence: None,
+            ..Config::default()
+        };
         let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
-        let mut runner = TestRunner::new_with_rng(Config::default(), rng);
-        let mut tree = journeys().new_tree(&mut runner).unwrap();
-        if let Err(why) = play(start, &tree.current()) {
-            let (steps, why) = shrink(start, &mut tree, why);
-            found = format!(
-                "seed {seed}: {}: {}\n    play({start:?}, &{steps:?}).unwrap();\n",
-                why.rule, why.what
-            );
-            break;
+        let mut runner = TestRunner::new_with_rng(config, rng);
+        let tree = journeys().new_tree(&mut runner).unwrap();
+        // A shorter journey that breaks another rule is another fault.
+        let first = Cell::new(None);
+        let result = runner.run_one(tree, |steps| match play(start, &steps) {
+            Err(e) if first.get().is_none_or(|rule| rule == e.rule) => {
+                first.set(Some(e.rule));
+                Err(TestCaseError::fail(format!("{}: {}", e.rule, e.what)))
+            }
+            _ => Ok(()),
+        });
+        played += 1;
+        if let Err(TestError::Fail(why, steps)) = result {
+            let paste = format!("play({start:?}, &{steps:?}).unwrap();");
+            return (String::new(), format!("seed {seed}: {why}\n    {paste}\n"));
         }
         if begun.elapsed() >= time {
             break;
         }
     }
-    let (journeys, frames) = world::played();
-    let played = format!("{start}: {journeys} journeys, {frames} frames\n");
-    (played, found)
+    (format!("{start}: {played} journeys\n"), String::new())
 }
 
 #[test]
