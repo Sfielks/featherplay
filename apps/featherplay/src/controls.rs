@@ -4,7 +4,9 @@ mod bar;
 pub(crate) use bar::{Lit, Place, bar, cover_slot, outer, place};
 mod cover;
 pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as playing_cover};
+mod flow;
 mod light;
+pub(crate) use flow::{Flow, Way, poll as poll_colours};
 mod more;
 mod now_playing;
 mod order;
@@ -47,6 +49,7 @@ pub(crate) struct Controls {
     play: Swell,
     /// What follows the moves in the last view of the bar.
     followers: Followers<Moves>,
+    pub(crate) flow: Flow,
     light: light::Light,
     /// Where the cover and Shuffle are along the bar, from the last view.
     along: std::cell::Cell<[f32; 2]>,

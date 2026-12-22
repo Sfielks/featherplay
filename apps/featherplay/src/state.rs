@@ -1290,6 +1290,7 @@ impl State {
         );
         lyrics::poll_panel(self);
         let moved = crate::scene::poll(self, tx);
+        controls::poll_colours(self, tx);
         dirty |= crate::song::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
         queue::poll(self, tx);

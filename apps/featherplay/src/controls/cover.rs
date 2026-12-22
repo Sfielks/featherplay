@@ -224,7 +224,7 @@ pub(crate) fn pending(s: &State) -> Option<&str> {
 }
 
 /// Whether anyone sees the playing cover change.
-fn seen(s: &State) -> bool {
+pub(super) fn seen(s: &State) -> bool {
     super::visible(s) || !s.hidden && !crate::account::pending(s) && s.scene.song_there()
 }
 

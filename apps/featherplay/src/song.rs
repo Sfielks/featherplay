@@ -3,18 +3,16 @@
 //! it stands on, and `lyrics` has the words. Up next beside it is `stage`'s.
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Duration;
 
 use featherplay_controller::place;
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
-use rune::{Color, Cx, El, Family, Live, RenderTier, TextStyle, Tx, WakeKey, col, el, row, text};
+use rune::{Color, Cx, El, Family, Live, RenderTier, TextStyle, Tx, col, el, row, text};
 
-use crate::controls::{self, artists};
+use crate::controls::{self, Way, artists};
 use crate::lyrics::page::Inks;
 use crate::scene::{At, Frame, smooth};
 use crate::ui::light::Change;
-use crate::ui::motion::{Glide, speed};
 use crate::ui::parts::button::{self, On, Spot, round};
 use crate::ui::parts::{self, Glyph, Say};
 use crate::ui::{self, Theme, tokens};
@@ -25,8 +23,6 @@ pub(crate) mod measure;
 
 use ground::{Ground, Light, Spread, Turn};
 use measure::{ABOVE, BUTTONS, Look, Measures, NOTE, Room};
-
-const COLOURS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"song-lit"));
 
 /// What the ground was made from.
 #[derive(Clone, PartialEq)]
@@ -44,9 +40,8 @@ pub(crate) struct Song {
     /// The player bar's ground while it lies on the page, and as it is shown.
     bar: Option<Color>,
     tone: Option<Live<Color>>,
-    /// This song's colours on their way over what was shown, and the bar's own
-    /// tone when they set off.
-    turn: Option<(Glide, Option<[f32; 2]>, Color)>,
+    /// Where this song's colours set off, and the bar's own tone then.
+    turn: Option<([f32; 2], Color)>,
     turns: bool,
     /// Whether the page was there at the last poll.
     there: bool,
@@ -149,31 +144,27 @@ impl Song {
         self.graphics.get()
     }
 
-    fn colour(s: &mut State, tx: &mut Tx) -> bool {
+    fn colour(s: &mut State) -> bool {
         let t = &s.theme;
         let plain = t.high_contrast || t.system || t.themed;
         // The accent can come from the cover, and only a plain page shows it.
         let accent = if plain { t.accent } else { Color::TRANSPARENT };
         let made = Made {
-            sleeve: art::sleeve(s),
+            sleeve: s.controls.flow.sleeve().cloned(),
             theme: [t.bg, t.text, accent],
             kind: [t.dark, t.themed, t.high_contrast, t.system],
         };
         if s.song.made.as_ref() == Some(&made) {
             return false;
         }
-        // A cover that is still on its way leaves the last one's light.
-        let waits = made.sleeve.is_none() && art::awaited(s);
-        if waits && s.song.made.is_some() {
-            return false;
-        }
-        // While someone skips along, the colours wait for the last song.
-        let due = s.controls.names.due;
-        if s.song.there && tx.clock() < due {
-            tx.wake_at_key(COLOURS, due);
-            return false;
-        }
-        let ground = Ground::new(art::playing_cells(s).as_ref(), &s.theme, &s.look);
+        let ground = |url: Option<&Arc<str>>| {
+            let cells = url.and_then(|url| art::light_cells(s, url, false));
+            Ground::new(cells.as_ref(), &s.theme, &s.look)
+        };
+        let flows = s.controls.flow.way().is_some();
+        // A page that opens meanwhile shows them where the bar has them.
+        let joins = (flows && !s.song.there).then(|| ground(s.controls.flow.last()));
+        let ground = ground(made.sleeve.as_ref());
         s.song.inks = Some(inks(&ground, &s.theme, &s.look));
         s.song.bar = (!plain).then(|| ground.raised(s.theme.dark));
         s.song.place = Some(if plain {
@@ -185,59 +176,51 @@ impl Song {
         });
         let last = s.song.made.replace(made);
         let next = last.zip(s.song.made.as_ref()).is_some_and(|(last, made)| {
-            last.sleeve != made.sleeve && (last.theme, last.kind) == (made.theme, made.kind)
+            let same = last.theme[..2] == made.theme[..2] && last.kind == made.kind;
+            same && last.sleeve != made.sleeve
         });
+        let joined = joins.is_some();
+        if let Some(last) = joins {
+            s.song.tone = s.song.bar.map(|_| Live::new(last.raised(s.theme.dark)));
+            s.song.light.set(last);
+        }
         let new = s.song.light.set(ground);
-        s.song.turn = None;
-        s.song.turns = new && next && s.song.there;
-        if !s.song.turns {
-            s.song.tone = s.song.bar.map(Live::new);
+        // The accent can change while they are on their way.
+        if new || s.song.turn.is_none() {
+            s.song.turn = None;
+            s.song.turns = new && flows && (joined || next);
+            if !s.song.turns {
+                s.song.tone = s.song.bar.map(Live::new);
+            }
         }
         new
     }
 
-    /// Move the colours on, over a window with the cover here. Whether they are
-    /// still on their way.
-    fn turn(&mut self, cover: Option<[f32; 2]>, window: [f32; 2], now: f64) -> Option<Turn> {
+    /// Move the colours on, over a window with the middle of the cover here.
+    /// Whether they are still on their way.
+    fn turn(&mut self, way: Option<Way>, cover: [f32; 2], window: [f32; 2]) -> Option<Turn> {
         if std::mem::take(&mut self.turns) {
             let shown = self.tone.as_ref().map(Live::get).or(self.bar);
-            let mut way = Glide::default();
-            let pace = if cover.is_some() {
-                speed::LIGHT
-            } else {
-                speed::MARK
-            };
-            way.go(1., pace, now);
-            self.turn = Some((way, cover, shown.unwrap_or(Color::TRANSPARENT)));
+            self.turn = Some((cover, shown.unwrap_or(Color::TRANSPARENT)));
         }
-        let (way, from, shown) = self.turn.as_mut()?;
-        way.step(now);
-        let turn = Turn {
-            from: *from,
-            way: way.value(),
-        };
-        let over = Change::over(turn.way);
+        let (from, shown) = self.turn?;
+        let turn = way.map(|way| Turn { from, way });
         if let Some((tone, bar)) = self.tone.as_ref().zip(self.bar) {
-            let law = turn.law(Change {
-                wide: Change::PAGE.wide,
-                ..Change::BAR
-            });
-            let at = turn.over(window)(window[0] * 0.5, window[1] - 58.);
-            let lab = |c: Color| {
-                let [l, a, b, _] = c.to_oklab();
-                [l, a, b]
-            };
-            let [l, a, b] = law.between(lab(*shown), lab(bar), at);
-            tone.set(if over {
-                bar
-            } else {
+            tone.set(turn.map_or(bar, |turn| {
+                let at = turn.over(window)(window[0] * 0.5, window[1] - 58.);
+                let lab = |c: Color| {
+                    let [l, a, b, _] = c.to_oklab();
+                    [l, a, b]
+                };
+                let law = turn.way.law(Change::BAR);
+                let [l, a, b] = law.between(lab(shown), lab(bar), at);
                 Color::from_oklab_mapped([l, a, b, 1.])
-            });
+            }));
         }
-        if over {
+        if turn.is_none() {
             self.turn = None;
         }
-        (!over).then_some(turn)
+        turn
     }
 }
 
@@ -270,7 +253,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         s.song.there = false;
         return lyrics::poll_page(s, tx, None);
     }
-    let dirty = Song::colour(s, tx);
+    let dirty = Song::colour(s);
     s.song.there = true;
     let from = controls::cover_slot((window[0], window[1]));
     let open = Spread::new([from[0] + from[2] * 0.5, from[1] + from[2] * 0.5], window);
@@ -282,12 +265,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         from
     };
     let middle = [x + side * 0.5, y + side * 0.5];
-    let middle = (!s.wheel.reduced.get()).then_some(middle);
     let turns = s.song.turn.is_some();
-    let turn = s.song.turn(middle, window, tx.clock());
-    if turn.is_some() {
-        tx.wake_after(Duration::ZERO);
-    }
+    let turn = s.song.turn(s.controls.flow.way(), middle, window);
     // At rest the page has another picture.
     let dirty = dirty || turns && turn.is_none();
     let rise = s.scene.rise();

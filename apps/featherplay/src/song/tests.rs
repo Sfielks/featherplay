@@ -48,6 +48,7 @@ fn every_ink_can_be_read_on_every_cover() {
 fn the_next_songs_colours_take_their_time_over_the_last_ones() {
     use featherplay_controller::controller::UiEvent;
     use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use std::time::Duration;
 
     fn rest(rt: &mut Runtime<State>) {
         while !art::perf_ready(&rt.state) {
@@ -77,4 +78,19 @@ fn the_next_songs_colours_take_their_time_over_the_last_ones() {
         last != next && between != next,
         "{last:?} {between:?} {next:?}"
     );
+    // Faded into each other, the next one's come with its sound, before its name.
+    let mut p = rt.state.player.clone().unwrap();
+    p.current = p.upcoming.last().cloned();
+    p.crossfade = Some(Duration::from_secs(4));
+    let name = |rt: &Runtime<State>| rt.state.current().unwrap().id.clone();
+    let playing = name(&rt);
+    rt.update(|s, _| s.event(UiEvent::Player(p)));
+    rt.frame(0.);
+    while !art::perf_ready(&rt.state) {
+        std::thread::park_timeout(Duration::from_millis(2));
+        rt.frame(0.);
+    }
+    rt.frame(1.2);
+    assert_eq!(name(&rt), playing);
+    assert!(tone(&rt) != next && rt.state.song.turn.is_some());
 }

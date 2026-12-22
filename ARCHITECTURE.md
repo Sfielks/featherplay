@@ -81,9 +81,11 @@ Under `apps/featherplay/src/`, start with these modules.
   one of its ends and only `scene.rs`'s `veil` dissolves.
 - Another song: `controls/cover.rs` slides its sleeve over the last one, in the bar and on the
   page, once its picture is there. Its `Names` say when the words and the colours may set
-  off, which is later while someone skips along. The colours leave the cover by
-  one law, `Change` in `ui/light.rs`, at `speed::LIGHT`: `Change::PAGE` for the ground and
-  `Change::BAR` for the bar.
+  off, which is later while someone skips along. `controls/flow.rs` is the one clock of the
+  colours: it says whose they are and how far they have come, at `speed::LIGHT` or, in a
+  crossfade, as long as the sound takes. The page and the bar only read it, so they change
+  together. They leave the cover by one law, `Change` in `ui/light.rs`: `Change::PAGE` for the
+  ground and `Change::BAR` for the bar.
 - `lyrics/page/` lays out and moves the words on that page and knows nothing of the app.
   `lyrics/page/back.rs` is the way back to the line that is sung, once someone has read ahead.
   `lyrics/mount.rs` hands it the song, the clock and the inks. `lyrics/menu.rs` holds what can

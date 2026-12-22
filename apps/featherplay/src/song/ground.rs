@@ -6,6 +6,7 @@ use std::cell::RefCell;
 
 use rune::{Color, Pixels};
 
+use crate::controls::Way;
 use crate::scene::smooth;
 use crate::ui::Theme;
 use crate::ui::light::{Cells, Change, SIDE, cast};
@@ -387,29 +388,19 @@ impl Spread {
 /// This song's colours on their way over what was shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Turn {
-    /// The middle of the cover they leave from. None: all of the page at once.
-    pub from: Option<[f32; 2]>,
-    /// 0 nowhere, 1 everywhere.
-    pub way: f32,
+    /// The middle of the cover they leave from.
+    pub from: [f32; 2],
+    pub way: Way,
 }
 
 impl Turn {
     /// How much of the new colour each place of a window has.
     pub(super) fn over(self, window: [f32; 2]) -> impl Fn(f32, f32) -> f32 {
-        let spread = self.from.map(|from| Spread::new(from, window));
-        move |x, y| match spread {
-            Some(Spread { from, far, .. }) => {
-                let away = (x - from[0]).hypot(y - from[1]) / far;
-                Change::PAGE.at(self.way, away)
-            }
-            None => (self.way * 1.03).min(1.),
+        let Spread { from, far, .. } = Spread::new(self.from, window);
+        move |x, y| {
+            let away = (x - from[0]).hypot(y - from[1]) / far;
+            self.way.share(Change::PAGE, away)
         }
-    }
-
-    /// Half-way it is a little lighter, unless all of it changes at once.
-    pub(super) fn law(self, law: Change) -> Change {
-        let glow = self.from.map_or(0., |_| law.glow);
-        Change { glow, ..law }
     }
 }
 
@@ -479,7 +470,7 @@ impl Light {
         let mut out = std::mem::take(spare);
         out.clear();
         mixed.clear();
-        let turn = turn.map(|turn| (turn.law(Change::PAGE), turn.over([w, h])));
+        let turn = turn.map(|turn| (turn.way.law(Change::PAGE), turn.over([w, h])));
         if rests {
             grained(cells, size, &mut out);
         }

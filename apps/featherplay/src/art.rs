@@ -416,28 +416,18 @@ pub(crate) fn awaited(s: &State) -> bool {
     })
 }
 
-type Rgba<'a> = image::ImageBuffer<image::Rgba<u8>, &'a [u8]>;
-
-/// The playing cover as the patches of colour the light of the song's page is
-/// made of.
-pub(crate) fn playing_cells(s: &State) -> Option<crate::ui::light::Cells> {
-    cells(playing_entry(s)?.1, field::plain_cells)
-}
-
-/// A cover as the softer ones of the player bar.
-pub(crate) fn sleeve_cells(s: &State, url: &str) -> Option<crate::ui::light::Cells> {
-    cells(s.art.entries.get(url)?.ready.as_ref()?, field::cells)
-}
-
-fn cells(
-    cover: &Cover,
-    of: impl Fn(&Rgba<'_>) -> crate::ui::light::Cells,
-) -> Option<crate::ui::light::Cells> {
-    let pixels = &cover.pixels;
+/// A cover as the patches of colour its light is made of: softened for the
+/// player bar, or as they are for the song's page.
+pub(crate) fn light_cells(s: &State, url: &str, soft: bool) -> Option<crate::ui::light::Cells> {
+    let pixels = &s.art.entries.get(url)?.ready.as_ref()?.pixels;
     pixels
         .with_rgba(|w, h, bytes| {
             let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
-            Some(of(&image))
+            Some(if soft {
+                field::cells(&image)
+            } else {
+                field::plain_cells(&image)
+            })
         })
         .flatten()
 }

@@ -5,27 +5,18 @@
 use std::sync::Arc;
 
 use featherplay_core::model::TrackId;
-use rune::{El, Pixels, Tx, WakeKey, el};
+use rune::{El, Pixels, Tx, el};
 
+use super::flow::{Way, evenly};
 use crate::ui::light::{Band, Cells, Change, cast};
 use crate::ui::motion::{Swell, speed};
 use crate::ui::parts::cover;
 use crate::{State, art};
 
-const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-lite"));
-/// Songs that change faster than this are skipped through, and the colour
-/// waits until so long after the last one.
-const HURRY: f64 = 0.26;
-const SETTLES: f64 = 0.14;
 /// The picture's own size. It is stretched over the bar.
 const ACROSS: usize = 128;
 const DOWN: usize = 8;
 
-/// Songs faded into each other change as long as the sound does.
-const SOUND: Change = Change {
-    wide: 3.,
-    ..Change::BAR
-};
 /// Shuffle's wave. It only changes the hue, so nothing gets lighter by it.
 const WAVE: Change = Change {
     wide: 0.9,
@@ -43,16 +34,6 @@ struct Goal {
     ground: rune::Color,
 }
 
-/// How the change runs from 0 to 1.
-enum Flow {
-    /// Out of the cover.
-    Out(Swell),
-    /// The whole bar at once, for reduced motion.
-    Whole(Swell),
-    /// As long as the songs are faded into each other: from when, how long.
-    Sound([f64; 2]),
-}
-
 #[derive(Default)]
 pub(super) struct Light {
     pixels: Pixels,
@@ -61,16 +42,14 @@ pub(super) struct Light {
     to: Field,
     /// As it is now, without the wave.
     shown: Field,
-    flow: Option<Flow>,
+    /// The song's colours are on their way from one to the other.
+    flows: bool,
     /// The cover's three most different colours, for the wave.
     tones: [[f32; 2]; 3],
     /// The song's own, before and after, and as it is at Shuffle's place.
     song: [[f32; 2]; 3],
     wave: Wave,
     track: Option<TrackId>,
-    /// When the song last changed, and until when the colour waits.
-    changed: f64,
-    due: Option<f64>,
 }
 
 #[derive(Default)]
@@ -83,7 +62,7 @@ struct Wave {
 
 impl Light {
     pub(super) fn moving(&self) -> bool {
-        self.flow.is_some() || self.wave.on
+        self.flows || self.wave.on
     }
 
     /// The song's colour at Shuffle's place.
@@ -109,11 +88,6 @@ fn mix(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
 }
 
-/// The part a place has taken when it does not hurry at first.
-fn evenly(law: &Change, way: f32, away: f32) -> f32 {
-    1. - (1. - law.at(way, away)).max(0.).sqrt()
-}
-
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -126,7 +100,7 @@ fn away(u: f32, from: f32) -> f32 {
 
 impl Wave {
     fn lit(&self, c: [f32; 3], u: f32, from: f32, tones: &[[f32; 2]; 3], dark: bool) -> [f32; 3] {
-        let part = evenly(&WAVE, self.run.value(), away(u, from));
+        let part = evenly(WAVE, self.run.value(), away(u, from));
         let crest = smooth(4. * part * (1. - part)) * self.fade.value();
         if crest < 0.003 {
             return c;
@@ -192,16 +166,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
         return;
     };
     let now = tx.clock();
-    let turn = art::turning(s);
-    let mut sleeve = match &turn {
-        Some((to, _)) => Some(to.clone()),
-        None => art::sleeve(s),
-    };
-    if sleeve.is_none() && art::awaited(s) {
-        // Not known yet, so the last one holds.
-        let goal = s.controls.light.goal.as_ref();
-        sleeve = goal.and_then(|goal| goal.sleeve.clone());
-    }
+    let sleeve = s.controls.flow.sleeve().cloned();
+    let way = s.controls.flow.way();
     let track = s.current().map(|t| &t.id);
     let reduced = s.wheel.reduced.get();
     // With another song its colour is the answer. During a crossfade the two
@@ -210,32 +176,23 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
         && !reduced
         && s.controls.light.track.as_ref() == track
         && art::next_turn(s).is_none();
-    if s.controls.light.track.as_ref() != track {
-        let track = track.cloned();
-        let light = &mut s.controls.light;
-        if light.track.is_some() && now - light.changed < HURRY {
-            light.due = Some(now + SETTLES);
-            tx.wake_at_key(WAKE, now + SETTLES);
-        }
-        light.track = track;
-        light.changed = now;
-    }
+    s.controls.light.track = track.cloned();
     let seen = super::visible(s);
-    if s.controls.light.due.is_some_and(|due| now >= due || !seen) {
-        s.controls.light.due = None;
-    }
     let goal = &s.controls.light.goal;
     let ground = s.look.bar;
     let same = goal
         .as_ref()
         .is_some_and(|goal| goal.sleeve == sleeve && goal.band == band && goal.ground == ground);
-    if !same && s.controls.light.due.is_none() {
+    if !same {
         // The same theme, so that the colour comes from another song.
         let flows = seen
+            && way.is_some()
             && goal
                 .as_ref()
                 .is_some_and(|goal| goal.band == band && goal.ground == ground);
-        let cells = sleeve.as_deref().and_then(|url| art::sleeve_cells(s, url));
+        let cells = sleeve
+            .as_deref()
+            .and_then(|url| art::light_cells(s, url, true));
         let light = &mut s.controls.light;
         light.to = match &cells {
             Some(cells) => cover::bar_field(&cast(Some(cells), band), band.dark(), (ACROSS, DOWN)),
@@ -253,26 +210,10 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
             band,
             ground,
         });
+        light.flows = flows;
         if flows {
             light.from.clone_from(&light.shown);
-            let mut run = Swell::default();
-            light.flow = Some(match turn {
-                // It may have become known only on the way.
-                Some((_, [start, long])) => {
-                    let from = now.max(start);
-                    Flow::Sound([from, (start + long - from).max(0.01)])
-                }
-                None if reduced => {
-                    run.step(true, speed::MARK, now, true);
-                    Flow::Whole(run)
-                }
-                None => {
-                    run.step(true, speed::LIGHT, now, true);
-                    Flow::Out(run)
-                }
-            });
         } else {
-            light.flow = None;
             light.wave.on = false;
             light.shown.clone_from(&light.to);
             light.song[2] = song;
@@ -285,51 +226,49 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx, [cover, shuffle]: [f32; 2], shuff
         light.wave(now);
     }
     if light.moving() {
-        light.step(now, on, seen, (cover, shuffle), band.dark());
+        light.step(
+            now,
+            way.filter(|_| seen),
+            [on, seen],
+            (cover, shuffle),
+            band.dark(),
+        );
     }
 }
 
 impl Light {
-    fn step(&mut self, now: f64, on: bool, seen: bool, places: (f32, f32), dark: bool) {
+    fn step(
+        &mut self,
+        now: f64,
+        way: Option<Way>,
+        [on, seen]: [bool; 2],
+        places: (f32, f32),
+        dark: bool,
+    ) {
         if self.wave.on {
             self.wave.run.step(true, speed::LIGHT, now, seen);
             self.wave.fade.step(on, speed::TOUCH, now, true);
             self.wave.on = !Change::over(self.wave.run.value()) && self.wave.fade.value() > 0.;
         }
-        let (way, law) = match &mut self.flow {
-            Some(Flow::Out(run)) => {
-                run.step(true, speed::LIGHT, now, seen);
-                (run.value(), Change::BAR)
+        match way.filter(|_| self.flows) {
+            Some(way) => {
+                let law = way.law(Change::BAR);
+                let part = |u: f32| way.share(Change::BAR, away(u, places.0));
+                for x in 0..ACROSS {
+                    let k = part(x as f32 / (ACROSS - 1) as f32);
+                    for i in (x..ACROSS * DOWN).step_by(ACROSS) {
+                        self.shown[i] = law.between(self.from[i], self.to[i], k);
+                    }
+                }
+                let k = part(places.1);
+                self.song[2] = std::array::from_fn(|i| mix(self.song[0][i], self.song[1][i], k));
             }
-            Some(Flow::Whole(run)) => {
-                run.step(true, speed::MARK, now, seen);
-                // All of it at once, so there is no edge that could glow.
-                (run.value(), WAVE)
+            None if self.flows => {
+                self.flows = false;
+                self.shown.clone_from(&self.to);
+                self.song[2] = self.song[1];
             }
-            Some(Flow::Sound([start, long])) => {
-                let at = ((now - *start) / *long).clamp(0., 1.) as f32;
-                (if seen { at } else { 1. }, SOUND)
-            }
-            None => return self.paint(dark, places.1),
-        };
-        let flow = self.flow.as_ref();
-        let part = |u: f32| match flow {
-            Some(Flow::Out(_)) => law.at(way, away(u, places.0)),
-            Some(Flow::Sound(_)) => evenly(&law, way, away(u, places.0)),
-            _ => (way * 1.03).min(1.),
-        };
-        for x in 0..ACROSS {
-            let k = part(x as f32 / (ACROSS - 1) as f32);
-            for i in (x..ACROSS * DOWN).step_by(ACROSS) {
-                self.shown[i] = law.between(self.from[i], self.to[i], k);
-            }
-        }
-        let k = part(places.1);
-        self.song[2] = std::array::from_fn(|i| mix(self.song[0][i], self.song[1][i], k));
-        if Change::over(way) {
-            self.flow = None;
-            self.shown.clone_from(&self.to);
-            self.song[2] = self.song[1];
+            None => {}
         }
         self.paint(dark, places.1);
     }
