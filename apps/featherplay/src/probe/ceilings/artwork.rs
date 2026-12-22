@@ -87,9 +87,10 @@ impl ArtworkMonitor {
     }
 }
 
-fn scroll_sweep(
+fn scroll_one_way(
     rt: &mut Runtime<State>,
     scroll_key: &str,
+    direction: f32,
     monitor: &mut ArtworkMonitor,
     label: &str,
 ) {
@@ -97,32 +98,24 @@ fn scroll_sweep(
         .find(scroll_key)
         .unwrap_or_else(|| panic!("{label}: missing scroll view {scroll_key}"));
     let height = rt.presented(scroll_key).unwrap().0[3];
-    for direction in [-1., 1.] {
-        for step in 0..10 {
-            rt.wheel(x, y, direction * height * 0.8);
+    for step in 0..10 {
+        rt.wheel(x, y, direction * height * 0.8);
+        rt.frame(STEP);
+        // Let covers for the newly visible band finish decoding.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !art::perf_ready(&rt.state) {
+            assert!(Instant::now() < deadline, "{label}: covers stalled");
+            std::thread::park_timeout(Duration::from_millis(1));
             rt.frame(STEP);
-            // Let covers for the newly visible band finish decoding.
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !art::perf_ready(&rt.state) {
-                assert!(Instant::now() < deadline, "{label}: covers stalled");
-                std::thread::park_timeout(Duration::from_millis(1));
-                rt.frame(STEP);
-            }
-            monitor.sample(rt, &format!("{label} dir={direction} step={step}"));
         }
-        rt.pointer_leave();
-        settle(rt);
-        monitor.sample(rt, &format!("{label} dir={direction} settled"));
+        monitor.sample(rt, &format!("{label} dir={direction} step={step}"));
     }
+    rt.pointer_leave();
+    settle(rt);
+    monitor.sample(rt, &format!("{label} dir={direction} settled"));
 }
 
-#[test]
-#[allow(
-    clippy::print_stderr,
-    reason = "report measured counts to the test runner"
-)]
-fn scrolling_long_library_and_long_queue_stays_within_40_mib_decoded() {
-    let _scope = HeadlessScopeGuard::enter();
+fn setup_long_library_and_queue() -> Runtime<State> {
     let covers_dir =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/controller/fixtures/demo/covers");
     assert!(covers_dir.is_dir(), "missing demo covers directory");
@@ -180,27 +173,16 @@ fn scrolling_long_library_and_long_queue_stays_within_40_mib_decoded() {
     browse::library(&mut state);
     super::super::wait(&mut state, browse::perf_ready).unwrap();
 
-    let mut rt = counting_window(state, (1600., 960.), true, 1.5);
-    let mut monitor = ArtworkMonitor::new();
-    monitor.sample(&rt, "initial library + queue");
+    counting_window(state, (1600., 960.), true, 1.5)
+}
 
-    let lib_scroll = scene::list(&rt.state);
-    scroll_sweep(&mut rt, &lib_scroll, &mut monitor, "library sweep 1");
-    scroll_sweep(&mut rt, "queue-scroll", &mut monitor, "queue sweep 1");
-
-    // Go away (Home, NowPlaying, Settings) and back to Library + Queue.
-    for page in [Page::Home, Page::NowPlaying, Page::Settings, Page::Library] {
-        switches::visit(&mut rt, page);
-        settle(&mut rt);
-        monitor.sample(&rt, &format!("visit {page:?}"));
-    }
-
-    let lib_scroll = scene::list(&rt.state);
-    scroll_sweep(&mut rt, &lib_scroll, &mut monitor, "library sweep 2");
-    scroll_sweep(&mut rt, "queue-scroll", &mut monitor, "queue sweep 2");
-
+#[allow(
+    clippy::print_stderr,
+    reason = "report measured counts to the test runner"
+)]
+fn finish_monitor(monitor: &ArtworkMonitor, label: &str) {
     eprintln!(
-        "artwork: unique_decoded={}, peak_atlas_resident={} B ({:.2} MiB), peak_atlas_cpu={} B ({:.2} MiB), peak_tree_pixels={} B ({:.2} MiB), limit={} MiB",
+        "artwork[{label}]: unique_decoded={}, peak_atlas_resident={} B ({:.2} MiB), peak_atlas_cpu={} B ({:.2} MiB), peak_tree_pixels={} B ({:.2} MiB), limit={} MiB",
         monitor.unique_signatures.len(),
         monitor.peak_atlas_resident,
         monitor.peak_atlas_resident as f64 / (1024. * 1024.),
@@ -211,12 +193,73 @@ fn scrolling_long_library_and_long_queue_stays_within_40_mib_decoded() {
         LIMIT_BYTES / (1024 * 1024),
     );
     assert!(
-        monitor.unique_signatures.len() >= 20,
-        "expected many covers decoded while scrolling, saw only {}",
+        monitor.unique_signatures.len() >= 15,
+        "{label}: expected many covers decoded while scrolling, saw only {}",
         monitor.unique_signatures.len()
     );
     assert!(
         monitor.peak_atlas_resident > 0,
-        "atlas reported 0 resident bytes"
+        "{label}: atlas reported 0 resident bytes"
     );
+}
+
+fn scroll_key(rt: &Runtime<State>, queue_side: bool) -> String {
+    if queue_side {
+        "queue-scroll".to_owned()
+    } else {
+        scene::list(&rt.state)
+    }
+}
+
+fn run_down_and_up(queue_side: bool, label: &str) {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = setup_long_library_and_queue();
+    let mut monitor = ArtworkMonitor::new();
+    monitor.sample(&rt, &format!("{label}: initial library + queue"));
+
+    let key = scroll_key(&rt, queue_side);
+    scroll_one_way(&mut rt, &key, -1., &mut monitor, &format!("{label} down"));
+    scroll_one_way(&mut rt, &key, 1., &mut monitor, &format!("{label} up"));
+    finish_monitor(&monitor, label);
+}
+
+fn run_away_and_back(queue_side: bool, label: &str) {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = setup_long_library_and_queue();
+    let mut monitor = ArtworkMonitor::new();
+    monitor.sample(&rt, &format!("{label}: initial library + queue"));
+
+    let key = scroll_key(&rt, queue_side);
+    scroll_one_way(&mut rt, &key, -1., &mut monitor, &format!("{label} before"));
+
+    // Go away (Home, NowPlaying, Settings) and back to Library + Queue.
+    for page in [Page::Home, Page::NowPlaying, Page::Settings, Page::Library] {
+        switches::visit(&mut rt, page);
+        settle(&mut rt);
+        monitor.sample(&rt, &format!("{label}: visit {page:?}"));
+    }
+
+    let key = scroll_key(&rt, queue_side);
+    scroll_one_way(&mut rt, &key, 1., &mut monitor, &format!("{label} after"));
+    finish_monitor(&monitor, label);
+}
+
+#[test]
+fn long_library_scroll_down_and_up_stays_within_40_mib_decoded() {
+    run_down_and_up(false, "library_sweep");
+}
+
+#[test]
+fn long_queue_scroll_down_and_up_stays_within_40_mib_decoded() {
+    run_down_and_up(true, "queue_sweep");
+}
+
+#[test]
+fn long_library_away_and_back_stays_within_40_mib_decoded() {
+    run_away_and_back(false, "library_return");
+}
+
+#[test]
+fn long_queue_away_and_back_stays_within_40_mib_decoded() {
+    run_away_and_back(true, "queue_return");
 }

@@ -76,7 +76,14 @@ fn check_at_rest(rt: &mut Runtime<State>, label: &str, report: &mut IdleReport) 
     clippy::print_stderr,
     reason = "report measured counts to the test runner"
 )]
-fn run_matrix(dark: bool, paused: bool) {
+fn run_slice(
+    dark: bool,
+    paused: bool,
+    pages: &[Page],
+    song_libraries: &[Page],
+    stages: &[Page],
+    slice_name: &str,
+) {
     let _scope = HeadlessScopeGuard::enter();
     let start_page = if paused { "queue" } else { "home" };
     let mut state = super::super::start(start_page, dark).unwrap();
@@ -90,20 +97,19 @@ fn run_matrix(dark: bool, paused: bool) {
     }
     let mut rt = counting_window(state, (1280., 800.), dark, 1.);
     let mode = format!(
-        "{}/{}",
+        "{}/{}/{slice_name}",
         if dark { "dark" } else { "light" },
         if paused { "paused" } else { "nothing" }
     );
     let mut report = IdleReport::default();
 
-    for page in switches::PAGES {
+    for &page in pages {
         switches::visit(&mut rt, page);
         check_at_rest(&mut rt, &format!("{mode} {page:?}"), &mut report);
     }
 
-    // Also verify the song covering distinct library pages (Home, playlist, Settings).
-    for library in [Page::Home, Page::List, Page::Settings] {
-        for song in [Page::NowPlaying, Page::Lyrics] {
+    for &library in song_libraries {
+        for &song in stages {
             switches::visit(&mut rt, library);
             switches::visit(&mut rt, song);
             assert_eq!(rt.state.library(), library);
@@ -126,22 +132,51 @@ fn run_matrix(dark: bool, paused: bool) {
     );
 }
 
-#[test]
-fn dark_playing_nothing() {
-    run_matrix(true, false);
+macro_rules! rest_matrix {
+    ($($mod_name:ident $dark:literal $paused:literal;)*) => {$(
+        mod $mod_name {
+            use super::{Page, run_slice, switches};
+
+            #[test]
+            fn main_views_first_half() {
+                run_slice($dark, $paused, &switches::PAGES[0..6], &[], &[], "views_a");
+            }
+
+            #[test]
+            fn main_views_second_half() {
+                run_slice($dark, $paused, &switches::PAGES[6..12], &[], &[], "views_b");
+            }
+
+            #[test]
+            fn now_playing_over_library() {
+                run_slice(
+                    $dark,
+                    $paused,
+                    &[],
+                    &[Page::Home, Page::List, Page::Settings],
+                    &[Page::NowPlaying],
+                    "now_playing_over_lib",
+                );
+            }
+
+            #[test]
+            fn lyrics_over_library() {
+                run_slice(
+                    $dark,
+                    $paused,
+                    &[],
+                    &[Page::Home, Page::List, Page::Settings],
+                    &[Page::Lyrics],
+                    "lyrics_over_lib",
+                );
+            }
+        }
+    )*};
 }
 
-#[test]
-fn light_playing_nothing() {
-    run_matrix(false, false);
-}
-
-#[test]
-fn dark_paused() {
-    run_matrix(true, true);
-}
-
-#[test]
-fn light_paused() {
-    run_matrix(false, true);
+rest_matrix! {
+    dark_playing_nothing true false;
+    light_playing_nothing false false;
+    dark_paused true true;
+    light_paused false true;
 }

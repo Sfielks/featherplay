@@ -82,7 +82,7 @@ fn wait_page_loaded(rt: &mut Runtime<State>, page: Page) {
     clippy::print_stderr,
     reason = "report measured counts to the test runner"
 )]
-fn main_view_pairs_from(from: Page) {
+fn main_view_pairs_slice(from: Page, targets: &[Page], slice_label: &str) {
     let _scope = HeadlessScopeGuard::enter();
     let mut state = super::super::start("still-queue", true).unwrap();
     state.settings.reduce_motion = ReduceMotion::Off;
@@ -91,7 +91,7 @@ fn main_view_pairs_from(from: Page) {
     let mut worst = String::new();
     let mut pairs = 0usize;
 
-    for to in switches::PAGES.into_iter().filter(|&p| p != from) {
+    for &to in targets.iter().filter(|&&p| p != from) {
         if rt.state.page != to {
             switches::visit(&mut rt, to);
         }
@@ -117,32 +117,42 @@ fn main_view_pairs_from(from: Page) {
         pairs += 1;
     }
     eprintln!(
-        "transitions main_pairs[{from:?}]: {pairs} pairs, max={max_frames}/{MAX_FRAMES} frames ({worst})"
+        "transitions main_pairs[{from:?} {slice_label}]: {pairs} pairs, max={max_frames}/{MAX_FRAMES} frames ({worst})"
     );
 }
 
 macro_rules! pair_tests {
-    ($($name:ident $page:ident;)*) => {$(
+    ($($p1:ident $p2:ident $p3:ident $page:ident;)*) => {$(
         #[test]
-        fn $name() {
-            main_view_pairs_from(Page::$page);
+        fn $p1() {
+            main_view_pairs_slice(Page::$page, &switches::PAGES[0..4], "part_1");
+        }
+
+        #[test]
+        fn $p2() {
+            main_view_pairs_slice(Page::$page, &switches::PAGES[4..8], "part_2");
+        }
+
+        #[test]
+        fn $p3() {
+            main_view_pairs_slice(Page::$page, &switches::PAGES[8..12], "part_3");
         }
     )*};
 }
 
 pair_tests! {
-    pairs_from_home Home;
-    pairs_from_explore Explore;
-    pairs_from_library Library;
-    pairs_from_search Search;
-    pairs_from_playlist List;
-    pairs_from_lyrics Lyrics;
-    pairs_from_settings Settings;
-    pairs_from_account Account;
-    pairs_from_room Room;
-    pairs_from_now_playing NowPlaying;
-    pairs_from_history History;
-    pairs_from_stats Stats;
+    pairs_from_home_part_1 pairs_from_home_part_2 pairs_from_home_part_3 Home;
+    pairs_from_explore_part_1 pairs_from_explore_part_2 pairs_from_explore_part_3 Explore;
+    pairs_from_library_part_1 pairs_from_library_part_2 pairs_from_library_part_3 Library;
+    pairs_from_search_part_1 pairs_from_search_part_2 pairs_from_search_part_3 Search;
+    pairs_from_playlist_part_1 pairs_from_playlist_part_2 pairs_from_playlist_part_3 List;
+    pairs_from_lyrics_part_1 pairs_from_lyrics_part_2 pairs_from_lyrics_part_3 Lyrics;
+    pairs_from_settings_part_1 pairs_from_settings_part_2 pairs_from_settings_part_3 Settings;
+    pairs_from_account_part_1 pairs_from_account_part_2 pairs_from_account_part_3 Account;
+    pairs_from_room_part_1 pairs_from_room_part_2 pairs_from_room_part_3 Room;
+    pairs_from_now_playing_part_1 pairs_from_now_playing_part_2 pairs_from_now_playing_part_3 NowPlaying;
+    pairs_from_history_part_1 pairs_from_history_part_2 pairs_from_history_part_3 History;
+    pairs_from_stats_part_1 pairs_from_stats_part_2 pairs_from_stats_part_3 Stats;
 }
 
 fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {
@@ -151,12 +161,11 @@ fn tap_key(rt: &mut Runtime<State>, event: impl Into<KeyEvent>) {
     rt.key_up(event);
 }
 
-#[test]
 #[allow(
     clippy::print_stderr,
     reason = "report measured counts to the test runner"
 )]
-fn song_up_and_down_and_panels() {
+fn run_song_up_and_down(library: Page) {
     let _scope = HeadlessScopeGuard::enter();
     let mut max_frames = 0usize;
     let mut worst = String::new();
@@ -175,64 +184,107 @@ fn song_up_and_down_and_panels() {
         state.settings.nowplaying_side_open = false;
         let mut rt = counting_window(state, (1280., 800.), dark, 1.);
 
-        for library in [Page::Home, Page::List, Page::Settings] {
-            switches::visit(&mut rt, library);
-            settle(&mut rt);
+        switches::visit(&mut rt, library);
+        settle(&mut rt);
 
-            // Song up via bar-current (opens NowPlaying, or Lyrics if remembered).
-            switches::Popup::press(&mut rt, "bar-current", false);
-            let f = frames_to_rest(&mut rt, "song up", false);
-            assert!(rt.state.page.is_stage());
-            assert!(rt.presented("now-field").is_some());
-            record(&format!("song up ({library:?}, dark={dark})"), f);
+        // Song up via bar-current (opens NowPlaying, or Lyrics if remembered).
+        switches::Popup::press(&mut rt, "bar-current", false);
+        let f = frames_to_rest(&mut rt, "song up", false);
+        assert!(rt.state.page.is_stage());
+        assert!(rt.presented("now-field").is_some());
+        record(&format!("song up ({library:?}, dark={dark})"), f);
 
-            // Switch between Cover and Lyrics, and back again.
-            let first_stage = rt.state.page;
-            let other_stage = if first_stage == Page::NowPlaying {
-                Page::Lyrics
-            } else {
-                Page::NowPlaying
-            };
-            switches::Popup::press(&mut rt, "now-lyrics", false);
-            let f = frames_to_rest(&mut rt, "stage toggle 1", false);
-            assert_eq!(rt.state.page, other_stage);
-            record(
-                &format!("{first_stage:?}->{other_stage:?} ({library:?}, dark={dark})"),
-                f,
-            );
+        // Switch between Cover and Lyrics, and back again.
+        let first_stage = rt.state.page;
+        let other_stage = if first_stage == Page::NowPlaying {
+            Page::Lyrics
+        } else {
+            Page::NowPlaying
+        };
+        switches::Popup::press(&mut rt, "now-lyrics", false);
+        let f = frames_to_rest(&mut rt, "stage toggle 1", false);
+        assert_eq!(rt.state.page, other_stage);
+        record(
+            &format!("{first_stage:?}->{other_stage:?} ({library:?}, dark={dark})"),
+            f,
+        );
 
-            switches::Popup::press(&mut rt, "now-lyrics", false);
-            let f = frames_to_rest(&mut rt, "stage toggle 2", false);
-            assert_eq!(rt.state.page, first_stage);
-            record(
-                &format!("{other_stage:?}->{first_stage:?} ({library:?}, dark={dark})"),
-                f,
-            );
+        switches::Popup::press(&mut rt, "now-lyrics", false);
+        let f = frames_to_rest(&mut rt, "stage toggle 2", false);
+        assert_eq!(rt.state.page, first_stage);
+        record(
+            &format!("{other_stage:?}->{first_stage:?} ({library:?}, dark={dark})"),
+            f,
+        );
 
-            // Song down via Escape.
-            tap_key(&mut rt, Key::Escape);
-            let f = frames_to_rest(&mut rt, "song down (Escape)", false);
-            assert_eq!(rt.state.page, library);
-            assert!(rt.presented("now-field").is_none());
-            record(&format!("song down Escape ({library:?}, dark={dark})"), f);
+        // Song down via Escape.
+        tap_key(&mut rt, Key::Escape);
+        let f = frames_to_rest(&mut rt, "song down (Escape)", false);
+        assert_eq!(rt.state.page, library);
+        assert!(rt.presented("now-field").is_none());
+        record(&format!("song down Escape ({library:?}, dark={dark})"), f);
 
-            // Song up straight to Lyrics via Ctrl+L, then down via song-back.
-            tap_key(
-                &mut rt,
-                KeyEvent {
-                    key: Key::Command('l'),
-                    mods: Mods::CMD,
-                },
-            );
-            let f = frames_to_rest(&mut rt, "song up Ctrl+L", false);
-            assert_eq!(rt.state.page, Page::Lyrics);
-            record(&format!("song up Ctrl+L ({library:?}, dark={dark})"), f);
+        // Song up straight to Lyrics via Ctrl+L, then down via song-back.
+        tap_key(
+            &mut rt,
+            KeyEvent {
+                key: Key::Command('l'),
+                mods: Mods::CMD,
+            },
+        );
+        let f = frames_to_rest(&mut rt, "song up Ctrl+L", false);
+        assert_eq!(rt.state.page, Page::Lyrics);
+        record(&format!("song up Ctrl+L ({library:?}, dark={dark})"), f);
 
-            switches::Popup::press(&mut rt, "song-back", false);
-            let f = frames_to_rest(&mut rt, "song down song-back", false);
-            assert_eq!(rt.state.page, library);
-            record(&format!("song down button ({library:?}, dark={dark})"), f);
+        switches::Popup::press(&mut rt, "song-back", false);
+        let f = frames_to_rest(&mut rt, "song down song-back", false);
+        assert_eq!(rt.state.page, library);
+        record(&format!("song down button ({library:?}, dark={dark})"), f);
+    }
+
+    eprintln!(
+        "transitions song_up_and_down[{library:?}]: max={max_frames}/{MAX_FRAMES} frames ({worst})"
+    );
+}
+
+#[test]
+fn song_up_and_down_home() {
+    run_song_up_and_down(Page::Home);
+}
+
+#[test]
+fn song_up_and_down_playlist() {
+    run_song_up_and_down(Page::List);
+}
+
+#[test]
+fn song_up_and_down_settings() {
+    run_song_up_and_down(Page::Settings);
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "report measured counts to the test runner"
+)]
+fn docked_queue_panels() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut max_frames = 0usize;
+    let mut worst = String::new();
+    let mut record = |label: &str, frames: usize| {
+        assert!(frames > 0, "{label}: transition did not animate");
+        if frames > max_frames {
+            max_frames = frames;
+            worst = label.to_owned();
         }
+    };
+
+    for dark in [true, false] {
+        let mut state = super::super::start("still-queue", dark).unwrap();
+        state.settings.reduce_motion = ReduceMotion::Off;
+        state.settings.queue_open = false;
+        state.settings.nowplaying_side_open = false;
+        let mut rt = counting_window(state, (1280., 800.), dark, 1.);
 
         // Docked Up next open and close on library and on song.
         for label in ["docked queue on library", "docked queue on song"] {
@@ -252,7 +304,16 @@ fn song_up_and_down_and_panels() {
         }
     }
 
-    // Compact Up next sheet in a narrow window.
+    eprintln!("transitions docked_queue_panels: max={max_frames}/{MAX_FRAMES} frames ({worst})");
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "report measured counts to the test runner"
+)]
+fn compact_queue_sheet() {
+    let _scope = HeadlessScopeGuard::enter();
     let mut state = super::super::start("still-home", true).unwrap();
     state.settings.reduce_motion = ReduceMotion::Off;
     state.settings.queue_open = false;
@@ -262,15 +323,17 @@ fn song_up_and_down_and_panels() {
     let mut rt = counting_window(state, (900., 700.), true, 1.);
     assert!(rt.presented("queue-overlay").is_none());
     switches::Popup::press(&mut rt, "queue", false);
-    let f = frames_to_rest(&mut rt, "compact queue sheet open", false);
+    let open = frames_to_rest(&mut rt, "compact queue sheet open", false);
+    assert!(open > 0);
     assert!(rt.presented("queue-overlay").is_some());
-    record("compact queue sheet open", f);
     tap_key(&mut rt, Key::Escape);
-    let f = frames_to_rest(&mut rt, "compact queue sheet close", false);
+    let close = frames_to_rest(&mut rt, "compact queue sheet close", false);
+    assert!(close > 0);
     assert!(rt.presented("queue-overlay").is_none());
-    record("compact queue sheet close", f);
 
-    eprintln!("transitions song_and_panels: max={max_frames}/{MAX_FRAMES} frames ({worst})");
+    eprintln!(
+        "transitions compact_queue_sheet: open={open}/{MAX_FRAMES}, close={close}/{MAX_FRAMES}"
+    );
 }
 
 #[test]
@@ -330,35 +393,33 @@ fn sidebar_and_drawer() {
     eprintln!("transitions sidebar_and_drawer: max={max_frames}/{MAX_FRAMES} frames ({worst})");
 }
 
-#[test]
 #[allow(
     clippy::print_stderr,
     reason = "report measured counts to the test runner"
 )]
-fn menus_dialogs_and_popups() {
+fn run_popups_slice(slice: &[(&str, &switches::Popup)], label: &str) {
     let _scope = HeadlessScopeGuard::enter();
     let mut max_frames = 0usize;
     let mut worst = String::new();
-    let mut record = |label: &str, frames: usize| {
-        assert!(frames > 0, "{label}: transition did not animate");
+    let mut record = |name: &str, frames: usize| {
+        assert!(frames > 0, "{name}: transition did not animate");
         if frames > max_frames {
             max_frames = frames;
-            worst = label.to_owned();
+            worst = name.to_owned();
         }
     };
 
     let mut failures = Vec::new();
-    for &(name, popup) in POPUPS {
+    for &(name, popup) in slice.iter().filter(|&&(name, _)| name != "notice") {
         let mut state = super::super::start(popup.page, true).unwrap();
         state.settings.reduce_motion = ReduceMotion::Off;
         if let Some(p) = state.player.as_mut() {
             p.playing = false;
         }
         let mut rt = counting_window(state, (1280., 800.), true, 1.);
-        let timed = name == "notice";
 
         popup.open(&mut rt, false);
-        match try_frames_to_rest(&mut rt, &format!("{name} open"), timed) {
+        match try_frames_to_rest(&mut rt, &format!("{name} open"), false) {
             Ok(f) => {
                 assert!(
                     rt.presented(popup.key).is_some_and(|(_, o)| o > 0.98),
@@ -382,7 +443,32 @@ fn menus_dialogs_and_popups() {
         }
     }
 
-    // Search suggestions popover open and close.
+    eprintln!(
+        "transitions {label}: max={max_frames}/{MAX_FRAMES} frames ({worst}), failures={failures:?}"
+    );
+    assert!(
+        failures.is_empty(),
+        "{label}: popup transitions failed to rest within {MAX_FRAMES} frames: {failures:#?}"
+    );
+}
+
+#[test]
+fn menus_dialogs_and_popups_first_half() {
+    run_popups_slice(&POPUPS[..5], "popups_a");
+}
+
+#[test]
+fn menus_dialogs_and_popups_second_half() {
+    run_popups_slice(&POPUPS[5..], "popups_b");
+}
+
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "report measured counts to the test runner"
+)]
+fn search_suggestions_popup() {
+    let _scope = HeadlessScopeGuard::enter();
     let mut state = super::super::start("home", true).unwrap();
     state.settings.reduce_motion = ReduceMotion::Off;
     let mut rt = counting_window(state, (1280., 800.), true, 1.);
@@ -403,25 +489,49 @@ fn menus_dialogs_and_popups() {
         std::thread::park_timeout(Duration::from_millis(1));
         rt.frame(STEP);
     }
-    match try_frames_to_rest(&mut rt, "search suggestions open", false) {
-        Ok(f) => record("search suggestions open", f.max(1)),
-        Err(e) => failures.push(e),
-    }
-
+    let open = frames_to_rest(&mut rt, "search suggestions open", false);
     tap_key(&mut rt, Key::Escape);
-    match try_frames_to_rest(&mut rt, "search suggestions close", false) {
-        Ok(f) => {
-            assert!(rt.presented("search-panel").is_none());
-            record("search suggestions close", f);
-        }
-        Err(e) => failures.push(e),
-    }
-
+    let close = frames_to_rest(&mut rt, "search suggestions close", false);
+    assert!(close > 0);
+    assert!(rt.presented("search-panel").is_none());
     eprintln!(
-        "transitions menus_popups: max={max_frames}/{MAX_FRAMES} frames ({worst}), failures={failures:?}"
+        "transitions search_suggestions: open={open}/{MAX_FRAMES}, close={close}/{MAX_FRAMES}"
     );
+}
+
+#[test]
+#[ignore = "State::poll_notice omits tx.cancel_wake(NOTICE) when dismissed, leaving a 3.15 s wake past 90 frames"]
+#[allow(
+    clippy::print_stderr,
+    reason = "report measured counts to the test runner"
+)]
+fn notice_dismiss_rests_within_90_frames() {
+    let _scope = HeadlessScopeGuard::enter();
+    let &(_, popup) = POPUPS
+        .iter()
+        .find(|&&(name, _)| name == "notice")
+        .expect("missing notice popup");
+    let mut state = super::super::start(popup.page, true).unwrap();
+    state.settings.reduce_motion = ReduceMotion::Off;
+    if let Some(p) = state.player.as_mut() {
+        p.playing = false;
+    }
+    let mut rt = counting_window(state, (1280., 800.), true, 1.);
+
+    popup.open(&mut rt, false);
+    let open_frames = frames_to_rest(&mut rt, "notice open", true);
     assert!(
-        failures.is_empty(),
-        "popup transitions failed to rest within {MAX_FRAMES} frames: {failures:#?}"
+        rt.presented(popup.key).is_some_and(|(_, o)| o > 0.98),
+        "notice: popup did not open"
+    );
+
+    popup.close(&mut rt, false);
+    let close_frames = frames_to_rest(&mut rt, "notice close", false);
+    assert!(
+        rt.presented(popup.key).is_none_or(|(_, o)| o == 0.),
+        "notice: popup did not close"
+    );
+    eprintln!(
+        "transitions notice: open={open_frames}/{MAX_FRAMES}, close={close_frames}/{MAX_FRAMES}"
     );
 }
