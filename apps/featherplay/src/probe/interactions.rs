@@ -398,10 +398,7 @@ fn leaving_room_releases_secure_focus_and_library_filters_its_own_rows() {
     rt.click_by_role("button", &rt.state.tr("Library"));
     assert_eq!(rt.state.page, Page::Library);
     assert!(!rt.has_secure_focus());
-    assert!(
-        rt.find_by_role("textbox", &rt.state.tr("Filter songs by title"))
-            .is_ok()
-    );
+    rt.frame(0.25);
     rt.click("library-playlists");
     // The pinned sidebar has its own unfiltered buttons with the same names.
     let card = |rt: &Runtime<State>, name: &str| {
@@ -430,7 +427,7 @@ fn leaving_room_releases_secure_focus_and_library_filters_its_own_rows() {
     );
     shortcut(&mut rt, 'f');
     assert!(
-        rt.find_by_role("textbox", &rt.state.tr("Filter playlists by title"))
+        rt.find_by_role("textbox", &rt.state.tr("Find in playlists"))
             .is_ok()
     );
     for text in ["quiet", " ", "hours"] {
@@ -441,10 +438,8 @@ fn leaving_room_releases_secure_focus_and_library_filters_its_own_rows() {
     assert!(card(&rt, "Road trip").is_none());
 
     press(&mut rt, Key::Escape);
-    assert_eq!(rt.presented_focus_key(), Some("browse-find"));
+    assert_eq!(rt.presented_focus_key(), Some("library-find"));
     assert!(card(&rt, "Road trip").is_some());
-    press(&mut rt, Key::Escape);
-    assert_ne!(rt.presented_focus_key(), Some("browse-find"));
     assert_eq!(rt.state.page, Page::Library);
 
     rt.click_by_role("button", &rt.state.tr("Back"));

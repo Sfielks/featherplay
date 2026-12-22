@@ -1,0 +1,176 @@
+//! How the Library's lists come: another kind from the side its tab lies on,
+//! and what is waited for only once that has taken a while.
+use std::time::Duration;
+
+use rune::{El, Live, Tx};
+
+use super::super::Fill;
+use super::{Page, State, empty_groups};
+use crate::ui::motion::{Swell, speed};
+
+const REACH: f32 = 12.;
+/// An answer sooner than this is shown without anything in its place.
+const PATIENCE: f64 = 0.15;
+
+struct Ink {
+    swell: Swell,
+    live: Live<f32>,
+}
+
+impl Ink {
+    fn at(value: bool) -> Self {
+        let mut swell = Swell::default();
+        swell.step(value, 0., 0., false);
+        Self {
+            swell,
+            live: Live::new(swell.value()),
+        }
+    }
+
+    fn jump(&mut self, value: bool) {
+        self.swell.step(value, 0., 0., false);
+        self.live.set(self.swell.value());
+    }
+
+    fn arrive(&mut self, now: f64) -> bool {
+        self.swell.step(true, speed::MARK, now, true);
+        self.live.set(self.swell.value());
+        self.swell.moving()
+    }
+
+    fn on(&self, el: El) -> El {
+        if self.swell.value() < 1. {
+            el.live_opacity(&self.live)
+        } else {
+            el
+        }
+    }
+}
+
+/// One list: since when it is waited for, what keeps its place, and itself.
+struct List {
+    since: Option<f64>,
+    place: Ink,
+    ink: Ink,
+}
+
+pub(crate) struct Coming {
+    lists: [List; 4],
+    side: f32,
+    way: Swell,
+    offset: Live<[f32; 2]>,
+    ink: Ink,
+}
+
+impl Default for Coming {
+    fn default() -> Self {
+        let mut way = Swell::default();
+        way.step(true, 0., 0., false);
+        Self {
+            lists: std::array::from_fn(|_| List {
+                since: None,
+                place: Ink::at(false),
+                ink: Ink::at(true),
+            }),
+            side: 0.,
+            way,
+            offset: Live::new([0.; 2]),
+            ink: Ink::at(true),
+        }
+    }
+}
+
+impl Coming {
+    /// Another kind, whose tab is `side` of the last one.
+    pub(super) fn turn(&mut self, side: f32) {
+        self.side = side;
+        self.way.step(false, 0., 0., false);
+        self.offset.set([REACH * side, 0.]);
+        self.ink.jump(false);
+        for list in &mut self.lists {
+            list.since = None;
+            list.place.jump(false);
+            list.ink.jump(true);
+        }
+    }
+
+    /// The first rows of a list are here. They come in where its place was
+    /// seen, and are there at once where it was not.
+    pub(in crate::browse) fn here(&mut self, group: usize) {
+        if let Some(list) = self.lists.get_mut(group)
+            && list.place.swell.value() > 0.
+        {
+            list.ink.jump(false);
+        }
+    }
+
+    pub(super) fn body(&self, el: El) -> El {
+        let el = if self.way.moving() || self.way.value() < 1. {
+            el.live_offset(&self.offset)
+        } else {
+            el
+        };
+        self.ink.on(el)
+    }
+
+    pub(super) fn place(&self, group: usize, el: El) -> El {
+        self.lists[group.min(3)].place.on(el)
+    }
+
+    pub(super) fn cards(&self, group: usize, el: El) -> El {
+        self.lists[group.min(3)].ink.on(el)
+    }
+}
+
+pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
+    let library = s.library() == Page::Library;
+    let b = &s.browse;
+    let empty = b.task.is_some() && empty_groups(s);
+    let waits: [bool; 4] = std::array::from_fn(|i| {
+        library
+            && if b.content.all {
+                let groups = &b.content.groups;
+                groups
+                    .get(i)
+                    .is_some_and(|g| g.rows.len() == 0 && g.fill == Fill::Waiting)
+            } else {
+                i == 0 && empty
+            }
+    });
+    let still = s.hidden || !library;
+    let reduced = s.wheel.reduced.get();
+    let now = tx.clock();
+    let coming = &mut s.browse.shelf.coming;
+    let mut moving = false;
+    for (list, waits) in coming.lists.iter_mut().zip(waits) {
+        if waits {
+            let since = *list.since.get_or_insert(now);
+            let left = PATIENCE - (now - since);
+            if left > 0. && !still {
+                tx.wake_after(Duration::from_secs_f64(left));
+            } else {
+                moving |= list.place.arrive(now);
+            }
+        } else if list.since.take().is_some() {
+            list.place.jump(false);
+        }
+        if list.ink.swell.value() < 1. {
+            if still {
+                list.ink.jump(true);
+            }
+            moving |= list.ink.arrive(now);
+        }
+    }
+    if coming.way.value() < 1. || coming.ink.swell.value() < 1. {
+        coming.way.step(true, speed::MOVE, now, !still && !reduced);
+        let left = 1. - coming.way.value();
+        coming.offset.set([REACH * coming.side * left, 0.]);
+        if still {
+            coming.ink.jump(true);
+        }
+        moving |= coming.ink.arrive(now) | coming.way.moving();
+    }
+    if moving && !still {
+        tx.wake_after(Duration::ZERO);
+    }
+}

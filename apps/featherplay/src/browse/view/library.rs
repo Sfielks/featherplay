@@ -1,0 +1,1618 @@
+//! The Library: a shelf that keeps its place, and the album saved last beside
+//! it. The grid is as wide as it is while the song is open, so its covers do
+//! not move when that or Up next comes.
+use std::cell::Cell;
+use std::rc::Rc;
+
+use featherplay_controller::controller::{AccountAction, Action as PlayerAction, Change};
+use featherplay_controller::place::Place;
+use featherplay_core::text::plain;
+use featherplay_core::{tr, trn};
+use featherplay_store::CardSize;
+use featherplay_ytm::HomeItem;
+use rune::{
+    Align, Color, El, GridSection, GridSectionItem, Key, KeyEvent, ScrollFade, Side, Tx, col, el,
+    row,
+};
+
+use super::super::{Fill, Open, Rows, podcast_playlist, select_library};
+use super::{
+    Action, ApiError, Pick, PlaylistSort, SortDirection, State, Tab, can_find, data, empty_groups,
+    failure, reorder, retry, rows,
+};
+use crate::ui::look::Look;
+use crate::ui::parts::list::{self, Card, Frame, Now, dot};
+use crate::ui::parts::menu::{self, Row as Item};
+use crate::ui::parts::{Glyph, Inks, Say, button, choice, felt, say, slots, target};
+use crate::ui::size::Class;
+use crate::ui::tokens::{Type, height, radius, space};
+use crate::ui::{motion, scroll};
+
+/// The title's room, and that of the tools under it.
+const TITLE: f32 = 60.;
+const TOOLS: f32 = 52.;
+const UNDER_TOOLS: f32 = 6.;
+/// The album saved last, as a line over the tools of a narrow window.
+const LEAD: f32 = 72.;
+/// The name of a kind in All, down to its covers.
+const HEAD: f32 = 38.;
+const SONGS_HEAD: f32 = 48.;
+/// From a card's words to the next row.
+const DOWN: f32 = 22.;
+/// Rows of a kind in All, as cards and as a list.
+const ROWS: usize = 2;
+const LINES: usize = 5;
+
+const ALBUMS: usize = 1;
+
+/// What the window leaves the Library. The shell is the one place that says so.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct Room {
+    pub window: (f32, f32),
+    /// The page's text, as wide as it is now.
+    pub width: f32,
+    /// What the sidebar takes while the song is open,
+    pub rail: f32,
+    /// and what the song or Up next takes at the right.
+    pub right: f32,
+}
+
+#[derive(Default)]
+pub(crate) struct Shelf {
+    pub(crate) room: Cell<Room>,
+    /// How far the page is scrolled.
+    top: Rc<Cell<f32>>,
+    /// Whether the kinds stand in a row, or behind one button.
+    tabs: Cell<bool>,
+    /// The card with the focus: its group, and its place there.
+    at: Option<(usize, usize)>,
+    pub(in crate::browse) coming: super::coming::Coming,
+}
+
+/// The measures of the page for one window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Measure {
+    class: Class,
+    grid: f32,
+    /// From the grid to what is beside it, and how wide that is.
+    gut: f32,
+    aside: f32,
+    /// Between cards, across.
+    gap: f32,
+    cols: usize,
+    card: f32,
+    /// A row of the grid, down to the next one.
+    down: f32,
+    tools: f32,
+    list: bool,
+    tall: f32,
+}
+
+impl Measure {
+    fn of(s: &State) -> Self {
+        Self::new(
+            s.browse.shelf.room.get(),
+            s.class(),
+            s.browse.tab,
+            (!s.settings.library_list_view).then_some(s.settings.card_size),
+            lead(s),
+        )
+    }
+
+    fn new(room: Room, class: Class, tab: Tab, size: Option<CardSize>, lead: bool) -> Self {
+        let (window, tall) = room.window;
+        let narrow = class == Class::Narrow;
+        let grid = if narrow {
+            room.width
+        } else {
+            (window - room.rail - room.right - 2. * class.inset()).min(room.width)
+        };
+        let grid = grid.floor().max(1.);
+        let gut = if class == Class::Medium { 32. } else { 40. };
+        let aside = if narrow { 0. } else { room.width - grid - gut };
+        let gap = if class < Class::Wide { 16. } else { 20. };
+        let want = match size {
+            Some(CardSize::Compact) if class == Class::Medium => 84.,
+            Some(CardSize::Compact) => 104.,
+            Some(CardSize::Large) if window >= 1920. => 208.,
+            Some(CardSize::Large) => 172.,
+            _ if class == Class::ExtraWide => 140.,
+            _ => 124.,
+        };
+        let cols = ((grid + gap) / (want + gap)).round().max(2.);
+        let card = ((grid - gap * (cols - 1.)) / cols).floor().max(1.);
+        let list = size.is_none();
+        Self {
+            class,
+            grid,
+            gut,
+            aside: if aside < 160. { 0. } else { aside.floor() },
+            gap,
+            cols: if list { 1 } else { cols as usize },
+            card,
+            down: if list {
+                height::SONG
+            } else {
+                card + list::card_text(tab == Tab::Artists) + DOWN
+            },
+            tools: TITLE + if narrow && lead { LEAD } else { 0. },
+            list,
+            tall,
+        }
+    }
+
+    /// What All shows of one kind.
+    fn part(&self) -> usize {
+        if self.list { LINES } else { ROWS * self.cols }
+    }
+
+    fn body(&self) -> f32 {
+        self.tools + TOOLS + if self.list { 0. } else { UNDER_TOOLS }
+    }
+}
+
+/// One kind on the shelf: how many of its cards are shown, or kept a place for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Block {
+    group: usize,
+    shown: usize,
+    total: usize,
+    waits: bool,
+}
+
+fn blocks(s: &State, m: &Measure) -> Vec<Block> {
+    let b = &s.browse;
+    let mut found = Vec::new();
+    for (group, g) in b.content.groups.iter().enumerate() {
+        let total = match b.order.sections.get(group) {
+            Some(shown) => shown.len(),
+            None => b.order.shown.as_ref().map_or(g.rows.len(), Vec::len),
+        };
+        let waits = b.content.all && g.rows.len() == 0 && g.fill == Fill::Waiting;
+        let shown = match (waits, b.content.all) {
+            (true, _) => m.part(),
+            (_, true) => total.min(m.part()),
+            _ => total,
+        };
+        if shown != 0 {
+            found.push(Block {
+                group,
+                shown,
+                total,
+                waits,
+            });
+        }
+    }
+    if found.is_empty() && b.task.is_some() && empty_groups(s) {
+        // As many as the window can show.
+        let shown = ((m.tall / m.down).ceil() as usize).max(1) * m.cols;
+        found.push(Block {
+            group: 0,
+            shown,
+            total: 0,
+            waits: true,
+        });
+    }
+    found
+}
+
+/// Where a card begins, from the top of the page.
+fn place(s: &State, m: &Measure, blocks: &[Block], (group, slot): (usize, usize)) -> f32 {
+    let head = if s.browse.content.all { HEAD } else { 0. };
+    let mut y = m.body();
+    for block in blocks {
+        y += head;
+        if block.group == group {
+            return y + (slot / m.cols) as f32 * m.down;
+        }
+        y += block.shown.div_ceil(m.cols) as f32 * m.down;
+    }
+    y
+}
+
+/// The first card that is whole under the tools, once the page is scrolled.
+fn first_seen(s: &State, m: &Measure) -> Option<(usize, usize)> {
+    let top = s.browse.shelf.top.get();
+    if top <= m.tools {
+        return None;
+    }
+    let blocks = blocks(s, m);
+    blocks.iter().find_map(|block| {
+        (0..block.shown)
+            .step_by(m.cols)
+            .map(|slot| (block.group, slot))
+            .find(|&at| place(s, m, &blocks, at) >= top + TOOLS - 1.)
+    })
+}
+
+pub(crate) fn sorts(tab: Tab, sort: PlaylistSort) -> bool {
+    match sort {
+        PlaylistSort::Custom | PlaylistSort::Title => true,
+        PlaylistSort::Artist => tab == Tab::Albums || tab.songs(),
+        PlaylistSort::DateAdded => tab == Tab::Albums,
+    }
+}
+
+type Order = (PlaylistSort, SortDirection, &'static str);
+
+fn orders(tab: Tab) -> Vec<Order> {
+    use PlaylistSort::*;
+    use SortDirection::*;
+    // The service has no such order for playlists, and says nothing of theirs.
+    let own = if matches!(tab, Tab::All | Tab::Playlists) {
+        "Default"
+    } else {
+        /* tr */
+        "Recent first"
+    };
+    [
+        (Custom, Ascending, own),
+        (Title, Ascending, "A to Z"),
+        (Title, Descending, "Z to A"),
+        (Artist, Ascending, /* tr */ "By artist"),
+        (DateAdded, Ascending, /* tr */ "Newest first"),
+    ]
+    .into_iter()
+    .filter(|&(sort, ..)| sorts(tab, sort))
+    .collect()
+}
+
+const KINDS: [(Tab, &str, &str); 6] = [
+    (Tab::All, "library-all", /* tr */ "All"),
+    (Tab::Playlists, "library-playlists", "Playlists"),
+    (Tab::Albums, "library-albums", "Albums"),
+    (Tab::Artists, "library-artists", "Artists"),
+    (Tab::Liked, "library-songs", "Songs"),
+    (Tab::Podcasts, "library-podcasts", "Podcasts"),
+];
+
+const TABS: [Tab; 7] = [
+    Tab::All,
+    Tab::Playlists,
+    Tab::Albums,
+    Tab::Artists,
+    Tab::Liked,
+    Tab::Songs,
+    Tab::Podcasts,
+];
+
+fn chosen(s: &State, kind: Tab) -> bool {
+    s.browse.tab == kind || (kind == Tab::Liked && s.browse.tab == Tab::Songs)
+}
+
+const SIZES: [(Option<CardSize>, &str); 4] = [
+    (None, /* tr */ "List"),
+    (Some(CardSize::Compact), /* tr */ "Small"),
+    (Some(CardSize::Standard), /* tr */ "Medium"),
+    (Some(CardSize::Large), "Large"),
+];
+
+/// Another list under the same tools: from its start, with the tools where
+/// they are.
+fn to_start(s: &State, tx: &mut Tx) {
+    let m = Measure::of(s);
+    let top = s.browse.shelf.top.get().min(m.tools);
+    tx.scroll_to_instant(crate::scene::list(s), 0., top);
+}
+
+fn choose(s: &mut State, tab: Tab, tx: &mut Tx) {
+    s.browse.order.open = None;
+    let old = s.browse.tab;
+    select_library(s, tab);
+    if old != tab {
+        let place = |tab| TABS.iter().position(|&t| t == tab);
+        let side = if place(tab) > place(old) { 1. } else { -1. };
+        s.browse.shelf.coming.turn(side);
+        s.browse.shelf.at = None;
+        to_start(s, tx);
+    }
+}
+
+/// The whole of a kind, with the words that were looked for in All.
+fn show_all(s: &mut State, tab: Tab, tx: &mut Tx) {
+    let find = std::mem::take(&mut s.browse.order.find);
+    let finding = s.browse.order.finding;
+    choose(s, tab, tx);
+    s.browse.order.find = find;
+    s.browse.order.finding = finding;
+    reorder(s);
+}
+
+fn pick_size(s: &mut State, size: Option<CardSize>, tx: &mut Tx) {
+    let first = first_seen(s, &Measure::of(s));
+    let set = |s: &mut State, change| s.send(PlayerAction::Account(AccountAction::Set(change)));
+    if let Some(size) = size
+        && s.settings.card_size != size
+    {
+        if !set(s, Change::CardSize(size)) {
+            return;
+        }
+        s.settings.card_size = size;
+    }
+    let list = size.is_none();
+    if list != s.settings.library_list_view && set(s, Change::LibraryListView(list)) {
+        s.settings.library_list_view = list;
+    }
+    if let Some(at) = first {
+        // All can show fewer of a kind at another size.
+        let m = Measure::of(s);
+        let y = place(s, &m, &blocks(s, &m), at) - TOOLS - UNDER_TOOLS;
+        tx.scroll_to_instant(crate::scene::list(s), 0., y);
+    }
+}
+
+fn close_find(s: &mut State, tx: &mut Tx) {
+    s.browse.order.find.clear();
+    s.browse.order.finding = false;
+    reorder(s);
+    tx.focus("library-find", tx.focus_visible());
+}
+
+pub(super) fn view(s: &State, width: f32, gutter: f32) -> El {
+    let look = &s.look;
+    let m = Measure::of(s);
+    let top = s.browse.shelf.top.clone();
+    let name = s.tr("Library");
+    let title = row().w_full().h(TITLE).pt(12.).items_start().child(
+        say(&name, Type::PageTitle, look.ink)
+            .role("heading")
+            .label(name.as_str()),
+    );
+    let mut page = scroll(&format!("browse-{}", s.browse.visit))
+        .w(width + 2. * gutter)
+        .mx(-gutter)
+        .px(gutter)
+        .pb(14.)
+        .scroll_fade(ScrollFade::strength(24.).below_sticky())
+        .chain_scroll_offset(move |pos| top.set(pos.offset[1]))
+        .child(title);
+    if !can_find(s) {
+        page = page.child(away(s));
+        return col().w_full().grow(1.).min_h(0.).child(page);
+    }
+    if m.tools > TITLE {
+        page = page.child(line(s, &m));
+    }
+    let left = col()
+        .key("library-shelf")
+        .w(m.grid)
+        .child(tools(s, &m))
+        .child(s.browse.shelf.coming.body(body(s, &m)));
+    let mut wide = row().w_full().items_start().child(left);
+    if m.aside > 0. && lead(s) {
+        wide = wide.child(aside(s, &m).ml(m.gut).sticky_top(0.));
+    }
+    let mut view = col().w_full().grow(1.).min_h(0.).child(page.child(wide));
+    if let Some(open) = s.browse.order.open {
+        view = view.portal("home-popup", options(s, &m, open));
+    }
+    view
+}
+
+/// Lists to go between, over the ground that they share, and how wide they are.
+fn tabs(
+    s: &State,
+    key: &str,
+    room: f32,
+    of: &[(Tab, &str, String)],
+    on: Option<usize>,
+) -> (El, f32) {
+    let still = s.wheel.reduced.get();
+    let names: Vec<_> = of.iter().map(|(_, _, name)| name.as_str()).collect();
+    let chips = choice::Chips {
+        key,
+        names: &names,
+        chosen: on,
+        tab: true,
+        room,
+        still,
+    };
+    let base = row().ml(-space::TAB_REACH).role("tablist");
+    let row = choice::chips(&s.look, base, &chips, |i| {
+        let (tab, key, name) = &of[i];
+        let tab = *tab;
+        choice::chip_of(&s.look, Say::new(key, name), on == Some(i), still)
+            .on_press(move |s: &mut State, tx: &mut Tx| choose(s, tab, tx))
+    });
+    let style = Type::RowTitle.style();
+    let wide = |name: &&str| slots::wide(name, style, space::TAB_REACH) + 4.;
+    (row, names.iter().map(wide).sum::<f32>() - 4.)
+}
+
+fn tools(s: &State, m: &Measure) -> El {
+    let look = &s.look;
+    let b = &s.browse;
+    let finding = b.order.finding || !b.order.find.text.is_empty();
+    let kinds = tabs(
+        s,
+        "library-kind",
+        f32::INFINITY,
+        &KINDS.map(|(tab, key, label)| (tab, key, s.tr(label))),
+        KINDS.iter().position(|k| chosen(s, k.0)),
+    );
+    // Beside the tabs stand up to four round tools.
+    let fits = kinds.1 - space::TAB_REACH + 4. * 36. <= m.grid;
+    b.shelf.tabs.set(fits);
+    let mut bar = row()
+        .key("library-tools")
+        .w_full()
+        .h(TOOLS)
+        .center_y()
+        .sticky_top(0.);
+    bar = bar.child(if finding {
+        find(s)
+    } else if fits {
+        kinds.0
+    } else {
+        let label = KINDS.iter().find(|k| chosen(s, k.0)).map_or("All", |k| k.2);
+        let name = s.tr(label);
+        let open = b.order.open == Some(Open::Kinds);
+        let base = target(look, Say::new("library-kinds", &name), false)
+            .role("combobox")
+            .expanded(open)
+            .h(36.)
+            .px(8.)
+            .ml(-8.)
+            .gap(6.)
+            .radius(radius::control(36.))
+            .child(say(&name, Type::LongSongTitle, look.ink))
+            .child(Glyph::Down.el(16., look.ink2));
+        felt(base, 0.97)
+            .hover_fill(look.hover)
+            .on_press(|s: &mut State| s.browse.order.open = Some(Open::Kinds))
+    });
+    bar = bar.child(el().grow(1.));
+    let opens = |glyph, key, name: &str, word: Option<&str>, open: Open| {
+        tool(
+            look,
+            Say::new(key, name),
+            glyph,
+            word,
+            b.order.open == Some(open),
+        )
+        .role("combobox")
+        .expanded(b.order.open == Some(open))
+        .on_press(move |s: &mut State| s.browse.order.open = Some(open))
+    };
+    if !finding {
+        let name = s.tr("Find in this list");
+        bar = bar.child(
+            tool(
+                look,
+                Say::new("library-find", &name).hint("Ctrl F"),
+                Glyph::Search,
+                None,
+                false,
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.browse.order.finding = true;
+                tx.focus("browse-find", false);
+            }),
+        );
+    }
+    let now = orders(b.tab)
+        .into_iter()
+        .find(|&(sort, dir, _)| sort == b.order.sort && dir == b.order.direction);
+    let word = s.tr(now.map_or("Default", |o| o.2));
+    let name = s.tr("Sort by");
+    bar = bar.child(
+        opens(
+            Glyph::Sort,
+            "browse-sort",
+            &name,
+            (m.grid > 640.).then_some(word.as_str()),
+            Open::Sort,
+        )
+        .a11y_value(&word),
+    );
+    if !b.tab.songs() {
+        let glyph = if m.list { Glyph::Rows } else { Glyph::Grid };
+        let name = s.tr("Card size");
+        bar = bar.child(opens(glyph, "library-size", &name, None, Open::Size));
+    }
+    if s.signed_in {
+        let name = s.tr("New playlist");
+        bar = bar.child(
+            tool(
+                look,
+                Say::new("library-create", &name),
+                Glyph::Plus,
+                None,
+                false,
+            )
+            .on_press(crate::playlists::create),
+        );
+    }
+    bar
+}
+
+/// A quiet button of the tools, with a word where there is room for one.
+fn tool(look: &Look, of: Say<'_>, glyph: Glyph, word: Option<&str>, open: bool) -> El {
+    let ink = if open { look.ink } else { look.ink2 };
+    let mut base = target(look, of, false)
+        .h(36.)
+        .radius(radius::control(36.))
+        .child(glyph.el(20., ink).group_color(look.ink));
+    base = match word {
+        Some(word) => base
+            .px(8.)
+            .gap(8.)
+            .child(say(word, Type::Button, ink).group_color(look.ink)),
+        None => base.w(36.),
+    };
+    if open {
+        base = base.fill(look.tone);
+    }
+    let base = felt(base, 0.96).hover_fill(look.hover).help(of.name);
+    if of.hint.is_empty() {
+        base
+    } else {
+        base.help_keys([of.hint])
+    }
+}
+
+fn find(s: &State) -> El {
+    let look = &s.look;
+    let b = &s.browse;
+    let name = s.tr(match b.tab {
+        Tab::All => "Find in your library",
+        Tab::Playlists => "Find in playlists",
+        Tab::Albums => "Find in albums",
+        Tab::Artists => "Find in artists",
+        Tab::Songs | Tab::Liked => "Find in songs",
+        Tab::Podcasts => "Find in podcasts",
+    });
+    let field = choice::field(
+        look,
+        Say::new("browse-find", &name),
+        &b.order.find,
+        &name,
+        None,
+    )
+    .w_full()
+    .h(36.)
+    .py(8.)
+    .pl(36.)
+    .pr(110.)
+    .radius(radius::control(36.))
+    .on_edit(|s: &mut State| &mut s.browse.order.find)
+    .on_input_change(|s: &mut State, tx: &mut Tx| {
+        reorder(s);
+        to_start(s, tx);
+    })
+    .on_input_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
+        if !event.mods.is_empty() || s.browse.order.find.is_composing() {
+            return false;
+        }
+        match event.key {
+            Key::Escape => close_find(s, tx),
+            Key::Down | Key::Enter => {
+                let Some(key) = first_key(s) else {
+                    return event.key == Key::Enter;
+                };
+                tx.focus_when_shown(key, true);
+            }
+            _ => return false,
+        }
+        true
+    });
+    let mut end = row()
+        .absolute(0., 0.)
+        .w_full()
+        .h(36.)
+        .pr(3.)
+        .gap(4.)
+        .center_y();
+    end = end.child(el().grow(1.));
+    if !b.order.find.text.trim().is_empty() {
+        let all: usize = b.content.groups.iter().map(|g| g.rows.len()).sum();
+        let found = match &b.order.shown {
+            Some(shown) => shown.len(),
+            None => b.order.sections.iter().map(Vec::len).sum(),
+        };
+        end = end.child(say(&tr!("{} of {}", found, all), Type::Time, look.ink2));
+    }
+    let close = s.tr("Close");
+    let end = end.child(
+        button::round(
+            look,
+            Inks::plain(look),
+            button::Spot::Head,
+            Say::new("browse-clear", &close),
+            Glyph::Close,
+            button::On::Never,
+        )
+        .on_press(close_find),
+    );
+    el().grow(1.)
+        .max_w(380.)
+        .min_w(0.)
+        .h(36.)
+        .child(field)
+        .child(Glyph::Search.el(18., look.ink2).absolute(12., 9.))
+        .child(end)
+}
+
+fn first_key(s: &State) -> Option<String> {
+    let b = &s.browse;
+    let block = *blocks(s, &Measure::of(s)).first()?;
+    let index = b.order.index_in(block.group, 0)?;
+    match &b.content.groups.get(block.group)?.rows {
+        Rows::Cards(items) => items.get(index).map(card_key),
+        _ => Some(format!("browse-track-{}-{index}", block.group)),
+    }
+}
+
+/// What a line of the open menu does.
+type Act = Box<dyn Fn(&mut State, &mut Tx)>;
+
+fn options(s: &State, m: &Measure, open: Open) -> El {
+    let look = &s.look;
+    let generation = s.browse.generation;
+    let (key, trigger, label, side) = match open {
+        Open::Kinds => (
+            "library-kinds-menu",
+            "library-kinds",
+            "Library",
+            Align::Start,
+        ),
+        Open::Sort => ("browse-sort-menu", "browse-sort", "Sort by", Align::End),
+        Open::Size => ("library-size-menu", "library-size", "Card size", Align::End),
+    };
+    let mut panel = menu::menu(look, key, &s.tr(label), trigger, 208.)
+        .modal(true, |s: &mut State| s.post().send(super::close_sort))
+        .modal_wheel_outside(true)
+        .anchored_fit(trigger, Side::Bottom, side, 4.);
+    let mut add = |key: &str, label: &'static str, on: bool, act: Act| {
+        let name = s.tr(label);
+        let of = Item {
+            chosen: Some(on),
+            ..Item::default()
+        };
+        let item = menu::item(look, Say::new(key, &name), of).on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                if s.browse.generation == generation && s.browse.order.open == Some(open) {
+                    s.browse.order.open = None;
+                    act(s, tx);
+                }
+            },
+        );
+        let base = std::mem::replace(&mut panel, el());
+        panel = if on {
+            base.focus_group_active(key)
+        } else {
+            base
+        }
+        .child(item);
+    };
+    match open {
+        Open::Kinds => {
+            for (tab, key, label) in KINDS {
+                let act = move |s: &mut State, tx: &mut Tx| choose(s, tab, tx);
+                add(key, label, chosen(s, tab), Box::new(act));
+            }
+        }
+        Open::Sort => {
+            for (sort, dir, label) in orders(s.browse.tab) {
+                let order = &s.browse.order;
+                let on = order.sort == sort && order.direction == dir;
+                let act = move |s: &mut State, tx: &mut Tx| {
+                    s.browse.order.sort = sort;
+                    s.browse.order.direction = dir;
+                    reorder(s);
+                    to_start(s, tx);
+                };
+                add(
+                    &format!("library-{sort:?}-{dir:?}"),
+                    label,
+                    on,
+                    Box::new(act),
+                );
+            }
+        }
+        Open::Size => {
+            for (size, label) in SIZES {
+                let on = if m.list {
+                    size.is_none()
+                } else {
+                    size == Some(s.settings.card_size)
+                };
+                let act = move |s: &mut State, tx: &mut Tx| pick_size(s, size, tx);
+                add(&format!("library-view-{label}"), label, on, Box::new(act));
+            }
+        }
+    }
+    let panel = crate::frosted::Surface::Popover.apply(s, panel);
+    motion::pop(panel, s.wheel.reduced.get())
+}
+
+/// What stands there instead of a shelf.
+fn note(s: &State, title: &'static str, line: &'static str, action: El) -> El {
+    col()
+        .w_full()
+        .pt(24.)
+        .child(list::empty(&s.look, &s.tr(title), &s.tr(line), action))
+}
+
+fn act(s: &State, key: &str, label: &'static str) -> El {
+    button::pill(&s.look, Say::new(key, &s.tr(label)), true, None)
+}
+
+/// No library to show: nobody is signed in, or their session has ended.
+fn away(s: &State) -> El {
+    if s.browse.task.is_some() {
+        return el().role("status").label(s.tr("Loading"));
+    }
+    if s.browse
+        .error
+        .as_ref()
+        .is_some_and(|e| !matches!(e, ApiError::SignInRequired | ApiError::AuthExpired))
+    {
+        return failed(s);
+    }
+    note(
+        s,
+        "Your library goes here",
+        "Sign in and your playlists, albums, artists and songs stand on this shelf.",
+        act(s, "browse-login", "Sign in")
+            .on_press(|s: &mut State| s.navigate(crate::Page::Account)),
+    )
+}
+
+fn failed(s: &State) -> El {
+    note(
+        s,
+        "Your library didn't load",
+        "The service didn't answer. Nothing is lost.",
+        act(s, "browse-retry", "Try again").on_press(retry),
+    )
+}
+
+fn nothing(s: &State) -> El {
+    let (title, line) = match s.browse.tab {
+        Tab::All => (
+            /* tr */ "An empty shelf",
+            /* tr */ "Save an album or like a song, and it stands here.",
+        ),
+        Tab::Playlists => (
+            "No playlists yet",
+            /* tr */ "Make one, or save one you like.",
+        ),
+        Tab::Albums => (
+            "No albums yet",
+            /* tr */ "Press Save on an album and it stands here.",
+        ),
+        Tab::Artists => (
+            /* tr */ "No artists yet",
+            /* tr */ "Subscribe to an artist and they stand here.",
+        ),
+        Tab::Liked => (
+            "No songs yet",
+            /* tr */ "Press the heart on a song and it lands here.",
+        ),
+        Tab::Songs => (
+            "No songs yet",
+            /* tr */ "Save a song to your library and it lands here.",
+        ),
+        Tab::Podcasts => (
+            /* tr */ "No podcasts yet",
+            /* tr */ "Save a podcast and it stands here.",
+        ),
+    };
+    let action = if s.browse.tab == Tab::Playlists {
+        act(s, "library-first", "New playlist").on_press(crate::playlists::create)
+    } else {
+        act(s, "library-first", "Find music").on_press(crate::search::focus)
+    };
+    note(s, title, line, action)
+}
+
+fn no_match(s: &State) -> El {
+    let look = &s.look;
+    let query = plain(s.browse.order.find.text.trim()).into_owned();
+    let title = tr!("Nothing called \u{201c}{}\u{201d}", query);
+    let (clear, all) = (s.tr("Clear"), s.tr("Search everywhere"));
+    let actions = row()
+        .gap(8.)
+        .child(
+            button::pill(look, Say::new("library-search", &all), true, None)
+                .on_press(move |s: &mut State| crate::browse::search(s, query.clone())),
+        )
+        .child(
+            button::pill(look, Say::new("library-clear", &clear), false, None)
+                .on_press(super::clear_filter),
+        );
+    let line = s.tr("It may be under another kind, or not in your library.");
+    col()
+        .w_full()
+        .pt(24.)
+        .child(list::empty(look, &title, &line, actions))
+}
+
+fn body(s: &State, m: &Measure) -> El {
+    let b = &s.browse;
+    let mut base = col().w_full();
+    let waiting = b.task.is_some();
+    if empty_groups(s) && !waiting {
+        return base.child(if b.error.is_some() || b.content.partial {
+            failed(s)
+        } else {
+            nothing(s)
+        });
+    }
+    if !waiting && (b.error.is_some() || b.content.partial) {
+        base = base.child(failure(s));
+    }
+    if b.tab.songs() {
+        return base.child(songs(s, m));
+    }
+    let blocks = blocks(s, m);
+    if blocks.is_empty() {
+        return base.child(no_match(s));
+    }
+    if waiting && empty_groups(s) {
+        base = base.role("status").label(s.tr("Loading"));
+    }
+    if !m.list {
+        base = base.pt(UNDER_TOOLS);
+    }
+    base.child(grid(s, m, blocks))
+}
+
+fn songs(s: &State, m: &Measure) -> El {
+    let look = &s.look;
+    let b = &s.browse;
+    let total = b.content.groups.first().map_or(0, |g| g.rows.len());
+    let n = b.order.shown.as_ref().map_or(total, Vec::len);
+    let mut head = row().w_full().h(SONGS_HEAD).center_y();
+    let lists = [
+        (Tab::Liked, "library-liked", "Liked"),
+        (Tab::Songs, "library-saved", "In your library"),
+    ]
+    .map(|(tab, key, label)| {
+        let name = s.tr(label);
+        let counted = b.tab == tab && total != 0;
+        let name = if counted {
+            format!("{name} {total}")
+        } else {
+            name
+        };
+        (tab, key, name)
+    });
+    let lists = tabs(
+        s,
+        "library-list",
+        m.grid,
+        &lists,
+        Some(usize::from(b.tab == Tab::Songs)),
+    )
+    .0;
+    head = head.child(lists).child(el().grow(1.));
+    if n != 0 && !s.following() {
+        let first = Pick {
+            generation: b.generation,
+            revision: b.order.revision,
+            group: 0,
+            index: b.order.index(0).unwrap_or_default(),
+        };
+        let (shuffle, play) = (s.tr("Shuffle"), s.tr("Play"));
+        head = head
+            .gap(8.)
+            .child(
+                tool(
+                    look,
+                    Say::new("library-shuffle", &shuffle),
+                    Glyph::Shuffle,
+                    None,
+                    false,
+                )
+                .on_press(move |s: &mut State| first.activate(s, Action::Shuffle)),
+            )
+            .child(
+                button::pill(
+                    look,
+                    Say::new("library-play", &play),
+                    true,
+                    Some(Glyph::Play),
+                )
+                .on_press(move |s: &mut State| first.activate(s, Action::Play)),
+            );
+    }
+    let page = col().w_full().child(head);
+    if total == 0 {
+        let count = (m.tall / height::SONG).ceil() as usize;
+        let mut places = col()
+            .w(m.grid + 2. * space::ROW_REACH)
+            .ml(-space::ROW_REACH)
+            .role("status")
+            .label(s.tr("Loading"));
+        for i in 0..count {
+            places = places.child(list::song_place(look, i));
+        }
+        return page.child(s.browse.shelf.coming.place(0, places));
+    }
+    if n == 0 {
+        return page.child(no_match(s));
+    }
+    let wide = m.grid + 16.;
+    page.child(rows::list(s, 0, n, true, wide).w(wide).ml(-8.))
+}
+
+fn card_key(item: &HomeItem) -> String {
+    let id = match item {
+        HomeItem::Album(a) => &a.id.0,
+        HomeItem::Artist(a) => &a.id.0,
+        HomeItem::Playlist(p) => &p.id.0,
+        HomeItem::Track(t) => &t.id.0,
+    };
+    format!("card-{id}")
+}
+
+fn item_at(s: &State, group: usize, slot: usize) -> Option<(usize, &HomeItem)> {
+    let b = &s.browse;
+    let index = b.order.index_in(group, slot)?;
+    match &b.content.groups.get(group)?.rows {
+        Rows::Cards(items) => Some((index, items.get(index)?)),
+        _ => None,
+    }
+}
+
+fn grid(s: &State, m: &Measure, blocks: Vec<Block>) -> El {
+    let b = &s.browse;
+    let m = *m;
+    let all = b.content.all;
+    let blocks: Rc<[Block]> = blocks.into();
+    let (side, reach) = if m.list {
+        (m.grid + 2. * space::ROW_REACH, space::ROW_REACH)
+    } else {
+        (m.card, 0.)
+    };
+    let size = (side, m.down);
+    let base = col()
+        .key(format!("library-grid-{:?}", b.tab))
+        .w(m.grid + 2. * reach)
+        .ml(-reach)
+        .gaps(0., if m.list { 0. } else { m.gap });
+    let name = {
+        let blocks = blocks.clone();
+        move |s: &State, section: usize, slot: usize| {
+            let block = blocks[section];
+            match item_at(s, block.group, slot).filter(|_| !block.waits) {
+                Some((_, item)) => format!("{}-{}", block.group, card_key(item)),
+                None => format!("place-{}-{slot}", block.group),
+            }
+        }
+    };
+    let cell = {
+        let blocks = blocks.clone();
+        move |s: &State, section: usize, slot: usize| {
+            let block = blocks[section];
+            let base = el().size(size.0, size.1);
+            match item_at(s, block.group, slot).filter(|_| !block.waits) {
+                Some((index, item)) => {
+                    let card = card(s, &m, item, block.group, slot, index);
+                    s.browse.shelf.coming.cards(block.group, base.child(card))
+                }
+                None => {
+                    let place = keep(s, &m, block.group, slot);
+                    s.browse.shelf.coming.place(block.group, base.child(place))
+                }
+            }
+        }
+    };
+    let base = if all {
+        let sections: Vec<_> = blocks
+            .iter()
+            .map(|b| GridSection::new(b.shown).header_height(HEAD))
+            .collect();
+        let heads = blocks.clone();
+        base.virtual_grid_sections(
+            sections,
+            size,
+            move |s: &State, item| match item {
+                GridSectionItem::Header(i) => format!("head-{i}").into(),
+                GridSectionItem::Tile { section, index } => name(s, section, index).into(),
+            },
+            move |s: &State, item| match item {
+                GridSectionItem::Header(i) => head(s, heads[i], reach),
+                GridSectionItem::Tile { section, index } => cell(s, section, index),
+            },
+        )
+    } else {
+        let count = blocks.first().map_or(0, |b| b.shown);
+        base.virtual_grid(
+            count,
+            size,
+            move |s: &State, i| name(s, 0, i).into(),
+            move |s: &State, i| cell(s, 0, i),
+        )
+    };
+    let counts: Vec<_> = blocks.iter().map(|b| (b.group, b.shown, b.waits)).collect();
+    let base = base
+        .virtual_grid_cols(m.cols)
+        .virtual_overscan(0.65, 0.25)
+        .virtual_rows_version((
+            b.generation,
+            b.order.revision,
+            counts,
+            m.cols,
+            m.card.to_bits(),
+        ));
+    col()
+        .w_full()
+        .key("library-cards")
+        .focus_group()
+        .focus_group_wrap(false)
+        .focus_group_memory(true)
+        .on_key_preview(move |s: &mut State, event: &KeyEvent, tx: &mut Tx| step(s, event, tx))
+        .child(base)
+}
+
+/// Up and Down go by rows. The group itself knows only the next card and the
+/// one before.
+fn step(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    let down = match event.key {
+        Key::Down => true,
+        Key::Up => false,
+        _ => return false,
+    };
+    if !event.mods.is_empty() {
+        return false;
+    }
+    let m = Measure::of(s);
+    let blocks = blocks(s, &m);
+    let Some((group, slot)) = s.browse.shelf.at else {
+        return false;
+    };
+    let Some(i) = blocks.iter().position(|b| b.group == group) else {
+        return false;
+    };
+    let column = slot % m.cols;
+    let last = |b: &Block| b.shown.saturating_sub(1);
+    let next = if down {
+        if slot / m.cols < last(&blocks[i]) / m.cols {
+            Some((group, (slot + m.cols).min(last(&blocks[i]))))
+        } else {
+            let next = blocks.get(i + 1).filter(|b| !b.waits);
+            next.map(|b| (b.group, column.min(last(b))))
+        }
+    } else if slot >= m.cols {
+        Some((group, slot - m.cols))
+    } else {
+        i.checked_sub(1).map(|i| {
+            let row = last(&blocks[i]) / m.cols * m.cols;
+            (blocks[i].group, (row + column).min(last(&blocks[i])))
+        })
+    };
+    let Some(next) = next else {
+        if !down {
+            let kind = KINDS.iter().find(|k| chosen(s, k.0)).map_or("", |k| k.1);
+            let kind = if s.browse.shelf.tabs.get() {
+                kind
+            } else {
+                "library-kinds"
+            };
+            tx.focus(
+                if s.browse.order.finding {
+                    "browse-find"
+                } else {
+                    kind
+                },
+                true,
+            );
+        }
+        return true;
+    };
+    if let Some((_, item)) = item_at(s, next.0, next.1) {
+        let key = card_key(item);
+        tx.scroll_into_view(format!("{}-{key}", next.0));
+        tx.focus_when_shown(key, true);
+    }
+    true
+}
+
+fn head(s: &State, block: Block, reach: f32) -> El {
+    let look = &s.look;
+    let tab = Tab::SHELVES[block.group];
+    let name = s.tr(s.browse.content.groups[block.group].name);
+    let title = say(&name, Type::Section, look.ink)
+        .role("heading")
+        .label(name.as_str());
+    let mut line = row()
+        .w_full()
+        .h(HEAD)
+        .px(reach)
+        .pb(8.)
+        .gap(6.)
+        .center_y()
+        .child(title);
+    if !block.waits {
+        let all = tr!("All {}", block.total);
+        let key = format!("library-more-{}", block.group);
+        line = line.child(
+            button::words(Inks::plain(look), look, Say::new(&key, &all), false)
+                .px(8.)
+                .label(format!("{name}, {all}"))
+                .focus_group_item(false)
+                .on_press(move |s: &mut State, tx: &mut Tx| show_all(s, tab, tx)),
+        );
+    }
+    line
+}
+
+/// The place of a card that is still to come.
+fn keep(s: &State, m: &Measure, group: usize, nth: usize) -> El {
+    let look = &s.look;
+    if m.list {
+        return list::song_place(look, nth);
+    }
+    let artists = if s.browse.content.all {
+        Tab::SHELVES[group] == Tab::Artists
+    } else {
+        s.browse.tab == Tab::Artists
+    };
+    let frame = if artists { Frame::Round } else { Frame::Square };
+    list::card_place(look, m.card, frame, s.browse.tab == Tab::Artists)
+}
+
+/// What a card says: its name, the line under it, and what ends that line.
+struct Face {
+    name: String,
+    kind: String,
+    by: String,
+    end: String,
+    frame: Frame,
+}
+
+fn face(s: &State, item: &HomeItem) -> Face {
+    let name = plain(data::card_name(item)).into_owned();
+    let (kind, by, end, frame) = match item {
+        HomeItem::Album(a) => {
+            let by = plain(&data::artists(&a.artists)).into_owned();
+            let year = a.year.clone().unwrap_or_default();
+            ("Album", by, year, Frame::Square)
+        }
+        HomeItem::Artist(_) => ("Artist", String::new(), String::new(), Frame::Round),
+        HomeItem::Playlist(p) => {
+            let by = p.author.as_deref().filter(|_| !p.owned);
+            let by = by.map(|by| plain(by).into_owned()).unwrap_or_default();
+            if podcast_playlist(&p.id.0) {
+                ("Podcast", by, String::new(), Frame::Soft)
+            } else {
+                let count = p.count.map(|n| trn!("{n} song" | "{n} songs" % n));
+                ("Playlist", by, count.unwrap_or_default(), Frame::Square)
+            }
+        }
+        HomeItem::Track(t) => (
+            "Song",
+            plain(&data::artists(&t.artists)).into_owned(),
+            String::new(),
+            Frame::Square,
+        ),
+    };
+    Face {
+        name,
+        kind: s.tr(kind),
+        by,
+        end,
+        frame,
+    }
+}
+
+fn art(s: &State, item: &HomeItem, side: f32, frame: Frame) -> El {
+    crate::home::artwork(s, item, side).radius(frame.corner(side))
+}
+
+/// Whether what plays was started from this card.
+fn now(s: &State, item: &HomeItem) -> Now {
+    let Some(player) = s.player.as_deref() else {
+        return Now::No;
+    };
+    let here = match (&player.queue.playing_from.page, item) {
+        (Some(Place::Album(id)), HomeItem::Album(a)) => *id == a.id,
+        (Some(Place::Artist(id)), HomeItem::Artist(a)) => *id == a.id,
+        (Some(Place::Playlist(id)), HomeItem::Playlist(p)) => *id == p.id,
+        _ => false,
+    };
+    match (here && player.current.is_some(), player.playing) {
+        (true, true) => Now::Playing,
+        (true, false) => Now::Paused,
+        _ => Now::No,
+    }
+}
+
+fn card(s: &State, m: &Measure, item: &HomeItem, group: usize, slot: usize, index: usize) -> El {
+    let look = &s.look;
+    let pick = Pick {
+        generation: s.browse.generation,
+        revision: s.browse.order.revision,
+        group,
+        index,
+    };
+    let of = face(s, item);
+    let now = now(s, item);
+    let key = card_key(item);
+    let menu = move |s: &mut State| pick.activate(s, Action::Menu);
+    let plays = !s.following();
+    let say = Say::new(&key, &of.name);
+    let base = if m.list {
+        line_of(s, m, item, &of, now, pick, target(look, say, true))
+    } else {
+        cover_of(s, m, item, &of, now, pick, say)
+    };
+    let base = base
+        .on_focus_change(move |s: &mut State, on, tx| {
+            if on {
+                s.browse.shelf.at = Some((group, slot));
+            }
+            tx.live_only();
+        })
+        .on_key_preview(move |s: &mut State, event: &KeyEvent, _: &mut Tx| {
+            let play = plays && event.key == Key::Enter && event.mods.cmd;
+            if play {
+                pick.activate(s, Action::Cover);
+            }
+            play
+        })
+        .on_secondary_press(crate::menus::opener::secondary(menu))
+        .on_press(move |s: &mut State| pick.activate(s, Action::Play));
+    super::super::watch_card(s, base, item)
+}
+
+fn cover_of(
+    s: &State,
+    m: &Measure,
+    item: &HomeItem,
+    of: &Face,
+    now: Now,
+    pick: Pick,
+    say: Say<'_>,
+) -> El {
+    let side = m.card;
+    let name = s.tr("Play {}").replace("{}", &of.name);
+    let key = format!("play-{}", say.key);
+    let menu = move |s: &mut State| pick.activate(s, Action::Menu);
+    let play = (!s.following()).then(|| {
+        list::card_play(Say::new(&key, &name), side)
+            .on_press(move |s: &mut State| pick.activate(s, Action::Cover))
+            .on_secondary_press(crate::menus::opener::secondary(menu))
+    });
+    let more = list::card_more(Say::new(&format!("more-{}", say.key), &s.tr("More")), side)
+        .on_press(crate::menus::opener::button(menu));
+    // An album ends its line with the year. The others say it in one.
+    let album = matches!(item, HomeItem::Album(_));
+    let by = if album {
+        of.by.clone()
+    } else {
+        let said: Vec<_> = [of.by.as_str(), of.end.as_str()]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect();
+        if said.is_empty() {
+            of.kind.clone()
+        } else {
+            said.join(", ")
+        }
+    };
+    let card = Card {
+        side,
+        frame: of.frame,
+        now,
+        by: &by,
+        end: if album { &of.end } else { "" },
+        short: s.browse.tab == Tab::Artists,
+    };
+    let cover = art(s, item, side, of.frame);
+    list::card(&s.look, say, card, cover, play, more)
+}
+
+fn line_of(
+    s: &State,
+    m: &Measure,
+    item: &HomeItem,
+    of: &Face,
+    now: Now,
+    pick: Pick,
+    base: El,
+) -> El {
+    let look = &s.look;
+    let key = card_key(item);
+    let response = motion::fade(motion::HOVER);
+    let mut cover = el().size(40., 40.).child(art(s, item, 40., of.frame));
+    if !s.following() {
+        let name = s.tr("Play {}").replace("{}", &of.name);
+        cover = cover.child(
+            list::over(
+                Say::new(&format!("play-{key}"), &name),
+                40.,
+                Color::BLACK.alpha(0.66),
+                Color::WHITE,
+                Glyph::Play,
+            )
+            .absolute(0., 0.)
+            .radius(of.frame.corner(40.))
+            .group_opacity(0., 1.)
+            .on_press(move |s: &mut State| pick.activate(s, Action::Cover)),
+        );
+    }
+    let under = if of.by.is_empty() {
+        of.kind.clone()
+    } else {
+        format!("{}, {}", of.kind, of.by)
+    };
+    let words = col()
+        .grow(1.)
+        .min_w(0.)
+        .child(
+            say(&of.name, Type::RowTitle, look.ink)
+                .help_when_truncated(&of.name)
+                .a11y_hidden(),
+        )
+        .child(say(&under, Type::SecondLine, look.ink2).a11y_hidden());
+    let more = s.tr("More");
+    let end = el()
+        .size(96., 32.)
+        .child(
+            row()
+                .absolute(0., 0.)
+                .size(96., 32.)
+                .center_y()
+                .justify_end()
+                .child(say(&of.end, Type::SecondLine, look.ink2).a11y_hidden())
+                .group_opacity(1., 0.),
+        )
+        .child(
+            list::over(
+                Say::new(&format!("more-{key}"), &more),
+                32.,
+                Color::TRANSPARENT,
+                look.ink,
+                Glyph::More,
+            )
+            .absolute(64., 0.)
+            .group_opacity(0., 1.)
+            .on_press(crate::menus::opener::button(move |s| {
+                pick.activate(s, Action::Menu)
+            })),
+        );
+    base.hover_group()
+        .hover_motion(response, response)
+        .w(m.grid + 2. * space::ROW_REACH)
+        .h(height::SONG)
+        .px(space::ROW_REACH)
+        .gap(12.)
+        .radius(radius::ROW)
+        .justify_start()
+        .hover(look.hover)
+        .child(dot(look, now).absolute(1., 25.))
+        .child(cover)
+        .child(words)
+        .child(end)
+}
+
+/// The group with the albums, where the page shows the one saved last.
+fn albums(s: &State) -> Option<usize> {
+    match s.browse.tab {
+        Tab::All => Some(ALBUMS),
+        Tab::Albums => Some(0),
+        _ => None,
+    }
+}
+
+/// Whether there is an album saved last, or one may still come.
+fn lead(s: &State) -> bool {
+    let b = &s.browse;
+    albums(s).is_some_and(|group| match b.content.groups.get(group) {
+        Some(g) => g.rows.len() != 0 || g.fill == Fill::Waiting,
+        None => b.task.is_some(),
+    })
+}
+
+/// Albums in the order they were saved, whatever the shelf is sorted by.
+fn saved(s: &State, nth: usize) -> Option<(&HomeItem, Pick)> {
+    let group = albums(s)?;
+    let Rows::Cards(items) = &s.browse.content.groups.get(group)?.rows else {
+        return None;
+    };
+    let pick = Pick {
+        generation: s.browse.generation,
+        revision: s.browse.order.revision,
+        group,
+        index: nth,
+    };
+    Some((items.get(nth)?, pick))
+}
+
+fn opens(s: &State, key: &str, of: &Face, pick: Pick) -> El {
+    let menu = move |s: &mut State| pick.activate(s, Action::Menu);
+    target(&s.look, Say::new(key, &of.name), false)
+        .on_secondary_press(crate::menus::opener::secondary(menu))
+        .on_press(move |s: &mut State| pick.activate(s, Action::Play))
+}
+
+fn play_big(s: &State, of: &Face, side: f32, pick: Pick, solid: (Color, Color)) -> El {
+    let name = s.tr("Play {}").replace("{}", &of.name);
+    let base = target(&s.look, Say::new("last-added-play", &name), false)
+        .size(side, side)
+        .radius(side * 0.5)
+        .fill(solid.0)
+        .child(Glyph::Play.el((side * 0.46).round(), solid.1));
+    felt(base, 0.96)
+        .help(&name)
+        .on_press(move |s: &mut State| pick.activate(s, Action::Cover))
+}
+
+fn aside(s: &State, m: &Measure) -> El {
+    let look = &s.look;
+    let most = if s.browse.shelf.room.get().window.0 >= 1920. {
+        440.
+    } else {
+        360.
+    };
+    let page = m.tall - crate::chrome::HEIGHT;
+    let foot = m.class.foot();
+    let side = m.aside.min(most).min(page - foot - 330.).max(120.).floor();
+    let left = page - foot - 24. - (TITLE + UNDER_TOOLS) - (32. + side + 78.);
+    let more = (left / height::SONG).floor().clamp(0., 5.) as usize;
+    let title = s.tr("Last added album");
+    let mut base = col().key("library-last").w(m.aside).child(
+        row()
+            .w_full()
+            .h(TOOLS + UNDER_TOOLS)
+            .pb(UNDER_TOOLS)
+            .center_y()
+            .child(
+                say(&title, Type::Section, look.ink)
+                    .role("heading")
+                    .label(title.as_str()),
+            ),
+    );
+    let Some((item, pick)) = saved(s, 0) else {
+        return base.child(
+            el().size(side, side)
+                .radius(radius::cover(side))
+                .fill(look.still)
+                .a11y_hidden(),
+        );
+    };
+    let of = face(s, item);
+    let mut cover = el().size(side, side).child(
+        opens(s, "last-added", &of, pick)
+            .size(side, side)
+            .radius(radius::cover(side))
+            .child(art(s, item, side, of.frame)),
+    );
+    if !s.following() {
+        let (big, edge) = if side < 260. { (44., 10.) } else { (52., 14.) };
+        let at = side - big - edge;
+        let play = play_big(s, &of, big, pick, (Color::WHITE, list::black()));
+        cover = cover.child(play.absolute(at, at));
+    }
+    base = base.child(cover).child(
+        col()
+            .w(side)
+            .pt(14.)
+            .child(say(&of.name, Type::Section, look.ink).help_when_truncated(&of.name))
+            .child(
+                row()
+                    .w_full()
+                    .h(20.)
+                    .gap(8.)
+                    .center_y()
+                    .child(
+                        say(&of.by, Type::SecondLine, look.ink2)
+                            .grow(1.)
+                            .min_w(0.)
+                            .shrink(),
+                    )
+                    .child(say(&of.end, Type::SecondLine, look.ink3)),
+            ),
+    );
+    let mut next = col().pt(20.).w_full();
+    for i in 1..=more {
+        let Some((item, pick)) = saved(s, i) else {
+            break;
+        };
+        let of = face(s, item);
+        next = next.child(
+            opens(s, &format!("last-added-{i}"), &of, pick)
+                .w(m.aside + 2. * space::ROW_REACH)
+                .ml(-space::ROW_REACH)
+                .h(height::SONG)
+                .px(space::ROW_REACH)
+                .gap(12.)
+                .radius(radius::ROW)
+                .justify_start()
+                .hover(look.hover)
+                .child(art(s, item, 40., of.frame))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .child(say(&of.name, Type::RowTitle, look.ink).a11y_hidden())
+                        .child(say(&of.by, Type::SecondLine, look.ink2).a11y_hidden()),
+                ),
+        );
+    }
+    base.child(next)
+}
+
+/// The same as one line, over the tools of a narrow window.
+fn line(s: &State, m: &Measure) -> El {
+    let look = &s.look;
+    let base = row().w(m.grid).h(LEAD).pb(12.).gap(16.).center_y();
+    let Some((item, pick)) = saved(s, 0) else {
+        return base.child(
+            el().size(56., 56.)
+                .radius(radius::cover(56.))
+                .fill(look.still)
+                .a11y_hidden(),
+        );
+    };
+    let of = face(s, item);
+    let label = s.tr("Last added album");
+    let words = col()
+        .grow(1.)
+        .min_w(0.)
+        .child(say(&label, Type::Label, look.ink2))
+        .child(say(&of.name, Type::BarTitle, look.ink).help_when_truncated(&of.name))
+        .child(say(&of.by, Type::SecondLine, look.ink2));
+    let open = opens(s, "last-added", &of, pick)
+        .grow(1.)
+        .min_w(0.)
+        .h(60.)
+        .gap(16.)
+        .radius(radius::ROW)
+        .justify_start()
+        .child(art(s, item, 56., of.frame))
+        .child(words);
+    let base = base.child(open);
+    if s.following() {
+        return base;
+    }
+    base.child(play_big(s, &of, 44., pick, (look.solid, look.on_solid)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid is the one of the board at each of its widths, and it is the
+    /// same whether the song is beside it or not.
+    #[test]
+    fn the_shelf_keeps_its_columns_when_the_song_opens() {
+        for (window, tall, rail, columns) in [
+            (480., 800., 0., [4, 3, 2]),
+            (860., 700., 72., [4, 3, 2]),
+            (1100., 760., 72., [5, 4, 3]),
+            (1568., 980., 240., [6, 5, 4]),
+            (2560., 1400., 240., [14, 11, 8]),
+        ] {
+            let class = Class::of(window);
+            let right = class.song(window);
+            let closed = if class == Class::Wide { 240. } else { rail };
+            let sizes = [CardSize::Compact, CardSize::Standard, CardSize::Large];
+            for (size, cols) in sizes.into_iter().zip(columns) {
+                let at = |width: f32| {
+                    let room = Room {
+                        window: (window, tall),
+                        width,
+                        rail,
+                        right,
+                    };
+                    Measure::new(room, class, Tab::Albums, Some(size), true)
+                };
+                let alone = at(window - closed - 2. * class.inset());
+                assert_eq!(alone.cols, cols, "{window} {size:?}");
+                if class != Class::Narrow {
+                    let beside = at(window - rail - right - 2. * class.inset());
+                    assert_eq!(
+                        (beside.grid, beside.cols, beside.card),
+                        (alone.grid, alone.cols, alone.card)
+                    );
+                    assert!(alone.aside >= 160. && beside.aside == 0., "{alone:?}");
+                }
+            }
+        }
+    }
+}

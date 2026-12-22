@@ -1,5 +1,7 @@
 //! Convert catalog replies once on the worker. Large track lists stay contiguous
 //! and are shared by the virtual rows, queue builder and playlist editor.
+use std::borrow::Cow;
+
 use featherplay_controller::link::{self, Link};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
 use featherplay_controller::stats::CountOf;
@@ -10,7 +12,7 @@ use featherplay_ytm::{
     ApiError, Artist, EntryId, HomeItem, Playlist, PlaylistSummary, ReleaseChoice, SearchFilter,
 };
 
-use super::{Detail, Discography, Request, Source, State, cache};
+use super::{Detail, Discography, Request, Source, State, Tab, cache};
 
 #[derive(Default)]
 pub(super) struct Content {
@@ -25,6 +27,8 @@ pub(super) struct Content {
     pub releases: Option<Box<ReleaseGrid>>,
     pub podcast: bool,
     pub partial: bool,
+    /// The Library's All: a group for each kind.
+    pub all: bool,
     pub dated: bool,
     pub cache: Option<cache::Pending>,
 }
@@ -41,10 +45,37 @@ pub(super) enum Toggle {
     Artist(ArtistId, bool),
 }
 
+/// How much of a list in All is there. The other pages read one list at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Fill {
+    #[default]
+    Ready,
+    Waiting,
+    Partial,
+}
+
 pub(super) struct Group {
     pub name: &'static str,
     pub rows: Rows,
     pub more: Option<Detail>,
+    pub fill: Fill,
+}
+
+impl Group {
+    pub(super) fn shelf(tab: Tab, rows: Rows, fill: Fill) -> Self {
+        let name = match tab {
+            Tab::Playlists => "Playlists",
+            Tab::Albums => "Albums",
+            Tab::Artists => "Artists",
+            _ => "Podcasts",
+        };
+        Self {
+            name,
+            rows,
+            more: None,
+            fill,
+        }
+    }
 }
 
 pub(super) enum Rows {
@@ -75,9 +106,24 @@ impl Rows {
             Self::Playlist(p) => {
                 playlist_tools::visible_order(&p.tracks, &p.added, query, sort, dir)
             }
-            Self::Tracks(v) => library_order(v.iter().map(Track::display_title), query, sort, dir),
+            Self::Tracks(v) => {
+                let entry = |t| Entry {
+                    title: Track::display_title(t),
+                    by: artists(&t.artists).into(),
+                    year: 0,
+                };
+                library_order(v.iter().map(entry), query, sort, dir)
+            }
             Self::Cards(items) => {
-                let mut indices = library_order(items.iter().map(card_name), query, sort, dir);
+                let entry = |item| {
+                    let (by, year) = credits(item);
+                    Entry {
+                        title: card_name(item).into(),
+                        by: by.into(),
+                        year,
+                    }
+                };
+                let mut indices = library_order(items.iter().map(entry), query, sort, dir);
                 if sort != PlaylistSort::Custom {
                     // Sorting the shows must leave the account feeds at the front.
                     indices.sort_by_key(|&i| match &items[i] {
@@ -91,31 +137,77 @@ impl Rows {
     }
 }
 
-// Library matches the displayed title only. A playlist's Find also searches
-// the credits and album, and uses the controller's multi-word matcher above.
-fn library_order<T: AsRef<str>>(
-    titles: impl Iterator<Item = T>,
+struct Entry<'a> {
+    title: Cow<'a, str>,
+    by: Cow<'a, str>,
+    year: u32,
+}
+
+/// Whom a card is by, and its year.
+fn credits(item: &HomeItem) -> (String, u32) {
+    match item {
+        HomeItem::Album(a) => {
+            let year = a.year.as_deref().and_then(|y| y.parse().ok());
+            (artists(&a.artists), year.unwrap_or_default())
+        }
+        HomeItem::Playlist(p) => (p.author.clone().unwrap_or_default(), 0),
+        HomeItem::Artist(_) => (String::new(), 0),
+        HomeItem::Track(t) => (artists(&t.artists), 0),
+    }
+}
+
+/// How well a title answers what was typed: it starts with it, one of its words
+/// does, or it is somewhere in it.
+fn rank(title: &str, query: &[char]) -> usize {
+    let title: Vec<char> = folded(title).collect();
+    let mut starts = title
+        .windows(query.len())
+        .enumerate()
+        .filter(|(_, part)| *part == query)
+        .map(|(i, _)| i);
+    match starts.next() {
+        Some(0) => 0,
+        Some(i) if !title[i - 1].is_alphanumeric() => 1,
+        Some(_) if starts.any(|i| !title[i - 1].is_alphanumeric()) => 1,
+        _ => 2,
+    }
+}
+
+// A playlist's Find also searches the album, and uses the controller's
+// multi-word matcher above.
+fn library_order<'a>(
+    entries: impl Iterator<Item = Entry<'a>>,
     query: &str,
     sort: PlaylistSort,
     dir: SortDirection,
 ) -> Vec<usize> {
     let query: Vec<_> = folded(query).collect();
-    let matches = titles
+    let mut found: Vec<_> = entries
         .enumerate()
-        .filter(|(_, name)| holds(name.as_ref(), &query));
-    if sort == PlaylistSort::Custom {
-        return matches.map(|(i, _)| i).collect();
+        .filter(|(_, e)| holds(&e.title, &query) || holds(&e.by, &query))
+        .collect();
+    let by_title = |a: &Entry, b: &Entry| folded(&a.title).cmp(folded(&b.title));
+    if sort != PlaylistSort::Custom {
+        found.sort_by(|(_, a), (_, b)| {
+            let order = match sort {
+                PlaylistSort::Artist => folded(&a.by)
+                    .cmp(folded(&b.by))
+                    .then_with(|| by_title(a, b)),
+                // The service gives no dates. What can be dated is the album.
+                PlaylistSort::DateAdded => b.year.cmp(&a.year).then_with(|| by_title(a, b)),
+                _ => by_title(a, b),
+            };
+            if dir == SortDirection::Descending {
+                order.reverse()
+            } else {
+                order
+            }
+        });
     }
-    let mut matched: Vec<_> = matches.collect();
-    matched.sort_by(|(_, a), (_, b)| {
-        let by_name = folded(a.as_ref()).cmp(folded(b.as_ref()));
-        if dir == SortDirection::Descending {
-            by_name.reverse()
-        } else {
-            by_name
-        }
-    });
-    matched.into_iter().map(|(i, _)| i).collect()
+    if !query.is_empty() {
+        found.sort_by_cached_key(|(_, e)| rank(&e.title, &query));
+    }
+    found.into_iter().map(|(i, _)| i).collect()
 }
 
 pub(super) fn card_name(item: &HomeItem) -> &str {
@@ -209,6 +301,7 @@ impl Content {
                 name: "",
                 rows,
                 more: None,
+                fill: Fill::Ready,
             }],
             ..Self::default()
         }
@@ -305,7 +398,12 @@ impl Content {
         let mut groups = Vec::new();
         let mut add = |name, rows: Rows, more: Option<Detail>| {
             if rows.len() != 0 || more.is_some() {
-                groups.push(Group { name, rows, more });
+                groups.push(Group {
+                    name,
+                    rows,
+                    more,
+                    fill: Fill::Ready,
+                });
             }
         };
         add(

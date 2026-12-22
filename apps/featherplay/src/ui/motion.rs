@@ -13,12 +13,12 @@ pub const HOVER: Curve = Curve::linear(0.1);
 pub const FAST: Curve = Curve::tween(0.14, EASE_OUT);
 pub const REDUCED_FAST: Curve = Curve::tween(0.1, EASE_OUT);
 pub const MORPH: Spring = Spring::new(0.24, 0.25);
-/// The knob of a switch, from one end to the other.
+/// Play's circle becoming a square.
 #[allow(dead_code, reason = "the screens take it as they are rebuilt")]
 pub(crate) const SLIDE: Curve = Curve::tween(0.18, EASE_OUT);
-/// The colours of a switch, done when its knob is.
+/// The knob of a switch and its ground, and an arrow that turns round.
 #[allow(dead_code, reason = "the screens take it as they are rebuilt")]
-pub(crate) const TURN: Spring = Spring::new(0.12, 0.);
+pub(crate) const TURN: Spring = Spring::from_omega_zeta(speed::MARK, 1.);
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
 const PRESS: Curve = Curve::tween(0.1, EASE_OUT);
 const RELEASE: Spring = Spring::new(0.32, 0.2);
@@ -63,6 +63,22 @@ fn shown(
 /// offset on its own curves. Its place in the layout still changes at once.
 pub(crate) fn moves(name: &'static str, el: El) -> El {
     named(name, el).frame_motion(Anim::INSTANT)
+}
+
+/// The ground of the chosen one of a row goes from the last one to the next,
+/// its left edge and its width together, and on from where it is when that
+/// changes again.
+pub(crate) fn mark(ground: El, reduced: bool) -> El {
+    let ground = named("mark", ground);
+    if reduced {
+        return ground.frame_motion(Anim::INSTANT);
+    }
+    ground.frame_motion(TURN)
+}
+
+/// The name on that ground changes its ink with it.
+pub(crate) fn ink(name: El, reduced: bool) -> El {
+    name.motion(if reduced { Spring::NONE } else { TURN })
 }
 
 /// A menu or a small panel beside its button.

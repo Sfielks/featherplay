@@ -187,10 +187,9 @@ pub(super) fn card_size(size: CardSize, width: f32) -> (f32, f32) {
 
 pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) -> El {
     let generation = s.browse.generation;
-    let compact = !tracks && s.library() == crate::Page::Library && s.settings.library_list_view;
     // Rune rebuilds mounted cells on hover changes. Changing the key
     // version as well would make it check every offscreen row.
-    let version = (generation, s.browse.order.revision, compact);
+    let version = (generation, s.browse.order.revision);
     let list = col().w_full().key(format!("browse-group-{group}"));
     // An index into the unfiltered data is stable for the whole generation,
     // including duplicates. New pages only append to that underlying order.
@@ -218,9 +217,7 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
             index,
         };
         let item = match &g.rows {
-            Rows::Cards(items) => items
-                .get(index)
-                .map(|item| card(s, item, size, compact, pick)),
+            Rows::Cards(items) => items.get(index).map(|item| card(s, item, size, pick)),
             rows => rows
                 .tracks()
                 .and_then(|v| v.get(index))
@@ -232,7 +229,7 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
             _ => item,
         }
     };
-    if tracks || compact {
+    if tracks {
         let list = list
             .growth(GrowthSpec::default())
             .virtual_rows(
@@ -245,8 +242,7 @@ pub(super) fn list(s: &State, group: usize, n: usize, tracks: bool, width: f32) 
             .virtual_rows_append_only();
         // The first track group is the list itself or the artist's top
         // songs. Video and live shelves still respond to individual hovers.
-        if tracks
-            && group == 0
+        if group == 0
             && !matches!(
                 s.browse.content.groups[group].name,
                 "Videos" | "Live performances"
@@ -278,7 +274,7 @@ fn grouped_hit(t: &Theme, id: &str, label: &str) -> El {
     }
 }
 
-fn card(s: &State, item: &HomeItem, size: f32, compact: bool, pick: Pick) -> El {
+fn card(s: &State, item: &HomeItem, size: f32, pick: Pick) -> El {
     let t = &s.theme;
     let (image, caption) = match item {
         HomeItem::Album(a) => (
@@ -315,40 +311,20 @@ fn card(s: &State, item: &HomeItem, size: f32, compact: bool, pick: Pick) -> El 
         .help(name.as_ref())
         .on_secondary_press(crate::menus::opener::secondary(menu))
         .on_press(move |s: &mut State| pick.activate(s, Action::Play));
-    let mut button = if compact {
-        button
-            .w_full()
-            .h(ROW)
-            .px(8.)
-            .gap(12.)
-            .center_y()
-            .child(image)
-            .child(details.min_w(0.).grow(1.))
-    } else {
-        button
-            .size(size, size + 58.)
-            .center()
-            .child(col().w(size).gap(3.).child(image).child(details.w_full()))
-    };
+    let mut button = button
+        .size(size, size + 58.)
+        .center()
+        .child(col().w(size).gap(3.).child(image).child(details.w_full()));
     if !s.following() {
-        let (x, y) = if compact {
-            (8., 8.)
-        } else {
-            (size - 48., size - 42.)
-        };
         let play = s.tr("Play {}").replace("{}", &name);
         let play_key = format!("browse-card-play-{}-{}", pick.group, pick.index);
         button = button.child(
             hit(t, &play_key, &play)
                 .on_secondary_press(crate::menus::opener::secondary(menu))
-                .absolute(x, y)
+                .absolute(size - 48., size - 42.)
                 .size(40., 40.)
                 .center()
-                .radius(if compact && !matches!(item, HomeItem::Artist(_)) {
-                    6.
-                } else {
-                    20.
-                })
+                .radius(20.)
                 .fill(Color::BLACK.alpha(0.7))
                 .group_opacity(0., 1.)
                 .child(Icon::Play.element(22., Color::WHITE))

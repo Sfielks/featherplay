@@ -1,8 +1,7 @@
-use featherplay_controller::controller::{AccountAction, Action as PlayerAction, Change};
+use featherplay_controller::controller::Action as PlayerAction;
 use featherplay_controller::link::{self, Link};
 use featherplay_core::text::plain;
 use featherplay_core::{tr, trn};
-use featherplay_store::CardSize;
 use rune::{
     Align, Color, Cursor, Cx, El, Family, Key, KeyEvent, SelectionStyle, TextStyle, Tx, col, el,
     row, text_input,
@@ -10,16 +9,19 @@ use rune::{
 
 use super::data::Toggle;
 use super::{
-    Action, ApiError, Detail, Page, Pick, PlaylistSort, SearchFilter, SortDirection, Source, State,
-    Tab, enter, open, playlist, refresh, rows,
+    Action, ApiError, Detail, Open, Page, Pick, PlaylistSort, SearchFilter, SortDirection, Source,
+    State, Tab, data, enter, open, playlist, refresh, rows,
 };
 use crate::menus;
-use crate::ui::{
-    Icon, body, button, chip, hit, icon_button, motion, muted, scroll, section, title,
-};
+use crate::ui::{Icon, body, button, chip, icon_button, motion, muted, scroll, section, title};
 
 mod collection;
+mod coming;
+mod library;
 mod sort;
+pub(super) use coming::poll as poll_coming;
+pub(super) use library::sorts;
+pub(crate) use library::{Room, Shelf};
 pub(crate) use sort::close as close_sort;
 
 fn empty_groups(s: &State) -> bool {
@@ -40,14 +42,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> E
     let t = &s.theme;
     let mut page = col().w_full().grow(1.).min_h(0.);
     match s.library() {
-        Page::Library => {
-            page = page.pt(22.).child(title(t, &s.tr("Library"), 40.).h(48.));
-            if can_find(s) {
-                page = page
-                    .child(library_tabs(s, width).pt(16.))
-                    .child(find(s, width).pt(8.));
-            }
-        }
+        Page::Library => return library::view(s, width, gutter),
         Page::Search => {
             page = page.pt(22.);
             let Some((query, filter)) = &b.search else {
@@ -80,7 +75,7 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> E
         _ => {}
     }
     page = page.child(results(s, width, gutter));
-    if b.order.sort_open && can_find(s) {
+    if b.order.open == Some(Open::Sort) && can_find(s) {
         page = page.portal("home-popup", sort::menu(s));
     }
     page
@@ -135,10 +130,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         .px(gutter)
         .pb(14. + underlap)
         .gap(if collection { 16. } else { 14. });
-    if s.library() == Page::Library {
-        let grid = !matches!(b.tab, Tab::Liked | Tab::Songs) && !s.settings.library_list_view;
-        page = page.mt(8.).pt(if grid { 24. } else { 16. });
-    } else if s.library() == Page::Search {
+    if s.library() == Page::Search {
         page = page.pt(16.);
     }
     if s.library() == Page::List {
@@ -197,10 +189,10 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
     }
 
     if b.task.is_some() {
-        if empty_groups(s) && matches!(s.library(), Page::Search | Page::Library) {
+        if empty_groups(s) && s.library() == Page::Search {
             return page.child(loading(s, width));
         }
-        if s.library() != Page::Library && (!collection || empty_groups(s)) {
+        if !collection || empty_groups(s) {
             page = page.child(muted(t, &s.tr("Loading")));
         }
     } else if b.error.is_some() || data.partial {
@@ -235,7 +227,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         page = page.child(find(s, width));
     }
     if b.order.shown.as_ref().is_some_and(Vec::is_empty) {
-        if s.library() == Page::List {
+        {
             let message = if data.podcast {
                 tr!("No episodes match “{}”", plain(&b.order.find.text))
             } else {
@@ -248,7 +240,6 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
                     .help_when_truncated(&message),
             );
         }
-        return page.child(muted(t, &s.tr("No matches")));
     }
     for (i, g) in data.groups.iter().enumerate() {
         let n = b
@@ -289,11 +280,7 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
             page = page.child(bar);
         }
         if n != 0 {
-            let inset = if tracks || s.library() == Page::Library && s.settings.library_list_view {
-                8.
-            } else {
-                0.
-            };
+            let inset = if tracks { 8. } else { 0. };
             let span = width + 2. * inset;
             page = page.child(rows::list(s, i, n, tracks, span).w(span).mx(-inset));
         }
@@ -429,17 +416,13 @@ fn toggle_saved(s: &mut State, generation: u64) {
 fn loading(s: &State, width: f32) -> El {
     let placeholder = |w, h| el().size(w, h).radius(5.).fill(s.theme.raised);
     let mut list = col().w_full().role("status").label(s.tr("Loading"));
-    let grid = if s.library() == Page::Search {
-        matches!(
-            s.browse.search,
-            Some((
-                _,
-                SearchFilter::Albums | SearchFilter::Artists | SearchFilter::Playlists
-            ))
-        )
-    } else {
-        !matches!(s.browse.tab, Tab::Liked | Tab::Songs) && !s.settings.library_list_view
-    };
+    let grid = matches!(
+        s.browse.search,
+        Some((
+            _,
+            SearchFilter::Albums | SearchFilter::Artists | SearchFilter::Playlists
+        ))
+    );
     if grid {
         let (size, gap) = rows::card_size(s.settings.card_size, width);
         let mut cards = row().gap(gap).a11y_hidden();
@@ -478,50 +461,6 @@ fn tabs() -> El {
     row().w_full().flex_wrap().center_y().gap(8.)
 }
 
-fn library_tabs(s: &State, width: f32) -> El {
-    let gap = if width < 480. { 4. } else { 8. };
-    let mut bar = row().w_full().center_y().gap(gap);
-    let new_playlist = s.signed_in && s.browse.tab == Tab::Playlists;
-    let compact = width < 580.;
-    let room = width
-        - if new_playlist {
-            if compact { 44. } else { 160. }
-        } else {
-            0.
-        };
-    let pad = ((room - 272. - 5. * gap) / 12.).clamp(gap, 18.);
-    for (tab, label, id) in [
-        (Tab::Liked, "Liked", "library-liked"),
-        (Tab::Songs, "Songs", "library-songs"),
-        (Tab::Playlists, "Playlists", "library-playlists"),
-        (Tab::Albums, "Albums", "library-albums"),
-        (Tab::Artists, "Artists", "library-artists"),
-        (Tab::Podcasts, "Podcasts", "library-podcasts"),
-    ] {
-        bar = bar.child(
-            chip(&s.theme, id, &s.tr(label), tab == s.browse.tab, pad)
-                .min_w(0.)
-                .on_press(move |s: &mut State| super::select_library(s, tab)),
-        );
-    }
-    if new_playlist {
-        let label = s.tr("New playlist");
-        let create = if compact {
-            icon_button(&s.theme, "library-create", &label, Icon::Plus, true)
-                .size(36., 36.)
-                .radius(18.)
-        } else {
-            collection::pill(&s.theme, "library-create", &label, Icon::Plus, false)
-                .h(36.)
-                .radius(18.)
-        };
-        bar = bar
-            .child(el().grow(1.))
-            .child(create.on_press(crate::playlists::create));
-    }
-    bar
-}
-
 fn search_tabs(s: &State, selected: SearchFilter) -> El {
     let mut bar = tabs();
     for (filter, label, id) in [
@@ -550,125 +489,13 @@ fn clear_filter(s: &mut State, tx: &mut Tx) {
     tx.focus("browse-find", false);
 }
 
-fn pick_view(s: &mut State, size: Option<CardSize>) {
-    if let Some(size) = size
-        && s.settings.card_size != size
-    {
-        if !s.send(PlayerAction::Account(AccountAction::Set(Change::CardSize(
-            size,
-        )))) {
-            return;
-        }
-        s.settings.card_size = size;
-    }
-    let list = size.is_none();
-    if list != s.settings.library_list_view
-        && s.send(PlayerAction::Account(AccountAction::Set(
-            Change::LibraryListView(list),
-        )))
-    {
-        s.settings.library_list_view = list;
-    }
-}
-
-fn card_view(s: &State) -> El {
-    const VIEWS: [(Option<CardSize>, &str); 4] = [
-        (None, /* tr */ "List"),
-        (Some(CardSize::Compact), /* tr */ "Compact"),
-        (Some(CardSize::Standard), "Standard"),
-        (Some(CardSize::Large), "Large"),
-    ];
-    static GLYPHS: [rune::Icon; 4] = [
-        rune::Icon {
-            name: "featherplay-list-rows",
-            view: 24.,
-            body: r#"<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 4.5 H8 A1.5 1.5 0 0 1 9.5 6 V8 A1.5 1.5 0 0 1 8 9.5 H6 A1.5 1.5 0 0 1 4.5 8 V6 A1.5 1.5 0 0 1 6 4.5 Z M12.5 7 H19.5 M6 14.5 H8 A1.5 1.5 0 0 1 9.5 16 V18 A1.5 1.5 0 0 1 8 19.5 H6 A1.5 1.5 0 0 1 4.5 18 V16 A1.5 1.5 0 0 1 6 14.5 Z M12.5 17 H19.5"/>"#,
-        },
-        rune::Icon {
-            name: "featherplay-grid-compact",
-            view: 24.,
-            body: r#"<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 4.5 H18 A1.5 1.5 0 0 1 19.5 6 V18 A1.5 1.5 0 0 1 18 19.5 H6 A1.5 1.5 0 0 1 4.5 18 V6 A1.5 1.5 0 0 1 6 4.5 Z M9.5 4.5 V19.5 M14.5 4.5 V19.5 M4.5 9.5 H19.5 M4.5 14.5 H19.5"/>"#,
-        },
-        rune::Icon {
-            name: "featherplay-grid-standard",
-            view: 24.,
-            body: r#"<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 4.5 H18 A1.5 1.5 0 0 1 19.5 6 V18 A1.5 1.5 0 0 1 18 19.5 H6 A1.5 1.5 0 0 1 4.5 18 V6 A1.5 1.5 0 0 1 6 4.5 Z M12 4.5 V19.5 M4.5 12 H19.5"/>"#,
-        },
-        rune::Icon {
-            name: "featherplay-grid-large",
-            view: 24.,
-            body: r#"<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M6 4.5 H18 A1.5 1.5 0 0 1 19.5 6 V18 A1.5 1.5 0 0 1 18 19.5 H6 A1.5 1.5 0 0 1 4.5 18 V6 A1.5 1.5 0 0 1 6 4.5 Z M12 4.5 V19.5"/>"#,
-        },
-    ];
-    let t = &s.theme;
-    let active = (!s.settings.library_list_view).then_some(s.settings.card_size);
-    let at = VIEWS.iter().position(|v| v.0 == active).unwrap_or_default();
-    let mut bar = row()
-        .size(140., 36.)
-        .padding(3.)
-        .gap(2.)
-        .radius(18.)
-        .fill(Color::BLACK.alpha(if t.dark { 0.22 } else { 0.047 }))
-        .border(1., t.border)
-        .role("tablist")
-        .focus_group()
-        .focus_group_axis(rune::FocusGroupAxis::Horizontal)
-        .focus_group_active(format!("library-view-{}", VIEWS[at].1))
-        .on_focus_group_move(|s: &mut State, moved, _| {
-            if let Some(&(size, _)) = VIEWS.get(moved.index) {
-                pick_view(s, size);
-            }
-        })
-        .child(motion::moves(
-            "library view",
-            el().key("library-view-pill")
-                .absolute(3., 3.)
-                .size(32., 30.)
-                .radius(15.)
-                .fill(if t.themed {
-                    t.active
-                } else {
-                    Color::WHITE.alpha(if t.dark { 0.14 } else { 1. })
-                })
-                .border(1., t.overlay(0.11, 0.078))
-                .offset(at as f32 * 34., 0.)
-                .offset_motion(rune::Curve::tween(
-                    0.24,
-                    rune::Easing::cubic(0.22, 1.25, 0.36, 1.),
-                ))
-                .a11y_hidden(),
-        ));
-    for (i, (size, label)) in VIEWS.iter().copied().enumerate() {
-        let name = s.tr(label);
-        let ink = if i == at { t.text } else { t.dim };
-        bar = bar.child(
-            motion::press(hit(t, &format!("library-view-{label}"), &name), 0.96)
-                .size(32., 30.)
-                .role("tab")
-                .center()
-                .radius(15.)
-                .help(t.tooltip(&name))
-                .a11y_selected(i == at)
-                .child(rune::icon(&GLYPHS[i], 16.).color(ink))
-                .on_press(move |s: &mut State| pick_view(s, size)),
-        );
-    }
-    bar
-}
-
 fn find(s: &State, width: f32) -> El {
     let b = &s.browse;
     let t = &s.theme;
-    let label = s.tr(match s.library() {
-        Page::List if b.content.podcast => "Find an episode",
-        Page::List => "Find in playlist",
-        _ => match b.tab {
-            Tab::Liked | Tab::Songs => "Filter songs by title",
-            Tab::Albums => "Filter albums by title",
-            Tab::Playlists => "Filter playlists by title",
-            Tab::Artists => "Filter artists by name",
-            Tab::Podcasts => "Filter podcasts by title",
-        },
+    let label = s.tr(if b.content.podcast {
+        "Find an episode"
+    } else {
+        "Find in playlist"
     });
     let style = TextStyle::new(14., 400.)
         .family(Family::Named(if cfg!(windows) {
@@ -772,8 +599,7 @@ fn find(s: &State, width: f32) -> El {
         .child(glyph)
         .child(field);
     if !b.order.find.text.is_empty() {
-        if s.library() == Page::List
-            && let Some(indices) = &b.order.shown
+        if let Some(indices) = &b.order.shown
             && let Some(group) = b.content.groups.first()
         {
             input = input.child(muted(t, &tr!("{} of {}", indices.len(), group.rows.len())));
@@ -786,26 +612,25 @@ fn find(s: &State, width: f32) -> El {
                 .on_press(clear_filter),
         );
     }
-    let cards = s.library() == Page::Library && !matches!(b.tab, Tab::Liked | Tab::Songs);
-    let mut bar = row()
+    row()
         .w_full()
         .center_y()
         .gap(8.)
         .child(input)
-        .child(sort::button(s, width - if cards { 148. } else { 0. }));
-    if cards {
-        bar = bar.child(card_view(s));
+        .child(sort::button(s, width))
+}
+
+fn retry(s: &mut State) {
+    if matches!(s.browse.source.as_deref(), Some(Source::Unreachable)) {
+        s.send(PlayerAction::Reconnect);
     }
-    bar
+    refresh(s);
 }
 
 fn failure(s: &State) -> El {
     let t = &s.theme;
     let error = s.browse.error.as_ref();
     let msg = match error {
-        Some(ApiError::SignInRequired) if s.library() == Page::Library => {
-            "Sign in to see your library"
-        }
         Some(ApiError::SignInRequired) => "Sign in to see this.",
         Some(ApiError::AuthExpired) => "Your session has ended. Sign in to see this.",
         Some(ApiError::NotFound) => "This isn't available.",
@@ -829,14 +654,7 @@ fn failure(s: &State) -> El {
                 .on_press(|s: &mut State| s.navigate(Page::Account)),
         );
     } else {
-        line = line.child(
-            button(t, "browse-retry", &s.tr("Try again"), false).on_press(|s: &mut State| {
-                if matches!(s.browse.source.as_deref(), Some(Source::Unreachable)) {
-                    s.send(PlayerAction::Reconnect);
-                }
-                refresh(s);
-            }),
-        );
+        line = line.child(button(t, "browse-retry", &s.tr("Try again"), false).on_press(retry));
     }
     line
 }
@@ -844,14 +662,6 @@ fn failure(s: &State) -> El {
 fn empty(s: &State) -> String {
     let b = &s.browse;
     s.tr(match s.library() {
-        Page::Library => match b.tab {
-            Tab::Songs => "Songs you save show up here",
-            Tab::Liked => "Songs you like show up here",
-            Tab::Albums => "Albums you save show up here",
-            Tab::Artists => "Artists you follow show up here",
-            Tab::Playlists => "No playlists yet",
-            Tab::Podcasts => "No saved podcasts yet",
-        },
         Page::Search => {
             if let Some((q, _)) = &b.search {
                 return tr!("No results for “{}”", q);

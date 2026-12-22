@@ -1,7 +1,7 @@
 //! A single sort control beside Find. The menu lives outside the scroll clip.
 use rune::{Align, El, FocusGroupAxis, Key, Side, icon};
 
-use super::{Page, PlaylistSort, SortDirection, State};
+use super::{Open, Page, PlaylistSort, SortDirection, State};
 use crate::ui::{Icon, face, hit, line, target};
 
 const ANCHOR: &str = "browse-sort";
@@ -16,30 +16,24 @@ fn choices(s: &State) -> &'static [Choice] {
         (Artist, Ascending, "Artist"),
         (DateAdded, Ascending, "Date added"),
     ];
-    if s.library() == Page::Library {
-        &[
-            (Custom, Ascending, "Default"),
-            (Title, Ascending, "A to Z"),
-            (Title, Descending, "Z to A"),
-        ]
-    } else if s.browse.content.dated {
+    if s.browse.content.dated {
         PLAYLIST
     } else {
         &PLAYLIST[..3]
     }
 }
 
-fn selected(s: &State, (sort, direction, _): Choice) -> bool {
+fn selected(s: &State, (sort, ..): Choice) -> bool {
     let order = &s.browse.order;
-    order.sort == sort && (s.library() != Page::Library || order.direction == direction)
+    order.sort == sort
 }
 
 pub(crate) fn close(s: &mut State) {
-    s.browse.order.sort_open = false;
+    s.browse.order.open = None;
 }
 
 fn open(s: &mut State) {
-    s.browse.order.sort_open = super::can_find(s);
+    s.browse.order.open = super::can_find(s).then_some(Open::Sort);
 }
 
 pub(super) fn button(s: &State, width: f32) -> El {
@@ -60,7 +54,7 @@ pub(super) fn button(s: &State, width: f32) -> El {
         name.push_str(" ↓");
     }
     let label = s.tr("Sort by");
-    let expanded = s.browse.order.sort_open;
+    let expanded = s.browse.order.open.is_some();
     let base = target(t, ANCHOR, &label)
         .role("combobox")
         .a11y_value(&name)
@@ -84,11 +78,7 @@ pub(super) fn button(s: &State, width: f32) -> El {
         false
     })
     .on_press(open);
-    let min_field = if s.library() == Page::Library {
-        220.
-    } else {
-        320.
-    };
+    let min_field = 320.;
     if width < min_field + 82. + name.chars().count() as f32 * 7. {
         button = button.w(36.).help(t.tooltip(&format!("{label} · {name}")));
     } else {
@@ -131,11 +121,7 @@ pub(super) fn menu(s: &State) -> El {
         .focus_group_wrap(true);
     for &choice @ (sort, direction, label) in choices(s) {
         let active = selected(s, choice);
-        let key = if s.library() == Page::Library {
-            format!("library-{sort:?}-{direction:?}")
-        } else {
-            format!("order-{sort:?}")
-        };
+        let key = format!("order-{sort:?}");
         let name = s.tr(label);
         let mut item = hit(t, &key, &name)
             .role("menuitem")
@@ -154,19 +140,17 @@ pub(super) fn menu(s: &State) -> El {
             item = item.child(Icon::Check.element(18., t.text));
         }
         panel = panel.child(item.on_press(move |s: &mut State| {
-            if s.browse.generation != generation || !s.browse.order.sort_open {
+            if s.browse.generation != generation || s.browse.order.open.is_none() {
                 return;
             }
             close(s);
-            let playlist = s.library() == Page::List;
             let order = &mut s.browse.order;
             // Rune also permits reversing a playlist order by picking it again.
-            order.direction =
-                if playlist && order.sort == sort && order.direction == SortDirection::Ascending {
-                    SortDirection::Descending
-                } else {
-                    direction
-                };
+            order.direction = if order.sort == sort && order.direction == SortDirection::Ascending {
+                SortDirection::Descending
+            } else {
+                direction
+            };
             order.sort = sort;
             super::reorder(s);
         }));
@@ -186,21 +170,21 @@ fn dismiss_and_pick_library_sort() {
     let (x, y) = rt.find("browse-sort-menu").unwrap();
     rt.wheel(x, y, -60.);
     rt.frame(0.);
-    assert!(rt.state.browse.order.sort_open);
+    assert!(rt.state.browse.order.open.is_some());
     rt.key(Key::Escape.into());
     rt.key_up(Key::Escape.into());
     rt.frame(1. / 60.);
     assert_eq!(rt.state.page, Page::Library);
-    assert!(!rt.state.browse.order.sort_open);
+    assert!(rt.state.browse.order.open.is_none());
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Custom);
     let (x, y) = rt.find("player-bar").unwrap();
     rt.click(ANCHOR);
     rt.wheel(x, y, -60.);
     rt.frame(0.);
-    assert!(!rt.state.browse.order.sort_open);
+    assert!(rt.state.browse.order.open.is_none());
     rt.click(ANCHOR);
     rt.click("library-Title-Descending");
-    assert!(!rt.state.browse.order.sort_open);
+    assert!(rt.state.browse.order.open.is_none());
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Title);
     assert_eq!(rt.state.browse.order.direction, SortDirection::Descending);
     assert!(rt.state.browse.order.shown.is_some());

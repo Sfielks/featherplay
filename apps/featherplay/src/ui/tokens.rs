@@ -38,7 +38,7 @@ pub(crate) mod height {
     /// The head of a list, which stays at the top.
     pub(crate) const LIST_HEAD: f32 = 52.;
     /// The words under a card.
-    pub(crate) const CARD_TEXT: f32 = 48.;
+    pub(crate) const CARD_TEXT: f32 = 52.;
     pub(crate) const SWITCH: (f32, f32) = (42., 24.);
 }
 

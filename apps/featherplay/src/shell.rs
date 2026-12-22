@@ -163,6 +163,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.hide_compact_queue();
         if s.library_live() && browse::can_find(s) {
             search::dismiss(s);
+            browse::open_find(s);
             tx.focus("browse-find", false);
             return true;
         }
@@ -287,79 +288,47 @@ struct Header {
     field: f32,
     field_width: f32,
     logo: Option<f32>,
-    /// All three as the sidebar folds.
-    places: Places,
-}
-
-#[derive(Clone, Copy)]
-struct Places {
-    left: f32,
-    logo: bool,
-    start: f32,
-}
-
-impl Places {
-    fn logo(self, fold: f32) -> f32 {
-        self.left + 14. + 12. * fold
-    }
-
-    fn lead(self, fold: f32) -> f32 {
-        self.left + if self.logo { 116. - 36. * fold } else { 12. }
-    }
-
-    fn field(self, fold: f32) -> f32 {
-        self.start + (self.lead(1.) + 164. - self.start) * fold
-    }
 }
 
 impl Header {
+    /// The same open and folded, so that nothing in it moves and a second press
+    /// finds the button.
     fn layout(
         width: f32,
         edge: f32,
         side: &sidebar::Layout,
-        gutter: f32,
         (left, right): (f32, f32),
     ) -> Self {
-        let fold = side.fold();
         let integrated = left + right > 0.;
         let end = (width - right - if integrated { 48. } else { 16. }).min(edge - 16.);
-        let mut places = Places {
-            left,
-            logo: integrated && end - left >= 470.,
-            start: 0.,
-        };
-        // Keep the search affordance clear of the approved room action.
-        // Interpolate both endpoints so a reversal never crosses a width threshold.
-        places.start = (places.lead(0.) + 164.).max(240. + gutter);
-        let field = places.field(fold);
+        let logo = integrated && end - left >= 494.;
+        let lead = left + if logo { 140. } else { 12. };
+        // Clear of the approved room action.
+        let field = lead + 164.;
         let limit = if side.forced { 440. } else { 600. };
         Self {
-            lead: places.lead(fold),
+            lead,
             field,
             field_width: (end - field).clamp(72., limit),
-            logo: places.logo.then(|| places.logo(fold)),
-            places,
+            // Over the middle of the sidebar's icons.
+            logo: logo.then_some(left + 26.),
         }
     }
 
-    fn view(&self, s: &State, fold: &Fold) -> El {
+    fn view(&self, s: &State) -> El {
         let t = &s.theme;
-        let places = self.places;
         let mut bar = row()
             .key("page-header")
             .w_full()
             .h(chrome::HEIGHT)
             .window_drag();
         if let Some(x) = self.logo {
-            let shift = fold.shift(move |fold| [places.logo(fold), 0.]);
             let brand = ui::brand(20.).key("header-brand").absolute(x, 14.);
-            bar = bar.child(shift.on(brand));
-            if fold.labelled() {
-                let name = title(t, "featherplay", 14.)
-                    .key("wordmark")
-                    .absolute(x + 24., 13.);
-                bar = bar.child(shift.on(fold.fade().on(name)));
-            }
+            bar = bar.child(brand);
+            let name = title(t, "featherplay", 14.)
+                .key("wordmark")
+                .absolute(x + 28., 13.);
+            bar = bar.child(name);
         }
         let toggle = if s.sidebar.expandable(s) {
             s.tr("Expand sidebar")
@@ -401,10 +370,7 @@ impl Header {
             search::field(s, self.field_width)
         };
         chrome::hits(s, &[(self.lead, 156.), (self.field, self.field_width)]);
-        let lead = fold.shift(move |fold| [places.lead(fold), 0.]);
-        let field = fold.shift(move |fold| [places.field(fold), 0.]);
-        bar.child(lead.on(buttons))
-            .child(field.on(input.absolute(self.field, 6.)))
+        bar.child(buttons).child(input.absolute(self.field, 6.))
     }
 }
 
@@ -650,7 +616,12 @@ fn library(
     let (width, height) = scene.size;
     let rail = side.rail;
     let available = (width - rail - scene.clear()).max(1.);
-    let gutter = gutter(scene.layout.class, scene.clear());
+    let shelf = s.library() == Page::Library;
+    let gutter = if shelf {
+        scene.layout.class.inset()
+    } else {
+        gutter(scene.layout.class, scene.clear())
+    };
     let main_width = (available - 2. * gutter).max(1.);
     let class = scene.layout.class;
     let main_height = (height - chrome::HEIGHT - class.page_end()).max(1.);
@@ -669,7 +640,7 @@ fn library(
             .children(
                 browse::top_wash(s, side.edge, available).map(|wash| sidebar::beside(&fold, wash)),
             )
-            .child(header.view(s, &fold));
+            .child(header.view(s));
     } else {
         view = view.children(handle);
     }
@@ -678,6 +649,18 @@ fn library(
     let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
     if rail > 0. {
         body = body.child(side.inline(s, height - chrome::HEIGHT));
+    }
+    if shelf {
+        s.browse.shelf.room.set(browse::Room {
+            window: scene.size,
+            width: main_width,
+            rail: match class {
+                Class::Narrow => 0.,
+                Class::Medium | Class::Wide => sidebar::RAIL,
+                Class::ExtraWide => sidebar::FULL,
+            },
+            right: class.song(width),
+        });
     }
     let home = s.library() == Page::Home;
     let mut inside = content(s, cx, main_width, gutter);
@@ -701,7 +684,7 @@ fn library(
         })
         .min_h(0.)
         .px(gutter)
-        .pt(if home { 0. } else { 10. })
+        .pt(if home || shelf { 0. } else { 10. })
         .child(inside);
     if header.is_some() {
         // It runs on under the bar and is gone where the bar ends.
@@ -773,7 +756,6 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         width,
         width - scene.clear(),
         &side,
-        gutter(class, scene.clear()),
         margins,
     );
     if s.library() != Page::Settings {

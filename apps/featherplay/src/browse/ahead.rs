@@ -211,6 +211,7 @@ fn watch(s: &State, tile: El, detail: Detail) -> El {
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
+    super::view::poll_coming(s, tx);
     let Some(h) = &s.browse.ahead.hover else {
         return;
     };

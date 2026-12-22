@@ -14,6 +14,7 @@ pub(crate) mod menu;
 pub(crate) mod opening;
 pub(crate) mod setting;
 pub(crate) mod slide;
+pub(crate) mod slots;
 
 use rune::{Color, El, col, el, row, text};
 

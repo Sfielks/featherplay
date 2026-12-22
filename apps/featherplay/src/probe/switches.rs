@@ -507,7 +507,7 @@ macro_rules! popups {
 }
 
 popups! {
-    sort_menu "library" "browse-sort" false None, "browse-sort-menu" "menu";
+    sort_menu "library" "browse-sort" false None, "browse-sort-menu" "pop";
     bar_more "home" "more" false None, "bar-popup" "pop";
     more_shortcuts "home" "home-shortcuts-more" false None, "home-more-menu" "menu";
     shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "menu";

@@ -156,6 +156,8 @@ fn active_library_tab_refresh_keeps_the_scrolled_list() {
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
     rt.update(|s, _| library(s));
+    rt.frame(0.25);
+    rt.click("library-songs");
     wait_for(&mut rt, "liked songs", |rt| {
         perf_ready(&rt.state) == Ok(true)
     });
@@ -169,7 +171,7 @@ fn active_library_tab_refresh_keeps_the_scrolled_list() {
     let generation = rt.state.browse.generation;
     let rows = rt.state.browse.content.groups[0].rows.len();
 
-    rt.click("library-liked");
+    rt.click("library-songs");
     assert_ne!(rt.state.browse.generation, generation);
     assert_eq!(rt.state.browse.content.groups[0].rows.len(), rows);
     assert_eq!(offset(&rt), before, "the refresh moved the list");
@@ -179,10 +181,15 @@ fn active_library_tab_refresh_keeps_the_scrolled_list() {
     rt.frame(0.25);
     assert_eq!(offset(&rt), before, "the fresh result moved the list");
 
-    rt.click("library-songs");
-    wait_for(&mut rt, "songs", |rt| perf_ready(&rt.state) == Ok(true));
+    let tools = rt.presented("library-tools").unwrap().0;
+    rt.click("library-podcasts");
+    wait_for(&mut rt, "podcasts", |rt| perf_ready(&rt.state) == Ok(true));
     rt.frame(0.25);
-    assert_eq!(offset(&rt), 0., "another tab should start at the top");
+    assert!(
+        offset(&rt) < before,
+        "another kind should start at its first row"
+    );
+    assert_eq!(rt.presented("library-tools").unwrap().0, tools);
 }
 
 #[cfg(feature = "probe")]
@@ -375,7 +382,8 @@ fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes()
     rt.frame(0.25);
     rt.click("library-podcasts");
     wait_for(&mut rt, "podcasts", |rt| perf_ready(&rt.state).unwrap());
-    rt.click("browse-find");
+    rt.click("library-find");
+    rt.frame(1. / 60.);
     let query = Key::Text("group".into());
     rt.key(query.clone().into());
     rt.key_up(query.into());
@@ -667,7 +675,7 @@ fn history_replacing_the_library_tab_discards_forward() {
     wait_for(&mut rt, "albums again", |rt| perf_ready(&rt.state).unwrap());
     assert!(rt.state.browse.tab == Tab::Albums && rt.state.can_forward());
     rt.click("library-songs");
-    assert!(rt.state.browse.tab == Tab::Songs);
+    assert!(rt.state.browse.tab == Tab::Liked);
     rt.state.forward();
     assert_eq!(rt.state.page, Page::Library);
     rt.state.back();
@@ -744,7 +752,7 @@ fn history_restores_the_original_search_tab_and_nested_detail() {
     s.browse.tab = Tab::Artists;
     s.back();
     assert_eq!(s.page, Page::Library);
-    assert!(s.browse.tab == Tab::Liked);
+    assert!(s.browse.tab == Tab::All);
     s.back();
     assert!(matches!(s.browse.detail.as_ref(), Some(Detail::Album(id)) if id == &album));
     s.back();

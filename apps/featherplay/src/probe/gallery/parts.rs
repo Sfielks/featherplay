@@ -7,7 +7,7 @@ use crate::State;
 use crate::ui::light;
 use crate::ui::motion;
 use crate::ui::parts::button::{On, Spot};
-use crate::ui::parts::list::{Now, Song};
+use crate::ui::parts::list::{Card, Frame, Now, Song};
 use crate::ui::parts::setting::{self, Hue};
 use crate::ui::parts::slide::{Kind, Range, Slid, Slide, silence};
 use crate::ui::parts::{Can, Glyph, Inks, Say, button, choice, cover, float, list, menu, slide};
@@ -296,29 +296,20 @@ const PAPER: Song<'static> = Song {
 
 fn card(s: &State, g: &Gallery, key: &str, (now, can): (Now, Can<'static>)) -> El {
     let look = &s.look;
-    let over = |part: &str, name: &str, glyph| {
-        let key = format!("{key}/{part}");
-        round(
-            s,
-            &key,
-            Inks::plain(look),
-            Spot::Cover,
-            Say::new("", name),
-            glyph,
-            On::Never,
-        )
-    };
+    let (play, more) = (format!("{key}/play"), format!("{key}/more"));
     list::card(
         look,
         Say::new(key, "Harbour Lights").can(can),
-        136.,
-        "The Tidewater Band",
-        now,
+        Card {
+            side: 136.,
+            now,
+            by: "The Tidewater Band",
+            end: "2019",
+            ..Card::default()
+        },
         cover::cover(look, 136., picture(g, 1)),
-        vec![
-            over("add", "Add", Glyph::Plus),
-            over("play", "Play", Glyph::Play),
-        ],
+        Some(list::card_play(Say::new(&play, "Play"), 136.).on_press(count)),
+        list::card_more(Say::new(&more, "More"), 136.).on_press(count),
     )
     .on_press(count)
 }
@@ -966,7 +957,7 @@ pub(super) const ENTRIES: &[Entry] = &[
             shown("cards", REST, "place:1".into(), |_| {
                 row()
                     .gap(16.)
-                    .children((0..3).map(|_| list::card_place(&s.look, 136.)))
+                    .children((0..3).map(|_| list::card_place(&s.look, 136., Frame::Square, false)))
             }),
         ]
     }),

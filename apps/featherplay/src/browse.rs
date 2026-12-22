@@ -25,18 +25,30 @@ use tokio::task::JoinHandle;
 
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
-use data::{Content, Rows};
-pub(crate) use view::{can_find, close_sort, top_wash, view};
+use data::{Content, Fill, Rows};
+pub(crate) use view::{Room, can_find, close_sort, top_wash, view};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
+    /// The first rows of every kind of card, one kind after another.
+    #[default]
+    All,
     Playlists,
     Albums,
+    Artists,
+    /// Songs has two lists: the liked ones, and those saved to the library.
+    Liked,
     Songs,
     Podcasts,
-    #[default]
-    Liked,
-    Artists,
+}
+
+impl Tab {
+    /// What All is put together from, in its order.
+    const SHELVES: [Self; 4] = [Self::Playlists, Self::Albums, Self::Artists, Self::Podcasts];
+
+    fn songs(self) -> bool {
+        matches!(self, Self::Liked | Self::Songs)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -92,6 +104,12 @@ pub(crate) struct Browse {
     content: Content,
     error: Option<ApiError>,
     order: Order,
+    // Complete lists of this visit to the Library, by kind. They move between
+    // All and their own page, so a kind that was read is there at once.
+    kept: Vec<(Tab, Rows)>,
+    /// The order and the words of a Library that is gone back to.
+    came: Option<Left>,
+    pub(crate) shelf: view::Shelf,
     // Older writes can fail while a newer removal is waiting for Undo.
     removals: HashMap<u64, Removed<Track>>,
     // A playlist may still be filling its queue after leaving the page.
@@ -122,13 +140,33 @@ impl Drop for Browse {
     }
 }
 
+/// How the Library was left.
+#[derive(Clone)]
+struct Left {
+    sort: PlaylistSort,
+    direction: SortDirection,
+    find: String,
+}
+
+/// The lists that open under the tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    Kinds,
+    Sort,
+    Size,
+}
+
 #[derive(Default)]
 struct Order {
     find: TextEdit,
+    /// The Library's field is out, also while it is empty.
+    finding: bool,
     sort: PlaylistSort,
-    sort_open: bool,
+    open: Option<Open>,
     direction: SortDirection,
     shown: Option<Vec<usize>>,
+    /// The same for each kind in All.
+    sections: Vec<Vec<usize>>,
     revision: u64,
     gap: Option<Box<rows::Gap>>,
 }
@@ -138,6 +176,13 @@ impl Order {
         self.gap = None;
         self.revision = self.revision.wrapping_add(1);
         let query = self.find.text.trim();
+        self.sections.clear();
+        if data.all {
+            let visible = |g: &data::Group| g.rows.visible(query, self.sort, self.direction);
+            self.sections = data.groups.iter().map(visible).collect();
+            self.shown = None;
+            return;
+        }
         self.shown = if playlist_tools::shows_own_order(query, self.sort, self.direction) {
             None
         } else {
@@ -151,6 +196,13 @@ impl Order {
         match &self.shown {
             Some(indices) => indices.get(slot).copied(),
             None => Some(slot),
+        }
+    }
+
+    fn index_in(&self, group: usize, slot: usize) -> Option<usize> {
+        match self.sections.get(group) {
+            Some(indices) => indices.get(slot).copied(),
+            None => self.index(slot),
         }
     }
 }
@@ -174,7 +226,7 @@ impl Browse {
         self.removals.clear();
         self.wash_opacity.take();
         self.order.gap = None;
-        self.order.sort_open = false;
+        self.order.open = None;
         if let Some(task) = self.task.take() {
             if let Some(play) = &mut self.playing
                 && play.generation == self.generation
@@ -192,6 +244,44 @@ impl Browse {
 
     fn reorder(&mut self) {
         self.order.rebuild(&self.content);
+    }
+
+    /// Put away the complete lists that are shown.
+    fn keep_lists(&mut self) {
+        let done = self.task.is_none() && self.error.is_none() && !self.content.partial;
+        let content = std::mem::take(&mut self.content);
+        if content.all {
+            for (tab, group) in Tab::SHELVES.into_iter().zip(content.groups) {
+                if group.fill == Fill::Ready {
+                    self.keep(tab, group.rows);
+                }
+            }
+        } else if done && let Some(group) = content.groups.into_iter().next() {
+            self.keep(self.tab, group.rows);
+        }
+    }
+
+    fn keep(&mut self, tab: Tab, rows: Rows) {
+        self.kept.retain(|(kept, _)| *kept != tab);
+        self.kept.push((tab, rows));
+    }
+
+    fn take_kept(&mut self, tab: Tab) -> Option<Rows> {
+        let at = self.kept.iter().position(|(kept, _)| *kept == tab)?;
+        Some(self.kept.swap_remove(at).1)
+    }
+
+    /// All, with the lists that are there. The others are waited for.
+    fn shelves(&mut self) -> Content {
+        let groups = Tab::SHELVES.map(|tab| match self.take_kept(tab) {
+            Some(rows) => data::Group::shelf(tab, rows, Fill::Ready),
+            None => data::Group::shelf(tab, Rows::Cards(Vec::new()), Fill::Waiting),
+        });
+        Content {
+            all: true,
+            groups: groups.into(),
+            ..Content::default()
+        }
     }
 
     fn request(&self, page: Page) -> Option<Request> {
@@ -213,6 +303,7 @@ pub(crate) struct Visit {
     pub page: Page,
     route: Option<Request>,
     explore: Option<crate::home::Tab>,
+    shelf: Option<Left>,
     spot: crate::scene::Spot,
 }
 
@@ -231,6 +322,11 @@ impl Visit {
             page: s.page,
             route: s.browse.request(s.page),
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
+            shelf: (s.page == Page::Library).then(|| Left {
+                sort: s.browse.order.sort,
+                direction: s.browse.order.direction,
+                find: s.browse.order.find.text.to_string(),
+            }),
             spot: s.scene.spot(),
         }
     }
@@ -250,6 +346,7 @@ impl Visit {
 
     pub fn restore(self, b: &mut Browse) -> (Page, Option<crate::home::Tab>) {
         b.ahead.revisiting = true;
+        b.came = self.shelf;
         match self.route {
             Some(Request::List(detail)) => b.detail = Some(detail),
             Some(Request::Library(tab)) => b.tab = tab,
@@ -270,8 +367,16 @@ pub(crate) fn reset(s: &mut State) {
 }
 
 pub(crate) fn enter(s: &mut State, page: Page) {
-    s.browse.search_tabs.clear();
-    s.browse.order = Order::default();
+    let b = &mut s.browse;
+    b.search_tabs.clear();
+    b.kept.clear();
+    b.order = Order::default();
+    if let Some(left) = b.came.take().filter(|_| page == Page::Library) {
+        b.order.sort = left.sort;
+        b.order.direction = left.direction;
+        b.order.finding = !left.find.is_empty();
+        b.order.find = TextEdit::new(left.find);
+    }
     start(s, page, false);
 }
 
@@ -283,21 +388,59 @@ pub(crate) fn library(s: &mut State) {
     if s.page == Page::Library {
         s.dismiss_overlays();
         crate::search::page_changed(s);
-        select_library(s, Tab::Liked);
+        select_library(s, Tab::All);
     } else {
-        s.navigate_with(Page::Library, |b| b.tab = Tab::Liked);
+        s.navigate_with(Page::Library, |b| b.tab = Tab::All);
     }
 }
 
+/// Another kind, on the same page: its tools stay where they are.
 fn select_library(s: &mut State, tab: Tab) {
     if s.browse.tab == tab {
         refresh(s);
         return;
     }
     s.clear_forward();
-    s.browse.tab = tab;
-    s.browse.order.find = Default::default();
-    start(s, Page::Library, false);
+    let b = &mut s.browse;
+    b.keep_lists();
+    b.tab = tab;
+    b.order.find = Default::default();
+    b.order.finding = false;
+    if !view::sorts(tab, b.order.sort) {
+        b.order.sort = PlaylistSort::default();
+        b.order.direction = SortDirection::default();
+    }
+    let source = b
+        .source
+        .clone()
+        .filter(|src| s.transport.catalog.accepts_write(src));
+    if source.is_none() {
+        b.kept.clear();
+    }
+    let content = if tab == Tab::All {
+        Some(b.shelves())
+    } else {
+        b.take_kept(tab).map(Content::single)
+    };
+    if let Some(content) = content {
+        let whole = content.groups.iter().all(|g| g.fill == Fill::Ready);
+        b.content = content;
+        if whole {
+            b.finish_request();
+            b.source = source;
+            b.reorder();
+            return;
+        }
+    }
+    start(s, Page::Library, true);
+    s.browse.reorder();
+}
+
+/// The Library's field has to be out before it can have the focus.
+pub(crate) fn open_find(s: &mut State) {
+    if s.library() == Page::Library {
+        s.browse.order.finding = true;
+    }
 }
 
 /// Whether the library shows this place, also under the song.
@@ -327,6 +470,11 @@ pub(crate) fn showing_liked(s: &State) -> bool {
 
 pub(crate) fn refresh(s: &mut State) {
     let page = s.library();
+    if s.browse.content.all {
+        for group in &mut s.browse.content.groups {
+            group.fill = Fill::Waiting;
+        }
+    }
     start(s, page, page == Page::Library);
 }
 
@@ -349,6 +497,7 @@ pub(crate) fn perf_library(s: &mut State, index: usize) -> bool {
         3 => Tab::Albums,
         4 => Tab::Artists,
         5 => Tab::Podcasts,
+        6 => Tab::All,
         _ => return false,
     };
     if s.page == Page::Library {
@@ -644,6 +793,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         b.leave_detail();
     } else {
         b.clear_pages();
+        b.kept.clear();
     }
     if keep {
         b.finish_request();
@@ -665,7 +815,12 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         s.browse.reorder();
         return;
     }
-    let cache = cache::reserve(s, &source, &request);
+    if matches!(request, Request::Library(Tab::All)) {
+        start_shelves(s, generation, source);
+        return;
+    }
+    let shown = !s.browse.content.groups.is_empty();
+    let cache = cache::reserve(s, &source, &request, shown);
     let post = s.post();
     s.browse.task = Some(s.transport.runtime.spawn(async move {
         let mut emit = |update| {
@@ -680,8 +835,56 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
     }));
 }
 
+/// Read the lists All waits for side by side. Each is shown as it comes.
+fn start_shelves(s: &mut State, generation: u64, source: Arc<Source>) {
+    if !s.browse.content.all {
+        s.browse.content = s.browse.shelves();
+        s.browse.reorder();
+    }
+    let mut reads = tokio::task::JoinSet::new();
+    for (i, tab) in Tab::SHELVES.into_iter().enumerate() {
+        let group = &s.browse.content.groups[i];
+        if group.fill != Fill::Waiting {
+            continue;
+        }
+        let shown = group.rows.len() != 0;
+        let cache = cache::reserve(s, &source, &Request::Library(tab), shown);
+        let (source, post) = (source.clone(), s.post());
+        let read = async move {
+            let mut emit = |update| {
+                let origin = source.clone();
+                let update = match update {
+                    Update::Loaded(data) => Update::Shelf(i, data),
+                    other => other,
+                };
+                post.send(move |s: &mut State| receive(s, generation, origin, update));
+            };
+            match cache {
+                Some(cache) => cache.load(&source, &mut emit).await,
+                None => {
+                    emit(Update::Loaded(cache::fetch(&source, tab, None).await?));
+                    Ok(())
+                }
+            }
+        };
+        reads.spawn_on(read, &s.transport.runtime);
+    }
+    let post = s.post();
+    s.browse.task = Some(s.transport.runtime.spawn(async move {
+        let mut result = Ok(());
+        while let Some(read) = reads.join_next().await {
+            if let Ok(Err(error)) = read {
+                result = result.and(Err(error));
+            }
+        }
+        post.send(move |s: &mut State| receive(s, generation, source, Update::End(result)));
+    }));
+}
+
 enum Update {
     Loaded(Content),
+    /// One of the lists of All.
+    Shelf(usize, Content),
     Part(PlaylistPart),
     End(Result<(), ApiError>),
 }
@@ -759,21 +962,40 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if library == Page::List {
                 data.apply_ratings(&s.menus);
             }
+            if library == Page::Library && b.content.groups.iter().all(|g| g.rows.len() == 0) {
+                b.shelf.coming.here(0);
+            }
             b.content.replace(data);
             if library == Page::Library
                 && complete
                 && (!cached || matches!(&*origin, Source::Unreachable))
                 && let Some(Rows::Cards(items)) = b.content.groups.first().map(|g| &g.rows)
             {
-                use featherplay_store::LibraryList;
-                let list = match b.tab {
-                    Tab::Playlists => Some(LibraryList::Playlists),
-                    Tab::Albums => Some(LibraryList::Albums),
-                    Tab::Artists => Some(LibraryList::Artists),
-                    _ => None,
-                };
-                if let Some(list) = list {
-                    crate::home::library(&mut s.home, items, list);
+                tell_home(&mut s.home, b.tab, items);
+            }
+            b.reorder();
+        }
+        Update::Shelf(i, mut data) if active && b.content.all => {
+            let fresh = !data.is_cached() || matches!(&*origin, Source::Unreachable);
+            let complete = !data.partial;
+            if !data.accept_cache() {
+                return;
+            }
+            let Some(next) = data.groups.pop() else {
+                return;
+            };
+            let group = &mut b.content.groups[i];
+            // A read that broke off must not take away what is there.
+            if group.rows.len() == 0 {
+                b.shelf.coming.here(i);
+            }
+            if complete || next.rows.len() > group.rows.len() {
+                group.rows = next.rows;
+            }
+            if fresh {
+                group.fill = if complete { Fill::Ready } else { Fill::Partial };
+                if complete && let Rows::Cards(items) = &group.rows {
+                    tell_home(&mut s.home, Tab::SHELVES[i], items);
                 }
             }
             b.reorder();
@@ -833,6 +1055,15 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if active {
                 b.task = None;
                 b.error = result.err();
+                if b.content.all {
+                    for group in &mut b.content.groups {
+                        if group.fill == Fill::Waiting {
+                            group.fill = Fill::Partial;
+                        }
+                    }
+                    let part = |g: &data::Group| g.fill == Fill::Partial;
+                    b.content.partial = b.error.is_none() && b.content.groups.iter().any(part);
+                }
                 if matches!(
                     b.error,
                     Some(ApiError::AuthExpired | ApiError::SignInRequired)
@@ -843,6 +1074,18 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         _ => {}
     }
+}
+
+/// The sidebar and Home's shortcuts know the library from the lists read here.
+fn tell_home(home: &mut crate::home::Home, tab: Tab, items: &[HomeItem]) {
+    use featherplay_store::LibraryList;
+    let list = match tab {
+        Tab::Playlists => LibraryList::Playlists,
+        Tab::Albums => LibraryList::Albums,
+        Tab::Artists => LibraryList::Artists,
+        _ => return,
+    };
+    crate::home::library(home, items, list);
 }
 
 #[derive(Clone, Copy)]

@@ -13,7 +13,7 @@ pub(crate) enum Now {
     Paused,
 }
 
-fn dot(look: &Look, now: Now) -> El {
+pub(crate) fn dot(look: &Look, now: Now) -> El {
     let base = el().size(6., 6.).radius(3.);
     match now {
         Now::No => base,
@@ -156,34 +156,155 @@ pub(crate) fn song(
         .child(end)
 }
 
-/// A cover with a name under it. `buttons` lie over the cover's lower corner
-/// and come with the pointer or the keyboard.
+/// What a cover stands for shows in its corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Frame {
+    #[default]
+    Square,
+    /// An artist, with the words in the middle.
+    Round,
+    /// A podcast.
+    Soft,
+}
+
+impl Frame {
+    pub(crate) fn corner(self, side: f32) -> f32 {
+        match self {
+            Self::Square => radius::cover(side),
+            Self::Round => side * 0.5,
+            Self::Soft => side * 0.14,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Card<'a> {
+    pub side: f32,
+    pub frame: Frame,
+    pub now: Now,
+    pub by: &'a str,
+    /// Quieter, at the end of that line.
+    pub end: &'a str,
+    /// Without a second line, where every card would say the same.
+    pub short: bool,
+}
+
+/// How tall the words under a cover are.
+pub(crate) fn card_text(short: bool) -> f32 {
+    height::CARD_TEXT - if short { 22. } else { 0. }
+}
+
+/// Two buttons side by side have to fit the smallest card.
+fn over_sides(side: f32) -> (f32, f32) {
+    if side < 100. { (32., 28.) } else { (40., 36.) }
+}
+
+pub(crate) fn black() -> Color {
+    Color::srgb(0x111112)
+}
+
+/// A round button over a cover. The keyboard has the same on what it lies over.
+pub(crate) fn over(say: Say<'_>, side: f32, fill: Color, ink: Color, glyph: Glyph) -> El {
+    let base = row()
+        .key(say.key)
+        .role("button")
+        .label(say.name)
+        .hit()
+        .center()
+        .size(side, side)
+        .radius(side * 0.5)
+        .fill(fill)
+        .child(glyph.el((side * 0.5).round(), ink));
+    motion::press(base, 0.96)
+        .focusable(false)
+        .focus_group_item(false)
+        .help(say.name)
+}
+
+/// Play on a card whose cover is `side` wide.
+pub(crate) fn card_play(say: Say<'_>, side: f32) -> El {
+    over(say, over_sides(side).0, Color::WHITE, black(), Glyph::Play)
+}
+
+pub(crate) fn card_more(say: Say<'_>, side: f32) -> El {
+    let fill = black().alpha(0.56);
+    over(say, over_sides(side).1, fill, Color::WHITE, Glyph::More)
+}
+
+/// The record behind the cover of what plays.
+fn disc(side: f32) -> El {
+    let round = (side * 0.95).round();
+    let inset = (side - round) * 0.5;
+    el().absolute(inset + (side * 0.09).round(), inset)
+        .size(round, round)
+        .radius(round * 0.5)
+        .fill(Color::srgb(0x19191b))
+        .border(1., Color::WHITE.alpha(0.24))
+        .inert()
+        .a11y_hidden()
+}
+
+/// A cover with a name under it. Play and More come over the dark foot of the
+/// cover with the pointer or the keyboard.
 pub(crate) fn card(
     look: &Look,
     say: Say<'_>,
-    side: f32,
-    by: &str,
-    now: Now,
+    of: Card<'_>,
     cover: El,
-    buttons: Vec<El>,
+    play: Option<El>,
+    more: El,
 ) -> El {
+    let Card { side, frame, .. } = of;
     let live = !matches!(say.can, Can::No(_));
+    let round = frame == Frame::Round;
     let (ink, ink2) = if live {
         (look.ink, look.ink2)
     } else {
         (look.ink3, look.ink3)
     };
-    let response = motion::fade(motion::HOVER);
-    let mut over = row()
-        .absolute(0., side - 38.)
-        .w(side)
-        .px(6.)
-        .gap(4.)
-        .justify_end();
-    over = over.children(buttons).group_opacity(0., 1.);
-    let mut name = row().w_full().gap(7.).center_y();
-    if now != Now::No {
-        name = name.child(dot(look, now));
+    let mut art = el().size(side, side);
+    if of.now == Now::Playing && frame == Frame::Square && look.edge.is_none() {
+        art = art.child(disc(side));
+    }
+    art = art.child(cover.opacity(if live { 1. } else { 0.4 }));
+    if live {
+        let (big, small) = over_sides(side);
+        let (x, y) = if round {
+            (((side - big) * 0.5).round(), (side * 0.9 - big).round())
+        } else {
+            (side - big - 8., side - big - 8.)
+        };
+        let at = if round {
+            (x + big + 6., y + (big - small) * 0.5)
+        } else {
+            (8., side - small - 10.)
+        };
+        let foot = el()
+            .absolute(0., 0.)
+            .size(side, side)
+            .radius(frame.corner(side))
+            .linear_gradient(
+                std::f32::consts::PI,
+                [
+                    (0.6, Color::BLACK.alpha(0.)),
+                    (1., Color::BLACK.alpha(0.42)),
+                ],
+            )
+            .inert();
+        let mut over = el().absolute(0., 0.).size(side, side).child(foot);
+        if let Some(play) = play {
+            over = over.child(play.absolute(x, y));
+        }
+        over = over.child(more.absolute(at.0, at.1));
+        art = art.child(over.group_opacity(0., 1.));
+    }
+    let line = || {
+        let line = row().w_full().h(20.).gap(8.).center_y();
+        if round { line.justify_center() } else { line }
+    };
+    let mut name = line();
+    if of.now != Now::No {
+        name = name.child(dot(look, of.now));
     }
     name = name.child(
         super::say(say.name, Type::RowTitle, ink)
@@ -191,29 +312,29 @@ pub(crate) fn card(
             .help_when_truncated(say.name)
             .a11y_hidden(),
     );
-    let mut art = el()
-        .size(side, side)
-        .child(cover.opacity(if live { 1. } else { 0.4 }));
-    if live {
-        art = art.child(over);
+    let mut words = col().w_full().pt(10.).gap(2.).child(name);
+    if !of.short {
+        let by = super::say(of.by, Type::SecondLine, ink2)
+            .shrink()
+            .help_when_truncated(of.by)
+            .a11y_hidden();
+        words = words.child(if of.end.is_empty() {
+            line().child(by)
+        } else {
+            let end = super::say(of.end, Type::SecondLine, look.ink3).a11y_hidden();
+            line().child(by.grow(1.).min_w(0.)).child(end)
+        });
     }
+    let response = motion::fade(motion::HOVER);
     target(look, say, false)
-        .w(side)
-        .h(side + height::CARD_TEXT)
-        .radius(radius::cover(side))
         .hover_group()
         .hover_motion(response, response)
+        .w(side)
+        .h(side + card_text(of.short))
+        .radius(radius::cover(side))
         .items_start()
         .justify_start()
-        .child(
-            col().w(side).child(art).child(
-                col()
-                    .w_full()
-                    .pt(8.)
-                    .child(name)
-                    .child(super::say(by, Type::SecondLine, ink2).a11y_hidden()),
-            ),
-        )
+        .child(col().w(side).child(art).child(words))
 }
 
 /// Above a shelf or a list, with its buttons right after the words.
@@ -277,11 +398,19 @@ pub(crate) fn song_place(look: &Look, nth: usize) -> El {
 }
 
 /// The same for a card.
-pub(crate) fn card_place(look: &Look, side: f32) -> El {
-    col()
-        .size(side, side + height::CARD_TEXT)
+pub(crate) fn card_place(look: &Look, side: f32, frame: Frame, short: bool) -> El {
+    let round = frame == Frame::Round;
+    let name = bar(look, side * 0.72, 11.);
+    let mut base = col()
+        .size(side, side + card_text(short))
         .a11y_hidden()
-        .child(bar(look, side, side).radius(radius::cover(side)))
-        .child(col().pt(13.).child(bar(look, side * 0.78, 11.)))
-        .child(col().pt(9.).child(bar(look, side * 0.52, 9.)))
+        .child(bar(look, side, side).radius(frame.corner(side)))
+        .child(col().pt(15.).child(name));
+    if round {
+        base = base.items_center();
+    }
+    if short {
+        return base;
+    }
+    base.child(col().pt(11.).child(bar(look, side * 0.5, 9.)))
 }

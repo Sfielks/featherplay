@@ -14,8 +14,8 @@ use crate::ui::size::{BAR_STANDS, Class};
 use crate::ui::{self, Icon, hit, line};
 use crate::{Page, State, browse, chrome, home, search};
 
-const RAIL: f32 = 72.;
-const FULL: f32 = 240.;
+pub(super) const RAIL: f32 = 72.;
+pub(super) const FULL: f32 = 240.;
 const TRAVEL: f32 = FULL - RAIL;
 
 /// Where each movement is: from the full width to the rail, the drawer from
@@ -236,12 +236,7 @@ impl Layout {
         }
     }
 
-    /// Without a sidebar the header is where the rail would have it.
-    pub(super) fn fold(&self) -> f32 {
-        if self.shown { self.fold } else { 1. }
-    }
-
-    /// The part of the header and the page that moves with it.
+    /// The part of the page that moves with it.
     pub(super) fn within<'a>(&self, s: &'a State) -> Fold<'a> {
         Fold {
             fold: self.fold,

@@ -3,6 +3,7 @@
 
 use rune::{SelectionStyle, TextEdit, text_input};
 
+use super::slots::{self, Slots};
 use super::*;
 use crate::ui::tokens::{height, radius};
 
@@ -47,6 +48,71 @@ pub(crate) fn chip(look: &Look, say: Say<'_>, chosen: bool, tab: bool) -> El {
                 .child(name),
         ),
     );
+    match say.can {
+        Can::No(why) => base.help(why),
+        _ => base,
+    }
+}
+
+/// Views or filters of which one is chosen. `tab` says which of the two they
+/// are. The room for the heavier name is kept, so choosing one moves nothing.
+pub(crate) struct Chips<'a> {
+    pub key: &'a str,
+    pub names: &'a [&'a str],
+    pub chosen: Option<usize>,
+    pub tab: bool,
+    /// Where they go on to a second line.
+    pub room: f32,
+    pub still: bool,
+}
+
+/// `one` makes a target of each, over the ground that they share.
+pub(crate) fn chips(look: &Look, base: El, of: &Chips<'_>, mut one: impl FnMut(usize) -> El) -> El {
+    let style = Type::RowTitle.style();
+    let widths = of.names.iter().map(|name| slots::wide(name, style, 12.));
+    let ground = el().radius(radius::control(height::TAB)).fill(look.tone);
+    let ground = match look.edge {
+        Some(edge) => ground.border(1., edge),
+        None => ground,
+    };
+    Slots::new(widths, height::TAB, 4., of.room).row(
+        base,
+        of.key,
+        None,
+        of.chosen.map(|i| (i, ground)),
+        of.still,
+        (0..of.names.len()).map(|i| {
+            let chosen = of.chosen == Some(i);
+            let one = one(i);
+            if of.tab {
+                one.role("tab").a11y_selected(chosen)
+            } else {
+                one.checked(chosen)
+            }
+        }),
+    )
+}
+
+/// One of them. It takes the name of `chip` once Settings shares the ground too.
+pub(crate) fn chip_of(look: &Look, say: Say<'_>, chosen: bool, still: bool) -> El {
+    let base = target(look, say, false).radius(radius::control(height::TAB));
+    let style = if chosen { Type::RowTitle } else { Type::Text };
+    named(look, base, say, style, chosen.then_some(look.ink), still)
+}
+
+/// The name of one of a row, in `lit` when it is the chosen one.
+fn named(look: &Look, base: El, say: Say<'_>, style: Type, lit: Option<Color>, still: bool) -> El {
+    let live = say.live();
+    let ink = lit.unwrap_or(if live { look.ink2 } else { look.ink3 });
+    let mut name = motion::ink(super::say(say.name, style, ink), still);
+    let mut base = base;
+    if live {
+        base = felt(base, 1.);
+        if lit.is_none() {
+            name = name.group_color(look.ink);
+        }
+    }
+    let base = base.child(name);
     match say.can {
         Can::No(why) => base.help(why),
         _ => base,

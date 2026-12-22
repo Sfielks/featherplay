@@ -15,7 +15,8 @@ pub(super) struct Cache {
     read: bool,
 }
 
-pub(super) fn reserve(s: &State, source: &Source, request: &Request) -> Option<Cache> {
+/// `shown`: the page has its rows already, and the saved ones are not needed.
+pub(super) fn reserve(s: &State, source: &Source, request: &Request, shown: bool) -> Option<Cache> {
     let Request::Library(tab) = request else {
         return None;
     };
@@ -31,7 +32,7 @@ pub(super) fn reserve(s: &State, source: &Source, request: &Request) -> Option<C
         permit,
         key,
         tab: *tab,
-        read: s.browse.content.groups.is_empty(),
+        read: !shown,
     })
 }
 
@@ -53,6 +54,7 @@ pub(super) async fn fetch(
 ) -> Result<Content, ApiError> {
     use LibraryList as List;
     match tab {
+        Tab::All => unreachable!("All reads its lists one by one"),
         Tab::Playlists => {
             list(
                 visit,

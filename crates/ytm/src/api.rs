@@ -41,6 +41,7 @@ use ytmapi_rs::common::{
     AlbumID, ApiOutcome, ArtistChannelID, FeedbackTokenAddToLibrary, LikeStatus as YtLike,
     LyricsID, PlaylistID, VideoID, YoutubeID,
 };
+use ytmapi_rs::query::library::GetLibrarySortOrder;
 use ytmapi_rs::query::playlist::{DuplicateHandlingMode, PrivacyStatus};
 use ytmapi_rs::query::search::{
     AlbumsFilter, ArtistsFilter, FilteredSearch, PlaylistsFilter, SongsFilter, VideosFilter,
@@ -510,7 +511,9 @@ impl YtMusic {
     /// Saved podcast shows and any automatic episode lists the account offers.
     pub async fn library_podcasts(&self) -> Result<LibraryRead<Vec<PlaylistSummary>>, ApiError> {
         self.library_pages(
-            Post::of(&GetLibraryPodcastsQuery::default()),
+            Post::of(&GetLibraryPodcastsQuery::new(
+                GetLibrarySortOrder::RecentlySaved,
+            )),
             convert::library_podcasts_page,
         )
         .await
@@ -520,7 +523,9 @@ impl YtMusic {
     /// empty album library.
     pub async fn library_albums(&self) -> Result<LibraryRead<Vec<AlbumSummary>>, ApiError> {
         self.library_pages(
-            Post::of(&GetLibraryAlbumsQuery::default()),
+            Post::of(&GetLibraryAlbumsQuery::new(
+                GetLibrarySortOrder::RecentlySaved,
+            )),
             convert::library_albums_page,
         )
         .await
@@ -531,7 +536,9 @@ impl YtMusic {
     /// time.
     pub async fn library_subscriptions(&self) -> Result<LibraryRead<Vec<ArtistSummary>>, ApiError> {
         self.library_pages(
-            Post::of(&GetLibraryArtistSubscriptionsQuery::default()),
+            Post::of(&GetLibraryArtistSubscriptionsQuery::new(
+                GetLibrarySortOrder::RecentlySaved,
+            )),
             convert::library_subscriptions_page,
         )
         .await
@@ -541,7 +548,9 @@ impl YtMusic {
     /// JSON as `library_subscriptions`, each row as a playlist's.
     pub async fn library_songs(&self) -> Result<LibraryRead<Vec<Track>>, ApiError> {
         self.library_pages(
-            Post::of(&GetLibrarySongsQuery::default()),
+            Post::of(&GetLibrarySongsQuery::new(
+                GetLibrarySortOrder::RecentlySaved,
+            )),
             convert::library_songs_page,
         )
         .await
