@@ -330,11 +330,7 @@ fn live_glass_tracks_render_tier_and_user_preferences_with_a_dialog_open() {
     assert_eq!(rt.state.theme.panel, Color::BLACK);
     assert_eq!(rt.state.theme.playback, Color::WHITE);
     assert!(crate::art::current_field(&rt.state).is_none());
-    assert!(
-        !rt.elements()
-            .iter()
-            .any(|e| e.key.as_deref() == Some("bar-field"))
-    );
+    assert!(!rt.elements().iter().any(|e| e.path.contains("/bar-light/")));
     rt.set_system_contrast(None);
     rt.frame(0.);
     check(&mut rt, true);

@@ -176,7 +176,7 @@ impl Problem {
     }
 }
 
-pub(crate) fn overlay(s: &State, width: f32, _height: f32) -> Option<El> {
+pub(crate) fn overlay(s: &State, width: f32, _height: f32, above: f32) -> Option<El> {
     let problem = visible(s)?;
     let (text, action) = problem.labels();
     let t = &s.theme;
@@ -217,7 +217,7 @@ pub(crate) fn overlay(s: &State, width: f32, _height: f32) -> Option<El> {
                 Problem::Age(_) => "age-restricted",
                 _ => "playback-failed",
             })
-            .pin(Some((width - w) * 0.5), None, None, Some(112.))
+            .pin(Some((width - w) * 0.5), None, None, Some(above))
             .w(w)
             .px(16.)
             .py(12.)

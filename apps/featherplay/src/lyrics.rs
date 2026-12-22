@@ -30,7 +30,9 @@ mod options;
 pub(crate) mod page;
 mod panel;
 use panel::searched;
-pub(crate) use panel::{destination, entering, note, pill_label, poll_panel, showing, toggle};
+pub(crate) use panel::{
+    destination, entering, microphone, note, peek, pill_label, poll_panel, showing, sung, toggle,
+};
 #[cfg(all(test, feature = "probe"))]
 mod regressions;
 mod strip;
@@ -347,6 +349,7 @@ fn lines_visible(s: &State) -> bool {
     (!s.hidden && s.page == Page::Lyrics)
         || crate::queue::side_lyrics(s)
         || crate::mini::expanded(s)
+        || panel::peeking(s)
 }
 
 pub(crate) fn desktop_offered(s: &State) -> bool {

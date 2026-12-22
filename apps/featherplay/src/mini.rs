@@ -26,7 +26,7 @@ mod view;
 #[cfg(not(feature = "probe"))]
 pub(crate) use live::{attach, tick};
 
-const COMPACT: (f32, f32) = (340., 170.);
+pub(crate) const COMPACT: (f32, f32) = (340., 170.);
 const EXPANDED: (f32, f32) = (368., 332.);
 const REOPEN_GUARD: Duration = Duration::from_millis(400);
 

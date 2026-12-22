@@ -739,7 +739,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
         let list = col()
             .key(LIST)
             .w_full()
-            .h(h - 98.)
+            .h(h - 84.)
             .min_h(0.)
             .scroll(rune::ScrollSpec::default());
         let page = list
@@ -772,8 +772,8 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
         bar: Some(
             row()
                 .key("player-bar")
-                .absolute(0., h - 98.)
-                .size(w, 98.)
+                .absolute(0., h - 84.)
+                .size(w, 84.)
                 .hit()
                 .child(button("bar-current").on_press(|s: &mut State| s.settings.zoom += 1)),
         ),

@@ -151,7 +151,7 @@ fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
     assert_eq!(x, rt.presented("now-menu").unwrap().0[0]);
     assert_eq!(w, 256.);
     assert!(
-        y >= crate::chrome::HEIGHT && y + h <= 760. - 98.,
+        y >= crate::chrome::HEIGHT && y + h <= 760. - 84.,
         "{y} + {h}"
     );
     for (key, focus) in [
@@ -277,7 +277,7 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     rt.frame(0.2);
     assert_eq!(rt.presented_focus_key(), Some("song-next"));
     let [_, y, _, h] = rt.presented("actions-panel").unwrap().0;
-    assert!(y >= crate::chrome::HEIGHT && y + h <= 502., "{y} + {h}");
+    assert!(y >= crate::chrome::HEIGHT && y + h <= 508., "{y} + {h}");
     press(&mut rt, Key::End);
     rt.frame(0.3);
     assert!(rt.presented("menu-copy").unwrap().0[3] >= 30.);

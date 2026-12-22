@@ -60,13 +60,15 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
     let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
     rt.frame(0.);
     let label = rt.state.tr("Play on");
-    let chip = rt.find_by_role_in("player-bar", "button", &label).unwrap();
-    assert!(chip.rect[2] > 60., "no room for the speaker name");
+    assert!(
+        rt.find_by_role_in("player-bar", "button", "On Kitchen")
+            .is_ok()
+    );
     rt.focus_by_role_in("player-bar", "button", &label);
     let sent = actions(&mut rt, |rt| press(rt, Key::Enter));
     assert!(sent.is_empty(), "{sent:?}");
     assert!(rt.find_by_role("dialog", &label).is_ok());
-    assert!(rt.find_all_by_role("button", "Kitchen").is_empty());
+    assert!(rt.find_all_by_role("menuitemradio", "Kitchen").is_empty());
     press(&mut rt, Key::Escape);
     assert!(rt.find("bar-popup").is_none());
     assert_eq!(rt.presented_focus_key(), Some("play-on"));
@@ -74,7 +76,7 @@ fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
     rt.state.settings.find_speakers = true;
     let sent = actions(&mut rt, |rt| {
         press(rt, Key::Enter);
-        assert_eq!(rt.find_all_by_role("button", "Kitchen").len(), 2);
+        assert_eq!(rt.find_all_by_role("menuitemradio", "Kitchen").len(), 2);
         rt.click("play-speaker-uuid:two");
     });
     assert!(
@@ -122,7 +124,8 @@ fn long_speaker_list_scrolls_above_the_bar_without_moving_home() {
     let mut rt = shell::app(s).headless_runtime((480., 600.), Env::new(true, 1.));
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
-    rt.click("play-on");
+    rt.click("more");
+    rt.click("more-play-on");
     rt.frame(0.);
     let [_, top, _, height] = rt.presented("bar-popup").unwrap().0;
     let bar = rt.presented("player-bar").unwrap().0;

@@ -408,6 +408,17 @@ pub(crate) fn sleeve(s: &State) -> Option<Arc<str>> {
     Some(playing_entry(s)?.0.clone())
 }
 
+/// The playing cover as the patches of colour its light is made of.
+pub(crate) fn playing_cells(s: &State) -> Option<crate::ui::light::Cells> {
+    let pixels = &playing_entry(s)?.1.pixels;
+    pixels
+        .with_rgba(|w, h, bytes| {
+            let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
+            Some(field::cells(&image))
+        })
+        .flatten()
+}
+
 pub(crate) fn playing_colours(s: &State) -> Option<(rune::Color, u32)> {
     if let Some(frame) = turn::frame(s) {
         return Some((frame.dominant, frame.accent));

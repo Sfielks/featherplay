@@ -14,9 +14,9 @@ use crate::ui::{self, Icon, body, muted, scroll, section, title};
 const PRIVACY: &str =
     "https://github.com/candygoogy/featherplay/blob/main/docs/privacy.md#listen-together";
 
-pub(crate) fn button(s: &State) -> El {
-    let active = s.page == Page::Room || s.rooms.view.is_some();
-    let label = match s.rooms.view.as_deref() {
+/// The room one is in, or the way into one.
+pub(crate) fn label(s: &State) -> String {
+    match s.rooms.view.as_deref() {
         Some(v) => match v.phase {
             Phase::Connecting => s.tr("Connecting…"),
             Phase::Reconnecting => s.tr("Reconnecting…"),
@@ -25,7 +25,12 @@ pub(crate) fn button(s: &State) -> El {
             Phase::Open => tr!("With {}", host(v)),
         },
         None => s.tr("Listen together"),
-    };
+    }
+}
+
+pub(crate) fn button(s: &State) -> El {
+    let active = s.page == Page::Room || s.rooms.view.is_some();
+    let label = label(s);
     ui::icon_button(&s.theme, "room", &label, Icon::Room, active).on_press(
         |s: &mut State, tx: &mut Tx| {
             if s.page == Page::Room {

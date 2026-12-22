@@ -1,61 +1,14 @@
-use std::cell::{Cell, OnceCell};
+//! The bar's two lines: the place in the song, and the volume.
 
 use featherplay_controller::controller::Action;
-use rune::{Color, Drag, El, LiveShape, Phase, Tx, WakeKey, WheelEvent, canvas_live, el, row};
+use rune::{El, Key, KeyEvent, Mods, Tx, WakeKey, WheelEvent};
 
-use super::bar::button;
+use super::bar::Places;
+use super::words::Whys;
 use crate::State;
-use crate::ui::meta;
-use crate::ui::{Icon, Theme, motion, title};
-
-const CLOCK: f32 = 44.;
-const CLOCK_GAP: f32 = 12.;
-
-fn fraction(x: f32, width: f32) -> f32 {
-    (x / width.max(1.)).clamp(0., 1.)
-}
-
-fn slider(t: &Theme, key: &str, label: String, width: f32, height: f32) -> El {
-    el().size(width, height)
-        .key(key)
-        .role("slider")
-        .label(label)
-        .focusable(true)
-        .focus_ring(2., 2., t.accent)
-}
-
-fn tip(s: &State, t: &Theme, text: &str, width: f32) -> El {
-    let panel = el()
-        .key("tip")
-        .size(width, 24.)
-        .center()
-        .radius(6.)
-        .fill(t.raised)
-        .border(1., t.border)
-        .shadow(2., 8., rune::Color::BLACK.alpha(0.25))
-        .child(title(t, text, 12.))
-        .a11y_hidden();
-    crate::frosted::Surface::Popover.apply(s, panel)
-}
-
-// Draw and hit-test the same minimum eight-point cuts, pinned to either
-// end of the line for leading and trailing silence.
-fn span((start, end): (f32, f32), width: f32) -> (f32, f32) {
-    let left = (start * width).round();
-    let right = (end * width).round();
-    let length = (right - left).max(8.).min(width);
-    let from = ((left + right - length) / 2.)
-        .round()
-        .clamp(0., width - length);
-    (from, from + length)
-}
-
-fn skip(s: &State, width: f32, at: f32) -> Option<f32> {
-    s.controls.silences.iter().rev().find_map(|&mark| {
-        let (from, to) = span(mark, width);
-        (from..=to).contains(&(width * at)).then_some(mark.1)
-    })
-}
+use crate::ui::parts::slide::{self, Kind, Range, Shown, Slid, Slide};
+use crate::ui::parts::{Can, Glyph, Inks, Say};
+use crate::ui::size::Class;
 
 fn time(ms: u64) -> String {
     let sec = ms / 1_000;
@@ -71,82 +24,23 @@ fn duration(s: &State) -> Option<u64> {
     u64::try_from(ms).ok().filter(|&ms| ms > 0)
 }
 
-#[derive(Clone, Copy)]
-struct SeekPaint {
-    rail: Color,
-    accent: Color,
-    cut: Color,
-    dash: Color,
+/// The clocks under the line: where the song is, or would be, and its length.
+pub(super) fn clocks(s: &State) -> Option<(String, String)> {
+    s.current()?;
+    let end = duration(s).unwrap_or(0);
+    Some((time(shown(s, end)), time(end)))
 }
 
-// Between changes of the elapsed text, only the fill and thumb move. Leave
-// the focus target, accessible range and drag handlers on the slider itself.
-#[derive(Default)]
-pub(super) struct Progress {
-    width: Cell<f32>,
-    paint: Cell<Option<SeekPaint>>,
-    canvas: LiveShape,
-    hover: LiveShape,
-    thumb: OnceCell<rune::Live<[f32; 2]>>,
-    preview: Option<f32>,
-    last_preview: f32,
-    due: Option<f64>,
+fn shown(s: &State, end: u64) -> u64 {
+    if s.controls.seek.held() {
+        place(s.controls.seek.at(), end)
+    } else {
+        s.position_ms.min(end)
+    }
 }
 
-impl Progress {
-    fn thumb(&self) -> &rune::Live<[f32; 2]> {
-        self.thumb.get_or_init(|| rune::Live::new([0.; 2]))
-    }
-
-    fn draw(&self, ms: u64, end: u64, marks: &[(f32, f32)], dragging: bool) {
-        let Some(t) = self.paint.get() else {
-            return;
-        };
-        let width = self.width.get();
-        let x = width * (ms as f32 / end as f32);
-        let draw = |canvas: &LiveShape, thickness: f32| {
-            let y = 8. - thickness / 2.;
-            canvas.update(|shape| {
-                let mut shape = shape.view_box(width + 14., 16.).rounded_rect(
-                    [7., y, width, thickness],
-                    thickness / 2.,
-                    t.rail,
-                );
-                if x > 0. {
-                    shape = shape.rounded_rect(
-                        [7., y, x.max(thickness), thickness],
-                        thickness / 2.,
-                        t.accent,
-                    );
-                }
-                for &mark in marks {
-                    let (from, to) = span(mark, width);
-                    shape = shape.rounded_rect(
-                        [7. + from, y - 1., to - from, thickness + 2.],
-                        1.,
-                        t.cut,
-                    );
-                    let mut at = from + 2.;
-                    while at < to - 2. {
-                        let ink = if at < x { t.accent } else { t.dash };
-                        shape = shape.rounded_rect(
-                            [7. + at, y, (to - 2. - at).min(3.), thickness],
-                            1.,
-                            ink,
-                        );
-                        at += 6.;
-                    }
-                }
-                shape
-            });
-        };
-        draw(&self.canvas, 4.);
-        if self.preview.is_some() || dragging {
-            draw(&self.hover, 6.);
-            // A hidden thumb stays put. Advancing playback repaints just the rail.
-            self.thumb().set([x, 0.]);
-        }
-    }
+fn place(at: f32, end: u64) -> u64 {
+    (f64::from(at) * end as f64).round() as u64
 }
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-seek"));
@@ -163,197 +57,149 @@ fn next_step(ms: u64, end: u64, pixels: f32, speed: f32) -> f64 {
     (remaining.ceil() / 1000. / f64::from(speed.clamp(0.1, 4.))).max(MIN_STEP)
 }
 
+/// Between two seconds only the line moves on.
 pub(super) fn poll(s: &mut State, tx: &mut Tx) {
     let end = duration(s);
     let playing = s.player.as_deref().filter(|p| {
-        p.playing && p.audible && !p.loading && super::visible(s) && s.controls.scrub.is_none()
+        p.playing && p.audible && !p.loading && super::visible(s) && !s.controls.seek.held()
     });
     let ms = s.position_ms;
-    let progress = &mut s.controls.progress;
     let (Some(p), Some(end)) = (playing, end.filter(|end| ms < *end)) else {
-        if progress.due.take().is_some() {
+        if s.controls.seek_due.take().is_some() {
             tx.cancel_wake(WAKE);
         }
         return;
     };
     let now = tx.clock();
-    let width = progress.width.get();
+    let width = s.controls.seek.width();
     let mut due = now + next_step(ms, end, width * tx.scale(), p.speed);
-    if let Some(armed) = progress.due.filter(|due| now < *due) {
+    if let Some(armed) = s.controls.seek_due.filter(|due| now < *due) {
         // Other input and the visualizer may poll faster. Never push the
         // pending step back, even when the minimum interval applies.
         due = due.min(armed);
     } else if width > 0. {
-        progress.draw(ms, end, &s.controls.silences, false);
+        let at = ms as f32 / end as f32;
+        s.controls.seek.set(at, &s.controls.silences);
     }
-    progress.due = Some(due);
+    s.controls.seek_due = Some(due);
     tx.wake_at_key(WAKE, due);
 }
 
-// Keep the clock running underneath the preview. Only release changes playback,
-// and a change of track during the drag invalidates the gesture.
-fn scrub(s: &mut State, drag: &mut Drag, _: &mut Tx) {
-    let Some(end) = duration(s) else {
-        s.controls.scrub = None;
-        return;
-    };
-    let at = fraction(drag.x, drag.w);
-    let at = if drag.phase == Phase::Up {
-        skip(s, drag.w, at).unwrap_or(at)
-    } else {
-        at
-    };
-    let to = (f64::from(at) * end as f64).round() as u64;
-    match drag.phase {
-        Phase::Down => s.controls.scrub = s.current().map(|t| (t.id.clone(), to)),
-        Phase::Move => {
-            if let Some((_, ms)) = &mut s.controls.scrub {
-                *ms = to;
+/// The clock runs on while the line is held. Only letting go changes playback,
+/// and a change of song takes the line out of the hand.
+fn seek_slid(s: &mut State, slid: Slid, _: &mut Tx) {
+    match slid {
+        Slid::Grab => {
+            // A crossfade still shows the last song. The player is in the next
+            // one already, so that is the one to seek in.
+            s.meet();
+            s.controls.scrub = s.current().map(|t| t.id.clone());
+        }
+        Slid::To(_) => {}
+        Slid::Cancel => s.controls.scrub = None,
+        Slid::Release(at) => {
+            let dragged = s.controls.scrub.take().is_some();
+            if let Some(end) = duration(s) {
+                let width = s.controls.seek.width();
+                let silence = slide::silence(&s.controls.silences, width, at);
+                let at = silence.filter(|_| dragged).unwrap_or(at);
+                s.seek(place(at, end).min(end));
             }
         }
-        Phase::Up => {
-            if let Some((id, _)) = s.controls.scrub.take()
-                && !drag.cancelled()
-                && s.current().is_some_and(|t| t.id == id)
-            {
-                s.seek(to.min(end));
-            }
-        }
+        Slid::Step(steps) => s.seek_by(i64::from(steps) * 5_000),
+        Slid::End(end) => s.seek(if end { State::END } else { 0 }),
     }
 }
 
-pub(super) fn position(s: &State, t: &Theme, rail: rune::Color, width: f32, moving: bool) -> El {
-    let line = row().size(width, 16.).gap(CLOCK_GAP).center();
-    let Some(end) = duration(s) else {
-        return line.child(
-            el().size(width - 2. * (CLOCK + CLOCK_GAP), 4.)
-                .fill(rail)
-                .radius(2.)
-                .a11y_hidden(),
-        );
-    };
-    let ms = s
-        .controls
-        .scrub
-        .as_ref()
-        .map_or(s.position_ms, |(_, ms)| *ms)
-        .min(end);
-    let clock = if end >= 3_600_000 { 58. } else { CLOCK };
-    let range = width - 2. * (clock + CLOCK_GAP);
-    let progress = &s.controls.progress;
-    let dragging = s.controls.scrub.is_some();
-    let at = if dragging {
-        Some(ms as f32 / end as f32)
-    } else {
-        progress.preview
-    };
-    progress.width.set(range);
-    progress.paint.set(Some(SeekPaint {
-        rail,
-        accent: t.accent,
-        cut: t.panel,
-        dash: t.overlay(0.4, 0.349),
-    }));
-    progress.draw(ms, end, &s.controls.silences, dragging);
-    let active = f32::from(at.is_some());
-    let layer = |canvas: &LiveShape| {
-        canvas_live(canvas)
-            .absolute(-7., 0.)
-            .size(range + 14., 16.)
-            .a11y_hidden()
-    };
-    // Keep the label where the pointer left it for the duration of its fade.
-    let preview = at.unwrap_or(progress.last_preview);
-    let silence = skip(s, range, preview).is_some();
-    let mut stamp = time((f64::from(preview) * end as f64) as u64);
-    if silence {
-        stamp.push_str("  ");
-        stamp.push_str(&s.tr("Silence"));
+/// Up and Down are the volume here too, and Shift takes smaller steps.
+fn seek_key(s: &mut State, event: &KeyEvent, _: &mut Tx) -> bool {
+    let up = event.mods.is_empty();
+    let small = event.mods == Mods::SHIFT;
+    match event.key {
+        Key::Up if up => step(s, 1),
+        Key::Down if up => step(s, -1),
+        Key::Left if small => s.seek_by(-1_000),
+        Key::Right if small => s.seek_by(1_000),
+        _ => return false,
     }
-    let tip_width = clock + if silence { 64. } else { 0. };
-    let mut seek = slider(t, "seek", s.tr("Seek"), range, 16.)
-        .on_pointer_move_local(|s: &mut State, e, tx| {
-            let at = fraction(e.x, e.w);
-            if e.pressing {
-                return;
-            }
-            if s.controls.progress.preview == Some(at) {
-                tx.live_only();
-            } else {
-                s.controls.progress.preview = Some(at);
-            }
-        })
-        .on_hover_change(|s: &mut State, inside, _| {
-            if !inside && let Some(at) = s.controls.progress.preview.take() {
-                s.controls.progress.last_preview = at;
-            }
-        })
-        .child(layer(&progress.canvas))
-        .child(motion::moves(
-            "seek",
-            layer(&progress.hover)
-                .opacity(active)
-                .opacity_motion(motion::HOVER),
-        ))
-        .child(motion::moves(
-            "seek",
-            el().key("seek-thumb")
-                .absolute(-7., 1.)
-                .live_offset(progress.thumb())
-                .size(14., 14.)
-                .radius(7.)
-                .fill(t.accent)
-                .shadow(0., 4., Color::BLACK.alpha(0.4))
-                .opacity(active)
-                .scale(if moving && at.is_none() { 0.5 } else { 1. })
-                .scale_motion(motion::FAST)
-                .opacity_motion(motion::FAST)
-                .inert()
-                .a11y_hidden(),
-        ))
-        .child(motion::moves(
-            "seek",
-            tip(s, t, &stamp, tip_width)
-                .absolute(range * preview - tip_width / 2., -27.)
-                .opacity(active)
-                .opacity_motion(motion::FAST),
-        ))
-        .range_value(ms as f64 / 1000., 0., end as f64 / 1000.)
-        .range_step(1.)
-        .a11y_value(time(ms))
-        .on_drag(scrub)
-        .on_step(|s: &mut State, steps, _| s.seek_by(i64::from(steps) * 1000))
-        .on_step_limit(move |s: &mut State, max, _| s.seek(if max { end } else { 0 }))
-        .on_set_value(move |s: &mut State, seconds, _| {
-            s.seek(((seconds * 1000.).round() as u64).min(end))
-        });
-    if s.player.as_deref().is_some_and(|p| p.loading) {
-        let shimmer = el().size(range, 4.).absolute(0., 6.).clip_rounded(2.);
-        let overlay = if moving {
-            let clear = t.accent.alpha(0.);
-            shimmer.child(
-                el().size(0.4 * range, 4.)
-                    .linear_gradient(
-                        std::f32::consts::FRAC_PI_2,
-                        [(0., clear), (0.5, t.accent), (1., clear)],
-                    )
-                    .looping(
-                        rune::LoopSpec::slide(1.2, [-1., 0.], [2.5, 0.])
-                            .easing(rune::Easing::LINEAR)
-                            .fps(30.),
-                    ),
-            )
-        } else {
-            shimmer.fill(t.accent.alpha(0.4))
-        };
-        seek = seek.child(overlay.a11y_hidden());
-    }
-    line.child(row().w(clock).justify_end().child(meta(t, &time(ms))))
-        .child(seek)
-        .child(meta(t, &time(end)).w(clock))
+    true
 }
 
-fn level(s: &State) -> f32 {
+pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) -> El {
+    let line = &s.controls.seek;
+    let end = duration(s);
+    let loading = s.player.as_deref().is_some_and(|p| p.loading);
+    let can = match whys.skip() {
+        Can::Yes if loading || end.is_none() => Can::Busy,
+        can => can,
+    };
+    let end = end.unwrap_or(0);
+    let ms = shown(s, end);
+    let marks = &s.controls.silences;
+    line.set(if end > 0 { ms as f32 / end as f32 } else { 0. }, marks);
+    let kind = if p.class == Class::Narrow {
+        Kind::Edge
+    } else {
+        Kind::Seek
+    };
+    // What a press here would lead to, which in a crossfade is a place in the
+    // song that comes.
+    let landing = if line.held() {
+        end
+    } else {
+        s.landing().unwrap_or(end)
+    };
+    let tip = line.pointer().filter(|_| landing > 0).map(|at| {
+        let mut more = String::new();
+        if kind == Kind::Edge {
+            more = featherplay_core::tr!("of {}", time(landing));
+        }
+        if slide::silence(marks, p.line.1, at).is_some() {
+            if !more.is_empty() {
+                more.push_str("  ");
+            }
+            more.push_str(&s.tr("Silence"));
+        }
+        (time(place(at, landing)), more)
+    });
+    let said = featherplay_core::tr!("{} of {}", time(ms), time(end));
+    slide::slide(
+        &s.look,
+        inks,
+        kind,
+        Say::new("seek", &s.tr("Seek")).can(can),
+        p.line.1,
+        Range {
+            now: ms as f64 / 1000.,
+            end: (end as f64 / 1000.).max(1.),
+            step: 5.,
+            said: &said,
+        },
+        line,
+        Shown {
+            silences: marks,
+            tip: tip.as_ref().map(|(at, more)| (at.as_str(), more.as_str())),
+            still,
+        },
+        |s: &mut State| &mut s.controls.seek,
+        seek_slid,
+    )
+    .on_key(seek_key)
+}
+
+/// Takes what is held out of the hand, and leaves it as it was.
+pub(super) fn let_go(s: &mut State) -> bool {
+    let seek = s.controls.seek.let_go();
+    s.controls.scrub = None;
+    let bar = s.controls.volume.let_go();
+    let menu = s.controls.more_volume.let_go();
+    if bar || menu {
+        restore(s);
+    }
+    seek || bar || menu
+}
+
+pub(super) fn level(s: &State) -> f32 {
     s.player
         .as_ref()
         .map_or(s.settings.volume, |p| p.volume)
@@ -410,22 +256,30 @@ pub(crate) fn wheel_step(s: &mut State, ticks: f32) {
     change(s, value);
 }
 
-fn adjust(s: &mut State, drag: &mut Drag, tx: &mut Tx) {
-    if drag.phase == Phase::Down {
-        s.controls.volume_drag = Some(level(s));
-    }
-    let Some(original) = s.controls.volume_drag else {
-        return;
-    };
-    if drag.cancelled() {
+/// Back to where a drag began. A change by the wheel before it is kept.
+fn restore(s: &mut State) {
+    if let Some(original) = s.controls.volume_drag.take() {
         let save = s.controls.volume_hint.unsaved();
         set(s, original, save);
-    } else {
-        set(s, fraction(drag.x, drag.w), drag.phase == Phase::Up);
     }
-    if drag.phase == Phase::Up {
-        s.controls.volume_drag = None;
-        s.controls.volume_hint = VolumeHint::Until(tx.clock() + 0.4);
+}
+
+fn volume_slid(s: &mut State, slid: Slid, tx: &mut Tx) {
+    match slid {
+        Slid::Grab => s.controls.volume_drag = Some(level(s)),
+        Slid::To(at) => set(s, at, false),
+        Slid::Release(at) => {
+            set(s, at, true);
+            if s.controls.volume_drag.take().is_some() {
+                s.controls.volume_hint = VolumeHint::Until(tx.clock() + 0.4);
+            }
+        }
+        Slid::Cancel => {
+            restore(s);
+            s.controls.volume_hint = VolumeHint::Until(tx.clock() + 0.4);
+        }
+        Slid::Step(steps) => step(s, steps),
+        Slid::End(end) => set(s, if end { 1. } else { 0. }, true),
     }
 }
 
@@ -499,74 +353,65 @@ pub(super) fn poll_hint(s: &mut State, tx: &mut Tx) -> bool {
     dirty
 }
 
-/// The button and the slider, or the button alone where there is no width.
-pub(super) fn volume(s: &State, t: &Theme, rail: rune::Color, width: f32) -> El {
-    let value = level(s);
-    let percent = format!("{} %", (value * 100.).round() as u8);
-    let (label, icon) = if value > 0. {
-        ("Mute", Icon::Volume)
+pub(super) fn volume_changing(s: &State) -> bool {
+    s.controls.volume_drag.is_some() || !matches!(s.controls.volume_hint, VolumeHint::Off)
+}
+
+pub(super) fn percent(value: f32) -> String {
+    format!("{} %", (value * 100.).round() as u8)
+}
+
+pub(super) fn mute_label(s: &State) -> (String, Glyph) {
+    if level(s) > 0. {
+        (s.tr("Mute"), Glyph::Volume)
     } else {
-        ("Unmute", Icon::Muted)
-    };
-    let mute = button(t, "mute", &s.tr(label), icon, false).on_press(|s: &mut State| {
-        let current = level(s);
-        if current > 0. {
-            s.controls.unmuted = Some(current);
-            set(s, 0., true);
-        } else {
-            let restore = s.controls.unmuted.unwrap_or(0.7);
-            set(s, restore, true);
-        }
-    });
-    if width == 0. {
-        return mute;
+        (s.tr("Unmute"), Glyph::Muted)
     }
-    let pressed = s.controls.volume_drag.is_some();
-    let changing = pressed || !matches!(s.controls.volume_hint, VolumeHint::Off);
-    let reduced = s.wheel.reduced.get();
-    let fade = match (changing, reduced) {
-        (true, false) => motion::FAST,
-        (true, true) => motion::REDUCED_FAST,
-        (false, false) => rune::Curve::tween(0.25, motion::EASE_OUT),
-        (false, true) => rune::Curve::tween(0.12, motion::EASE_OUT),
+}
+
+pub(super) fn mute(s: &mut State) {
+    let current = level(s);
+    if current > 0. {
+        s.controls.unmuted = Some(current);
+        set(s, 0., true);
+    } else {
+        let restore = s.controls.unmuted.unwrap_or(0.7);
+        set(s, restore, true);
+    }
+}
+
+/// The one in the bar and the one in More are never told apart by what they
+/// do, but each remembers its own pointer and width.
+pub(super) fn volume(s: &State, inks: Inks, width: f32, more: bool, still: bool) -> El {
+    let value = level(s);
+    let (key, line, get): (_, _, fn(&mut State) -> &mut Slide) = if more {
+        ("more-volume", &s.controls.more_volume, |s| {
+            &mut s.controls.more_volume
+        })
+    } else {
+        ("volume", &s.controls.volume, |s| &mut s.controls.volume)
     };
-    let volume = slider(t, "volume", s.tr("Volume"), width, 36.)
-        .hover_group_pointer()
-        .child(el().absolute(0., 16.).size(width, 4.).radius(2.).fill(rail))
-        .child(
-            el().absolute(0., 16.)
-                .size(width * value, 4.)
-                .radius(2.)
-                .fill(if pressed { t.text } else { t.dim })
-                .group_fill(t.text)
-                .group_motion(motion::HOVER, motion::HOVER),
-        )
-        .child(motion::moves(
-            "volume",
-            tip(s, t, &percent, 52.)
-                .absolute(0., -16.)
-                .offset((width * value - 26.).clamp(0., width - 52.), 0.)
-                .offset_motion(if pressed || reduced {
-                    rune::Anim::INSTANT
-                } else {
-                    rune::Curve::tween(0.12, motion::EASE_OUT).into()
-                })
-                .opacity(f32::from(changing))
-                .opacity_motion(motion::fade(fade)),
-        ))
-        .range_value(f64::from(value) * 100., 0., 100.)
-        .range_step(f64::from(s.settings.volume_step))
-        .a11y_value(&percent)
-        .on_step(|s: &mut State, steps, _| step(s, steps))
-        .on_step_limit(|s: &mut State, max, _| set(s, if max { 1. } else { 0. }, true))
-        .on_set_value(|s: &mut State, percent, _| set(s, percent as f32 / 100., true))
-        .on_drag(adjust);
-    row()
-        .size(super::bar::VOLUME_FIXED + width, 36.)
-        .center_y()
-        .gap(4.)
-        .child(mute)
-        .child(volume)
+    line.set(value, &[]);
+    slide::slide(
+        &s.look,
+        inks,
+        Kind::Volume,
+        Say::new(key, &s.tr("Volume")),
+        width,
+        Range {
+            now: f64::from(value) * 100.,
+            end: 100.,
+            step: f64::from(s.settings.volume_step),
+            said: &percent(value),
+        },
+        line,
+        Shown {
+            still,
+            ..Default::default()
+        },
+        get,
+        volume_slid,
+    )
 }
 
 #[cfg(test)]
@@ -596,7 +441,8 @@ mod tests {
         // fast the null audio output and the test machine actually run.
         let size = (640., 100.);
         let mut spec = AppSpec::without_init("test", size, |s, _| {
-            position(s, &s.theme, s.theme.border, 600., true)
+            let p = Places::new(640.);
+            seek(s, Inks::lit(&s.look), &p, &Whys::new(s), true)
         });
         spec.poll = Some(|s, _, tx| {
             s.position_ms = (tx.clock() * 1000.) as u64;
@@ -608,88 +454,29 @@ mod tests {
             .headless_runtime(size, Env::new(true, 1.5));
         rt.frame(0.);
         assert!(rt.find("seek").is_some());
-        let canvas = rt.state.controls.progress.canvas.clone();
-        let start = canvas.get();
+        let line = |rt: &rune::Runtime<State>| rt.state.controls.seek.at();
+        let start = line(&rt);
         let commits = rt.stats.commits;
         for _ in 0..12 {
             rt.frame(1. / 120.);
         }
-        let advanced = canvas.get();
+        let advanced = line(&rt);
         assert_ne!(advanced, start);
         assert_eq!(rt.stats.commits, commits);
         assert!(rt.wake_deadline().is_some());
         rt.state.hidden = true;
         rt.frame(1.);
-        assert_eq!(canvas.get(), advanced);
+        assert_eq!(line(&rt), advanced);
         assert!(rt.wake_deadline().is_none());
         rt.state.hidden = false;
         rt.frame(0.);
-        let resumed = canvas.get();
+        let resumed = line(&rt);
         assert_ne!(resumed, advanced);
         assert!(rt.wake_deadline().is_some());
         rt.state.player.as_mut().unwrap().playing = false;
         rt.frame(0.1);
-        assert_eq!(canvas.get(), resumed);
+        assert_eq!(line(&rt), resumed);
         assert!(rt.wake_deadline().is_none());
-    }
-
-    #[test]
-    fn drag_uses_the_full_rail_and_clamps_outside() {
-        assert_eq!(fraction(-4., 120.), 0.);
-        assert_eq!(fraction(0., 120.), 0.);
-        assert_eq!(fraction(60., 120.), 0.5);
-        assert_eq!(fraction(120., 120.), 1.);
-        assert_eq!(fraction(160., 120.), 1.);
-    }
-
-    #[test]
-    fn short_silences_use_the_displayed_width_including_the_edges() {
-        assert_eq!(span((0., 0.01), 100.), (0., 8.));
-        assert_eq!(span((0.49, 0.51), 100.), (46., 54.));
-        assert_eq!(span((0.99, 1.), 100.), (92., 100.));
-    }
-
-    #[cfg(feature = "probe")]
-    #[test]
-    fn bar_aligns_transport_with_seek_and_previews_without_playback() {
-        let _scope = rune::tooling::HeadlessScopeGuard::enter();
-        let mut s = crate::probe::start("now-playing", true).unwrap();
-        s.settings.sleep_timer = false;
-        s.settings.lyrics = true;
-        s.settings.playback_speed = 100;
-        let mut rt = rune::Runtime::new(
-            s,
-            |s, cx| crate::controls::bar(s, cx, 1100.),
-            (1100., 98.),
-            rune::Env::new(true, 1.),
-        );
-        rt.frame(0.);
-        let slider = |name| {
-            rt.find_by_role_in("player-bar", "slider", &rt.state.tr(name))
-                .unwrap()
-                .rect
-        };
-        assert_eq!(rt.find("play"), Some((540., 32.)));
-        assert_eq!(slider("Seek"), [424., 60., 232., 16.]);
-        assert_eq!(slider("Volume"), [924., 26., 88., 36.]);
-        assert_eq!(rt.find("queue"), Some((1046., 44.)));
-        let at = rt.state.position_ms;
-        let thumb = |rt: &rune::Runtime<State>| rt.presented_pose("seek-thumb").unwrap().scale();
-        rt.pointer_move(540., 68.);
-        rt.frame(0.);
-        rt.frame(0.035);
-        assert!(
-            thumb(&rt) > 0.5 && thumb(&rt) < 1.,
-            "thumb scale {}",
-            thumb(&rt)
-        );
-        rt.frame(0.11);
-        assert_eq!(thumb(&rt), 1.);
-        assert_eq!(rt.state.controls.progress.preview, Some(0.5));
-        assert_eq!(rt.state.position_ms, at);
-        rt.pointer_leave();
-        rt.frame(0.2);
-        assert_eq!(rt.state.controls.progress.preview, None);
     }
 
     #[test]
@@ -736,7 +523,7 @@ mod tests {
         fn hint(rt: &rune::Runtime<State>, label: &str) -> f32 {
             rt.elements()
                 .iter()
-                .find(|e| !e.exiting && e.text.as_deref() == Some(label))
+                .find(|e| e.text.as_deref() == Some(label))
                 .map_or(0., |e| e.opacity)
         }
 
@@ -745,7 +532,7 @@ mod tests {
         s.settings.volume_step = 5;
         s.player.as_mut().unwrap().volume = 0.5;
         let pos = s.position_ms;
-        let size = (1100., 98.);
+        let size = (1100., 84.);
         let mut spec =
             AppSpec::without_init("test", size, |s, cx| crate::controls::bar(s, cx, 1100.));
         spec.poll = Some(|s, _, tx| crate::wheel::poll(s, tx) | poll_hint(s, tx));

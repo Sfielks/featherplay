@@ -34,6 +34,15 @@ impl Kind {
         }
     }
 
+    /// The bar's top edge stays in place, and its line grows downwards.
+    fn top(self, thick: f32) -> f32 {
+        if self == Self::Edge {
+            12.
+        } else {
+            self.axis() - thick * 0.5
+        }
+    }
+
     fn line(self, hot: bool) -> f32 {
         match (self, hot) {
             (Self::Seek, true) => 6.,
@@ -129,6 +138,16 @@ impl Slide {
             .or_else(|| self.keys.then(|| self.at.get()))
     }
 
+    /// As it was last drawn, 0 before that.
+    pub(crate) fn width(&self) -> f32 {
+        self.paint.get().map_or(0., |p| p.width)
+    }
+
+    /// Takes it out of the hand. The rest of that drag does nothing.
+    pub(crate) fn let_go(&mut self) -> bool {
+        self.held.take().is_some()
+    }
+
     fn hot(&self) -> bool {
         self.pointer().is_some()
     }
@@ -147,7 +166,7 @@ impl Slide {
             return;
         };
         let thick = p.kind.line(p.hot);
-        let y = p.kind.axis() - thick * 0.5;
+        let y = p.kind.top(thick);
         let corner = if p.kind == Kind::Edge {
             0.
         } else {
@@ -360,7 +379,7 @@ pub(crate) fn slide<S: 'static>(
 fn sheen(kind: Kind, inks: Inks, width: f32, still: bool) -> El {
     let thick = kind.line(false);
     let track = el()
-        .absolute(0., kind.axis() - thick * 0.5)
+        .absolute(0., kind.top(thick))
         .size(width, thick)
         .radius(thick * 0.5)
         .inert()

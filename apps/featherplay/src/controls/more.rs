@@ -1,0 +1,233 @@
+//! Everything the bar has no room for at its width, always in the same order.
+
+use featherplay_controller::controller::{Action, SleepKind, SpeakerOutput};
+use featherplay_core::model::{LikeStatus, RepeatMode, Track};
+use featherplay_core::tr;
+use rune::{El, el, row};
+
+use super::bar::Places;
+use super::panels::{self, Panel, close};
+use super::words::Whys;
+use super::{next_repeat, sliders};
+use crate::ui::parts::button::{self, On, Spot};
+use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::{Can, Glyph, Inks, Say};
+use crate::ui::size::Class;
+use crate::ui::tokens::Type;
+use crate::{Page, State, mini, rooms};
+
+/// How a mark on the song shows, in the bar and here.
+pub(super) struct Mark {
+    pub name: String,
+    pub glyph: Glyph,
+    pub on: On,
+}
+
+fn mark(s: &State, on: bool, names: [&'static str; 2], glyphs: [Glyph; 2]) -> Mark {
+    let i = usize::from(on);
+    Mark {
+        name: s.tr(names[i]),
+        glyph: glyphs[i],
+        on: if on { On::Icon } else { On::Off },
+    }
+}
+
+pub(super) fn like(s: &State, track: Option<&Track>) -> Mark {
+    let on = track.is_some_and(|t| t.like == LikeStatus::Like);
+    let glyphs = [Glyph::Heart, Glyph::Liked];
+    mark(s, on, ["Like", "Remove like"], glyphs)
+}
+
+pub(super) fn dislike(s: &State, track: Option<&Track>) -> Mark {
+    let on = track.is_some_and(|t| t.like == LikeStatus::Dislike);
+    let glyphs = [Glyph::ThumbDown, Glyph::Disliked];
+    mark(s, on, ["Not for me", "Remove dislike"], glyphs)
+}
+
+pub(super) fn toggle_like(s: &mut State) {
+    if let Some(track) = s.current().cloned() {
+        super::rate_like(s, &track, s.source());
+    }
+}
+
+pub(super) fn toggle_dislike(s: &mut State) {
+    if let Some(track) = s.current().cloned() {
+        super::rate_dislike(s, track, s.source());
+    }
+}
+
+/// The groups are parted by a line where both have rows.
+struct Rows<'a> {
+    s: &'a State,
+    groups: Vec<Vec<El>>,
+}
+
+impl Rows<'_> {
+    fn group(&mut self) {
+        if self.groups.last().is_none_or(|g| !g.is_empty()) {
+            self.groups.push(Vec::new());
+        }
+    }
+
+    fn add(&mut self, say: Say<'_>, glyph: Glyph, end: &str, act: impl Fn(&mut State) + 'static) {
+        let row = Row {
+            glyph: Some(glyph),
+            end,
+            ..Row::default()
+        };
+        let base = menu::item(&self.s.look, say, row);
+        let base = if say.can == Can::Yes {
+            base.on_press(move |s: &mut State| act(s))
+        } else {
+            base
+        };
+        if let Some(group) = self.groups.last_mut() {
+            group.push(base);
+        }
+    }
+}
+
+pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
+    let whys = Whys::new(s);
+    let small = p.class <= Class::Medium;
+    let track = s.current();
+    let player = s.player.as_deref();
+    let mut rows = Rows {
+        s,
+        groups: Vec::new(),
+    };
+    rows.group();
+    if small {
+        let like = like(s, track);
+        let say = Say::new("more-like", &like.name).can(whys.song());
+        rows.add(say, like.glyph, "", |s| {
+            close(s);
+            toggle_like(s);
+        });
+    }
+    if p.class != Class::ExtraWide {
+        let no = dislike(s, track);
+        let say = Say::new("more-dislike", &no.name).can(whys.song());
+        rows.add(say, no.glyph, "", |s| {
+            close(s);
+            toggle_dislike(s);
+        });
+    }
+    rows.group();
+    if p.class == Class::Narrow {
+        let name = s.tr("Previous");
+        let say = Say::new("more-previous", &name)
+            .hint("Ctrl ←")
+            .can(whys.skip());
+        rows.add(say, Glyph::Previous, "", |s| {
+            close(s);
+            s.send(Action::Previous);
+        });
+    }
+    if small {
+        // These two are often set together, so the menu stays.
+        let on = player.is_some_and(|p| p.shuffle);
+        let name = s.tr("Shuffle");
+        let say = Say::new("more-shuffle", &name).can(whys.order());
+        let end = s.tr(if on { "On" } else { "Off" });
+        rows.add(say, Glyph::Shuffle, &end, move |s| {
+            s.send(Action::SetShuffle(!on));
+        });
+        let mode = player.map_or(RepeatMode::Off, |p| p.repeat);
+        let (glyph, end) = match mode {
+            RepeatMode::Off => (Glyph::Repeat, "Off"),
+            RepeatMode::All => (Glyph::Repeat, /* tr */ "Everything"),
+            RepeatMode::One => (Glyph::RepeatOne, /* tr */ "This song"),
+        };
+        let name = s.tr("Repeat");
+        let say = Say::new("more-repeat", &name).can(whys.order());
+        rows.add(say, glyph, &s.tr(end), move |s| {
+            s.send(Action::SetRepeat(next_repeat(mode)));
+        });
+    }
+    rows.group();
+    let host = rooms::following(s).then(|| tr!("Only {} can change this", rooms::host_name(s)));
+    let name = s.tr("Playback speed");
+    let say = Say::new("more-speed", &name).can(host.as_deref().map_or(Can::Yes, Can::No));
+    let end = panels::speed_label(s.settings.playback_speed);
+    rows.add(say, Glyph::Speed, &end, |s| panels::turn(s, Panel::Speed));
+    if s.settings.sleep_timer || s.controls.sleep.is_some() {
+        let end = match s.controls.sleep {
+            None => s.tr("Off"),
+            Some(t) if t.fading => s.tr("Fading out"),
+            Some(t) => match t.kind {
+                SleepKind::Time => tr!("{} min", t.minutes),
+                SleepKind::SongEnd => s.tr("End of song"),
+                SleepKind::ListEnd => s.tr("End of playlist"),
+            },
+        };
+        let name = s.tr("Sleep timer");
+        let say = Say::new("more-sleep", &name).can(whys.song());
+        rows.add(say, Glyph::Timer, &end, |s| panels::turn(s, Panel::Sleep));
+    }
+    let end = s.rooms.view.as_ref().map(|_| rooms::label(s));
+    let name = s.tr("Listen together");
+    let say = Say::new("more-room", &name);
+    rows.add(say, Glyph::People, end.as_deref().unwrap_or(""), |s| {
+        close(s);
+        s.navigate(Page::Room);
+    });
+    let name = s.tr("Mini player");
+    let say = Say::new("bar-mini", &name).hint("Ctrl M");
+    rows.add(say, Glyph::Mini, "", |s| {
+        close(s);
+        mini::toggle(s);
+    });
+    if small {
+        let end = match s.controls.speakers.as_ref().map(|v| &v.output) {
+            Some(SpeakerOutput::Playing { name, .. } | SpeakerOutput::Connecting { name, .. }) => {
+                name.clone()
+            }
+            _ => s.tr("This PC"),
+        };
+        let name = s.tr("Play on");
+        let say = Say::new("more-play-on", &name);
+        rows.add(say, Glyph::Speaker, &end, |s| {
+            panels::turn(s, Panel::PlayOn);
+        });
+        rows.group();
+        if let Some(group) = rows.groups.last_mut() {
+            group.push(volume(s));
+        }
+    }
+    let mut out = Vec::new();
+    for group in rows.groups.into_iter().filter(|g| !g.is_empty()) {
+        if !out.is_empty() {
+            out.push(menu::line(&s.look));
+        }
+        out.extend(group);
+    }
+    out
+}
+
+fn volume(s: &State) -> El {
+    const FIGURES: f32 = 40.;
+    let inks = Inks::plain(&s.look);
+    let (name, glyph) = sliders::mute_label(s);
+    let say = Say::new("more-mute", &name);
+    let mute = button::round(&s.look, inks, Spot::Row, say, glyph, On::Never)
+        .on_press(|s: &mut State| sliders::mute(s));
+    let wide = menu::WIDTH - 16. - 4. - 32. - 8. - 10. - FIGURES - 10.;
+    let said = sliders::percent(sliders::level(s));
+    row()
+        .w_full()
+        .h(40.)
+        .pl(4.)
+        .pr(10.)
+        .center_y()
+        .child(mute)
+        .child(el().size(8., 1.))
+        .child(sliders::volume(s, inks, wide, true, s.wheel.reduced.get()))
+        .child(
+            row()
+                .w(FIGURES + 10.)
+                .justify_end()
+                .a11y_hidden()
+                .child(crate::ui::parts::say(&said, Type::Time, s.look.ink2)),
+        )
+}

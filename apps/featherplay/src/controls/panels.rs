@@ -6,11 +6,18 @@ use featherplay_controller::controller::{
 use featherplay_controller::place::Place;
 use featherplay_core::tr;
 use featherplay_platform::system::{ClockFormat, LocalTime, clock_format, local_time};
-use rune::{Align, El, Side, col, row};
+use rune::{Align, El, ScrollSpec, Side, Tx, col, row};
 use std::time::Duration;
 
+use super::bar::Places;
+use super::more;
 use crate::State;
-use crate::ui::{Icon, body, button, icon_button, scroll, section};
+use crate::ui::motion;
+use crate::ui::parts::button::{On, Spot, pill, round};
+use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::{self, Glyph, Inks, Say};
+use crate::ui::size::Class;
+use crate::ui::tokens::Type;
 
 mod speakers;
 pub(crate) use speakers::{
@@ -20,23 +27,72 @@ pub(crate) use speakers::{
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
+    More,
     Sleep,
     PlayOn,
     Speed,
 }
 
+/// The menu that is open, and the control it hangs on.
+#[derive(Clone, Copy)]
+pub(super) struct Open {
+    panel: Panel,
+    pub from: &'static str,
+    /// It took More's place, and leads back to it.
+    back: bool,
+}
+
 pub(crate) fn play_on(s: &mut State) {
-    s.controls.panel = Some(Panel::PlayOn);
-    s.controls.speaker_ui.answered = false;
-    crate::preferences::scan_devices(s);
-    if s.settings.find_speakers {
-        s.send(Action::Speakers(SpeakerAction::StartDiscovery));
+    let wide = s.class() >= Class::Wide;
+    open(s, Panel::PlayOn, if wide { "play-on" } else { "more" });
+}
+
+pub(super) fn open(s: &mut State, panel: Panel, from: &'static str) {
+    set(
+        s,
+        Some(Open {
+            panel,
+            from,
+            back: false,
+        }),
+    );
+}
+
+/// From one panel to another in the same place.
+pub(super) fn turn(s: &mut State, panel: Panel) {
+    if let Some(open) = s.controls.panel {
+        let back = panel != Panel::More;
+        set(
+            s,
+            Some(Open {
+                panel,
+                back,
+                ..open
+            }),
+        );
     }
 }
 
-fn close(s: &mut State) {
-    if s.controls.panel.take() == Some(Panel::PlayOn) {
-        s.send(Action::Speakers(SpeakerAction::StopDiscovery));
+pub(super) fn close(s: &mut State) {
+    set(s, None);
+}
+
+fn set(s: &mut State, open: Option<Open>) {
+    let lists = |open: Option<Open>| open.is_some_and(|open| open.panel == Panel::PlayOn);
+    let had = lists(std::mem::replace(&mut s.controls.panel, open));
+    s.controls.more_volume = Default::default();
+    match (had, lists(open)) {
+        (true, false) => {
+            s.send(Action::Speakers(SpeakerAction::StopDiscovery));
+        }
+        (false, true) => {
+            s.controls.speaker_ui.opened();
+            crate::preferences::scan_devices(s);
+            if s.settings.find_speakers {
+                s.send(Action::Speakers(SpeakerAction::StartDiscovery));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -60,14 +116,6 @@ pub(super) fn speakers_changed(s: &mut State, next: &SpeakersState) {
         speakers::changed(s, &next.output);
     }
     s.controls.speakers = Some(next.clone());
-}
-
-pub(super) fn remaining(s: &State, timer: SleepState) -> String {
-    if timer.fading {
-        s.tr("Fading out")
-    } else {
-        tr!("{} min left", timer.minutes)
-    }
 }
 
 fn pause_time(now: LocalTime, left: Duration, format: ClockFormat) -> String {
@@ -98,149 +146,149 @@ fn sleep_line(s: &State, timer: SleepState, album: bool) -> String {
     }
 }
 
-pub(super) fn popup(s: &State, panel: Panel) -> El {
-    let t = &s.theme;
-    let (trigger, label, content) = match panel {
-        Panel::Speed => ("bar-speed", "Playback speed", speed(s)),
-        Panel::Sleep => ("sleep", "Sleep timer", sleep(s)),
-        Panel::PlayOn => ("play-on", "Play on", speakers::view(s)),
+pub(super) fn popup(s: &State, open: Open, p: &Places) -> El {
+    let look = &s.look;
+    let (label, wide, rows) = match open.panel {
+        Panel::More => ("More", menu::WIDTH, more::view(s, p)),
+        Panel::Speed => ("Playback speed", 348., speed(s)),
+        Panel::Sleep => ("Sleep timer", menu::PANEL, sleep(s)),
+        Panel::PlayOn => ("Play on", menu::PANEL, speakers::view(s)),
     };
     let label = s.tr(label);
-    let popup = crate::ui::transient_popup(close)
-        .key("bar-popup")
-        .w(if panel == Panel::Speed { 408. } else { 324. })
-        .h(match panel {
-            Panel::Sleep => {
-                if s.controls.sleep.is_some() {
-                    284.
-                } else {
-                    216.
-                }
-            }
-            Panel::PlayOn => 312.,
-            Panel::Speed => 108.,
-        })
-        .px(14.)
-        .py(14.)
-        .gap(12.)
-        .fill(t.raised)
-        .border(1., t.border)
-        .radius(16.)
-        .anchored_fit("player-bar", Side::Top, Align::End, 6.)
-        .focus_return(trigger)
-        .role("dialog")
-        .label(&label)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .child(section(t, &label).grow(1.))
-                .child(
-                    icon_button(t, "bar-popup-close", &s.tr("Close"), Icon::Close, false)
-                        .on_press(close),
-                ),
-        )
-        .child(scroll("bar-popup-content").gap(6.).child(content));
-    let popup = crate::frosted::Surface::Popover.apply(s, popup);
-    crate::ui::motion::menu(popup, s.wheel.reduced.get())
+    let mut base = menu::menu(look, "bar-popup", &label, open.from, wide)
+        .modal(true, |s: &mut State| s.post().send(close))
+        .modal_wheel_outside(true)
+        .anchored_fit(super::bar::lid_key(open.from), Side::Top, Align::Center, 8.);
+    if open.panel != Panel::More {
+        let back = open.back.then(|| {
+            let name = s.tr("Back");
+            let say = Say::new("bar-popup-back", &name);
+            round(
+                look,
+                Inks::plain(look),
+                Spot::Head,
+                say,
+                Glyph::Left,
+                On::Never,
+            )
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                turn(s, Panel::More);
+                tx.focus("more-speed", tx.focus_visible());
+            })
+        });
+        base = base.role("dialog").child(menu::head(look, &label, back));
+    }
+    let base = base.child(
+        // As tall as its rows, and shorter where the window is.
+        col()
+            .key("bar-popup-content")
+            .w_full()
+            .shrink()
+            .min_h(0.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .children(rows),
+    );
+    motion::pop(
+        crate::frosted::Surface::Popover.apply(s, base),
+        s.wheel.reduced.get(),
+    )
 }
 
 pub(super) fn speed_label(value: u8) -> String {
     format!("{}×", f32::from(value) / 100.)
 }
 
-fn speed(s: &State) -> El {
-    let mut choices = row().w_full().gap(4.);
-    for value in featherplay_store::Settings::SPEEDS {
-        let label = speed_label(value);
-        let selected = s.settings.playback_speed == value;
-        choices = choices.child(
-            button(&s.theme, &format!("speed-{value}"), &label, selected)
-                .px(6.)
-                .grow(1.)
-                .on_press(move |s: &mut State| {
-                    let change = Change::PlaybackSpeed(value);
-                    if !crate::rooms::following(s)
-                        && s.send(Action::Account(AccountAction::Set(change.clone())))
-                    {
-                        change.apply(&mut s.settings);
-                    }
-                    close(s);
-                }),
-        );
-    }
-    choices
+/// Short choices side by side.
+fn side_by_side(choices: impl IntoIterator<Item = El>) -> El {
+    let choices = choices.into_iter().map(|el| el.px(0.).grow(1.).min_w(0.));
+    row().w_full().py(4.).px(6.).gap(4.).children(choices)
 }
 
-fn sleep(s: &State) -> El {
-    let t = &s.theme;
+fn speed(s: &State) -> Vec<El> {
+    let choices = featherplay_store::Settings::SPEEDS.map(|value| {
+        let selected = s.settings.playback_speed == value;
+        let key = format!("speed-{value}");
+        let name = speed_label(value);
+        let say = Say::new(&key, &name);
+        pill(&s.look, say, selected, None)
+            .checked(selected)
+            .on_press(move |s: &mut State| {
+                let change = Change::PlaybackSpeed(value);
+                if !crate::rooms::following(s)
+                    && s.send(Action::Account(AccountAction::Set(change.clone())))
+                {
+                    change.apply(&mut s.settings);
+                }
+                close(s);
+            })
+    });
+    vec![side_by_side(choices)]
+}
+
+fn sleep(s: &State) -> Vec<El> {
+    let look = &s.look;
     let timer = s.controls.sleep;
     let player = s.player.as_deref().filter(|p| p.current.is_some());
     let album = player
         .is_some_and(|p| !p.radio && matches!(p.queue.playing_from.page, Some(Place::Album(_))));
-    let pick = |key: &str, label: &'static str, action, selected| {
-        button(t, key, &s.tr(label), selected)
-            .px(8.)
-            .on_press(move |s: &mut State| {
-                if s.send(Action::Sleep(action)) {
-                    close(s);
-                }
-            })
+    let set = |el: El, action: SleepAction| {
+        el.on_press(move |s: &mut State| {
+            if s.send(Action::Sleep(action)) {
+                close(s);
+            }
+        })
     };
-    let mut options = col().w_full().gap(8.);
+    let short = |key: &str, label: &'static str, action| {
+        set(pill(look, Say::new(key, &s.tr(label)), false, None), action)
+    };
+    let until = |key, label: &'static str, kind, action| {
+        let chosen = Some(timer.is_some_and(|t| t.kind == kind));
+        let row = Row {
+            chosen,
+            ..Row::default()
+        };
+        set(menu::item(look, Say::new(key, &s.tr(label)), row), action)
+    };
+    let mut out = Vec::new();
     if let Some(timer) = timer {
-        options = options.child(body(t, &sleep_line(s, timer, album)).w_full().max_lines(0));
+        let line = parts::words(&sleep_line(s, timer, album), Type::SecondLine, look.ink2);
+        out.push(col().w_full().px(10.).pb(6.).child(line));
     }
-    let mut times = row().w_full().gap(4.);
-    for (minutes, label) in [
-        (15, "15 min"),
-        (30, "30 min"),
-        (45, "45 min"),
-        (60, "1 hour"),
-    ] {
-        times = times.child(
-            pick(
-                &format!("sleep-{minutes}"),
-                label,
-                SleepAction::Minutes(minutes),
-                false,
-            )
-            .grow(1.),
-        );
-    }
-    options = options.child(times);
+    out.push(side_by_side(
+        [
+            (15, "15 min"),
+            (30, "30 min"),
+            (45, "45 min"),
+            (60, "1 hour"),
+        ]
+        .map(|(minutes, label)| {
+            let key = format!("sleep-{minutes}");
+            short(&key, label, SleepAction::Minutes(minutes))
+        }),
+    ));
     if let Some(p) = player {
-        options = options.child(pick(
-            "sleep-song",
-            "End of song",
-            SleepAction::SongEnd,
-            timer.is_some_and(|t| t.kind == SleepKind::SongEnd),
-        ));
+        let (kind, action) = (SleepKind::SongEnd, SleepAction::SongEnd);
+        out.push(until("sleep-song", "End of song", kind, action));
         if !p.radio {
             let label = if album {
                 "End of album"
             } else {
                 "End of playlist"
             };
-            options = options.child(pick(
-                "sleep-list",
-                label,
-                SleepAction::ListEnd,
-                timer.is_some_and(|t| t.kind == SleepKind::ListEnd),
-            ));
+            let (kind, action) = (SleepKind::ListEnd, SleepAction::ListEnd);
+            out.push(until("sleep-list", label, kind, action));
         }
     }
     if timer.is_some() {
-        options = options.child(
-            row()
-                .w_full()
-                .gap(8.)
-                .child(pick("sleep-add", "+15 min", SleepAction::AddQuarter, false).grow(1.))
-                .child(pick("sleep-off", "Turn off", SleepAction::Off, false).grow(1.)),
-        );
+        out.push(menu::line(look));
+        out.push(side_by_side([
+            short("sleep-add", "+15 min", SleepAction::AddQuarter),
+            short("sleep-off", "Turn off", SleepAction::Off),
+        ]));
     }
-    options
+    out
 }
 
 #[test]
@@ -276,9 +324,9 @@ fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
     let volume = rt.state.player.as_ref().unwrap().volume;
     let offset = rt.scroll_offset_f64("home-feed").unwrap().1;
     for (trigger, x, y) in [
-        ("sleep", page_x, page_y),
+        ("more", page_x, page_y),
         ("play-on", page_x, page_y),
-        ("bar-speed", bar_x, bar_y),
+        ("word-speed", bar_x, bar_y),
     ] {
         rt.click(trigger);
         rt.frame(0.);

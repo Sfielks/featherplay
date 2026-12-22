@@ -131,7 +131,7 @@ fn space_controls_playback_after_clicking_next_or_a_setting() {
             .unwrap()
             .help
     };
-    assert_eq!(hint(&rt).as_ref(), Some(&next));
+    assert!(hint(&rt).is_some_and(|tip| tip.starts_with(&next)));
     rt.click_by_role("switch", &rt.state.tr("Show tooltips"));
     assert_eq!(hint(&rt), None);
     assert!(rt.state.player.as_ref().unwrap().playing);
@@ -209,7 +209,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     assert!(rt.find("queue-panel").is_none(), "covered Now playing");
     let (_, album_y) = rt.find("now-album").expect("visible album link");
     assert!(
-        album_y + 12. < 700. - 98.,
+        album_y + 12. < 700. - 84.,
         "album overlaps player at {album_y}"
     );
     rt.click("queue");
@@ -236,7 +236,7 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     rt.frame(0.02);
     rt.frame(0.5);
     assert!(rt.find("queue-panel").is_some());
-    rt.click("bar-current");
+    rt.click("bar-cover");
     rt.frame(0.01);
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert!(
@@ -497,7 +497,7 @@ fn keyboard_search_accepts_a_completion_and_releases_focus() {
             .as_ref()
             .is_some_and(|p| p.radio && p.audible)
     });
-    rt.click("bar-current");
+    rt.click("bar-cover");
     assert_eq!(rt.state.page, Page::NowPlaying);
     // On its way out it is still drawn, and takes nothing.
     let elements = rt.elements();

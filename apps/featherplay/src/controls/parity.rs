@@ -4,7 +4,7 @@ use std::time::Duration;
 use featherplay_controller::controller::{Action, SleepAction, SleepKind, SleepState, UiEvent};
 use featherplay_controller::place::Place;
 use featherplay_core::model::{AlbumId, RepeatMode};
-use rune::{Env, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
+use rune::{Env, Key, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{State, shell};
@@ -116,22 +116,32 @@ fn pending_ratings_survive_earlier_failures_and_track_changes_but_not_account_ch
 }
 
 #[test]
-fn sleep_timer_follows_the_setting_and_controller_through_fade_and_off() {
+fn the_sleep_timer_is_set_from_more_and_then_from_its_word() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(1000.);
-    assert!(rt.find("sleep").is_none());
+    let mut rt = window(1100.);
+    let more =
+        |rt: &Runtime<State>, name: &str| rt.find_by_role_in("bar-popup", "menuitem", name).is_ok();
+    rt.click("more");
+    assert!(!more(&rt, "Sleep timer"), "off in Settings");
     rt.update(|s, _| s.settings.sleep_timer = true);
     rt.frame(0.);
     let mut actions = rt.state.transport.capture_actions();
-    rt.click_by_role_in("player-bar", "button", "Sleep timer");
+    rt.click("more-sleep");
     assert!(rt.find("sleep-list").is_none(), "radio has no list end");
-    rt.click_by_role_in("bar-popup", "button", "30 min");
+    rt.click("bar-popup-back");
+    assert!(more(&rt, "Sleep timer"));
+    rt.click("more-sleep");
+    rt.click("sleep-30");
     assert!(rt.find("bar-popup").is_none());
     assert!(matches!(
         sent(&mut actions).as_slice(),
         [Action::Sleep(SleepAction::Minutes(30))]
     ));
 
+    let mut player = rt.state.player.clone().unwrap();
+    player.radio = false;
+    player.queue.playing_from.page = Some(Place::Album(AlbumId("album".into())));
+    report(&mut rt, UiEvent::Player(player));
     let timer = SleepState {
         kind: SleepKind::Time,
         minutes: 24,
@@ -141,112 +151,35 @@ fn sleep_timer_follows_the_setting_and_controller_through_fade_and_off() {
     report(&mut rt, UiEvent::Sleep(Some(timer)));
     let at = rt.state.controls.sleep_at.clone();
     assert!(!at.is_empty());
-    rt.click_by_role_in("player-bar", "button", "24 min left");
+    rt.click_by_role_in("player-bar", "button", "Stops in 24 min");
     assert!(shows(&rt, &format!("Pauses at {at} (in 24 min)")));
-    report(
-        &mut rt,
-        UiEvent::Sleep(Some(SleepState {
-            fading: true,
-            ..timer
-        })),
-    );
+    assert!(shows(&rt, "End of album"));
+    let list = SleepState {
+        kind: SleepKind::ListEnd,
+        minutes: 135,
+        ..timer
+    };
+    report(&mut rt, UiEvent::Sleep(Some(list)));
+    assert!(shows(&rt, "Pauses when this album ends (in 135 min)"));
+    let fading = SleepState {
+        fading: true,
+        ..timer
+    };
+    report(&mut rt, UiEvent::Sleep(Some(fading)));
     assert!(shows(&rt, "Fading out"));
-    rt.click_by_role_in("bar-popup", "button", "Turn off");
+    rt.key(Key::Tab.into());
+    rt.click("sleep-off");
     assert!(rt.find("bar-popup").is_none());
-    assert!(
-        rt.find_by_role_in("player-bar", "button", "Fading out")
-            .is_ok()
-    );
+    assert!(rt.find("word-sleep").is_some());
+    rt.update(|_, tx| tx.focus("word-sleep", true));
+    rt.frame(0.);
     report(&mut rt, UiEvent::Sleep(None));
-    assert!(
-        rt.find_by_role_in("player-bar", "button", "Sleep timer")
-            .is_ok()
-    );
+    rt.frame(0.);
+    assert!(rt.find("word-sleep").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("more"));
     assert!(matches!(
         sent(&mut actions).as_slice(),
         [Action::Sleep(SleepAction::Off)]
-    ));
-}
-
-#[test]
-fn mini_button_follows_tray_availability_and_fits_beside_the_transport() {
-    let _scope = HeadlessScopeGuard::enter();
-    for (width, zoom) in [(1280., 100), (1000., 100), (860., 150)] {
-        let mut rt = window(width);
-        assert!(rt.find("bar-mini").is_none());
-        rt.update(|s, _| {
-            s.settings.zoom = zoom;
-            s.settings.sleep_timer = true;
-            s.settings.lyrics = true;
-            s.desktop.has_tray = false;
-        });
-        rt.frame(0.);
-        rt.settle_all();
-        rt.frame(0.);
-        let rect = |key| rt.presented(key).unwrap().0;
-        let [x, y, w, h] = rect("bar-mini");
-        let [sleep, top, ..] = rect("sleep");
-        if zoom == 100 {
-            assert_eq!((w, h), (36., 36.));
-            assert_eq!(sleep - x, 40.);
-        }
-        assert!(x + w <= sleep && y == top);
-        let [left, _, cover, _] = rect("bar-current");
-        let [artist, _, link, _] = rt
-            .presented("bar-artist")
-            .expect("missing artist at high zoom")
-            .0;
-        assert!(link >= 32. && artist + link <= left + cover - 11.9);
-        let [middle, _, transport, _] = rect("bar-transport");
-        let [tools, _, actions, _] = rect("bar-tools");
-        let [bar, _, available, _] = rect("player-bar");
-        assert!(left + cover <= middle && middle + transport <= tools);
-        assert!(tools + actions <= bar + available);
-        for key in ["bar-lyrics", "play-on", "volume", "queue"] {
-            let [start, _, size, _] = rect(key);
-            assert!(start >= tools && start + size <= bar + available, "{key}");
-        }
-        for open in [true, false] {
-            rt.click_by_role_in("player-bar", "button", "Mini player");
-            assert_eq!(crate::mini::is_open(&rt.state), open);
-        }
-        rt.update(|s, _| s.desktop.has_tray = true);
-        rt.frame(0.);
-        assert!(rt.find("bar-mini").is_none());
-    }
-}
-
-#[test]
-fn three_digit_timer_keeps_minutes_and_names_the_album_end() {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(1000.);
-    let mut player = rt.state.player.clone().unwrap();
-    player.radio = false;
-    player.queue.playing_from.page = Some(Place::Album(AlbumId("album".into())));
-    rt.state.settings.sleep_timer = true;
-    report(&mut rt, UiEvent::Player(player));
-    report(
-        &mut rt,
-        UiEvent::Sleep(Some(SleepState {
-            kind: SleepKind::ListEnd,
-            minutes: 135,
-            fading: false,
-            left: Duration::from_secs(135 * 60),
-        })),
-    );
-    let [x, _, w, _] = rt.presented("repeat").unwrap().0;
-    let pill = rt
-        .find_by_role_in("player-bar", "button", "135 min left")
-        .unwrap();
-    assert!(pill.rect[0] >= x + w + 8.);
-    assert!(shows(&rt, "135 min") || shows(&rt, "135 min left"));
-    rt.click_by_role_in("player-bar", "button", "135 min left");
-    assert!(shows(&rt, "Pauses when this album ends (in 135 min)"));
-    let mut actions = rt.state.transport.capture_actions();
-    rt.click_by_role_in("bar-popup", "button", "End of album");
-    assert!(matches!(
-        sent(&mut actions).as_slice(),
-        [Action::Sleep(SleepAction::ListEnd)]
     ));
 }
 
@@ -293,7 +226,12 @@ fn seek_waits_for_stream_duration_and_drops_a_drag_on_track_change() {
     player.current.as_mut().unwrap().duration = None;
     player.position = Duration::ZERO;
     report(&mut rt, UiEvent::Player(player.clone()));
-    assert!(rt.find("seek").is_none());
+    let (x, y) = rt.find("seek").unwrap();
+    let mut actions = rt.state.transport.capture_actions();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(sent(&mut actions).is_empty(), "nowhere to go yet");
     player.current.as_mut().unwrap().duration = Some(Duration::from_secs(215));
     report(&mut rt, UiEvent::Player(player.clone()));
     assert!(shows(&rt, "3:35") && shows(&rt, "0:00"));
@@ -334,10 +272,12 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
         45,
         "wheel at ({x}, {y}), bar {:?}, cover {:?}",
         rt.presented("player-bar"),
-        rt.presented("bar-field")
+        rt.presented("bar-current")
     );
-    rt.click_by_role_in("player-bar", "button", "Mute");
-    rt.click_by_role_in("player-bar", "button", "Unmute");
+    assert!(shows(&rt, "Volume 45 %"));
+    rt.click("more");
+    rt.click_by_role_in("bar-popup", "button", "Mute");
+    rt.click_by_role_in("bar-popup", "button", "Unmute");
     rt.frame(1.5);
     let levels: Vec<_> = sent(&mut actions)
         .into_iter()
@@ -350,90 +290,9 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
 }
 
 #[test]
-fn long_song_and_artist_stay_inside_the_hovered_button_when_zoomed() {
-    use featherplay_core::model::{ArtistId, ArtistRef};
-
-    let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(1568.);
-    let mut player = rt.state.player.clone().unwrap();
-    let track = player.current.as_mut().unwrap();
-    let name = "Long collaboration ".repeat(12);
-    let artist = "VeryLongArtistName".repeat(10);
-    track.title = name.trim().to_owned();
-    track.artists = vec![ArtistRef {
-        id: Some(ArtistId("artist".into())),
-        name: artist.clone(),
-    }];
-    report(&mut rt, UiEvent::Player(player));
-    for (width, zoom) in [(1568., 100), (860., 100), (860., 150)] {
-        rt.set_viewport((width, 680.), 1.);
-        rt.update(|s, _| s.settings.zoom = zoom);
-        rt.frame(0.);
-        let (x, y) = rt.find("bar-current").unwrap();
-        rt.pointer_move(x, y);
-        rt.frame(0.15);
-        let [left, _, w, _] = rt.presented("bar-current").unwrap().0;
-        let elements = rt.elements();
-        for value in [name.trim(), &artist] {
-            let item = elements
-                .iter()
-                .find(|e| e.path.contains("/bar-current/") && e.text.as_deref() == Some(value))
-                .unwrap();
-            let [x, _, width_text, _] = item.rect;
-            let pad = left + w - x - width_text;
-            assert!(
-                item.text_cut && pad >= 11.9,
-                "{width} at {zoom}%, right padding {pad}, text {:?}",
-                item.rect
-            );
-        }
-        let [x, _, w_link, _] = rt.presented("bar-artist").unwrap().0;
-        assert!(x + w_link <= left + w - 11.9);
-        assert!(left + w <= rt.presented("seek").unwrap().0[0]);
-    }
-}
-
-/// The cover, the transport and the buttons at the right end each have a place
-/// of their own, whichever of the buttons are on.
-#[test]
-fn the_bar_keeps_its_parts_apart_down_to_the_smallest_window() {
-    let _scope = HeadlessScopeGuard::enter();
-    let mut wrong = Vec::new();
-    for width in [480., 500., 520., 573., 640., 860.] {
-        for (timer, mini) in [(false, false), (true, false), (true, true)] {
-            let mut rt = window(width);
-            rt.update(|s, _| {
-                s.settings.sleep_timer = timer;
-                s.desktop.has_tray = !mini;
-            });
-            rt.frame(0.);
-            let what = format!("{width}, sleep timer {timer}, mini player {mini}");
-            let ends = |key: &str| {
-                let shown = rt.presented(key).map(|(r, _)| (r[0], r[0] + r[2]));
-                shown.unwrap_or_else(|| panic!("no {key} at {what}"))
-            };
-            assert_eq!(rt.find("sleep").is_some(), timer);
-            assert_eq!(rt.find("bar-mini").is_some(), mini);
-            let (left, _) = ends("bar-current");
-            // The cover lies 8 points in, and is 56 wide.
-            let cover = left + 64.;
-            let tools = ends("bar-tools");
-            let (first, last) = (ends("shuffle").0, ends("repeat").1);
-            if first < cover || last > tools.0 || tools.1 > width - 10. {
-                wrong.push(format!("{what}: {cover}, {first} to {last}, {tools:?}"));
-            }
-            for key in ["queue", "play-on", "mute", "like", "bar-lyrics"] {
-                assert!(ends(key).1 <= width - 10., "{key} at {what}");
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-#[test]
 fn repeat_button_cycles_all_three_modes_once_per_click() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = window(860.);
+    let mut rt = window(1100.);
     let mut actions = rt.state.transport.capture_actions();
     for (label, mode) in [
         ("Repeat off", RepeatMode::All),
@@ -459,8 +318,8 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     let s = crate::probe::start("still-home", true).unwrap();
     let mut rt = Runtime::new(
         s,
-        |s, cx| super::bar(s, cx, 860.),
-        (860., 98.),
+        |s, cx| super::bar(s, cx, 1100.),
+        (1100., 84.),
         Env::new(true, 1.),
     );
     rt.frame(0.);
@@ -469,7 +328,11 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.frame(0.);
-    assert!(rt.find("bar-field").is_none());
+    let lit = |rt: &Runtime<State>| {
+        let all = rt.elements();
+        all.iter().any(|e| e.path.contains("/bar-light/"))
+    };
+    assert!(!lit(&rt));
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !crate::art::perf_ready(&rt.state) {
         assert!(std::time::Instant::now() < deadline, "missing cover");
@@ -478,7 +341,7 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     }
     rt.update(|s, _| s.update_theme());
     rt.frame(0.);
-    assert!(rt.find("bar-field").is_some());
+    assert!(lit(&rt));
     assert_eq!(rt.find("repeat"), Some((x, y)));
     assert!(sent(&mut actions).is_empty());
     rt.pointer_up(x, y);
@@ -487,4 +350,277 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
         sent(&mut actions).as_slice(),
         [Action::SetRepeat(RepeatMode::All)]
     ));
+}
+
+#[test]
+fn the_keyboard_goes_into_a_menu_and_comes_back() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1100.);
+    let press = |rt: &mut Runtime<State>, key: Key| {
+        rt.key(key.clone().into());
+        rt.key_up(key.into());
+        rt.frame(0.);
+        rt.frame(0.3);
+        rt.presented_focus_key().map(str::to_owned)
+    };
+    let at = |key: &str| Some(key.to_owned());
+    rt.update(|_, tx| tx.focus("more", true));
+    rt.frame(0.);
+    assert_eq!(press(&mut rt, Key::Enter), at("more-dislike"));
+    assert_eq!(press(&mut rt, Key::Down), at("more-speed"));
+    // Another panel in its place, and back.
+    let inside = press(&mut rt, Key::Enter).unwrap();
+    assert!(
+        inside == "bar-popup-back" || inside.starts_with("speed-"),
+        "{inside}"
+    );
+    rt.update(|_, tx| tx.focus("bar-popup-back", true));
+    rt.frame(0.);
+    assert_eq!(press(&mut rt, Key::Enter), at("more-speed"));
+    assert_eq!(press(&mut rt, Key::Escape), at("more"));
+    // From its own button.
+    rt.update(|_, tx| tx.focus("play-on", true));
+    rt.frame(0.);
+    let inside = press(&mut rt, Key::Enter).unwrap();
+    assert!(
+        inside.starts_with("play-") && inside != "play-on",
+        "{inside}"
+    );
+    assert_eq!(press(&mut rt, Key::Escape), at("play-on"));
+    assert!(rt.find("bar-popup").is_none());
+}
+
+/// Whatever happens, nothing in the bar goes to another place, and what a
+/// width leaves out is in More, in one order.
+#[test]
+fn every_state_keeps_the_places_and_more_holds_the_rest() {
+    use featherplay_controller::controller::{SpeakerOutput, SpeakersState};
+    use featherplay_core::model::{ArtistId, ArtistRef, LikeStatus};
+
+    const FIXED: [&str; 7] = [
+        "play",
+        "next",
+        "seek",
+        "bar-current",
+        "bar-lyrics",
+        "queue",
+        "more",
+    ];
+    const ALL: [(&str, &str); 11] = [
+        ("like", "more-like"),
+        ("bar-dislike", "more-dislike"),
+        ("previous", "more-previous"),
+        ("shuffle", "more-shuffle"),
+        ("repeat", "more-repeat"),
+        ("", "more-speed"),
+        ("", "more-sleep"),
+        ("", "more-room"),
+        ("", "bar-mini"),
+        ("play-on", "more-play-on"),
+        ("volume", "more-volume"),
+    ];
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(1568.);
+    rt.state.settings.sleep_timer = true;
+    let playing = rt.state.player.clone().unwrap();
+    for width in [480., 860., 1100., 1568., 2560.] {
+        rt.set_viewport((width, 680.), 1.);
+        rt.frame(0.);
+        let places = |rt: &Runtime<State>| {
+            FIXED.map(|key| {
+                rt.presented(key)
+                    .unwrap_or_else(|| panic!("no {key} at {width}"))
+                    .0
+            })
+        };
+        let first = places(&rt);
+        for (i, [x, _, w, _]) in first.iter().enumerate() {
+            assert!(*x >= 0. && x + w <= width, "{} at {width}", FIXED[i]);
+            for (j, [other, _, wide, _]) in first.iter().enumerate().skip(i + 1) {
+                // The line of a narrow bar runs over all of them.
+                let line = width < 800. && (i == 2 || j == 2);
+                assert!(
+                    line || x + w <= *other || other + wide <= *x,
+                    "{} lies on {} at {width}",
+                    FIXED[i],
+                    FIXED[j]
+                );
+            }
+        }
+        for state in 0..9 {
+            let mut player = playing.clone();
+            let track = player.current.as_mut().unwrap();
+            match state {
+                0 => {
+                    track.title = "A very long title that goes on ".repeat(8);
+                    track.artists = vec![ArtistRef {
+                        id: Some(ArtistId("artist".into())),
+                        name: "NoSpaceInThisName".repeat(9),
+                    }];
+                }
+                1 => {
+                    track.like = LikeStatus::Dislike;
+                    player.repeat = RepeatMode::One;
+                    player.shuffle = true;
+                    player.volume = 0.;
+                    rt.state.settings.playback_speed = 125;
+                    let timer = SleepState {
+                        kind: SleepKind::Time,
+                        minutes: 135,
+                        fading: false,
+                        left: Duration::from_secs(135 * 60),
+                    };
+                    report(&mut rt, UiEvent::Sleep(Some(timer)));
+                }
+                2 => player.loading = true,
+                3 => player.playing = false,
+                4 => {
+                    track.duration = Some(Duration::from_secs(7 * 3600));
+                    rt.state.settings.bar_visualizer = featherplay_store::BarVisualizer::Blocks;
+                }
+                7 => player.current = None,
+                _ => {}
+            }
+            report(&mut rt, UiEvent::Player(player));
+            match state {
+                5 => report(
+                    &mut rt,
+                    UiEvent::Speakers(SpeakersState {
+                        output: SpeakerOutput::Connecting {
+                            id: "tv".into(),
+                            name: "The television in the living room".into(),
+                        },
+                        searching: false,
+                        speakers: Vec::new(),
+                    }),
+                ),
+                6 => {
+                    let mut stopped = playing.clone();
+                    stopped.playing = false;
+                    let failed = UiEvent::Stopped {
+                        text: "",
+                        help: None,
+                    };
+                    report(&mut rt, failed);
+                    report(&mut rt, UiEvent::Player(stopped));
+                    assert!(rt.find("word-act").is_some(), "{width}");
+                    rt.state.dismiss_notice();
+                }
+                8 => {
+                    rt.click("bar-cover");
+                    rt.settle_all();
+                    assert!(rt.state.page.is_stage());
+                }
+                _ => {}
+            }
+            rt.frame(0.);
+            assert_eq!(places(&rt), first, "state {state} at {width}");
+            let bar = |key: &str| !key.is_empty() && rt.find(key).is_some();
+            let left: Vec<_> = ALL.iter().filter(|(key, _)| !bar(key)).collect();
+            rt.click("more");
+            let mut below = f32::MIN;
+            for (_, key) in left {
+                let top = rt
+                    .presented(key)
+                    .unwrap_or_else(|| panic!("no {key}, state {state} at {width}"))
+                    .0[1];
+                assert!(top > below, "{key} at {width}");
+                below = top;
+            }
+            rt.key(Key::Escape.into());
+            rt.frame(0.);
+            assert!(rt.find("bar-popup").is_none());
+            if state == 8 {
+                rt.click("bar-cover");
+                rt.settle_all();
+            }
+            rt.state.settings.playback_speed = 100;
+            rt.state.controls.speakers = None;
+        }
+    }
+}
+
+/// During a crossfade the last song is still shown, and the player is in the
+/// next one. A seek is one in that, whichever of the two is longer.
+#[test]
+fn a_seek_in_a_crossfade_lands_in_the_song_that_comes() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (was, comes) in [(90, 240), (240, 90)] {
+        let crossing = || {
+            let mut s = crate::probe::start("still-home", true).unwrap();
+            let mut a = s.player.clone().unwrap();
+            a.current.as_mut().unwrap().duration = Some(Duration::from_secs(was));
+            let mut b = a.clone();
+            let mut next = a.upcoming[0].clone();
+            next.duration = Some(Duration::from_secs(comes));
+            b.current = Some(next.clone());
+            b.crossfade = Some(Duration::from_secs(8));
+            b.position = Duration::ZERO;
+            s.event(UiEvent::Player(a));
+            s.event(UiEvent::Player(b));
+            assert_ne!(s.current().unwrap().id, next.id, "still in front");
+            (s, next.id)
+        };
+        let mount = |s: State| {
+            let mut rt = shell::app(s).headless_runtime((1100., 680.), Env::new(true, 1.));
+            rt.set_system_reduced_motion(true);
+            rt.frame(0.);
+            rt
+        };
+        let end = Duration::from_secs(comes);
+
+        let (s, next) = crossing();
+        let mut rt = mount(s);
+        let mut actions = rt.state.transport.capture_actions();
+        rt.update(|_, tx| tx.focus("seek", true));
+        rt.frame(0.);
+        rt.key(Key::End.into());
+        rt.frame(0.);
+        let sent_end = sent(&mut actions);
+        assert!(
+            matches!(sent_end.as_slice(), [Action::SeekTo(at)] if *at == end),
+            "{was} s to {comes} s: {sent_end:?}"
+        );
+        assert_eq!(rt.state.current().unwrap().id, next);
+
+        // The time over the line before the press is the one it goes to.
+        let (s, next) = crossing();
+        let mut rt = mount(s);
+        let mut actions = rt.state.transport.capture_actions();
+        let [x, y, w, h] = rt.presented("seek").unwrap().0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        rt.pointer_move(x, y);
+        rt.frame(0.2);
+        let half = format!("{}:{:02}", comes / 120, comes / 2 % 60);
+        assert!(shows(&rt, &half), "no {half}");
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        assert_eq!(rt.state.current().unwrap().id, next);
+        assert!(shows(&rt, &half));
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        let sent = sent(&mut actions);
+        let [Action::SeekTo(at)] = sent.as_slice() else {
+            panic!("{sent:?}")
+        };
+        assert!(at.abs_diff(end / 2) < Duration::from_millis(300), "{at:?}");
+
+        // Mini has the outgoing song's length, and its End means the next's.
+        let (s, _) = crossing();
+        fn view(s: &State, _: &mut rune::Cx<State>) -> rune::El {
+            crate::mini::view(s, crate::mini::COMPACT.0)
+        }
+        let mut rt = Runtime::new(s, view, crate::mini::COMPACT, Env::new(true, 1.));
+        rt.frame(0.);
+        let mut actions = rt.state.transport.capture_actions();
+        rt.update(|_, tx| tx.focus("mini-seek", true));
+        rt.frame(0.);
+        rt.key(Key::End.into());
+        rt.frame(0.);
+        let sent = self::sent(&mut actions);
+        assert!(
+            matches!(sent.as_slice(), [Action::SeekTo(at)] if *at == end),
+            "Mini, {was} s to {comes} s: {sent:?}"
+        );
+    }
 }

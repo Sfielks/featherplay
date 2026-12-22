@@ -92,7 +92,7 @@ impl Inks {
 
 /// A control without its face. One that cannot be used keeps the focus and its
 /// place, so that a keyboard and a reader can find out why.
-fn target(look: &Look, say: Say<'_>, inside: bool) -> El {
+pub(crate) fn target(look: &Look, say: Say<'_>, inside: bool) -> El {
     let base = row()
         .key(say.key)
         .role("button")
@@ -123,19 +123,19 @@ fn told(base: El, say: Say<'_>) -> El {
 }
 
 /// Under the pointer, and pressed. Colour takes 0.1 s, the scale its spring.
-fn felt(base: El, scale: f32) -> El {
+pub(crate) fn felt(base: El, scale: f32) -> El {
     let response = motion::fade(motion::HOVER);
     motion::press(base, scale)
         .hover_group_pointer()
         .hover_motion(response, response)
 }
 
-fn say(value: &str, style: Type, colour: Color) -> El {
+pub(crate) fn say(value: &str, style: Type, colour: Color) -> El {
     text(value).font(style.style()).color(colour).truncate()
 }
 
 /// Text in several lines, for a sentence.
-fn words(value: &str, style: Type, colour: Color) -> El {
+pub(crate) fn words(value: &str, style: Type, colour: Color) -> El {
     text(value)
         .font(style.style())
         .color(colour)

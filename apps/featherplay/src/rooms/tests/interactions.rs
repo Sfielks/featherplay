@@ -130,12 +130,12 @@ fn room_button_stays_beside_navigation_and_clear_of_the_window_controls() {
         rt.frame(0.);
         // The narrow queue is a sheet whose backdrop consumes all header presses.
         assert_eq!(rt.state.queue_visible(), width > 860.);
-        let [x, _, w, _] = rt.find_by_role("button", "With Sam").unwrap().rect;
         let (back, button) = if rt.state.page.is_stage() {
             ("song-back", "song-room")
         } else {
             ("back", "room")
         };
+        let [x, _, w, _] = rt.presented(button).unwrap().0;
         let [back, _, bw, _] = rt.presented(back).unwrap().0;
         let right = rt.presented("caption").map_or(width, |(rect, _)| rect[0]);
         assert!(back + bw <= x && x + w <= right);
@@ -159,7 +159,7 @@ fn full_room_keyboard_reveals_end_and_the_last_guest_in_a_short_window() {
     let mut actions = s.transport.capture_actions();
     let mut rt = crate::shell::app(s).headless_runtime((1100., 600.), Env::new(true, 1.));
     rt.frame(0.);
-    rt.focus_by_role("button", "Your room");
+    rt.update(|_, tx| tx.focus("room", true));
     press(&mut rt, Key::Enter);
     let focused = |rt: &Runtime<State>, name| {
         let button = rt.find_by_role("button", name).unwrap();

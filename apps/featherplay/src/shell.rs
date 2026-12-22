@@ -132,6 +132,9 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if event.key == Key::Escape && controls::let_go(s) {
+        return true;
+    }
     if !s.ready() || s.confirm_close || menus::visible(s) || controls::busy(s) {
         return false;
     }
@@ -211,7 +214,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if event.is_command('l') && s.settings.lyrics {
         if !tx.key_repeat() {
-            lyrics::toggle(s);
+            lyrics::microphone(s);
         }
         return true;
     }
@@ -602,12 +605,13 @@ fn library(
     let available = (width - rail - scene.clear()).max(1.);
     let gutter = gutter(scene.layout.class, scene.clear());
     let main_width = (available - 2. * gutter).max(1.);
-    let main_height = (height - chrome::HEIGHT - 98.).max(1.);
+    let bar = scene.layout.class.bar();
+    let main_height = (height - chrome::HEIGHT - bar).max(1.);
     #[cfg(all(test, feature = "probe"))]
     let main_height = if crate::probe::glass::fault() == crate::probe::glass::Fault::None {
         main_height
     } else {
-        main_height + 98.
+        main_height + bar
     };
     let mut view = col().w_full().h_full();
     if let Some(header) = header {
@@ -636,7 +640,7 @@ fn library(
         .live_offset(&s.rise.translation)
         .w(available)
         .h(if header.is_none() {
-            height - 98.
+            height - bar
         } else {
             main_height
         })
@@ -670,7 +674,7 @@ fn lines_page(s: &State, cx: &mut Cx<State>, class: Class, handle: Option<El>) -
             col()
                 .key("lyrics-page")
                 .w(width)
-                .h(height - 98.)
+                .h(height - class.bar())
                 .min_h(0.)
                 .px(gutter)
                 .py(10.)
@@ -757,7 +761,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         })
     };
     let bar = !choosing && lyrics::controls_visible(s);
-    s.wheel.bar_top.set(if bar { height - 98. } else { height });
+    let bar_top = height - class.bar();
+    s.wheel.bar_top.set(if bar { bar_top } else { height });
     let layers = crate::scene::Layers {
         library,
         dock,
@@ -769,13 +774,13 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         sheet: compact
             .then(|| crate::stage::sheet(s, cx, &scene))
             .flatten(),
-        bar: bar.then(|| controls::bar(s, cx, width).absolute(0., height - 98.)),
+        bar: bar.then(|| controls::bar(s, cx, width).absolute(0., bar_top)),
     };
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
         root = lyrics::immersive_surface(s, root, width, height);
     }
-    if let Some(selection) = crate::playlists::selection_bar(s, width, height - 98.) {
+    if let Some(selection) = crate::playlists::selection_bar(s, width, bar_top) {
         root = root.child(selection);
     } else if let Some((message, _)) = &s.toast {
         let w = (width - 64.).min(520.);
@@ -796,7 +801,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
                 s.notice_hold.focus = false;
                 tx.live_only();
             })
-            .absolute((width - w) * 0.5, height - 158.)
+            .absolute((width - w) * 0.5, bar_top - 14. - 46.)
             .w(w)
             .h(46.)
             .px(12.)
@@ -845,7 +850,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let x = header.field.min(width - 16. - room).max(0.);
         root = root.child(suggestions.absolute(x, chrome::HEIGHT + 2.));
     } else {
-        let notice = preferences::recovery::overlay(s, width, height);
+        let notice = preferences::recovery::overlay(s, width, height, class.bar() + 14.);
         root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));
     }
     root = root.child(

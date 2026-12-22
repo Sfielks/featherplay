@@ -293,12 +293,7 @@ impl Popup {
 
     pub(super) fn open(&self, rt: &mut Runtime<State>, by_key: bool) {
         if by_key {
-            let elements = rt.elements();
-            let opener = elements
-                .iter()
-                .find(|e| e.key.as_deref() == Some(self.opener));
-            let opener = opener.unwrap();
-            rt.focus_by_role(opener.role, opener.label.as_deref().unwrap());
+            rt.update(|_, tx| tx.focus(self.opener, true));
             rt.key(Key::Enter.into());
             rt.key_up(Key::Enter.into());
         } else {
@@ -431,7 +426,7 @@ macro_rules! popups {
 
 popups! {
     sort_menu "library" "browse-sort" false None, "browse-sort-menu" "menu";
-    play_on "home" "play-on" false None, "bar-popup" "menu";
+    play_on "home" "play-on" false None, "bar-popup" "pop";
     more_shortcuts "home" "home-shortcuts-more" false None, "home-more-menu" "menu";
     shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "menu";
     sidebar_menu "home" "liked-songs" true None, "sidebar-menu" "menu";

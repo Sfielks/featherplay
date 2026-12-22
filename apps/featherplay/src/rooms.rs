@@ -17,7 +17,7 @@ use featherplay_integrations::together::{Control, RoomCode, clean_name, socket::
 use rune::{SecretInput, TextEdit};
 
 use crate::{Page, State, state::ToastAction};
-pub(crate) use page::{button, sit_out_line, view};
+pub(crate) use page::{button, label, sit_out_line, view};
 
 #[derive(Default)]
 enum Entry {
@@ -377,6 +377,14 @@ fn host(v: &TogetherView) -> &str {
         .iter()
         .find(|m| m.host)
         .map_or_else(|| tr!("Host"), |m| m.name.as_str())
+}
+
+/// Who leads the room.
+pub(crate) fn host_name(s: &State) -> String {
+    s.rooms
+        .view
+        .as_deref()
+        .map_or_else(|| s.tr("Host"), |v| host(v).to_owned())
 }
 
 pub(crate) fn event(s: &mut State, event: &UiEvent) {

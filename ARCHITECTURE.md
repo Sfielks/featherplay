@@ -66,8 +66,12 @@ Under `apps/featherplay/src/`, start with these modules.
 - `home.rs` handles Home and History. `browse.rs` handles the library, lists and search
   results. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
   and `queue.rs` handle edits and actions for the displayed items.
-- `controls.rs` owns the player controls and Now playing. `lyrics.rs` coordinates lyrics
-  across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
+- `controls.rs` owns the player controls and Now playing. The bar is in `controls/bar.rs`: its
+  `Places` give every part a fixed place for the width of the window, and what has no place
+  there is in More (`controls/more.rs`), in one order. `controls/words.rs` picks the one word
+  under the title that says what is wrong or set, and why a control is dimmed.
+  `controls/light.rs` paints the song's light behind it and fades it between songs.
+  `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
   A new or rebuilt view takes its values from four files. `ui/tokens.rs` has the spacing,
   heights, corners, type, focus ring and shadows. `ui/look.rs` has the colours by their use
@@ -75,15 +79,15 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui/light.rs` turns a cover into the song's light, with the lightness of the theme and
   the hue of the record. `ui/size.rs` has what changes with the width of the window.
   `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from
-  those files: buttons, sliders, menus, notices, rows, cards and covers. No screen uses them
-  yet. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
+  those files: buttons, sliders, menus, notices, rows, cards and covers. The player bar is
+  made from them. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `frosted.rs` blurs only the surface painted last. The ones under it are solid meanwhile, so
   the window never blurs twice.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
-  Its `Motion` moves what the layout follows, such as the scene and the sidebar. It also raises a new page, which waits while a mouse button is down, and
-  fades the bar's last cover. Movement, notices and colour fades run on the window's frame clock,
-  playback positions on real time.
+  Its `Motion` moves what the layout follows, such as the scene and the sidebar. It also
+  raises a new page, which waits while a mouse button is down. Movement, notices and
+  colour fades run on the window's frame clock, playback positions on real time.
 - `launch.rs` attaches native integrations, the mini player and desktop lyrics once Rune
   supplies a window handle. A Wayland window recreated after hiding gets a fresh handle.
   `desktop/live.rs` connects the window to the tray, media controls, hotkeys and session

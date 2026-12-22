@@ -188,7 +188,7 @@ fn run_song_up_and_down(library: Page) {
         settle(&mut rt);
 
         // Song up via bar-current (opens NowPlaying, or Lyrics if remembered).
-        switches::Popup::press(&mut rt, "bar-current", false);
+        switches::Popup::press(&mut rt, "bar-cover", false);
         let f = frames_to_rest(&mut rt, "song up", false);
         assert!(rt.state.page.is_stage());
         assert!(rt.presented("now-field").is_some());
@@ -289,7 +289,7 @@ fn docked_queue_panels() {
         // Docked Up next open and close on library and on song.
         for label in ["docked queue on library", "docked queue on song"] {
             if label.contains("song") {
-                switches::Popup::press(&mut rt, "bar-current", false);
+                switches::Popup::press(&mut rt, "bar-cover", false);
                 frames_to_rest(&mut rt, "open song for dock", false);
             }
             switches::Popup::press(&mut rt, "queue", false);

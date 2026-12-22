@@ -116,7 +116,7 @@ pub(crate) fn item(look: &Look, say: Say<'_>, of: Row<'_>) -> El {
     base = base.child(name);
     let end = if of.end.is_empty() { say.hint } else { of.end };
     if !end.is_empty() {
-        base = base.child(super::say(end, Type::SecondLine, look.ink2));
+        base = base.child(super::say(end, Type::SecondLine, look.ink2).max_w(118.));
     }
     base
 }

@@ -35,13 +35,6 @@ macro_rules! heart {
     };
 }
 
-macro_rules! repeat {
-    () => {
-        "M4.5 11.5 V10 A3 3 0 0 1 7.5 7 H19 M16.5 4.5 L19 7 L16.5 9.5 M19.5 12.5 V14 A3 3 0 0 \
-        1 16.5 17 H5 M7.5 14.5 L5 17 L7.5 19.5"
-    };
-}
-
 macro_rules! icons {
     ($($name:ident => $body:expr,)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,8 +85,6 @@ icons! {
     Shuffle => outline!("M4 7.5 H6.5 C10.5 7.5 12.5 16.5 16.5 16.5 H20 M17.5 14 L20 16.5 L17.5 19 M4 16.5 \
         H6.5 C8.3 16.5 9.6 14.8 10.6 12.8 M13.4 10.2 C14.3 8.6 15.2 7.5 16.5 7.5 H20 M17.5 5 \
         L20 7.5 L17.5 10"),
-    Repeat => outline!(repeat!()),
-    RepeatOne => outline!(concat!(repeat!(), " M10.5 11 L12.4 9.6 V14.4")),
     Like => outline!(heart!()),
     Unlike => filled!(heart!()),
     Dislike => outline!("M7.4 4.5 H18.6 C19.4 4.5 20 5.1 20 5.9 V12.1 C20 12.9 19.4 13.5 18.6 13.5 H16.1 \
@@ -126,9 +117,6 @@ icons! {
     History => outline!("M4.6 9 A8 8 0 1 1 4 12 M4.6 9 L4.4 5.5 M4.6 9 L8 8.6 M12 8 V12 L14.8 13.8"),
     Stats => outline!("M5.5 19.5 V13.5 M10 19.5 V6.5 M14.5 19.5 V10 M19 19.5 V4.5"),
     Outputs => outline!("M9 17H4V5H20V10 M7 20H13 M10 17V20 M15 12H21V20H15Z M18 17V17.1"),
-    MiniPlayer => outline!("M5.5 5.5 H18.5 A1.5 1.5 0 0 1 20 7 V17 A1.5 1.5 0 0 1 18.5 18.5 H5.5 \
-        A1.5 1.5 0 0 1 4 17 V7 A1.5 1.5 0 0 1 5.5 5.5 Z M11.5 11.5 H16.5 V15 H11.5 Z"),
-    Timer => outline!("M12 4 A8 8 0 1 0 12.01 4 M12 8V12L15 14"),
     Back => outline!("M14.5 5.5 L8 12 L14.5 18.5"),
     Queue => outline!("M8 4.5 H16 M6 7.5 H18 M4.5 10.5 H19.5 V19.5 H4.5 Z M10.7 12.75 L14.7 15 L10.7 17.25 Z"),
     Search => outline!("M10.5 4.5 a6 6 0 1 0 0.01 0 Z M15 15 L19.5 19.5"),
@@ -141,7 +129,6 @@ icons! {
     Check => outline!("M5.5 12.5 L10 17 L18.5 7.5"),
     Volume => outline!("M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z M15.5 9.5 A3.5 3.5 0 0 1 15.5 14.5 M18 7 A7 \
         7 0 0 1 18 17"),
-    Muted => outline!("M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z M15.5 9.5 L20 14 M20 9.5 L15.5 14"),
     Down => outline!("M7.5 10 L12 14.5 L16.5 10"),
     Up => outline!("M7.5 14 L12 9.5 L16.5 14"),
 }

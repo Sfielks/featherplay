@@ -75,7 +75,7 @@ fn up_next(s: &State, cx: &Cx<State>, source: Arc<Source>, sheet: bool) -> El {
         // Share the height left below the tabs, header and history toggle
         // with the current and upcoming rows. Cap the history at four.
         let top_inset = if sheet { 92. } else { 44. };
-        let available = cx.window_size().1 - top_inset - 98. - 64. - header - 44. - 8.;
+        let available = cx.window_size().1 - top_inset - s.class().bar() - 64. - header - 44. - 8.;
         let visible = ((available / (2. * ROW)) as usize).clamp(1, 4);
         top = top.child(previous(s, source.clone(), visible));
     }

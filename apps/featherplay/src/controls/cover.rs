@@ -128,15 +128,16 @@ fn clear(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-pub(super) fn view(s: &State, track: &Track) -> El {
-    let tile = s.playing_cover(Some(track), 56.).radius(10.);
+pub(super) fn view(s: &State, track: &Track, side: f32) -> El {
+    let radius = crate::ui::tokens::radius::cover(side);
+    let tile = s.playing_cover(Some(track), side).radius(radius);
     let Dissolve::Fading(old, fade) = &s.controls.cover else {
         return tile;
     };
     if s.wheel.reduced.get() || art::dominant_for(s, old).is_none() {
         return tile;
     }
-    let overlay = s.image(Some(old), 56.).radius(10.).absolute(0., 0.);
+    let overlay = s.image(Some(old), side).radius(radius).absolute(0., 0.);
     tile.child(
         overlay
             .fill(rune::Color::TRANSPARENT)
@@ -169,8 +170,9 @@ fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure(
     let _scope = HeadlessScopeGuard::enter();
     let s = crate::probe::start("still-queue", true).unwrap();
     let size = (56., 56.);
-    let mut spec =
-        AppSpec::without_init("test", size, |s: &State, _| view(s, s.current().unwrap()));
+    let mut spec = AppSpec::without_init("test", size, |s: &State, _| {
+        view(s, s.current().unwrap(), 56.)
+    });
     spec.poll = Some(|s, _, tx| poll(s, tx));
     let mut rt = App::new(spec)
         .with_state(s)

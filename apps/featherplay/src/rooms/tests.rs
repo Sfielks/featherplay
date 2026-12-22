@@ -51,13 +51,18 @@ fn now_playing_explains_a_skipped_song_only_to_the_following_guest() {
     s.rooms.changed(Some(guest.clone()));
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
-    let skips = |rt: &rune::Runtime<State>, visible| {
-        assert!(rt.find("play").is_some());
+    // Dimmed, with the reason, where only the host may skip.
+    let skips = |rt: &mut rune::Runtime<State>, can| {
+        let mut actions = rt.state.transport.capture_actions();
         for key in ["previous", "next"] {
-            assert_eq!(rt.find(key).is_some(), visible, "{key}");
+            rt.click(key);
+            let sent = std::iter::from_fn(|| actions.try_recv().ok())
+                .any(|a| matches!(a, Action::Previous | Action::Next));
+            assert_eq!(sent, can, "{key}");
         }
+        rt.state.transport.restore_actions();
     };
-    skips(&rt, false);
+    skips(&mut rt, false);
     assert!(rt.find("sit-out-looking").is_some());
     assert!(rt.find("sit-out-why").is_none());
     guest.settings.control = Control::Everyone;
@@ -65,7 +70,7 @@ fn now_playing_explains_a_skipped_song_only_to_the_following_guest() {
     guest.rejoin_due = Some(std::time::Instant::now() + Duration::from_secs(151));
     rt.update(|s, _| s.rooms.changed(Some(guest.clone())));
     rt.frame(0.);
-    skips(&rt, true);
+    skips(&mut rt, true);
     let [_, album_y, _, album_h] = rt.presented("now-album").unwrap().0;
     let [_, why_y, _, why_h] = rt.presented("sit-out-why").unwrap().0;
     assert!(why_y > album_y + album_h);
@@ -87,7 +92,7 @@ fn now_playing_explains_a_skipped_song_only_to_the_following_guest() {
         rt.update(|s, _| s.rooms.changed(Some(guest.clone())));
         rt.frame(0.);
         assert!(rt.find("sit-out-line").is_none());
-        skips(&rt, host || phase == Phase::Lost);
+        skips(&mut rt, host || phase == Phase::Lost);
     }
 }
 

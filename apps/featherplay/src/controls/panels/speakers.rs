@@ -7,7 +7,10 @@ use rune::{El, col};
 
 use super::{active, close, play_on};
 use crate::state::ToastAction;
-use crate::ui::{Icon, body, button, hit, muted, section};
+use crate::ui::button;
+use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::{self, Glyph, Say};
+use crate::ui::tokens::Type;
 use crate::{Page, State, preferences};
 
 #[derive(Default)]
@@ -15,6 +18,23 @@ pub(crate) struct SpeakerUi {
     pub(super) answered: bool,
     told_delay: bool,
     asked_back: bool,
+    /// The bar no longer tells that a speaker was lost.
+    lost: bool,
+}
+
+impl SpeakerUi {
+    pub(super) fn opened(&mut self) {
+        self.answered = false;
+        self.lost = true;
+    }
+
+    pub(in crate::controls) fn see_lost(&mut self) {
+        self.lost = true;
+    }
+
+    pub(in crate::controls) fn seen_lost(&self) -> bool {
+        self.lost
+    }
 }
 
 pub(crate) fn active_speaker(s: &State) -> Option<&str> {
@@ -59,6 +79,7 @@ pub(super) fn changed(s: &mut State, output: &SpeakerOutput) {
         s.dismiss_notice();
     }
     let ui = &mut s.controls.speaker_ui;
+    ui.lost = false;
     let asked_back = ui.asked_back;
     if matches!(output, SpeakerOutput::ThisPc | SpeakerOutput::Lost { .. }) {
         ui.asked_back = false;
@@ -119,30 +140,21 @@ pub(crate) fn speaker_notice(s: &State, action: SpeakerNotice) -> El {
 }
 
 fn output_row(s: &State, key: &str, name: &str, checked: bool, detail: Option<String>) -> El {
-    let t = &s.theme;
-    let mut labels = col()
-        .grow(1.)
-        .min_w(0.)
-        .child(body(t, name).help_when_truncated(name));
-    if let Some(detail) = detail {
-        labels = labels.child(muted(t, &detail).help_when_truncated(detail));
-    }
-    let item = hit(t, key, name)
-        .w_full()
-        .min_h(36.)
-        .px(10.)
-        .gap(6.)
-        .a11y_selected(checked)
-        .child(labels);
-    if checked {
-        item.fill(t.active)
-            .child(Icon::Check.element(18., t.accent))
-    } else {
-        item
-    }
+    let row = Row {
+        small: detail.as_deref().unwrap_or(""),
+        chosen: Some(checked),
+        ..Row::default()
+    };
+    menu::item(&s.look, Say::new(key, name), row)
 }
 
-fn local(s: &State) -> El {
+/// A line between the rows that is read and not pressed.
+fn told(s: &State, key: &str, text: &str) -> El {
+    let line = parts::words(text, Type::SecondLine, s.look.ink2);
+    col().key(key).w_full().px(10.).py(4.).child(line)
+}
+
+fn local(s: &State) -> Vec<El> {
     let selected = s.settings.output_device.as_deref();
     let using_pc = active_speaker(s).is_none();
     let device = |key: &str, id: Option<&str>, name: &str, detail| {
@@ -153,29 +165,20 @@ fn local(s: &State) -> El {
             close(s);
         })
     };
-    let mut list = col()
-        .w_full()
-        .gap(6.)
-        .child(section(&s.theme, &s.tr("This PC")))
-        .child(device("play-local", None, &s.tr("System default"), None));
+    let mut list = vec![
+        menu::sub(&s.look, &s.tr("This PC")),
+        device("play-local", None, &s.tr("System default"), None),
+    ];
     let devices = preferences::devices(s);
     for (i, d) in devices.iter().enumerate() {
-        list = list.child(device(
-            &format!("play-device-{i}"),
-            Some(&d.id),
-            &d.name,
-            None,
-        ));
+        let key = format!("play-device-{i}");
+        list.push(device(&key, Some(&d.id), &d.name, None));
     }
     if let Some(id) = selected
         && !devices.iter().any(|d| d.id == id)
     {
-        list = list.child(device(
-            "play-device-missing",
-            Some(id),
-            id,
-            Some(s.tr("Not connected")),
-        ));
+        let detail = Some(s.tr("Not connected"));
+        list.push(device("play-device-missing", Some(id), id, detail));
     }
     list
 }
@@ -228,79 +231,71 @@ fn help(s: &mut State) {
     }
 }
 
-fn network(s: &State, mut list: El) -> El {
-    let t = &s.theme;
+fn network(s: &State, list: &mut Vec<El>) {
     let output = s
         .controls
         .speakers
         .as_ref()
         .map_or(&SpeakerOutput::ThisPc, |state| &state.output);
     let found = network_speakers(s);
-    list = list.child(section(t, &s.tr("On your network")));
+    list.push(menu::sub(&s.look, &s.tr("On your network")));
     for speaker in found {
-        list = list.child(speaker_row(s, &speaker.id, &speaker.name, output));
+        list.push(speaker_row(s, &speaker.id, &speaker.name, output));
     }
     // A renderer can still be playing even when it misses a discovery scan.
     if let SpeakerOutput::Connecting { id, name } | SpeakerOutput::Playing { id, name, .. } = output
         && !found.iter().any(|speaker| speaker.id == *id)
     {
-        list = list.child(speaker_row(s, id, name, output));
+        list.push(speaker_row(s, id, name, output));
     }
     let reason = hint(output);
     if found.is_empty() && active(output).is_none() {
         if !s.controls.speaker_ui.answered {
-            list = list.child(muted(t, &s.tr("Looking for speakers…")).key("play-looking"));
+            list.push(told(s, "play-looking", &s.tr("Looking for speakers…")));
         } else if reason.is_none() {
-            list = list
-                .child(body(t, &s.tr("No speakers found")).key("play-empty"))
-                .child(
-                    muted(t, &s.tr("They need to be on the same network as this PC."))
-                        .max_lines(0)
-                        .wrap_anywhere(),
-                );
+            list.push(told(s, "play-empty", &s.tr("No speakers found")));
+            let same = s.tr("They need to be on the same network as this PC.");
+            list.push(told(s, "play-network", &same));
         }
     }
     if let Some(why) = reason {
-        list = list.child(
-            muted(t, &s.tr(why.message()))
-                .key("play-why")
-                .max_lines(0)
-                .wrap_anywhere(),
-        );
+        list.push(told(s, "play-why", &s.tr(why.message())));
         if why.help_page().is_some() {
-            list = list.child(
-                button(t, "play-help", &s.tr("Open firewall settings"), false).on_press(help),
-            );
+            let name = s.tr("Open firewall settings");
+            let say = Say::new("play-help", &name);
+            list.push(menu::item(&s.look, say, Row::default()).on_press(help));
         }
     }
-    list
 }
 
-pub(super) fn view(s: &State) -> El {
-    let t = &s.theme;
+pub(super) fn view(s: &State) -> Vec<El> {
     let mut list = local(s);
     if s.settings.find_speakers {
-        list = network(s, list);
+        network(s, &mut list);
     }
-    list.child(
-        button(t, "play-settings", &s.tr("Settings"), false).on_press(|s: &mut State| {
+    let row = |key: &str, name: &str, glyph, page| {
+        let row = Row {
+            glyph: Some(glyph),
+            ..Row::default()
+        };
+        menu::item(&s.look, Say::new(key, name), row).on_press(move |s: &mut State| {
             close(s);
-            s.navigate(Page::Settings);
-        }),
-    )
-    .child(
-        button(t, "play-room", &s.tr("Listen together"), false).on_press(|s: &mut State| {
-            close(s);
-            s.navigate(Page::Room);
-        }),
-    )
+            s.navigate(page);
+        })
+    };
+    list.push(menu::line(&s.look));
+    let name = s.tr("Settings");
+    list.push(row("play-settings", &name, Glyph::Settings, Page::Settings));
+    let name = s.tr("Listen together");
+    list.push(row("play-room", &name, Glyph::People, Page::Room));
+    list
 }
 
 #[cfg(all(test, feature = "probe"))]
 mod tests {
     use super::*;
     use featherplay_controller::controller::{AccountAction, SpeakersState, UiEvent};
-    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
 
     fn window() -> Runtime<State> {
         let mut s = crate::probe::start("still-home", true).unwrap();
@@ -369,7 +364,7 @@ mod tests {
             assert!(rt.state.toast_action.is_none());
             assert!(rt.find("play-why").is_some());
             assert_eq!(rt.find("play-help").is_some(), why.help_page().is_some());
-            rt.click("bar-popup-close");
+            rt.key(Key::Escape.into());
         }
     }
 
@@ -395,7 +390,7 @@ mod tests {
             );
             assert_eq!(rt.find("play-empty").is_some(), !looking);
         }
-        rt.click("bar-popup-close");
+        rt.key(Key::Escape.into());
         rt.click("play-on");
         report(&mut rt, SpeakerOutput::ThisPc, true);
         assert!(rt.find("play-looking").is_some());

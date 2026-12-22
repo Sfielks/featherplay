@@ -1,14 +1,16 @@
-//! A live canvas on the bar. Only mounting and unmounting it need a view
+//! A live canvas that stands on the seek line, lit as far as the song has come. Only mounting and unmounting it need a view
 //! commit. The audio tap, analysis and frame wake live as long as local sound.
 
 use std::cell::Cell;
 
 use featherplay_audio::{Scope, set_scope};
 use featherplay_store::{BarVisualizer, ReduceMotion};
-use rune::{Color, Cx, El, LineCap, LiveShape, Shape, Tx, WakeKey, canvas_live, el};
+use rune::{Color, Cx, El, LineCap, LiveShape, Shape, Tx, WakeKey, canvas_live};
 
+use super::bar::Places;
 use super::panels;
 use crate::State;
+use crate::ui::size::Class;
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-wave"));
 const FRAME: f64 = 1. / 30.;
@@ -36,26 +38,19 @@ impl Drop for Running {
 struct Area {
     span: f32,
     height: f32,
-    lane: bool,
 }
 
-impl Area {
-    fn fit(width: f32) -> Self {
-        // Keep 1008 points for the three control groups, plus three 8-point gaps.
-        let lane = (width - 1032.).min(width * 0.34);
-        if lane >= 160. {
-            Self {
-                span: lane - 20.,
-                height: 40.,
-                lane: true,
-            }
-        } else {
-            Self {
-                span: width,
-                height: 10.,
-                lane: false,
-            }
-        }
+/// The song has come this far across it.
+#[derive(Clone, Copy)]
+struct Ink {
+    lit: Color,
+    rest: Color,
+    to: f32,
+}
+
+impl Ink {
+    fn at(self, x: f32) -> Color {
+        if x < self.to { self.lit } else { self.rest }
     }
 }
 
@@ -66,35 +61,39 @@ fn local(s: &State) -> bool {
         .is_none_or(|v| panels::active(&v.output).is_none())
 }
 
-/// Keep the same space on pause, so the button doesn't move under the pointer.
-pub(super) fn view(s: &State, cx: &Cx<State>, width: f32, pad: f32) -> (f32, Option<El>) {
+pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places) -> Option<El> {
     let visualizer = &s.controls.visualizer;
-    let area = (!cx.is_reduced_motion()).then(|| Area::fit(width - 2. * pad));
-    visualizer.area.set(area);
-    let Some(area) = area.filter(|_| {
-        s.settings.bar_visualizer != BarVisualizer::Off && s.current().is_some() && local(s)
-    }) else {
-        return (0., None);
-    };
-    let canvas = visualizer
-        .running
-        .as_ref()
-        .map(|r| canvas_live(&r.canvas).size(area.span, area.height));
-    if area.lane {
-        let width = area.span + 20.;
-        let mut lane = el()
-            .size(width, 56.)
-            .center()
-            .radius(10.)
-            .fill(s.theme.hover)
-            .a11y_hidden();
-        if let Some(canvas) = canvas {
-            lane = lane.child(canvas);
-        }
-        (width + 8., Some(lane))
+    // A narrow bar has its line at the top, so there it is a low strip.
+    let (x, y, area) = if p.class == Class::Narrow {
+        let span = p.width - 24.;
+        (12., 65., Area { span, height: 11. })
     } else {
-        (0., canvas.map(|c| c.absolute(pad, 77.).a11y_hidden()))
+        let height = 32.;
+        let area = Area {
+            span: p.line.1,
+            height,
+        };
+        (p.line.0, p.axis - 3. - height, area)
+    };
+    visualizer
+        .area
+        .set((!cx.is_reduced_motion()).then_some(area));
+    if cx.is_reduced_motion()
+        || s.settings.bar_visualizer == BarVisualizer::Off
+        || s.current().is_none()
+        || !local(s)
+    {
+        return None;
     }
+    let canvas = &visualizer.running.as_ref()?.canvas;
+    Some(
+        canvas_live(canvas)
+            .key("bar-visualizer")
+            .absolute(x, y)
+            .size(area.span, area.height)
+            .inert()
+            .a11y_hidden(),
+    )
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
@@ -108,6 +107,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             })
             && local(s)
     });
+    let end = s.landing().filter(|end| *end > 0);
+    let share = end.map_or(0., |end| s.position_ms as f32 / end as f32);
     let running = &mut s.controls.visualizer.running;
     let Some(area) = area else {
         if running.take().is_some() {
@@ -134,23 +135,25 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if now >= r.last + FRAME {
         let elapsed = now - r.last;
         r.last = now;
-        let ink = s.theme.accent;
+        let ink = Ink {
+            lit: s.look.light.ink,
+            rest: s.look.light.rail,
+            to: area.span * share,
+        };
         let scope = &mut r.scope;
         r.canvas.update(|shape| {
             let shape = shape.view_box(area.span, area.height);
             match mode {
                 BarVisualizer::Blocks => {
-                    let pitch = if area.lane { 12. } else { 8. };
-                    let bands = (area.span / pitch).round().clamp(16., 128.) as usize;
+                    let bands = (area.span / 6.).round().clamp(16., 128.) as usize;
                     if scope.spectrum(bands, elapsed as f32) {
-                        bars(shape, area, ink, scope.levels(), scope.peaks())
+                        bars(shape, area, ink, scope.levels())
                     } else {
                         shape
                     }
                 }
                 BarVisualizer::Line => {
-                    let pitch = if area.lane { 14. } else { 10. };
-                    let count = (area.span / pitch).round().clamp(24., 144.) as usize;
+                    let count = (area.span / 10.).round().clamp(24., 144.) as usize;
                     let (points, _) = scope.wave(count);
                     waveform(shape, area, ink, points)
                 }
@@ -162,24 +165,22 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     false
 }
 
-fn bars(mut shape: Shape, area: Area, ink: Color, levels: &[f32], peaks: &[f32]) -> Shape {
+fn bars(mut shape: Shape, area: Area, ink: Ink, levels: &[f32]) -> Shape {
     let pitch = area.span / levels.len() as f32;
-    let width = pitch * 0.72;
-    for (i, (&level, &peak)) in levels.iter().zip(peaks).enumerate() {
+    let width = (pitch * 0.5).max(3.);
+    for (i, &level) in levels.iter().enumerate() {
         let x = i as f32 * pitch + (pitch - width) / 2.;
         let h = (level * area.height).round();
-        if area.lane && peak > level {
-            let top = (peak * area.height).round();
-            shape = shape.rounded_rect([x, area.height - top, width, top], 2., ink.alpha(0.17));
-        }
         if h > 0. {
-            shape = shape.rounded_rect([x, area.height - h, width, h], 2., ink);
+            let round = [1.5, 1.5, 0., 0.];
+            let at = [x, area.height - h, width, h];
+            shape = shape.rounded_rect_corners(at, round, ink.at(x));
         }
     }
     shape
 }
 
-fn waveform(mut shape: Shape, area: Area, ink: Color, points: &[f32]) -> Shape {
+fn waveform(mut shape: Shape, area: Area, ink: Ink, points: &[f32]) -> Shape {
     if points.len() < 2 || !points.iter().any(|v| v.abs() >= 0.008) {
         return shape;
     }
@@ -196,7 +197,7 @@ fn waveform(mut shape: Shape, area: Area, ink: Color, points: &[f32]) -> Shape {
     let mut previous = point(0);
     for i in 1..=last {
         let next = point(i);
-        shape = shape.segment(previous, next, 2., LineCap::Round, ink);
+        shape = shape.segment(previous, next, 1.6, LineCap::Round, ink.at(previous[0]));
         previous = next;
     }
     shape
@@ -206,20 +207,23 @@ fn waveform(mut shape: Shape, area: Area, ink: Color, points: &[f32]) -> Shape {
 mod tests {
     use super::*;
 
+    const AREA: Area = Area {
+        span: 480.,
+        height: 32.,
+    };
+
     #[test]
-    fn narrow_strip_and_wide_lane_draw_only_signal() {
-        let strip = Area::fit(1056.);
-        let lane = Area::fit(1524.);
-        assert!(!strip.lane && lane.lane);
-        for area in [strip, lane] {
-            let wave = |points: &[f32]| waveform(Shape::new(), area, Color::WHITE, points);
-            assert!(wave(&[0., 0.001, 0.]).is_empty());
-            assert!(!wave(&[-0.4, 0., 0.6]).is_empty());
-            let spectrum = |level, peak| bars(Shape::new(), area, Color::WHITE, &[level], &[peak]);
-            assert!(spectrum(0., 0.).is_empty());
-            assert!(!spectrum(0.5, 0.7).is_empty());
-            assert_eq!(spectrum(0., 0.7).is_empty(), !area.lane);
-        }
+    fn it_draws_only_signal() {
+        let ink = Ink {
+            lit: Color::WHITE,
+            rest: Color::BLACK,
+            to: 100.,
+        };
+        let wave = |points: &[f32]| waveform(Shape::new(), AREA, ink, points);
+        assert!(wave(&[0., 0.001, 0.]).is_empty());
+        assert!(!wave(&[-0.4, 0., 0.6]).is_empty());
+        assert!(bars(Shape::new(), AREA, ink, &[0.]).is_empty());
+        assert!(!bars(Shape::new(), AREA, ink, &[0.5]).is_empty());
     }
 
     #[cfg(feature = "probe")]
@@ -233,7 +237,7 @@ mod tests {
             poll(s, tx);
             s.controls.visualizer.running.is_some()
         };
-        s.controls.visualizer.area.set(Some(Area::fit(1056.)));
+        s.controls.visualizer.area.set(Some(AREA));
         s.settings.bar_visualizer = BarVisualizer::Blocks;
         s.settings.reduce_motion = ReduceMotion::System;
         assert!(!active(&mut s, &mut tx));
@@ -251,7 +255,7 @@ mod tests {
         s.settings.reduce_motion = ReduceMotion::System;
         s.controls.visualizer.area.set(None);
         assert!(!active(&mut s, &mut tx));
-        s.controls.visualizer.area.set(Some(Area::fit(1056.)));
+        s.controls.visualizer.area.set(Some(AREA));
         s.settings.bar_visualizer = BarVisualizer::Line;
         assert!(active(&mut s, &mut tx));
         s.controls.speakers = Some(SpeakersState {

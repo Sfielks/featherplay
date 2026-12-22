@@ -150,11 +150,11 @@ impl Frame {
                     }
                 })
                 .on_step(|m: &mut T, steps, _| m.issue(Command::SeekBy(i64::from(steps) * 1000)))
-                .on_step_limit(move |m: &mut T, max, _| {
-                    m.issue(Command::Seek(if max { end } else { 0 }))
+                .on_step_limit(|m: &mut T, max, _| {
+                    m.issue(Command::Seek(if max { crate::State::END } else { 0 }))
                 })
-                .on_set_value(move |m: &mut T, seconds, _| {
-                    m.issue(Command::Seek(((seconds * 1000.).round() as u64).min(end)))
+                .on_set_value(|m: &mut T, seconds, _| {
+                    m.issue(Command::Seek((seconds * 1000.).round() as u64))
                 });
         }
         let (left, right) = (

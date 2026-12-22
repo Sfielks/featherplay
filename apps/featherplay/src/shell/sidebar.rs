@@ -13,7 +13,6 @@ use crate::{Page, State, browse, chrome, home, search};
 const RAIL: f32 = 72.;
 const FULL: f32 = 240.;
 const TRAVEL: f32 = FULL - RAIL;
-const BAR: f32 = 98.;
 
 #[derive(Clone, Copy, Default)]
 struct Motion {
@@ -179,7 +178,7 @@ impl Layout {
             return None;
         }
         let y = if self.small { 0. } else { chrome::HEIGHT };
-        let h = height - y - BAR;
+        let h = height - y - s.class().bar();
         let x = if self.small {
             FULL * (self.drawer - 1.)
         } else {

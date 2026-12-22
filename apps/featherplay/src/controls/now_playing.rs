@@ -9,8 +9,8 @@ use featherplay_core::model::{AlbumId, AlbumRef, LikeStatus, Track};
 use featherplay_core::text::plain;
 use rune::{Color, Cx, El, Family, TextStyle, col, el, row};
 
-use super::{artists, dislike_action, like_action, transport_button};
-use crate::ui::{Icon, Theme, line, motion, scroll, target, title};
+use super::{artists, dislike_action, like_action};
+use crate::ui::{Icon, Theme, face, line, motion, scroll, target, title};
 use crate::{State, art, browse, lyrics, menus};
 
 #[derive(Default)]
@@ -104,6 +104,48 @@ pub(super) fn poll(s: &mut State) {
         });
     });
     s.controls.releases.pending = Some(Lookup { id, task });
+}
+
+/// The round button here and in the mini player.
+pub(crate) fn transport_button(t: &Theme, id: &str, label: &str, icon: Icon, active: bool) -> El {
+    let bright = active || matches!(icon, Icon::Previous | Icon::Next | Icon::Unlike);
+    let ink = if bright { t.text } else { t.dim };
+    let glyph = match icon {
+        Icon::Unlike => {
+            const POP: &[rune::Beat] = &[
+                rune::Beat::new(0.).scale(0.8),
+                rune::Beat::new(0.24).scale(1.).easing(motion::EASE_OUT),
+            ];
+            icon.element(20., ink)
+                .key("liked-heart")
+                .sequence(rune::Sequence::new(POP).release())
+        }
+        Icon::Dislike if active => {
+            static FILLED: rune::Icon = rune::Icon {
+                name: "bar-disliked",
+                view: 24.,
+                body: r#"<path fill="currentColor" d="M7.4 3.55 H16.1 V14.45 H15.9 C15.75 14.55 15.65 14.7 15.55 14.85 L12.85 20 C12.6 20.35 12.3 20.45 12 20.45 C9.9 20.45 8.45 18.3 8.8 16.1 L9.15 14.45 H5.9 C4.2 14.45 3 12.95 3.33 11.2 L4.67 5.7 C5 4.4 6.1 3.55 7.4 3.55 Z M17.1 3.55 H18.6 C19.9 3.55 20.95 4.6 20.95 5.9 V12.1 C20.95 13.4 19.9 14.45 18.6 14.45 H17.1 Z"/>"#,
+            };
+            rune::icon(&FILLED, 20.).color(ink)
+        }
+        _ => icon.element(20., ink).group_color(t.text),
+    };
+    let base = face(
+        t,
+        target(t, id, label),
+        18.,
+        0.96,
+        (t.hover, t.overlay(0.2, 0.169)),
+    )
+    .size(36., 36.)
+    .help(t.tooltip(label));
+    if icon == Icon::Dislike {
+        base.a11y_selected(active).child(glyph)
+    } else if active {
+        base.fill(t.selected()).a11y_selected(true).child(glyph)
+    } else {
+        base.child(glyph)
+    }
 }
 
 fn artwork(s: &State, size: f32, visual: f32, radius: f32) -> El {
@@ -549,7 +591,7 @@ mod tests {
         );
         assert_eq!(
             rt.presented("lyrics-page").unwrap().0,
-            [28., 216., 644., 446.]
+            [28., 216., 644., 460.]
         );
         assert!(rt.find("now-menu").is_some());
         let [x, y, w, h] = rt.presented("lyrics-menu").unwrap().0;
@@ -587,7 +629,7 @@ mod tests {
         rt.frame(0.);
         rt.frame(0.6);
         let [_, y, _, h] = rt.presented("now-album").unwrap().0;
-        assert!(h > 0. && y + h <= 400. - 98.);
+        assert!(h > 0. && y + h <= 400. - 84.);
         assert!(rt.presented("now-artwork").unwrap().0[2] < 160.);
     }
 
@@ -601,8 +643,8 @@ mod tests {
         rt.frame(0.);
         let cover = rt.presented("now-cover").unwrap().0;
         let menu = rt.presented("now-menu").unwrap().0;
-        assert_eq!(cover, [140., 64., 420., 420.]);
-        assert_eq!(menu, [528., 502., 40., 40.]);
+        assert_eq!(cover, [133., 64., 434., 434.]);
+        assert_eq!(menu, [535., 516., 40., 40.]);
         rt.update(|s, _| {
             let current = s.player.as_mut().unwrap().current.as_mut().unwrap();
             current.title = "An unusually long track title ".repeat(5);
@@ -611,7 +653,7 @@ mod tests {
         assert_eq!(rt.presented("now-cover").unwrap().0, cover);
         assert_eq!(rt.presented("now-menu").unwrap().0, menu);
         let [x, y, _, h] = rt.presented("now-album").unwrap().0;
-        assert_eq!([x, y, h], [140., 618., 20.]);
+        assert_eq!([x, y, h], [133., 632., 20.]);
     }
 
     #[test]

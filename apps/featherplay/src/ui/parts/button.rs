@@ -56,6 +56,11 @@ pub(crate) fn round(look: &Look, inks: Inks, spot: Spot, say: Say<'_>, glyph: Gl
         .absolute((w - side) * 0.5, (h - side) * 0.5)
         .size(side, side)
         .radius(side * 0.5);
+    if spot == Spot::Bar {
+        // The target is taller than its ground, and a ring round it is oval.
+        base = base.no_focus_ring();
+        ground = ground.focus_ring_for(say.key, 2., -2., look.ink);
+    }
     let (rest, hover, mut ink, ink_hover) = match (spot, on) {
         (Spot::Cover, _) => {
             let (fill, ink) = look.over_cover;
@@ -167,11 +172,21 @@ pub(crate) fn pill(look: &Look, say: Say<'_>, solid: bool, glyph: Option<Glyph>)
 /// A word that does something. The line under it comes with the pointer, and
 /// stays when it stands among other text.
 pub(crate) fn words(inks: Inks, look: &Look, say: Say<'_>, lined: bool) -> El {
+    worded(inks, look, say, Type::Button, lined)
+}
+
+/// The same in the type of the text it stands with. The text is at the top of
+/// a target that reaches 4 below it.
+pub(crate) fn word(inks: Inks, look: &Look, say: Say<'_>, style: Type, lined: bool) -> El {
+    worded(inks, look, say, style, lined).pb(4.)
+}
+
+fn worded(inks: Inks, look: &Look, say: Say<'_>, style: Type, lined: bool) -> El {
     let live = say.live();
     let ink = if lined && live { inks.ink } else { inks.ink2 };
     let rest = f32::from(lined);
     let mut line = el()
-        .absolute(0., 19.)
+        .absolute(0., if style == Type::Button { 19. } else { 17. })
         .w_full()
         .h(1.)
         .fill(ink)
@@ -182,8 +197,7 @@ pub(crate) fn words(inks: Inks, look: &Look, say: Say<'_>, lined: bool) -> El {
     } else {
         line.opacity(0.)
     };
-    let word =
-        super::say(say.name, Type::Button, ink).group_color(if live { inks.ink } else { ink });
+    let word = super::say(say.name, style, ink).group_color(if live { inks.ink } else { ink });
     let mut base = target(look, say, false).h(24.).radius(4.).shrink();
     if live {
         base = felt(base, 1.);

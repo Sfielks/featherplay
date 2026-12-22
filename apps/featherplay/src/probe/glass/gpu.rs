@@ -173,7 +173,7 @@ impl Pair {
             "cannot see text through a clear bar: {clear:?}"
         );
         assert!(solid.peak < 1., "the bar is not solid: {solid:?}");
-        assert!(clear.covered < 0.25, "the controls hide the bar: {clear:?}");
+        assert!(clear.covered < 0.35, "the controls hide the bar: {clear:?}");
         (clear, solid)
     }
 

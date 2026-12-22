@@ -9,6 +9,10 @@ pub(super) struct Panel {
     preferred: bool,
     hold: bool,
     asked: bool,
+    /// The microphone opened the song from the library, and goes back there.
+    way_back: bool,
+    /// The pointer or the keyboard is on the microphone, which shows a line.
+    peek: bool,
     hint_until: Option<f64>,
 }
 
@@ -62,6 +66,7 @@ pub(super) fn dismiss(s: &mut State) {
 
 pub(crate) fn entering(s: &mut State, next: Page) {
     if s.page != next {
+        s.lyrics.panel.way_back = false;
         dismiss(s);
         if next == Page::Lyrics {
             s.lyrics.panel.hold = !s.page.is_stage();
@@ -96,6 +101,43 @@ pub(crate) fn toggle(s: &mut State) {
             }
             s.lyrics.panel.asked = state != Match::Found;
         }
+    }
+}
+
+/// The bar's microphone and its shortcut. Pressed twice, it leaves you where
+/// you were.
+pub(crate) fn microphone(s: &mut State) {
+    if s.lyrics.panel.way_back && s.page.is_stage() {
+        s.back();
+        return;
+    }
+    let library = !s.page.is_stage();
+    toggle(s);
+    s.lyrics.panel.way_back = library && s.page.is_stage();
+}
+
+pub(super) fn peeking(s: &State) -> bool {
+    s.lyrics.panel.peek && !s.hidden
+}
+
+/// Looks the words up while the microphone's tip shows.
+pub(crate) fn peek(s: &mut State, on: bool) {
+    if s.lyrics.panel.peek != on {
+        s.lyrics.panel.peek = on;
+        super::sync(s);
+    }
+}
+
+/// The line that is being sung, or that there are none.
+pub(crate) fn sung(s: &State) -> Option<String> {
+    let l = &s.lyrics;
+    match status(s) {
+        Match::Missing => Some(s.tr("No lyrics for this song")),
+        Match::Found => {
+            let line = &l.lines().get(l.active(s.position_ms)?)?.text;
+            (!line.is_empty()).then(|| line.to_string())
+        }
+        Match::Looking | Match::Failed => None,
     }
 }
 

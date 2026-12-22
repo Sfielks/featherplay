@@ -52,7 +52,7 @@ fn measure_covered(
     // the press and what comes of it build the page.
     let builds = |rt: &rune::Runtime<crate::State>| rt.state.scene.builds.get();
     let before = builds(&rt);
-    switches::Popup::press(&mut rt, "bar-current", false);
+    switches::Popup::press(&mut rt, "bar-cover", false);
     let mut frames = 0;
     while frames == 0 || rt.state.scene.moving() {
         rt.frame(STEP);

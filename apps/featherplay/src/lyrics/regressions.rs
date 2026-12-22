@@ -312,9 +312,12 @@ fn disabling_lyrics_closes_the_view_and_blocks_buttons_and_shortcuts() {
     rt.frame(0.5);
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert!(rt.find("queue-tab-up-next").is_some());
-    for key in ["queue-tab-lyrics", "bar-lyrics", "now-lyrics"] {
+    for key in ["queue-tab-lyrics", "now-lyrics"] {
         assert!(rt.find(key).is_none(), "{key} is still available");
     }
+    // It keeps its place in the bar, and says why it does nothing.
+    rt.click("bar-lyrics");
+    assert_eq!(rt.state.page, Page::NowPlaying);
     let shortcut = rune::KeyEvent {
         key: Key::Command('l'),
         mods: rune::Mods::CMD,
@@ -545,10 +548,16 @@ fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
     assert_eq!(cover(&rt), small);
     assert!(rt.find("lyrics-note").is_none());
 
-    rt.click("bar-current");
+    rt.click("bar-cover");
     arrive(&mut rt);
     assert_eq!(rt.state.page, Page::Home);
-    rt.click("bar-current");
+    // The microphone opens the lines, and leaves you where you were.
+    for page in [Page::Lyrics, Page::Home] {
+        rt.click("bar-lyrics");
+        arrive(&mut rt);
+        assert_eq!(rt.state.page, page);
+    }
+    rt.click("bar-cover");
     arrive(&mut rt);
     assert!(showing(&rt.state), "returning forgot the session choice");
     press(

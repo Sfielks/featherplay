@@ -10,7 +10,6 @@ use crate::scene::{Frame, PANEL};
 use crate::{State, chrome, controls, queue};
 
 const INSET: f32 = 10.;
-const BAR_CLEAR: f32 = 98.;
 const SHEET_TOP: f32 = 72.;
 
 /// Its light, its header and the cover or the lyrics.
@@ -22,6 +21,8 @@ pub(crate) fn song(
 ) -> El {
     let (w, h) = cx.window_size();
     let own_bar = !s.settings.system_title_bar;
+    let bar = f.layout.class.bar();
+    let (cover_x, cover_y) = controls::cover_middle(w);
     let k = f.rise();
     let end = w - PANEL * f.card().value();
     let mut field = col()
@@ -54,7 +55,7 @@ pub(crate) fn song(
         .key("now-stage")
         .absolute(0., 0.)
         .size(w, h)
-        .origin(54. / w, (h - 54.) / h)
+        .origin(cover_x / w, (h - bar + cover_y) / h)
         .scale(0.96 + 0.04 * k)
         .child(header)
         .child(
@@ -68,11 +69,11 @@ pub(crate) fn song(
                     s,
                     cx,
                     end,
-                    h - BAR_CLEAR - (if own_bar { 64. } else { 72. }) - 24.,
+                    h - bar - (if own_bar { 64. } else { 72. }) - 24.,
                     f.words(),
                 )),
         )
-        .child(el().h(BAR_CLEAR))
+        .child(el().h(bar))
         .children(note);
     #[cfg(all(test, feature = "probe"))]
     let stage = match crate::probe::glass::travel() {
@@ -132,11 +133,12 @@ fn panel(
     let own_bar = !s.settings.system_title_bar;
     let card_top = if own_bar { chrome::HEIGHT } else { INSET };
     let panel_top = if own_bar { chrome::HEIGHT - 4. } else { 0. };
-    let card_bottom = h - BAR_CLEAR - INSET;
+    let bar = s.class().bar();
+    let card_bottom = h - bar - INSET;
     let (list_w, list_h) = if k > 0. {
         (width - INSET + 16., card_bottom - card_top - 8.)
     } else {
-        (width, h - panel_top - BAR_CLEAR)
+        (width, h - panel_top - bar)
     };
     let t = &s.theme;
     // A docked panel shares the frame material. As it becomes a card
@@ -212,7 +214,7 @@ pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
         return None;
     }
     let (w, h) = cx.window_size();
-    let bar_top = h - BAR_CLEAR;
+    let bar_top = h - f.layout.class.bar();
     let width = (w - 2. * INSET).min(640.);
     let height = bar_top - SHEET_TOP - 8.;
     let y = bar_top - (height + 8.) * sheet.value();
@@ -260,7 +262,7 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
     let mut previous = rt.presented("upcoming-0").unwrap().0;
     for entering in [true, false] {
         if entering {
-            rt.click("bar-current");
+            rt.click("bar-cover");
         } else {
             let escape = KeyEvent::from(Key::Escape);
             rt.key(escape.clone());

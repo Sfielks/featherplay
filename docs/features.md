@@ -71,8 +71,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
   shows the current and next lines above other apps. Lock the strip to let clicks through.
   This option is unavailable on Wayland.
-- A sleep timer (off until you turn it on in Settings > Playback) adds a button to the player
-  bar and the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,
+- A sleep timer (off until you turn it on in Settings > Playback) adds a row to **More** in
+  the player bar and to the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,
   album or playlist, with the music fading out first.
 - Songs play YouTube Music's Opus stream, which sounds better than AAC at about the same data
   use (Settings > Sound > Streaming quality switches to AAC). A video YouTube dubs into other
@@ -112,7 +112,8 @@ All off until you turn them on, except Match song volumes.
   inside it (Settings > Playback).
 - Crossfade over 2, 5, 8 or 12 seconds, never between songs of one album (Settings >
   Playback). Songs of one album played in order join with no gap, as on the record.
-- Playback speed from 0.5× to 2×, at the same pitch (Settings > Playback).
+- Playback speed from 0.5× to 2×, at the same pitch (**More** in the player bar, or
+  Settings > Playback).
 - **Mono** plays both channels in each ear, for one earbud or hearing on one side.
   **Balance** moves the sound toward the left or right. Both are in Settings > Sound,
   along with **Volume step** (1%, 2%, 5% or 10%).
@@ -191,8 +192,8 @@ All off until you turn them on, except Match song volumes.
   and select a Mica background. The background changes while the player is open. Windows contrast themes
   and turning off Windows transparency effects both give you a solid background.
 - **Player bar visualizer** (Settings > Window) is off by default. Choose **Bars**
-  for the spectrum or **Line** for the waveform. It sits beside the controls or along
-  the bottom of a narrow bar. It hides when you reduce motion or play on a network
+  for the spectrum or **Line** for the waveform. It stands on the seek line,
+  behind the controls. It hides when you reduce motion or play on a network
   speaker (by [babaruh](https://github.com/babaruh),
   [#27](https://github.com/candygoogy/featherplay/pull/27)).
 - In Settings > Window > **Accessibility**, **Zoom** scales the main window's contents

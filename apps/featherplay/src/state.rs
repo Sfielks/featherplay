@@ -750,15 +750,34 @@ impl State {
         self.seek(ms.saturating_add_signed(delta_ms));
     }
 
-    pub fn seek(&mut self, ms: u64) {
-        let target = Duration::from_millis(ms);
-        let target = self
-            .crossing
+    /// Seeks to the end of whichever song that turns out to be.
+    pub const END: u64 = u64::MAX;
+
+    /// The length of the song a seek lands in.
+    pub fn landing(&self) -> Option<u64> {
+        self.crossing
             .as_ref()
             .map_or_else(|| self.current(), |held| held.next.current.as_ref())
             .and_then(|t| t.duration)
-            .map_or(target, |d| target.min(d));
+            .map(millis)
+    }
+
+    pub fn seek(&mut self, ms: u64) {
+        let end = self.landing();
+        if end.is_none() && ms == Self::END {
+            return;
+        }
+        let target = Duration::from_millis(end.map_or(ms, |end| ms.min(end)));
         self.send(Action::SeekTo(target));
+    }
+
+    /// Goes over to the next song of a crossfade before the middle of it.
+    pub fn meet(&mut self) {
+        if self.crossing.is_some() || art::next_turn(self).is_some() {
+            self.finish_crossing(Instant::now());
+            art::end_turn(self, None);
+            self.update_theme();
+        }
     }
 
     pub fn send(&mut self, action: Action) -> bool {
@@ -792,12 +811,8 @@ impl State {
             }
             _ => {}
         }
-        if matches!(&action, Action::SeekTo(_) | Action::Toggle)
-            && (self.crossing.is_some() || art::next_turn(self).is_some())
-        {
-            self.finish_crossing(Instant::now());
-            art::end_turn(self, None);
-            self.update_theme();
+        if matches!(&action, Action::SeekTo(_) | Action::Toggle) {
+            self.meet();
         }
         if let Some(p) = self.player.as_mut() {
             match &action {

@@ -73,7 +73,7 @@ impl Player {
         rig.rt().update(|s, _| s.back());
         rig.rest();
         assert_eq!(rig.stepper.state().page, Page::Home);
-        rig.point_at("bar-current");
+        rig.point_at("bar-cover");
         if way == Way::Keyboard {
             rig.rt().update(|_, tx| tx.focus("bar-current", true));
         }
@@ -81,7 +81,7 @@ impl Player {
         let mut shots = vec![self.shoot()];
         let rig = &mut self.rig;
         match way {
-            Way::Click => rig.press("bar-current"),
+            Way::Click => rig.press("bar-cover"),
             Way::Keyboard => rig.key(KeyEvent {
                 key: Key::Enter,
                 mods: Mods::default(),
