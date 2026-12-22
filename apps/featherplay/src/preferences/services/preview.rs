@@ -517,7 +517,7 @@ mod tests {
             s.preferences.services.discord = Some(Status::Unavailable);
         });
         rt.frame(0.);
-        assert!(rt.find(key).is_some());
+        assert!(rt.find(key).is_none());
         assert!(rt.find("pref-Links").is_none());
         rt.update(|s, _| s.preferences.search = rune::TextEdit::new("Custom app ID"));
         rt.frame(0.);
@@ -578,10 +578,8 @@ mod tests {
     #[cfg(feature = "probe")]
     const WIDTHS: [f32; 3] = [860., 1280., 1920.];
 
-    // `cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(unavailable_discord)'`
     #[cfg(feature = "probe")]
     #[test]
-    #[ignore = "known fault: an unavailable Discord still reserves room for its preview"]
     fn unavailable_discord_leaves_no_block_before_the_next_chapter() {
         let _scope = rune::tooling::HeadlessScopeGuard::enter();
         let mut faults = Vec::new();

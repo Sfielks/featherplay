@@ -494,6 +494,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
     // Keep every other chapter and its switches aligned at the usual width.
     let panel = if !searching
         && room >= width + 432.
+        && services::shows_discord(s)
         && (!cfg!(feature = "probe") || prefs.services.discord.is_some())
     {
         width + 432.

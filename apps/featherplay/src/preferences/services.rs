@@ -279,9 +279,15 @@ fn scrobblers(f: &mut Form<'_>) {
     }
 }
 
+/// Whether there is a card to preview. A build without Discord's application
+/// ID can never send one.
+pub(super) fn shows_discord(s: &State) -> bool {
+    s.preferences.services.discord != Some(Status::Unavailable)
+}
+
 pub(super) fn discord(f: &mut Form<'_>, cx: &Cx<State>, searching: bool) {
     let width = f.width;
-    let card = preview::width(width, searching);
+    let card = preview::width(width, searching).filter(|_| shows_discord(f.s));
     if let Some(card) = card {
         f.width -= card + preview::GAP;
     }

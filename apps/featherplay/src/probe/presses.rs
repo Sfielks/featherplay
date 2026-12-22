@@ -228,7 +228,7 @@ fn covers_keep_press_targets_beside_the_song() {
     keeps_paths(&[
         "still-now-playing",
         "still-lyrics",
-        "settings-discord",
+        "still-settings-discord",
         "mini-player",
     ]);
 }
