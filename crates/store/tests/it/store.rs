@@ -13,7 +13,8 @@ use featherplay_store::{
     DesktopLyrics, DiscordOptions, DiscordStatusText, DiscordTime, Equalizer, Hotkeys, Loudness,
     LyricsSize, Paths, Renderer, Settings, SkipSilence, StreamingQuality, StripPlace, StripSize,
     TRANSLATION_FOLLOWS_APP, ThemeMode, WindowPlace, load_client_version, load_session,
-    save_client_version, save_session, save_session_position, write_atomic,
+    read_sealed, save_client_version, save_session, save_session_position, write_atomic,
+    write_sealed,
 };
 
 use crate::home::{self, TestHome};
@@ -1309,4 +1310,27 @@ fn a_settings_file_that_isnt_toml_is_kept_aside_before_the_defaults_save() {
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert_eq!(fs::read_to_string(&kept[0]).unwrap(), broken);
     assert_eq!(Settings::load(&p), s, "the new file loads");
+}
+
+/// A cache file written without forcing the disk reads back whole; cut short or zeroed by a
+/// power loss, it reads as an error, never as a shorter file. Older, unsealed files still read.
+#[test]
+fn a_sealed_cache_file_cut_short_or_zeroed_reads_as_an_error() {
+    let home = TestHome::new("cache-sealed");
+    let file = home.0.join("cover.img");
+    let body: Vec<u8> = (0..9000u32).map(|i| (i * 7 % 251) as u8).collect();
+    write_sealed(&file, &body).unwrap();
+    assert_eq!(read_sealed(&file, body.len()).unwrap(), body);
+    assert!(read_sealed(&file, body.len() - 1).is_err());
+    let whole = fs::read(&file).unwrap();
+    for cut in [0, 2, 19, 20, 21, whole.len() / 2, whole.len() - 1] {
+        fs::write(&file, &whole[..cut]).unwrap();
+        assert!(read_sealed(&file, body.len()).is_err(), "cut at {cut}");
+    }
+    let mut zeroed = whole;
+    zeroed[4096..].fill(0);
+    fs::write(&file, &zeroed).unwrap();
+    assert!(read_sealed(&file, body.len()).is_err(), "a zeroed tail");
+    fs::write(&file, &body).unwrap();
+    assert_eq!(read_sealed(&file, body.len()).unwrap(), body);
 }

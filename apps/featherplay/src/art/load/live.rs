@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use featherplay_store::{Paths, read_cache, write_atomic};
+use featherplay_store::{Paths, read_sealed, write_sealed};
 use sha2::{Digest, Sha256};
 
 use super::{Crop, Decoded, MAX_BYTES, SemaphorePermit, blocking, decode};
@@ -37,7 +37,7 @@ pub(super) async fn fetch(
     // Only an online miss starts the transfer.
     let flight = online.then(|| disk.downloads.join(url));
     let cached = blocking(move || {
-        if let Ok(bytes) = read_cache(&path, MAX_BYTES)
+        if let Ok(bytes) = read_sealed(&path, MAX_BYTES)
             && let Some(decoded) = super::decode_crop(&bytes, edge, crop)
         {
             touch(&path);
@@ -104,7 +104,9 @@ impl Disk {
     fn write(&self, path: &Path, bytes: &[u8]) {
         let Some(dir) = path.parent() else { return };
         let mut size = self.size.lock().unwrap_or_else(|e| e.into_inner());
-        if write_atomic(path, bytes).is_err() {
+        // A cover can be fetched again, so it isn't forced to the disk: one a
+        // power loss cut short reads as a miss.
+        if write_sealed(path, bytes).is_err() {
             return;
         }
         if let Some(total) = size.as_mut() {

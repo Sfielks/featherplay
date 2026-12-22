@@ -15,7 +15,7 @@ pub mod silence_cache;
 pub mod stats;
 pub mod window_place;
 
-pub use atomic::{read_cache, write as write_atomic};
+pub use atomic::{read_cache, read_sealed, write as write_atomic, write_sealed};
 
 /// Where a JSON file stops parsing, without its contents, for the log.
 pub(crate) fn json_where(e: &serde_json::Error) -> String {
