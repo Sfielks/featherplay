@@ -45,6 +45,26 @@ pub(crate) fn song(
     cover: Option<El>,
     ends: [El; 3],
 ) -> El {
+    song_with(look, say, of, cover, ends, SongSlots::default())
+}
+
+/// The page owns the action on the cover or number and any extra columns.
+/// The time and hover buttons keep their places when a column disappears.
+#[derive(Default)]
+pub(crate) struct SongSlots {
+    pub play: Option<El>,
+    pub columns: Option<El>,
+    pub title: Option<El>,
+}
+
+pub(crate) fn song_with(
+    look: &Look,
+    say: Say<'_>,
+    of: Song<'_>,
+    cover: Option<El>,
+    ends: [El; 3],
+    slots: SongSlots,
+) -> El {
     let live = !matches!(say.can, Can::No(_));
     let tall = if of.number.is_some() {
         height::ALBUM_SONG
@@ -105,8 +125,11 @@ pub(crate) fn song(
                 .child(shown(play))
         }
     };
+    let lead = lead.children(slots.play.map(|play| play.absolute(0., 0.).size(art, art)));
     let mut told = col().grow(1.).min_w(0.).child(
-        super::say(of.title, Type::RowTitle, ink)
+        slots
+            .title
+            .unwrap_or_else(|| super::say(of.title, Type::RowTitle, ink))
             .help_when_truncated(of.title)
             .a11y_hidden(),
     );
@@ -153,6 +176,7 @@ pub(crate) fn song(
         .child(dot(look, of.now).absolute(1., (tall - 6.) * 0.5))
         .child(lead)
         .child(told)
+        .children(slots.columns)
         .child(end)
 }
 
