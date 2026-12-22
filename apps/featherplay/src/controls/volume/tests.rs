@@ -200,7 +200,9 @@ fn the_capsule_moves_without_a_new_view() {
         rt.frame(1. / 60.);
     }
     assert_eq!(rt.state.controls.level.value(), sliders::level(&rt.state));
-    // Mute crosses over in the same view. The knob stays.
+    // Mute crosses over in the same view. The knob stays. The controller's
+    // answer builds one whenever it comes, so none comes here.
+    let _actions = rt.state.transport.capture_actions();
     run(&mut rt, Do::Press);
     assert_eq!(views(&mut rt, 2), 0);
     let off = rt.state.controls.off.value();
