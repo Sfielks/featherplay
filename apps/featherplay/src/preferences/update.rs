@@ -311,6 +311,17 @@ fn checked(status: &Status, now: u64) -> String {
     }
 }
 
+/// When "Checked … ago" next reads differently: its next minute, hour or day.
+fn next_change(answered: u64, now: u64) -> u64 {
+    let age = now.saturating_sub(answered);
+    let step = match age / 60 {
+        0..60 => 60,
+        60..1440 => 3_600,
+        _ => 86_400,
+    };
+    answered + (age / step + 1) * step
+}
+
 /// Whether this copy can fetch its own updates.
 pub(super) fn downloads() -> bool {
     updates::status().kind.downloads()
@@ -332,8 +343,8 @@ pub(super) fn row(f: &Form<'_>) -> Row {
         // relative time and enable the button without relying on player events.
         let stamp = &status.stamp;
         if stamp.answered > 0 && stamp.error.is_none() {
-            let next_minute = now + 60 - now.saturating_sub(stamp.answered) % 60;
-            f.cx.wake_at_unix((next_minute * 1000) as i64);
+            let next = next_change(stamp.answered, now);
+            f.cx.wake_at_unix((next * 1000) as i64);
         }
         let retry = stamp
             .checked
@@ -472,5 +483,22 @@ mod tests {
             assets: Vec::new(),
         });
         assert!(!can_check(&status, 42));
+    }
+
+    #[test]
+    fn checked_ago_wakes_when_its_words_change() {
+        let mut status = Status::default();
+        status.stamp.answered = 1_000_000;
+        for age in [0, 59, 60, 3_599, 3_600, 7_199, 86_399, 86_400, 200_000] {
+            let now = status.stamp.answered + age;
+            let next = next_change(status.stamp.answered, now);
+            assert!(next > now, "age {age}");
+            assert_eq!(
+                checked(&status, next - 1),
+                checked(&status, now),
+                "age {age}"
+            );
+            assert_ne!(checked(&status, next), checked(&status, now), "age {age}");
+        }
     }
 }
