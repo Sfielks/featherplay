@@ -19,13 +19,16 @@ use featherplay_controller::playlist_edit::{Removed, remove_rows};
 use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
 use featherplay_ytm::convert::{account_playlist, podcast_playlist};
-use featherplay_ytm::{ApiError, BrowseRef, HomeItem, Playlist, PlaylistPart, SearchFilter};
+use featherplay_ytm::{
+    AlbumSummary, ApiError, ArtistSummary, BrowseRef, HomeItem, Playlist, PlaylistPart,
+    SearchFilter,
+};
 use rune::TextEdit;
 use tokio::task::JoinHandle;
 
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
-use data::{Content, Fill, Rows};
+use data::{Content, Fill, Rows, Toggle};
 pub(crate) use view::{Room, can_find, close_sort, top_wash, view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -813,6 +816,7 @@ fn start(s: &mut State, page: Page, keep_library: bool) {
         data.apply_ratings(&s.menus);
         s.browse.content = data;
         s.browse.reorder();
+        tell_sidebar(s, page, &source);
         return;
     }
     if matches!(request, Request::Library(Tab::All)) {
@@ -952,6 +956,10 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         return;
     }
+    let first = matches!(
+        update,
+        Update::Loaded(_) | Update::Part(PlaylistPart::First(_))
+    );
     match update {
         Update::Loaded(mut data) if active => {
             let cached = data.is_cached();
@@ -1045,7 +1053,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
                 }
             }
             if let Some(edit) = extend {
-                s.edit_queue(edit, origin);
+                s.edit_queue(edit, origin.clone());
             }
         }
         Update::End(result) => {
@@ -1074,6 +1082,45 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         }
         _ => {}
     }
+    if active && first {
+        tell_sidebar(s, library, &origin);
+    }
+}
+
+/// The sidebar lists what was opened last, once its page is there to name it.
+fn tell_sidebar(s: &mut State, page: Page, source: &Source) {
+    let b = &s.browse;
+    let content = &b.content;
+    if page != Page::List || content.groups.is_empty() {
+        return;
+    }
+    let mut channel = None;
+    let item = match &b.detail {
+        Some(Detail::Playlist(_)) => match &content.groups[0].rows {
+            Rows::Playlist(p) => HomeItem::Playlist(p.summary.clone()),
+            _ => return,
+        },
+        Some(Detail::Album(id)) => HomeItem::Album(AlbumSummary {
+            id: id.clone(),
+            title: content.title.clone(),
+            artists: Vec::new(),
+            year: None,
+            thumbnail: content.cover.clone(),
+            single: false,
+        }),
+        Some(Detail::Artist(id)) => {
+            if let Some(Toggle::Artist(id, _)) = &content.toggle {
+                channel = Some(id.0.clone());
+            }
+            HomeItem::Artist(ArtistSummary {
+                id: id.clone(),
+                name: content.title.clone(),
+                thumbnail: content.cover.clone(),
+            })
+        }
+        _ => return,
+    };
+    crate::home::opened(s, source, &item, channel.as_deref());
 }
 
 /// The sidebar and Home's shortcuts know the library from the lists read here.

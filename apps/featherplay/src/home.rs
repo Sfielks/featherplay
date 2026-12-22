@@ -11,8 +11,8 @@ mod view;
 pub(crate) use rail::{continue_wheel, poll_rail};
 pub(crate) use shelves::{artwork, captions};
 pub(crate) use shortcuts::{
-    album_pin, card_pinned, library, liked_art, liked_menu, pin_card, played, playlist_changed,
-    queue_started, sidebar,
+    album_pin, card_pinned, library, liked_art, liked_menu, opened, pin_card, played,
+    playlist_changed, queue_started, sidebar,
 };
 pub(crate) use view::{activate_history, history_song};
 

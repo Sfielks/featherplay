@@ -35,22 +35,33 @@ pub(crate) fn playlist_changed(s: &mut State, id: &PlaylistId, title: Option<&st
     if title.is_none() {
         sc.playlist_owners.remove(id);
     }
+    let title = title.map(str::to_owned);
+    let amend = {
+        let id = id.to_owned();
+        move |entries: &mut Vec<Entry>| {
+            entries.retain_mut(|entry| {
+                if entry.kind != Kind::Playlist || bare_playlist_id(&entry.id) != id {
+                    return true;
+                }
+                let Some(title) = &title else { return false };
+                title.clone_into(&mut entry.title);
+                true
+            });
+        }
+    };
     for entries in [
         &mut sc.stored.library[Kind::Playlist as usize],
         &mut sc.stored.pinned,
         &mut sc.stored.record.played,
         &mut sc.learned.played,
         &mut sc.shown,
+        &mut sc.stored.recent,
+        &mut sc.opened,
+        &mut sc.recent,
     ] {
-        entries.retain_mut(|entry| {
-            if entry.kind != Kind::Playlist || bare_playlist_id(&entry.id) != id {
-                return true;
-            }
-            let Some(title) = title else { return false };
-            title.clone_into(&mut entry.title);
-            true
-        });
+        amend(entries);
     }
+    write_recent(s, &s.source(), amend);
     refresh(s);
 }
 
@@ -274,6 +285,8 @@ fn chips(s: &State) -> El {
                 .on_press(move |s: &mut State| {
                     if same_login(s, &source) {
                         s.home.shortcuts.sidebar = kind;
+                        s.home.shortcuts.follow_recent();
+                        refresh(s);
                         ensure(s);
                     }
                 }),

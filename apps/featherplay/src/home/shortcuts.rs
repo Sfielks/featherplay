@@ -20,10 +20,10 @@ use super::{Home, Tab, shelves};
 use crate::ui::{Icon, hit, line, motion, target, title};
 use crate::{Page, State, browse, quick};
 
-const MAX_PLAYED: usize = 30;
+const MAX_RECENT: usize = 30;
 const MAX_TILES: usize = 24;
 
-// Keep the existing per-identity played.json and pinned.json representation.
+// Keep the existing per-identity played.json, recent.json and pinned.json representation.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Kind {
     #[default]
@@ -126,15 +126,20 @@ impl Record {
 
     fn note(&mut self, entry: Entry) {
         self.hidden.retain(|key| !entry.is(key));
-        self.played.retain(|old| !entry.same(old));
-        self.played.insert(0, entry);
-        self.played.truncate(MAX_PLAYED);
+        note(&mut self.played, entry);
     }
+}
+
+fn note(entries: &mut Vec<Entry>, entry: Entry) {
+    entries.retain(|old| !entry.same(old));
+    entries.insert(0, entry);
+    entries.truncate(MAX_RECENT);
 }
 
 #[derive(Default)]
 struct Stored {
     record: Record,
+    recent: Vec<Entry>,
     pinned: Vec<Entry>,
     library: [Vec<Entry>; 3],
 }
@@ -150,6 +155,7 @@ impl Stored {
         }
         Self {
             record: Record::load(cache, key),
+            recent: cache.load(key, LibraryList::Recent).unwrap_or_default(),
             pinned: cache.load(key, LibraryList::Pinned).unwrap_or_default(),
             library: [
                 cards(playlists.into_iter().map(HomeItem::Playlist)),
@@ -176,6 +182,10 @@ pub(super) struct Shortcuts {
     refreshed: [bool; 3],
     learned: Record,
     shown: Vec<Entry>,
+    /// Opened or played since the login, newest first.
+    opened: Vec<Entry>,
+    /// What the sidebar lists after the pins: `opened`, then the saved record.
+    recent: Vec<Entry>,
     tiles: Vec<(Entry, bool)>,
     popup: Option<Popup>,
     demo_pins: Vec<String>,
@@ -267,6 +277,7 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
         entry.thumbnail = known.thumbnail.clone().or(entry.thumbnail);
     }
     shortcuts.learned.note(entry.clone());
+    remember(s, &source, entry.clone(), None);
     if let Some((cache, key)) = storage(s, &source) {
         // A play can precede Home's first cache read. Merge it with the saved
         // record in the same ordered job as the write, using this login's permit.
@@ -285,7 +296,58 @@ pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) 
     }
 }
 
+/// An album, artist or playlist was opened. The sidebar lists it after the pins
+/// the next time it is shown. Home's shortcuts follow plays only.
+pub(crate) fn opened(s: &mut State, source: &Source, item: &HomeItem, channel: Option<&str>) {
+    let Some(entry) = Entry::card(item).filter(Entry::valid) else {
+        return;
+    };
+    let same =
+        |e: &Entry| e.same(&entry) && e.title == entry.title && e.thumbnail == entry.thumbnail;
+    if s.signed_in
+        && s.transport.catalog.accepts_write(source)
+        && !s.home.shortcuts.opened.first().is_some_and(same)
+    {
+        remember(s, source, entry, channel);
+    }
+}
+
+/// `channel` is the other id an artist's page goes by. Older records can hold it.
+fn remember(s: &mut State, source: &Source, entry: Entry, channel: Option<&str>) {
+    let channel = channel.filter(|id| *id != entry.id).map(str::to_owned);
+    let add = move |entries: &mut Vec<Entry>, entry: Entry| {
+        entries.retain(|e| e.kind != Kind::Artist || Some(&e.id) != channel.as_ref());
+        note(entries, entry);
+    };
+    add(&mut s.home.shortcuts.opened, entry.clone());
+    write_recent(s, source, move |entries| add(entries, entry));
+}
+
+fn write_recent(s: &State, source: &Source, edit: impl FnOnce(&mut Vec<Entry>) + Send + 'static) {
+    let Some((cache, key)) = storage(s, source) else {
+        return;
+    };
+    task::write_in_order(move || {
+        let mut entries = cache.load(&key, LibraryList::Recent).unwrap_or_default();
+        edit(&mut entries);
+        if let Err(e) = cache.save(&key, LibraryList::Recent, &entries) {
+            log::warn!("saving what was opened: {}", e.kind());
+        }
+    });
+}
+
 impl Shortcuts {
+    /// Takes in what was opened since. Only when a list is shown, never under the pointer.
+    fn follow_recent(&mut self) {
+        self.recent.clone_from(&self.opened);
+        for entry in &self.stored.recent {
+            if !self.recent.iter().any(|e| e.same(entry)) {
+                self.recent.push(entry.clone());
+            }
+        }
+        self.recent.truncate(MAX_RECENT);
+    }
+
     fn rebuild(&mut self, pins: &[String], suggest: bool) {
         let mut tiles = Vec::new();
         let mut push = |entry: &Entry, pinned| {
@@ -349,6 +411,7 @@ pub(super) fn visit(s: &mut State) {
     shortcuts.popup = None;
     shortcuts.sidebar_menu = None;
     shortcuts.shown.clone_from(&shortcuts.learned.played);
+    shortcuts.follow_recent();
     if !shortcuts.loaded
         && !shortcuts.loading
         && let Some((cache, key)) = storage(s, &source)
@@ -369,6 +432,7 @@ pub(super) fn visit(s: &mut State) {
                         }
                     }
                     shortcuts.stored = stored;
+                    shortcuts.follow_recent();
                     shortcuts.loaded = true;
                     shortcuts.loading = false;
                     refresh(s);
@@ -385,6 +449,7 @@ pub(super) fn visible(s: &State) -> bool {
 
 enum SidebarRow {
     Shortcut(usize),
+    Recent(usize),
     Library(usize),
 }
 
@@ -401,13 +466,23 @@ impl Shortcuts {
         rows.clear();
         let mut seen = std::collections::HashSet::new();
         for (i, (entry, pinned)) in self.tiles.iter().enumerate() {
+            if *pinned && entry.kind as usize == slot && seen.insert(&entry.id) {
+                rows.push(SidebarRow::Shortcut(i));
+            }
+        }
+        for (i, entry) in self.recent.iter().enumerate() {
+            if entry.kind as usize == slot && entry.valid() && seen.insert(&entry.id) {
+                rows.push(SidebarRow::Recent(i));
+            }
+        }
+        // Plays from before there was a record of what was opened.
+        for (i, (entry, _)) in self.tiles.iter().enumerate() {
             if entry.kind as usize == slot
-                && (*pinned
-                    || self
-                        .shown
-                        .iter()
-                        .chain(&self.stored.record.played)
-                        .any(|e| e.same(entry)))
+                && self
+                    .shown
+                    .iter()
+                    .chain(&self.stored.record.played)
+                    .any(|e| e.same(entry))
                 && seen.insert(&entry.id)
             {
                 rows.push(SidebarRow::Shortcut(i));
@@ -424,6 +499,7 @@ impl Shortcuts {
         let slot = kind as usize;
         match *self.sidebar_rows[slot].get(i)? {
             SidebarRow::Shortcut(j) => self.tiles.get(j).map(|(entry, pin)| (entry, *pin)),
+            SidebarRow::Recent(j) => self.recent.get(j).map(|entry| (entry, false)),
             SidebarRow::Library(j) => self.stored.library[slot].get(j).map(|entry| (entry, false)),
         }
     }
@@ -1285,6 +1361,55 @@ mod tests {
         assert_eq!(rt.state.page, Page::List);
         rt.state.transport.catalog.set(Source::Unreachable);
         assert!(!same_login(&rt.state, &source));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn an_opened_album_follows_the_pins_and_home_does_not_change() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        let albums = s.transport.catalog.fixtures().unwrap();
+        let albums = albums.library_albums().unwrap();
+        let last = albums.last().unwrap().id.clone();
+        let items = albums.into_iter().map(HomeItem::Album).collect::<Vec<_>>();
+        library(&mut s.home, &items, LibraryList::Albums);
+        s.home.shortcuts.sidebar = Kind::Album;
+        // One the record of an earlier start names too, and one only it names.
+        s.home.shortcuts.stored.recent =
+            vec![album(7), Entry::card(items.last().unwrap()).unwrap()];
+        let pin = Entry::card(&items[1]).unwrap();
+        change(&mut s, pin.clone(), Command::Pin);
+        let ids = |s: &State| {
+            let sc = &s.home.shortcuts;
+            let rows = 0..sc.sidebar_rows[Kind::Album as usize].len();
+            rows.map(|i| sc.sidebar_entry(Kind::Album, i).unwrap().0.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let home = |s: &State| {
+            let tiles = s.home.shortcuts.tiles.iter();
+            tiles.map(|(e, _)| e.id.clone()).collect::<Vec<_>>()
+        };
+        let before = (ids(&s), home(&s));
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.update(|s, _| browse::open_place(s, Place::Album(last.clone())));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while rt.state.home.shortcuts.opened.is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the album did not open"
+            );
+            std::thread::park_timeout(std::time::Duration::from_millis(2));
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(ids(&rt.state), before.0, "the list moved under the pointer");
+        rt.update(|s, _| s.navigate(Page::Home));
+        let now = ids(&rt.state);
+        assert_eq!(now[..3], [pin.id, last.0.clone(), "7".into()]);
+        assert_eq!(now.iter().filter(|id| **id == last.0).count(), 1);
+        assert_eq!(home(&rt.state), before.1, "a visit is not a play");
+        crate::home::reset(&mut rt.state);
+        assert!(rt.state.home.shortcuts.opened.is_empty());
     }
 
     #[cfg(feature = "probe")]
