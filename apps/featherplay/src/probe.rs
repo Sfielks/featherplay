@@ -292,6 +292,12 @@ pub(crate) fn run() -> Result<(), String> {
         return Err("Specify --snap FILE.png, --tree FILE.json or --trace FILE.jsonl".into());
     }
     let _scope = tooling::HeadlessScopeGuard::enter();
+    if let Some(name) = page.strip_prefix("words-") {
+        let (w, h) = args.size.unwrap_or((1100., 760.));
+        let state = lyrics::page::preview::state(name, dark, [w, h])?;
+        return tooling::try_headless(lyrics::page::preview::app(state), args)
+            .map_err(|e| e.message());
+    }
     let mut state = start(&page, dark)?;
     if reference {
         // Archived snapshots were still frames on an opaque CPU surface.

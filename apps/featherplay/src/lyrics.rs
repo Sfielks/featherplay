@@ -26,6 +26,8 @@ mod immersive;
 mod lookup;
 mod motion;
 mod options;
+#[allow(dead_code, reason = "the new player screen mounts it")]
+pub(crate) mod page;
 mod panel;
 use panel::searched;
 pub(crate) use panel::{destination, entering, note, pill_label, poll_panel, showing, toggle};

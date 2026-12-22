@@ -1,0 +1,286 @@
+//! The words of one song as the page needs them: times on the song's clock in
+//! milliseconds, and the width of every piece in em, measured once.
+use std::ops::Range;
+
+use featherplay_lyrics::{Line, Part, tap::Timing};
+use rune::{Family, TextStyle};
+
+use super::breaks::{self, Atom};
+use super::plan::{Item, Stop, What, plan};
+
+/// Silence this long gets three dots, and a line's end this much time first.
+const GAP: f64 = 10_000.;
+const AFTER: f64 = 800.;
+/// Widths are measured at this size and scaled.
+const MEASURE: f32 = 100.;
+const TRACKING: f32 = -0.012;
+
+pub(super) struct Piece {
+    pub bytes: Range<usize>,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// Text that may break into rows, with its widths.
+pub(super) struct Flow {
+    pub text: String,
+    atoms: Vec<Atom>,
+    space: f32,
+}
+
+impl Flow {
+    fn new(
+        text: String,
+        parts: impl Iterator<Item = Range<usize>>,
+        style: impl Fn(f32) -> TextStyle,
+    ) -> Self {
+        let width = |s: &str| rune::text::advance(s, style(MEASURE)) / MEASURE;
+        let atoms = breaks::atoms(&text, parts, width);
+        Self {
+            text,
+            atoms,
+            space: width("n n") - width("nn"),
+        }
+    }
+
+    /// `width` in points at `size`. A hair is kept free for rounding.
+    pub fn rows(&self, width: f32, size: f32) -> Vec<Range<usize>> {
+        breaks::rows(&self.text, &self.atoms, self.space, (width - 0.5) / size)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Script {
+    Latin,
+    Cjk,
+    /// Arabic and Hebrew, from the right.
+    Right,
+}
+
+impl Script {
+    fn of(text: &str) -> Self {
+        if text
+            .chars()
+            .any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{feff}'))
+        {
+            Self::Right
+        } else if text.chars().any(|c| {
+            breaks::is_cjk(c) || matches!(c, '\u{1100}'..='\u{11ff}' | '\u{ac00}'..='\u{d7af}')
+        }) {
+            Self::Cjk
+        } else {
+            Self::Latin
+        }
+    }
+
+    /// The size beside Latin letters, and the line height of that size.
+    pub fn size(self, timed: bool) -> (f32, f32) {
+        match self {
+            Self::Cjk => (0.94, if timed { 1.34 } else { 1.4 }),
+            Self::Right => (1., 1.42),
+            Self::Latin => (1., if timed { 1.26 } else { 1.4 }),
+        }
+    }
+}
+
+pub(super) fn face(size: f32, timed: bool, script: Script) -> TextStyle {
+    TextStyle::new(size, if timed { 700. } else { 600. })
+        // The kana of Windows' other Japanese face are set too wide for a title.
+        .family(Family::Named(if script == Script::Cjk && cfg!(windows) {
+            "Manrope, Yu Gothic UI, Malgun Gothic"
+        } else {
+            "Manrope"
+        }))
+        .tracking(if script == Script::Cjk {
+            0.
+        } else {
+            TRACKING * size
+        })
+}
+
+pub(super) fn romanized(size: f32) -> TextStyle {
+    crate::ui::font(size, 600.)
+}
+
+pub(super) fn translated(size: f32) -> TextStyle {
+    crate::ui::font(size, 400.)
+}
+
+pub(super) struct Verse {
+    /// Empty between verses of plain lyrics.
+    pub words: Flow,
+    pub script: Script,
+    pub start: f64,
+    end: Option<f64>,
+    pub parts: Vec<Piece>,
+    pub romanized: Option<Flow>,
+    pub translated: Option<Flow>,
+}
+
+pub(super) struct Pause {
+    pub start: f64,
+    pub end: f64,
+}
+
+/// One song's words. Give a new one with the same `key` when only the timing or
+/// the added lines change: the page then stays where it is.
+pub(crate) struct Words {
+    pub(super) key: String,
+    pub(super) verses: Vec<Verse>,
+    pub(super) gaps: Vec<Pause>,
+    pub(super) timed: bool,
+    pub(super) by_word: bool,
+    pub(super) language: Option<&'static str>,
+    pub(super) credit: String,
+}
+
+impl Words {
+    pub(crate) fn new(key: &str, lines: &[Line], parts: &[Vec<Part>], timing: Timing) -> Self {
+        let ms = |t| timing.to_song(t).as_secs_f64() * 1000.;
+        let mut verses: Vec<Verse> = Vec::with_capacity(lines.len());
+        for (i, line) in lines.iter().enumerate() {
+            let text = line.text.trim();
+            let start = ms(line.start);
+            if text.is_empty() {
+                // A stamped blank line tells when the voice ends.
+                if let Some(last) = verses.last_mut() {
+                    last.end.get_or_insert(start);
+                }
+                continue;
+            }
+            let mut from = 0;
+            let pieces: Vec<_> = parts
+                .get(i)
+                .into_iter()
+                .flatten()
+                .filter_map(|part| {
+                    let word = part.text.trim();
+                    let at = from + text[from..].find(word).filter(|_| !word.is_empty())?;
+                    from = at + word.len();
+                    Some(Piece {
+                        bytes: at..from,
+                        start: ms(part.start),
+                        end: ms(part.end),
+                    })
+                })
+                .collect();
+            let end = pieces.iter().map(|p| p.end).reduce(f64::max);
+            verses.push(Verse::new(text, start, end, pieces, true));
+        }
+        let mut words = Self::of(key, verses);
+        words.timed = true;
+        words.by_word = words.verses.iter().any(|v| !v.parts.is_empty());
+        let mut free = Some(0.);
+        for verse in &words.verses {
+            if let Some(from) = free.filter(|from| verse.start - from >= GAP) {
+                words.gaps.push(Pause {
+                    start: if from > 0. { from + AFTER } else { 0. },
+                    end: verse.start,
+                });
+            }
+            free = verse.end;
+        }
+        words
+    }
+
+    /// Lyrics without times.
+    pub(crate) fn plain(key: &str, lines: &[String]) -> Self {
+        let verse = |line: &String| Verse::new(line.trim(), 0., None, Vec::new(), false);
+        Self::of(key, lines.iter().map(verse).collect())
+    }
+
+    fn of(key: &str, verses: Vec<Verse>) -> Self {
+        let has = |range: std::ops::RangeInclusive<char>| {
+            verses
+                .iter()
+                .any(|v| v.words.text.chars().any(|c| range.contains(&c)))
+        };
+        let language = if has('\u{3040}'..='\u{30ff}') {
+            Some("ja")
+        } else if has('\u{ac00}'..='\u{d7af}') {
+            Some("ko")
+        } else {
+            None
+        };
+        Self {
+            key: key.to_owned(),
+            verses,
+            gaps: Vec::new(),
+            timed: false,
+            by_word: false,
+            language,
+            credit: String::new(),
+        }
+    }
+
+    /// One entry per line that has words.
+    pub(crate) fn with_romanized(mut self, lines: Vec<Option<String>>) -> Self {
+        for (verse, line) in self.verses.iter_mut().zip(lines) {
+            // A syllable at the end of a row must not lose its hyphen's other half.
+            let line = line.map(|l| l.replace('-', "\u{2011}"));
+            verse.romanized = line.map(|l| Flow::new(l, std::iter::empty(), romanized));
+        }
+        self
+    }
+
+    pub(crate) fn with_translated(mut self, lines: Vec<Option<String>>) -> Self {
+        for (verse, line) in self.verses.iter_mut().zip(lines) {
+            verse.translated = line.map(|l| Flow::new(l, std::iter::empty(), translated));
+        }
+        self
+    }
+
+    pub(crate) fn with_credit(mut self, credit: &str) -> Self {
+        self.credit = credit.to_owned();
+        self
+    }
+
+    /// The gap before a line, if there is one.
+    pub(super) fn gap_before(&self, i: usize) -> Option<usize> {
+        let start = self.verses[i].start;
+        self.gaps.iter().position(|gap| gap.end == start)
+    }
+
+    /// In milliseconds of listening at `speed`.
+    pub(super) fn plan(&self, speed: f64) -> Vec<Stop> {
+        if !self.timed {
+            return Vec::new();
+        }
+        let mut items = Vec::with_capacity(self.verses.len() + self.gaps.len());
+        for (i, verse) in self.verses.iter().enumerate() {
+            if let Some(gap) = self.gap_before(i) {
+                items.push(Item {
+                    what: What::Gap(gap),
+                    start: self.gaps[gap].start / speed,
+                    end: None,
+                });
+            }
+            items.push(Item {
+                what: What::Line(i),
+                start: verse.start / speed,
+                end: verse.parts.iter().map(|p| p.end / speed).reduce(f64::max),
+            });
+        }
+        plan(&items, self.by_word)
+    }
+}
+
+impl Verse {
+    fn new(text: &str, start: f64, end: Option<f64>, parts: Vec<Piece>, timed: bool) -> Self {
+        let script = Script::of(text);
+        let words = Flow::new(
+            text.to_owned(),
+            parts.iter().map(|p| p.bytes.clone()),
+            |size| face(size, timed, script),
+        );
+        Self {
+            words,
+            script,
+            start,
+            end,
+            parts,
+            romanized: None,
+            translated: None,
+        }
+    }
+}
