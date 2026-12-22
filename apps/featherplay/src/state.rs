@@ -177,6 +177,8 @@ pub(crate) struct State {
     pub hidden: bool,
     #[cfg(feature = "probe")]
     pub preview: Option<crate::probe::Preview>,
+    #[cfg(feature = "probe")]
+    pub gallery: Option<Box<crate::probe::gallery::Gallery>>,
     origin: Arc<Source>,
     language: i18n::Language,
     history: Vec<browse::Visit>,
@@ -245,6 +247,8 @@ impl State {
             hidden: false,
             #[cfg(feature = "probe")]
             preview: None,
+            #[cfg(feature = "probe")]
+            gallery: None,
             browse: Default::default(),
             home: Default::default(),
             search: Default::default(),

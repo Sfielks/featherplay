@@ -2,6 +2,8 @@
 //! the last tile for a pending URL cancels its request.
 
 mod field;
+#[cfg(feature = "probe")]
+pub(crate) use field::cells;
 mod load;
 mod turn;
 pub(crate) use turn::{advance_turn, begin_turn, end_turn, next_turn};

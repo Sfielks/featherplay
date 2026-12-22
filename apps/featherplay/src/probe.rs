@@ -6,7 +6,9 @@ use crate::{Page, State, browse, home, lyrics, mini, quick, shell, state, transp
 use featherplay_controller::{catalog::Source, controller::Action, fixtures::FixtureSet};
 use featherplay_store::ThemeMode;
 use featherplay_ytm::HomeItem;
-use rune::{El, col, tooling};
+use rune::{Cx, El, col, tooling};
+
+pub(crate) mod gallery;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Preview {
@@ -15,7 +17,10 @@ pub(crate) enum Preview {
     QuickSearch,
 }
 
-pub(crate) fn surface(s: &State, width: f32) -> Option<El> {
+pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
+    if let Some(g) = &s.gallery {
+        return Some(gallery::view(s, g, cx));
+    }
     let inside = match s.preview? {
         Preview::Mini => mini::view(s, width),
         Preview::Strip => lyrics::desktop(s),
@@ -211,7 +216,11 @@ pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
             s.settings.desktop_lyrics.on = true;
             lyrics::sync(&mut s);
         }
-        _ => return Err("Unknown preview page".into()),
+        "gallery" => s.gallery = Some(Box::new(gallery::Gallery::new(None)?)),
+        _ => match page.strip_prefix("gallery/") {
+            Some(name) => s.gallery = Some(Box::new(gallery::Gallery::new(Some(name))?)),
+            None => return Err("Unknown preview page".into()),
+        },
     }
     if matches!(s.page, Page::Library | Page::List | Page::Search) {
         wait(&mut s, browse::perf_ready)?;
@@ -269,6 +278,11 @@ pub(crate) fn run() -> Result<(), String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "Invalid Unicode argument"))
         .collect::<Result<Vec<_>, _>>()?;
+    if let [flag, folder, names @ ..] = argv.as_slice()
+        && flag == "--gallery"
+    {
+        return gallery::pictures(folder.as_ref(), names);
+    }
     let (page, dark, reference, args) = parse(argv)?;
     let (args, extra) = tooling::try_parse_from(args).map_err(|e| e.message())?;
     if !extra.is_empty()

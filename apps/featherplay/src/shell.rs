@@ -690,7 +690,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         });
     }
     #[cfg(feature = "probe")]
-    if let Some(overlay) = crate::probe::surface(s, width) {
+    if let Some(overlay) = crate::probe::surface(s, cx, width) {
         return overlay;
     }
     if !s.ready() {

@@ -29,7 +29,7 @@ impl Field {
 
 /// The cover as a few soft patches of colour. `light::cast` makes the song's
 /// light from them.
-fn cells(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Cells {
+pub(crate) fn cells(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Cells {
     let n = SIDE as u32;
     let thumbnail = imageops::resize(cover, n, n, imageops::FilterType::Triangle);
     let mut px: Vec<_> = thumbnail

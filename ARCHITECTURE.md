@@ -68,7 +68,12 @@ Under `apps/featherplay/src/`, start with these modules.
   (`State::look`), made from the `Theme` of `ui/theme.rs` and moved until they can be read.
   `ui/light.rs` turns a cover into the song's light, with the lightness of the theme and
   the hue of the record. `ui/size.rs` has what changes with the width of the window.
+  `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from
+  those files: buttons, sliders, menus, notices, rows, cards and covers. No screen uses them
+  yet. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
+  `frosted.rs` blurs only the surface painted last. The ones under it are solid meanwhile, so
+  the window never blurs twice.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
   Its `Motion` moves what the layout follows, such as the scene and the sidebar. It also raises a new page, which waits while a mouse button is down, and
   fades the bar's last cover. Movement, notices and colour fades run on the window's frame clock,

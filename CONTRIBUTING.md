@@ -354,6 +354,35 @@ with Up next open. Take sizes, type and colours from `ui/tokens.rs`, `ui/look.rs
 Settings. For player bar changes, check its visualizer settings. Verify window placement,
 tray interaction, system integration and GPU rendering in the native build.
 
+### The gallery of parts
+
+The gallery shows every shared part of the new design (`ui/parts/`) and every named
+transition (`ui/motion.rs`) without the rest of the player. It is part of the probe, never
+of the player people get. One command draws all of it in both themes, at twice the size,
+with a pointer or the keyboard on the parts that show it. A transition becomes a strip of
+frames, there and back. Name entries to draw only those:
+
+```
+cargo run --locked -p featherplay --features probe -- --gallery FOLDER
+cargo run --locked -p featherplay --features probe -- --gallery FOLDER seek move-pop
+```
+
+`--page gallery` and `--page gallery/seek` show the same on a page, for `--snap` and `--tree`.
+
+To add a part, write it in `ui/parts/` with values from `ui/tokens.rs`, `ui/look.rs` and
+`ui/size.rs`, and take its words from the caller. Then add an entry to `ENTRIES` in
+`probe/gallery/parts.rs` with one specimen for each state it can have. A transition gets its
+entry in `probe/gallery/moves.rs`. One test walks all entries and needs no change for a new one:
+it checks focus, name and role, size, contrast in every theme, and that a movement can be held,
+slowed, turned round and left out. Write another test only for what a part decides itself,
+such as the keys of a slider.
+
+```
+cargo nextest run -p featherplay --features probe -E 'test(/^probe::gallery::/)'
+```
+
+In a test, `Reel` in `probe/gallery/tests.rs` mounts one entry and steps its clock.
+
 Recorded fixtures must be scrubbed before they're committed: no account name, email, channel
 ID or personal playlist titles.
 
