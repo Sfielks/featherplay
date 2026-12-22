@@ -487,14 +487,22 @@ mod tests {
 
     #[test]
     fn volume_steps_to_the_next_grid_line_in_either_direction() {
-        for (start, delta, expected) in [
-            (0.37, 1, 40),
-            (0.37, -1, 35),
-            (0.4, -1, 35),
-            (0.99, 2, 100),
-            (0.01, -2, 0),
+        for (start, grid, delta, expected) in [
+            (0.37, 5, 1, 40),
+            (0.37, 5, -1, 35),
+            (0.4, 5, -1, 35),
+            (0.99, 5, 2, 100),
+            (0.01, 5, -2, 0),
+            (0.372, 1, -1, 37),
+            (0.372, 1, 1, 38),
+            (0.37, 1, 1, 38),
+            (0.37, 10, 1, 40),
+            (0.4, 10, -1, 30),
+            (0.97, 10, 1, 100),
+            (0.04, 10, -1, 0),
         ] {
-            assert_eq!((stepped(start, 5, delta) * 100.).round() as i32, expected);
+            let found = (stepped(start, grid, delta) * 100.).round() as i32;
+            assert_eq!(found, expected, "{start}, {delta} of {grid} %");
         }
     }
 
@@ -589,6 +597,8 @@ mod tests {
         expect_volume(&mut actions, 0.5, false);
         rt.frame(1.1);
         assert!(actions.is_empty());
+        rt.frame(1.9);
+        assert_eq!(hint(&rt, "50 %"), 1., "held for three seconds");
         rt.pointer_up(x, y);
         rt.frame(0.);
         expect_volume(&mut actions, 0.5, true);

@@ -285,6 +285,14 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
     );
     assert!(shows(&rt, "Volume 45 %"));
     rt.click("more");
+    // The slider in More takes the keys, and More stays.
+    rt.update(|_, tx| tx.focus("more-volume", true));
+    rt.frame(0.);
+    rt.key(Key::Up.into());
+    rt.key_up(Key::Up.into());
+    rt.frame(0.);
+    assert!(rt.find("bar-popup").is_some());
+    assert_eq!(rt.presented_focus_key(), Some("more-volume"));
     rt.click_by_role_in("bar-popup", "button", "Mute");
     rt.click_by_role_in("bar-popup", "button", "Unmute");
     rt.frame(1.5);
@@ -295,7 +303,11 @@ fn wheel_over_narrow_song_area_leaves_home_still_and_mute_restores_the_preview()
             _ => panic!("unexpected action {a:?}"),
         })
         .collect();
-    assert_eq!(levels, [(45, false), (0, true), (45, true)]);
+    assert_eq!(levels, [(45, false), (50, false), (0, true), (50, true)]);
+    rt.key(Key::Escape.into());
+    rt.frame(0.);
+    assert!(rt.find("bar-popup").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("more"));
 }
 
 #[test]
