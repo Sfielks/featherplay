@@ -8,6 +8,7 @@ pub(crate) mod button;
 pub(crate) mod choice;
 pub(crate) mod cover;
 pub(crate) mod float;
+pub(crate) mod glide;
 pub(crate) mod glyph;
 pub(crate) mod list;
 pub(crate) mod menu;

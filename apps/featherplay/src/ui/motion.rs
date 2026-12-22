@@ -413,6 +413,11 @@ impl Swell {
         self.value != f32::from(self.open)
     }
 
+    /// Whether it is at the open end or on its way there.
+    pub fn open(self) -> bool {
+        self.open
+    }
+
     /// Go towards an end on a critically damped spring, this many a second, or
     /// arrive at once.
     pub fn step(&mut self, open: bool, omega: f32, now: f64, travel: bool) {

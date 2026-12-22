@@ -456,7 +456,7 @@ impl State {
 
     pub fn back(&mut self) {
         if self.sidebar.open {
-            self.sidebar.open = false;
+            crate::shell::close_sidebar(self);
             return;
         }
         if account::pending(self) {
@@ -560,7 +560,7 @@ impl State {
     }
 
     pub(crate) fn dismiss_overlays(&mut self) {
-        self.sidebar.open = false;
+        crate::shell::leave_sidebar(self);
         self.hide_compact_queue();
         // These are drawn over every layer, so they would stay over the song.
         browse::close_sort(self);
@@ -1287,6 +1287,7 @@ impl State {
         dirty |= search::poll(self, tx);
         preferences::poll(self, tx);
         dirty |= home::poll_rail(self, tx);
+        home::poll_sidebar_rows(self, tx);
         let held = self.wheel.held();
         if self.theme.hover_held != held {
             self.theme.hover_held = held;

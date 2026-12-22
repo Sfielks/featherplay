@@ -2,7 +2,10 @@
 mod rise;
 mod sidebar;
 pub(crate) use rise::{Rise, poll as poll_rise};
-pub(crate) use sidebar::{Fade, Fold, Shift, Sidebar, poll as poll_sidebar};
+pub(crate) use sidebar::{
+    Fade, Fold, HIGH, NAME, ROW, Sidebar, close as close_sidebar, ground, leave as leave_sidebar,
+    line, open as open_sidebar, poll as poll_sidebar,
+};
 
 use crate::scene::PANEL;
 use crate::ui::size::{self, Class, FADE};
@@ -151,11 +154,11 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.sidebar.open {
         if event.key == Key::Escape {
-            s.sidebar.open = false;
+            sidebar::close(s);
             return true;
         }
         if event.is_command('k') || event.is_command('f') {
-            s.sidebar.open = false;
+            sidebar::close(s);
         }
     }
     if !event.mods.shift && event.is_command('f') {
@@ -293,19 +296,14 @@ struct Header {
 impl Header {
     /// The same open and folded, so that nothing in it moves and a second press
     /// finds the button.
-    fn layout(
-        width: f32,
-        edge: f32,
-        side: &sidebar::Layout,
-        (left, right): (f32, f32),
-    ) -> Self {
+    fn layout(width: f32, edge: f32, side: &sidebar::Layout, (left, right): (f32, f32)) -> Self {
         let integrated = left + right > 0.;
         let end = (width - right - if integrated { 48. } else { 16. }).min(edge - 16.);
-        let logo = integrated && end - left >= 494.;
-        let lead = left + if logo { 140. } else { 12. };
+        let logo = integrated && end - left >= 512.;
+        let lead = left + if logo { 158. } else { 12. };
         // Clear of the approved room action.
         let field = lead + 164.;
-        let limit = if side.forced { 440. } else { 600. };
+        let limit = if side.short { 440. } else { 600. };
         Self {
             lead,
             field,
@@ -327,7 +325,7 @@ impl Header {
             bar = bar.child(brand);
             let name = title(t, "featherplay", 14.)
                 .key("wordmark")
-                .absolute(x + 28., 13.);
+                .absolute(x + 46., 13.);
             bar = bar.child(name);
         }
         let toggle = if s.sidebar.expandable(s) {
@@ -752,12 +750,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
     let side = sidebar::Layout::new(s, class, width, scene.side(), immersive);
-    let mut header = Header::layout(
-        width,
-        width - scene.clear(),
-        &side,
-        margins,
-    );
+    let mut header = Header::layout(width, width - scene.clear(), &side, margins);
     if s.library() != Page::Settings {
         header.field_width = header.field_width.min(460.);
     }

@@ -47,9 +47,21 @@ fn card_menu_opens_on_home_and_queues_the_selected_playlist() {
 #[test]
 fn card_menu_on_a_library_row_and_search_grid_preserves_the_primary_action() {
     let _scope = HeadlessScopeGuard::enter();
-    for (page, tab, name, link) in [
-        ("library", "library-albums", "The Wake", "card-artist"),
-        ("search", "search-artists", "Scott Buckley", "card-block"),
+    for (page, tab, within, name, link) in [
+        (
+            "library",
+            "library-albums",
+            "library-cards",
+            "The Wake",
+            "card-artist",
+        ),
+        (
+            "search",
+            "search-artists",
+            "page-content",
+            "Scott Buckley",
+            "card-block",
+        ),
     ] {
         let mut state = crate::probe::start(page, true).unwrap();
         state.settings.library_list_view = true;
@@ -62,7 +74,7 @@ fn card_menu_on_a_library_row_and_search_grid_preserves_the_primary_action() {
         rt.frame(0.);
         // A virtual row gets its key from the data source. The sidebar
         // may show a button with the same label as the mounted card.
-        rt.focus_by_role_in("page-content", "button", name);
+        rt.focus_by_role_in(within, "button", name);
         rt.frame(0.);
         let key = rt.presented_focus_key().unwrap().to_owned();
         press(

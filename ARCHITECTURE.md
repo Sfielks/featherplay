@@ -46,7 +46,8 @@ Under `apps/featherplay/src/`, start with these modules.
   that a view always has 480 points. `ui/size.rs` names the four widths a view can have:
   narrow under 800 points, medium to 1039, wide to 1399 and extra wide. The shell picks
   the class once per view. Up next is a sheet in a narrow or medium window. The sidebar is
-  a menu in a narrow one and icons in a medium one.
+  a menu in a narrow one and icons in a medium one. `shell/sidebar.rs` folds it and opens the
+  menu: the row over it stays where it is, and the page is laid out once for each end.
 - `scene.rs` decides what is on screen: where the song is (in the bar, beside the library
   or over the whole window), which view of it shows, the order of the layers, which of
   them takes input and where the focus goes back to. It owns the one movement of each. The
@@ -63,8 +64,11 @@ Under `apps/featherplay/src/`, start with these modules.
 - `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and
   each feature's state. `State::enter` starts the work for a page. An account change
   replaces the catalogue source and clears the old account's page state and pending work.
-- `home.rs` handles Home and History. `browse.rs` handles the library, lists and search
-  results. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
+- `home.rs` handles Home and History. `home/shortcuts/sidebar.rs` lists the pins and then
+  what was opened lately, as many as fit, or everything of one kind. `browse.rs` handles the
+  library, lists and search results. `browse/view/library.rs` is the Library's page, one
+  shelf for all kinds: it builds only the cards in sight, and takes its room from
+  `Shelf::room`, which the shell sets. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
   and `queue.rs` handle edits and actions for the displayed items.
 - `controls.rs` owns the player controls and Now playing. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for
@@ -93,6 +97,7 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui/parts.rs` and `ui/parts/` have the shared parts of the new design, each drawn once from
   those files: buttons, sliders, menus, notices, rows, cards and covers. The player bar is
   made from them. The probe's gallery (`probe/gallery.rs`) shows each of them alone.
+  `ui/parts/glide.rs` lets rows and cards go to their new places when their order changes.
   Views that are not rebuilt yet still use `State::theme` and check widths themselves.
   `frosted.rs` blurs only the surface painted last. The ones under it are solid meanwhile, so
   the window never blurs twice.

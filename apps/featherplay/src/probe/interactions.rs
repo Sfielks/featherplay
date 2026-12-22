@@ -574,7 +574,7 @@ fn a_narrow_window_has_a_menu_for_a_sidebar() {
         for _ in 0..32 {
             rt.frame(1. / 60.);
         }
-        assert_eq!(rt.presented("home").unwrap().0[2], 224.);
+        assert_eq!(rt.presented("sidebar-panel").unwrap().0[2], 232.);
         assert_eq!(page(&rt), all, "the menu pushed the page at {width}");
         footer_in_view(&rt);
         rt.click("settings");
@@ -591,16 +591,17 @@ fn a_narrow_window_has_a_menu_for_a_sidebar() {
 fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = home();
-    let edge = |rt: &Runtime<State>| rt.presented("home").unwrap().0[2];
+    let edge = |rt: &Runtime<State>| rt.presented("sidebar-panel").unwrap().0[2];
     let full = edge(&rt);
-    assert_eq!(full, 224.);
+    assert_eq!(full, 232.);
     shortcut(&mut rt, 'b');
     assert!(rt.state.settings.sidebar_collapsed);
     rt.frame(0.01);
-    assert!(full - edge(&rt) < 4., "the edge jumped off");
+    let first = full - edge(&rt);
+    assert!(first < 12., "the edge jumped off by {first}");
     rt.frame(0.1);
     let mid = edge(&rt);
-    assert!((56. ..full).contains(&mid), "fold in progress at {mid}");
+    assert!((72. ..full).contains(&mid), "fold in progress at {mid}");
     // Runtime::click settles running animations before sending the click.
     // Send raw events at this exact time to exercise an actual reversal.
     let (x, y) = rt.find("sidebar").unwrap();
@@ -644,7 +645,7 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
         (0..32)
             .map(|_| {
                 rt.frame(1. / 60.);
-                rt.presented("library").unwrap().0[2]
+                rt.presented("sidebar-panel").unwrap().0[2]
             })
             .collect()
     };
@@ -657,14 +658,14 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
         assert!(steps > 10, "the drawer snapped: {way:?}");
         assert!(way.is_sorted_by(|a, b| if opening { a <= b } else { a >= b }));
     }
-    assert_eq!(out.last(), Some(&56.));
+    assert_eq!(out.last(), Some(&72.));
     assert_eq!(back.last(), Some(&full));
     // Beside it.
     rt.pointer_down(700., 350.);
     rt.pointer_up(700., 350.);
     slide(&mut rt);
     assert!(!rt.state.sidebar.open);
-    assert_eq!(edge(&rt), 56.);
+    assert_eq!(edge(&rt), 72.);
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
     rt.click("sidebar");
@@ -674,5 +675,5 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     rt.frame(0.);
     assert_eq!(rt.state.page, Page::Settings);
     assert!(!rt.state.sidebar.open);
-    assert_eq!(edge(&rt), 56.);
+    assert_eq!(edge(&rt), 72.);
 }

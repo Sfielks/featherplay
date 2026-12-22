@@ -350,8 +350,13 @@ pub(super) fn picture(now: &Look) -> Vec<String> {
     now.items
         .iter()
         .filter(|e| e.drawn())
-        // Going somewhere and back leaves a history.
-        .filter(|e| !e.within("navigation"))
+        // Going somewhere and back leaves a history, and what was opened
+        // stands in the sidebar's short list.
+        .filter(|e| {
+            !["navigation", "sidebar-list-name", "sidebar-list-3"]
+                .iter()
+                .any(|key| e.within(key))
+        })
         .map(|e| {
             let rect = e.visible.map(|v| (v * 2.).round() / 2.);
             let text = e.text.as_deref().unwrap_or_default();

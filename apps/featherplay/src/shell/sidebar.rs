@@ -7,16 +7,31 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use rune::live::LiveValue;
-use rune::{Color, El, Live, Tx, col, el, row};
+use rune::{Color, El, Live, Tx, WakeKey, col, el, row};
 
-use crate::ui::motion::{self, Followers};
+use crate::ui::look::Look;
+use crate::ui::motion::{self, Followers, Swell, speed};
+use crate::ui::parts::{Glyph, Inks, Say, button, felt, say, target};
 use crate::ui::size::{BAR_STANDS, Class};
-use crate::ui::{self, Icon, hit, line};
+use crate::ui::tokens::Type;
+use crate::ui::{self, Icon};
 use crate::{Page, State, browse, chrome, home, search};
 
 pub(super) const RAIL: f32 = 72.;
-pub(super) const FULL: f32 = 240.;
+pub(super) const FULL: f32 = 232.;
 const TRAVEL: f32 = FULL - RAIL;
+/// A row and the part of it that a rail shows.
+pub(crate) const ROW: f32 = 208.;
+pub(crate) const PICTURE: f32 = 48.;
+pub(crate) const HIGH: f32 = 40.;
+/// Its name, from its left.
+pub(crate) const NAME: f32 = 60.;
+const HEAD: f32 = 50.;
+const TOP: f32 = 8.;
+/// From choosing a page in the drawer until that goes.
+const LINGER: f64 = 0.09;
+const LEAVE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"drawer  "));
+const FOOT: f32 = 6. + 2. * HIGH + 8.;
 
 /// Where each movement is: from the full width to the rail, the drawer from
 /// outside the window, and its scrim.
@@ -29,26 +44,37 @@ pub(crate) struct At {
 
 #[derive(Clone, Copy, Default)]
 struct Motion {
-    edge: motion::Motion,
-    drawer: motion::Motion,
-    shade: motion::Motion,
+    edge: Swell,
+    drawer: Swell,
+    shade: Swell,
 }
 
 /// What a view depends on besides where things are, as in `scene`: which way
-/// each movement goes, whether it has arrived, and whether there are labels.
-type Marks = ([(bool, bool); 3], bool);
+/// each movement goes, whether the edge and the drawer have both arrived and
+/// the scrim too, and whether there are labels. One of them alone arriving
+/// changes nothing.
+type Marks = ([bool; 3], [bool; 2], bool);
 
 impl Motion {
     fn moving(self) -> bool {
         self.edge.moving() || self.drawer.moving() || self.shade.moving()
     }
 
-    fn update(&mut self, fold: bool, drawer: bool, tick: motion::Tick, reduced: bool, snap: bool) {
+    /// A drawer that opens out of the rail takes the fold along.
+    fn update(&mut self, (fold, drawer, over): (bool, bool, bool), now: f64, reduced: bool) {
+        let way = if drawer { speed::REVEAL } else { speed::CLOSE };
+        let ink = if drawer { speed::MARK } else { speed::TOUCH };
         // Reduce Motion keeps the scrim's fade in.
-        self.shade
-            .follow(drawer, tick, !snap && (drawer || !reduced));
-        self.edge.follow(fold, tick, !snap && !reduced);
-        self.drawer.follow(drawer, tick, !snap && !reduced);
+        self.shade.step(drawer, ink, now, drawer || !reduced);
+        let folds = if over { way } else { speed::MOVE };
+        self.edge.step(fold, folds, now, !reduced);
+        self.drawer.step(drawer, way, now, !reduced);
+    }
+
+    fn jump(&mut self, fold: bool, drawer: bool) {
+        self.shade.step(drawer, 0., 0., false);
+        self.edge.step(fold, 0., 0., false);
+        self.drawer.step(drawer, 0., 0., false);
     }
 }
 
@@ -66,8 +92,13 @@ fn labels(fold: f32) -> f32 {
 pub(crate) struct Sidebar {
     pub open: bool,
     forced: Cell<bool>,
+    /// The same without a rail that the person chose.
+    short: Cell<bool>,
     small: Cell<bool>,
     motion: Cell<Option<Motion>>,
+    /// The drawer stays this long after a page was chosen in it. The first
+    /// poll sets the end.
+    lingers: Cell<Option<f64>>,
     /// The window fits Up next only alongside the rail, so its slide folds the
     /// sidebar.
     coupled: Cell<bool>,
@@ -88,7 +119,7 @@ impl Sidebar {
     }
 
     fn target(&self, s: &State) -> (bool, bool) {
-        let drawer = self.open && self.forced.get();
+        let drawer = (self.open || self.lingers.get().is_some()) && self.forced.get();
         let fold =
             !self.small.get() && !drawer && (self.forced.get() || s.settings.sidebar_collapsed);
         (fold, drawer)
@@ -115,7 +146,11 @@ impl Sidebar {
     fn marks(&self, s: &State) -> Marks {
         let motion = self.motion.get().unwrap_or_default();
         (
-            [motion.edge, motion.drawer, motion.shade].map(|m| (m.open(), m.moving())),
+            [motion.edge, motion.drawer, motion.shade].map(Swell::open),
+            [
+                motion.edge.moving() || motion.drawer.moving(),
+                motion.moving(),
+            ],
             labels(self.at(s).fold) > 0.,
         )
     }
@@ -125,7 +160,11 @@ pub(super) fn toggle(s: &mut State) {
     if s.sidebar.forced.get() {
         search::dismiss(s);
         s.hide_compact_queue();
-        s.sidebar.open = !s.sidebar.open;
+        if s.sidebar.open {
+            close(s);
+        } else {
+            s.sidebar.open = true;
+        }
         s.wheel.stop();
     } else {
         let target = !s.settings.sidebar_collapsed;
@@ -133,8 +172,32 @@ pub(super) fn toggle(s: &mut State) {
             super::Change::SidebarCollapsed(target),
         ))) {
             s.settings.sidebar_collapsed = target;
+            if target {
+                home::short_list(s);
+            }
         }
     }
+}
+
+/// Puts the drawer away. The next time it shows the short list again.
+pub(crate) fn close(s: &mut State) {
+    if std::mem::take(&mut s.sidebar.open) {
+        home::short_list(s);
+    }
+}
+
+/// The same once a page was chosen: it shows the choice before it goes.
+pub(crate) fn leave(s: &mut State) {
+    if s.sidebar.open {
+        s.sidebar.lingers.set(Some(f64::INFINITY));
+    }
+    close(s);
+}
+
+/// Over the page, from a rail that has no room for names.
+pub(crate) fn open(s: &mut State) {
+    s.hide_compact_queue();
+    s.sidebar.open = true;
 }
 
 /// Comes after the scene's own poll, which may move it along.
@@ -143,12 +206,27 @@ pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
     let Some(mut motion) = side.motion.get() else {
         return false;
     };
+    let now = tx.clock();
+    if let Some(mut until) = side.lingers.get() {
+        until = until.min(now + LINGER);
+        if side.open || now >= until || s.hidden || s.wheel.reduced.get() {
+            side.lingers.set(None);
+        } else {
+            side.lingers.set(Some(until));
+            tx.wake_at_key(LEAVE, until);
+        }
+    }
     let (fold, drawer) = side.target(s);
     let moves = motion.moving() || motion.edge.open() != fold || motion.shade.open() != drawer;
     if !moves && !side.coupled.get() {
         return false;
     }
-    motion.update(fold, drawer, (&*tx).into(), s.wheel.reduced.get(), s.hidden);
+    if s.hidden {
+        motion.jump(fold, drawer);
+    } else {
+        let over = side.forced.get() && (drawer || motion.shade.value() > 0.);
+        motion.update((fold, drawer, over), now, s.wheel.reduced.get());
+    }
     side.motion.set(Some(motion));
     if motion.moving() {
         tx.wake_after(Duration::ZERO);
@@ -164,7 +242,7 @@ pub(super) struct Layout {
     /// What the page leaves free for it.
     pub rail: f32,
     pub edge: f32,
-    pub forced: bool,
+    pub short: bool,
     /// Whether there is one at all.
     shown: bool,
     fold: f32,
@@ -189,16 +267,19 @@ impl Layout {
         let small = class == Class::Narrow;
         // The page keeps its share of the width beside Up next.
         let tight = class == Class::Wide && width - FULL - crate::scene::PANEL < class.library();
-        let forced = !hidden && (class <= Class::Medium || tight && next.open() && !next.moving());
-        let resized = side.forced.replace(forced) != forced;
+        let short = !hidden && (class <= Class::Medium || tight && next.open() && !next.moving());
+        let resized = side.short.replace(short) != short;
         let resized = side.small.replace(small) != small || resized;
+        // A rail by choice opens over the page too, for the whole list.
+        let forced = short || !hidden && side.open && s.settings.sidebar_collapsed;
+        side.forced.set(forced);
         if side.open && !forced {
             s.post().send(|s| s.sidebar.open = false);
         }
         let (fold, drawer) = side.target(s);
         let mut motion = side.motion.get().unwrap_or_default();
         if resized || hidden || side.motion.get().is_none() {
-            motion.update(fold, drawer, motion::Tick::NONE, false, true);
+            motion.jump(fold, drawer);
             side.motion.set(Some(motion));
         }
         let overlay =
@@ -224,8 +305,8 @@ impl Layout {
         let fold = f32::from(folds);
         Self {
             rail,
-            edge: if shown { edge(fold) } else { 0. },
-            forced,
+            short,
+            edge: if shown && !small { edge(fold) } else { 0. },
             shown,
             fold,
             now: side.at(s),
@@ -241,7 +322,8 @@ impl Layout {
         Fold {
             fold: self.fold,
             now: self.now,
-            moves: self.moves && self.shown,
+            // A narrow window has no rail to go to or come from.
+            moves: self.moves && self.shown && !self.small,
             followers: &s.sidebar.inline,
         }
     }
@@ -250,7 +332,7 @@ impl Layout {
         if self.overlay {
             el().w(self.rail).h(height).fill(s.theme.sidebar())
         } else {
-            navigation(s, &self.within(s), height, self.foot)
+            navigation(s, &self.within(s), height, self.foot, false)
         }
     }
 
@@ -261,14 +343,16 @@ impl Layout {
         }
         let y = if self.small { 0. } else { chrome::HEIGHT };
         let h = height - y;
-        let dismiss = |s: &mut State| s.sidebar.open = false;
+        let dismiss = |s: &mut State| close(s);
         let fold = Fold {
             followers: &s.sidebar.overlay,
             ..self.within(s)
         };
         let shade = if s.theme.dark { 0.702 } else { 0.4 };
         let scrim = fold.follow(move |at| Color::srgb(0).alpha(at.shade * shade));
-        let mut panel = navigation(s, &fold, h, self.foot).absolute(0., 0.).hit();
+        let mut panel = navigation(s, &fold, h, self.foot, self.small)
+            .absolute(0., 0.)
+            .hit();
         if self.small {
             let slide = fold.follow(|at| [FULL * (at.drawer - 1.), 0.]);
             panel = panel.live_offset(&slide);
@@ -334,10 +418,6 @@ impl<'a> Fold<'a> {
         labels(self.now.fold) > 0.
     }
 
-    pub fn moves(&self) -> bool {
-        self.moves
-    }
-
     /// Whether it has come to rest as a rail.
     pub fn railed(&self) -> bool {
         self.now.fold == 1. && self.fold == 1.
@@ -354,6 +434,11 @@ impl<'a> Fold<'a> {
         }))
     }
 
+    /// How wide a row is: a rail shows only its picture.
+    pub fn row(&self) -> f32 {
+        if self.railed() { PICTURE } else { ROW }
+    }
+
     /// For the text.
     pub fn fade(&self) -> Fade {
         Fade(self.moves.then(|| self.follow(|at| labels(at.fold))))
@@ -368,13 +453,9 @@ impl<'a> Fold<'a> {
         }
     }
 
-    pub fn height(&self, el: El, height: impl Fn(f32) -> f32 + 'static) -> El {
-        let el = el.h(height(self.fold));
-        if self.moves {
-            el.live_height(&self.follow(move |at| height(at.fold)))
-        } else {
-            el
-        }
+    /// For what a rail has in the place of text.
+    pub fn instead(&self) -> Fade {
+        Fade(self.moves.then(|| self.follow(|at| 1. - labels(at.fold))))
     }
 }
 
@@ -413,8 +494,40 @@ pub(super) fn beside(fold: &Fold, el: El) -> El {
     fold.shift(|fold| [edge(fold), 0.]).on(el)
 }
 
-fn account(s: &State, fold: &Fold, shift: &Shift, fade: &Fade) -> El {
-    let t = &s.theme;
+/// What stands behind the picture of a row.
+pub(crate) fn ground(fill: Color) -> El {
+    el().size(PICTURE, 36.).radius(18.).fill(fill)
+}
+
+/// A row: its picture in the middle of the rail and its name beside it. Both
+/// stay where they are while the sidebar's edge goes over the name.
+pub(crate) fn line(look: &Look, fold: &Fold, of: Say<'_>, picture: El, chosen: bool) -> El {
+    let ink = if chosen { look.ink } else { look.ink2 };
+    let mut base = felt(target(look, of, true), 1.)
+        .w(fold.row())
+        .h(HIGH)
+        .radius(12.)
+        .justify_start();
+    if !chosen {
+        base = base.child(ground(look.hover).absolute(0., 2.).group_opacity(0., 1.));
+    }
+    base = base.child(row().size(PICTURE, HIGH).center().child(picture));
+    if fold.labelled() {
+        let style = if chosen { Type::RowTitle } else { Type::Text };
+        let name = say(of.name, style, ink)
+            .group_color(look.ink)
+            .grow(1.)
+            .min_w(0.)
+            .help_when_truncated(of.name)
+            .a11y_hidden();
+        base.gap(NAME - PICTURE).child(fold.fade().on(name))
+    } else {
+        base.help(of.name)
+    }
+}
+
+fn account(s: &State, fold: &Fold, chosen: bool) -> El {
+    let look = &s.look;
     #[cfg(not(feature = "probe"))]
     let identity =
         crate::account::active_identity(s).map(|id| (id.name.as_str(), id.photo.as_deref()));
@@ -422,137 +535,146 @@ fn account(s: &State, fold: &Fold, shift: &Shift, fade: &Fade) -> El {
     let identity = s.signed_in.then_some(("Listener", None::<&str>));
     let label = s.tr(if s.signed_in { "Account" } else { "Sign in" });
     let (name, photo) = identity.unwrap_or((&label, None));
-    let avatar = if let Some(photo) = photo {
-        s.image(Some(photo), 32.).clip_rounded(16.)
+    let face = if let Some(photo) = photo {
+        s.image(Some(photo), 26.).clip_rounded(13.)
+    } else if identity.is_none() {
+        Glyph::Artist.el(20., if chosen { look.ink } else { look.ink2 })
     } else {
-        let initial = name
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_uppercase()
-            .to_string();
+        let initial = name.chars().next().unwrap_or('?').to_uppercase();
         row()
-            .size(32., 32.)
-            .radius(16.)
+            .size(26., 26.)
+            .radius(13.)
             .center()
-            .fill(if t.dark {
-                Color::srgb(0x3a3a3a)
-            } else {
-                t.selected()
-            })
-            .child(line(&initial, 14., 600., t.text))
+            .fill(look.tone)
+            .child(say(&initial.to_string(), Type::Label, look.ink))
     };
-    let mut button = hit(t, "account", &label)
-        .w_full()
-        .h(56.)
-        .gap(6.)
-        .px(6. + 6. * fold.fold)
-        .a11y_selected(s.library() == Page::Account)
-        .child(shift.on(avatar))
-        .on_press(|s: &mut State| s.navigate(Page::Account));
-    if fold.labelled() {
-        let name = line(name, 14., 600., t.text).grow(1.).min_w(0.);
-        button = button.child(shift.on(fade.on(name)));
-    } else {
-        button = button.help(t.tooltip(name));
-    }
-    button
+    line(look, fold, Say::new("account", name), face, chosen)
+        .label(label.as_str())
+        .a11y_selected(chosen)
+        .on_press(|s: &mut State| s.navigate(Page::Account))
+}
+
+/// The name of the app over a drawer that covers the top row, and the way out.
+fn heading(s: &State) -> El {
+    let close_name = s.tr("Close");
+    el().absolute(0., 0.)
+        .size(FULL, chrome::HEIGHT)
+        .child(ui::brand(20.).absolute(26., 14.))
+        .child(ui::title(&s.theme, "featherplay", 14.).absolute(72., 13.))
+        .child(
+            button::round(
+                &s.look,
+                Inks::plain(&s.look),
+                button::Spot::Head,
+                Say::new("sidebar-close", &close_name),
+                Glyph::Close,
+                button::On::Never,
+            )
+            .on_press(close)
+            .absolute(FULL - 46., 8.),
+        )
 }
 
 /// Its ground reaches the window's foot, and what stands on it ends above the
 /// player bar, which takes `foot` there.
-fn navigation(s: &State, fold: &Fold, height: f32, foot: f32) -> El {
-    let t = &s.theme;
-    let labelled = fold.labelled();
-    let (shift, fade) = (fold.shift(|fold| [6. * fold, 0.]), fold.fade());
-    let nav = |id: &str, name: &'static str, icon: Icon, page: Page| {
-        let liked = id == "liked-songs";
-        let selected = if liked {
-            browse::showing_liked(s)
+fn navigation(s: &State, fold: &Fold, height: f32, foot: f32, headed: bool) -> El {
+    let look = &s.look;
+    let library = s.library();
+    let liked = browse::showing_liked(s);
+    let pages = [
+        ("home", "Home", Icon::Home, Page::Home),
+        ("explore", "Explore", Icon::Explore, Page::Explore),
+        ("library", "Library", Icon::Library, Page::Library),
+        ("history", "History", Icon::History, Page::History),
+        ("stats", "Stats", Icon::Stats, Page::Stats),
+    ];
+    let pages = &pages[..if s.settings.keep_listening_stats {
+        5
+    } else {
+        4
+    }];
+    let links = pages.len() as f32 * HIGH;
+    // Keep Settings and the account reachable at large text scales. Put the
+    // links in their own scroller only if the fixed stack cannot fit.
+    let top = TOP + if headed { chrome::HEIGHT } else { 0. };
+    let room = height - foot - top - links - HEAD - HIGH - FOOT;
+    let tight = room < 2. * HIGH;
+
+    // One ground goes from page to page. In a scroller each has its own.
+    let last = height - foot - 8. - 2. * HIGH;
+    let at = if liked {
+        Some(top + links + HEAD)
+    } else if library == Page::Settings {
+        Some(last)
+    } else if library == Page::Account {
+        Some(last + HIGH)
+    } else {
+        let nth = pages.iter().position(|p| p.3 == library);
+        nth.map(|i| top + i as f32 * HIGH)
+    };
+    let mark = at.filter(|_| !tight).map(|y| {
+        let mark = ground(look.tone).key("sidebar-chosen").a11y_hidden();
+        motion::mark(mark.absolute(12., y + 2.), s.wheel.reduced.get())
+    });
+    let own = |chosen: bool, row: El| {
+        if chosen && tight {
+            el().child(ground(look.tone).absolute(0., 2.)).child(row)
         } else {
-            s.library() == page
-        };
-        let label = s.tr(name);
-        let ink = if selected { t.text } else { t.dim };
-        let mut item = hit(t, id, &label)
-            .h(40.)
-            .w_full()
-            .gap(12.)
-            .px(12. + 6. * fold.fold)
-            .a11y_selected(selected)
-            .child(shift.on(icon.element(20., ink)))
+            row
+        }
+    };
+    let link = |&(key, name, icon, page): &(&str, &'static str, Icon, Page)| {
+        let chosen = library == page;
+        let name = s.tr(name);
+        let ink = if chosen { look.ink } else { look.ink2 };
+        let picture = icon.element(20., ink);
+        let row = line(look, fold, Say::new(key, &name), picture, chosen)
+            .a11y_selected(chosen)
             .on_press(move |s: &mut State| {
-                if liked {
-                    browse::liked(s)
-                } else if page == Page::Library {
+                if page == Page::Library {
                     browse::library(s)
                 } else {
                     s.navigate(page)
                 }
             });
-        if selected {
-            item = item
-                .fill(t.selected())
-                .child(el().absolute(3., 12.).size(3., 16.).radius(2.).fill(t.text));
-        }
-        if labelled {
-            let text = line(&label, 14., if selected { 600. } else { 400. }, ink);
-            item.child(shift.on(fade.on(text.min_w(0.).grow(1.))))
-        } else {
-            item.help(t.tooltip(&label))
-        }
+        own(chosen, row)
     };
-    let mut items = to_edge(fold, col())
+    let mut base = to_edge(fold, col())
+        .key("sidebar-panel")
         .h(height)
-        .px(8.)
-        .pt(4.)
+        .px(12.)
+        .pt(top)
         .pb(8. + foot)
+        .items_start()
         .clip_rounded(0.)
-        .fill(t.sidebar());
-    let rule = || {
-        row()
-            .w_full()
-            .h(16.)
-            .px(12.)
-            .center_y()
-            .child(el().grow(1.).h(1.).fill(t.border))
-    };
-    let primary = if s.settings.keep_listening_stats {
-        256.
-    } else {
-        216.
-    };
-    // Keep Settings and the account reachable at large text scales. Put
-    // the links in their own scroller only if the fixed stack cannot fit.
-    let room = height - foot - primary - 124.;
-    let tight = room < if labelled { 140. } else { 56. };
-    let mut links = if tight {
+        .fill(s.theme.sidebar())
+        .children(headed.then(|| heading(s)))
+        .children(mark);
+    let mut top = if tight {
         ui::scroll("sidebar-pages").w_full()
     } else {
-        col().w_full()
+        col()
     };
-    links = links
-        .child(nav("home", "Home", Icon::Home, Page::Home))
-        .child(nav("library", "Library", Icon::Library, Page::Library))
-        .child(nav("explore", "Explore", Icon::Explore, Page::Explore))
-        .child(nav("history", "History", Icon::History, Page::History));
-    if s.settings.keep_listening_stats {
-        links = links.child(nav("stats", "Stats", Icon::Stats, Page::Stats));
-    }
-    links = links.child(rule()).child(home::liked_menu(
-        s,
-        nav("liked-songs", "Liked songs", Icon::Like, Page::List),
-    ));
-    let shortcuts = home::sidebar(s, fold, (!tight).then_some(room));
-    items = if tight {
-        items.child(links.child(shortcuts))
+    let name = s.tr("Liked songs");
+    let heart = home::liked_art(s, 28.).radius(3.);
+    let heart = line(look, fold, Say::new("liked-songs", &name), heart, liked)
+        .a11y_selected(liked)
+        .on_press(browse::liked);
+    top = top
+        .children(pages.iter().map(link))
+        .child(home::sidebar_head(s, fold).h(HEAD))
+        .child(own(liked, home::liked_menu(s, heart)));
+    let lists = home::sidebar(s, fold, (!tight).then_some(room));
+    base = if tight {
+        base.child(top.child(lists))
     } else {
-        items.child(links).child(shortcuts)
+        base.child(top).child(lists)
     };
-    items
-        .child(nav("settings", "Settings", Icon::Settings, Page::Settings))
-        .child(rule())
-        .child(account(s, fold, &shift, &fade))
+    let settings = ("settings", "Settings", Icon::Settings, Page::Settings);
+    let account = account(s, fold, library == Page::Account);
+    base.child(el().h(6.).shrink_by(0.))
+        .child(link(&settings))
+        .child(own(library == Page::Account, account))
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -583,6 +705,7 @@ fn a_fold_keeps_its_labels_rows_and_place() {
             .find(|e| e.key.as_deref() == Some("library"))
             .unwrap();
         let [x, y, w, h] = row.rect;
+        assert_eq!([x, y], [12., crate::chrome::HEIGHT + TOP + 2. * HIGH]);
         let named = all.iter().any(|e| {
             let [left, top, ..] = e.rect;
             e.text.as_deref() == Some("Library") && left < x + w && (y..y + h).contains(&top)
@@ -590,7 +713,6 @@ fn a_fold_keeps_its_labels_rows_and_place() {
         let now = edge(rt);
         assert_eq!(named, readable(rt), "label at {now}");
         assert_eq!(row.help.is_none(), readable(rt), "tip at {now}");
-        assert!((x + w + 8. - now).abs() < 0.6, "the row ends at {}", x + w);
     };
     let _scope = HeadlessScopeGuard::enter();
     // By its own button, and with Up next, which leaves no room for the labels.
@@ -616,20 +738,28 @@ fn a_fold_keeps_its_labels_rows_and_place() {
     let mut rt = window(1280.);
     let [x, y, _, h] = rt.presented("library").unwrap().0;
     let (x, y) = (x + 20., y + h / 2.);
-    let fill = |rt: &Runtime<State>| {
+    let lit = |rt: &Runtime<State>| {
         let all = rt.elements();
-        let row = all.iter().find(|e| e.key.as_deref() == Some("library"));
-        row.unwrap().effective_fill
+        let ground = all
+            .iter()
+            .find(|e| e.path.contains("(library)") || e.path.contains("/library/"));
+        ground.expect("the ground under the pointer").opacity
     };
-    let plain = fill(&rt);
+    assert_eq!(lit(&rt), 0.);
     rt.click("sidebar");
-    play(&mut rt, 2);
+    let brief = |rt: &mut Runtime<State>, frames: usize| {
+        for _ in 0..frames {
+            rt.frame(1. / 240.);
+        }
+    };
+    brief(&mut rt, 2);
     rt.pointer_move(x, y);
-    rt.frame(1. / 60.);
-    assert!(readable(&rt) && fill(&rt) != plain, "no hover on the way");
+    brief(&mut rt, 3);
+    assert!(readable(&rt), "the names went at once");
+    assert!(lit(&rt) > 0., "no hover on the way");
     rt.pointer_down(x, y);
     while readable(&rt) {
-        rt.frame(1. / 60.);
+        brief(&mut rt, 1);
     }
     assert!(rt.state.sidebar.moving());
     rt.pointer_up(x, y);

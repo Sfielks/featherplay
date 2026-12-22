@@ -162,7 +162,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
-    s.sidebar.open = false;
+    crate::shell::close_sidebar(s);
     s.hide_compact_queue();
     if s.page.is_stage() {
         s.scene.forget_opener();

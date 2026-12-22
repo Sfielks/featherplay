@@ -17,6 +17,7 @@ use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
 use serde::{Deserialize, Serialize};
 
 use super::{Home, Tab, shelves};
+use crate::ui::parts::glide::{Glide, Places};
 use crate::ui::{Icon, hit, line, motion, target, title};
 use crate::{Page, State, browse, quick};
 
@@ -174,7 +175,16 @@ pub(super) struct Shortcuts {
     // Neither pins, played entries nor the disk cache establish ownership.
     playlist_owners: std::collections::HashMap<String, bool>,
     sidebar_fetching: [bool; 3],
-    sidebar_rows: [Vec<SidebarRow>; 3],
+    /// The sidebar lists everything of one kind, not only the pins and what is
+    /// recent.
+    everything: bool,
+    /// By kind, then the short list.
+    sidebar_rows: [Vec<SidebarRow>; 4],
+    /// How many of the short list are pins.
+    sidebar_pins: usize,
+    /// Where the short list has them, and how they get there.
+    short: Places,
+    glide: Glide,
     queue: Option<Place>,
     loading: bool,
     loaded: bool,
@@ -338,9 +348,11 @@ fn write_recent(s: &State, source: &Source, edit: impl FnOnce(&mut Vec<Entry>) +
 
 impl Shortcuts {
     /// Takes in what was opened since. Only when a list is shown, never under the pointer.
-    fn follow_recent(&mut self) {
+    fn follow_recent(&mut self, plays: bool) {
         self.recent.clone_from(&self.opened);
-        for entry in &self.stored.recent {
+        // The plays are from before there was a record of what was opened.
+        let plays = plays.then_some(&self.stored.record.played);
+        for entry in self.stored.recent.iter().chain(plays.into_iter().flatten()) {
             if !self.recent.iter().any(|e| e.same(entry)) {
                 self.recent.push(entry.clone());
             }
@@ -399,6 +411,8 @@ fn refresh(s: &mut State) {
     for slot in 0..3 {
         s.home.shortcuts.order_sidebar(slot);
     }
+    s.home.shortcuts.order_short();
+    s.home.shortcuts.move_short();
 }
 
 pub(super) fn visit(s: &mut State) {
@@ -407,11 +421,12 @@ pub(super) fn visit(s: &mut State) {
         return;
     }
     sidebar::ensure(s);
+    let plays = s.settings.shortcut_suggestions;
     let shortcuts = &mut s.home.shortcuts;
     shortcuts.popup = None;
     shortcuts.sidebar_menu = None;
     shortcuts.shown.clone_from(&shortcuts.learned.played);
-    shortcuts.follow_recent();
+    shortcuts.follow_recent(plays);
     if !shortcuts.loaded
         && !shortcuts.loading
         && let Some((cache, key)) = storage(s, &source)
@@ -425,6 +440,7 @@ pub(super) fn visit(s: &mut State) {
                     && cache.active()
                     && s.transport.catalog.accepts_write(&source)
                 {
+                    let plays = s.settings.shortcut_suggestions;
                     let shortcuts = &mut s.home.shortcuts;
                     for (i, fresh) in shortcuts.refreshed.iter().enumerate() {
                         if *fresh {
@@ -432,7 +448,7 @@ pub(super) fn visit(s: &mut State) {
                         }
                     }
                     shortcuts.stored = stored;
-                    shortcuts.follow_recent();
+                    shortcuts.follow_recent(plays);
                     shortcuts.loaded = true;
                     shortcuts.loading = false;
                     refresh(s);
@@ -446,6 +462,9 @@ pub(super) fn visit(s: &mut State) {
 pub(super) fn visible(s: &State) -> bool {
     s.settings.shortcuts && s.signed_in && s.transport.catalog.accepts_write(&s.source())
 }
+
+/// The short list, after those of the three kinds.
+const SHORT: usize = 3;
 
 enum SidebarRow {
     Shortcut(usize),
@@ -475,19 +494,6 @@ impl Shortcuts {
                 rows.push(SidebarRow::Recent(i));
             }
         }
-        // Plays from before there was a record of what was opened.
-        for (i, (entry, _)) in self.tiles.iter().enumerate() {
-            if entry.kind as usize == slot
-                && self
-                    .shown
-                    .iter()
-                    .chain(&self.stored.record.played)
-                    .any(|e| e.same(entry))
-                && seen.insert(&entry.id)
-            {
-                rows.push(SidebarRow::Shortcut(i));
-            }
-        }
         for (i, entry) in self.stored.library[slot].iter().enumerate() {
             if entry.valid() && seen.insert(&entry.id) {
                 rows.push(SidebarRow::Library(i));
@@ -495,13 +501,69 @@ impl Shortcuts {
         }
     }
 
-    fn sidebar_entry(&self, kind: Kind, i: usize) -> Option<(&Entry, bool)> {
-        let slot = kind as usize;
-        match *self.sidebar_rows[slot].get(i)? {
+    /// The pins of every kind, then what was opened or played lately.
+    fn order_short(&mut self) {
+        let rows = &mut self.sidebar_rows[SHORT];
+        rows.clear();
+        let pins = self.tiles.iter().enumerate().filter(|(_, tile)| tile.1);
+        rows.extend(pins.map(|(i, _)| SidebarRow::Shortcut(i)));
+        self.sidebar_pins = rows.len();
+        for (i, entry) in self.recent.iter().enumerate() {
+            let pinned = self.tiles.iter().any(|(e, pin)| *pin && e.same(entry));
+            if entry.valid() && !pinned {
+                rows.push(SidebarRow::Recent(i));
+            }
+        }
+    }
+
+    /// A pin or a page that was opened takes its place among the others. The
+    /// first list of all is just there.
+    fn move_short(&mut self) {
+        let mut short = Places::new();
+        for i in 0..self.sidebar_rows[SHORT].len() {
+            if let Some((entry, _)) = self.sidebar_entry(SHORT, i) {
+                let gap = if i >= self.sidebar_pins {
+                    sidebar::GAP
+                } else {
+                    0.
+                };
+                short.insert(entry.id.clone(), [0., i as f32 * sidebar::ROW + gap]);
+            }
+        }
+        if short != self.short {
+            let old = std::mem::replace(&mut self.short, short);
+            if !old.is_empty() {
+                self.glide.go(&old, &self.short);
+            }
+        }
+    }
+
+    /// The list that the sidebar shows, in `sidebar_rows`.
+    fn sidebar_list(&self) -> usize {
+        if self.everything {
+            self.sidebar as usize
+        } else {
+            SHORT
+        }
+    }
+
+    fn sidebar_entry(&self, list: usize, i: usize) -> Option<(&Entry, bool)> {
+        match *self.sidebar_rows[list].get(i)? {
             SidebarRow::Shortcut(j) => self.tiles.get(j).map(|(entry, pin)| (entry, *pin)),
             SidebarRow::Recent(j) => self.recent.get(j).map(|entry| (entry, false)),
-            SidebarRow::Library(j) => self.stored.library[slot].get(j).map(|entry| (entry, false)),
+            SidebarRow::Library(j) => {
+                let library = self.stored.library.get(list)?;
+                library.get(j).map(|entry| (entry, false))
+            }
         }
+    }
+}
+
+pub(crate) fn poll_sidebar_rows(s: &mut State, tx: &mut rune::Tx) {
+    let (hidden, reduced) = (s.hidden, s.wheel.reduced.get());
+    let glide = &mut s.home.shortcuts.glide;
+    if glide.step(tx.clock(), hidden, reduced).0 {
+        tx.wake_after(std::time::Duration::ZERO);
     }
 }
 
@@ -512,7 +574,7 @@ fn same_login(s: &State, source: &Arc<Source>) -> bool {
 mod sidebar;
 #[cfg(all(test, feature = "probe"))]
 use sidebar::sidebar_key;
-pub(crate) use sidebar::{liked_menu, playlist_changed, sidebar};
+pub(crate) use sidebar::{liked_menu, playlist_changed, short_list, sidebar, sidebar_head};
 
 enum Popup {
     More,
@@ -692,7 +754,9 @@ fn artwork(s: &State, i: usize, size: f32, radius: f32) -> El {
                 Color::WHITE,
             )
         };
-        return base.child(Icon::Unlike.element((size * 0.31).round(), ink));
+        return base.child(
+            Icon::Unlike.element((size * if size < 32. { 0.5 } else { 0.31 }).round(), ink),
+        );
     }
     let entry = &s.home.shortcuts.tiles[i - 1].0;
     let radius = if entry.kind == Kind::Artist {
@@ -1351,13 +1415,14 @@ mod tests {
         let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
         rt.frame(0.);
         assert!(rt.find("sidebar-create").is_some());
+        rt.click("sidebar-everything");
         rt.click("sidebar-artists");
         assert!(rt.state.home.shortcuts.sidebar == Kind::Artist);
         assert!(rt.find("sidebar-create").is_none());
         rt.click("sidebar-albums");
         assert_eq!(rt.state.page, Page::Home);
         assert!(rt.state.home.shortcuts.sidebar == Kind::Album);
-        rt.click(&sidebar_key(Kind::Album, 0));
+        rt.click(&sidebar_key(Kind::Album as usize, 0));
         assert_eq!(rt.state.page, Page::List);
         rt.state.transport.catalog.set(Source::Unreachable);
         assert!(!same_login(&rt.state, &source));
@@ -1374,7 +1439,6 @@ mod tests {
         let last = albums.last().unwrap().id.clone();
         let items = albums.into_iter().map(HomeItem::Album).collect::<Vec<_>>();
         library(&mut s.home, &items, LibraryList::Albums);
-        s.home.shortcuts.sidebar = Kind::Album;
         // One the record of an earlier start names too, and one only it names.
         s.home.shortcuts.stored.recent =
             vec![album(7), Entry::card(items.last().unwrap()).unwrap()];
@@ -1382,8 +1446,8 @@ mod tests {
         change(&mut s, pin.clone(), Command::Pin);
         let ids = |s: &State| {
             let sc = &s.home.shortcuts;
-            let rows = 0..sc.sidebar_rows[Kind::Album as usize].len();
-            rows.map(|i| sc.sidebar_entry(Kind::Album, i).unwrap().0.id.clone())
+            let rows = 0..sc.sidebar_rows[SHORT].len();
+            rows.map(|i| sc.sidebar_entry(SHORT, i).unwrap().0.id.clone())
                 .collect::<Vec<_>>()
         };
         let home = |s: &State| {
