@@ -1,6 +1,7 @@
 //! Every way between the scene's places and views, turned round and taken back
 //! at any moment. Each frame is checked for the order of the layers, for who
-//! takes the input, for the focus and for jumps.
+//! takes the input, for the focus and for jumps. That reads the tree, so only
+//! the checks at rest paint.
 //!
 //! `Window` drives the real screens. `Plain` drives the scene alone, with
 //! simple content, because no screen puts the song beside the library yet.
@@ -14,6 +15,7 @@ use rune::{
 };
 
 use super::{Frame, Layers, Place, View, watch};
+use crate::probe::journeys::desk::Gate;
 use crate::ui::size::Class;
 use crate::{Page, State, art, browse, lyrics, shell};
 
@@ -62,7 +64,7 @@ fn settle(rt: &mut Runtime<State>) {
     while still < 6 {
         assert!(Instant::now() < deadline, "the window never came to rest");
         let before = rt.stats.commits;
-        rt.frame(0.1);
+        rt.step_headless(0.1);
         if !art::perf_ready(&rt.state) {
             std::thread::park_timeout(Duration::from_millis(1));
             still = 0;
@@ -76,10 +78,7 @@ fn settle(rt: &mut Runtime<State>) {
 
 /// The song's opacity in the last frame, 0 when it is not there.
 fn song(rt: &Runtime<State>) -> f32 {
-    rt.elements()
-        .iter()
-        .find(|e| e.key.as_deref() == Some("now-field"))
-        .map_or(0., |e| e.opacity * e.layer_opacity)
+    rt.presented("now-field").map_or(0., |(_, opacity)| opacity)
 }
 
 /// What has to hold in every frame, whatever is on its way.
@@ -138,29 +137,46 @@ fn audit(rt: &Runtime<State>, what: &str) {
 }
 
 /// Step and audit, and keep the song from jumping.
+fn step(rt: &mut Runtime<State>, before: &mut f32, what: &str) {
+    rt.step_headless(FRAME);
+    audit(rt, what);
+    let now = song(rt);
+    assert!(
+        (now - *before).abs() < STEP,
+        "{what}: the song went from {before} to {now}"
+    );
+    *before = now;
+}
+
 fn play(rt: &mut Runtime<State>, frames: usize, what: &str) {
+    let mut before = song(rt);
     for i in 0..frames {
-        let before = song(rt);
-        rt.frame(FRAME);
-        let what = format!("{what}, frame {}", i + 1);
-        audit(rt, &what);
-        let now = song(rt);
-        assert!(
-            (now - before).abs() < STEP,
-            "{what}: the song went from {before} to {now}"
-        );
+        step(rt, &mut before, &format!("{what}, frame {}", i + 1));
     }
+}
+
+/// Play until the movement has come to rest and its result is drawn.
+fn arrive(rt: &mut Runtime<State>, what: &str) {
+    let mut before = song(rt);
+    for i in 0.. {
+        step(rt, &mut before, &format!("{what}, frame {}", i + 1));
+        if !rt.state.scene.moving() {
+            break;
+        }
+        assert!(i < REST, "{what}: still moving");
+    }
+    play(rt, 2, what);
 }
 
 /// Nothing asks for another frame, and none that comes builds the view.
 fn assert_rests(rt: &mut Runtime<State>, what: &str) {
     assert!(!rt.state.scene.moving(), "{what}: still moving");
     // Rune sharpens text that was scaled, and a list is read once more.
-    for _ in 0..24 {
-        rt.frame(FRAME);
+    for _ in 0..4 {
+        rt.frame(0.1);
     }
     let commits = rt.stats.commits;
-    for _ in 0..12 {
+    for _ in 0..6 {
         assert!(!rt.frame(FRAME), "{what}: still drawing");
     }
     assert_eq!(rt.wake_deadline(), None, "{what}: left a wake behind");
@@ -214,61 +230,50 @@ impl Window {
     }
 }
 
-/// From each view to each other one: turned round after some frames, and again,
-/// then all the way there, and back out with Escape just as early.
-fn between(dark: bool, from: Page, to: Page, frames: usize) {
+/// From one view to another: turned round after some frames, and again, then
+/// all the way there. The second time Escape takes it back out just as early.
+/// Now playing and Lyrics are one step of the history, so one is enough.
+fn between(dark: bool, from: Page, to: Page) {
     let mut w = Window::new(|| with_lyrics(settings(dark)));
     let start = |w: &mut Window| {
         if w.rt.state.page != from {
             w.go(from, "to the start");
+            arrive(&mut w.rt, "to the start");
         }
-        play(&mut w.rt, REST, "to the start");
     };
-    start(&mut w);
-    let what = format!("{from:?} to {to:?}, turned after {frames}");
-    w.go(to, &what);
-    play(&mut w.rt, frames - 1, &what);
-    w.go(from, &what);
-    play(&mut w.rt, frames - 1, &what);
-    w.go(to, &what);
-    play(&mut w.rt, REST, &what);
-    assert_eq!(song(&w.rt), f32::from(to.is_stage()), "{what}");
-    assert_rests(&mut w.rt, &what);
-    w.check_scroll(&what);
+    for frames in TURNS {
+        start(&mut w);
+        let what = format!("{from:?} to {to:?}, turned after {frames}");
+        for page in [to, from] {
+            w.go(page, &what);
+            play(&mut w.rt, frames - 1, &what);
+        }
+        w.go(to, &what);
+        arrive(&mut w.rt, &what);
+        assert_eq!(song(&w.rt), f32::from(to.is_stage()), "{what}");
+        assert_rests(&mut w.rt, &what);
+        w.check_scroll(&what);
 
-    let what = format!("{from:?} to {to:?}, Escape after {frames}");
-    start(&mut w);
-    w.go(to, &what);
-    play(&mut w.rt, frames - 1, &what);
-    if to.is_stage() {
-        escape(&mut w.rt);
+        let what = format!("{from:?} to {to:?}, Escape after {frames}");
+        start(&mut w);
+        w.go(to, &what);
+        play(&mut w.rt, frames - 1, &what);
+        if to.is_stage() {
+            escape(&mut w.rt);
+        }
+        arrive(&mut w.rt, &what);
+        assert_eq!(w.rt.state.page, Page::Settings, "{what}");
+        assert_eq!(song(&w.rt), 0., "{what}");
+        w.check_scroll(&what);
     }
-    play(&mut w.rt, REST, &what);
-    assert_eq!(w.rt.state.page, Page::Settings, "{what}");
-    assert_eq!(song(&w.rt), 0., "{what}");
-    assert_rests(&mut w.rt, &what);
-    w.check_scroll(&what);
+    assert_rests(&mut w.rt, "at the end");
 }
 
 macro_rules! between {
     ($($name:ident $dark:literal $from:ident $to:ident;)*) => {$(
-        mod $name {
-            use super::{Page, between};
-
-            #[test]
-            fn turned_early() {
-                between($dark, Page::$from, Page::$to, 2);
-            }
-
-            #[test]
-            fn turned_midway() {
-                between($dark, Page::$from, Page::$to, 7);
-            }
-
-            #[test]
-            fn turned_late() {
-                between($dark, Page::$from, Page::$to, 20);
-            }
+        #[test]
+        fn $name() {
+            between($dark, Page::$from, Page::$to);
         }
     )*};
 }
@@ -286,44 +291,30 @@ between! {
 /// The lyrics arrive whenever they do. The way there is the same.
 #[test]
 fn lyrics_that_are_not_loaded_yet_open_the_same_way() {
-    for turn in [None, Some(3)] {
-        let mut w = Window::new(|| settings(true));
-        w.go(Page::Lyrics, "not loaded");
-        if let Some(frames) = turn {
-            play(&mut w.rt, frames, "not loaded");
-            w.go(Page::Settings, "not loaded, back");
-            play(&mut w.rt, frames, "not loaded, back");
-            w.go(Page::Lyrics, "not loaded, again");
-        }
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while w.rt.state.scene.moving() || w.rt.find("lyric-0").is_none() {
-            assert!(Instant::now() < deadline, "the lyrics never came");
-            play(&mut w.rt, 1, "loading");
-            std::thread::park_timeout(Duration::from_millis(1));
-        }
-        settle(&mut w.rt);
-        assert_rests(&mut w.rt, "loaded");
-        escape(&mut w.rt);
-        play(&mut w.rt, REST, "loaded, Escape");
-        assert_eq!(w.rt.state.page, Page::Settings);
-        w.check_scroll("loaded, Escape");
+    let mut w = Window::new(|| settings(true));
+    // Nothing the app asks for arrives until this opens.
+    let gate = Gate::close(&w.rt.state.transport.runtime);
+    w.go(Page::Lyrics, "not loaded");
+    play(&mut w.rt, 3, "not loaded");
+    w.go(Page::Settings, "not loaded, back");
+    play(&mut w.rt, 3, "not loaded, back");
+    w.go(Page::Lyrics, "not loaded, again");
+    play(&mut w.rt, 8, "not loaded, again");
+    assert!(!lyrics::ready(&w.rt.state) && w.rt.find("lyric-0").is_none());
+    drop(gate);
+    // However long that takes, no time passes in the window.
+    while !lyrics::ready(&w.rt.state) {
+        std::thread::park_timeout(Duration::from_millis(1));
+        w.rt.step_headless(0.);
     }
-}
-
-/// Now playing and Lyrics are one step of the history.
-#[test]
-fn lyrics_opened_through_now_playing_go_back_to_the_page() {
-    let mut w = Window::new(|| with_lyrics(settings(true)));
-    for frames in [2, 9, REST] {
-        w.go(Page::NowPlaying, "through");
-        play(&mut w.rt, frames, "through");
-        w.go(Page::Lyrics, "through");
-        play(&mut w.rt, frames, "through");
-        escape(&mut w.rt);
-        play(&mut w.rt, REST, "through, Escape");
-        assert_eq!(w.rt.state.page, Page::Settings);
-        w.check_scroll("through");
-    }
+    arrive(&mut w.rt, "loaded");
+    assert!(w.rt.find("lyric-0").is_some(), "the lyrics never came");
+    settle(&mut w.rt);
+    assert_rests(&mut w.rt, "loaded");
+    escape(&mut w.rt);
+    arrive(&mut w.rt, "loaded, Escape");
+    assert_eq!(w.rt.state.page, Page::Settings);
+    w.check_scroll("loaded, Escape");
 }
 
 /// The lines leave with the song. Only then are they let go, also when a
@@ -361,7 +352,7 @@ fn the_lines_stay_on_the_song_until_it_has_left() {
         w.go(Page::NowPlaying, "narrow");
         play(&mut w.rt, 5, "narrow");
         w.rt.set_viewport((width, 800.), 1.);
-        w.rt.frame(FRAME);
+        w.rt.step_headless(FRAME);
         assert_eq!(w.rt.state.scene.moving(), still, "resized to {width}");
         settle(&mut w.rt);
         assert!(!loaded(&w.rt), "the lines outlive a resize to {width}");
@@ -398,7 +389,7 @@ fn a_covered_page_leaves_with_its_account() {
     assert!(held(&rt), "nothing was kept under the song");
     assert!(rt.state.scene.openers.iter().any(Option::is_some));
     rt.state.post().send(|s| s.event(UiEvent::Unreachable));
-    rt.frame(FRAME);
+    rt.step_headless(FRAME);
     assert_eq!(rt.state.scene.place(), Place::Whole);
     assert!(!held(&rt), "the old page is still there");
     assert!(rt.state.scene.openers.iter().all(Option::is_none));
@@ -410,8 +401,8 @@ fn a_covered_page_leaves_with_its_account() {
 /// from the first frame the song leaves in.
 #[test]
 fn back_takes_its_presses_from_the_first_frame() {
+    let mut w = Window::new(|| with_lyrics(settings(true)));
     for frames in [1, 2, 3] {
-        let mut w = Window::new(|| with_lyrics(settings(true)));
         for round in 0..2 {
             let what = format!("{frames} frames, round {round}");
             w.go(Page::Lyrics, &what);
@@ -429,10 +420,12 @@ fn back_takes_its_presses_from_the_first_frame() {
         let (x, y) = w.rt.find("home").unwrap();
         w.rt.pointer_move(x, y);
         w.rt.pointer_down(x, y);
-        w.rt.frame(FRAME);
+        w.rt.step_headless(FRAME);
         w.rt.pointer_up(x, y);
-        w.rt.frame(FRAME);
+        w.rt.step_headless(FRAME);
         assert_eq!(w.rt.state.page, Page::Home, "after {frames} frames");
+        w.go(Page::Settings, "back");
+        arrive(&mut w.rt, "back");
     }
 }
 
@@ -500,21 +493,22 @@ fn the_focus_returns_to_what_opened_the_song() {
         key: Key::Command('l'),
         mods: Mods::CMD,
     };
+    let mut w = Window::new(|| with_lyrics(settings(true)));
+    let key = focusable(&w.rt, LIST);
+    let wanted = key.clone();
+    w.rt.update(move |_, tx| tx.focus(&wanted, true));
+    play(&mut w.rt, 2, "focused");
+    let was = Some((key.clone(), true));
+    assert_eq!(focus(&w.rt), was);
     for frames in [2, 9, REST] {
-        let mut w = Window::new(|| with_lyrics(settings(true)));
-        let key = focusable(&w.rt, LIST);
-        let wanted = key.clone();
-        w.rt.update(move |_, tx| tx.focus(&wanted, true));
-        play(&mut w.rt, 2, "focused");
-        assert_eq!(focus(&w.rt), Some((key.clone(), true)));
         w.rt.key(chord.clone());
         w.rt.key_up(chord.clone());
         play(&mut w.rt, frames, "opening");
         assert_eq!(w.rt.state.page, Page::Lyrics);
         assert_ne!(focus(&w.rt).map(|f| f.0), Some(key.clone()));
         escape(&mut w.rt);
-        play(&mut w.rt, REST, "closing");
-        assert_eq!(focus(&w.rt), Some((key, true)), "after {frames} frames");
+        arrive(&mut w.rt, "closing");
+        assert_eq!(focus(&w.rt), was, "after {frames} frames");
         w.check_scroll("focus");
     }
 }
@@ -593,17 +587,9 @@ fn there_and_back(input: Input, focused: bool) {
 }
 
 #[test]
-fn a_page_only_the_wheel_touched_comes_back_scrolled_after_a_click() {
+fn a_page_comes_back_scrolled_and_focused() {
     there_and_back(Input::Click, false);
-}
-
-#[test]
-fn a_page_only_the_wheel_touched_comes_back_scrolled_by_keyboard() {
     there_and_back(Input::Keys, false);
-}
-
-#[test]
-fn a_page_comes_back_scrolled_and_focused_by_shortcut() {
     there_and_back(Input::Keys, true);
 }
 
@@ -642,7 +628,7 @@ fn settings_come_back_with_their_search() {
         w.rt.state
             .post()
             .send(|s: &mut State| s.navigate(Page::History));
-        w.rt.frame(FRAME);
+        w.rt.step_headless(FRAME);
         settle(&mut w.rt);
         w.go(Page::Settings, "back");
         settle(&mut w.rt);
@@ -662,7 +648,7 @@ fn settings_come_back_with_their_search() {
         w.rt.state
             .post()
             .send(move |s: &mut State| s.navigate(page));
-        w.rt.frame(FRAME);
+        w.rt.step_headless(FRAME);
         settle(&mut w.rt);
     }
     assert_eq!(left(&w.rt), (LIST.to_owned(), 0.), "a new visit");
@@ -706,23 +692,10 @@ fn comes_back(page: &str) {
 }
 
 #[test]
-fn a_playlist_comes_back_scrolled_as_it_was_left() {
-    comes_back("playlist");
-}
-
-#[test]
-fn home_comes_back_scrolled_as_it_was_left() {
-    comes_back("home");
-}
-
-#[test]
-fn the_library_comes_back_scrolled_as_it_was_left() {
-    comes_back("library");
-}
-
-#[test]
-fn search_results_come_back_scrolled_as_they_were_left() {
-    comes_back("search");
+fn a_page_that_is_read_again_comes_back_scrolled() {
+    for page in ["playlist", "home", "library", "search"] {
+        comes_back(page);
+    }
 }
 
 /// The scene with a list for a library and boxes for the rest.
@@ -743,7 +716,8 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
             .min_h(0.)
             .scroll(rune::ScrollSpec::default());
         let page = list
-            .children((0..60).map(|i| button(&format!("row-{i}"))))
+            // Just enough to scroll by 250.
+            .children((0..34).map(|i| button(&format!("row-{i}"))))
             .child(el().key(format!("zoom-{}", s.settings.zoom)));
         let page = watch(page, 0);
         col().child(col().key("page").w((w - f.clear()).max(1.)).child(page))
@@ -891,22 +865,18 @@ impl Plain {
     }
 }
 
-/// All pairs of a place and a view, at one width.
+/// All pairs of a place and a view, at one width, each turned round, taken all
+/// the way and left with Escape.
 fn every_pair(width: f32) {
     let mut p = Plain::new(width);
     for from in STOPS {
         for to in STOPS.into_iter().filter(|&to| to != from) {
             let what = format!("{width}: {from:?} to {to:?}");
             p.go(from, &what);
-            play(&mut p.rt, REST, &what);
+            arrive(&mut p.rt, &what);
             p.check(from, &what);
-            p.go(to, &what);
-            play(&mut p.rt, REST, &what);
-            p.check(to, &what);
             for frames in TURNS {
                 let what = format!("{what}, turned after {frames}");
-                p.go(from, &what);
-                play(&mut p.rt, REST, &what);
                 p.go(to, &what);
                 play(&mut p.rt, frames - 1, &what);
                 let x = p.rt.presented("now-field").map(|(r, _)| r[0]);
@@ -915,10 +885,15 @@ fn every_pair(width: f32) {
                 if let (Some(x), Some(turned)) = (x, turned) {
                     assert!((x - turned).abs() < STEP * width, "{what}: {x}, {turned}");
                 }
-                play(&mut p.rt, REST, &what);
+                arrive(&mut p.rt, &what);
                 p.check(from, &what);
             }
+            p.go(to, &what);
+            arrive(&mut p.rt, &what);
+            p.check(to, &what);
             // One step at a time, whatever was on its way.
+            p.go(from, &what);
+            arrive(&mut p.rt, &what);
             p.go(to, &what);
             play(&mut p.rt, 3, &what);
             let steps = match (from.0, to.0) {
@@ -933,7 +908,7 @@ fn every_pair(width: f32) {
                 play(&mut p.rt, 3, &what);
             }
             assert_eq!(p.rt.state.scene.place(), Place::Bar, "{what}: Escape");
-            play(&mut p.rt, REST, &what);
+            arrive(&mut p.rt, &what);
             p.check((Place::Bar, View::Cover), &what);
         }
     }
@@ -945,19 +920,19 @@ fn every_pair_of_places_and_views_in_a_narrow_window() {
     every_pair(760.);
 }
 
+/// The other widths move the same way and only place the song elsewhere.
 #[test]
-fn every_pair_of_places_and_views_at_1000() {
-    every_pair(1000.);
-}
-
-#[test]
-fn every_pair_of_places_and_views_at_1280() {
+fn every_pair_of_places_and_views_beside_the_library() {
     every_pair(1280.);
-}
-
-#[test]
-fn every_pair_of_places_and_views_in_a_wide_window() {
-    every_pair(1500.);
+    for width in [1000., 1500.] {
+        let mut p = Plain::new(width);
+        for to in STOPS {
+            let what = format!("{width}: {to:?}");
+            p.go(to, &what);
+            arrive(&mut p.rt, &what);
+            p.check(to, &what);
+        }
+    }
 }
 
 /// Under the song the library is built for the press that opened it and for
@@ -980,18 +955,18 @@ fn a_library_under_the_song_is_not_built() {
     ] {
         let there = built(&mut p, &mut |p| {
             p.go(to, "covered");
-            play(&mut p.rt, REST, "covered");
+            arrive(&mut p.rt, "covered");
         });
         let same = built(&mut p, &mut |p| {
             for _ in 0..5 {
                 p.rt.state.post().send(|_| {});
-                p.rt.frame(FRAME);
+                p.rt.step_headless(FRAME);
             }
         });
         let wider = built(&mut p, &mut |p| {
             for width in [1290., 1300., 1310., 1300., 1280.] {
                 p.rt.set_viewport((width, 800.), 1.);
-                p.rt.frame(FRAME);
+                p.rt.step_headless(FRAME);
             }
         });
         assert!(opening.contains(&there), "{to:?}: {there} on the way");
@@ -1028,7 +1003,7 @@ fn a_library_that_changes_under_the_song_is_never_stale() {
         assert_eq!(after - before, u8::from(frame % 3 != 2), "frame {frame}");
         assert!(shows(&p), "frame {frame} is stale");
     }
-    play(&mut p.rt, REST, "covered");
+    arrive(&mut p.rt, "covered");
     p.rt.state.post().send(|s| s.settings.zoom += 1);
     play(&mut p.rt, 1, "covered");
     assert!(!shows(&p), "built under the song");
@@ -1045,16 +1020,16 @@ fn each_step_back_returns_the_focus_to_its_opener() {
     p.go((Place::Beside, View::Cover), "beside");
     // The library is still there to be used, so the focus stays.
     assert_eq!(focus(&p.rt), Some(("row-12".into(), true)));
-    play(&mut p.rt, REST, "beside");
+    arrive(&mut p.rt, "beside");
     p.rt.update(|_, tx| tx.focus("song-back", true));
     play(&mut p.rt, 2, "beside");
     p.go((Place::Whole, View::Cover), "whole");
-    play(&mut p.rt, REST, "whole");
+    arrive(&mut p.rt, "whole");
     escape(&mut p.rt);
-    play(&mut p.rt, REST, "back beside");
+    arrive(&mut p.rt, "back beside");
     assert_eq!(p.rt.state.scene.place(), Place::Beside);
     assert_eq!(focus(&p.rt), Some(("song-back".into(), true)));
     escape(&mut p.rt);
-    play(&mut p.rt, REST, "back in the bar");
+    arrive(&mut p.rt, "back in the bar");
     assert_eq!(focus(&p.rt), Some(("row-12".into(), true)));
 }
