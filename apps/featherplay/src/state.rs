@@ -310,6 +310,8 @@ impl State {
     fn poll_notice(&mut self, tx: &mut rune::Tx) -> bool {
         const NOTICE: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"notice  "));
         if self.toast.is_none() {
+            // However it went, nothing is left to wait for.
+            tx.cancel_wake(NOTICE);
             return false;
         }
         if self.notice_hold.hover
@@ -1623,6 +1625,34 @@ fn a_notice_counts_its_time_in_frames_even_after_an_idle_hour() {
     rt.frame(0.);
     rt.frame(4.9);
     assert!(rt.find("notice").is_some(), "left early");
+    rt.frame(0.2);
+    assert!(rt.state.toast.is_none(), "outlived its five seconds");
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_dismissed_notice_leaves_no_wake_behind() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    let s = crate::probe::start("still-home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(1.);
+    assert_eq!(rt.wake_deadline(), None, "awake before the notice");
+    rt.update(|s, _| s.notice("Saved"));
+    rt.frame(0.5);
+    assert!(rt.wake_deadline().is_some(), "nothing ends the notice");
+    rt.click("dismiss-notice");
+    // Well inside the five seconds, but past the delay of any tip.
+    rt.frame(1.);
+    rt.frame(1.);
+    assert!(rt.state.toast.is_none());
+    assert_eq!(rt.wake_deadline(), None, "awake for a notice that is gone");
+    // The next one still gets its own five seconds. The pointer would hold it.
+    rt.pointer_move(4., 4.);
+    rt.update(|s, _| s.notice("Saved again"));
+    rt.frame(0.);
+    rt.frame(4.9);
+    assert!(rt.state.toast.is_some(), "left early");
     rt.frame(0.2);
     assert!(rt.state.toast.is_none(), "outlived its five seconds");
 }
