@@ -7,6 +7,8 @@
 # nothing else runs beside it either. One run, no separate step; the rest stay parallel.
 [test-groups]
 serial-perf = { max-threads = 1 }
+# With a dozen of these at once Windows handed one the software adapter, which they refuse.
+glass = { max-threads = 4 }
 
 # Keep the 4K runs isolated. Each starts a controller, decodes demo media and
 # steps the headless Rune window on a virtual clock.
@@ -15,9 +17,14 @@ filter = 'package(featherplay) & test(/^probe::ceilings::/)'
 test-group = 'serial-perf'
 threads-required = 'num-test-threads'
 
+[[profile.default.overrides]]
+filter = 'package(featherplay) & test(/^probe::glass::gpu::/)'
+test-group = 'glass'
+
 # The default profile includes both sets. Use this profile to run only functional tests.
+# The glass tests fail without a hardware GPU, which hosted runners do not have.
 [profile.ci]
-default-filter = 'not (package(featherplay) & test(/^probe::ceilings::/))'
+default-filter = 'not (package(featherplay) & test(/^probe::(ceilings|glass::gpu)::/))'
 
 # `cargo nextest run -p featherplay --features probe --profile ceilings`
 [profile.ceilings]

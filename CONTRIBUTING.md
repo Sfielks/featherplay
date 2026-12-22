@@ -242,6 +242,19 @@ role and translated label. Scope a repeated label to a stable key, such as `play
 Advance frames while waiting for the controller and decoder, which use wall time.
 Fail with the page, focus and player state if the deadline expires.
 
+To check what a transition really draws, use `apps/featherplay/src/probe/glass.rs`. It
+steps the window frame by frame offscreen and reads back the pixels, with frosted glass
+on. These tests need a hardware GPU. On any other adapter they fail with `NOT RUN`, and
+the `ci` profile leaves them out. Faults that are known but not fixed yet are ignored by
+default. Run them with
+
+```
+cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(/^probe::glass::gpu::/)'
+```
+
+Set `FEATHERPLAY_TEST_SHOTS` to an existing folder to keep the first, worst and last frame
+of each journey and a list of what every frame drew.
+
 ### Linux tests
 
 CI runs on Ubuntu x86_64 and aarch64. Install the [Linux packages](#linux) above and

@@ -108,6 +108,10 @@ pub(crate) fn bar(s: &State, mut bar: El, material: WindowBackdrop) -> El {
     } else {
         if underlap(s) > 0. {
             bar = bar.backdrop_blur(SIGMA);
+            #[cfg(all(test, feature = "probe"))]
+            if crate::probe::glass::without_blur() {
+                bar = bar.backdrop_blur(0.);
+            }
         }
         Color::srgba(if t.dark { 0x1414189e } else { 0xf9f9fbad })
     };

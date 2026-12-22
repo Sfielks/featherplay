@@ -314,6 +314,8 @@ pub(crate) fn run() -> Result<(), String> {
 #[cfg(test)]
 mod ceilings;
 #[cfg(test)]
+pub(crate) mod glass;
+#[cfg(test)]
 mod glide;
 #[cfg(test)]
 mod input_regressions;
