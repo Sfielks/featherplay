@@ -227,19 +227,17 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         page = page.child(find(s, width));
     }
     if b.order.shown.as_ref().is_some_and(Vec::is_empty) {
-        {
-            let message = if data.podcast {
-                tr!("No episodes match “{}”", plain(&b.order.find.text))
-            } else {
-                tr!("No songs match “{}”", plain(&b.order.find.text))
-            };
-            return page.child(
-                body(t, &message)
-                    .color(t.dim)
-                    .mt(8.)
-                    .help_when_truncated(&message),
-            );
-        }
+        let message = if data.podcast {
+            tr!("No episodes match “{}”", plain(&b.order.find.text))
+        } else {
+            tr!("No songs match “{}”", plain(&b.order.find.text))
+        };
+        return page.child(
+            body(t, &message)
+                .color(t.dim)
+                .mt(8.)
+                .help_when_truncated(&message),
+        );
     }
     for (i, g) in data.groups.iter().enumerate() {
         let n = b
