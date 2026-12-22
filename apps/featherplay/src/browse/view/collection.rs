@@ -1,11 +1,12 @@
-//! Playlist and album detail pages share the scrolling cover and action row.
+//! A stationary head beside the list, or a short head above it on narrow pages.
 use std::time::Duration;
 
 use featherplay_core::{text::plain, trn};
-use rune::{Color, El, Family, TextStyle, col, el, icon, row};
+use rune::{Color, El, Family, TextStyle, Tx, col, el, icon, row};
 
 use super::{Action, Detail, Pick, State, Toggle, playlist, toggle_saved};
 use crate::album_actions;
+use crate::ui::parts::{Glyph, Say, list};
 use crate::ui::{Icon, Theme, face, line, muted, target, title};
 
 impl crate::browse::Browse {
@@ -23,16 +24,105 @@ impl crate::browse::Browse {
     }
 }
 
-fn cover_size(width: f32, gutter: f32) -> (f32, bool) {
-    let wide = if width + 2. * gutter >= 900. {
-        232.
-    } else {
-        200.
-    };
-    if width - wide - 32. < 300. {
-        ((width / 3.).floor().clamp(128., 160.), true)
-    } else {
-        (wide, false)
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub side: f32,
+    pub gap: f32,
+    pub list: f32,
+    pub stacked: bool,
+}
+
+impl Layout {
+    pub fn new(width: f32, height: f32) -> Self {
+        let stacked = width < 656.;
+        let gap = if width >= 1000. {
+            40.
+        } else if width >= 760. {
+            32.
+        } else {
+            28.
+        };
+        let side = if stacked {
+            (width * 0.26).clamp(72., 112.)
+        } else {
+            let ideal = if width < 850. {
+                (width * 0.29).clamp(216., 220.)
+            } else {
+                (width * 0.35).min(440.)
+            };
+            ideal.min((height - 420.).max(216.)).floor()
+        };
+        Self {
+            side,
+            gap,
+            list: if stacked { width } else { width - side - gap },
+            stacked,
+        }
+    }
+
+    pub(super) fn head(self, cover: El, info: El, actions: El) -> El {
+        let text = info
+            .key("header-info")
+            .min_w(0.)
+            .child(actions.mt(if self.stacked { 8. } else { 16. }));
+        let cover = cover.key("header-cover");
+        if self.stacked {
+            row()
+                .w_full()
+                .gap(16.)
+                .center_y()
+                .child(cover)
+                .child(text.grow(1.))
+        } else {
+            col()
+                .w(self.side)
+                .gap(16.)
+                .child(cover)
+                .child(text.w_full())
+        }
+    }
+
+    pub(super) fn info(self, s: &State, kind: &str, name: &str, by: &str) -> El {
+        let t = &s.theme;
+        let (font, leading) = if self.stacked {
+            (20., 26.)
+        } else if self.side >= 320. {
+            (30., 36.)
+        } else {
+            (24., 30.)
+        };
+        let mut info = col()
+            .gap(4.)
+            .child(muted(t, kind).w_full().help_when_truncated(kind))
+            .child(
+                title(t, name, font)
+                    .font(
+                        TextStyle::new(font, 800.)
+                            .family(Family::Named("Manrope"))
+                            .lh(leading)
+                            .tracking(-0.02 * font),
+                    )
+                    .role("heading")
+                    .label(name)
+                    .max_lines(2)
+                    .wrap_anywhere()
+                    .w_full()
+                    .help_when_truncated(name),
+            );
+        if !by.is_empty() {
+            info = info.child(
+                line(&plain(by), 14., 600., t.text)
+                    .h(20.)
+                    .w_full()
+                    .help_when_truncated(by),
+            );
+        }
+        if let Some((kind, id)) = &s.browse.content.stats
+            && let Some(stats) = crate::stats::counts_line(s, *kind, id)
+        {
+            info = info.child(muted(t, &stats).w_full().help_when_truncated(&stats));
+        }
+        info
     }
 }
 
@@ -50,53 +140,17 @@ fn duration(total: Duration) -> String {
     }
 }
 
-const WASH_HEIGHT: f32 = 420.;
-
-pub(super) fn below_bar(tint: Color) -> Color {
-    tint.alpha(tint.a * WASH_HEIGHT / (WASH_HEIGHT + crate::chrome::HEIGHT))
-}
-
 fn liked_colour(t: &Theme) -> Color {
     Color::srgb(if t.dark { 0xff3b55 } else { 0xcc1036 })
 }
 
-pub(super) fn tint(s: &State) -> Option<Color> {
-    let t = &s.theme;
-    if t.high_contrast {
-        None
-    } else if crate::browse::showing_liked(s) {
-        Some(liked_colour(t).alpha(if t.dark { 0.3 } else { 0.15 }))
-    } else {
-        let cover = s.browse.content.cover.as_deref()?;
-        crate::art::dominant_for(s, cover).map(|c| t.cover_wash(c))
-    }
-}
-
-pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
+pub(super) fn header(s: &State, layout: Layout) -> El {
     let t = &s.theme;
     let b = &s.browse;
     let data = &b.content;
-    let (size, stacked) = cover_size(width, gutter);
+    let size = layout.side;
     let liked = crate::browse::showing_liked(s);
     let brand = liked_colour(t);
-    let mut head = if stacked {
-        col().gap(24.)
-    } else {
-        row().gap(32.)
-    }
-    .w_full();
-    // A decoded cover inserts the wash before both siblings. Their keys keep
-    // the buttons on the same paths: Rune looks a waiting press up by path
-    // after that commit, and would drop it.
-    if let Some(tint) = tint(s) {
-        head = head.child(
-            el().key("header-wash")
-                .absolute(-gutter, -32.)
-                .size(width + 2. * gutter, WASH_HEIGHT)
-                .gradient(below_bar(tint), tint.alpha(0.))
-                .a11y_hidden(),
-        );
-    }
     let cover = if liked {
         let tile = row().size(size, size).center();
         let (tile, ink) = if t.high_contrast {
@@ -114,11 +168,7 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
     } else {
         s.image(data.cover.as_deref(), size)
     };
-    head = head.child(cover.key("header-cover").radius(10.).shadow(
-        8.,
-        24.,
-        Color::BLACK.alpha(if t.dark { 0.6 } else { 0.2 }),
-    ));
+    let cover = cover.radius(if size > 300. { 16. } else { 8. });
     let album = matches!(b.detail, Some(Detail::Album(_)));
     let mut kind = s.tr(if data.podcast {
         "Podcast"
@@ -142,56 +192,13 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
     } else {
         plain(&data.title).into_owned()
     };
-    let font = if stacked { 32. } else { 48. };
-    let text_width = if stacked { width } else { width - size - 32. };
-    let mut info = col().key("header-info").w(text_width).min_w(0.);
-    if !stacked {
-        info = info.min_h(size).justify_end();
-    }
-    info = info.child(line(&kind, 12., 600., t.dim).h(20.)).child(
-        title(t, &name, font)
-            .font(
-                TextStyle::new(font, 800.)
-                    .family(Family::Named("Manrope"))
-                    .lh(if stacked { 40. } else { 56. })
-                    .tracking(-0.02 * font),
-            )
-            .mb(if stacked { 0. } else { -4. })
-            .max_lines(if stacked { 2 } else { 1 })
-            .wrap_anywhere()
-            .w_full()
-            .help_when_truncated(&name),
-    );
-    if !by.is_empty() && !liked {
-        info = info.child(
-            line(&plain(by), 16., 600., t.text)
-                .h(26.)
-                .help_when_truncated(by),
-        );
-    }
+    let info = layout.info(s, &kind, &name, if liked { "" } else { by });
     let n = data.groups.first().map_or(0, |g| g.rows.len());
-    if n > 0 {
-        let mut meta = if data.podcast {
-            trn!("{n} episode" | "{n} episodes" % n)
-        } else {
-            trn!("{n} song" | "{n} songs" % n)
-        };
-        if !data.length.is_zero() {
-            meta.push_str(", ");
-            meta.push_str(&duration(data.length));
-        }
-        info = info.child(
-            line(&meta, 14., 400., t.dim)
-                .h(20.)
-                .help_when_truncated(&meta),
-        );
-    }
-    if let Some((kind, id)) = &data.stats
-        && let Some(stats) = crate::stats::counts_line(s, *kind, id)
-    {
-        info = info.child(muted(t, &stats).help_when_truncated(&stats));
-    }
-    let mut actions = row().gap(8.).center_y().w_full().flex_wrap();
+    let mut actions = row()
+        .gap(if size < 320. { 4. } else { 8. })
+        .center_y()
+        .w_full()
+        .flex_wrap();
     if n > 0 {
         let first = Pick {
             generation: b.generation,
@@ -207,9 +214,19 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
         );
         if !data.podcast {
             actions = actions.child(
-                pill(t, "browse-shuffle", &s.tr("Shuffle"), Icon::Shuffle, false)
-                    .disabled(!enabled)
-                    .on_press(move |s: &mut State| first.activate(s, Action::Shuffle)),
+                (if size >= 320. {
+                    pill(t, "browse-shuffle", &s.tr("Shuffle"), Icon::Shuffle, false)
+                } else {
+                    list::tool(
+                        &s.look,
+                        Say::new("browse-shuffle", &s.tr("Shuffle")),
+                        Glyph::Shuffle,
+                        None,
+                        false,
+                    )
+                })
+                .disabled(!enabled)
+                .on_press(move |s: &mut State| first.activate(s, Action::Shuffle)),
             );
         }
     }
@@ -222,7 +239,59 @@ pub(super) fn header(s: &State, width: f32, gutter: f32) -> El {
     if playlist(s).is_some() {
         actions = actions.child(crate::playlists::toolbar(s));
     }
-    head.child(info.child(actions.mt(if stacked { 16. } else { 24. })))
+    layout.head(cover, info, actions)
+}
+
+pub(super) fn tools(s: &State, width: f32) -> El {
+    let b = &s.browse;
+    let data = &b.content;
+    let n = data.groups.first().map_or(0, |g| g.rows.len());
+    let count = if data.podcast {
+        trn!("{n} episode" | "{n} episodes" % n)
+    } else {
+        trn!("{n} song" | "{n} songs" % n)
+    };
+    let mut bar = row().w_full().h(52.).center_y().gap(8.);
+    let playlist = data.list_id().is_some() && n > 0;
+    if playlist && b.order.finding {
+        return bar.child(super::find(s, width));
+    }
+    bar = bar.child(
+        line(&count, 14., 650., s.theme.text)
+            .shrink()
+            .min_w(0.)
+            .help_when_truncated(&count),
+    );
+    if !data.length.is_zero() && width > 340. {
+        let time = duration(data.length);
+        bar = bar.child(
+            muted(&s.theme, &time)
+                .min_w(0.)
+                .shrink()
+                .help_when_truncated(&time),
+        );
+    }
+    bar = bar.child(el().grow(1.));
+    if playlist {
+        let name = s.tr(if data.podcast {
+            "Find an episode"
+        } else {
+            "Find in playlist"
+        });
+        let find = list::tool(
+            &s.look,
+            Say::new("playlist-find", &name).hint("Ctrl+F"),
+            Glyph::Search,
+            None,
+            false,
+        )
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            super::super::open_find(s);
+            tx.focus("browse-find", false);
+        });
+        bar = bar.child(find).child(super::sort::button(s, width));
+    }
+    bar
 }
 
 pub(super) fn pill(t: &Theme, id: &str, label: &str, glyph: Icon, solid: bool) -> El {

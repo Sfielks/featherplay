@@ -123,7 +123,7 @@ impl Coming {
 }
 
 pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
-    let library = s.library() == Page::Library;
+    let library = matches!(s.library(), Page::Library | Page::List | Page::Search);
     let b = &s.browse;
     let empty = b.task.is_some() && empty_groups(s);
     let waits: [bool; 4] = std::array::from_fn(|i| {

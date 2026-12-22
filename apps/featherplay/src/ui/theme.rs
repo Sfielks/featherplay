@@ -146,20 +146,6 @@ impl Theme {
         if self.tooltips { label } else { "" }
     }
 
-    pub(crate) fn cover_wash(&self, colour: Color) -> Color {
-        let [_, a, b, _] = colour.to_oklab();
-        let (lightness, cap, alpha) = if self.dark {
-            (0.42, 0.12, 0.55)
-        } else {
-            (0.8, 0.09, 0.36)
-        };
-        if a.hypot(b) < 0.03 {
-            Color::from_oklab_mapped([lightness, 0., 0., alpha])
-        } else {
-            Theme::tone(colour, lightness, cap).alpha(alpha)
-        }
-    }
-
     /// The artwork worker supplies a dominant sRGB colour. Late artwork
     /// must never override a fixed swatch or a high-contrast palette.
     pub(crate) fn tone(color: Color, l: f32, cap: f32) -> Color {

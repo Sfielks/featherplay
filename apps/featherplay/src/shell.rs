@@ -491,15 +491,10 @@ fn library(
                     .absolute(0., 0.)
                     .fill(s.theme.sidebar()),
             )
-            .children(
-                browse::top_wash(s, side.edge, available).map(|wash| sidebar::beside(&fold, wash)),
-            )
             .child(header.view(s));
     } else {
         view = view.children(handle);
     }
-    // A decoded cover inserts the wash before both siblings. Keep queued
-    // button presses and the list's scroll state on the same paths.
     let mut body = row().key("page-body").w_full().grow(1.).min_h(0.);
     if rail > 0. {
         body = body.child(side.inline(s, height - chrome::HEIGHT));

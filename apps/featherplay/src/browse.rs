@@ -29,7 +29,7 @@ use tokio::task::JoinHandle;
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 use data::{Content, Fill, Rows, Toggle};
-pub(crate) use view::{Room, can_find, close_sort, top_wash, view};
+pub(crate) use view::{Room, can_find, close_sort, view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -98,7 +98,6 @@ pub(crate) struct Browse {
     // rather than duplicating tracks or refetching on every chip press.
     search_tabs: Vec<(SearchFilter, Content)>,
     detail: Option<Detail>,
-    wash_opacity: std::cell::OnceCell<rune::Live<f32>>,
     // Edits and in-place Library refreshes retire row handlers but keep the viewport.
     pub(crate) visit: u64,
     generation: u64,
@@ -228,7 +227,6 @@ impl Browse {
 
     fn finish_request(&mut self) {
         self.removals.clear();
-        self.wash_opacity.take();
         self.order.gap = None;
         self.order.open = None;
         if let Some(task) = self.task.take() {
@@ -323,7 +321,7 @@ impl Visit {
             page: s.page,
             route: s.browse.request(s.page),
             explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
-            shelf: (s.page == Page::Library).then(|| Left {
+            shelf: matches!(s.page, Page::Library | Page::List).then(|| Left {
                 sort: s.browse.order.sort,
                 direction: s.browse.order.direction,
                 find: s.browse.order.find.text.to_string(),
@@ -372,7 +370,11 @@ pub(crate) fn enter(s: &mut State, page: Page) {
     b.search_tabs.clear();
     b.kept.clear();
     b.order = Order::default();
-    if let Some(left) = b.came.take().filter(|_| page == Page::Library) {
+    if let Some(left) = b
+        .came
+        .take()
+        .filter(|_| matches!(page, Page::Library | Page::List))
+    {
         b.order.sort = left.sort;
         b.order.direction = left.direction;
         b.order.finding = !left.find.is_empty();
@@ -429,7 +431,7 @@ fn select_library(s: &mut State, tab: Tab) {
 
 /// The Library's field has to be out before it can have the focus.
 pub(crate) fn open_find(s: &mut State) {
-    if s.library() == Page::Library {
+    if matches!(s.library(), Page::Library | Page::List) {
         s.browse.order.finding = true;
     }
 }
@@ -962,7 +964,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
             if library == Page::List {
                 data.apply_ratings(&s.menus);
             }
-            if library == Page::Library && b.content.groups.iter().all(|g| g.rows.len() == 0) {
+            if b.content.groups.iter().all(|g| g.rows.len() == 0) {
                 b.shelf.coming.here(0);
             }
             b.content.replace(data);
@@ -1003,6 +1005,7 @@ fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) 
         Update::Part(PlaylistPart::First(mut p)) if active => {
             catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
             s.menus.apply_confirmed_ratings(&mut p.tracks);
+            b.shelf.coming.here(0);
             b.content = Content::playlist(p);
             b.reorder();
         }

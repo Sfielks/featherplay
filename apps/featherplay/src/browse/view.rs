@@ -37,7 +37,7 @@ pub(crate) fn can_find(s: &State) -> bool {
         || (s.library() == Page::List && s.browse.content.list_id().is_some() && !empty_groups(s))
 }
 
-pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
     let b = &s.browse;
     let t = &s.theme;
     let mut page = col().w_full().grow(1.).min_h(0.);
@@ -74,7 +74,44 @@ pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32, gutter: f32) -> E
         }
         _ => {}
     }
-    page = page.child(results(s, width, gutter));
+    let layout = collection::Layout::new(width, cx.window_size().1);
+    let detail = collection_open(s);
+    let waiting = b.task.is_some() && empty_groups(s);
+    let head = detail.then(|| {
+        if waiting {
+            b.shelf.coming.place(
+                0,
+                el().size(layout.side, layout.side)
+                    .radius(10.)
+                    .fill(t.raised)
+                    .a11y_hidden(),
+            )
+        } else if b.content.title.is_empty() && b.content.groups.is_empty() {
+            el()
+        } else {
+            b.shelf.coming.cards(0, collection::header(s, layout))
+        }
+    });
+    let content = match head {
+        Some(head) if !layout.stacked => {
+            let aside = scroll("browse-head")
+                .w(layout.side)
+                .grow(0.)
+                .pt(14.)
+                .pb(s.class().foot() + 8.)
+                .child(head);
+            row()
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .items_start()
+                .gap(layout.gap)
+                .child(aside.h_full())
+                .child(results(s, layout.list, gutter, None).h_full())
+        }
+        head => results(s, width, gutter, head),
+    };
+    page = page.child(b.shelf.coming.body(content));
     if b.order.open == Some(Open::Sort) && can_find(s) {
         page = page.portal("home-popup", sort::menu(s));
     }
@@ -89,28 +126,7 @@ pub(crate) fn collection_open(s: &State) -> bool {
         )
 }
 
-fn wash_opacity(s: &State) -> &rune::Live<f32> {
-    s.browse.wash_opacity.get_or_init(|| rune::Live::new(1.))
-}
-
-// The draggable title bar sits outside the scrolling content. Fade the
-// continuation of the cover wash without rebuilding the page as it scrolls.
-pub(crate) fn top_wash(s: &State, x: f32, width: f32) -> Option<El> {
-    if !collection_open(s) {
-        return None;
-    }
-    let tint = collection::tint(s)?;
-    Some(
-        el().key("collection-wash")
-            .absolute(x, 0.)
-            .size(width, crate::chrome::HEIGHT)
-            .gradient(tint, collection::below_bar(tint))
-            .live_opacity(wash_opacity(s))
-            .a11y_hidden(),
-    )
-}
-
-fn results(s: &State, width: f32, gutter: f32) -> El {
+fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
     let b = &s.browse;
     let data = &b.content;
     let t = &s.theme;
@@ -135,16 +151,22 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
     }
     if s.library() == Page::List {
         if collection {
-            let opacity = wash_opacity(s).clone();
-            page = page.mt(-10.).pt(32.).chain_scroll_offset(move |pos| {
-                opacity.set(1. - (pos.offset[1] / crate::chrome::HEIGHT).clamp(0., 1.));
-            });
-            // Toggling off the last pick can leave a Shift-click anchor.
+            page = page.pt(14.).gap(0.);
             if playlist(s).is_some() {
                 page = page.on_background_press(crate::playlists::clear_selection);
             }
-            if !data.title.is_empty() || data.cover.is_some() || !data.groups.is_empty() {
-                page = page.child(collection::header(s, width, gutter).mb(16.));
+            if let Some(head) = head {
+                page = page.child(head.mb(16.));
+            }
+            if b.task.is_some() && empty_groups(s) {
+                let mut places = col().w_full().pt(52.).role("status").label(s.tr("Loading"));
+                for i in 0..12 {
+                    places = places.child(crate::ui::parts::list::song_place(&s.look, i));
+                }
+                return page.child(b.shelf.coming.place(0, places));
+            }
+            if !data.groups.is_empty() {
+                page = page.child(collection::tools(s, width).sticky_top(0.).fill(t.bg));
             }
         } else if let Some(Detail::Releases(d)) = &b.detail {
             page = page
@@ -223,9 +245,6 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         }
         return page;
     }
-    if data.list_id().is_some() {
-        page = page.child(find(s, width));
-    }
     if b.order.shown.as_ref().is_some_and(Vec::is_empty) {
         let message = if data.podcast {
             tr!("No episodes match “{}”", plain(&b.order.find.text))
@@ -280,7 +299,8 @@ fn results(s: &State, width: f32, gutter: f32) -> El {
         if n != 0 {
             let inset = if tracks { 8. } else { 0. };
             let span = width + 2. * inset;
-            page = page.child(rows::list(s, i, n, tracks, span).w(span).mx(-inset));
+            let rows = rows::list(s, i, n, tracks, span).w(span).mx(-inset);
+            page = page.child(b.shelf.coming.cards(0, rows));
         }
     }
     page
@@ -530,7 +550,10 @@ fn find(s: &State, width: f32) -> El {
             }
         })
         .on_edit(|s: &mut State| &mut s.browse.order.find)
-        .on_input_change(|s: &mut State, _| reorder(s))
+        .on_input_change(|s: &mut State, tx| {
+            reorder(s);
+            tx.scroll_to_instant(crate::scene::list(s), 0., 0.);
+        })
         .on_input_key(|s: &mut State, event: &KeyEvent, tx: &mut Tx| {
             if event.key != Key::Escape
                 || !event.mods.is_empty()
@@ -539,7 +562,8 @@ fn find(s: &State, width: f32) -> El {
                 return false;
             }
             if s.browse.order.find.text.is_empty() {
-                tx.blur();
+                s.browse.order.finding = false;
+                tx.focus("playlist-find", true);
             } else {
                 clear_filter(s, tx);
             }

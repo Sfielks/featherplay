@@ -496,11 +496,6 @@ pub(super) fn to_edge(fold: &Fold, el: El) -> El {
     fold.width(el, edge)
 }
 
-/// Beside it, laid out for where its edge comes to rest.
-pub(super) fn beside(fold: &Fold, el: El) -> El {
-    fold.shift(|fold| [edge(fold), 0.]).on(el)
-}
-
 /// What stands behind the picture of a row.
 pub(crate) fn ground(fill: Color) -> El {
     el().size(PICTURE, 36.).radius(18.).fill(fill)
