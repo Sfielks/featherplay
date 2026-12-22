@@ -121,7 +121,15 @@ pub(super) fn ensure(s: &mut State) {
     );
 }
 
-pub(crate) fn sidebar(s: &State, fold: &Fold, shared_scroll: bool) -> El {
+/// How many of its heights the list keeps ready past its end, and how few may
+/// be left before it builds more.
+const AHEAD: f32 = 0.5;
+const EDGE: f32 = 0.25;
+
+/// `room` is what its own list may take, or None where the page links scroll
+/// together with it.
+pub(crate) fn sidebar(s: &State, fold: &Fold, room: Option<f32>) -> El {
+    let shared_scroll = room.is_none();
     let labelled = fold.labelled();
     let fade = fold.fade();
     let mut group = col().w_full().pb(8.);
@@ -165,6 +173,13 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, shared_scroll: bool) -> El {
             .scroll_margin(24.)
     };
     if count > 0 {
+        // The list gets longer as the controls fold away. The rows it will
+        // show then are there from the start, or they would each cost a build
+        // on the way.
+        let ahead = room.filter(|_| fold.moves()).map_or(AHEAD, |room| {
+            let (short, more) = ((room - top - 8.).max(ROW), top - 8.);
+            ((more + EDGE * (short + more)) / short + 0.1).max(AHEAD)
+        });
         let look = Look {
             fold: fold.fold,
             // Only a list at rest as a rail names its covers in tips.
@@ -194,7 +209,7 @@ pub(crate) fn sidebar(s: &State, fold: &Fold, shared_scroll: bool) -> El {
                         .sidebar_entry(kind, i)
                         .map_or_else(Default::default, |(entry, _)| plain(&entry.title))
                 })
-                .virtual_overscan(0.5, 0.25),
+                .virtual_overscan(ahead, EDGE),
         );
     } else if labelled && shortcuts.refreshed[slot] {
         let empty = match kind {
@@ -778,7 +793,7 @@ fn sidebar_fetches_an_unvisited_tab_and_folds_without_losing_its_rows() {
         |s, cx| {
             let width = cx.window_size().0;
             let fold = Fold::still(s, width != WIDE);
-            col().w_full().h_full().child(sidebar(s, &fold, false))
+            col().w_full().h_full().child(sidebar(s, &fold, Some(400.)))
         },
         (WIDE, 234.),
         Env::new(true, 1.),

@@ -339,6 +339,10 @@ impl<'a> Fold<'a> {
         labels(self.now.fold) > 0.
     }
 
+    pub fn moves(&self) -> bool {
+        self.moves
+    }
+
     /// Whether it has come to rest as a rail.
     pub fn railed(&self) -> bool {
         self.now.fold == 1. && self.fold == 1.
@@ -525,7 +529,8 @@ fn navigation(s: &State, fold: &Fold, height: f32, foot: f32) -> El {
     };
     // Keep Settings and the account reachable at large text scales. Put
     // the links in their own scroller only if the fixed stack cannot fit.
-    let tight = height - foot < primary + 124. + if labelled { 140. } else { 56. };
+    let room = height - foot - primary - 124.;
+    let tight = room < if labelled { 140. } else { 56. };
     let mut links = if tight {
         ui::scroll("sidebar-pages").w_full()
     } else {
@@ -543,7 +548,7 @@ fn navigation(s: &State, fold: &Fold, height: f32, foot: f32) -> El {
         s,
         nav("liked-songs", "Liked songs", Icon::Like, Page::List),
     ));
-    let shortcuts = home::sidebar(s, fold, tight);
+    let shortcuts = home::sidebar(s, fold, (!tight).then_some(room));
     items = if tight {
         items.child(links.child(shortcuts))
     } else {
