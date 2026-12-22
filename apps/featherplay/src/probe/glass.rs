@@ -103,7 +103,9 @@ impl Rig {
             if !art::perf_ready(self.stepper.state()) {
                 std::thread::park_timeout(Duration::from_millis(2));
                 still = 0;
-            } else if self.stepper.runtime().stats.commits == before {
+            } else if self.stepper.runtime().stats.commits == before
+                && !crate::probe::travels(self.stepper.state())
+            {
                 still += 1;
             } else {
                 still = 0;

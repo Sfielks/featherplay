@@ -66,7 +66,7 @@ fn settle(rt: &mut Runtime<State>) {
         if !art::perf_ready(&rt.state) {
             std::thread::park_timeout(Duration::from_millis(1));
             still = 0;
-        } else if rt.stats.commits == before {
+        } else if rt.stats.commits == before && !rt.state.scene.moving() {
             still += 1;
         } else {
             still = 0;
@@ -79,7 +79,7 @@ fn song(rt: &Runtime<State>) -> f32 {
     rt.elements()
         .iter()
         .find(|e| e.key.as_deref() == Some("now-field"))
-        .map_or(0., |e| e.layer_opacity)
+        .map_or(0., |e| e.opacity * e.layer_opacity)
 }
 
 /// What has to hold in every frame, whatever is on its way.
@@ -124,7 +124,7 @@ fn audit(rt: &Runtime<State>, what: &str) {
             place == Place::Bar,
             "{what}: the song's input at {place:?}"
         );
-        assert!(!hidden || song.layer_opacity == 1., "{what}: hidden early");
+        assert!(!hidden || song.opacity == 1., "{what}: hidden early");
     } else {
         assert!(place == Place::Bar && !hidden, "{what}: nothing is shown");
     }
@@ -974,9 +974,9 @@ fn a_library_under_the_song_is_not_built() {
     };
     for (to, opening, commits, resized) in [
         ((Place::Whole, View::Cover), 1..=2, 0, 0),
-        ((Place::Beside, View::Cover), 10..=99, 5, 5),
+        ((Place::Beside, View::Cover), 1..=4, 5, 5),
         ((Place::Whole, View::Lyrics), 1..=2, 0, 0),
-        ((Place::Bar, View::Cover), 10..=99, 5, 5),
+        ((Place::Bar, View::Cover), 1..=4, 5, 5),
     ] {
         let there = built(&mut p, &mut |p| {
             p.go(to, "covered");

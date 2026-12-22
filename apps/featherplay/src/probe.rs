@@ -331,6 +331,12 @@ pub(crate) fn run() -> Result<(), String> {
     tooling::try_headless(app, args).map_err(|e| e.message())
 }
 
+/// Whether something is on its way. No commit says so.
+#[cfg(test)]
+pub(crate) fn travels(s: &State) -> bool {
+    s.scene.moving()
+}
+
 #[cfg(test)]
 mod ceilings;
 #[cfg(test)]

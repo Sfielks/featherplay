@@ -10,6 +10,7 @@ use featherplay_core::text::plain;
 use rune::{Color, Cx, El, Family, TextStyle, col, el, row};
 
 use super::{artists, dislike_action, like_action};
+use crate::scene::{At, Frame, PANEL, seen};
 use crate::ui::{Icon, Theme, face, line, motion, scroll, target, title};
 use crate::{State, art, browse, lyrics, menus};
 
@@ -148,20 +149,30 @@ pub(crate) fn transport_button(t: &Theme, id: &str, label: &str, icon: Icon, act
     }
 }
 
-fn artwork(s: &State, size: f32, visual: f32, radius: f32) -> El {
+/// The cover at one size, scaled with both shadow casters to where it is.
+fn artwork(s: &State, f: &Frame, size: f32, moves: bool, pose: impl Pose) -> El {
     let t = &s.theme;
-    let radius = radius * size / visual;
-    let tile = s
-        .playing_cover(s.current(), size)
-        .key("now-cover")
-        .radius(radius);
-    // Scale both shadow casters with the cached tile. Only the spacer and
-    // corners need to follow the changing size on every frame.
-    let mut art = el()
-        .size(size, size)
-        .absolute(0., 0.)
-        .origin(0., 0.)
-        .scale(visual / size);
+    let end = pose(&f.end());
+    let [x, y, edge] = end.cover;
+    let radius = end.radius * size / edge;
+    // Its corners take another share of it on the way to the lyrics, and only
+    // a scale changes them without a view. This one is undone by the size.
+    let round = move |p: &Placed| p.radius * size / (p.cover[2] * radius);
+    let shape = |el: El| {
+        let el = el.absolute(0., 0.).size(size, size).radius(radius);
+        if moves {
+            el.live_rect(&f.follow(move |at| {
+                let edge = size / round(&pose(at));
+                [0., 0., edge, edge]
+            }))
+        } else {
+            el
+        }
+    };
+    let tile = shape(s.playing_cover(s.current(), size).key("now-cover"));
+    let rim = shape(el().border(1., t.overlay(0.078, 0.102)));
+    let mut face = el().absolute(0., 0.).size(size, size).origin(0., 0.);
+    let mut art = el().absolute(0., 0.).size(size, size).origin(0., 0.);
     if !t.high_contrast {
         let shadow = |inset: f32, offset, blur, color| {
             let edge = size - 2. * inset;
@@ -185,14 +196,18 @@ fn artwork(s: &State, size: f32, visual: f32, radius: f32) -> El {
                 t.accent.alpha(if t.dark { 0.33 } else { 0.22 }),
             ));
     }
-    let rim = el()
-        .absolute(0., 0.)
-        .size(size, size)
-        .radius(radius)
-        .border(1., t.overlay(0.078, 0.102));
-    el().key("now-artwork")
-        .size(visual, visual)
-        .child(art.child(tile.absolute(0., 0.)).child(rim))
+    let mut frame = el().key("now-artwork").absolute(x, y).size(edge, edge);
+    if moves {
+        face = face.live_scale(&f.follow(move |at| round(&pose(at))));
+        art = art.live_scale(&f.follow(move |at| pose(at).cover[2] / size));
+        frame = frame.live_rect(&f.follow(move |at| {
+            let [x, y, edge] = pose(at).cover;
+            [x, y, edge, edge]
+        }));
+    } else {
+        art = art.scale(edge / size);
+    }
+    frame.child(art.child(face.child(tile).child(rim)))
 }
 
 // Keep the cover's hue in the caption and its buttons. The field caps
@@ -317,6 +332,23 @@ fn album_line(s: &State, t: &Theme, album: &AlbumRef, song: &str) -> El {
     row
 }
 
+/// Where the parts of the song are for one position of its movements.
+struct Placed {
+    /// Its left, its top and its edge.
+    cover: [f32; 3],
+    radius: f32,
+    text: [f32; 2],
+    font: f32,
+    /// In the caption: the buttons, and the tops of the artist and the album.
+    buttons: [f32; 2],
+    artist: f32,
+    album: f32,
+    lines: [f32; 2],
+}
+
+trait Pose: Fn(&At) -> Placed + Copy + 'static {}
+impl<T: Fn(&At) -> Placed + Copy + 'static> Pose for T {}
+
 struct LyricsLayout {
     stack: bool,
     art: [f32; 3],
@@ -328,7 +360,7 @@ struct LyricsLayout {
 // Coordinates relative to the cover view, which starts 64 or 72 points
 // down the window and leaves 24 points clear above the player bar.
 fn lyrics_layout(
-    s: &State,
+    title_bar: bool,
     window: f32,
     width: f32,
     height: f32,
@@ -342,7 +374,7 @@ fn lyrics_layout(
     } else {
         40.
     };
-    let top = if s.settings.system_title_bar { 0. } else { -8. };
+    let top = if title_bar { 0. } else { -8. };
     let bottom = height + 24.;
     if settled < 800. {
         let small = settled < 560.;
@@ -365,7 +397,6 @@ fn lyrics_layout(
         };
     }
 
-    let panel = crate::scene::PANEL;
     // Reserve two title lines and both credits. Grow the sleeve beyond
     // one fifth of the stage only once the lyrics have 576 points.
     const GAP: f32 = 64.;
@@ -381,10 +412,10 @@ fn lyrics_layout(
     // Wrap text at the destination width throughout the drawer slide.
     // On very wide screens Up next fits in the margin without moving
     // either column.
-    let card = ((window - width) / panel).clamp(0., 1.);
-    let edge = sleeve(window) + (sleeve(window - panel) - sleeve(window)) * card;
+    let card = ((window - width) / PANEL).clamp(0., 1.);
+    let edge = sleeve(window) + (sleeve(window - PANEL) - sleeve(window)) * card;
     let lines_w = (settled - 2. * pad - sleeve(settled) - GAP).min(720.);
-    let push = (440. + GAP + 720. + 3. * panel - window).clamp(0., panel);
+    let push = (440. + GAP + 720. + 3. * PANEL - window).clamp(0., PANEL);
     let x = ((window - push * card - edge - GAP - lines_w) / 2.).max(pad);
     // At 150% zoom on a 600-point window, even the minimum sleeve can
     // push the album link below the player. Tighten the three vertical
@@ -401,7 +432,9 @@ fn lyrics_layout(
     }
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyrics_k: f32) -> El {
+/// It is laid out for where the cover and the words come to rest, and shifted
+/// and scaled from there on the way.
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, f: &Frame, height: f32) -> El {
     const REST: f32 = 16. + 8. + 22. + 20.;
     let track = s.current();
     let t = &caption_theme(s);
@@ -413,15 +446,96 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyric
     } else {
         0.
     };
-    let compact = (height - REST - extra - 2. * 44.).min(width - 80.) < 360.;
+    let words = f.lyrics();
+    let turning = words.moving();
+    let moves = turning || f.card().moving();
+    let to_lyrics = words.open();
+    let window = cx.window_size().0;
+    let settled = window - PANEL * f.end().card;
+    let compact = (height - REST - extra - 2. * 44.).min(settled - 80.) < 360.;
     let (cover_font, cover_line) = if compact { (24., 33.) } else { (32., 44.) };
     let caption = REST + 2. * cover_line + extra;
-    let window = cx.window_size().0;
-    let (size, visual) = crate::scene::cover(s, window, (height - caption).max(160.));
-    let settled = crate::scene::layout_width(s, window);
-    let target = lyrics_layout(s, window, width, height, size, settled);
+    let edges = crate::scene::cover(window, (height - caption).max(160.));
+    // Ask for the artwork at one of its two settled sizes.
+    let size = edges[usize::from(f.card().open())];
+    let title_bar = s.settings.system_title_bar;
+    let place = move |width: f32| lyrics_layout(title_bar, window, width, height, size, settled);
+    let target = place(settled);
+    let (stack, full_font) = (target.stack, target.font);
+    let text_w = target.text[2];
+    // Three 40 px actions, 4 px gaps, 8 px overhang and 12 px of air.
+    let buttons_x = |visual: f32| visual + 8. - (3. * 40. + 2. * 4.);
+    let cover_w = if track.is_some() {
+        buttons_x(size) - 12.
+    } else {
+        size
+    };
+    let name = track.map_or_else(|| s.tr("Nothing playing").into(), Track::display_title);
+    let style = |font: f32| {
+        TextStyle::new(font, 700.)
+            .family(Family::Named("Manrope"))
+            .lh(font * 1.375)
+            .tracking(-0.02 * font)
+    };
+    // The credits follow a title that wraps in one view and not in the other.
+    let wraps = |font: f32, width: f32| {
+        let advance = rune::text::measure(&plain(&name), &[], style(font), None).0;
+        if advance > width { 2. } else { 1. }
+    };
+    let (cover_lines, full_lines) = if turning {
+        let full = if stack { 1. } else { wraps(full_font, text_w) };
+        (wraps(cover_font, cover_w), full)
+    } else {
+        (1., 1.)
+    };
+    let pose = move |at: &At| {
+        let mix = |from: f32, to: f32| from + (to - from) * at.words;
+        let width = window - PANEL * at.card;
+        let visual = edges[0] + (edges[1] - edges[0]) * at.card;
+        let target = place(width);
+        let [x, y, edge] = target.art;
+        let left = (width - visual) / 2.;
+        let top = ((height - visual - caption) / 2.).max(0.);
+        let font = mix(cover_font, target.font);
+        let line = font * 1.375;
+        let buttons_x = buttons_x(visual);
+        let artist = line * mix(cover_lines, full_lines) + mix(8., 4.);
+        Placed {
+            cover: [mix(left, x), mix(top, y), mix(visual, edge)],
+            radius: mix(20., if stack { 10. } else { 16. }),
+            text: [
+                mix(left, target.text[0]),
+                mix(top + visual + 16., target.text[1]),
+            ],
+            font,
+            buttons: if stack {
+                [
+                    mix(buttons_x, -10.),
+                    mix((cover_line - 40.) / 2., edge - 40.),
+                ]
+            } else {
+                [buttons_x, (line - 40.) / 2.]
+            },
+            artist,
+            album: artist + 22. + 2. * at.words,
+            lines: [target.lines[0], target.lines[1]],
+        }
+    };
+    let end = pose(&f.end());
+    // From where an element is laid out to where it is.
+    let shift = |el: El, part: fn(&Placed) -> [f32; 2]| {
+        if !moves {
+            return el;
+        }
+        let [x, y] = part(&end);
+        el.live_offset(&f.follow(move |at| {
+            let now = part(&pose(at));
+            [now[0] - x, now[1] - y]
+        }))
+    };
     let showing = lyrics::showing(s);
-    let scrollable = lyrics_k == 0. && (notice.is_some() || visual + caption > height);
+    let scrollable =
+        !turning && !to_lyrics && (notice.is_some() || end.cover[2] + caption > height);
     let mut page = if scrollable {
         scroll("now-playing-page")
     } else {
@@ -430,106 +544,74 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyric
     .w_full();
     // The drawer can reclaim the list as soon as the full view closes.
     // Never mount two sets of lines with the same keys and follow state.
-    if showing || (lyrics_k > 0. && !crate::queue::side_lyrics(s)) {
-        let (lines, expanded) = lyrics::stage_lines(s, cx, settled, target.lines);
-        let reveal = (2. * lyrics_k - 1.).max(0.);
-        let lines = if showing && reveal > 0. {
-            lines
-        } else {
-            lines.inert()
-        };
-        page = page.child(lines.layer_opacity(reveal));
+    if showing || (words.value() > 0. && !crate::queue::side_lyrics(s)) {
+        let (mut lines, expanded) = lyrics::stage_lines(s, cx, settled, target.lines);
+        if turning || !to_lyrics {
+            // Rune sends nothing to lines that cannot be seen yet.
+            lines = lines.live_opacity(&f.follow(|at| (2. * at.words - 1.).max(0.)));
+        }
+        if !showing {
+            lines = lines.inert();
+        }
+        page = page.child(shift(lines, |p| p.lines));
         if expanded {
             return page;
         }
     }
 
-    let mix = |from: f32, to: f32| from + (to - from) * lyrics_k;
-    let [x, y, edge] = target.art;
-    let [text_x, text_y, text_w] = target.text;
-    let left = (width - visual) / 2.;
-    let top = ((height - visual - caption) / 2.).max(0.);
-    let radius = mix(20., if target.stack { 10. } else { 16. });
-    let cover = artwork(s, size, mix(visual, edge), radius).absolute(mix(left, x), mix(top, y));
-    let font = mix(cover_font, target.font);
-    let line_h = font * 1.375;
-    let caption_w = mix(visual, text_w);
-    let name = track.map_or_else(|| s.tr("Nothing playing").into(), Track::display_title);
-    let style = TextStyle::new(font, 700.)
-        .family(Family::Named("Manrope"))
-        .lh(line_h)
-        .tracking(-0.02 * font);
-    // Three 40 px actions, 4 px gaps, 8 px overhang and 12 px of air.
-    let buttons_x = visual + 8. - (3. * 40. + 2. * 4.);
-    let cover_w = if track.is_some() {
-        buttons_x - 12.
-    } else {
-        visual
-    };
-    let full_lines = if target.stack { 1 } else { 2 };
-    let label = |width, lines| {
+    let cover = artwork(s, f, size, moves, pose);
+    let label = |font: f32, width: f32, lines: usize| {
         title(t, &name, font)
-            .font(style)
+            .font(style(font))
             .color(if track.is_some() { t.text } else { t.dim })
             .w(width)
             .max_lines(lines)
     };
+    let short = || label(cover_font, cover_w, 2);
+    let full = || label(full_font, text_w, if stack { 1 } else { 2 });
     let mut heading = row().w_full();
-    if lyrics_k > 0. && lyrics_k < 1. {
+    if turning {
         // Crossfade the two wraps, keeping the credits moving continuously
         // when a two-line title becomes a single line beside the sleeve.
-        let advance = rune::text::measure(&plain(&name), &[], style, None).0;
-        let cover_h = if advance > cover_w {
-            line_h * 2.
-        } else {
-            line_h
+        let grows = |el: El, font: f32| {
+            el.absolute(0., 0.)
+                .origin(0., 0.)
+                .live_scale(&f.follow(move |at| pose(at).font / font))
         };
-        let full_h = if !target.stack && advance > text_w {
-            line_h * 2.
-        } else {
-            line_h
-        };
+        let lines = if to_lyrics { full_lines } else { cover_lines };
         heading = heading
-            .h(mix(cover_h, full_h))
+            .h(end.font * 1.375 * lines)
             .child(
-                label(cover_w, 2)
+                grows(short(), cover_font)
                     .key("now-title")
-                    .absolute(0., 0.)
-                    .opacity(1. - lyrics_k),
+                    .live_opacity(&f.follow(|at| 1. - at.words)),
             )
             .child(
-                label(text_w, full_lines)
-                    .absolute(0., 0.)
+                grows(full(), full_font)
                     .a11y_hidden()
-                    .opacity(lyrics_k),
+                    .live_opacity(&f.follow(|at| at.words)),
             );
     } else {
-        let text = if lyrics_k == 0. {
-            label(cover_w, 2)
-        } else {
-            label(text_w, full_lines)
-        };
+        let text = if to_lyrics { full() } else { short() };
         heading = heading.child(text.key("now-title").help_when_truncated(&*name));
     }
     if let Some(track) = track
-        && (target.stack || lyrics_k < 1.)
+        && (stack || turning || !to_lyrics)
     {
-        let mut buttons = actions(s, t, track);
-        if target.stack {
-            buttons = buttons.absolute(
-                mix(buttons_x, -10.),
-                mix((cover_line - 40.) / 2., edge - 40.),
-            );
-        } else {
-            buttons = buttons
-                .absolute(buttons_x, (line_h - 40.) / 2.)
-                .layer_opacity(1. - lyrics_k);
+        let [x, y] = end.buttons;
+        let mut buttons = actions(s, t, track).absolute(x, y);
+        if !stack {
+            if turning {
+                let stays = !to_lyrics;
+                buttons = buttons.live_opacity(&f.follow(move |at| seen(1. - at.words, stays)));
+            }
             if showing {
                 buttons = buttons.inert();
             }
         }
-        heading = heading.child(buttons);
+        heading = heading.child(shift(buttons, |p| p.buttons));
     }
+    let caption_w = if to_lyrics { text_w } else { size };
     let mut block = col().w(caption_w).child(heading);
     if let Some(track) = track {
         let by = artists(track);
@@ -542,25 +624,27 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, height: f32, lyric
                 .map(Place::Artist);
             artist = artist.child(credit(s, t, &by, place, true));
         }
-        block = block.child(el().h(mix(8., 4.))).child(artist);
+        block = block
+            .child(el().h(if to_lyrics { 4. } else { 8. }))
+            .child(shift(artist, |p| [0., p.artist]));
         if let Some(album) = &track.album
             && !album.title.is_empty()
         {
             block = block
-                .child(el().h(2. * lyrics_k))
-                .child(album_line(s, t, album, &name));
+                .child(el().h(if to_lyrics { 2. } else { 0. }))
+                .child(shift(album_line(s, t, album, &name), |p| [0., p.album]));
         }
     }
     if let Some(notice) = notice {
-        block = block.child(notice);
+        block = block.child(shift(notice, |p| [0., p.artist]));
     }
-    let text_x = mix(left, text_x);
-    let text_y = mix(top + visual + 16., text_y);
+    let [text_x, text_y] = end.text;
+    let block = shift(block, |p| p.text);
     if scrollable {
         page.child(
             col()
                 .w_full()
-                .min_h(visual + caption)
+                .min_h(end.cover[2] + caption)
                 .pt(text_y)
                 .pl(text_x)
                 .child(cover)

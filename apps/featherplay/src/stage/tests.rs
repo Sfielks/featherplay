@@ -102,7 +102,7 @@ impl Rig {
             if !art::perf_ready(&self.rt.state) {
                 std::thread::park_timeout(Duration::from_millis(1));
                 still = 0;
-            } else if self.rt.stats.commits == before {
+            } else if self.rt.stats.commits == before && !self.rt.state.scene.moving() {
                 still += 1;
             } else {
                 still = 0;

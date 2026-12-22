@@ -80,7 +80,7 @@ pub(super) fn rest(rt: &mut Runtime<State>) {
         if !art::perf_ready(&rt.state) {
             std::thread::park_timeout(Duration::from_millis(1));
             still = 0;
-        } else if rt.stats.commits == before {
+        } else if rt.stats.commits == before && !super::travels(&rt.state) {
             still += 1;
         } else {
             still = 0;

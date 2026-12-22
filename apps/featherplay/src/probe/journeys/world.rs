@@ -138,7 +138,10 @@ impl World {
         for _ in 0..4000 {
             let before = self.rt.stats.commits;
             self.rt.frame(0.1);
-            if art::perf_ready(&self.rt.state) && self.rt.stats.commits == before {
+            if art::perf_ready(&self.rt.state)
+                && self.rt.stats.commits == before
+                && !crate::probe::travels(&self.rt.state)
+            {
                 still += 1;
             } else {
                 still = 0;

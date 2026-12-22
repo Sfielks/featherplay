@@ -4,27 +4,30 @@
 //! the card are one panel, whose background changes shape. The list in it only
 //! changes size where the change begins.
 
-use rune::{Color, Cx, El, Tx, col, el};
+use rune::shape::rounded_rect_points;
+use rune::{Color, Cx, El, LineCap, Tx, canvas_live, col, el};
 
-use crate::scene::{Frame, PANEL};
+use crate::scene::{At, Frame, PANEL, seen};
+use crate::ui::motion::Motion;
 use crate::{State, chrome, controls, queue};
 
 const INSET: f32 = 10.;
 const SHEET_TOP: f32 = 72.;
+/// The corners of Up next as a card.
+const RADIUS: f32 = 20.;
 
 /// Its light, its header and the cover or the lyrics.
 pub(crate) fn song(
     s: &State,
     cx: &mut Cx<State>,
     f: &Frame,
-    header: impl FnOnce(f32) -> (El, Option<El>),
+    (header, note): (El, Option<El>),
 ) -> El {
     let (w, h) = cx.window_size();
     let own_bar = !s.settings.system_title_bar;
     let bar = f.layout.class.bar();
     let (cover_x, cover_y) = controls::cover_middle(w);
-    let k = f.rise();
-    let end = w - PANEL * f.card().value();
+    let end = w - PANEL * f.end().card;
     let mut field = col()
         .key("now-field")
         .absolute(0., 0.)
@@ -50,13 +53,15 @@ pub(crate) fn song(
     }
     // The light stays put. Only what stands in it grows, pivoting on the
     // centre of the bar's cover.
-    let (header, note) = header(end);
+    let from = 0.04;
+    #[cfg(all(test, feature = "probe"))]
+    let from = crate::probe::glass::travel().unwrap_or(from);
     let stage = col()
         .key("now-stage")
         .absolute(0., 0.)
         .size(w, h)
         .origin(cover_x / w, (h - bar + cover_y) / h)
-        .scale(0.96 + 0.04 * k)
+        .live_scale(&f.follow(move |at| 1. - from * (1. - at.rise)))
         .child(header)
         .child(
             col()
@@ -68,19 +73,22 @@ pub(crate) fn song(
                 .child(controls::now_playing(
                     s,
                     cx,
-                    end,
+                    f,
                     h - bar - (if own_bar { 64. } else { 72. }) - 24.,
-                    f.words(),
                 )),
         )
         .child(el().h(bar))
         .children(note);
-    #[cfg(all(test, feature = "probe"))]
-    let stage = match crate::probe::glass::travel() {
-        Some(travel) => stage.scale(1. - travel * (1. - k)),
-        None => stage,
-    };
     field.child(stage)
+}
+
+/// What Up next stands on beside the page or the song.
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Dock,
+    /// From one to the other with the song.
+    Turning,
+    Card,
 }
 
 /// Up next docked beside the library, and as the song's card. One panel is
@@ -91,120 +99,157 @@ pub(crate) fn panels(
     f: &Frame,
     transparent: bool,
 ) -> (Option<El>, Option<El>) {
-    let w = cx.window_size().0;
-    let (side, card) = (f.side(), f.card());
-    let there = |m: crate::ui::motion::Motion| m.open() || m.moving();
+    let (side, card, rise) = (f.side(), f.card(), f.rise());
+    let there = |m: Motion| m.open() || m.moving();
     if f.layout.compact {
         return (None, None);
     }
-    let k = f.rise();
     if there(side) && there(card) && f.song_shown() {
-        let out = side.value() + (card.value() - side.value()) * k;
-        let x = w - PANEL * out;
-        let one = panel(s, cx, x, PANEL, k, card.value() == 1., transparent);
-        return (None, Some(one));
+        let kind = if rise.moving() || rise.value() < 1. {
+            Panel::Turning
+        } else {
+            Panel::Card
+        };
+        let away = |at: &At| PANEL * (1. - at.side - (at.card - at.side) * at.rise);
+        return (None, Some(panel(s, cx, f, kind, away, transparent)));
     }
     // A covered list would mount the same rows as the card a second time.
     let dock = (there(side) && !f.covered()).then(|| {
-        let x = w - PANEL * side.value();
-        panel(s, cx, x, PANEL, 0., false, transparent)
+        let away = |at: &At| PANEL * (1. - at.side);
+        panel(s, cx, f, Panel::Dock, away, transparent)
     });
+    let stays = f.leads();
     let card = (f.song_shown() && there(card)).then(|| {
         // It sets off about 40 ms behind the cover.
-        let arrival = ((k - 0.2) / 0.8).max(0.);
-        let x = w - PANEL * card.value() + 24. * (1. - arrival);
-        panel(s, cx, x, PANEL, 1., card.value() == 1., transparent)
+        let arrival = |at: &At| ((at.rise - 0.2) / 0.8).max(0.);
+        let away = move |at: &At| PANEL * (1. - at.card) + 24. * (1. - arrival(at));
+        panel(s, cx, f, Panel::Card, away, transparent)
             .key("queue-card")
-            .layer_opacity(arrival)
+            .live_opacity(&f.follow(move |at| seen(arrival(at), stays)))
     });
     (dock, card)
 }
 
+/// It is laid out where it comes to rest. `away` says how far it is from there.
 fn panel(
     s: &State,
     cx: &mut Cx<State>,
-    x: f32,
-    width: f32,
-    k: f32,
-    settled: bool,
+    f: &Frame,
+    kind: Panel,
+    away: impl Fn(&At) -> f32 + Copy + 'static,
     transparent: bool,
 ) -> El {
-    let h = cx.window_size().1;
+    let (w, h) = cx.window_size();
     let own_bar = !s.settings.system_title_bar;
     let card_top = if own_bar { chrome::HEIGHT } else { INSET };
     let panel_top = if own_bar { chrome::HEIGHT - 4. } else { 0. };
     let bar = s.class().bar();
-    let card_bottom = h - bar - INSET;
-    let (list_w, list_h) = if k > 0. {
-        (width - INSET + 16., card_bottom - card_top - 8.)
+    let card_height = h - bar - INSET - card_top;
+    // The list takes its other size where the change begins.
+    let (list_w, list_h) = if kind == Panel::Dock {
+        (PANEL, h - panel_top - bar)
     } else {
-        (width, h - panel_top - bar)
+        (PANEL - INSET + 16., card_height - 8.)
+    };
+    let list = queue::view(s, cx, list_w, false).h(list_h);
+    let x = w - PANEL;
+    let frame = move |k: f32| {
+        let size = [PANEL - INSET * k, h - (h - card_height) * k];
+        [x, card_top * k, size[0], size[1]]
     };
     let t = &s.theme;
+    let base = t.panel;
+    let card = if s.frosted.get() {
+        // The card floats over the already blurred cover field.
+        if t.themed {
+            base.alpha(if t.dark { 0.42 } else { 0.50 })
+        } else {
+            Color::srgba(if t.dark { 0x1212166b } else { 0xffffff80 })
+        }
+    } else if !t.high_contrast
+        && let Some(field) = crate::art::current_field(s)
+    {
+        let (tone, amount) = if t.themed {
+            (t.bg, if t.dark { 0.55 } else { 0.6 })
+        } else if t.dark {
+            (Color::BLACK, 0.3)
+        } else {
+            (Color::WHITE, 0.5)
+        };
+        field.mean.mix(tone, amount)
+    } else {
+        base
+    };
     // A docked panel shares the frame material. As it becomes a card
     // its own fill replaces the backdrop and the divider fades away.
-    let card_fill = |color: Color| {
+    let fill = move |k: f32| {
         if transparent {
-            color.alpha(color.a * k)
+            card.alpha(card.a * k)
         } else {
-            t.panel.mix(color, k)
+            base.mix(card, k)
         }
     };
-    let mut panel = col()
-        .key("queue-panel")
-        .absolute(x, card_top * k)
-        .size(width - INSET * k, h - (h - card_bottom + card_top) * k)
-        .fill(if k > 0. && s.frosted.get() {
-            // The card floats over the already blurred cover field.
-            let glass = if t.themed {
-                t.panel.alpha(if t.dark { 0.42 } else { 0.50 })
-            } else {
-                Color::srgba(if t.dark { 0x1212166b } else { 0xffffff80 })
-            };
-            card_fill(glass)
-        } else if k > 0.
-            && !t.high_contrast
-            && let Some(field) = crate::art::current_field(s)
-        {
-            let (tone, amount) = if t.themed {
-                (t.bg, if t.dark { 0.55 } else { 0.6 })
-            } else if t.dark {
-                (Color::BLACK, 0.3)
-            } else {
-                (Color::WHITE, 0.5)
-            };
-            card_fill(field.mean.mix(tone, amount))
-        } else if transparent {
-            t.panel.alpha(k)
-        } else {
-            t.panel
-        })
-        .radius(20. * k)
-        .hit();
-    if k > 0. {
-        panel = panel.border(1., t.border.alpha(t.border.a * k));
+    let border = t.border;
+    let divider = t.overlay(0.102, 0.102);
+    let panel = col().key("queue-panel").hit();
+    let k = f32::from(kind == Panel::Card);
+    let [x, y, width, height] = frame(k);
+    if kind == Panel::Turning {
+        // No element can change its corners between two views, so its ground
+        // is a drawing.
+        let ground = f.follow_shape(move |at, shape| {
+            let k = at.rise;
+            let [_, _, width, height] = frame(k);
+            let mut shape =
+                shape
+                    .view_box(PANEL, h)
+                    .rounded_rect([0., 0., width, height], RADIUS * k, fill(k));
+            if !transparent {
+                let ink = divider.alpha(divider.a * (1. - k));
+                shape = shape.rect([0., 0., 1., height], ink);
+            }
+            let edge = [0.5, 0.5, width - 1., height - 1.];
+            let corners = [(RADIUS * k - 0.5).max(0.); 4];
+            let line = rounded_rect_points(edge, corners);
+            shape.stroke_with(line, true, 1., LineCap::Butt, border.alpha(border.a * k))
+        });
+        return panel
+            .absolute(x, y)
+            .size(width, height)
+            .live_rect(&f.follow(move |at| {
+                let [x, y, width, height] = frame(at.rise);
+                [x + away(at), y, width, height]
+            }))
+            .child(
+                canvas_live(&ground)
+                    .key("queue-ground")
+                    .absolute(0., 0.)
+                    .size(PANEL, h)
+                    .a11y_hidden(),
+            )
+            .child(
+                list.absolute(0., 0.)
+                    .live_offset(&f.follow(move |at| [-8. * at.rise, panel_top * (1. - at.rise)])),
+            );
     }
-    if k < 1. && !transparent {
-        let ink = 0.102 * (1. - k);
-        panel = panel.child(
-            el().absolute(0., 0.)
-                .w(1.)
-                .h_full()
-                .fill(t.overlay(ink, ink)),
-        );
+    let mut panel = panel
+        .absolute(x, y)
+        .size(width, height)
+        .fill(fill(k))
+        .live_offset(&f.follow(move |at| [away(at), 0.]));
+    if kind == Panel::Card {
+        panel = panel.radius(RADIUS).border(1., border);
+        if f.card().value() == 1. {
+            panel = panel.shadow(
+                8.,
+                28.,
+                Color::srgb(0).alpha(if t.dark { 0.42 } else { 0.10 }),
+            );
+        }
+    } else if !transparent {
+        panel = panel.child(el().absolute(0., 0.).w(1.).h_full().fill(divider));
     }
-    if k == 1. && settled {
-        panel = panel.shadow(
-            8.,
-            28.,
-            Color::srgb(0).alpha(if t.dark { 0.42 } else { 0.10 }),
-        );
-    }
-    panel.child(
-        queue::view(s, cx, list_w, false)
-            .absolute(-8. * k, panel_top * (1. - k))
-            .h(list_h),
-    )
+    panel.child(list.absolute(-8. * k, panel_top * (1. - k)))
 }
 
 /// Up next over the page or the song in a narrow window.
@@ -217,7 +262,6 @@ pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     let bar_top = h - f.layout.class.bar();
     let width = (w - 2. * INSET).min(640.);
     let height = bar_top - SHEET_TOP - 8.;
-    let y = bar_top - (height + 8.) * sheet.value();
     let mut overlay = col()
         .key("queue-overlay")
         .absolute(0., 0.)
@@ -227,15 +271,16 @@ pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     overlay = overlay.child(
         el().absolute(0., 0.)
             .size(w, bar_top)
-            .fill(Color::srgb(0).alpha(shade * f.shade()))
+            .live_fill(&f.follow(move |at| Color::srgb(0).alpha(shade * at.shade)))
             .hit()
             .on_press(State::toggle_queue)
             .on_wheel(|_: &mut State, _, _| true),
     );
     let panel = col()
         .key("queue-panel")
-        .absolute(w - INSET - width, y)
+        .absolute(w - INSET - width, SHEET_TOP)
         .size(width, height)
+        .live_offset(&f.follow(move |at| [0., (height + 8.) * (1. - at.sheet)]))
         .radius(16.)
         .fill(s.theme.panel)
         .border(1., s.theme.border)
@@ -299,7 +344,7 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
                     .iter()
                     .find(|e| e.key.as_deref() == Some("now-field"))
                     .unwrap()
-                    .layer_opacity;
+                    .opacity;
                 assert!(field > 0. && field < 1.);
             }
             if !entering && i > 117 {

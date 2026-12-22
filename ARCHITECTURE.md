@@ -52,7 +52,7 @@ Under `apps/featherplay/src/`, start with these modules.
   them takes input and where the focus goes back to. It owns the one movement of each. The
   library stays in the tree under the song, hidden and not built once it is covered. While
   the song opens, the library is built again only when a poll or a handler changed
-  something (`Scene::polled`); on the way back it is built in every frame. The scene also
+  something (`Scene::polled`). The scene also
   remembers where a page was scrolled and what was searched for in Settings, and brings the
   page back that way. Code outside the page that acts on it, such as a shortcut or a menu,
   asks `State::library_live` first: it is false under the song, the queue sheet and the
@@ -85,8 +85,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `frosted.rs` blurs only the surface painted last. The ones under it are solid meanwhile, so
   the window never blurs twice.
   `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
-  Its `Motion` moves what the layout follows, such as the scene and the sidebar. It also
-  raises a new page, which waits while a mouse button is down. Movement, notices and
+  Its `Motion` moves the scene and the sidebar. Their views are built where a movement
+  starts, turns or rests, laid out for where it comes to rest. In between, the poll sets the
+  Rune `Live` values made with `Followers`, which shift, scale and fade what was built. It
+  also raises a new page, which waits while a mouse button is down. Movement, notices and
   colour fades run on the window's frame clock, playback positions on real time.
 - `launch.rs` attaches native integrations, the mini player and desktop lyrics once Rune
   supplies a window handle. A Wayland window recreated after hiding gets a fresh handle.

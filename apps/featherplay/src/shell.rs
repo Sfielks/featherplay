@@ -4,6 +4,7 @@ mod sidebar;
 pub(crate) use rise::{Rise, poll as poll_rise};
 pub(crate) use sidebar::{Sidebar, poll as poll_sidebar};
 
+use crate::scene::PANEL;
 use crate::ui::size::{self, Class};
 use crate::ui::{Icon, body, button, hit, icon_button, title};
 use crate::{
@@ -378,11 +379,23 @@ impl Header {
     }
 }
 
-fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<El>) {
+/// Everything on its right keeps clear of the card and the caption buttons, and
+/// moves with the card.
+fn now_header(s: &State, f: &crate::scene::Frame, (left, right): (f32, f32)) -> (El, Option<El>) {
     let t = &s.theme;
     let active = s.page.is_stage();
+    let window = f.size.0;
     let lead = left + 12.;
-    let right_edge = width - right - 16.;
+    let edge = move |card: f32| window - right.max(PANEL * card) - 16.;
+    let card = f.end().card;
+    let right_edge = edge(card);
+    let shift = |el: El| {
+        if f.card().moving() {
+            el.live_offset(&f.follow(move |at| [edge(at.card) - right_edge, 0.]))
+        } else {
+            el
+        }
+    };
     let label = s.settings.lyrics.then(|| s.tr(lyrics::pill_label(s)));
     let span = label.as_ref().map_or(0., |text| {
         let needed = controls::measured(text, 14., 600.) + 52.;
@@ -420,44 +433,50 @@ fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<E
     } else {
         0.
     };
-    let source_x = ((width - source_width) * 0.5).clamp(start, (end - source_width).max(start));
+    let source_at = move |card: f32| {
+        let end = end + edge(card) - right_edge;
+        ((window - PANEL * card - source_width) * 0.5).clamp(start, (end - source_width).max(start))
+    };
+    let source_x = source_at(card);
     if let Some(label) = source.filter(|_| source_width > 0.) {
-        bar = bar.child(
-            hit(
-                t,
-                "now-source",
-                &featherplay_core::tr!("Playing from {}", label),
-            )
-            .absolute(source_x, 1.)
-            .size(source_width, 46.)
-            .center()
-            .child(
-                col()
-                    .w_full()
-                    .center()
-                    .child(ui::line(&s.tr("Playing from"), 12., 400., t.dim))
-                    .child(
-                        row()
-                            .gap(2.)
-                            .center_y()
-                            .child(
-                                title(t, label, 14.)
-                                    .max_w(source_width - 18.)
-                                    .help_when_truncated(label.as_str()),
-                            )
-                            .child(Icon::Forward.element(16., t.dim)),
-                    ),
-            )
-            .on_press(queue::open_source),
-        );
+        let mut button = hit(
+            t,
+            "now-source",
+            &featherplay_core::tr!("Playing from {}", label),
+        )
+        .absolute(source_x, 1.)
+        .size(source_width, 46.)
+        .center()
+        .child(
+            col()
+                .w_full()
+                .center()
+                .child(ui::line(&s.tr("Playing from"), 12., 400., t.dim))
+                .child(
+                    row()
+                        .gap(2.)
+                        .center_y()
+                        .child(
+                            title(t, label, 14.)
+                                .max_w(source_width - 18.)
+                                .help_when_truncated(label.as_str()),
+                        )
+                        .child(Icon::Forward.element(16., t.dim)),
+                ),
+        )
+        .on_press(queue::open_source);
+        if f.card().moving() {
+            button = button.live_offset(&f.follow(move |at| [source_at(at.card) - source_x, 0.]));
+        }
+        bar = bar.child(button);
     }
     if let Some((actions, width)) = tools {
-        bar = bar.child(actions.absolute(tools_start, 6.).size(width, 36.));
+        bar = bar.child(shift(actions.absolute(tools_start, 6.).size(width, 36.)));
     }
     if let Some(label) = label {
         let on = lyrics::showing(s);
         let ink = if on { t.on_solid } else { t.text };
-        bar = bar.child(
+        bar = bar.child(shift(
             hit(t, "now-lyrics", &label)
                 .absolute(right_edge - span, 6.)
                 .size(span, 36.)
@@ -474,7 +493,7 @@ fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<E
                         .help_when_truncated(&label),
                 )
                 .on_press(lyrics::toggle),
-        );
+        ));
     }
     if active {
         chrome::hits(
@@ -498,7 +517,7 @@ fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<E
             .border(1., t.border)
             .shadow(4., 8., Color::BLACK.alpha(0.25))
             .child(body(t, &s.tr(text)).wrap());
-        ui::motion::header_note(note, s.wheel.reduced.get())
+        shift(ui::motion::header_note(note, s.wheel.reduced.get()))
     });
     (bar, note)
 }
@@ -719,7 +738,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     s.queue_layout(compact);
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
     let margins = chrome::margins(s, cx);
-    let side = sidebar::Layout::new(s, class, width, scene.push(), immersive);
+    let side = sidebar::Layout::new(s, class, width, scene.pushed(), immersive);
     let header = Header::layout(
         width,
         width - scene.clear(),
@@ -755,9 +774,8 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         Some(lines_page(s, cx, class, handle))
     } else {
         (!immersive && scene.song_shown()).then(|| {
-            crate::stage::song(s, cx, &scene, |end| {
-                now_header(s, end, (margins.0, (margins.1 - (width - end)).max(0.)))
-            })
+            let header = now_header(s, &scene, margins);
+            crate::stage::song(s, cx, &scene, header)
         })
     };
     let bar = !choosing && lyrics::controls_visible(s);

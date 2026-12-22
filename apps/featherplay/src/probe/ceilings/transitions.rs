@@ -307,6 +307,76 @@ fn docked_queue_panels() {
     eprintln!("transitions docked_queue_panels: max={max_frames}/{MAX_FRAMES} frames ({worst})");
 }
 
+/// A movement builds the view for the press, where it turns and where it rests,
+/// however many frames it takes. Each is opened, closed, opened and turned
+/// round halfway.
+#[test]
+#[allow(
+    clippy::print_stderr,
+    reason = "report measured counts to the test runner"
+)]
+fn movements_commit_only_where_they_start_turn_and_rest() {
+    const MOST: u64 = 4;
+    let _scope = HeadlessScopeGuard::enter();
+    let mut over = Vec::new();
+    for (label, key, size, on_song, docked) in [
+        ("song", "bar-current", (1280., 800.), false, false),
+        (
+            "song with Up next",
+            "bar-current",
+            (1280., 800.),
+            false,
+            true,
+        ),
+        ("lyrics", "now-lyrics", (1280., 800.), true, false),
+        ("Up next as card", "queue", (1280., 800.), true, false),
+        ("Up next beside", "queue", (1600., 900.), false, false),
+        ("Up next as sheet", "queue", (900., 700.), false, false),
+    ] {
+        let mut state = super::super::start("still-home", true).unwrap();
+        state.settings.reduce_motion = ReduceMotion::Off;
+        state.settings.queue_open = docked;
+        state.settings.nowplaying_side_open = docked;
+        state.player.as_mut().unwrap().playing = false;
+        let mut rt = counting_window(state, size, true, 1.);
+        if on_song {
+            switches::Popup::press(&mut rt, "bar-current", false);
+            frames_to_rest(&mut rt, "open song", false);
+        }
+        let press = |rt: &mut Runtime<State>, open: bool| {
+            if key == "bar-current" && !open {
+                tap_key(rt, Key::Escape);
+            } else {
+                switches::Popup::press(rt, key, false);
+            }
+        };
+        for (way, open, turned) in [
+            ("open", true, None),
+            ("close", false, None),
+            ("open, turned", true, Some(7)),
+        ] {
+            let (commits, builds) = (rt.stats.commits, rt.state.scene.builds.get());
+            press(&mut rt, open);
+            if let Some(frames) = turned {
+                for _ in 0..frames {
+                    rt.frame(STEP);
+                }
+                assert!(rt.state.scene.moving(), "{label} {way}: rested early");
+                press(&mut rt, !open);
+            }
+            let frames = frames_to_rest(&mut rt, label, false);
+            assert!(frames > 20, "{label} {way}: did not travel");
+            let commits = rt.stats.commits - commits;
+            let builds = rt.state.scene.builds.get() - builds;
+            eprintln!("movement {label} {way}: {commits} commits, {builds} library builds");
+            if commits > MOST {
+                over.push(format!("{label} {way}: {commits} commits"));
+            }
+        }
+    }
+    assert!(over.is_empty(), "built from frame to frame: {over:#?}");
+}
+
 #[test]
 #[allow(
     clippy::print_stderr,

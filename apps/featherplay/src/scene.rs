@@ -6,16 +6,21 @@
 //! The library is always there and the song lies over it. Bottom to top:
 //! library, Up next docked beside it, the sidebar's drawer, the song, its
 //! card or sheet, the player bar. Menus and notes come after those. Every
-//! picture follows from the positions of a few movements and never from their
-//! direction, so turning round goes on from what is drawn.
+//! picture follows from the positions of a few movements, so turning round goes
+//! on from what is drawn.
+//!
+//! The view is built when a movement starts, turns or rests, laid out for where
+//! things are going. In between, `poll` moves what was built through the values
+//! handed out by `Frame::follow`, and builds nothing.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{Cx, El, Tx, col};
+use rune::live::LiveValue;
+use rune::{Cx, El, Live, LiveShape, Shape, Tx, col};
 
-use crate::ui::motion::{Motion, Tick};
+use crate::ui::motion::{Followers, Motion, Tick};
 use crate::ui::size::Class;
 use crate::{Page, State, home, lyrics, preferences};
 
@@ -81,6 +86,9 @@ pub(crate) struct Scene {
     loaded: bool,
     layout: Cell<Option<Layout>>,
     slides: Cell<Slides>,
+    /// What the last view was built for, and what moves in it.
+    marks: Cell<Marks>,
+    followers: Rc<Followers<At>>,
     /// Counts what may have changed the library: all but the scene's movement.
     changes: u64,
     /// Rune's number for the frame of the last poll, and how many there were.
@@ -128,6 +136,8 @@ impl Default for Scene {
             loaded: false,
             layout: Cell::default(),
             slides: Cell::default(),
+            marks: Cell::default(),
+            followers: Rc::default(),
             changes: 0,
             frame: 0,
             polls: 0,
@@ -340,7 +350,50 @@ struct Slides {
     clear: bool,
 }
 
+/// Where each movement is, for what is drawn from it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct At {
+    pub rise: f32,
+    pub whole: f32,
+    pub words: f32,
+    pub list: f32,
+    pub side: f32,
+    pub card: f32,
+    pub sheet: f32,
+    pub shade: f32,
+}
+
+/// What a view depends on besides where things are: which way each movement
+/// goes, whether it has arrived, and whether the library keeps clear.
+type Marks = ([(bool, bool); 8], bool);
+
+/// Rune sends no press to what cannot be seen. What has set out to stay takes
+/// them from its first frame.
+pub(crate) fn seen(k: f32, stays: bool) -> f32 {
+    if stays { k.max(0.002) } else { k }
+}
+
 impl Slides {
+    fn all(self) -> [Motion; 8] {
+        [
+            self.rise, self.whole, self.words, self.list, self.side, self.card, self.sheet,
+            self.shade,
+        ]
+    }
+
+    fn marks(self) -> Marks {
+        (self.all().map(|m| (m.open(), m.moving())), self.clear)
+    }
+
+    fn at(self) -> At {
+        At::from(self.all().map(Motion::value))
+    }
+
+    /// The same once everything has come to rest.
+    fn end(self) -> At {
+        At::from(self.all().map(|m| f32::from(m.open())))
+    }
+
     fn update(&mut self, s: &State, layout: Layout, tick: Tick, snap: bool) {
         let place = s.scene.place;
         let up = place != Place::Bar;
@@ -391,36 +444,33 @@ impl Slides {
     }
 
     fn moving(self) -> bool {
-        [
-            self.rise, self.whole, self.words, self.list, self.side, self.card, self.sheet,
-            self.shade,
-        ]
-        .into_iter()
-        .any(Motion::moving)
+        self.all().into_iter().any(Motion::moving)
     }
 }
 
-/// The width of what the song shows once its card has come to rest.
-pub(crate) fn layout_width(s: &State, width: f32) -> f32 {
-    if s.scene.slides.get().card.open() {
-        width - PANEL
-    } else {
-        width
+impl From<[f32; 8]> for At {
+    fn from([rise, whole, words, list, side, card, sheet, shade]: [f32; 8]) -> Self {
+        Self {
+            rise,
+            whole,
+            words,
+            list,
+            side,
+            card,
+            sheet,
+            shade,
+        }
     }
 }
 
-/// Keep the artwork request at one of the two settled sizes while the card
-/// slides. The song can scale that image from frame to frame.
-pub(crate) fn cover(s: &State, width: f32, available: f32) -> (f32, f32) {
-    let card = s.scene.slides.get().card;
-    let closed = available
-        .min((width * 0.32).clamp(440., 560.))
-        .min(width - 48.);
-    let open = available.min(440.).min(width - PANEL - 48.);
-    (
-        if card.open() { open } else { closed },
-        closed + (open - closed) * card.value(),
-    )
+/// The edge of the song's cover without its card and beside it.
+pub(crate) fn cover(width: f32, available: f32) -> [f32; 2] {
+    [
+        available
+            .min((width * 0.32).clamp(440., 560.))
+            .min(width - 48.),
+        available.min(440.).min(width - PANEL - 48.),
+    ]
 }
 
 /// What scrolls in the library's page.
@@ -446,7 +496,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     };
     let mut slides = s.scene.slides.get();
-    let was_moving = slides.moving();
+    let was = slides.at();
     let held = slides.words.value() > 0.;
     slides.update(s, layout, (&*tx).into(), false);
     s.scene.slides.set(slides);
@@ -455,10 +505,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if slides.moving() {
         tx.wake_after(Duration::ZERO);
-        true
-    } else {
-        was_moving
     }
+    if slides.at() != was {
+        s.scene.followers.at(&slides.at());
+    }
+    // The sidebar still folds from view to view.
+    slides.marks() != s.scene.marks.get() || slides.side.moving() && layout.class == Class::Wide
 }
 
 fn focus(tx: &Tx) -> Option<Focus> {
@@ -575,6 +627,7 @@ pub(crate) struct Frame {
     pub layout: Layout,
     place: Place,
     slides: Slides,
+    followers: Rc<Followers<At>>,
     pub size: (f32, f32),
     /// Whether the library is there to be used, but for the queue sheet.
     library: bool,
@@ -612,10 +665,13 @@ impl Frame {
                 s.post().send(lyrics::sync);
             }
         }
+        s.scene.marks.set(slides.marks());
+        s.scene.followers.clear();
         Self {
             layout,
             place: s.scene.place,
             slides,
+            followers: s.scene.followers.clone(),
             size,
             library: !covers || s.scene.shows_library(),
             sheet: layout.compact && !immersive && s.queue_sheet_open(),
@@ -628,18 +684,33 @@ impl Frame {
         self.place != Place::Bar || self.slides.rise.value() > 0.
     }
 
-    /// How far the song is up, from 0 in the bar to 1 in its place.
-    pub(crate) fn rise(&self) -> f32 {
-        self.slides.rise.value()
+    /// A value that follows the movements until the next view.
+    pub(crate) fn follow<T: LiveValue>(&self, value: impl Fn(&At) -> T + 'static) -> Live<T> {
+        self.followers.live(&self.slides.at(), value)
     }
 
-    /// The song's left edge, and its width.
+    pub(crate) fn follow_shape(&self, draw: impl Fn(&At, Shape) -> Shape + 'static) -> LiveShape {
+        self.followers.shape(&self.slides.at(), draw)
+    }
+
+    /// Where everything will be, which is what the view is laid out for.
+    pub(crate) fn end(&self) -> At {
+        self.slides.end()
+    }
+
+    /// Where the song is laid out: its left edge, and its width. On its way
+    /// between its places it is as wide as the window and shifted.
+    #[cfg_attr(not(all(test, feature = "probe")), expect(dead_code))]
     pub(crate) fn song(&self) -> (f32, f32) {
-        let width = self.size.0;
-        let x = (width - self.layout.beside) * (1. - self.slides.whole.value());
-        (x, width - x)
+        let (width, whole) = (self.size.0, self.slides.whole);
+        if whole.open() || whole.moving() {
+            (0., width)
+        } else {
+            (width - self.layout.beside, self.layout.beside)
+        }
     }
 
+    #[cfg_attr(not(all(test, feature = "probe")), expect(dead_code))]
     pub(crate) fn words(&self) -> f32 {
         self.slides.words.value()
     }
@@ -652,6 +723,11 @@ impl Frame {
     /// How much of the window's width the docked Up next takes from the page,
     /// and how much the library must leave free on its right in all.
     pub(crate) fn push(&self) -> f32 {
+        PANEL * self.end().side
+    }
+
+    /// The same as it is drawn.
+    pub(crate) fn pushed(&self) -> f32 {
         PANEL * self.slides.side.value()
     }
 
@@ -661,6 +737,19 @@ impl Frame {
         } else {
             self.push()
         }
+    }
+
+    /// Whether the song has set out to stay.
+    pub(crate) fn leads(&self) -> bool {
+        self.place != Place::Bar
+    }
+
+    pub(crate) fn rise(&self) -> Motion {
+        self.slides.rise
+    }
+
+    pub(crate) fn lyrics(&self) -> Motion {
+        self.slides.words
     }
 
     pub(crate) fn side(&self) -> Motion {
@@ -675,14 +764,12 @@ impl Frame {
         self.slides.sheet
     }
 
-    pub(crate) fn shade(&self) -> f32 {
-        self.slides.shade.value()
-    }
-
     /// The song has the whole window and has come to rest, so nothing below
     /// it can be seen.
     pub(crate) fn covered(&self) -> bool {
-        !self.library && self.slides.rise.value() == 1. && self.song().0 == 0.
+        !self.library
+            && self.slides.rise.value() == 1.
+            && (self.slides.whole.value() == 1. || self.layout.beside >= self.size.0)
     }
 
     /// The library. While it is covered it stays mounted, keeps its scroll
@@ -699,7 +786,7 @@ impl Frame {
         let now = Built {
             changes: scene.changes,
             layout: self.layout,
-            room: [self.size.0, self.size.1, self.push(), self.clear()],
+            room: [self.size.0, self.size.1, self.pushed(), self.clear()],
             look,
         };
         // Rune asks again within a frame when something the view measured moved.
@@ -738,6 +825,8 @@ impl Frame {
         let library = self.library && !self.sheet;
         let song = self.place != Place::Bar && !self.sheet;
         let gate = |live: bool, el: El| if live { el } else { el.inert() };
+        let stays = self.leads();
+        let left = self.size.0 - self.layout.beside;
         root.child(gate(library, layers.library))
             .children(
                 layers
@@ -746,7 +835,10 @@ impl Frame {
             )
             .children(layers.drawer.map(|el| gate(library, el.key("drawer"))))
             .children(layers.song.map(|el| {
-                let el = el.layer_opacity(self.rise());
+                let mut el = el.live_opacity(&self.follow(move |at| seen(at.rise, stays)));
+                if self.slides.whole.moving() {
+                    el = el.live_offset(&self.follow(move |at| [left * (1. - at.whole), 0.]));
+                }
                 gate(song, watch(el, 1))
             }))
             .children(

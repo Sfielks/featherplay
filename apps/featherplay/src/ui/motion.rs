@@ -1,6 +1,11 @@
 //! Motion shared by the player windows. Rune measures durations in seconds.
 
-use rune::{Anim, AnimExt, Curve, Easing, El, Spring, Transition, Velocity};
+use std::cell::RefCell;
+
+use rune::live::LiveValue;
+use rune::{
+    Anim, AnimExt, Curve, Easing, El, Live, LiveShape, Shape, Spring, Transition, Velocity,
+};
 
 pub const EASE_OUT: Easing = Easing::cubic(0.23, 1., 0.32, 1.);
 pub const DRAWER: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
@@ -263,11 +268,11 @@ impl From<&rune::Tx> for Tick {
 
 /// One movement between 0 and 1, on the window's frame clock.
 ///
-/// Rune's own tracks can only drive a property of an element. The stage and the
-/// sidebar lay out from the value, so it lives in the state and is stepped from
-/// `poll`, on Rune's spring and by the rule its window host has for tracks: a
-/// frame that is late because of what it started delays that start, and a
-/// movement already on its way keeps time.
+/// Several things move by one value, each in its own way, and the scene asks
+/// where it is. So it lives in the state and is stepped from `poll`, on Rune's
+/// spring and by the rule its window host has for tracks: a frame that is late
+/// because of what it started delays that start, and a movement already on its
+/// way keeps time. What is drawn from it goes through `Followers`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Motion {
     value: f32,
@@ -277,7 +282,7 @@ pub(crate) struct Motion {
     spent: f64,
     /// The clock at the last step.
     last: f64,
-    /// The frame that set off, then the one after it.
+    /// The frame that set off, then the first one that took any time.
     first: [u64; 2],
 }
 
@@ -319,7 +324,9 @@ impl Motion {
         let mut dt = (now - self.last).max(0.);
         self.last = now;
         let [start, next] = self.first;
-        if frame == start {
+        // A poll at the time it set off shows nothing yet and is not the first
+        // frame either.
+        if frame == start || next == start && dt == 0. {
             return;
         }
         if next == start {
@@ -350,6 +357,51 @@ impl Motion {
         } else {
             self.jump(open);
         }
+    }
+}
+
+/// What moves in the last view without another one: each value was handed to an
+/// element with the formula it follows, and `at` runs them all for a new
+/// position. A view is built from the same formulas, so it draws what the last
+/// frame did.
+pub(crate) struct Followers<A>(RefCell<Vec<Follower<A>>>);
+
+type Follower<A> = Box<dyn Fn(&A)>;
+
+impl<A> Default for Followers<A> {
+    fn default() -> Self {
+        Self(RefCell::default())
+    }
+}
+
+impl<A> Followers<A> {
+    pub fn live<T: LiveValue>(&self, now: &A, value: impl Fn(&A) -> T + 'static) -> Live<T> {
+        let live = Live::new(value(now));
+        let held = live.clone();
+        self.0.borrow_mut().push(Box::new(move |at| {
+            held.set(value(at));
+        }));
+        live
+    }
+
+    pub fn shape(&self, now: &A, draw: impl Fn(&A, Shape) -> Shape + 'static) -> LiveShape {
+        let live = LiveShape::new(draw(now, Shape::new()));
+        let held = live.clone();
+        self.0.borrow_mut().push(Box::new(move |at| {
+            held.update(|shape| draw(at, shape));
+        }));
+        live
+    }
+
+    pub fn at(&self, at: &A) {
+        for follow in &*self.0.borrow() {
+            follow(at);
+        }
+    }
+
+    /// The elements that followed are replaced.
+    pub fn clear(&self) {
+        self.0.borrow_mut().clear();
     }
 }
 
