@@ -358,8 +358,8 @@ fn middle_click_scrolls_the_original_list_even_over_the_bar() {
     let [_, top, _, height] = rt.presented(&key).unwrap().0;
     assert_eq!(
         top + height,
-        rt.presented("player-bar").unwrap().0[1],
-        "rows must reach the top of the player bar before being clipped"
+        800. - rt.state.class().page_end(),
+        "rows must run on under the player bar"
     );
     let y = |rt: &Runtime<State>| rt.scroll_offset_f64(&key).unwrap().1;
     let start = y(&rt);

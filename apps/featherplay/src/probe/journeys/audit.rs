@@ -215,11 +215,15 @@ fn one_scene(rt: &Runtime<State>, now: &Look) -> Verdict {
             .is_some_and(|e| !e.inert && e.rect[2] > 0. && e.rect[3] > 0.)
     };
     let views = ["library-layer", "now-field", "lyrics-window"].map(live);
-    let count = views.iter().filter(|&&v| v).count();
+    // The queue sheet lies over all three, and only counts if it answers.
+    let sheet = now.find("queue-overlay").is_some_and(|e| {
+        reachable(rt, e) && takes(rt, e.middle()).is_some_and(|path| inside(&path, &e.path))
+    });
+    let count = views.iter().filter(|&&v| v).count() + usize::from(sheet);
     if free && count != 1 && now.place != Place::Beside {
         return broken(
             "one scene",
-            format!("library, song and lyrics take input: {views:?}"),
+            format!("library, song and lyrics take input: {views:?}, the queue sheet: {sheet}"),
         );
     }
     for e in &now.items {

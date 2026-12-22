@@ -306,7 +306,7 @@ fn reopen(run: &mut Run, frames: usize) {
 }
 
 /// How far the reopened ones get before they turn.
-const TURNS: [usize; 3] = [2, 7, 13];
+const TURNS: [usize; 3] = [4, 7, 13];
 
 #[test]
 fn the_controls_hold_at_150_percent_and_120_frames_a_second() {

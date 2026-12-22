@@ -264,7 +264,8 @@ fn playlist_removal_and_undo_keep_the_viewport_and_refresh_row_actions() {
         assert!(crate::playlists::selected(&rt.state, 100));
         rt.frame(0.25);
         let (_, actions) = rt.find("picked-next").expect("actions follow the viewport");
-        assert!((actions - (900. - 84. - 16. - 24.)).abs() < 1.);
+        let [_, bar, ..] = rt.presented("player-bar").unwrap().0;
+        assert!((actions - (bar - 16. - 24.)).abs() < 1.);
         rt.update(|_, tx| tx.focus("picked-next", true));
         rt.key(rune::Key::Left.into());
         rt.key(rune::Key::Text(" ".into()).into());
