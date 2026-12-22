@@ -2,9 +2,8 @@
 # Checks, after `packages.sh runtime` and before anything else is installed, that the
 # AppImage's program finds every library it needs: those it links (the loader's list, none
 # "not found") and those it loads at run time for its window (each soname in the loader's
-# cache). The run-time list is what the release AppImage loaded under X11 and Wayland
-# (LD_DEBUG=files, 2026-11-12); the sound server's libraries come from ALSA's plugin, not
-# from featherplay.
+# cache). Include both display backends and system fonts. Vulkan is optional
+# because Rune can draw with the CPU on a bare desktop.
 #
 # Usage: libs.sh <AppImage>
 set -uo pipefail
@@ -22,7 +21,7 @@ chmod +x "$work/app.AppImage"
 bin=$work/squashfs-root/usr/bin/featherplay
 
 dlopened="libX11.so.6 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libxcb.so.1 libxkbcommon.so.0
-          libxkbcommon-x11.so.0 libwayland-client.so.0"
+          libxkbcommon-x11.so.0 libwayland-client.so.0 libfontconfig.so.1 libfreetype.so.6"
 
 {
     echo "# linked (the loader's list)"

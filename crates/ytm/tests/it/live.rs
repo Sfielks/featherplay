@@ -21,6 +21,22 @@ async fn connect() -> YtMusic {
         .expect("sign in with the cookie header")
 }
 
+/// Read only. Empty libraries and accounts without episode shortcuts are valid.
+#[tokio::test]
+#[ignore = "live: needs FEATHERPLAY_COOKIES_FILE"]
+async fn live_podcast_library() {
+    let yt = connect().await;
+    let shows = yt.library_podcasts().await.expect("podcast library");
+    assert!(shows.complete);
+    assert!(
+        shows
+            .rows
+            .iter()
+            .all(|show| featherplay_ytm::convert::podcast_playlist(&show.id.0))
+    );
+    println!("Podcast library: {} entries", shows.rows.len());
+}
+
 /// Where the `live_record_*` tests write: `FEATHERPLAY_RECORD_DIR`. Unset, `test` is
 /// skipped, saying so, before any request.
 fn record_dir(test: &str) -> Option<std::path::PathBuf> {
@@ -37,7 +53,11 @@ fn record_dir(test: &str) -> Option<std::path::PathBuf> {
 #[ignore = "live: needs FEATHERPLAY_COOKIES_FILE"]
 async fn live_sign_in_check() {
     let yt = connect().await;
-    let playlists = yt.library_playlists().await.expect("library playlists");
+    let playlists = yt
+        .library_playlists()
+        .await
+        .expect("library playlists")
+        .rows;
     println!("signed in: {} library playlists", playlists.len());
 }
 
@@ -117,7 +137,7 @@ async fn live_reads() {
     assert_eq!(song.video_type, VideoType::Song);
     println!("search: {} songs", found.songs.len());
 
-    let liked = yt.liked_songs().await.expect("liked songs");
+    let liked = yt.liked_songs().await.expect("liked songs").rows;
     assert!(!liked.is_empty(), "liked songs is empty (signed out?)");
     println!("liked songs: {}", liked.len());
 
@@ -132,9 +152,17 @@ async fn live_reads() {
     println!("home: {} shelves, {items} items", home.len());
 
     // Library lists have no fixtures; check they parse. Counts only.
-    let playlists = yt.library_playlists().await.expect("library playlists");
-    let albums = yt.library_albums().await.expect("library albums");
-    let artists = yt.library_subscriptions().await.expect("subscriptions");
+    let playlists = yt
+        .library_playlists()
+        .await
+        .expect("library playlists")
+        .rows;
+    let albums = yt.library_albums().await.expect("library albums").rows;
+    let artists = yt
+        .library_subscriptions()
+        .await
+        .expect("subscriptions")
+        .rows;
     println!(
         "library: {} playlists, {} albums, {} artists",
         playlists.len(),
@@ -220,7 +248,7 @@ async fn live_playlist_rename_then_delete() {
 
     renamed.expect("rename");
     deleted.expect("delete: remove the test playlist by hand");
-    let listed = after_rename.expect("library after the rename");
+    let listed = after_rename.expect("library after the rename").rows;
     let mine = listed.iter().find(|p| p.id == id);
     assert_eq!(
         mine.map(|p| p.title.as_str()),
@@ -233,6 +261,7 @@ async fn live_playlist_rename_then_delete() {
     );
     let gone = !after_delete
         .expect("library after the delete")
+        .rows
         .iter()
         .any(|p| p.id == id);
     assert!(gone, "the deleted playlist is still listed: check by hand");
@@ -309,8 +338,12 @@ async fn live_switching_reads() {
     for account in &list {
         let as_it = yt.as_identity(&account.identity).expect("client");
         let home = as_it.home().await.expect("home").shelves;
-        let playlists = as_it.library_playlists().await.expect("library playlists");
-        let liked = as_it.liked_songs().await.expect("liked songs");
+        let playlists = as_it
+            .library_playlists()
+            .await
+            .expect("library playlists")
+            .rows;
+        let liked = as_it.liked_songs().await.expect("liked songs").rows;
         let ids: Vec<String> = playlists.iter().map(|p| p.id.0.clone()).collect();
         let group = match groups.iter().position(|g| *g == ids) {
             Some(i) => i,
@@ -998,8 +1031,12 @@ async fn live_record_library_lists() {
         std::fs::write(dir.join(format!("{name}.raw.json")), &raw).expect("write");
         println!("{name}: {} bytes", raw.len());
     }
-    let songs = yt.library_songs().await.expect("library songs");
-    let artists = yt.library_subscriptions().await.expect("subscriptions");
+    let songs = yt.library_songs().await.expect("library songs").rows;
+    let artists = yt
+        .library_subscriptions()
+        .await
+        .expect("subscriptions")
+        .rows;
     println!(
         "parsed: {} songs ({} with tokens), {} subscriptions",
         songs.len(),
@@ -1087,7 +1124,7 @@ async fn live_library_writes_then_revert() {
     let on = yt.subscribe(&channel, true).await;
     // While subscribed, the subscriptions list (one read), recorded with
     // `FEATHERPLAY_RECORD_DIR`: the account follows nothing else.
-    let listed = yt.library_subscriptions().await.map(|a| a.len());
+    let listed = yt.library_subscriptions().await.map(|a| a.rows.len());
     println!("artist: subscriptions while subscribed: {listed:?}");
     if let Some(dir) = std::env::var_os("FEATHERPLAY_RECORD_DIR") {
         let raw = yt

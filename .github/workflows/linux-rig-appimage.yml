@@ -74,9 +74,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libasound2-dev libdbus-1-dev \
+            pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 libxcursor1 libxi6 \
             desktop-file-utils appstream patchelf rpm
 
       - name: Rust toolchain
@@ -139,9 +138,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libasound2-dev libdbus-1-dev patchelf
+            pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 libxcursor1 libxi6 patchelf
 
       - name: Rust toolchain
         shell: bash

@@ -31,6 +31,7 @@ mod notify;
 pub mod sponsorblock;
 pub mod together;
 mod tooltip;
+mod websocket;
 
 pub use discord::Discord;
 pub use hotkeys::{Hotkeys, KeyError, QuickKey, parse_hotkey, same_hotkey};

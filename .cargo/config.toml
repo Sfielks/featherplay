@@ -1,3 +1,17 @@
+[alias]
+# Reuse the dev target directory and dependency builds on small machines.
+build-light = [
+    "build", "--locked", "-p", "featherplay", "-j1",
+    "--config", "profile.dev.incremental=false",
+    "--config", "profile.dev.debug=0",
+]
+# nextest has separate limits for compiler jobs and running tests.
+test-light = [
+    "nextest", "run", "--locked", "--workspace", "--features", "featherplay/probe", "--build-jobs", "1", "--test-threads", "2",
+    "--config", "profile.dev.incremental=false",
+    "--config", "profile.dev.debug=0",
+]
+
 # The SQLite that rusqlite compiles into the Linux binary (`bundled`, for the browser
 # sign-in's read of a cookie database), without what that read never uses: libsqlite3-sys
 # turns on full-text search, R-trees, the statistics tables, SOUNDEX and loadable extensions

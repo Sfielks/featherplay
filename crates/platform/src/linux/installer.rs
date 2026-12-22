@@ -81,9 +81,8 @@ fn writable(dir: &Path) -> bool {
 }
 
 /// Replaces `target` with what `write` writes, all at once: into a new file beside it, which
-/// is flushed to the disk, given `target`'s permissions (executable for its owner at
-/// least) and renamed over it. If `write` fails, or anything after it, `target` is as it was
-/// and the new file is gone.
+/// gets `target`'s permissions (executable for its owner at least), is flushed to disk
+/// and renamed over it. A failure before the rename leaves the old image in place.
 pub fn replace_file(
     target: &Path,
     write: impl FnOnce(&mut File) -> io::Result<()>,
@@ -94,7 +93,12 @@ pub fn replace_file(
             "not a file path",
         ));
     };
-    let mode = fs::metadata(target).map_or(0o755, |m| m.permissions().mode() & 0o7777) | 0o100;
+    // Two copies with different homes may update the same image. Lock the directory
+    // across stale-file cleanup and rename, so neither can unlink the other's staged
+    // bytes. The image itself changes inode on replacement.
+    let directory = File::open(dir)?;
+    directory.try_lock()?;
+    let mode = fs::metadata(target).map_or(0o755, |m| m.permissions().mode() & 0o777) | 0o100;
     let mut part_name = OsStr::new(".").to_os_string();
     part_name.push(name);
     part_name.push(".update");
@@ -104,14 +108,14 @@ pub fn replace_file(
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o700)
+            .mode(0o600)
             .open(&part)?;
         write(&mut file)?;
+        file.set_permissions(Permissions::from_mode(mode))?;
         file.sync_all()?;
-        fs::set_permissions(&part, Permissions::from_mode(mode))?;
         fs::rename(&part, target)?;
         // The rename itself, on the disk.
-        File::open(dir)?.sync_all()
+        directory.sync_all()
     })();
     if result.is_err() {
         let _ = fs::remove_file(&part);
@@ -244,6 +248,29 @@ mod tests {
         let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode, 0o750);
         assert_eq!(names(&dir), ["featherplay-x86_64.AppImage"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_update_can_be_replaced_but_an_active_one_cannot() {
+        let dir = scratch("overlap");
+        let target = dir.join("Music Player.AppImage");
+        let part = dir.join(".Music Player.AppImage.update");
+        fs::write(&target, b"old").unwrap();
+        fs::write(&part, b"interrupted").unwrap();
+
+        replace_file(&target, |f| {
+            f.write_all(b"first")?;
+            assert_eq!(f.metadata()?.permissions().mode() & 0o111, 0);
+            let err = replace_file(&target, |_| panic!("concurrent writer")).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+            assert_eq!(fs::read(&target)?, b"old");
+            assert_eq!(fs::read(&part)?, b"first");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"first");
+        assert!(!part.exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

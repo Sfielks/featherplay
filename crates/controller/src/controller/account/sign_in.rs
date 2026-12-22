@@ -5,11 +5,11 @@ use std::fmt;
 
 use featherplay_core::tr;
 
-use featherplay_store::{SecretKey, Settings, delete_secret, get_secret, set_secret};
+use featherplay_store::{LibraryCache, SecretKey, Settings, delete_secret, get_secret, set_secret};
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 use super::{AccountEvent, AccountMsg, Cookies};
-use crate::catalog::Source;
+use crate::catalog::{Catalog, Source};
 use crate::controller::{Controller, Msg, UiEvent};
 
 impl Controller {
@@ -17,10 +17,13 @@ impl Controller {
     /// in. The cookie secret stays until a new sign-in replaces it.
     pub(crate) fn session_expired(&mut self) {
         log!("session expired, sign in again");
+        self.plays_asked += 1;
         self.api = None;
         self.unreachable = None;
         self.resumed = false;
         self.ui.catalog.sign_out();
+        self.session_file.set_owner(None);
+        self.clear_ratings();
         // Before the window hears of it, so it can't show the feed again.
         forget_home(&self.paths);
         (self.ui.events)(UiEvent::AccountNotice(AccountEvent::SessionExpired));
@@ -30,8 +33,11 @@ impl Controller {
     pub(super) fn sign_in(&mut self, cookies: Cookies) {
         log!("signing in ({} byte cookie header)", cookies.0.len());
         let tx = self.tx.clone();
+        let episodes = self.episode_file.clone();
+        let catalog = self.ui.catalog.clone();
+        let cache = LibraryCache::new(&self.paths);
         crate::task::spawn_detached(async move {
-            let result = check_session(cookies).await;
+            let result = check_session(cookies, episodes, catalog, cache).await;
             let _ = tx.send(Msg::Account(AccountMsg::SignedIn(result)));
         });
     }
@@ -48,11 +54,20 @@ impl Controller {
             Err(e) => {
                 log!("switching identities failed: {e}");
                 // Still the same identity; the first sign-in's picker waits for an answer.
-                (self.ui.events)(UiEvent::Identity(api.identity().clone()));
+                let current = api.identity().clone();
+                self.end_rating_session();
+                (self.ui.events)(UiEvent::Identity(current));
                 return;
             }
         };
         log!("acting as {identity:?}");
+        let changed = api.identity() != &identity;
+        if changed {
+            // A pick made before refresh belongs to the identity that selected it.
+            self.player.set_episode_owner(None);
+        }
+        self.plays_asked += 1;
+        self.session_file.set_owner(Some(&next));
         self.api = Some(next.clone());
         self.ui.catalog.set(Source::Live(next));
         self.song_versions.clear_missing();
@@ -61,8 +76,11 @@ impl Controller {
             self.settings.identity = key;
             self.save_settings_now();
         }
-        // Likes changed this session were the other identity's.
-        self.clear_likes();
+        if changed {
+            self.clear_ratings();
+        } else {
+            self.end_rating_session();
+        }
         self.push_state();
         (self.ui.events)(UiEvent::Identity(identity));
     }
@@ -81,12 +99,24 @@ impl Controller {
                 .accounts()
                 .await
                 .map(|list| list.iter().any(|a| a.identity == identity));
-            let _ = tx.send(Msg::Account(AccountMsg::IdentityChecked(identity, listed)));
+            let _ = tx.send(Msg::Account(AccountMsg::IdentityChecked(
+                api.session_number(),
+                identity,
+                listed,
+            )));
         });
     }
 
     pub(super) fn sign_out(&mut self) {
         log!("signing out");
+        if let Err(e) = self.episode_file.before_login() {
+            log!(
+                "sign-out: couldn't invalidate episode positions: {}",
+                e.kind()
+            );
+        }
+        self.episode_file.new_login(true, &mut self.player);
+        self.plays_asked += 1;
         self.api = None;
         self.unreachable = None;
         self.resumed = false;
@@ -94,7 +124,11 @@ impl Controller {
             self.save_settings_now();
         }
         self.ui.catalog.sign_out();
-        forget_library(&self.paths);
+        self.session_file.set_owner(None);
+        self.clear_ratings();
+        if let Err(e) = LibraryCache::new(&self.paths).clear() {
+            log!("removing the library cache failed: {}", e.kind());
+        }
         self.forget_saved_streams();
         // The sign-in window's profile too, so the next sign-in can pick another account.
         let profile = self.paths.cache.join("webview2");
@@ -129,18 +163,8 @@ fn remove_profile(profile: &std::path::Path) {
     }
 }
 
-/// Deletes the Library's cached lists (every identity's). Blocks briefly: a few small
-/// files, removed before the window is told about the new account, so it can't read the
-/// old one's lists.
-pub(super) fn forget_library(paths: &featherplay_store::Paths) {
-    match featherplay_store::LibraryCache::new(paths).clear() {
-        Ok(()) => log!("library cache removed"),
-        Err(e) => log!("removing the library cache failed: {}", e.kind()),
-    }
-}
-
 /// Deletes Home's cached feed (every identity's), keeping the Library's lists: a session
-/// that ended. Blocks briefly, as `forget_library`.
+/// that ended.
 fn forget_home(paths: &featherplay_store::Paths) {
     let cache = featherplay_store::LibraryCache::new(paths);
     match cache.forget(featherplay_store::LibraryList::Home) {
@@ -161,7 +185,12 @@ pub(crate) fn saved_identity(settings: &Settings) -> Identity {
 
 /// Signs in with `cookies` and checks the session with one read; stores the header once
 /// it works, and says whether that worked. The error text never contains the header.
-async fn check_session(cookies: Cookies) -> Result<(YtMusic, bool), String> {
+async fn check_session(
+    cookies: Cookies,
+    episodes: crate::controller::session_file::EpisodeFile,
+    catalog: Catalog,
+    cache: LibraryCache,
+) -> Result<(YtMusic, bool, LibraryCache), String> {
     let api = YtMusic::from_cookie_header(&cookies.0)
         .await
         .map_err(|e| sign_in_error(&e))?;
@@ -169,14 +198,34 @@ async fn check_session(cookies: Cookies) -> Result<(YtMusic, bool), String> {
         .await
         .map_err(|e| sign_in_error(&e))?;
     let header = api.cookie_header().unwrap_or(cookies.0);
-    let kept = keep_session(Cookies(header.clone()), |header| {
-        with_store(|| set_secret(SecretKey::YtCookies, header))
+    let pending = cache.clone();
+    let kept = keep_session(Cookies(header.clone()), move |header| {
+        with_store(|| {
+            prepare_login(&catalog, &episodes, &pending)?;
+            set_secret(SecretKey::YtCookies, header).map_err(|e| e.to_string())
+        })
     })
     .await;
     if kept {
         save_renewals(&api, &header);
     }
-    Ok((api, kept))
+    Ok((api, kept, cache))
+}
+
+/// Quiesce the previous login's writers and invalidate its files *before* a
+/// replacement credential can survive a restart. A failure keeps this login local.
+fn prepare_login(
+    catalog: &Catalog,
+    episodes: &crate::controller::session_file::EpisodeFile,
+    cache: &LibraryCache,
+) -> Result<(), String> {
+    catalog.replace_session(Some(cache.clone()));
+    episodes
+        .before_login()
+        .map_err(|e| format!("couldn't isolate podcast positions: {}", e.kind()))?;
+    cache
+        .clear()
+        .map_err(|e| format!("couldn't isolate library: {}", e.kind()))
 }
 
 /// Serialize the compare and save with sign-out and replacement sign-ins. No
@@ -363,27 +412,278 @@ mod tests {
         std::fs::remove_dir(&dir).unwrap();
     }
 
-    #[test]
-    fn ending_a_session_forgets_the_library_cache() {
-        use featherplay_store::{LibraryCache, LibraryList, Paths};
-        let dir = crate::test_home("forget");
-        let paths = Paths::from_home(&dir);
+    fn live(label: &str) -> Source {
+        Source::Live(
+            YtMusic::resume(
+                &format!("SAPISID={label};"),
+                &Identity::default(),
+                "1.20261101.01.00",
+            )
+            .unwrap(),
+        )
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn account_ratings_survive_reconnect_but_not_an_identity_or_login_change() {
+        use crate::controller::{Action, QueueAction};
+        use crate::fixtures::{FixtureSet, Fixtures};
+        use featherplay_core::model::LikeStatus;
+        use featherplay_core::player::Input;
+        use featherplay_store::{Paths, load_session};
+
+        let home = crate::test_home("account-ratings");
+        let paths = Paths::from_home(&home);
+        let mut c = crate::controller::tests::offline(paths.clone()).await;
+        let Source::Live(api) = live("first") else {
+            unreachable!()
+        };
+        c.api = Some(api.clone());
+        c.ui.catalog.set(Source::Live(api.clone()));
+        let mut tracks = Fixtures::load_set(FixtureSet::Demo)
+            .unwrap()
+            .liked_songs()
+            .unwrap();
+        let id = tracks[0].id.clone();
+        tracks[0].like = LikeStatus::Like;
+        c.player.handle(Input::Enqueue(tracks));
+        c.record_like(id.clone(), LikeStatus::Like);
+        let sent = c
+            .ratings
+            .song(
+                std::sync::Arc::new(c.ui.catalog.source()),
+                id.clone(),
+                LikeStatus::Dislike,
+            )
+            .unwrap();
+        c.switch_identity(Identity::default());
+        c.message(Msg::Rated(Box::new(sent), Ok(())));
+        assert_eq!(c.likes.get(&id), Some(&LikeStatus::Like));
+        // The window drops album progress when the startup refresh goes
+        // offline. No old reply or unstarted write may join the next job.
+        let current = std::sync::Arc::new(c.ui.catalog.source());
+        let mut writes = c
+            .ratings
+            .album(current, vec![id.clone()], LikeStatus::Dislike);
+        let pending = writes.pop().unwrap();
+        c.resumed = true;
+        c.refreshed(Err(ApiError::Network("offline".into())));
+        c.reconnected(Some((Ok(api), true)));
+        assert!(
+            c.ratings.album_finished(),
+            "offline batch still owns the new session"
+        );
+        c.message(Msg::Rated(Box::new(pending), Ok(())));
+        assert_eq!(c.likes.get(&id), Some(&LikeStatus::Like));
+        assert_eq!(c.player.queue().current().unwrap().like, LikeStatus::Like);
+        c.persist_now();
+        let mut restarted = crate::controller::session_file::SessionSaves::new(paths.clone());
+        restarted.set_login(c.api.as_ref(), true);
+        assert_eq!(restarted.load().unwrap().queue[0].like, LikeStatus::Like);
+
+        let origin = std::sync::Arc::new(c.ui.catalog.source());
+        let old_track = c.player.queue().current().unwrap().clone();
+        c.switch_identity(Identity::new(0, Some("123")).unwrap());
+        assert!(c.likes.is_empty());
+        let shown = c.shown_state.as_ref().unwrap();
+        assert_eq!(
+            shown.current.as_ref().unwrap().like,
+            LikeStatus::Indifferent
+        );
+        assert!(
+            shown
+                .upcoming
+                .iter()
+                .all(|t| t.like == LikeStatus::Indifferent)
+        );
+        // A click can already be in the channel when the identity changes.
+        // Disconnect the API so even an accidental dispatch stays offline.
+        let active = c.api.take();
+        c.ui.events = Box::new(|event| {
+            assert!(
+                !matches!(event, UiEvent::RatingResult(..)),
+                "stale Like dispatched"
+            );
+        });
+        c.action(Action::RateFrom(
+            id.clone(),
+            LikeStatus::Like,
+            origin.clone(),
+        ));
+        c.ui.events = Box::new(|_| {});
+        c.api = active;
+        let before = c.shown_upcoming.clone();
+        c.action(Action::QueueFrom(
+            QueueAction::Enqueue(vec![old_track]),
+            origin,
+            before.clone(),
+        ));
+        assert_eq!(c.player.queue().upcoming(), &*before);
+
+        // Only the first of two removals drawn from the same list can apply.
+        let origin = std::sync::Arc::new(c.ui.catalog.source());
+        assert!(before.len() >= 2);
+        for _ in 0..2 {
+            c.action(Action::QueueFrom(
+                QueueAction::Remove(0),
+                origin.clone(),
+                before.clone(),
+            ));
+        }
+        assert_eq!(c.player.queue().upcoming(), &before[1..]);
+        c.switch_identity(Identity::default());
+        c.feed(Input::SetLike(id.clone(), LikeStatus::Like));
+        c.record_like(id.clone(), LikeStatus::Like);
+        c.resumed = true;
+        c.refreshed(Err(ApiError::Network("offline".into())));
+        let Source::Live(replacement) = live("replacement") else {
+            unreachable!()
+        };
+        // An override that becomes available during the outage replaces
+        // the stored login. Its ratings must stay in memory.
+        let old_cache = LibraryCache::new(&paths);
+        c.ui.catalog.restore_library(old_cache.clone());
+        c.reconnected(Some((Ok(replacement), false)));
+        assert!(c.likes.is_empty());
+        assert_eq!(
+            c.player.queue().current().unwrap().like,
+            LikeStatus::Indifferent
+        );
+
+        c.feed(Input::SetLike(id.clone(), LikeStatus::Dislike));
+        c.persist_now();
+        let saved = load_session(&paths).unwrap();
+        assert!(
+            saved.rating_owner.is_none(),
+            "temporary reconnect persisted a rating owner"
+        );
+        assert_eq!(saved.session.queue[0].like, LikeStatus::Indifferent);
+        assert!(!old_cache.active());
+        let Source::Live(second) = live("second") else {
+            unreachable!()
+        };
         let cache = LibraryCache::new(&paths);
-        cache
-            .save("", LibraryList::Liked, &vec!["a".to_string()])
-            .unwrap();
-        cache
-            .save("2", LibraryList::Albums, &vec!["b".to_string()])
-            .unwrap();
-        // Sign-out's and a new sign-in's: Home's feed goes with the lists.
-        cache
-            .save("", LibraryList::Home, &vec!["feed".to_string()])
-            .unwrap();
-        forget_library(&paths);
-        assert_eq!(cache.load::<Vec<String>>("", LibraryList::Liked), None);
-        assert_eq!(cache.load::<Vec<String>>("2", LibraryList::Albums), None);
-        assert_eq!(cache.load::<Vec<String>>("", LibraryList::Home), None);
-        let _ = std::fs::remove_dir_all(&dir);
+        c.ui.catalog.replace_session(Some(cache.clone()));
+        c.account_msg(AccountMsg::SignedIn(Ok((second, false, cache))));
+        assert_eq!(
+            c.player.queue().current().unwrap().like,
+            LikeStatus::Indifferent
+        );
+        c.feed(Input::SetLike(id, LikeStatus::Like));
+        c.persist_now();
+        assert!(load_session(&paths).unwrap().rating_owner.is_none());
+        assert_eq!(
+            load_session(&paths).unwrap().session.queue[0].like,
+            LikeStatus::Indifferent
+        );
+        assert_eq!(c.player.queue().current().unwrap().like, LikeStatus::Like);
+        c.feed(Input::AuthExpired);
+        assert_eq!(
+            c.player.queue().current().unwrap().like,
+            LikeStatus::Indifferent
+        );
+    }
+
+    #[tokio::test]
+    async fn late_playlist_writes_belong_to_one_login_and_identity() {
+        let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
+        let original = live("first");
+        catalog.set(original.clone());
+        assert!(catalog.accepts_write(&original));
+        let Source::Live(api) = &original else {
+            unreachable!()
+        };
+        let other = Identity::new(0, Some("123")).unwrap();
+        catalog.set(Source::Live(api.as_identity(&other).unwrap()));
+        assert!(!catalog.accepts_write(&original));
+        catalog.set(live("second"));
+        assert!(!catalog.accepts_write(&original));
+        catalog.sign_out();
+        assert!(!catalog.accepts_write(&original));
+    }
+
+    #[tokio::test]
+    async fn library_cache_rejects_unsaved_logins_and_late_work_before_an_offline_restart() {
+        use featherplay_store::{LibraryList, Paths};
+        let home = crate::test_home("library-unsaved");
+        let paths = Paths::from_home(&home);
+        let catalog = || Catalog::new(tokio::runtime::Handle::current()).unwrap();
+        let first = catalog();
+        first.restore_library(LibraryCache::new(&paths));
+        first.set(live("a"));
+        let queued = first.library_cache(&first.source()).unwrap();
+        let lists = [
+            ("", LibraryList::Podcasts),
+            ("2", LibraryList::Recent),
+            ("", LibraryList::Home),
+        ];
+        for (identity, list) in lists {
+            queued.save(identity, list, &["a"]).unwrap();
+        }
+        let episodes = crate::controller::session_file::EpisodeFile::episodes(paths.clone(), true);
+        let next = LibraryCache::new(&paths);
+        prepare_login(&first, &episodes, &next).unwrap();
+        assert!(first.library_cache(&first.source()).is_none());
+        assert!(first.publish_login(live("b"), &next, false));
+        assert!(
+            first.live_or_fixtures(),
+            "B is still signed in for this run"
+        );
+        assert!(first.library_cache(&first.source()).is_none());
+        for (identity, list) in lists {
+            queued.save(identity, list, &["late a"]).unwrap();
+        }
+        let restarted = catalog();
+        restarted.restore_library(LibraryCache::new(&paths));
+        restarted.set(Source::Unreachable);
+        let offline = restarted.library_cache(&restarted.source()).unwrap();
+        for (identity, list) in lists {
+            assert_eq!(offline.load::<Vec<String>>(identity, list), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn library_cache_only_the_latest_reservation_can_publish_or_change_files() {
+        use featherplay_store::{LibraryList, Paths};
+        let home = crate::test_home("library-generation");
+        let paths = Paths::from_home(&home);
+        let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
+        let episodes = crate::controller::session_file::EpisodeFile::episodes(paths.clone(), true);
+        let old = LibraryCache::new(&paths);
+        let new = LibraryCache::new(&paths);
+        prepare_login(&catalog, &episodes, &old).unwrap();
+        prepare_login(&catalog, &episodes, &new).unwrap();
+        assert!(!catalog.publish_login(live("a"), &old, true));
+        assert!(catalog.publish_login(live("b"), &new, true));
+        assert!(catalog.library_cache(&live("a")).is_none());
+        let queued = catalog.library_cache(&catalog.source()).unwrap();
+        catalog.sign_out();
+        let later = LibraryCache::new(&paths);
+        prepare_login(&catalog, &episodes, &later).unwrap();
+        assert!(catalog.publish_login(live("b"), &later, true));
+        let current = catalog.library_cache(&catalog.source()).unwrap();
+        current.save("", LibraryList::Home, &["fresh"]).unwrap();
+        queued.forget(LibraryList::Home).unwrap();
+        queued.clear().unwrap();
+        assert_eq!(queued.load::<Vec<String>>("", LibraryList::Home), None);
+        assert_eq!(
+            current.load::<Vec<String>>("", LibraryList::Home).unwrap(),
+            ["fresh"]
+        );
+    }
+
+    #[tokio::test]
+    async fn library_cache_failed_clear_keeps_the_replacement_in_memory() {
+        let home = crate::test_home("library-held");
+        let paths = featherplay_store::Paths::from_home(&home);
+        std::fs::create_dir_all(&paths.cache).unwrap();
+        std::fs::write(paths.cache.join("library"), b"held").unwrap();
+        let catalog = Catalog::new(tokio::runtime::Handle::current()).unwrap();
+        let episodes = crate::controller::session_file::EpisodeFile::episodes(paths.clone(), true);
+        let pending = LibraryCache::new(&paths);
+        assert!(prepare_login(&catalog, &episodes, &pending).is_err());
+        assert!(catalog.publish_login(live("b"), &pending, false));
+        assert!(catalog.library_cache(&catalog.source()).is_none());
     }
 
     #[test]

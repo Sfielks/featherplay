@@ -1,0 +1,341 @@
+//! An explicitly separate binary configuration. No native startup, instance
+//! forwarding, user account, online provider, device output or inspection socket.
+use std::time::{Duration, Instant};
+
+use crate::{Page, State, browse, home, lyrics, mini, quick, shell, state, transport::Transport};
+use featherplay_controller::{catalog::Source, controller::Action, fixtures::FixtureSet};
+use featherplay_store::ThemeMode;
+use featherplay_ytm::HomeItem;
+use rune::{El, col, tooling};
+
+#[derive(Clone, Copy)]
+pub(crate) enum Preview {
+    Mini,
+    Strip,
+    QuickSearch,
+}
+
+pub(crate) fn surface(s: &State, width: f32) -> Option<El> {
+    let inside = match s.preview? {
+        Preview::Mini => mini::view(s, width),
+        Preview::Strip => lyrics::desktop(s),
+        Preview::QuickSearch => quick::preview(s, width),
+    };
+    Some(
+        col()
+            .w_full()
+            .h_full()
+            .fill(s.theme.bg)
+            .center()
+            .child(inside),
+    )
+}
+
+pub(super) fn wait(
+    s: &mut State,
+    ready: impl Fn(&State) -> Result<bool, String>,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        s.drain();
+        if s.quit {
+            return Err("The offline controller stopped".into());
+        }
+        if ready(s)? {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("Timed out preparing {:?}", s.page));
+        }
+        std::thread::park_timeout(Duration::from_millis(2));
+    }
+}
+
+pub(super) fn start(page: &str, dark: bool) -> Result<State, String> {
+    let still = page.strip_prefix("still-");
+    let page = still.unwrap_or(page);
+    let (wake, slot) = state::bridge();
+    let set = if page == "recorded-playlist" {
+        FixtureSet::Recorded
+    } else {
+        FixtureSet::Demo
+    };
+    let transport = Transport::offline(wake, set)?;
+    let Source::Fixtures(fixtures) = transport.catalog.source() else {
+        return Err("No offline catalog".into());
+    };
+    let mut s = State::new(transport, slot);
+    s.settings.theme = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    s.settings.lyrics = true;
+    s.update_theme();
+    // The test resolver starts muted, then offline::prepare restores the
+    // slider. Wait for that second snapshot before installing frozen playback.
+    let volume = s.settings.volume;
+    wait(&mut s, |s| {
+        Ok(s.signed_in && s.player.as_ref().is_some_and(|p| p.volume == volume))
+    })?;
+    s.settings.keep_listening_stats = true;
+    if still.is_some() {
+        // Freeze the same display state used by the reference snapshots.
+        // Keep real controller playback for gesture and timing tests.
+        use featherplay_controller::controller::{PlayerState, QueueInfo, UiEvent, playing_from};
+        let tracks = fixtures.radio().map_err(|e| e.to_string())?;
+        let (track, upcoming) = tracks.split_first().ok_or("Empty offline radio")?;
+        let position = Duration::from_secs(161);
+        s.event(UiEvent::Player(Box::new(PlayerState {
+            current: Some(track.clone()),
+            upcoming: upcoming.to_vec().into(),
+            playing: page != "queue",
+            audible: false,
+            loading: false,
+            position: track
+                .duration
+                .filter(|&d| d < position)
+                .map_or(position, |d| d / 3),
+            shuffle: false,
+            repeat: Default::default(),
+            radio: true,
+            volume: 0.7,
+            queue: QueueInfo {
+                playing_from: playing_from(&tracks, 0, true),
+                autoplay_at: None,
+            },
+            speed: 1.,
+            crossfade: None,
+        })));
+    } else if matches!(
+        page,
+        "now-playing"
+            | "now-playing-lyrics-full"
+            | "lyrics"
+            | "mini-player"
+            | "desktop-lyrics"
+            | "queue"
+    ) {
+        let tracks = fixtures.radio().map_err(|e| e.to_string())?;
+        if !s.play_tracks(tracks, 0, s.source()) {
+            return Err("Offline queue rejected".into());
+        }
+        wait(&mut s, |s| Ok(s.player.as_ref().is_some_and(|p| p.audible)))?;
+        s.send(Action::Toggle);
+        wait(&mut s, |s| {
+            Ok(s.player.as_ref().is_some_and(|p| !p.playing))
+        })?;
+        s.seek(3200);
+    }
+    match page {
+        "home" | "home-returning" => {
+            wait(&mut s, home::perf_ready)?;
+            if page == "home-returning" {
+                home::preview_returning(&mut s)?;
+            }
+        }
+        "queue" => {
+            s.settings.queue_open = true;
+            s.queue_layout(true);
+            s.toggle_queue();
+            wait(&mut s, home::perf_ready)?;
+            home::preview_returning(&mut s)?;
+        }
+        "now-playing" => s.navigate(Page::NowPlaying),
+        "lyrics" | "now-playing-lyrics-full" => {
+            s.navigate(Page::Lyrics);
+            if page != "lyrics" {
+                lyrics::preview_immersive(&mut s);
+            }
+        }
+        "playlist" | "long-playlist" | "recorded-playlist" => {
+            let list = fixtures
+                .library_playlists()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .next()
+                .ok_or("Missing offline playlist")?;
+            browse::open_place(
+                &mut s,
+                featherplay_controller::place::Place::Playlist(list.id),
+            );
+            if page == "long-playlist" {
+                wait(&mut s, browse::perf_ready)?;
+                browse::repeat_fixture(&mut s)?;
+            }
+        }
+        "library" => s.navigate(Page::Library),
+        "settings" | "settings-discord" => {
+            if page == "settings-discord" {
+                crate::preferences::preview_discord(&mut s);
+            }
+            s.navigate(Page::Settings);
+        }
+        "account" => s.navigate(Page::Account),
+        "room" => s.navigate(Page::Room),
+        "history" => s.navigate(Page::History),
+        "explore" => s.navigate(Page::Explore),
+        "stats" => {
+            s.settings.keep_listening_stats = true;
+            s.navigate(Page::Stats);
+        }
+        "album" => s.open_item(HomeItem::Album(
+            fixtures
+                .library_albums()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .next()
+                .ok_or("Missing album")?,
+        )),
+        "artist" => s.open_item(HomeItem::Artist(
+            fixtures
+                .library_artists()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .next()
+                .ok_or("Missing artist")?,
+        )),
+        "search" => {
+            browse::search(&mut s, "music".into());
+        }
+        "mini-player" => {
+            mini::toggle(&mut s);
+            s.preview = Some(Preview::Mini);
+        }
+        "quick-search" => {
+            s.preview = Some(Preview::QuickSearch);
+            quick::start_preview(&mut s);
+        }
+        "desktop-lyrics" => {
+            s.preview = Some(Preview::Strip);
+            s.settings.desktop_lyrics.on = true;
+            lyrics::sync(&mut s);
+        }
+        _ => return Err("Unknown preview page".into()),
+    }
+    if matches!(s.page, Page::Library | Page::List | Page::Search) {
+        wait(&mut s, browse::perf_ready)?;
+    }
+    wait(&mut s, |s| Ok(lyrics::ready(s)))?;
+    Ok(s)
+}
+
+fn parse(
+    argv: impl IntoIterator<Item = String>,
+) -> Result<(String, bool, bool, Vec<String>), String> {
+    let mut tokens = argv.into_iter();
+    let mut seen = std::collections::HashSet::new();
+    let mut page = "home".to_owned();
+    let mut dark = true;
+    let mut args = Vec::new();
+    while let Some(flag) = tokens.next() {
+        if !seen.insert(flag.clone()) {
+            return Err(format!("Repeated option {flag}"));
+        }
+        match flag.as_str() {
+            "--reference" => continue,
+            "--settle" => {
+                args.push(flag);
+                continue;
+            }
+            "--snap" | "--tree" | "--trace" | "--script" | "--size" | "--scale" | "--at"
+            | "--frames" | "--page" | "--theme" => {}
+            _ => return Err(format!("Unsupported headless option {flag}")),
+        }
+        let value = tokens
+            .next()
+            .filter(|v| !v.is_empty() && !v.starts_with('-'))
+            .ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--page" => page = value,
+            "--theme" => {
+                dark = match value.as_str() {
+                    "light" => false,
+                    "dark" => true,
+                    _ => return Err("Expected light or dark".into()),
+                }
+            }
+            _ => args.extend([flag, value]),
+        }
+    }
+    if !seen.contains("--scale") {
+        args.extend(["--scale".to_owned(), "1".to_owned()]);
+    }
+    Ok((page, dark, seen.contains("--reference"), args))
+}
+
+pub(crate) fn run() -> Result<(), String> {
+    let argv = std::env::args_os()
+        .skip(1)
+        .map(|s| s.into_string().map_err(|_| "Invalid Unicode argument"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (page, dark, reference, args) = parse(argv)?;
+    let (args, extra) = tooling::try_parse_from(args).map_err(|e| e.message())?;
+    if !extra.is_empty()
+        || !args.headless()
+        || (args.snap.is_none() && args.tree.is_none() && args.trace.is_none())
+    {
+        return Err("Specify --snap FILE.png, --tree FILE.json or --trace FILE.jsonl".into());
+    }
+    let _scope = tooling::HeadlessScopeGuard::enter();
+    let mut state = start(&page, dark)?;
+    if reference {
+        // Archived snapshots were still frames on an opaque CPU surface.
+        // Keep this separate from the playback fixture so interaction tests
+        // on the same song continue to exercise motion and glass.
+        state.settings.reduce_motion = featherplay_store::ReduceMotion::On;
+        state.settings.frosted_glass = false;
+    }
+    let mut app = shell::app(state);
+    if args.settle {
+        // Rune settles animation time. Our fixture decoders run on worker
+        // threads, so also wait for the art the real viewport has mounted.
+        // Leave the wake slot free for the actual capture runtime.
+        app.spec.setup = None;
+        let size = args.size.unwrap_or(app.spec.size);
+        let mut rt = app.headless_runtime(size, rune::Env::new(dark, args.scale.unwrap_or(1.)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let before = rt.stats.commits;
+            rt.frame(1. / 60.);
+            if crate::art::perf_ready(&rt.state) && rt.stats.commits == before {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("Offline artwork did not settle".into());
+            }
+            std::thread::park_timeout(Duration::from_millis(2));
+        }
+        app = shell::app(rt.state);
+    }
+    tooling::try_headless(app, args).map_err(|e| e.message())
+}
+
+#[cfg(test)]
+mod ceilings;
+#[cfg(test)]
+mod glide;
+#[cfg(test)]
+mod input_regressions;
+#[cfg(test)]
+mod interactions;
+#[cfg(test)]
+mod motion;
+#[cfg(test)]
+mod radio_art;
+
+#[test]
+fn desktop_flags_never_reach_the_offline_runtime() {
+    for input in [
+        "--native",
+        "--script --native",
+        "--tree out --account",
+        "--snap out --inspect",
+        "--theme dark --theme light",
+    ] {
+        assert!(
+            parse(input.split_whitespace().map(str::to_owned)).is_err(),
+            "{input}"
+        );
+    }
+}

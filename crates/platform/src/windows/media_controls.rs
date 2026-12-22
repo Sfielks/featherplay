@@ -12,6 +12,7 @@ use souvlaki::{
 use windows::Media::SystemMediaTransportControls;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
+use super::identity::Com;
 pub use crate::common::media_controls::*;
 use crate::window::Handle;
 
@@ -33,6 +34,9 @@ pub struct MediaControls {
     speed: f32,
     /// The shown song's length in milliseconds (0: not known), for `seek_to`.
     length_ms: Arc<AtomicU64>,
+    // Tray-only startup has no taskbar buttons to initialize COM. Keep our
+    // own guard until the WinRT references above have dropped.
+    _com: Com,
 }
 
 /// The longest a position can be when the song's length isn't known: as the relay's
@@ -59,6 +63,7 @@ impl MediaControls {
         window: Handle,
         on_event: impl Fn(MediaEvent) + Send + 'static,
     ) -> Result<MediaControls, String> {
+        let com = Com::init()?;
         let mut controls = souvlaki::MediaControls::new(PlatformConfig {
             display_name: "featherplay",
             dbus_name: "featherplay",
@@ -66,12 +71,15 @@ impl MediaControls {
         })
         .map_err(|e| format!("media controls: {e:?}"))?;
         let playing = Arc::new(AtomicBool::new(false));
-        let state = playing.clone();
+        // souvlaki 0.9.3 leaves the seek handler registered on detach. Ignore
+        // stale callbacks if the tray window outlives its media session.
+        let state = Arc::downgrade(&playing);
         let length_ms = Arc::new(AtomicU64::new(0));
         let length = length_ms.clone();
         // Runs on a WinRT thread-pool thread.
         controls
             .attach(move |ev: MediaControlEvent| {
+                let Some(state) = state.upgrade() else { return };
                 let is_playing = state.load(Ordering::Relaxed);
                 let event = match ev {
                     MediaControlEvent::Toggle => Some(MediaEvent::PlayPause),
@@ -107,6 +115,7 @@ impl MediaControls {
             timeline_at: None,
             rate: window_controls(window),
             speed: 1.0,
+            _com: com,
         })
     }
 

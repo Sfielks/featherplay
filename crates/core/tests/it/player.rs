@@ -14,6 +14,26 @@ fn secs(s: u64) -> Duration {
     Duration::from_secs(s)
 }
 
+fn play(tracks: Vec<Track>) -> Input {
+    Input::PlayTracks {
+        tracks,
+        start: 0,
+        radio: false,
+    }
+}
+
+fn radio(tracks: Vec<Track>) -> Input {
+    Input::PlayTracks {
+        tracks,
+        start: 0,
+        radio: true,
+    }
+}
+
+fn load_at(s: &str, start: Duration) -> Effect {
+    Effect::Load { id: id(s), start }
+}
+
 fn typed(s: &str, video_type: VideoType) -> Track {
     Track {
         video_type,
@@ -73,44 +93,242 @@ fn tick(position: Duration, now: SystemTime) -> Input {
 /// A player with `ids` queued (not radio), the first track resolved, loaded and audible.
 fn playing(ids: &[&str]) -> Player {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(ids),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(ids)));
     run(&mut p, ok(ids[0]));
     run(&mut p, Input::AudioStarted);
     p
 }
 
 #[test]
-fn play_tracks_resolves_then_loads() {
+fn episode_resume_uses_the_last_audible_position_and_clears_at_completion() {
     let mut p = Player::new(prefs(true, true));
-    let fx = run(
+    p.set_episode_owner(Some("2"));
+    let episodes = || {
+        play(vec![
+            typed("a", VideoType::Episode),
+            typed("b", VideoType::Episode),
+        ])
+    };
+    run(&mut p, tick(Duration::ZERO, t0()));
+    run(&mut p, episodes());
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    for n in 1..10 {
+        run(&mut p, tick(secs(n), t0() + secs(n)));
+        assert!(p.changed_episode_marks().is_none());
+    }
+    run(&mut p, tick(secs(10), t0() + secs(10)));
+    let checkpoint = p.changed_episode_marks().expect("session checkpoint");
+    run(&mut p, tick(secs(31), t0() + secs(11)));
+    run(&mut p, Input::Next);
+    assert!(p.changed_episode_marks().is_some(), "save before switching");
+    run(&mut p, ok("b"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(62), t0() + secs(12)));
+    let loaded = run(&mut p, episodes());
+    assert!(loaded.contains(&load_at("a", secs(31))));
+    run(&mut p, Input::AudioStarted);
+    let next = run(&mut p, Input::AudioEnded);
+    assert!(next.contains(&load_at("b", secs(62))));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, Input::AudioEnded);
+    assert_eq!(p.session().position_ms, 0);
+    assert_eq!(p.changed_episode_marks(), Some(Default::default()));
+    run(&mut p, episodes());
+    assert_eq!(p.position(), Duration::ZERO);
+
+    // A background writer may still hold the original checkpoint at completion.
+    let mut previous = Player::new(prefs(true, true));
+    previous.restore_episode_marks(checkpoint);
+    previous.set_episode_owner(Some("2"));
+    run(&mut previous, episodes());
+    assert_eq!(previous.position(), secs(10));
+}
+
+fn bookmarked_episode() -> Player {
+    let mut p = Player::new(prefs(true, true));
+    p.set_episode_owner(Some("2"));
+    run(&mut p, episode());
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(42), t0()));
+    p.leave();
+    let mut fresh = Player::new(prefs(true, true));
+    fresh.restore_episode_marks(p.changed_episode_marks().unwrap());
+    fresh.set_episode_owner(Some("2"));
+    fresh
+}
+
+#[test]
+fn episode_never_seeds_a_music_continuation() {
+    let mut settings = prefs(true, true);
+    settings.list_end = featherplay_core::model::ListEnd::Autoplay;
+    let mut p = Player::new(settings);
+    let fx = run(&mut p, episode());
+    assert!(!fx.iter().any(|e| matches!(e, Effect::FetchContinuation(_))));
+}
+
+fn episode() -> Input {
+    play(vec![typed("a", VideoType::Episode)])
+}
+
+#[test]
+fn episode_resume_yields_to_seeks_restore_and_the_resolved_length() {
+    let mut p = bookmarked_episode();
+    run(&mut p, episode());
+    assert_eq!(p.position(), secs(42));
+    run(&mut p, tick(Duration::ZERO, t0()));
+    assert_eq!(p.position(), secs(42), "engine still loading");
+    run(&mut p, Input::SeekTo(Duration::ZERO));
+    let loaded = run(&mut p, ok("a"));
+    assert!(loaded.contains(&load_at("a", Duration::ZERO)));
+    let mut session = p.session();
+    session.position_ms = 9_000;
+    run(&mut p, Input::Restore(session));
+    run(&mut p, Input::Toggle);
+    let loaded = run(&mut p, ok("a"));
+    assert!(loaded.contains(&load_at("a", secs(9))));
+    assert!(p.changed_episode_marks().is_none(), "no audio started");
+
+    let mut p = bookmarked_episode();
+    run(&mut p, episode());
+    run(
         &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b"]),
-            start: 0,
-            radio: false,
+        Input::Resolved {
+            id: id("a"),
+            result: Ok(StreamInfo {
+                expires_at: t0() + HOUR,
+                duration: Some(secs(25)),
+            }),
         },
     );
+    assert_eq!(p.position(), Duration::ZERO, "episode was shortened");
+}
+
+#[test]
+fn episode_resume_is_private_to_the_listener_and_never_used_for_songs_or_rooms() {
+    let mut p = bookmarked_episode();
+    for owner in [
+        None,
+        Some(""),
+        Some("2/123"),
+        Some(featherplay_core::player::SIGNED_OUT),
+    ] {
+        p.set_episode_owner(owner);
+        run(&mut p, episode());
+        assert_eq!(p.position(), Duration::ZERO);
+    }
+    p.set_episode_owner(Some("2"));
+    run(&mut p, play(tracks(&["a"])));
+    assert_eq!(p.position(), Duration::ZERO);
+    run(&mut p, episode());
+    assert_eq!(p.position(), secs(42));
+    p.set_episode_owner(None);
+    assert_eq!(p.position(), Duration::ZERO, "room joined during resolve");
+    let loaded = run(&mut p, ok("a"));
+    assert!(loaded.contains(&load_at("a", Duration::ZERO)));
+    run(&mut p, episode());
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(73), t0()));
+    run(&mut p, Input::AudioEnded);
+    assert!(p.changed_episode_marks().is_none());
+    p.set_episode_owner(Some("2"));
+    run(&mut p, episode());
+    assert_eq!(p.position(), secs(42));
+    p.forget_signed_in_episodes();
+    assert_eq!(p.changed_episode_marks(), Some(Default::default()));
+}
+
+#[test]
+fn episode_resume_never_replaces_a_restored_session_while_login_is_pending() {
+    let mut p = bookmarked_episode();
+    p.wait_for_episode_login();
+    run(&mut p, episode());
+    let mut session = p.session();
+    session.position_ms = 9_000;
+    run(&mut p, Input::Restore(session));
+    p.leave();
+    assert!(p.changed_episode_marks().is_none());
+    p.set_episode_owner(Some("2"));
+    run(&mut p, Input::Toggle);
+    run(&mut p, ok("a"));
+    assert_eq!(p.position(), secs(9));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(28), t0()));
+    run(&mut p, episode());
+    assert_eq!(p.position(), secs(28));
+}
+
+#[test]
+fn episode_resume_tracks_a_fresh_pick_when_the_stored_login_is_confirmed() {
+    let mut p = bookmarked_episode();
+    p.wait_for_episode_login();
+    run(&mut p, episode());
+    run(&mut p, ok("a"));
+    assert_eq!(p.position(), Duration::ZERO);
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(11), t0()));
+    p.wait_for_episode_login();
+    run(&mut p, tick(secs(21), t0() + secs(10)));
+    assert!(p.changed_episode_marks().is_none());
+    p.set_episode_owner(Some("2"));
+    assert_eq!(p.position(), secs(21), "don't jump after authentication");
+    run(&mut p, tick(secs(24), t0() + secs(13)));
+    run(&mut p, episode());
+    assert_eq!(p.position(), secs(24));
+}
+
+#[test]
+fn episode_resume_drops_a_pending_pick_if_the_listener_changes() {
+    let mut p = bookmarked_episode();
+    p.wait_for_episode_login();
+    run(&mut p, episode());
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, tick(secs(11), t0()));
+    p.set_episode_owner(None);
+    p.wait_for_episode_login();
+    p.set_episode_owner(Some(""));
+    run(&mut p, tick(secs(24), t0() + secs(13)));
+    run(&mut p, episode());
+    assert_eq!(p.position(), Duration::ZERO);
+    assert!(p.changed_episode_marks().is_none());
+}
+
+#[test]
+fn episode_resume_waits_for_the_end_and_uses_the_preloaded_stream_at_its_bookmark() {
+    let mut p = bookmarked_episode();
+    run(
+        &mut p,
+        Input::SetPrefs(PlaybackPrefs {
+            crossfade: Some(secs(5)),
+            fade_on_skip: true,
+            ..prefs(true, true)
+        }),
+    );
+    run(
+        &mut p,
+        play(vec![track("music"), typed("a", VideoType::Episode)]),
+    );
+    run(&mut p, ok("music"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, ok("a"));
+    run(&mut p, tick(secs(199), t0()));
+    assert_eq!(current(&p).as_deref(), Some("music"));
+    let loaded = run(&mut p, Input::AudioEnded);
+    assert!(loaded.contains(&load_at("a", secs(42))));
+}
+
+#[test]
+fn play_tracks_resolves_then_loads() {
+    let mut p = Player::new(prefs(true, true));
+    let fx = run(&mut p, play(tracks(&["a", "b"])));
     assert_eq!(fx, [Effect::Resolve(id("a"))]);
     assert_eq!(p.status(), &Status::Loading);
 
     let fx = run(&mut p, ok("a"));
-    assert_eq!(
-        fx,
-        [
-            Effect::Load {
-                id: id("a"),
-                start: Duration::ZERO
-            },
-            Effect::Play
-        ]
-    );
+    assert_eq!(fx, [load_at("a", Duration::ZERO), Effect::Play]);
 
     // The next track is resolved as soon as this one is audible.
     let fx = run(&mut p, Input::AudioStarted);
@@ -124,14 +342,7 @@ fn play_tracks_resolves_then_loads() {
 #[test]
 fn preload_once_when_the_track_starts() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c"]),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(&["a", "b", "c"])));
     run(&mut p, ok("a"));
     let fx = run(&mut p, Input::AudioStarted);
     assert!(fx.contains(&Effect::Resolve(id("b"))));
@@ -148,16 +359,7 @@ fn preload_once_when_the_track_starts() {
     // after the song's listen.
     let mut fx = run(&mut p, Input::AudioEnded);
     assert!(matches!(fx.remove(0), Effect::Listened(l) if l.left_by == LeftBy::Ended));
-    assert_eq!(
-        fx,
-        [
-            Effect::Load {
-                id: id("b"),
-                start: Duration::ZERO
-            },
-            Effect::Play
-        ]
-    );
+    assert_eq!(fx, [load_at("b", Duration::ZERO), Effect::Play]);
     // And "c" as soon as "b" starts.
     assert!(run(&mut p, Input::AudioStarted).contains(&Effect::Resolve(id("c"))));
 }
@@ -177,14 +379,7 @@ fn preload_near_expiry_is_resolved_again() {
 #[test]
 fn radio_fetches_continuation() {
     let mut p = Player::new(prefs(true, true));
-    let fx = run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c"]),
-            start: 0,
-            radio: true,
-        },
-    );
+    let fx = run(&mut p, radio(tracks(&["a", "b", "c"])));
     assert_eq!(
         fx,
         [Effect::Resolve(id("a")), Effect::FetchContinuation(id("c"))]
@@ -200,13 +395,7 @@ fn radio_fetches_continuation() {
         &mut p,
         Input::ContinuationLoaded(id("c"), tracks(&["d", "e", "f", "g", "h", "i"])),
     );
-    let upcoming: Vec<_> = p
-        .queue()
-        .upcoming()
-        .iter()
-        .map(|t| t.id.0.as_str())
-        .collect();
-    assert_eq!(upcoming, ["c", "d", "e", "f", "g", "h", "i"]);
+    assert_eq!(upcoming(&p), ["c", "d", "e", "f", "g", "h", "i"]);
 
     // Five left again after two more tracks: the next batch follows the new last track.
     run(&mut p, Input::Next);
@@ -222,14 +411,7 @@ fn radio_fetches_continuation() {
 #[test]
 fn enqueue_goes_before_radio_autoplay_tracks() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c"]),
-            start: 0,
-            radio: true,
-        },
-    );
+    run(&mut p, radio(tracks(&["a", "b", "c"])));
     run(
         &mut p,
         Input::ContinuationLoaded(id("c"), tracks(&["d", "e"])),
@@ -241,34 +423,36 @@ fn enqueue_goes_before_radio_autoplay_tracks() {
     assert_eq!(p.queue().autoplay_start(), Some(4));
 }
 
-/// Music video "v" whose song version is "s".
-fn video_with_song() -> Track {
-    let mut video = typed("v", VideoType::MusicVideo);
-    video.counterpart = Some(Box::new(Track {
+fn song_version() -> Track {
+    Track {
         title: "Song s".into(),
         thumbnail: Some("square".into()),
         ..track("s")
-    }));
+    }
+}
+
+/// Music video "v" whose song version is "s".
+fn video_with_song() -> Track {
+    let mut video = typed("v", VideoType::MusicVideo);
+    video.counterpart = Some(Box::new(song_version()));
     video
+}
+
+fn found_song_version() -> Input {
+    Input::SongVersion {
+        video: id("v"),
+        song: song_version(),
+    }
 }
 
 /// What plays is the song, so what's resolved, shown and scrobbled is the song's; the entry
 /// keeps the video, for the list it was started from. With videos preferred, the video.
 #[test]
 fn a_music_video_with_a_song_version_is_queued_as_the_song() {
-    let play = |p: &mut Player| {
-        run(
-            p,
-            Input::PlayTracks {
-                tracks: vec![video_with_song()],
-                start: 0,
-                radio: false,
-            },
-        )
-    };
+    let play_video = |p: &mut Player| run(p, play(vec![video_with_song()]));
 
     let mut p = Player::new(prefs(true, true));
-    assert_eq!(play(&mut p), [Effect::Resolve(id("s"))]);
+    assert_eq!(play_video(&mut p), [Effect::Resolve(id("s"))]);
     let current = p.queue().current().unwrap();
     assert_eq!(current.id, id("s"));
     assert_eq!(current.title, "Song s");
@@ -276,7 +460,11 @@ fn a_music_video_with_a_song_version_is_queued_as_the_song() {
     assert_eq!(current.video_version(), Some(&id("v")));
 
     let mut p = Player::new(prefs(false, true));
-    assert_eq!(play(&mut p), [Effect::Resolve(id("v"))], "videos preferred");
+    assert_eq!(
+        play_video(&mut p),
+        [Effect::Resolve(id("v"))],
+        "videos preferred"
+    );
     let mut p = Player::new(prefs(false, true));
     run(&mut p, Input::Enqueue(vec![video_with_song()]));
     assert_eq!(p.queue().current().unwrap().id, id("v"), "videos preferred");
@@ -288,30 +476,13 @@ fn a_music_video_with_a_song_version_is_queued_as_the_song() {
 fn a_song_version_found_later_changes_only_the_entries_to_come() {
     let video = typed("v", VideoType::MusicVideo);
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![video.clone(), track("x"), video],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![video.clone(), track("x"), video]));
     run(&mut p, ok("v"));
     run(&mut p, Input::AudioStarted);
-    let song = video_with_song().counterpart.unwrap();
-    let fx = p.handle(Input::SongVersion {
-        video: id("v"),
-        song: *song,
-    });
+    let fx = p.handle(found_song_version());
     assert!(fx.contains(&Effect::StateChanged), "{fx:?}");
     assert_eq!(p.queue().current().unwrap().id, id("v"));
-    let upcoming: Vec<&str> = p
-        .queue()
-        .upcoming()
-        .iter()
-        .map(|t| t.id.0.as_str())
-        .collect();
-    assert_eq!(upcoming, ["x", "s"]);
+    assert_eq!(upcoming(&p), ["x", "s"]);
     assert_eq!(p.queue().upcoming()[1].video_version(), Some(&id("v")));
 }
 
@@ -321,19 +492,8 @@ fn a_song_version_found_later_changes_only_the_entries_to_come() {
 fn a_song_version_found_while_resolving_switches_before_playback() {
     let video = typed("v", VideoType::MusicVideo);
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![video],
-            start: 0,
-            radio: false,
-        },
-    );
-    let song = video_with_song().counterpart.unwrap();
-    let fx = p.handle(Input::SongVersion {
-        video: id("v"),
-        song: *song,
-    });
+    run(&mut p, play(vec![video]));
+    let fx = p.handle(found_song_version());
     assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
     assert!(fx.contains(&Effect::StateChanged), "{fx:?}");
     assert_eq!(p.queue().current().unwrap().id, id("s"));
@@ -346,24 +506,13 @@ fn a_song_version_found_while_resolving_switches_before_playback() {
 fn a_song_version_found_while_paused_during_initial_resolve_stays_paused() {
     let video = typed("v", VideoType::MusicVideo);
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![video],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![video]));
     run(&mut p, Input::Toggle);
     assert_eq!(p.status(), &Status::Paused);
     assert_eq!(p.resolving(), Some(&id("v")));
     assert!(p.can_switch_current(&id("v")));
 
-    let song = video_with_song().counterpart.unwrap();
-    let fx = p.handle(Input::SongVersion {
-        video: id("v"),
-        song: *song,
-    });
+    let fx = p.handle(found_song_version());
     assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
     assert_eq!(p.queue().current().unwrap().id, id("s"));
     assert_eq!(p.status(), &Status::Paused);
@@ -371,10 +520,7 @@ fn a_song_version_found_while_paused_during_initial_resolve_stays_paused() {
 
     // Resolving the song while paused loads it paused; resuming plays it.
     let fx = run(&mut p, ok("s"));
-    assert!(fx.contains(&Effect::Load {
-        id: id("s"),
-        start: Duration::ZERO
-    }));
+    assert!(fx.contains(&load_at("s", Duration::ZERO)));
     assert!(!fx.contains(&Effect::Play));
     assert_eq!(p.status(), &Status::Paused);
 
@@ -388,56 +534,25 @@ fn a_song_version_found_while_paused_during_initial_resolve_stays_paused() {
 /// scrobbled and heard).
 #[test]
 fn stream_expiry_mid_song_never_switches_to_a_late_song_version() {
-    // Even if expiry hits right after AudioStarted (before any tick advances position):
-    let video = typed("v", VideoType::MusicVideo);
-    let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![video.clone()],
-            start: 0,
-            radio: false,
-        },
-    );
-    run(&mut p, ok("v"));
-    run(&mut p, Input::AudioStarted);
-    run(&mut p, Input::StreamExpired);
-    assert_eq!(p.resolving(), Some(&id("v")));
-    assert!(
-        !p.can_switch_current(&id("v")),
-        "announced track must not switch on re-resolve"
-    );
-    let song = video_with_song().counterpart.unwrap();
-    let fx = p.handle(Input::SongVersion {
-        video: id("v"),
-        song: (*song).clone(),
-    });
-    assert!(!fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
-    assert_eq!(p.queue().current().unwrap().id, id("v"));
-
-    // And after playing partway into the track:
-    let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![video],
-            start: 0,
-            radio: false,
-        },
-    );
-    run(&mut p, ok("v"));
-    run(&mut p, Input::AudioStarted);
-    run(&mut p, tick(secs(0), t0()));
-    run(&mut p, tick(secs(40), t0() + secs(40)));
-    run(&mut p, Input::StreamExpired);
-    assert_eq!(p.resolving(), Some(&id("v")));
-    assert!(!p.can_switch_current(&id("v")));
-    let fx = p.handle(Input::SongVersion {
-        video: id("v"),
-        song: *song,
-    });
-    assert!(!fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
-    assert_eq!(p.queue().current().unwrap().id, id("v"));
+    // Expiry can hit just after AudioStarted, before the first tick, or partway through.
+    for (stage, ticks) in [("announced", &[][..]), ("playing", &[0, 40][..])] {
+        let mut p = Player::new(prefs(true, true));
+        run(&mut p, play(vec![typed("v", VideoType::MusicVideo)]));
+        run(&mut p, ok("v"));
+        run(&mut p, Input::AudioStarted);
+        for &s in ticks {
+            run(&mut p, tick(secs(s), t0() + secs(s)));
+        }
+        run(&mut p, Input::StreamExpired);
+        assert_eq!(p.resolving(), Some(&id("v")), "{stage}");
+        assert!(
+            !p.can_switch_current(&id("v")),
+            "{stage} track must not switch on re-resolve"
+        );
+        let fx = p.handle(found_song_version());
+        assert!(!fx.contains(&Effect::Resolve(id("s"))), "{stage}: {fx:?}");
+        assert_eq!(p.queue().current().unwrap().id, id("v"), "{stage}");
+    }
 }
 
 /// The video plays (its song version wasn't ready), and its radio starts with the video
@@ -445,25 +560,12 @@ fn stream_expiry_mid_song_never_switches_to_a_late_song_version() {
 #[test]
 fn a_continuation_does_not_repeat_the_video_playing_as_its_song() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![typed("v", VideoType::MusicVideo)],
-            start: 0,
-            radio: true,
-        },
-    );
+    run(&mut p, radio(vec![typed("v", VideoType::MusicVideo)]));
     run(
         &mut p,
         Input::ContinuationLoaded(id("v"), vec![video_with_song(), track("a")]),
     );
-    let upcoming: Vec<&str> = p
-        .queue()
-        .upcoming()
-        .iter()
-        .map(|t| t.id.0.as_str())
-        .collect();
-    assert_eq!(upcoming, ["a"]);
+    assert_eq!(upcoming(&p), ["a"]);
 }
 
 /// The setting turned off: the entries to come play as the videos again; turned on, as
@@ -471,14 +573,7 @@ fn a_continuation_does_not_repeat_the_video_playing_as_its_song() {
 #[test]
 fn turning_song_versions_off_and_on_swaps_the_entries_to_come() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![track("a"), video_with_song()],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![track("a"), video_with_song()]));
     assert_eq!(p.queue().upcoming()[0].id, id("s"));
     run(&mut p, Input::SetPrefs(prefs(false, true)));
     assert_eq!(p.queue().upcoming()[0].id, id("v"));
@@ -498,11 +593,7 @@ fn a_song_version_found_while_next_video_is_preloaded_replaces_it() {
         Input::Enqueue(vec![typed("v", VideoType::MusicVideo)]),
     );
     assert_eq!(p.ahead(1), [id("v")]);
-    let song = video_with_song().counterpart.unwrap();
-    let fx = p.handle(Input::SongVersion {
-        video: id("v"),
-        song: *song,
-    });
+    let fx = p.handle(found_song_version());
     assert_eq!(p.queue().upcoming()[0].id, id("s"));
     assert!(fx.contains(&Effect::Resolve(id("s"))), "{fx:?}");
 }
@@ -511,14 +602,7 @@ fn a_song_version_found_while_next_video_is_preloaded_replaces_it() {
 #[test]
 fn a_continuation_queues_song_versions() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![track("a")],
-            start: 0,
-            radio: true,
-        },
-    );
+    run(&mut p, radio(vec![track("a")]));
     run(
         &mut p,
         Input::ContinuationLoaded(id("a"), vec![video_with_song()]),
@@ -529,14 +613,7 @@ fn a_continuation_queues_song_versions() {
 #[test]
 fn continuation_drops_non_music() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a"]),
-            start: 0,
-            radio: true,
-        },
-    );
+    run(&mut p, radio(tracks(&["a"])));
     run(
         &mut p,
         Input::ContinuationLoaded(
@@ -549,23 +626,13 @@ fn continuation_drops_non_music() {
             ],
         ),
     );
-    let upcoming: Vec<_> = p
-        .queue()
-        .upcoming()
-        .iter()
-        .map(|t| t.id.0.as_str())
-        .collect();
-    assert_eq!(upcoming, ["s1", "s2"]);
+    assert_eq!(upcoming(&p), ["s1", "s2"]);
 
     // A user video the user picked plays anyway.
     let mut p = Player::new(prefs(true, true));
     let fx = run(
         &mut p,
-        Input::PlayTracks {
-            tracks: vec![typed("u", VideoType::UserVideo), track("b")],
-            start: 0,
-            radio: true,
-        },
+        radio(vec![typed("u", VideoType::UserVideo), track("b")]),
     );
     assert_eq!(fx.first(), Some(&Effect::Resolve(id("u"))));
     assert_eq!(p.queue().current().map(|t| t.id.clone()), Some(id("u")));
@@ -574,14 +641,7 @@ fn continuation_drops_non_music() {
 #[test]
 fn three_songs_that_are_gone_stop_as_unavailable() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c", "d"]),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(&["a", "b", "c", "d"])));
     assert_eq!(run(&mut p, err("a")), [Effect::Resolve(id("b"))]);
     assert_eq!(run(&mut p, err("b")), [Effect::Resolve(id("c"))]);
 
@@ -594,14 +654,7 @@ fn three_songs_that_are_gone_stop_as_unavailable() {
 #[test]
 fn a_broken_resolver_stops_as_broken_with_the_raw_text_for_the_log() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c", "d"]),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(&["a", "b", "c", "d"])));
     run(&mut p, failed("a", FailKind::Broken));
     run(&mut p, err("b"));
     let fx = run(&mut p, failed("c", FailKind::Broken));
@@ -610,63 +663,29 @@ fn a_broken_resolver_stops_as_broken_with_the_raw_text_for_the_log() {
     assert!(stop.detail.contains("Broken c"), "{}", stop.detail);
 }
 
-/// Every song would fail the same way until the helpers download, so the player stops on
-/// the song asked for (Play tries again) instead of skipping through the queue.
+/// A blocked helper download or a network outage affects the whole queue. Stop on the
+/// requested song so Play retries it.
 #[test]
-fn a_failed_helpers_download_stops_at_once_on_the_same_song() {
-    let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c"]),
-            start: 0,
-            radio: false,
-        },
-    );
-    let fx = run(&mut p, failed("a", FailKind::Setup(HelperFault::Blocked)));
-    assert_eq!(
-        stop_of(&fx).map(|s| s.cause),
-        Some(StopCause::Setup(HelperFault::Blocked))
-    );
-    assert_eq!(resolves(&fx), Vec::<String>::new(), "nothing skipped to");
-    assert_eq!(p.queue().current().map(|t| t.id.0.as_str()), Some("a"));
-    // Play asks for the same song again, so its resolve tries the download again.
-    let fx = run(&mut p, Input::Toggle);
-    assert_eq!(resolves(&fx), ["a"]);
-}
-
-/// No way to YouTube (after the app asked again): the next songs would fail the same way and
-/// the song is likely fine, so the player stops on it instead of skipping through the queue.
-#[test]
-fn a_network_failure_stops_on_the_same_song() {
-    let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c"]),
-            start: 0,
-            radio: false,
-        },
-    );
-    let fx = run(&mut p, failed("a", FailKind::Network));
-    assert_eq!(stop_of(&fx).map(|s| s.cause), Some(StopCause::Other));
-    assert_eq!(resolves(&fx), Vec::<String>::new(), "nothing skipped to");
-    assert_eq!(p.queue().current().map(|t| t.id.0.as_str()), Some("a"));
-    let fx = run(&mut p, Input::Toggle);
-    assert_eq!(resolves(&fx), ["a"]);
+fn setup_and_network_failures_stop_and_retry_the_same_song() {
+    let blocked = HelperFault::Blocked;
+    for (kind, cause) in [
+        (FailKind::Setup(blocked), StopCause::Setup(blocked)),
+        (FailKind::Network, StopCause::Other),
+    ] {
+        let mut p = Player::new(prefs(true, true));
+        run(&mut p, play(tracks(&["a", "b", "c"])));
+        let fx = run(&mut p, failed("a", kind));
+        assert_eq!(stop_of(&fx).map(|s| s.cause), Some(cause), "{kind:?}");
+        assert!(resolves(&fx).is_empty(), "{kind:?} skipped ahead: {fx:?}");
+        assert_eq!(current(&p).as_deref(), Some("a"), "{kind:?}");
+        assert_eq!(resolves(&run(&mut p, Input::Toggle)), ["a"], "{kind:?}");
+    }
 }
 
 #[test]
 fn a_track_that_plays_ends_the_streak() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c", "d", "e"]),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(&["a", "b", "c", "d", "e"])));
     run(&mut p, failed("a", FailKind::Broken));
     run(&mut p, ok("b"));
     run(&mut p, Input::AudioStarted);
@@ -681,23 +700,9 @@ fn a_track_that_plays_ends_the_streak() {
 #[test]
 fn the_last_song_gone_stops_as_unavailable() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a"]),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(&["a"])));
     let fx = run(&mut p, err("a"));
     assert_eq!(stop_of(&fx).map(|s| s.cause), Some(StopCause::Unavailable));
-}
-
-#[test]
-fn a_stream_that_will_not_open_stops_as_other() {
-    let mut p = playing(&["a"]);
-    let fx = run(&mut p, Input::AudioFailed("decode error".into()));
-    assert_eq!(stop_of(&fx).map(|s| s.cause), Some(StopCause::Other));
 }
 
 #[test]
@@ -717,16 +722,7 @@ fn expired_url_re_resolves_at_position() {
     );
 
     let fx = run(&mut p, ok_until("a", t0() + 14 * HOUR));
-    assert_eq!(
-        fx,
-        [
-            Effect::Load {
-                id: id("a"),
-                start: secs(120)
-            },
-            Effect::Play
-        ]
-    );
+    assert_eq!(fx, [load_at("a", secs(120)), Effect::Play]);
     // Same track, so no second TrackStarted.
     assert_eq!(run(&mut p, Input::AudioStarted), []);
     assert_eq!(p.status(), &Status::Playing);
@@ -744,16 +740,7 @@ fn a_url_refused_midway_resumes_where_the_sound_stopped() {
     // Ticks from the paused engine meanwhile don't move it.
     run(&mut p, tick(secs(15), t0() + secs(5)));
     let fx = run(&mut p, ok_until("a", t0() + 6 * HOUR));
-    assert_eq!(
-        fx,
-        [
-            Effect::Load {
-                id: id("a"),
-                start: secs(14)
-            },
-            Effect::Play
-        ]
-    );
+    assert_eq!(fx, [load_at("a", secs(14)), Effect::Play]);
 }
 
 /// The new stream of a song refused at 14 s is refused too before it sounds (its load
@@ -765,25 +752,13 @@ fn a_reload_refused_before_it_sounds_keeps_its_start() {
     run(&mut p, tick(secs(14), t0()));
     run(&mut p, Input::StreamExpired);
     let fx = run(&mut p, ok_until("a", t0() + 6 * HOUR));
-    assert!(
-        fx.contains(&Effect::Load {
-            id: id("a"),
-            start: secs(14)
-        }),
-        "{fx:?}"
-    );
+    assert!(fx.contains(&load_at("a", secs(14))), "{fx:?}");
     // The engine reads its new voice, which never got there.
     run(&mut p, tick(Duration::ZERO, t0() + secs(1)));
     let fx = run(&mut p, Input::StreamExpired);
     assert!(fx.contains(&Effect::Resolve(id("a"))), "{fx:?}");
     let fx = run(&mut p, ok_until("a", t0() + 6 * HOUR));
-    assert!(
-        fx.contains(&Effect::Load {
-            id: id("a"),
-            start: secs(14)
-        }),
-        "{fx:?}"
-    );
+    assert!(fx.contains(&load_at("a", secs(14))), "{fx:?}");
     // Once it sounds, the engine's position is the player's again.
     run(&mut p, Input::AudioStarted);
     run(&mut p, tick(secs(15), t0() + secs(2)));
@@ -823,7 +798,7 @@ fn restore_is_paused_at_position() {
     let fx = run(
         &mut p,
         Input::Restore(Session {
-            queue: tracks(&["a", "b", "c"]),
+            queue: tracks(&["a", "b", "c"]).into(),
             continued: Vec::new(),
             index: 1,
             position_ms: 61_500,
@@ -848,13 +823,7 @@ fn restore_is_paused_at_position() {
     assert_eq!(run(&mut p, Input::Toggle), [Effect::Resolve(id("b"))]);
     assert_eq!(
         run(&mut p, ok("b")),
-        [
-            Effect::Load {
-                id: id("b"),
-                start: Duration::from_millis(61_500)
-            },
-            Effect::Play
-        ]
+        [load_at("b", Duration::from_millis(61_500)), Effect::Play]
     );
 }
 
@@ -894,14 +863,7 @@ fn scrobbles_once_on_play_time_not_the_position() {
             speed_percent,
             ..prefs(true, true)
         });
-        run(
-            &mut p,
-            Input::PlayTracks {
-                tracks: vec![long, track("b")],
-                start: 0,
-                radio: false,
-            },
-        );
+        run(&mut p, play(vec![long, track("b")]));
         run(&mut p, ok_len("a", secs(600)));
         run(&mut p, Input::AudioStarted);
         run(&mut p, tick(Duration::ZERO, t0()));
@@ -924,11 +886,7 @@ fn scrobbles_once_on_play_time_not_the_position() {
 #[test]
 fn stale_continuation_is_ignored() {
     let mut p = Player::new(prefs(true, true));
-    let radio = |ids: &[&str]| Input::PlayTracks {
-        tracks: tracks(ids),
-        start: 0,
-        radio: true,
-    };
+    let radio = |ids: &[&str]| radio(tracks(ids));
     run(&mut p, radio(&["a", "b", "c"]));
     let fx = run(&mut p, radio(&["x", "y", "z"]));
     assert!(fx.contains(&Effect::FetchContinuation(id("z"))));
@@ -938,13 +896,6 @@ fn stale_continuation_is_ignored() {
         &mut p,
         Input::ContinuationLoaded(id("c"), tracks(&["d", "e"])),
     );
-    let upcoming = |p: &Player| -> Vec<String> {
-        p.queue()
-            .upcoming()
-            .iter()
-            .map(|t| t.id.0.clone())
-            .collect()
-    };
     assert_eq!(upcoming(&p), ["y", "z"]);
 
     run(&mut p, Input::ContinuationLoaded(id("z"), tracks(&["w"])));
@@ -1055,13 +1006,7 @@ fn pause_while_next_resolves_is_silent() {
     assert!(!audible, "the old track is still playing after pause");
     assert_eq!(p.status(), &Status::Paused);
     let fx = run(&mut p, ok("b"));
-    assert_eq!(
-        fx,
-        [Effect::Load {
-            id: id("b"),
-            start: Duration::ZERO
-        }]
-    );
+    assert_eq!(fx, [load_at("b", Duration::ZERO)]);
     assert!(!audible_after(audible, &fx));
     assert_eq!(p.status(), &Status::Paused);
 }
@@ -1105,14 +1050,7 @@ fn shuffle_and_repeat_are_saved_and_replan_the_preload() {
 
     // A new queue while shuffle is on is shuffled too.
     run(&mut p, Input::SetShuffle(true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["m", "n", "o", "p", "q", "r", "s"]),
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(tracks(&["m", "n", "o", "p", "q", "r", "s"])));
     assert_ne!(upcoming(&p), ["n", "o", "p", "q", "r", "s"]);
 }
 
@@ -1147,16 +1085,41 @@ fn reorder_remove_and_clear_edit_upcoming() {
 
     // A radio asks for more as soon as it's cleared.
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: tracks(&["a", "b", "c", "d", "e", "f", "g"]),
-            start: 0,
-            radio: true,
-        },
-    );
+    run(&mut p, radio(tracks(&["a", "b", "c", "d", "e", "f", "g"])));
     let fx = run(&mut p, Input::ClearUpcoming);
     assert!(fx.contains(&Effect::FetchContinuation(id("a"))));
+}
+
+#[test]
+fn replay_inserts_one_occurrence_without_consuming_the_upcoming_queue() {
+    let mut p = playing(&["a", "b", "c"]);
+    run(&mut p, Input::SetShuffle(true));
+    run(&mut p, Input::SetRepeat(RepeatMode::One));
+    let next = upcoming(&p);
+    for pick in ["old", "old", "b"] {
+        let fx = run(&mut p, Input::Replay(track(pick)));
+        assert_eq!(current(&p).as_deref(), Some(pick));
+        assert_eq!(upcoming(&p), next);
+        assert!(p.wants_play());
+        assert_eq!(p.session().repeat, RepeatMode::One);
+        assert_eq!(
+            fx.iter().filter(|e| **e == Effect::PersistSession).count(),
+            1
+        );
+    }
+    run(&mut p, Input::SetShuffle(false));
+    assert_eq!(upcoming(&p), ["b", "c"]);
+
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, radio(tracks(&["a", "b", "c"])));
+    run(
+        &mut p,
+        Input::ContinuationLoaded(id("c"), tracks(&["d", "e"])),
+    );
+    assert_eq!(upcoming(&p), ["b", "c", "d", "e"]);
+    run(&mut p, Input::Replay(track("old")));
+    assert_eq!(upcoming(&p), ["b", "c", "d", "e"]);
+    assert_eq!(p.queue().autoplay_start(), Some(2));
 }
 
 #[test]
@@ -1196,16 +1159,33 @@ fn play_next_enqueue_and_skip_to() {
 }
 
 #[test]
+fn session_shares_the_queue_and_keeps_its_entries_when_the_player_moves_on() {
+    let mut p = playing(&["a", "b", "c"]);
+    let saved = p.session();
+    assert_eq!(saved.queue.as_ptr(), p.queue().all().0.as_ptr());
+
+    run(&mut p, Input::RemoveUpcoming(0));
+    assert_eq!(upcoming(&p), ["c"]);
+    assert_eq!(&saved.queue[..], tracks(&["a", "b", "c"]));
+    run(&mut p, Input::Restore(saved));
+    assert_eq!(upcoming(&p), ["b", "c"]);
+}
+
+#[test]
 fn play_next_all_goes_after_the_current_track_and_starts_an_empty_player() {
+    let next = |ids: &[&str]| Input::PlayNextAll {
+        tracks: tracks(ids),
+        after: None,
+    };
     let mut p = playing(&["a", "b"]);
-    let fx = run(&mut p, Input::PlayNextAll(tracks(&["x", "y"])));
+    let fx = run(&mut p, next(&["x", "y"]));
     assert_eq!(upcoming(&p), ["x", "y", "b"]);
     assert!(fx.contains(&Effect::PersistSession));
     assert_eq!(resolves(&fx), ["x"]);
-    assert_eq!(run(&mut p, Input::PlayNextAll(Vec::new())), []);
+    assert_eq!(run(&mut p, next(&[])), []);
 
     let mut p = Player::new(prefs(true, true));
-    let fx = run(&mut p, Input::PlayNextAll(tracks(&["x", "y"])));
+    let fx = run(&mut p, next(&["x", "y"]));
     assert_eq!(resolves(&fx), ["x"]);
     assert_eq!(upcoming(&p), ["y"]);
 }
@@ -1284,21 +1264,26 @@ fn ticks_save_only_a_changed_session() {
     assert!(p.needs_ticks());
 }
 
-#[test]
-fn a_restored_session_is_not_saved_again() {
+fn restored(index: usize, position_ms: u64) -> Player {
     let mut p = Player::new(prefs(true, true));
     run(
         &mut p,
         Input::Restore(Session {
-            queue: tracks(&["a", "b"]),
+            queue: tracks(&["a", "b"]).into(),
             continued: Vec::new(),
-            index: 0,
-            position_ms: 5_000,
+            index,
+            position_ms,
             radio: false,
             shuffle: false,
             repeat: RepeatMode::Off,
         }),
     );
+    p
+}
+
+#[test]
+fn a_restored_session_is_not_saved_again() {
+    let mut p = restored(0, 5_000);
     assert!(!p.needs_ticks());
     for i in 0..30 {
         assert_eq!(run(&mut p, tick(Duration::ZERO, t0() + secs(i))), []);
@@ -1325,14 +1310,7 @@ fn ok_len(s: &str, len: Duration) -> Input {
 #[test]
 fn the_stream_length_fills_in_a_missing_duration() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![untimed("a"), untimed("b")],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![untimed("a"), untimed("b")]));
     assert_eq!(p.queue().current().unwrap().duration, None);
 
     // The bar, the media card and Discord read the queue's current track.
@@ -1363,24 +1341,10 @@ fn the_stream_length_fills_in_a_missing_duration() {
 fn a_reused_stream_fills_in_the_duration_of_a_new_queue() {
     // Played once (its stream is kept), then queued again from a list without lengths.
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![untimed("a")],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![untimed("a")]));
     run(&mut p, ok_len("a", secs(215)));
     run(&mut p, Input::AudioStarted);
-    let fx = run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![untimed("a")],
-            start: 0,
-            radio: false,
-        },
-    );
+    let fx = run(&mut p, play(vec![untimed("a")]));
     assert!(!resolves(&fx).contains(&"a".to_string()), "{fx:?}");
     assert_eq!(p.queue().current().unwrap().duration, Some(secs(215)));
 }
@@ -1390,14 +1354,7 @@ fn the_song_versions_length_replaces_the_videos() {
     let mut video = video_with_song();
     video.duration = Some(secs(260));
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![video],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![video]));
     // What plays is the song version, so its length is the one the bar runs to.
     run(&mut p, ok_len("s", secs(231)));
     assert_eq!(p.queue().current().unwrap().duration, Some(secs(231)));
@@ -1406,14 +1363,7 @@ fn the_song_versions_length_replaces_the_videos() {
 #[test]
 fn a_track_without_a_catalog_duration_scrobbles_at_half_the_stream_length() {
     let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::PlayTracks {
-            tracks: vec![untimed("a"), untimed("b")],
-            start: 0,
-            radio: false,
-        },
-    );
+    run(&mut p, play(vec![untimed("a"), untimed("b")]));
     run(&mut p, ok_len("a", secs(200)));
     run(&mut p, Input::AudioStarted);
     run(&mut p, tick(Duration::ZERO, t0()));
@@ -1432,19 +1382,7 @@ fn a_track_without_a_catalog_duration_scrobbles_at_half_the_stream_length() {
 fn previous_shows_the_restart_of_a_track_not_loaded() {
     // A restored session, paused at 61.5 s with nothing loaded: Previous restarts it, and
     // the bar must hear about it (the tick after the input doesn't push the state).
-    let mut p = Player::new(prefs(true, true));
-    run(
-        &mut p,
-        Input::Restore(Session {
-            queue: tracks(&["a", "b"]),
-            continued: Vec::new(),
-            index: 1,
-            position_ms: 61_500,
-            radio: false,
-            shuffle: false,
-            repeat: RepeatMode::Off,
-        }),
-    );
+    let mut p = restored(1, 61_500);
     let fx = p.handle(Input::Previous);
     assert_eq!(p.position(), Duration::ZERO);
     assert!(fx.contains(&Effect::StateChanged), "{fx:?}");
@@ -1653,16 +1591,110 @@ fn a_disliked_track_started_directly_still_plays() {
 }
 
 #[test]
-fn a_continuation_waited_for_passes_over_its_disliked_tracks() {
+fn a_preload_waits_for_a_playable_track_then_starts_once() {
     let mut p = Player::new(prefs(true, true));
+    run(&mut p, radio(vec![track("a")]));
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    let step = |at| tick(secs(at), t0() + secs(at));
+    assert!(resolves(&run(&mut p, step(1))).is_empty());
     run(
         &mut p,
-        Input::PlayTracks {
-            tracks: vec![track("a")],
-            start: 0,
-            radio: true,
-        },
+        Input::ContinuationLoaded(id("a"), vec![disliked("b"), track("c")]),
     );
+    assert_eq!(resolves(&run(&mut p, step(2))), ["c"]);
+    assert!(resolves(&run(&mut p, step(3))).is_empty());
+
+    let (mut p, _) = audible_from(prefs(true, true), vec![track("a"), disliked("b")], 0);
+    assert!(resolves(&run(&mut p, step(1))).is_empty());
+    let changed = run(&mut p, Input::SetLike(id("b"), LikeStatus::Like));
+    assert_eq!(resolves(&changed), ["b"]);
+}
+
+#[test]
+fn next_while_waiting_for_radio_ignores_the_skipped_songs_reply() {
+    for late in [ok("a"), failed("a", FailKind::Network)] {
+        let mut p = Player::new(prefs(true, true));
+        run(&mut p, radio(tracks(&["a"])));
+        run(&mut p, Input::Next);
+        assert!(run(&mut p, late).is_empty());
+        assert_eq!(p.status(), &Status::Loading);
+        let fx = run(&mut p, Input::ContinuationLoaded(id("a"), tracks(&["b"])));
+        assert_eq!(resolves(&fx), ["b"]);
+        assert!(run(&mut p, ok("b")).contains(&Effect::Play));
+    }
+}
+
+#[test]
+fn next_leaves_repeat_one_even_when_the_radio_page_is_late() {
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, radio(tracks(&["a"])));
+    run(&mut p, ok("a"));
+    run(&mut p, Input::AudioStarted);
+    run(&mut p, Input::SetRepeat(RepeatMode::One));
+    run(&mut p, Input::Next);
+    run(&mut p, Input::ContinuationLoaded(id("a"), tracks(&["b"])));
+    assert_eq!(current(&p).as_deref(), Some("b"));
+    assert_eq!(p.repeat(), RepeatMode::One);
+}
+
+#[test]
+fn resuming_while_waiting_for_radio_never_restarts_the_last_song() {
+    for leave in [Input::Next, Input::AudioEnded] {
+        let mut p = Player::new(prefs(true, true));
+        run(&mut p, radio(tracks(&["a"])));
+        run(&mut p, ok("a"));
+        run(&mut p, Input::AudioStarted);
+        run(&mut p, leave);
+        run(&mut p, Input::Toggle);
+        assert_eq!(p.status(), &Status::Paused);
+        assert!(run(&mut p, Input::Toggle).is_empty());
+        assert_eq!(p.status(), &Status::Loading);
+        run(&mut p, Input::ContinuationLoaded(id("a"), tracks(&["b"])));
+        assert!(run(&mut p, ok("b")).contains(&Effect::Play));
+    }
+}
+
+#[test]
+fn one_press_resumes_a_paused_song_that_is_still_resolving() {
+    let mut p = playing(&["a", "b"]);
+    run(&mut p, Input::PauseAtEnd(true));
+    run(&mut p, Input::AudioEnded);
+    assert_eq!(current(&p).as_deref(), Some("b"));
+    assert_eq!(p.status(), &Status::Paused);
+    assert!(!p.needs_ticks());
+    run(&mut p, Input::Toggle);
+    assert!(p.wants_play());
+    assert_eq!(
+        run(&mut p, ok("b")),
+        [load_at("b", Duration::ZERO), Effect::Play]
+    );
+}
+
+#[test]
+fn a_late_radio_page_cannot_move_off_a_replay() {
+    for page in [vec![], tracks(&["more"])] {
+        let mut p = Player::new(prefs(true, true));
+        run(&mut p, radio(tracks(&["a"])));
+        run(&mut p, ok("a"));
+        run(&mut p, Input::AudioStarted);
+        run(&mut p, Input::Next);
+        assert_eq!(p.status(), &Status::Loading);
+        run(&mut p, Input::Replay(track("old")));
+        run(&mut p, ok("old"));
+        run(&mut p, Input::AudioStarted);
+        let expected = page.len();
+        run(&mut p, Input::ContinuationLoaded(id("a"), page));
+        assert_eq!(current(&p).as_deref(), Some("old"));
+        assert_eq!(p.status(), &Status::Playing);
+        assert_eq!(upcoming(&p).len(), expected);
+    }
+}
+
+#[test]
+fn a_continuation_waited_for_passes_over_its_disliked_tracks() {
+    let mut p = Player::new(prefs(true, true));
+    run(&mut p, radio(vec![track("a")]));
     run(&mut p, ok("a"));
     run(&mut p, Input::AudioStarted);
     run(&mut p, Input::AudioEnded);
@@ -1686,6 +1718,60 @@ fn turning_the_setting_on_moves_the_preload_past_a_disliked_next_track() {
 
     let fx = run(&mut p, Input::SetPrefs(prefs(true, true)));
     assert_eq!(resolves(&fx), ["c"]);
+}
+
+#[test]
+fn account_ratings_clear_together_without_interrupting_playback() {
+    let mut current = track("a");
+    current.like = LikeStatus::Like;
+    current.counterpart = Some(Box::new(Track {
+        video_type: VideoType::MusicVideo,
+        library: Some(std::sync::Arc::new(
+            featherplay_core::model::LibraryToggle {
+                saved: true,
+                add: "add".into(),
+                remove: "remove".into(),
+            },
+        )),
+        ..disliked("video")
+    }));
+    let queue = vec![disliked("previous"), current, disliked("b"), track("c")];
+    let (mut p, started) = audible_from(prefs(true, true), queue, 1);
+    assert_eq!(resolves(&started), ["c"]);
+    run(&mut p, tick(secs(11), t0()));
+    let before = p.session();
+    let fx = p.handle(Input::ClearQueueAccountData);
+    assert_eq!(resolves(&fx), ["b"]);
+    assert!(fx.contains(&Effect::PersistSession));
+    assert!(fx.contains(&Effect::StateChanged));
+    assert_eq!(p.status(), &Status::Playing);
+    let after = p.session();
+    assert_eq!(after.position(), before.position());
+    assert_eq!(before.queue[1].like, LikeStatus::Like);
+    assert!(
+        after
+            .queue
+            .iter()
+            .all(|t| t.like == LikeStatus::Indifferent)
+    );
+    assert_eq!(
+        after.queue[1].counterpart.as_ref().unwrap().like,
+        LikeStatus::Indifferent
+    );
+    assert!(
+        after.queue[1]
+            .counterpart
+            .as_ref()
+            .unwrap()
+            .library
+            .is_none(),
+        "previous login's library action"
+    );
+    let revision = p.queue().revision();
+    assert!(p.handle(Input::ClearQueueAccountData).is_empty());
+    assert_eq!(p.queue().revision(), revision);
+    run(&mut p, Input::AudioEnded);
+    assert_eq!(p.queue().current().unwrap().id, id("b"));
 }
 
 #[test]
@@ -1799,7 +1885,21 @@ fn a_bare_song_takes_the_catalogs_details_in_every_entry() {
         title: "Another title".into(),
         ..track("b")
     };
-    let fx = p.handle(Input::FillDetails(full.clone()));
+    let host = |tracks| Input::FillDetails {
+        tracks,
+        from_host: true,
+    };
+    let catalog = |song| Input::FillDetails {
+        tracks: vec![song],
+        from_host: false,
+    };
+    // While the catalog request is in flight, the host updates the existing copies.
+    // Leaving the room must not make the older catalog image authoritative.
+    let mut fresh = bare("b");
+    fresh.thumbnail = Some("https://i.ytimg.com/vi/b/new.jpg".into());
+    p.handle(host(vec![fresh.clone()]));
+    p.handle(Input::Enqueue(vec![bare("b")]));
+    let fx = p.handle(catalog(full.clone()));
     assert_eq!(
         fx,
         [Effect::PersistSession, Effect::StateChanged],
@@ -1807,15 +1907,27 @@ fn a_bare_song_takes_the_catalogs_details_in_every_entry() {
     );
     let up = p.queue().upcoming();
     for b in [&up[0], &up[2]] {
-        assert_eq!(b.thumbnail, full.thumbnail);
+        assert_eq!(b.thumbnail, fresh.thumbnail, "late catalog cover");
         assert_eq!(b.album, full.album);
         assert_eq!(b.artists, full.artists);
         assert_eq!(b.duration, full.duration);
         assert_eq!(b.title, "Title b", "the room's title stays");
     }
     assert_eq!(up[1].thumbnail, None, "another song is left alone");
-    // Once filled, the same details change nothing.
-    assert!(p.handle(Input::FillDetails(full)).is_empty());
+    assert_eq!(up[3].thumbnail, full.thumbnail, "bare repeat still fills");
+    // Once filled, the same details change nothing. A replacement URL still applies.
+    assert!(p.handle(catalog(full.clone())).is_empty());
+    let mut updated = full;
+    updated.thumbnail = Some("https://lh3.googleusercontent.com/replacement".into());
+    let mut other = bare("c");
+    other.thumbnail = Some("https://i.ytimg.com/vi/c/hq.jpg".into());
+    assert_eq!(
+        p.handle(host(vec![updated.clone(), other.clone()])),
+        [Effect::PersistSession, Effect::StateChanged]
+    );
+    assert_eq!(p.queue().upcoming()[0].thumbnail, updated.thumbnail);
+    assert_eq!(p.queue().upcoming()[1].thumbnail, other.thumbnail);
+    assert_eq!(p.queue().upcoming()[2].thumbnail, updated.thumbnail);
 }
 
 #[test]

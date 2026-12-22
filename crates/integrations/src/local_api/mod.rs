@@ -28,7 +28,7 @@ mod amuse;
 mod events;
 mod gate;
 mod routes;
-pub(crate) mod ws;
+mod ws;
 
 use std::convert::Infallible;
 use std::fmt;

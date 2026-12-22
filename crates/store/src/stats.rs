@@ -212,6 +212,9 @@ impl IndexRecord {
     }
 }
 
+/// Upper line-buffer capacity kept across files after an unusually long line.
+const LINE_BUF_MAX_RETAIN: usize = 64 * 1024;
+
 /// Reads one line into a lean `IndexRecord`: `None` for anything that isn't a valid record.
 pub fn parse_index_line(line: &str) -> Option<IndexRecord> {
     let r: IndexRecord = serde_json::from_str(line).ok()?;
@@ -254,6 +257,9 @@ pub fn visit_index(dir: &Path, mut visit: impl FnMut(IndexRecord)) {
                 Err(_) => break,
             }
         }
+        if buf.capacity() > LINE_BUF_MAX_RETAIN {
+            buf = Vec::new();
+        }
     }
 }
 
@@ -281,10 +287,13 @@ pub fn append(dir: &Path, r: &PlayRecord) -> io::Result<()> {
 /// Streams every readable record in `dir` that started in `[from, to)` (UTC seconds),
 /// oldest month first, reusing a single line buffer. Months that can't be read give none.
 pub fn visit_range(dir: &Path, from: i64, to: i64, mut visit: impl FnMut(PlayRecord)) {
+    if from >= to {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut months: Vec<(i64, PathBuf)> = entries
+    let mut months: Vec<(i64, PathBuf, bool)> = entries
         .flatten()
         .filter_map(|e| {
             let name = e.file_name();
@@ -292,12 +301,13 @@ pub fn visit_range(dir: &Path, from: i64, to: i64, mut visit: impl FnMut(PlayRec
             let start = days_from_civil(y, m, 1) * 86_400;
             let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
             let end = days_from_civil(ny, nm, 1) * 86_400;
-            (start < to && end > from).then(|| (start, e.path()))
+            let partial = start < from || end > to;
+            (start < to && end > from).then(|| (start, e.path(), partial))
         })
         .collect();
     months.sort();
     let mut buf = Vec::new();
-    for (_, path) in months {
+    for (_, path, partial) in months {
         let Ok(file) = File::open(path) else {
             continue;
         };
@@ -307,6 +317,9 @@ pub fn visit_range(dir: &Path, from: i64, to: i64, mut visit: impl FnMut(PlayRec
             match reader.read_until(b'\n', &mut buf) {
                 Ok(0) => break,
                 Ok(_) => {
+                    if partial && skip_by_prefix(&buf, from, to) {
+                        continue;
+                    }
                     if let Ok(line) = std::str::from_utf8(&buf)
                         && let Some(rec) = parse_line(line)
                         && (from..to).contains(&rec.start)
@@ -317,7 +330,27 @@ pub fn visit_range(dir: &Path, from: i64, to: i64, mut visit: impl FnMut(PlayRec
                 Err(_) => break,
             }
         }
+        if buf.capacity() > LINE_BUF_MAX_RETAIN {
+            buf = Vec::new();
+        }
     }
+}
+
+/// Fast path for the exact prefix written by PlayRecord::to_line. Only inspect
+/// the timestamp, bounded by the longest i64 and its comma. Leave all other
+/// layouts to Serde, including positional records. Serde rejects duplicate
+/// start fields, so no later value can put a skipped record back in range.
+fn skip_by_prefix(line: &[u8], from: i64, to: i64) -> bool {
+    let Some(rest) = line.strip_prefix(br#"{"v":1,"start":"#) else {
+        return false;
+    };
+    let Some(end) = rest.iter().take(21).position(|&b| b == b',') else {
+        return false;
+    };
+    std::str::from_utf8(&rest[..end])
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .is_some_and(|start| !(from..to).contains(&start))
 }
 
 /// The records that started in `[from, to)` (UTC seconds), oldest month first. Months that
@@ -598,6 +631,54 @@ mod tests {
             let first = days_from_civil(y, m, 1);
             prop_assert!(first <= days && days - first < 31);
         }
+
+        #[test]
+        fn skip_by_prefix_never_drops_a_matching_record(
+            r in record(),
+            offset in -1_000_000i64..1_000_000,
+        ) {
+            let from = r.start + offset;
+            let to = from + 500_000;
+            let line = r.to_line();
+            for (lo, hi) in [(from, to), (r.start, r.start + 1), (r.start - 1, r.start)] {
+                prop_assert_eq!(
+                    skip_by_prefix(line.as_bytes(), lo, hi),
+                    !(lo..hi).contains(&r.start),
+                );
+            }
+        }
+
+        #[test]
+        fn the_index_reads_the_same_fields_as_the_full_record(r in record()) {
+            let line = r.to_line();
+            let idx = parse_index_line(&line).expect("index record");
+            prop_assert_eq!(
+                (
+                    idx.v,
+                    idx.start,
+                    idx.tz,
+                    idx.id,
+                    idx.play,
+                    idx.artists,
+                    idx.album.map(|a| a.id),
+                    idx.duration,
+                    idx.heard,
+                    idx.src,
+                ),
+                (
+                    r.v,
+                    r.start,
+                    r.tz,
+                    r.id,
+                    r.play,
+                    r.artists,
+                    r.album.map(|a| a.id),
+                    r.duration,
+                    r.heard,
+                    r.src,
+                )
+            );
+        }
     }
 
     /// A newer layout, a line without an id and unknown values: only the last is read.
@@ -611,6 +692,53 @@ mod tests {
         .expect("a record");
         assert_eq!((r.kind, r.end), (Kind::Other, End::Other));
         assert_eq!(r.from.map(|f| f.kind), Some(FromKind::Other));
+    }
+
+    /// Duplicate keys, reordered keys, escapes, boundary integers, null/empty fields and
+    /// whitespace quirks match `serde_json` and never let `skip_by_prefix` drop a valid line.
+    #[test]
+    fn prefix_skip_and_parsers_handle_duplicates_and_fallbacks() {
+        let cases: &[(&[u8], i64, i64)] = &[
+            (br#"{"v":1,"start":5,"id":"a","start":50}"#, 40, 60),
+            (br#"{"v":1,"start":50,"id":"a","start":5}"#, 40, 60),
+            (br#"{"v":2,"start":50,"id":"a","v":1}"#, 40, 60),
+            (br#"{"v":1,"start":50,"id":"a","v":1}"#, 40, 60),
+            (br#"{"id":"a","v":1,"start":50}"#, 40, 60),
+            (br#"{"\u0076":1,"start":50,"id":"a"}"#, 40, 60),
+            (br#"{"v":1,"id":"a"}"#, -10, 10),
+            (br#"{"v":1,"start":-0,"id":"a"}"#, -10, 10),
+            (br#"{"v":1,"start":1.0,"id":"a"}"#, 0, 10),
+            (br#"{"v":1,"start":1e1,"id":"a"}"#, 0, 20),
+            (br#"{"v":1,"start":01,"id":"a"}"#, 0, 10),
+            (
+                br#"{"v":1,"start":-9223372036854775808,"id":"a"}"#,
+                i64::MIN,
+                0,
+            ),
+            (
+                br#"{"v":1,"start":9223372036854775807,"id":"a"}"#,
+                0,
+                i64::MAX,
+            ),
+            (br#"{"v":1,"start":50,"id":"a","artists":null}"#, 40, 60),
+            (br#"[1,50,0,"a"]"#, 40, 60),
+            (br#"[1,50,0,"a"]"#, 60, 80),
+            (b"\x0c{\"v\":1,\"start\":50,\"id\":\"a\"}", 40, 60),
+            (b"\xef\xbb\xbf{\"v\":1,\"start\":50,\"id\":\"a\"}", 40, 60),
+            (b"{\"v\":1,\"start\":5,\"id\":\"bad\xff\"}", 40, 60),
+            (b"{\"v\":1,\"start\":50,\"id\":\"bad\xff\"}", 40, 60),
+            (b"", 0, 100),
+            (b"   \r\n", 0, 100),
+        ];
+        for &(raw, from, to) in cases {
+            if skip_by_prefix(raw, from, to) {
+                let in_range = std::str::from_utf8(raw)
+                    .ok()
+                    .and_then(parse_line)
+                    .is_some_and(|r| (from..to).contains(&r.start));
+                assert!(!in_range, "prefix check lost a valid record: {raw:?}");
+            }
+        }
     }
 
     fn row(id: &str, start: i64, tz: i16, heard: u32, artist: &str) -> PlayRecord {
@@ -650,6 +778,138 @@ mod tests {
         append(&dir, &c).expect("append into December");
         assert_eq!(load(&dir, nov, nov + 2 * 86_400), [a.clone(), b, c]);
         assert_eq!(load(&dir, nov, nov + 1), [a]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Multi-month scans handle empty files, older files, long lines across buffer bounds,
+    /// CRLF, missing final newline, corruption, invalid UTF-8, reordered keys and exact
+    /// range boundaries in stable oldest-month-first order.
+    #[test]
+    fn visit_index_and_visit_range_handle_boundaries_long_lines_and_corruption() {
+        let Some(base) = std::env::var_os("FEATHERPLAY_HOME") else {
+            return;
+        };
+        let dir = PathBuf::from(base).join(format!("test-stats-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create dir");
+
+        // Empty directory yields nothing.
+        let mut seen_empty = 0usize;
+        visit_index(&dir, |_| seen_empty += 1);
+        visit_range(&dir, i64::MIN, i64::MAX, |_| seen_empty += 1);
+        assert_eq!(seen_empty, 0);
+
+        // Non-stats files and an empty month file are ignored cleanly.
+        fs::write(dir.join("notes.txt"), b"ignore me\n").expect("write notes");
+        fs::write(dir.join("plays-2021-01.jsonl"), b"").expect("write empty month");
+
+        let mut expected_all = Vec::new();
+
+        // Positional JSON sequence accepted by serde in a partial-month range query.
+        let pos_json = r#"[1,50,0,"a"]"#;
+        let pos_rec = parse_line(pos_json).expect("positional record");
+        fs::write(dir.join("plays-1970-01.jsonl"), format!("{pos_json}\n")).expect("write 1970-01");
+        expected_all.push(pos_rec.clone());
+
+        // Older 2022 month with CRLF, a >70 KiB line and a >300 KiB line (exceeds retain cap)
+        // plus invalid UTF-8 and malformed/truncated lines and no trailing newline on the last row.
+        let t2022 = days_from_civil(2022, 3, 15) * 86_400;
+        let r_old1 = row("old1", t2022, 0, 120, "OldA");
+        let mut r_long = row("long70k", t2022 + 10, 60, 180, "LongA");
+        r_long.title = "T".repeat(70_000);
+        let mut r_huge = row("huge300k", t2022 + 20, -60, 200, "HugeA");
+        r_huge.title = "H".repeat(300_000);
+        let r_old2 = row("old2", t2022 + 30, 0, 90, "OldB");
+        let mut m2022 = Vec::new();
+        m2022.extend_from_slice(r_old1.to_line().as_bytes());
+        m2022.extend_from_slice(b"\r\n");
+        m2022.extend_from_slice(b"{\"v\":2,\"start\":1,\"id\":\"future\"}\n");
+        m2022.extend_from_slice(b"{\"v\":1,\"start\":1,\"id\":\"bad\xff\"}\n");
+        m2022.extend_from_slice(r_long.to_line().as_bytes());
+        m2022.push(b'\n');
+        m2022.extend_from_slice(b"{\"v\":1,\"id\":\"cut-short");
+        m2022.push(b'\n');
+        m2022.extend_from_slice(r_huge.to_line().as_bytes());
+        m2022.push(b'\n');
+        m2022.extend_from_slice(r_old2.to_line().as_bytes()); // intentionally no trailing '\n'
+        fs::write(dir.join("plays-2022-03.jsonl"), &m2022).expect("write 2022-03");
+        expected_all.extend([r_old1, r_long, r_huge, r_old2]);
+
+        // 14 months across 2025-11..2026-12 with exact boundary timestamps, reordered keys and
+        // duplicate-key corrupt lines inside partial months.
+        let mut y = 2025i64;
+        let mut m = 11u32;
+        for idx in 0..14u32 {
+            let m_start = days_from_civil(y, m, 1) * 86_400;
+            let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+            let m_end = days_from_civil(ny, nm, 1) * 86_400;
+            let mut bytes = Vec::new();
+            let a = row(&format!("m{idx}_a"), m_start, 0, 100, "A");
+            let b = row(&format!("m{idx}_b"), m_start + 10 * 86_400, 60, 150, "B");
+            let c = row(&format!("m{idx}_c"), m_end - 1, -120, 200, "C");
+            bytes.extend_from_slice(a.to_line().as_bytes());
+            bytes.push(b'\n');
+            bytes.extend_from_slice(b.to_line().as_bytes());
+            bytes.push(b'\n');
+            // Reordered key line (non-canonical prefix) inside the month:
+            let reordered_ts = m_start + 15 * 86_400;
+            let reordered_json = format!(
+                r#"{{"id":"m{idx}_reord","title":"Reord","v":1,"start":{reordered_ts},"heard":60}}"#
+            );
+            let reordered = parse_line(&reordered_json).expect("reordered");
+            bytes.extend_from_slice(reordered_json.as_bytes());
+            bytes.push(b'\n');
+            // Duplicate `start` line: must be skipped by both prefix filter and serde_json.
+            bytes.extend_from_slice(
+                format!(
+                    r#"{{"v":1,"start":{},"id":"dup","start":{}}}"#,
+                    m_start + 1,
+                    m_start + 2
+                )
+                .as_bytes(),
+            );
+            bytes.push(b'\n');
+            bytes.extend_from_slice(c.to_line().as_bytes());
+            bytes.push(b'\n');
+            fs::write(dir.join(format!("plays-{y:04}-{m:02}.jsonl")), &bytes).expect("write month");
+            expected_all.extend([a, b, reordered, c]);
+            y = ny;
+            m = nm;
+        }
+
+        // Full `visit_index` ordering & field equivalence.
+        let mut idx_ids = Vec::new();
+        visit_index(&dir, |r| idx_ids.push((r.id, r.start, r.heard)));
+        let expected_idx: Vec<_> = expected_all
+            .iter()
+            .map(|r| (r.id.clone(), r.start, r.heard))
+            .collect();
+        assert_eq!(idx_ids, expected_idx);
+
+        // Full `visit_range` equivalence.
+        assert_eq!(load(&dir, i64::MIN, i64::MAX), expected_all);
+
+        // Exact half-open boundary checks `[from, to)` including positional JSON and
+        // reordered-key line inside a partial month and adjacent month edges.
+        assert_eq!(load(&dir, 40, 60), [pos_rec]);
+        let feb_start = days_from_civil(2026, 2, 1) * 86_400;
+        let mar_start = days_from_civil(2026, 3, 1) * 86_400;
+        for (from, to) in [
+            (feb_start, feb_start),               // empty range
+            (mar_start, feb_start),               // inverted range
+            (feb_start - 1, feb_start),           // last second of Jan only
+            (feb_start, feb_start + 1),           // first second of Feb only
+            (feb_start + 10 * 86_400, mar_start), // mid-Feb through end of Feb (includes reordered)
+            (feb_start - 1, mar_start + 1),       // spans Jan boundary + Feb + Mar boundary
+        ] {
+            let expected: Vec<PlayRecord> = expected_all
+                .iter()
+                .filter(|r| (from..to).contains(&r.start))
+                .cloned()
+                .collect();
+            assert_eq!(load(&dir, from, to), expected, "range [{from}, {to})");
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

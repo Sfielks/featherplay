@@ -1,0 +1,591 @@
+//! Selection is tied to a single loaded list. The service identifies individual
+//! occurrences of a song by entry id, including when a playlist contains repeats.
+use std::collections::{BTreeSet, HashSet};
+use std::sync::{Arc, Weak};
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::controller::{
+    Action, PendingRemovalState, PlaylistAction, PlaylistEvent, QueueAction, UiEvent,
+    default_queue_playlist_name,
+};
+use featherplay_controller::playlist_tools::clicked;
+use featherplay_core::model::{PlaylistId, TrackId};
+use featherplay_ytm::api::LibraryRead;
+use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
+use featherplay_ytm::{Playlist, PlaylistPrivacy, PlaylistRemove, PlaylistSummary};
+use rune::{El, Key, KeyEvent, Mods, TextEdit, el, row};
+
+use crate::state::ToastAction;
+use crate::ui::{Icon, button, icon_button};
+use crate::{Page, State, browse, menus};
+
+mod bar;
+mod dialog;
+pub(crate) use bar::selection_bar;
+mod reorder;
+#[cfg(test)]
+mod tests;
+pub(crate) use dialog::{panel, sidebar_edit, sidebar_remove, step_picker};
+pub(crate) use reorder::{draggable, move_key};
+
+#[derive(Default)]
+pub(crate) struct Playlists {
+    selection: Selection,
+    dialog: Option<Dialog>,
+    draft: TextEdit,
+    privacy: PlaylistPrivacy,
+    revision: u64,
+    created: HashSet<PlaylistId>,
+    pending: Option<PendingRemovalState>,
+    reorder: reorder::Reorder,
+}
+
+#[derive(Default)]
+struct Selection {
+    visit: Weak<Source>,
+    indices: BTreeSet<usize>,
+    // Shift extends a range in the displayed order. A sort or filter ends it.
+    anchor: Option<(u64, usize)>,
+}
+
+impl Selection {
+    fn on(&self, source: &Arc<Source>) -> bool {
+        self.visit.ptr_eq(&Arc::downgrade(source))
+    }
+
+    fn pick(
+        &self,
+        source: &Arc<Source>,
+        order: Option<&[usize]>,
+        count: usize,
+        revision: u64,
+        index: usize,
+        mods: Mods,
+    ) -> Self {
+        let same = self.on(source);
+        let anchor = self
+            .anchor
+            .and_then(|(rev, slot)| (same && rev == revision).then_some(slot));
+        let slot = order.map_or(index, |rows| {
+            rows.iter().position(|&i| i == index).unwrap_or(rows.len())
+        });
+        let shown = 0..order.map_or(count, <[usize]>::len);
+        let toggle = mods.ctrl || mods.cmd;
+        if !toggle && !mods.shift && shown.contains(&slot) {
+            return Self {
+                visit: Arc::downgrade(source),
+                indices: BTreeSet::from([index]),
+                anchor: Some((revision, slot)),
+            };
+        }
+        let at = |i: usize| order.map_or(i, |rows| rows[i]);
+        let before: Vec<_> = shown
+            .map(|i| same && self.indices.contains(&at(i)))
+            .collect();
+        let (now, anchor) = clicked(&before, anchor, slot, toggle, mods.shift);
+        Self {
+            visit: Arc::downgrade(source),
+            indices: now
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, picked)| picked.then_some(at(i)))
+                .collect(),
+            anchor: anchor.map(|slot| (revision, slot)),
+        }
+    }
+
+    fn visible(&self, source: &Arc<Source>, order: Option<&[usize]>) -> Vec<usize> {
+        if !self.on(source) || self.indices.is_empty() {
+            return Vec::new();
+        }
+        match order {
+            Some(order) => order
+                .iter()
+                .copied()
+                .filter(|i| self.indices.contains(i))
+                .collect(),
+            None => self.indices.iter().copied().collect(),
+        }
+    }
+}
+
+struct Dialog {
+    source: Arc<Source>,
+    mode: Mode,
+    library: Option<Result<LibraryRead<Vec<PlaylistSummary>>, featherplay_ytm::ApiError>>,
+}
+
+struct EditTarget {
+    id: PlaylistId,
+    title: String,
+    sidebar: bool,
+}
+
+impl EditTarget {
+    fn current(&self, s: &State, source: &Arc<Source>) -> bool {
+        if crate::account::pending(s) {
+            return false;
+        }
+        if self.sidebar {
+            Arc::ptr_eq(&s.source(), source)
+                && s.home.sidebar_playlist(&self.id.0) == Some((self.title.as_str(), true))
+        } else {
+            active(s, source).is_some_and(|p| same(&p.summary.id, &self.id))
+        }
+    }
+}
+
+enum Mode {
+    Tools,
+    Add(Vec<TrackId>),
+    Create(Vec<TrackId>),
+    SaveQueue,
+    Rename(EditTarget),
+    Delete(EditTarget),
+}
+
+pub(crate) fn dialog_open(s: &State) -> bool {
+    s.playlists.dialog.is_some()
+}
+
+pub(crate) fn close(s: &mut State) -> bool {
+    if s.playlists.dialog.take().is_none() {
+        return false;
+    }
+    s.playlists.draft = TextEdit::default();
+    s.playlists.privacy = PlaylistPrivacy::Private;
+    true
+}
+
+fn show(s: &mut State, source: Arc<Source>, mode: Mode, draft: &str) {
+    menus::close(s);
+    if !menus::current(s, &source) {
+        return;
+    }
+    let needs_library = match &mode {
+        Mode::Tools => browse::playlist(s).is_some_and(|p| {
+            p.editable
+                && !p.summary.owned
+                && !s.playlists.created.contains(&p.summary.id)
+                && s.playlists
+                    .selection
+                    .visible(&source, browse::playlist_order(s))
+                    .is_empty()
+        }),
+        Mode::Add(_) => true,
+        _ => false,
+    };
+    let lists = &mut s.playlists;
+    lists.revision = lists.revision.wrapping_add(1);
+    let revision = lists.revision;
+    lists.draft = TextEdit::new(draft);
+    lists.dialog = Some(Dialog {
+        source: source.clone(),
+        mode,
+        library: None,
+    });
+    if needs_library && s.signed_in && source.signed_in() {
+        menus::request(
+            s,
+            source,
+            |src| async move {
+                src.library_playlists().await.map(|mut page| {
+                    page.rows.retain(destination);
+                    page
+                })
+            },
+            move |s, result| {
+                if s.playlists.revision == revision
+                    && let Some(dialog) = &mut s.playlists.dialog
+                {
+                    dialog.library = Some(result);
+                }
+            },
+        );
+    }
+}
+
+fn destination(p: &PlaylistSummary) -> bool {
+    p.owned && !account_playlist(&p.id.0) && !podcast_playlist(&p.id.0)
+}
+
+pub(crate) fn create(s: &mut State) {
+    let source = s.source();
+    if menus::account(s, &source, "Sign in to add songs to your playlists") {
+        show(s, source, Mode::Create(Vec::new()), "");
+    }
+}
+
+pub(crate) fn add(s: &mut State, source: Arc<Source>, ids: Vec<TrackId>) {
+    if !ids.is_empty() && menus::account(s, &source, "Sign in to add songs to your playlists") {
+        show(s, source, Mode::Add(ids), "");
+    }
+}
+
+pub(crate) fn save_queue(s: &mut State) {
+    let source = s.source();
+    if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+        return;
+    }
+    let Some(p) = s.player.as_deref().filter(|p| p.queue_savable()) else {
+        return;
+    };
+    let mut name = default_queue_playlist_name(&p.queue.playing_from);
+    if p.queue.playing_from.label.trim().is_empty() {
+        name = s.tr("Up next");
+    }
+    show(s, source, Mode::SaveQueue, &name);
+}
+
+fn same(a: &PlaylistId, b: &PlaylistId) -> bool {
+    bare_playlist_id(&a.0) == bare_playlist_id(&b.0)
+}
+
+fn refresh(s: &mut State, id: &PlaylistId) {
+    s.browse.forget_playlist(id);
+    // A rename or add can also overtake a new visit's first page.
+    if s.page == Page::Library || browse::Visit::capture(s).is_playlist(id) {
+        browse::refresh(s);
+    }
+}
+
+fn created(s: &mut State, id: PlaylistId, name: &str) {
+    s.playlists.created.insert(id);
+    s.notice(s.tr("Saved to {}").replace("{}", name));
+    if s.page == Page::Library {
+        browse::refresh(s);
+    }
+}
+
+pub(crate) fn event(s: &mut State, ev: &UiEvent) {
+    menus::event(s, ev);
+    match ev {
+        UiEvent::Account { .. }
+        | UiEvent::Identity(_)
+        | UiEvent::AskIdentity
+        | UiEvent::Unreachable => {
+            // Keep the run-wide id sequence. An old undo or read cannot
+            // match the next identity's dialog even if both show the same id.
+            dismiss_removal(s);
+            s.playlists = Playlists {
+                revision: s.playlists.revision.wrapping_add(1),
+                ..Default::default()
+            };
+        }
+        UiEvent::Playlist(event) => match event {
+            PlaylistEvent::PendingRemoval(pending) => {
+                dismiss_removal(s);
+                s.playlists.pending.clone_from(pending);
+                if let Some(p) = pending {
+                    s.browse.forget_playlist(&p.playlist);
+                    s.notice(featherplay_core::trn!(
+                        "Removed {n} song" | "Removed {n} songs" % p.count
+                    ));
+                    s.toast_action = Some(ToastAction::UndoRemoval(p.id));
+                    if browse::Visit::capture(s).is_playlist(&p.playlist) {
+                        browse::drop_removed(s, p.id);
+                    }
+                }
+            }
+            PlaylistEvent::RemovalUndone { id, playlist, .. } => restore(s, *id, playlist),
+            PlaylistEvent::RemovalFinished {
+                id,
+                playlist,
+                error,
+                ..
+            } => {
+                if let Some(e) = error {
+                    menus::failure(s, "Couldn't remove the songs.", e);
+                    restore(s, *id, playlist);
+                } else {
+                    s.browse.forget_playlist(playlist);
+                    s.browse.forget_removal(*id);
+                }
+            }
+            PlaylistEvent::QueueSaved { title, result, .. } => match result {
+                Ok(id) => created(s, id.clone(), title),
+                Err(e) => menus::failure(s, "Couldn't save the queue.", e),
+            },
+        },
+        _ => {}
+    }
+}
+
+fn restore(s: &mut State, id: u64, playlist: &PlaylistId) {
+    if !s.browse.restore_removal(id) {
+        refresh(s, playlist);
+    }
+}
+
+fn dismiss_removal(s: &mut State) {
+    if matches!(s.toast_action, Some(ToastAction::UndoRemoval(_))) {
+        s.dismiss_notice();
+    }
+}
+
+pub(crate) fn undo_button(s: &State, id: u64) -> El {
+    button(&s.theme, "playlist-undo", &s.tr("Undo"), true).on_press(move |s: &mut State| {
+        if s.playlists.pending.as_ref().is_some_and(|p| p.id == id) {
+            s.send(Action::Playlist(PlaylistAction::UndoRemoval(Some(id))));
+        }
+    })
+}
+
+pub(crate) fn toolbar(s: &State) -> El {
+    let (Some(p), Some(source)) = (browse::playlist(s), browse::playlist_source(s)) else {
+        return el();
+    };
+    let mut bar = row().gap(6.).center_y();
+    // The controller holds the removal longer than the notice is visible.
+    if let Some(pending) = &s.playlists.pending
+        && same(&pending.playlist, &p.summary.id)
+        && s.toast_action != Some(ToastAction::UndoRemoval(pending.id))
+    {
+        bar = bar.child(undo_button(s, pending.id));
+    }
+    let tools = icon_button(
+        &s.theme,
+        "playlist-tools",
+        &s.tr("Playlist menu"),
+        Icon::More,
+        false,
+    )
+    .size(40., 40.)
+    .radius(20.);
+    bar.child(tools.on_press(move |s: &mut State| {
+        if active(s, &source).is_some() {
+            show(s, source.clone(), Mode::Tools, "");
+        }
+    }))
+}
+
+fn active<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
+    if !Arc::ptr_eq(&browse::playlist_source(s)?, source) || !menus::current(s, source) {
+        return None;
+    }
+    browse::playlist(s)
+}
+
+pub(crate) fn has_picks(s: &State) -> bool {
+    let selection = &s.playlists.selection;
+    !selection.indices.is_empty()
+        && browse::playlist(s).is_some()
+        && browse::playlist_source(s).is_some_and(|source| selection.on(&source))
+}
+
+pub(crate) fn selection_visible(s: &State) -> bool {
+    has_picks(s) && !s.sidebar.open && !s.queue_sheet_open() && !s.playlists.reorder.dragging()
+}
+
+pub(crate) fn clear_selection(s: &mut State) {
+    s.playlists.selection = Selection::default();
+}
+
+pub(crate) fn selected(s: &State, index: usize) -> bool {
+    let selection = &s.playlists.selection;
+    selection.indices.contains(&index)
+        && browse::playlist_source(s).is_some_and(|source| selection.on(&source))
+}
+
+// A filtered-out pick must not reappear when Find is cleared.
+pub(crate) fn retain_visible(s: &mut State) {
+    if s.playlists.selection.indices.is_empty() || browse::playlist(s).is_none() {
+        return;
+    }
+    let Some(source) = browse::playlist_source(s) else {
+        return;
+    };
+    if let Some(order) = browse::playlist_order(s) {
+        let visible = s.playlists.selection.visible(&source, Some(order));
+        s.playlists.selection.indices = visible.into_iter().collect();
+    }
+    s.playlists.selection.anchor = None;
+}
+
+pub(crate) fn selection_key(s: &mut State, event: &KeyEvent) -> bool {
+    let clear = event.key == Key::Escape && event.mods.is_empty();
+    let all = event.is_command('a') && !event.mods.shift && !event.mods.alt;
+    if !(clear || all) {
+        return false;
+    }
+    let Some(source) = browse::playlist_source(s) else {
+        return false;
+    };
+    let Some(p) = active(s, &source) else {
+        return false;
+    };
+    if clear {
+        let selection = &s.playlists.selection;
+        let picked = selection.on(&source) && !selection.indices.is_empty();
+        clear_selection(s);
+        return picked;
+    }
+    let indices = match browse::playlist_order(s) {
+        Some(shown) => shown.iter().copied().collect(),
+        None => (0..p.tracks.len()).collect(),
+    };
+    s.playlists.selection = Selection {
+        visit: Arc::downgrade(&source),
+        indices,
+        anchor: None,
+    };
+    true
+}
+
+pub(crate) fn pick(s: &mut State, index: usize, revision: u64, mods: Mods) {
+    let Some(source) = browse::playlist_source(s) else {
+        return;
+    };
+    let Some(p) = active(s, &source).filter(|p| index < p.tracks.len()) else {
+        return;
+    };
+    s.playlists.selection = s.playlists.selection.pick(
+        &source,
+        browse::playlist_order(s),
+        p.tracks.len(),
+        revision,
+        index,
+        mods,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum Bulk {
+    Queue,
+    Next,
+    Add,
+    Up,
+    Down,
+    Remove,
+}
+
+fn removals(p: &Playlist, indices: &[usize]) -> Option<Vec<PlaylistRemove>> {
+    if !p.editable || indices.is_empty() {
+        return None;
+    }
+    indices
+        .iter()
+        .map(|&i| {
+            Some(PlaylistRemove {
+                entry: p.entries.get(i)?.clone()?,
+                track: p.tracks.get(i)?.id.clone(),
+            })
+        })
+        .collect()
+}
+
+fn bulk(s: &mut State, action: Bulk) {
+    let Some(Dialog {
+        source,
+        mode: Mode::Tools,
+        ..
+    }) = s.playlists.dialog.take()
+    else {
+        return;
+    };
+    apply_bulk(s, source, action, true);
+}
+
+fn apply_bulk(s: &mut State, source: Arc<Source>, action: Bulk, allow_whole: bool) {
+    let Some(p) = active(s, &source) else { return };
+    let picked = s
+        .playlists
+        .selection
+        .visible(&source, browse::playlist_order(s));
+    let selected = !picked.is_empty();
+    if !selected && !allow_whole {
+        return;
+    }
+    let places = if selected {
+        picked
+    } else {
+        browse::playlist_order(s)
+            .map_or_else(|| (0..p.tracks.len()).collect(), |order| order.to_vec())
+    };
+    if places.is_empty() {
+        return;
+    }
+    let id = p.summary.id.clone();
+    match action {
+        Bulk::Queue | Bulk::Next => {
+            let tracks = places.iter().map(|&i| p.tracks[i].clone()).collect();
+            let edit = if matches!(action, Bulk::Queue) {
+                QueueAction::Enqueue(tracks)
+            } else {
+                QueueAction::PlayNextAll(tracks)
+            };
+            if !s.edit_queue(edit, source) {
+                return;
+            }
+        }
+        Bulk::Add => {
+            let ids = places.iter().map(|&i| p.tracks[i].id.clone()).collect();
+            add(s, source, ids);
+        }
+        Bulk::Remove => {
+            if !selected {
+                return;
+            }
+            let Some(items) = removals(p, &places) else {
+                return;
+            };
+            if !menus::account(s, &source, "Sign in to add songs to your playlists") {
+                return;
+            }
+            s.playlists.revision = s.playlists.revision.wrapping_add(1);
+            let request = PlaylistAction::Remove {
+                id: s.playlists.revision,
+                playlist: id,
+                items,
+            };
+            if !s.send(Action::Playlist(request)) {
+                return;
+            }
+            s.browse.remove_picked(s.playlists.revision, &places);
+        }
+        Bulk::Up | Bulk::Down => {
+            if !p.editable || !selected || !browse::custom_order(s) {
+                return;
+            }
+            let key = if matches!(action, Bulk::Up) {
+                Key::Up
+            } else {
+                Key::Down
+            };
+            reorder::by_key(s, source, &places, &key, None);
+            return;
+        }
+    }
+    s.playlists.selection = Selection::default();
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_failed_reorder_keeps_the_rows_and_non_adjacent_picks_for_retry() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let source = browse::playlist_source(&s).unwrap();
+    let original = browse::playlist(&s).unwrap().clone();
+    pick(&mut s, 0, 0, Mods::NONE);
+    pick(&mut s, 2, 0, Mods::CTRL);
+    show(&mut s, source.clone(), Mode::Tools, "");
+    bulk(&mut s, Bulk::Down);
+    assert_eq!(s.playlists.selection.visible(&source, None), [2, 3]);
+    let serial = s.playlists.revision;
+    // A second move depends on the first. A refusal must undo both.
+    show(&mut s, source.clone(), Mode::Tools, "");
+    bulk(&mut s, Bulk::Up);
+    assert_eq!(s.playlists.selection.visible(&source, None), [1, 2]);
+    // The fixture only acknowledges moves. Deliver a refusal before the
+    // window drains that reply, as a live write could fail here.
+    reorder::finished(
+        &mut s,
+        serial,
+        Err(featherplay_ytm::ApiError::Network("offline".into())),
+    );
+    assert_eq!(browse::playlist(&s), Some(&original));
+    assert_eq!(s.playlists.selection.visible(&source, None), [0, 2]);
+    let expected = s
+        .tr("{} Check the connection, then try again.")
+        .replace("{}", &s.tr("Couldn't reorder the playlist."));
+    assert_eq!(s.toast.as_ref().map(|(text, _)| text), Some(&expected));
+}

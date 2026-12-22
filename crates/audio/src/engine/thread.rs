@@ -90,13 +90,19 @@ pub(super) struct Engine {
     current: Option<Voice>,
     preloaded: Option<Voice>,
     /// The URL of the preload to follow the current track with no gap (`join_next`).
-    join: Option<String>,
+    join: Option<Arc<str>>,
     /// Tracks fading out after a crossfade, oldest first; `MAX_FADING` at most.
     fading: Vec<Voice>,
     /// A preload asked for during a fade, started once the fade is over, so a fade never
     /// holds a third ring.
     deferred_preload: Option<StreamSource>,
     next_voice: u64,
+    /// The load or crossfade being played. Seeks and gapless joins keep its number.
+    load_seq: u64,
+    /// The load or settled seek whose end the current voice can report.
+    position_seq: u64,
+    /// The newest seek received here. A later one may still be in the channel.
+    last_seek_seq: u64,
     on_event: Option<EventSink>,
     subscribers: Vec<Sender<AudioEvent>>,
     /// When the current voice's ring ran dry, until `Buffering(true)` is sent.
@@ -166,6 +172,9 @@ impl Engine {
             fading: Vec::new(),
             deferred_preload: None,
             next_voice: 0,
+            load_seq: 0,
+            position_seq: 0,
+            last_seek_seq: 0,
             on_event,
             subscribers: Vec::new(),
             starved_since: None,
@@ -338,6 +347,7 @@ impl Engine {
                 }
                 match &mut self.current {
                     Some(v) => {
+                        self.last_seek_seq = seq;
                         // This seek replaces an unfinished load seek; attach after it instead.
                         if v.attach_after.is_some() {
                             v.attach_after = Some(seq);
@@ -471,6 +481,7 @@ impl Engine {
                     self.current_failed(e);
                     return;
                 }
+                self.position_seq = seq;
                 self.settle(seq);
                 // `is_current` held above; a let-else rather than a panic on the engine
                 // thread, which would silence playback for good.
@@ -527,8 +538,13 @@ impl Engine {
                     self.emit(AudioEvent::Skipped);
                 }
             }
-            Msg::Ended { voice } => {
-                if self.is_current(voice) {
+            Msg::Ended { voice, seek_seq } => {
+                if let Some(v) = self.current.as_ref().filter(|v| v.shared.id == voice) {
+                    // SeekDone may have revived the same voice between the
+                    // mixer's last seek check and the posting of this end.
+                    if v.shared.seek_seq() != seek_seq {
+                        return;
+                    }
                     self.clear_buffering();
                     self.report_glitches();
                     self.emit(AudioEvent::Ended);
@@ -537,7 +553,7 @@ impl Engine {
                     self.drop_fading(voice);
                 }
             }
-            Msg::Joined { from, to } => self.joined(from, to),
+            Msg::Joined { from, to, seek_seq } => self.joined(from, to, seek_seq),
             Msg::FadedOut { voice } => {
                 self.drop_fading(voice);
             }
@@ -581,15 +597,11 @@ impl Engine {
             .controls
             .keep_playing_on_output_device_change
             .load(Ordering::Relaxed);
-        let was_paused = self.controls.paused.load(Ordering::SeqCst);
         let before = self
             .sink
             .as_ref()
             .and_then(Output::device)
             .map(str::to_owned);
-        if !keep {
-            self.controls.paused.store(true, Ordering::SeqCst);
-        }
         self.quick_losses = if self.sink_opened.elapsed() < QUICK_LOSS {
             self.quick_losses + 1
         } else {
@@ -597,23 +609,20 @@ impl Engine {
         };
         self.sink = None;
         self.end_fades();
-        let reopened = if self.quick_losses >= MAX_QUICK_LOSSES {
+        if self.quick_losses >= MAX_QUICK_LOSSES {
             log::warn!("audio: output lost {MAX_QUICK_LOSSES} times in a row as it opened");
-            false
         } else {
-            self.open_output(self.device.clone()).is_ok()
-        };
-        let after = self.sink.as_ref().and_then(Output::device);
-        if reopened && carries_on(keep, before.as_deref(), after) {
-            if !keep && !was_paused {
-                // Stopped above in case other speakers came back instead: start it again.
-                self.controls.paused.store(false, Ordering::SeqCst);
-                if let Some(Err(e)) = self.sink.as_mut().map(|s| s.set_playing(true)) {
-                    log::warn!("audio: the reopened output didn't start: {e}");
+            // Gate the replacement itself. A temporary pause here and a later
+            // restore would overwrite a user pause or load during a slow reopen.
+            let resume = |after: Option<&str>| carries_on(keep, before.as_deref(), after);
+            match self.replace_output(self.device.clone(), &resume) {
+                Ok(true) => {
+                    log::info!("audio: output lost, carrying on");
+                    return;
                 }
+                Ok(false) => {}
+                Err(e) => log::warn!("audio: couldn't restart the output: {e}"),
             }
-            log::info!("audio: output lost, carrying on");
-            return;
         }
         log::info!("audio: output lost, paused");
         self.controls.paused.store(true, Ordering::SeqCst);
@@ -621,6 +630,8 @@ impl Engine {
     }
 
     fn load(&mut self, src: StreamSource, start_at: Duration, seq: u64) {
+        self.load_seq = seq;
+        self.position_seq = seq;
         self.clear_buffering();
         if let Some(old) = self.take_current() {
             old.shared.stop();
@@ -665,6 +676,8 @@ impl Engine {
     /// `src` becomes current from its start, fading in over `fade`, while the current track
     /// fades out. The preloaded voice is used if it's `src`.
     fn crossfade(&mut self, src: StreamSource, fade: Duration, seq: u64) {
+        self.load_seq = seq;
+        self.position_seq = seq;
         self.clear_buffering();
         if let Some(old) = self.take_current() {
             self.fade_away(old, fade);
@@ -718,7 +731,7 @@ impl Engine {
 
     /// The current voice `from` played to its end and its source went on into `to`, the
     /// preloaded one: that one becomes current, as if loaded and played.
-    fn joined(&mut self, from: u64, to: u64) {
+    fn joined(&mut self, from: u64, to: u64, seek_seq: u64) {
         let next = self.preloaded.take_if(|p| p.shared.id == to);
         if !self.is_current(from) {
             // A load or a crossfade came as it ended: the source going on into `to` ends,
@@ -729,8 +742,15 @@ impl Engine {
             return;
         }
         let Some(mut next) = next else {
-            // A preload replaced it meanwhile, and stopping it ended the source there: the
-            // current track ended, as without a join.
+            // The mixer left the current voice, but its destination was replaced.
+            // A seek already published to the ring needs a fresh source now. For
+            // a seek still to come, let SeekDone attach it as after a normal end.
+            let Some(v) = &self.current else { return };
+            if v.shared.seek_seq() != seek_seq {
+                self.attach_current();
+                return;
+            }
+            v.shared.mark_ended();
             self.clear_buffering();
             self.report_glitches();
             self.emit(AudioEvent::Ended);
@@ -747,8 +767,10 @@ impl Engine {
         next.ready = true;
         {
             let mut s = self.status.lock_or_recover();
-            // A seek of the track left, too late for it, is dropped.
-            s.pending = None;
+            // A seek of the track left was too late. Its SeekDone will be
+            // ignored, so settle it here. Leave any later command pending.
+            self.position_seq = self.position_seq.max(self.last_seek_seq);
+            s.pending.take_if(|(seq, _)| *seq <= self.position_seq);
             s.current = Some(next.shared.clone());
         }
         self.current = Some(next);
@@ -878,6 +900,16 @@ impl Engine {
     /// Opens the output (see `devices::open_output`), started unless paused, and moves the
     /// current voice onto it.
     pub(super) fn open_output(&mut self, name: Option<String>) -> Result<(), OpenError> {
+        self.replace_output(name, &|_| true).map(|_| ())
+    }
+
+    /// Keep a changed device stopped when the user opted out of switching speakers.
+    /// Returns whether playback may continue, including a pause the user chose.
+    fn replace_output(
+        &mut self,
+        name: Option<String>,
+        resume: &dyn Fn(Option<&str>) -> bool,
+    ) -> Result<bool, OpenError> {
         let gen_ = self.sink_gen + 1;
         let tx = self.tx.clone();
         let on_error = move |e: cpal::Error| {
@@ -903,7 +935,8 @@ impl Engine {
         };
         // The fading tracks' sources were on the old output.
         self.end_fades();
-        if !self.controls.paused.load(Ordering::SeqCst) {
+        let allowed = resume(sink.device());
+        if allowed && !self.controls.paused.load(Ordering::SeqCst) {
             sink.set_playing(true)?;
         }
         self.sink_gen = gen_;
@@ -911,7 +944,7 @@ impl Engine {
         self.sink = Some(sink);
         self.device = name;
         self.attach_current();
-        Ok(())
+        Ok(allowed)
     }
 
     /// Adds a source for the current voice to the mixer if it can play, retiring any older one.
@@ -1026,11 +1059,16 @@ impl Engine {
 
     fn emit(&mut self, ev: AudioEvent) {
         if let Some(on_event) = &self.on_event {
+            let seq = if ev == AudioEvent::Ended {
+                self.position_seq
+            } else {
+                self.load_seq
+            };
             if self.subscribers.is_empty() {
-                on_event(ev);
+                on_event(seq, ev);
                 return;
             }
-            on_event(ev.clone());
+            on_event(seq, ev.clone());
         }
         self.subscribers.retain(|s| s.send(ev.clone()).is_ok());
     }
@@ -1043,9 +1081,179 @@ fn carries_on(keep: bool, before: Option<&str>, after: Option<&str>) -> bool {
     keep || (before.is_some() && before == after)
 }
 
+/// A seek of the outgoing track can lose to a gapless join. Deliver the engine
+/// messages in that order, independently of the decoders' actual timing.
+#[test]
+fn a_seek_lost_to_a_join_does_not_hide_the_new_tracks_end() {
+    seek_before_end(End::Joined);
+    seek_before_end(End::Replaced);
+    seek_before_end(End::ReplacedBeforeSeek);
+}
+
+#[test]
+fn an_end_posted_after_the_same_voices_seek_done_is_stale() {
+    seek_before_end(End::Stale);
+}
+
+#[cfg(test)]
+enum End {
+    Joined,
+    Replaced,
+    ReplacedBeforeSeek,
+    Stale,
+}
+
+#[cfg(test)]
+fn seek_before_end(end: End) {
+    use std::sync::mpsc;
+
+    use crate::stream_tests::local;
+
+    let (tx, commands) = mpsc::channel();
+    let audio = crate::AudioEngine {
+        tx,
+        controls: Arc::new(Controls::new()),
+        status: Arc::default(),
+        seq: 0.into(),
+        requested_load: 0.into(),
+        thread: None,
+    };
+    let (events, rx) = mpsc::channel();
+    let (decoder, replies) = mpsc::channel();
+    let mut engine = Engine::new(
+        decoder,
+        audio.controls.clone(),
+        audio.status.clone(),
+        std::env::temp_dir(),
+        Some(Arc::new(AtomicBool::new(true))),
+        crate::http::READ_TIMEOUT,
+        None,
+        Some(Box::new(move |seq, event| {
+            events.send((seq, event)).unwrap()
+        })),
+    )
+    .unwrap();
+    audio.load(local("sweep-a.m4a"), Duration::ZERO);
+    if !matches!(end, End::Stale) {
+        audio.preload(local("sweep-b.m4a"));
+    }
+    for msg in commands.try_iter() {
+        engine.handle(msg);
+    }
+    let voice = engine.current.as_ref().unwrap().shared.id;
+    if matches!(end, End::ReplacedBeforeSeek) {
+        let next = engine.preloaded.take().unwrap();
+        next.shared.stop();
+        engine.handle(Msg::Joined {
+            from: voice,
+            to: next.shared.id,
+            seek_seq: 0,
+        });
+        assert!(engine.current.as_ref().unwrap().shared.has_ended());
+    }
+    audio.seek(Duration::ZERO);
+    engine.handle(commands.recv().unwrap());
+    if matches!(end, End::ReplacedBeforeSeek) {
+        let (seq, event) = rx.try_recv().unwrap();
+        assert_eq!(event, AudioEvent::Ended);
+        assert!(!audio.accepts_event(seq, &event));
+    }
+    let done = loop {
+        let msg = replies.recv_timeout(Duration::from_secs(5)).unwrap();
+        if let Msg::SeekDone { ref error, .. } = msg {
+            assert!(error.is_none(), "{error:?}");
+            break msg;
+        }
+    };
+    let replaced = matches!(end, End::Replaced | End::ReplacedBeforeSeek);
+    if replaced {
+        // The mixer left A for B. Model the empty output after B was removed.
+        engine.open_output(None).unwrap();
+        engine.current.as_mut().unwrap().ready = true;
+        assert_eq!(audio.controls.sources.load(Ordering::SeqCst), 0);
+    }
+    if let Some(next) = &engine.preloaded {
+        let to = next.shared.id;
+        if matches!(end, End::Replaced) {
+            // The mixer switched to B before its preload was replaced. The seek
+            // on A has reached the ring, but SeekDone is still in the mailbox.
+            engine.preloaded.take().unwrap().shared.stop();
+        }
+        engine.handle(Msg::Joined {
+            from: voice,
+            to,
+            seek_seq: 0,
+        });
+        if matches!(end, End::Joined) {
+            assert_eq!(rx.try_recv().unwrap().1, AudioEvent::Joined);
+        } else {
+            assert!(
+                rx.try_recv().is_err(),
+                "forwarded a join from before the seek"
+            );
+        }
+    }
+    engine.handle(done);
+    if replaced {
+        assert!(!engine.current.as_ref().unwrap().shared.has_ended());
+        assert_eq!(
+            audio.controls.sources.load(Ordering::SeqCst),
+            1,
+            "A must reattach"
+        );
+    }
+    if matches!(end, End::Stale) {
+        // The mixer checked the old end before the seek, then was preempted
+        // just before posting it. The decoder's reply was delivered first.
+        engine.handle(Msg::Ended { voice, seek_seq: 0 });
+        assert!(rx.try_recv().is_err(), "forwarded the pre-seek end");
+    }
+    let current = &engine.current.as_ref().unwrap().shared;
+    engine.handle(Msg::Ended {
+        voice: current.id,
+        seek_seq: current.seek_seq(),
+    });
+    engine.current.take().unwrap().shared.stop();
+    let (seq, event) = rx.try_recv().unwrap();
+    assert_eq!(event, AudioEvent::Ended);
+    assert!(audio.accepts_event(seq, &event), "end stamped {seq}");
+}
+
 #[cfg(test)]
 mod carries_on_tests {
-    use super::carries_on;
+    use super::*;
+
+    #[tokio::test]
+    async fn a_pause_while_reopening_wins_and_a_fallback_stays_stopped() {
+        let controls = Arc::new(Controls::new());
+        let mut engine = Engine::new(
+            std::sync::mpsc::channel().0,
+            controls.clone(),
+            Arc::default(),
+            PathBuf::new(),
+            Some(Arc::new(AtomicBool::new(true))),
+            crate::http::READ_TIMEOUT,
+            Some(tokio::runtime::Handle::current()),
+            None,
+        )
+        .unwrap();
+
+        controls.paused.store(false, Ordering::SeqCst);
+        let same_device = engine
+            .replace_output(None, &|_| {
+                controls.paused.store(true, Ordering::SeqCst);
+                true
+            })
+            .unwrap();
+        assert!(same_device && controls.paused.load(Ordering::SeqCst));
+        assert!(engine.sink.as_ref().unwrap().stopped_for().is_some());
+
+        controls.paused.store(false, Ordering::SeqCst);
+        assert!(!engine.replace_output(None, &|_| false).unwrap());
+        assert!(engine.sink.as_ref().unwrap().stopped_for().is_some());
+        engine.open_output(None).unwrap();
+        assert!(engine.sink.as_ref().unwrap().stopped_for().is_none());
+    }
 
     #[test]
     fn a_lost_output_plays_on_only_on_the_same_device_unless_keep_playing_is_on() {

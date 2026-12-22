@@ -28,6 +28,7 @@ fn choices_load_back_by_video_id_and_the_defaults_forget_a_song() {
             id: 7,
             synced: Some("[00:01.00]One".into()),
             plain: None,
+            lyricsfile: Some("version: '1.0'".into()),
         }),
     };
     choices.set("vid-a", picked.clone());

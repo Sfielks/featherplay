@@ -433,8 +433,8 @@ impl fmt::Debug for AccountInfo {
 /// Who the requests act as, within one cookie session. `auth_user` is a Google account's
 /// index among the accounts signed in to the cookie jar (sent as `X-Goog-AuthUser`);
 /// `page_id` picks one of that account's brand (channel) accounts (sent as
-/// `X-Goog-PageId`). The default sends neither, so the server uses the identity last
-/// chosen in the browser the cookies came from.
+/// `X-Goog-PageId`). The default sends neither. The server may act as the Google
+/// account even when the browser's switcher suggests a brand account.
 ///
 /// Not secret, but it identifies the account: `Debug` shows only its shape. `key()` is
 /// the form stored in the settings and passed through the UI.
@@ -527,7 +527,7 @@ pub struct AccountIdentity {
     pub has_channel: bool,
     pub photo: Option<String>,
     pub account: Option<String>,
-    /// The identity the requests act as now.
+    /// The requested identity when listed, otherwise the switcher's suggestion.
     pub active: bool,
     pub identity: Identity,
 }

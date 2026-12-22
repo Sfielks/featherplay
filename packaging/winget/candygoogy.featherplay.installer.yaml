@@ -2,9 +2,7 @@
 # The per-user Inno Setup installer (packaging/windows/featherplay.iss): winget installs,
 # upgrades and uninstalls through it, so the Apps list entry and the uninstaller stay one.
 # Settings live in %APPDATA%\featherplay, the cache and sidecars in %LOCALAPPDATA%\featherplay.
-# The exe links the Visual C++ runtime (MSVCP140.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll,
-# through Skia), which a clean Windows doesn't have: each installer puts its own copy beside
-# the exe, so no runtime package is needed.
+# Each installer puts the Visual C++ runtime beside the exe, so no runtime package is needed.
 PackageIdentifier: candygoogy.featherplay
 PackageVersion: 0.11.1
 Platform:

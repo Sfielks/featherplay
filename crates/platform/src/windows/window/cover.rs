@@ -1,7 +1,5 @@
-//! Whether a window is wholly covered by other windows (`watch_cover`). Windows says nothing
-//! of it to a window (DWM keeps drawing each one into its own surface, and winit sends no
-//! `Occluded` here), so it's worked out the way browsers do: the windows above it in the
-//! z-order, those that are shown and opaque, cut out of its frame, and nothing left of it.
+//! Whether a window is wholly covered by other windows (`watch_cover`). Subtract visible,
+//! opaque windows higher in the z-order from the frame. An empty region means full cover.
 //!
 //! The work runs on a thread of its own: the system's window events (another window moved,
 //! shown, hidden, brought forward, minimised, cloaked) wake that thread, not the app's, and

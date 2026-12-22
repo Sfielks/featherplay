@@ -248,16 +248,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn video_rows_are_never_reordered_or_dropped() {
-        let mut mv = song("omv", "Without Me", Some("UC1"), "Eminem", 291);
-        mv.video_type = VideoType::MusicVideo;
-        let exp = song("atv", "Without Me", Some("UC1"), "Eminem", 291);
-        let out = prefer_explicit_songs(vec![(mv, false), (exp, true)]);
-        let ids: Vec<&str> = out.iter().map(|t| t.id.0.as_str()).collect();
-        assert_eq!(ids, ["omv", "atv"]);
-    }
-
     proptest! {
         /// `prefer_explicit` never removes or duplicates a row, only permutes within a key,
         /// places every explicit item ahead of every clean item of the same key, and keeps

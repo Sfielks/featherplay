@@ -120,7 +120,7 @@ impl Shared {
     fn should_jump(&self, st: &State, cursor: u64) -> Option<u64> {
         let w = st.wanted?;
         let ahead = self.jump_ahead.load(Ordering::Relaxed);
-        (st.run_end(w).is_none() && (w < cursor || w > cursor + ahead)).then_some(w)
+        (st.run_end(w).is_none() && (w < cursor || w > cursor.saturating_add(ahead))).then_some(w)
     }
 }
 
@@ -213,10 +213,9 @@ impl Download {
         let mut st = s.state.lock_or_recover();
         let end = loop {
             if st.cancelled {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "download cancelled",
-                ));
+                // Permanent. Interrupted makes read_exact retry a cancelled
+                // MP4 header forever, keeping the decoder thread and file alive.
+                return Err(io::Error::other("download cancelled"));
             }
             if let Some(end) = st.run_end(pos) {
                 if st.wanted == Some(pos) {
@@ -401,11 +400,13 @@ async fn run(
                         response = None;
                     }
                     cursor = s;
-                    (s, (s + CHUNK).min(st.hole_end(s, len)))
+                    (s, s.saturating_add(CHUNK).min(st.hole_end(s, len)))
                 }
                 None => return, // all downloaded
             }
         };
+        // A claimed head may have supplied the entire first range already.
+        let handed_over = response.is_some() && start > 0;
         let mut resp = match response.take() {
             Some(r) => r,
             None => match get_range(&client, &url, start, end).await {
@@ -490,19 +491,24 @@ async fn run(
                         break;
                     }
                 }
-                Ok(None) => {
+                Ok(None) if handed_over || cursor > start || !buf.is_empty() => {
                     if let Err(e) = flush_buf(&shared, &file, &mut buf, &mut cursor).await {
                         return fail(format!("writing the temp file: {e}"));
                     }
                     break;
                 }
-                Err(e) => {
+                empty_or_error => {
+                    // A clean EOF with no bytes would otherwise keep requesting
+                    // the very same range forever, without even a retry delay.
                     if let Err(we) = flush_buf(&shared, &file, &mut buf, &mut cursor).await {
                         return fail(format!("writing the temp file: {we}"));
                     }
                     // The body broke off: go on from the current position.
                     let Some(delay) = RETRY_DELAYS.get(failures) else {
-                        return fail(format!("stream read failed at byte {cursor}: {e}"));
+                        return fail(match empty_or_error {
+                            Err(e) => format!("stream read failed at byte {cursor}: {e}"),
+                            _ => format!("empty stream response at byte {cursor}"),
+                        });
                     };
                     tokio::time::sleep(*delay).await;
                     failures += 1;
@@ -516,6 +522,7 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream_tests::{one_worker_rt, serve_chunks};
 
     fn state(have: &[Range<u64>]) -> State {
         State {
@@ -559,86 +566,16 @@ mod tests {
         assert_eq!(all.next_missing(10, 50), None);
     }
 
-    /// Minimal HTTP range server serving `data` in `piece` bytes per write, optionally
-    /// pausing `pause_after` bytes into a response before sending the rest.
-    fn serve_chunks(
-        data: Vec<u8>,
-        piece: usize,
-        pause_after: Option<(usize, std::time::Duration)>,
-    ) -> String {
-        use std::io::{BufRead, BufReader, Write};
-        use std::net::TcpListener;
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/blob", listener.local_addr().unwrap());
-        let data = Arc::new(data);
-        std::thread::spawn(move || {
-            for conn in listener.incoming().flatten() {
-                let data = data.clone();
-                std::thread::spawn(move || {
-                    let mut reader = BufReader::new(conn.try_clone().unwrap());
-                    let mut range = None;
-                    loop {
-                        let mut line = String::new();
-                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                            return;
-                        }
-                        let trimmed = line.trim_end();
-                        if trimmed.is_empty() {
-                            break;
-                        }
-                        if let Some(v) = trimmed.to_ascii_lowercase().strip_prefix("range: bytes=")
-                        {
-                            let (a, b) = v.split_once('-').unwrap();
-                            let a: usize = a.parse().unwrap();
-                            let b = b
-                                .parse::<usize>()
-                                .unwrap_or(data.len() - 1)
-                                .min(data.len() - 1);
-                            range = Some((a, b));
-                        }
-                    }
-                    let (a, b) = range.unwrap_or((0, data.len() - 1));
-                    let slice = &data[a..=b];
-                    let head = format!(
-                        "HTTP/1.1 206 Partial Content\r\n\
-                         Content-Range: bytes {a}-{b}/{}\r\n\
-                         Content-Length: {}\r\n\
-                         Connection: close\r\n\r\n",
-                        data.len(),
-                        slice.len()
-                    );
-                    let mut conn = conn;
-                    if conn.write_all(head.as_bytes()).is_err() {
-                        return;
-                    }
-                    let mut sent = 0;
-                    let mut paused = false;
-                    for chunk in slice.chunks(piece) {
-                        if conn.write_all(chunk).is_err() || conn.flush().is_err() {
-                            return;
-                        }
-                        sent += chunk.len();
-                        if let Some((at, delay)) = pause_after
-                            && !paused
-                            && sent >= at
-                        {
-                            paused = true;
-                            std::thread::sleep(delay);
-                        }
-                    }
-                });
-            }
-        });
-        url
-    }
-
-    fn one_worker_rt() -> tokio::runtime::Runtime {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .unwrap()
+    #[track_caller]
+    fn read_prefix(dl: &Download, expected: &[u8]) {
+        let mut out = vec![0; expected.len()];
+        let mut pos = 0;
+        while pos < out.len() {
+            let n = dl.read_at(pos as u64, &mut out[pos..]).unwrap();
+            assert!(n > 0);
+            pos += n;
+        }
+        assert_eq!(out, expected);
     }
 
     #[test]
@@ -664,15 +601,15 @@ mod tests {
         )
         .unwrap();
         let view = dl.view();
-        let mut out = vec![0u8; len];
-        let mut pos = 0usize;
-        while pos < len {
-            let n = dl.read_at(pos as u64, &mut out[pos..]).unwrap();
-            assert!(n > 0);
-            pos += n;
-        }
-        assert_eq!(out, data);
+        read_prefix(&dl, &data);
         assert!(view.is_complete());
+        drop(dl);
+        assert!(view.is_complete());
+        // A second decoder can still read the completed file after the first closes.
+        let mut tail = [0; 16];
+        assert_eq!(view.read_at((len - 8) as u64, &mut tail).unwrap(), 8);
+        assert_eq!(tail[..8], data[len - 8..]);
+        assert_eq!(view.read_at(len as u64, &mut tail).unwrap(), 0);
     }
 
     #[test]
@@ -708,19 +645,16 @@ mod tests {
         // Let the 8 KiB burst arrive into the download's coalesce buffer before reading.
         std::thread::sleep(Duration::from_millis(80));
         let t = Instant::now();
-        let mut got = vec![0u8; first_burst];
-        let mut pos = 0;
-        while pos < first_burst {
-            let n = dl.read_at(pos as u64, &mut got[pos..]).unwrap();
-            assert!(n > 0);
-            pos += n;
-        }
-        assert_eq!(got, &data[..first_burst]);
+        read_prefix(&dl, &data[..first_burst]);
         assert!(
             t.elapsed() < Duration::from_millis(500),
             "reader waited too long for buffered bytes: {:?}",
             t.elapsed()
         );
+        let view = dl.view();
+        assert!(!view.is_complete());
+        let err = view.read_at(first_burst as u64, &mut [0]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
         // Cancel while a read is blocked on the stalled second part.
         let canceller = dl.canceller();
         std::thread::spawn(move || {
@@ -729,6 +663,6 @@ mod tests {
         });
         let mut more = [0u8; 64];
         let err = dl.read_at(first_burst as u64, &mut more).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert_ne!(err.kind(), io::ErrorKind::Interrupted);
     }
 }

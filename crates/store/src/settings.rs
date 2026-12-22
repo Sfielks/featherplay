@@ -224,9 +224,8 @@ pub struct Settings {
     /// Anything but a bool loads as off.
     #[serde(deserialize_with = "lenient")]
     pub start_in_tray: bool,
-    /// What draws the window: the graphics card (the default; the processor when it can't)
-    /// or the processor. Read at startup; a build without the GPU renderer always uses the
-    /// processor. A value this build doesn't know loads as the default.
+    /// Preferred renderer for the main window. A live switch updates this
+    /// preference once the new renderer is ready. Unknown values use the default.
     #[serde(deserialize_with = "lenient")]
     pub renderer: Renderer,
     /// The equalizer (Settings > Sound): Off (the default), a preset, or the user's bands.
@@ -303,6 +302,11 @@ pub struct Settings {
     /// isn't text loads as `""`.
     #[serde(default, deserialize_with = "lenient")]
     pub proxy: String,
+    /// Old versions kept an unscoped password in the keyring. After changing hosts or
+    /// removing credentials, never reuse that entry, even if the keyring refused deletion.
+    /// A missing flag allows an existing installation to keep using its saved credentials.
+    #[serde(deserialize_with = "lenient")]
+    pub use_saved_proxy_auth: bool,
     /// "Show settings in search suggestions" (Settings > Window): the top bar's suggestions
     /// end with the settings that match (on by default).
     pub settings_in_suggestions: bool,
@@ -475,9 +479,8 @@ pub enum StreamingQuality {
     Standard,
 }
 
-/// The Appearance setting. `System` follows Windows' app mode, or on Linux the desktop's
-/// colour scheme (the freedesktop portal's, which Slint reads); a first start on Linux takes
-/// `System` (the app's `app::run`), as the desktop says what it wants there.
+/// The Appearance setting. `System` follows the desktop's colour scheme. The app selects
+/// it on Linux when there are no saved settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -775,6 +778,7 @@ impl Default for Settings {
             lyrics_effects: true,
             dns_over_https: false,
             proxy: String::new(),
+            use_saved_proxy_auth: true,
             settings_in_suggestions: true,
             shortcuts: true,
             shortcut_suggestions: true,
@@ -1269,11 +1273,6 @@ mod tests {
 
     #[test]
     fn accessibility_settings_default_roundtrip_and_fall_back_leniently() {
-        let s = Settings::default();
-        assert_eq!(
-            (s.zoom, s.reduce_motion, s.mono, s.balance),
-            (100, ReduceMotion::System, false, 0)
-        );
         let s: Settings =
             toml::from_str("zoom = 130\nreduce_motion = \"on\"\nmono = true\nbalance = -4\n")
                 .unwrap();
@@ -1305,7 +1304,6 @@ mod tests {
     #[test]
     fn card_size_defaults_roundtrips_and_falls_back_leniently() {
         assert_eq!(CardSize::default(), CardSize::Standard);
-        assert_eq!(Settings::default().card_size, CardSize::Standard);
 
         for (text, want) in [
             ("compact", CardSize::Compact),
@@ -1313,7 +1311,7 @@ mod tests {
             ("large", CardSize::Large),
         ] {
             let s: Settings = toml::from_str(&format!("card_size = \"{text}\"\n")).unwrap();
-            assert_eq!(s.card_size, want);
+            assert_eq!(s.card_size, want, "{text}");
             let encoded = toml::to_string(&s).unwrap();
             assert!(
                 encoded.contains(&format!("card_size = \"{text}\"")),
@@ -1325,53 +1323,33 @@ mod tests {
             let s: Settings =
                 toml::from_str(&format!("volume = 0.5\ncard_size = {bad}\n")).unwrap();
             assert_eq!(s.card_size, CardSize::Standard, "{bad}");
-            assert_eq!(s.volume, 0.5);
+            assert_eq!(s.volume, 0.5, "{bad}");
         }
     }
 
+    /// Exercise direct TOML decoding here. The file loader can recover from a failed
+    /// decode by salvaging the other keys.
     #[test]
-    fn library_list_view_defaults_off_and_falls_back_leniently() {
-        assert!(!Settings::default().library_list_view);
-        let s: Settings = toml::from_str(
-            "library_list_view = true
-",
-        )
-        .unwrap();
-        assert!(s.library_list_view);
-        assert!(
-            toml::to_string(&s)
-                .unwrap()
-                .contains("library_list_view = true")
-        );
-        let s: Settings = toml::from_str(
-            "volume = 0.5
-library_list_view = \"yes\"
-",
-        )
-        .unwrap();
-        assert!(!s.library_list_view);
-        assert_eq!(s.volume, 0.5);
-    }
-
-    #[test]
-    fn mini_lyrics_defaults_roundtrips_and_falls_back_leniently() {
-        assert!(!Settings::default().mini_lyrics);
-
-        for want in [false, true] {
-            let s: Settings = toml::from_str(&format!("mini_lyrics = {want}\n")).unwrap();
-            assert_eq!(s.mini_lyrics, want);
+    fn library_list_view_and_mini_lyrics_decode_leniently() {
+        for (field, want) in [
+            ("library_list_view = true", (true, false)),
+            ("mini_lyrics = true", (false, true)),
+            ("mini_lyrics = false", (false, false)),
+        ] {
+            let s: Settings = toml::from_str(field).expect(field);
+            assert_eq!((s.library_list_view, s.mini_lyrics), want, "{field}");
             let encoded = toml::to_string(&s).unwrap();
-            assert!(
-                encoded.contains(&format!("mini_lyrics = {want}")),
-                "{encoded}"
-            );
+            assert!(encoded.contains(field), "{field} missing from {encoded}");
         }
-
-        for bad in ["\"yes\"", "1", "[]"] {
-            let s: Settings =
-                toml::from_str(&format!("volume = 0.5\nmini_lyrics = {bad}\n")).unwrap();
-            assert!(!s.mini_lyrics, "{bad}");
-            assert_eq!(s.volume, 0.5);
+        for bad in [
+            "library_list_view = \"yes\"",
+            "mini_lyrics = \"yes\"",
+            "mini_lyrics = 1",
+            "mini_lyrics = []",
+        ] {
+            let s: Settings = toml::from_str(&format!("volume = 0.5\n{bad}\n")).expect(bad);
+            assert!(!s.library_list_view && !s.mini_lyrics, "{bad}");
+            assert_eq!(s.volume, 0.5, "{bad}");
         }
     }
 }

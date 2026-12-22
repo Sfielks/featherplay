@@ -56,14 +56,6 @@ fn a_list_asks_for_autoplay_only_once() {
     assert_eq!(fetches(&fx), ["c"]);
 }
 
-#[test]
-fn autoplay_follows_the_list_in_up_next() {
-    let (mut p, _) = playing(ListEnd::Autoplay, &["a", "b", "c"], 2);
-    p.handle(Input::ContinuationLoaded(id("c"), tracks(&["x", "y"])));
-    assert_eq!(upcoming(&p), ["x", "y"]);
-    assert_eq!(p.queue().autoplay_start(), Some(0));
-}
-
 /// Next, or the end, on the last song of a list, by the list-end setting: autoplay goes on
 /// into its radio (here already loaded), Restart to the top, Stop stays.
 #[test]
@@ -77,23 +69,25 @@ fn the_last_song_of_a_list_leads_on_by_the_setting() {
         ("stop, Next", ListEnd::Stop, Next, "c"),
     ];
     for (case, list_end, input, want) in cases {
-        let (mut p, _) = playing(list_end, &["a", "b", "c"], 2);
-        if list_end == ListEnd::Autoplay {
+        let (mut p, fx) = playing(list_end, &["a", "b", "c"], 2);
+        let autoplay = list_end == ListEnd::Autoplay;
+        if autoplay {
+            assert_eq!(fetches(&fx), ["c"], "{case}");
             p.handle(Input::ContinuationLoaded(id("c"), tracks(&["x", "y"])));
+            assert_eq!(upcoming(&p), ["x", "y"], "{case}");
+            assert_eq!(p.queue().autoplay_start(), Some(0), "{case}");
+        } else {
+            assert!(fetches(&fx).is_empty(), "{case}: fetched autoplay");
         }
+        assert!(
+            !p.queue().current_is_autoplay(),
+            "{case}: still in the list"
+        );
         p.handle(input);
         assert_eq!(current(&p).as_deref(), Some(want), "{case}");
+        assert_eq!(p.queue().current_is_autoplay(), autoplay, "{case}");
         assert!(p.wants_play(), "{case}: plays on");
     }
-}
-
-#[test]
-fn the_current_track_is_autoplay_once_the_list_is_left() {
-    let (mut p, _) = playing(ListEnd::Autoplay, &["a", "b", "c"], 2);
-    p.handle(Input::ContinuationLoaded(id("c"), tracks(&["x", "y"])));
-    assert!(!p.queue().current_is_autoplay());
-    p.handle(Input::Next);
-    assert!(p.queue().current_is_autoplay());
 }
 
 #[test]
@@ -122,19 +116,18 @@ fn repeat_all_restarts_the_list_without_autoplay() {
 }
 
 #[test]
-fn repeat_all_drops_the_autoplay_songs_not_played_yet() {
-    let (mut p, _) = playing(ListEnd::Autoplay, &["a", "b", "c"], 2);
-    p.handle(Input::ContinuationLoaded(id("c"), tracks(&["x", "y"])));
-    p.handle(Input::SetRepeat(RepeatMode::All));
-    assert_eq!(p.ahead(1), [id("a")]);
-}
-
-#[test]
-fn autoplay_turned_off_drops_the_autoplay_songs_not_played_yet() {
-    let (mut p, _) = playing(ListEnd::Autoplay, &["a", "b", "c"], 2);
-    p.handle(Input::ContinuationLoaded(id("c"), tracks(&["x", "y"])));
-    p.handle(Input::SetPrefs(prefs(ListEnd::Restart)));
-    assert!(upcoming(&p).is_empty());
+fn switching_to_repeat_all_or_restart_drops_unplayed_autoplay_songs() {
+    for (case, input) in [
+        ("repeat all", Input::SetRepeat(RepeatMode::All)),
+        ("restart", Input::SetPrefs(prefs(ListEnd::Restart))),
+    ] {
+        let (mut p, _) = playing(ListEnd::Autoplay, &["a", "b", "c"], 2);
+        p.handle(Input::ContinuationLoaded(id("c"), tracks(&["x", "y"])));
+        assert_eq!(upcoming(&p), ["x", "y"], "{case}: before the switch");
+        p.handle(input);
+        assert!(upcoming(&p).is_empty(), "{case}: autoplay songs left");
+        assert_eq!(p.ahead(1), [id("a")], "{case}");
+    }
 }
 
 #[test]
@@ -159,10 +152,4 @@ fn a_radio_continues_whatever_the_list_end_setting() {
         radio: true,
     });
     assert_eq!(fetches(&fx), ["b"]);
-}
-
-#[test]
-fn restart_never_asks_for_autoplay() {
-    let (_, fx) = playing(ListEnd::Restart, &["a", "b", "c"], 2);
-    assert!(fetches(&fx).is_empty());
 }

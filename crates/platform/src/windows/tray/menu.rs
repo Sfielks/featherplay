@@ -289,8 +289,7 @@ impl TrayMenu {
 /// Runs `open`, which shows a menu and returns once it closes, with the process's menus in
 /// the taskbar's light or dark mode, as Windows' own menus on the taskbar are; then puts the
 /// process's mode back. Only for the menu's life: a forced mode also changes what
-/// `ShouldAppsUseDarkMode` says (dark apps for a dark taskbar, whatever the apps' setting),
-/// which winit reads for the windows' theme.
+/// `ShouldAppsUseDarkMode` reports for the rest of the app.
 pub fn in_taskbar_mode<T>(open: impl FnOnce() -> T) -> T {
     let mode = app_mode(light_taskbar(), high_contrast());
     let forced = mode != AppMode::Default && set_app_mode(mode);

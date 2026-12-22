@@ -12,13 +12,28 @@ fn test_home(name: &str) -> crate::TestDir {
     home
 }
 
+fn without_native(dir: impl Into<PathBuf>) -> YtDlpResolver {
+    YtDlpResolver::with_native(Sidecars { dir: dir.into() }, None)
+}
+
+#[track_caller]
+fn age_update_stamp(stamp: &Path) {
+    let day_old = SystemTime::now() - Duration::from_secs(25 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(stamp)
+        .unwrap()
+        .set_modified(day_old)
+        .unwrap();
+}
+
 /// The daily `yt-dlp -U` runs only when the last one is a day old (or there's none), and
 /// only with the helpers there.
 #[tokio::test]
 async fn the_daily_update_runs_when_the_last_one_is_a_day_old() {
     let home = test_home("update-daily");
     let dir = home.join("sidecars");
-    let r = YtDlpResolver::with_native(Sidecars { dir: dir.clone() }, None);
+    let r = without_native(dir.clone());
     assert!(!r.update_daily().await, "no helpers, nothing to update");
 
     // Not programs: an update fails at once, which still counts as one that ran.
@@ -30,13 +45,7 @@ async fn the_daily_update_runs_when_the_last_one_is_a_day_old() {
     std::fs::write(&stamp, b"").unwrap();
     assert!(!r.update_daily().await, "updated today");
 
-    let day_old = SystemTime::now() - Duration::from_secs(25 * 3600);
-    std::fs::File::options()
-        .write(true)
-        .open(&stamp)
-        .unwrap()
-        .set_modified(day_old)
-        .unwrap();
+    age_update_stamp(&stamp);
     assert!(
         !r.update_daily().await,
         "the last one failed: not again within the hour"
@@ -60,7 +69,7 @@ async fn the_helpers_are_forced_up_to_date_once_a_session() {
     std::fs::write(dir.join(YTDLP_EXE), b"not a program").unwrap();
     let stamp = dir.join("yt-dlp.updated");
     std::fs::write(&stamp, b"").unwrap();
-    let r = YtDlpResolver::with_native(Sidecars { dir: dir.clone() }, None);
+    let r = without_native(dir);
 
     assert!(!r.helpers_tried());
     assert!(
@@ -70,13 +79,7 @@ async fn the_helpers_are_forced_up_to_date_once_a_session() {
     assert!(r.helpers_tried());
     assert!(!r.update_helpers().await, "not twice in a session");
 
-    let day_old = SystemTime::now() - Duration::from_secs(25 * 3600);
-    std::fs::File::options()
-        .write(true)
-        .open(&stamp)
-        .unwrap()
-        .set_modified(day_old)
-        .unwrap();
+    age_update_stamp(&stamp);
     assert!(
         !r.update_helpers().await,
         "the last one failed (GitHub out of reach): not again within the hour"
@@ -93,7 +96,7 @@ async fn a_failed_daily_update_starts_the_cooldown_for_update_helpers() {
     let dir = home.join("sidecars");
     std::fs::write(dir.join(YTDLP_EXE), b"not a program").unwrap();
     std::fs::write(dir.join(DENO_EXE), b"not a program").unwrap();
-    let r = YtDlpResolver::with_native(Sidecars { dir }, None);
+    let r = without_native(dir);
 
     assert!(r.update_daily().await, "daily update runs and fails");
     assert!(
@@ -133,12 +136,7 @@ async fn a_failed_daily_update_starts_the_cooldown_for_update_helpers() {
 /// "formats have been skipped"), so the stderr tail a failure logs must keep them.
 #[test]
 fn a_run_keeps_yt_dlps_warnings_for_the_failure_log() {
-    let r = YtDlpResolver::with_native(
-        Sidecars {
-            dir: PathBuf::from("sidecars"),
-        },
-        None,
-    );
+    let r = without_native("sidecars");
     let cmd = r.command(
         &TrackId("kXbeLiZY6jc".into()),
         Some(EMBEDDED_ARGS),
@@ -243,8 +241,28 @@ mod first_run {
     }
 
     fn resolver(home: &Path, downloads: Downloads) -> YtDlpResolver {
-        let dir = home.join("sidecars");
-        YtDlpResolver::with_native(Sidecars { dir }, None).with_downloads(downloads)
+        without_native(home.join("sidecars")).with_downloads(downloads)
+    }
+
+    #[tokio::test]
+    async fn an_empty_helper_is_replaced_without_downloading_the_other() {
+        let home = test_home("empty-helper");
+        let (downloads, _, log) = helpers_server(0, Duration::ZERO);
+        let r = resolver(&home, downloads);
+        std::fs::write(r.sidecars.deno(), b"deno").unwrap();
+        for path in [r.sidecars.ytdlp(), r.sidecars.deno()] {
+            std::fs::write(path, b"").unwrap();
+            assert!(!r.helpers_installed());
+            r.install_helpers().await.unwrap();
+            assert!(r.helpers_installed());
+        }
+        assert_eq!(std::fs::read(r.sidecars.ytdlp()).unwrap(), YTDLP);
+        assert_eq!(
+            std::fs::read(r.sidecars.deno()).unwrap(),
+            b"not really deno"
+        );
+        assert_eq!(requests(&log, "/yt-dlp.exe"), 1);
+        assert_eq!(requests(&log, "/deno.zip"), 1);
     }
 
     /// Past the helpers: the stand-ins aren't programs, so yt-dlp fails to start.
@@ -485,12 +503,7 @@ mod first_run {
 /// starts: a script's or auto-detection's answer may have come since the resolver was made.
 #[test]
 fn a_proxy_is_handed_to_yt_dlp() {
-    let mut r = YtDlpResolver::with_native(
-        Sidecars {
-            dir: PathBuf::from("sidecars"),
-        },
-        None,
-    );
+    let mut r = without_native("sidecars");
     let id = TrackId("kXbeLiZY6jc".into());
     let args = command_args(&r.command(&id, None, Quality::High));
     assert!(!args.iter().any(|a| a == "--proxy"), "{args:?}");
@@ -508,12 +521,7 @@ fn a_proxy_is_handed_to_yt_dlp() {
 /// of several audio tracks (`251-3`), whose best yt-dlp ranks the original (issue #37).
 #[test]
 fn the_quality_setting_picks_the_format_yt_dlp_is_asked_for() {
-    let r = YtDlpResolver::with_native(
-        Sidecars {
-            dir: PathBuf::from("sidecars"),
-        },
-        None,
-    );
+    let r = without_native("sidecars");
     let id = TrackId("kXbeLiZY6jc".into());
     let format = |r: &YtDlpResolver| {
         let args = command_args(&r.command(&id, None, r.quality()));
@@ -659,12 +667,7 @@ async fn resolver_bot_check_falls_back_to_signed_and_resets_on_route_changed() {
 #[test]
 fn a_checks_verdict_counts_by_the_read_it_made() {
     let home = test_home("health-reach");
-    let r = YtDlpResolver::with_native(
-        Sidecars {
-            dir: home.join("sidecars"),
-        },
-        None,
-    );
+    let r = without_native(home.join("sidecars"));
     let live = Live {
         r: &r,
         quality: Quality::High,
@@ -704,12 +707,7 @@ fn a_checks_verdict_counts_by_the_read_it_made() {
 #[test]
 fn refusals_turn_a_client_off_for_usable_and_the_epoch() {
     let home = test_home("health-contract");
-    let r = YtDlpResolver::with_native(
-        Sidecars {
-            dir: home.join("sidecars"),
-        },
-        None,
-    );
+    let r = without_native(home.join("sidecars"));
     let id = TrackId("h46YpWrg55Q".into());
     let tv = "https://r1.example/videoplayback?c=TVHTML5&id=1";
     let visionos = "https://r1.example/videoplayback?c=VISIONOS&id=2";
@@ -740,12 +738,7 @@ fn refusals_turn_a_client_off_for_usable_and_the_epoch() {
 #[test]
 fn a_refused_signed_in_url_turns_nothing_off() {
     let home = test_home("health-signed");
-    let r = YtDlpResolver::with_native(
-        Sidecars {
-            dir: home.join("sidecars"),
-        },
-        None,
-    );
+    let r = without_native(home.join("sidecars"));
     let id = TrackId("h46YpWrg55Q".into());
     let signed = "https://r1.example/videoplayback?c=WEB_REMIX&id=1";
     for at_byte in [262_144, 1_048_576, 0, 0, 0] {

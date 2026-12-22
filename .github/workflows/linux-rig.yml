@@ -20,8 +20,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # As in ci.yml: the engine tests that open an audio device are left out.
-  RUSTFLAGS: --cfg ci
 
 jobs:
   # The desktop session. One run per architecture, each native, as ci.yml's `linux` job.
@@ -42,18 +40,18 @@ jobs:
       # Build: the headers ci.yml's `linux` job lists. The session: D-Bus, gnome-keyring and
       # secret-tool, gdbus, python3-dbus and GLib for the stand-ins and the checks, PulseAudio and
       # ALSA's pulse plugin for a null sink. The displays: Xvfb (with xdpyinfo, xdotool and
-      # ImageMagick's import), sway and grim, weston. Fonts: Noto for the scripts and emoji,
+      # ImageMagick's import), sway and grim, weston. Mesa provides software Vulkan.
+      # Fonts: Noto for the scripts and emoji,
       # DejaVu for the check without them.
       - name: System packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libasound2-dev libdbus-1-dev \
+            pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 \
             dbus libglib2.0-bin gnome-keyring libsecret-tools python3-dbus python3-gi \
             pulseaudio pulseaudio-utils libasound2-plugins \
-            xvfb x11-utils xdotool imagemagick sway grim weston \
+            xvfb x11-utils xdotool imagemagick sway grim weston mesa-vulkan-drivers \
             fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu-core
 
       # Ubuntu 24.04 keeps unprivileged user namespaces from programs without an AppArmor
@@ -83,14 +81,12 @@ jobs:
         with:
           tool: nextest
 
-      # The test programs live.sh runs, and a dev build with the performance harness, which
-      # drives the window. The app's integration tests build the app without the harness
-      # into the same target/debug/featherplay (and live.sh runs them again), so the
-      # harness build goes last and app.sh runs a copy of it (FEATHERPLAY_BIN).
+      # Keep the real desktop harness separate from live.sh's offscreen glyph tests.
       - name: Build
         run: |
           cargo nextest run --no-run -p featherplay-platform -p featherplay-streams --lib
-          cargo nextest run --no-run -p featherplay --lib --test app
+          cargo nextest run --no-run -p featherplay --features probe
+          FEATHERPLAY_HOME="$RUNNER_TEMP/rig-harness-home" cargo nextest run --locked -p featherplay --features perf-harness -E 'test(/^perf::/)'
           cargo build -p featherplay --features perf-harness
           mkdir -p "$RUNNER_TEMP/rig/bin"
           cp target/debug/featherplay "$RUNNER_TEMP/rig/bin/featherplay"
@@ -111,7 +107,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/rig/desktop/app.sh wayland
 
-      # winit's own title bar, as GNOME shows it. Its screenshot tool is the least proven
+      # Client-side decorations, as on GNOME. Weston's screenshot tool is the least proven
       # part of the rig, so a failure here doesn't fail the job.
       - name: Wayland (weston, client-side title bar)
         if: ${{ !cancelled() }}

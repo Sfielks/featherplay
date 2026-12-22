@@ -10,7 +10,7 @@
 //!   skips, the equalizer and SponsorBlock all act on the mix, so they reach it too.
 //! - **Pause:** the speaker is paused too (AVTransport `Pause`) and the mix stops being
 //!   sent; nothing is asked of it while paused, so no timer runs. The play sends `Play`, or
-//!   sets the stream again first if the speaker dropped its connection or stopped meanwhile
+//!   sets the stream again first if the local address changed, the speaker disconnected or stopped
 //!   (`Renderer::resume`). One request at a time, the latest wish last.
 //! - **Volume:** each output keeps its own. While on a speaker the engine plays at full
 //!   level and the volume slider (`Action::SetVolume`, `PlayerState::volume`) is the
@@ -111,14 +111,24 @@ impl LostWhy {
     /// Why the speaker was lost, as the window says it.
     pub fn message(self) -> &'static str {
         match self {
-            LostWhy::Gone => "The speaker stopped answering.",
-            LostWhy::Refused => "The speaker wouldn't play featherplay.",
+            LostWhy::Gone =>
+            /* tr */
+            {
+                "The speaker stopped answering."
+            }
+            LostWhy::Refused =>
+            /* tr */
+            {
+                "The speaker wouldn't play featherplay."
+            }
             #[cfg(windows)]
             LostWhy::Unfetched => {
+                /* tr */
                 "The speaker couldn't reach featherplay. Windows Firewall may be blocking it."
             }
             #[cfg(not(windows))]
             LostWhy::Unfetched => {
+                /* tr */
                 "The speaker couldn't reach featherplay. A firewall on this PC may be blocking it."
             }
         }
@@ -474,18 +484,31 @@ impl Controller {
         let Some(s) = self.speakers.session.as_mut() else {
             return;
         };
-        let Some(server) = s.server.as_ref() else {
+        let Some(server) = s.server.as_mut() else {
             return;
         };
         if s.transport_busy || s.paused == s.paused_sent {
             return;
         }
+        let connected = if s.paused {
+            false
+        } else {
+            // After sleep the old TCP connection can still look open even though
+            // this PC's address changed. Take the fetch baseline on the new server.
+            match server.refresh_route(s.renderer.addr()) {
+                Ok(rebound) => !rebound && s.out.listening(),
+                Err(e) => {
+                    log!("speakers: couldn't reopen the stream on resume: {e}");
+                    self.leave_speaker(Some(LostWhy::Gone));
+                    return;
+                }
+            }
+        };
         s.transport_busy = true;
         s.paused_sent = s.paused;
         let pause = s.paused;
         let (url, format): (String, Format) = (server.url().to_owned(), server.format());
         let fetches_before = server.fetches();
-        let connected = s.out.listening();
         let renderer = s.renderer.clone();
         let tx = self.tx.clone();
         crate::task::spawn_detached(async move {

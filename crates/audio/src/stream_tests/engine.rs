@@ -9,6 +9,87 @@ use std::time::{Duration, Instant};
 use super::media::SHORT_READ_TIMEOUT;
 use super::{engine_tmp, fixture, serve, src, wait_event};
 
+/// Next can reach the controller before an event already queued by the engine.
+/// A seek of the same load keeps its start. A replacement load or fade does not.
+#[test]
+fn queued_track_events_do_not_follow_a_replacement_load() {
+    use crate::AudioEvent;
+
+    let runtime = super::one_worker_rt();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let engine = crate::AudioEngine::new_null_with_runtime_and_sink(
+        engine_tmp(),
+        runtime.handle().clone(),
+        move |load, event| {
+            let _ = tx.send((load, event));
+        },
+    );
+    let started = || {
+        let (load, event) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(event, AudioEvent::Started);
+        assert!(engine.accepts_event(load, &event));
+        load
+    };
+    engine.load(super::local("tone-10s.m4a"), Duration::ZERO);
+    engine.play();
+    let first = started();
+    engine.seek(Duration::from_secs(1));
+    assert!(engine.accepts_event(first, &AudioEvent::Started));
+    // Load the same URL again. A check on the URL alone cannot tell these apart.
+    engine.load(super::local("tone-10s.m4a"), Duration::ZERO);
+    for late in [
+        AudioEvent::Started,
+        AudioEvent::Ended,
+        AudioEvent::Joined,
+        AudioEvent::Error("old".into()),
+    ] {
+        assert!(!engine.accepts_event(first, &late), "{late:?}");
+    }
+    assert!(engine.accepts_event(first, &AudioEvent::DeviceLost));
+    assert!(engine.accepts_event(first, &AudioEvent::Buffering(false)));
+    engine.play();
+    let second = started();
+    engine.crossfade_to(
+        super::local("tone-10s-frag.m4a"),
+        Duration::from_millis(200),
+    );
+    assert!(!engine.accepts_event(second, &AudioEvent::Ended));
+    started();
+}
+
+#[test]
+fn a_seek_supersedes_a_queued_end_but_the_next_end_still_arrives() {
+    use crate::AudioEvent;
+
+    let runtime = super::one_worker_rt();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let engine = crate::AudioEngine::new_null_with_runtime_and_sink(
+        engine_tmp(),
+        runtime.handle().clone(),
+        move |seq, event| {
+            let _ = tx.send((seq, event));
+        },
+    );
+    let receive = |want| loop {
+        let (seq, event) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!matches!(event, AudioEvent::Error(_)), "{event:?}");
+        if event == want {
+            break seq;
+        }
+    };
+    let near_end = Duration::from_millis(9400);
+    engine.load(super::local("tone-10s.m4a"), near_end);
+    engine.play();
+    let started = receive(AudioEvent::Started);
+    let ended = receive(AudioEvent::Ended);
+    assert!(engine.accepts_event(ended, &AudioEvent::Ended));
+    engine.seek(near_end);
+    assert!(engine.accepts_event(started, &AudioEvent::Started));
+    assert!(!engine.accepts_event(ended, &AudioEvent::Ended));
+    let again = receive(AudioEvent::Ended);
+    assert!(engine.accepts_event(again, &AudioEvent::Ended));
+}
+
 /// On a slow link the engine plays from the first part of the download. The server sends
 /// a third of the file and holds the rest back, so the start and a moving position can
 /// only come before the download ends.
@@ -42,6 +123,15 @@ enum Ahead {
     Prefetch,
     /// Opened and decoding, as the next track.
     Preload,
+}
+
+impl Ahead {
+    fn fetch(self, engine: &crate::AudioEngine, url: &str) {
+        match self {
+            Ahead::Prefetch => engine.prefetch(&src(url)),
+            Ahead::Preload => engine.preload(src(url)),
+        }
+    }
 }
 
 /// A track fetched ahead, then loaded and played: how soon it starts after the load, and
@@ -137,10 +227,7 @@ fn engine_starts_a_track_fetched_ahead_without_waiting() {
                     let server = serve(fixture("tone-10s-frag.m4a"), case.rate, case.delay);
                     let engine = crate::AudioEngine::new_null(engine_tmp());
                     let events = engine.events();
-                    match case.ahead {
-                        Ahead::Prefetch => engine.prefetch(&src(&server.url)),
-                        Ahead::Preload => engine.preload(src(&server.url)),
-                    }
+                    case.ahead.fetch(&engine, &server.url);
                     std::thread::sleep(case.then);
                     let t = Instant::now();
                     engine.load(src(&server.url), Duration::ZERO);
@@ -302,21 +389,36 @@ fn engine_opens_no_second_connection_ahead() {
     assert_eq!(server.connections.load(Ordering::SeqCst), 1);
 }
 
-/// A preload whose URL is refused says so, so the app can resolve it again before Play
-/// instead of after it (2026-11-05: the restored track's URL, refused once Play was pressed).
+/// A restored track's preload and a newly resolved track's prefetch both report
+/// an expired URL before the app tries to play it.
 #[test]
-fn engine_reports_a_refused_preload() {
-    let server = serve(fixture("tone-10s-frag.m4a"), 1 << 20, Duration::ZERO);
-    server.log.refuse.store(u32::MAX, Ordering::SeqCst);
-    let engine = crate::AudioEngine::new_null(engine_tmp());
-    let events = engine.events();
-    let url = format!("{}?c=WEB_EMBEDDED_PLAYER", server.url);
-    engine.preload(src(&url));
-    let event = events.recv_timeout(Duration::from_secs(3));
-    assert_eq!(
-        event,
-        Ok(crate::AudioEvent::PreloadRefused { url, at_byte: 0 })
-    );
+fn engine_reports_a_refused_preload_or_prefetch() {
+    for ahead in [Ahead::Preload, Ahead::Prefetch] {
+        let server = serve(vec![42], 1 << 20, Duration::ZERO);
+        server.log.refuse.store(u32::MAX, Ordering::SeqCst);
+        let engine = crate::AudioEngine::new_null(engine_tmp());
+        let events = engine.events();
+        let url = format!("{}?c=WEB_EMBEDDED_PLAYER", server.url);
+        ahead.fetch(&engine, &url);
+        let event = events.recv_timeout(Duration::from_secs(3));
+        assert_eq!(
+            event,
+            Ok(crate::AudioEvent::PreloadRefused { url, at_byte: 0 }),
+            "{ahead:?}"
+        );
+    }
+}
+
+/// Serve the first few seconds of the ten-second fixture, stall, then refuse the retry.
+fn refused_partway(seconds: u64) -> (crate::AudioEngine, String, u64) {
+    let data = fixture("tone-10s-frag.m4a");
+    let at = data.len() as u64 * seconds / 10;
+    let server = serve(data, 1 << 20, Duration::ZERO);
+    server.log.stall.store(1, Ordering::SeqCst);
+    server.log.stall_at.store(at, Ordering::SeqCst);
+    server.log.refuse_from.store(at, Ordering::SeqCst);
+    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    (engine, format!("{}?c=VISIONOS", server.url), at)
 }
 
 /// A preloaded stream whose server stops serving it partway (2026-12-14: visionOS URLs
@@ -325,16 +427,8 @@ fn engine_reports_a_refused_preload() {
 /// 1.5 s ring: its decoder, waiting on a full ring, never gets there by itself.
 #[test]
 fn engine_reports_a_preload_refused_past_its_ring() {
-    let data = fixture("tone-10s-frag.m4a");
-    // ~5 s into the song.
-    let at = data.len() as u64 / 2;
-    let server = serve(data, 1 << 20, Duration::ZERO);
-    server.log.stall.store(1, Ordering::SeqCst);
-    server.log.stall_at.store(at, Ordering::SeqCst);
-    server.log.refuse_from.store(at, Ordering::SeqCst);
-    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    let (engine, url, at) = refused_partway(5);
     let events = engine.events();
-    let url = format!("{}?c=VISIONOS", server.url);
     engine.preload(src(&url));
     let event = events.recv_timeout(Duration::from_secs(5));
     assert_eq!(
@@ -348,16 +442,8 @@ fn engine_reports_a_preload_refused_past_its_ring() {
 /// position the sound is at then (it played on meanwhile).
 #[test]
 fn engine_tells_a_refusal_ahead_then_where_the_sound_stopped() {
-    let data = fixture("tone-10s-frag.m4a");
-    // ~3 s into the song.
-    let at = data.len() as u64 * 3 / 10;
-    let server = serve(data, 1 << 20, Duration::ZERO);
-    server.log.stall.store(1, Ordering::SeqCst);
-    server.log.stall_at.store(at, Ordering::SeqCst);
-    server.log.refuse_from.store(at, Ordering::SeqCst);
-    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    let (engine, url, at) = refused_partway(3);
     let events = engine.events();
-    let url = format!("{}?c=VISIONOS", server.url);
     engine.load(src(&url), Duration::ZERO);
     engine.play();
     let ahead = crate::AudioEvent::RefusedAhead {
@@ -365,18 +451,11 @@ fn engine_tells_a_refusal_ahead_then_where_the_sound_stopped() {
         at_byte: at,
     };
     let to_gap = wait_event(&events, Duration::from_secs(5), ahead);
-    let t = Instant::now();
-    let stopped = loop {
-        match events.recv_timeout(Duration::from_secs(10)) {
-            Ok(crate::AudioEvent::Refused { url: u, at_byte }) => {
-                assert_eq!((u.as_str(), at_byte), (url.as_str(), at));
-                break t.elapsed();
-            }
-            Ok(crate::AudioEvent::Error(e)) => panic!("engine error: {e}"),
-            Ok(_) => {}
-            Err(e) => panic!("no Refused: {e:?}"),
-        }
-    };
+    let stopped = wait_event(
+        &events,
+        Duration::from_secs(10),
+        crate::AudioEvent::Refused { url, at_byte: at },
+    );
     let position = engine.position();
     assert!(
         position >= Duration::from_millis(500),
@@ -388,15 +467,8 @@ fn engine_tells_a_refusal_ahead_then_where_the_sound_stopped() {
 /// app's new stream goes on from there, not from where the sound was.
 #[test]
 fn engine_keeps_a_refused_seeks_position() {
-    let data = fixture("tone-10s-frag.m4a");
-    let at = data.len() as u64 * 3 / 10;
-    let server = serve(data, 1 << 20, Duration::ZERO);
-    server.log.stall.store(1, Ordering::SeqCst);
-    server.log.stall_at.store(at, Ordering::SeqCst);
-    server.log.refuse_from.store(at, Ordering::SeqCst);
-    let engine = crate::AudioEngine::new_null_with_read_timeout(engine_tmp(), SHORT_READ_TIMEOUT);
+    let (engine, url, at) = refused_partway(3);
     let events = engine.events();
-    let url = format!("{}?c=VISIONOS", server.url);
     engine.load(src(&url), Duration::ZERO);
     engine.play();
     let ahead = crate::AudioEvent::RefusedAhead {
@@ -406,38 +478,27 @@ fn engine_keeps_a_refused_seeks_position() {
     wait_event(&events, Duration::from_secs(5), ahead);
     let to = Duration::from_secs(8);
     engine.seek(to);
-    loop {
-        match events.recv_timeout(Duration::from_secs(5)) {
-            Ok(crate::AudioEvent::Refused { .. }) => break,
-            Ok(crate::AudioEvent::Error(e)) => panic!("engine error: {e}"),
-            Ok(_) => {}
-            Err(e) => panic!("no Refused: {e:?}"),
-        }
-    }
+    wait_event(
+        &events,
+        Duration::from_secs(5),
+        crate::AudioEvent::Refused { url, at_byte: at },
+    );
     assert_eq!(engine.position(), to);
     // Told once: the decoder's end of its bytes after the seek isn't told again.
-    let again = events.recv_timeout(Duration::from_secs(3));
-    assert!(
-        !matches!(again, Ok(crate::AudioEvent::Refused { .. })),
-        "{again:?}"
-    );
-}
-
-/// A track resolved ahead gets its head fetched: that fetch is the probe that finds a
-/// refused URL before the track is played.
-#[test]
-fn engine_reports_a_refused_prefetch() {
-    let server = serve(fixture("tone-10s-frag.m4a"), 1 << 20, Duration::ZERO);
-    server.log.refuse.store(u32::MAX, Ordering::SeqCst);
-    let engine = crate::AudioEngine::new_null(engine_tmp());
-    let events = engine.events();
-    let url = format!("{}?c=WEB_EMBEDDED_PLAYER", server.url);
-    engine.prefetch(&src(&url));
-    let event = events.recv_timeout(Duration::from_secs(3));
-    assert_eq!(
-        event,
-        Ok(crate::AudioEvent::PreloadRefused { url, at_byte: 0 })
-    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while let Some(left) = deadline.checked_duration_since(Instant::now())
+        && let Ok(event) = events.recv_timeout(left)
+    {
+        assert!(
+            !matches!(
+                event,
+                crate::AudioEvent::Refused { .. }
+                    | crate::AudioEvent::Error(_)
+                    | crate::AudioEvent::Ended
+            ),
+            "after refusal: {event:?}"
+        );
+    }
 }
 
 #[test]

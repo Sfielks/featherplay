@@ -20,7 +20,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use featherplay_integrations::discord::{Card, SendError, card};
+use featherplay_integrations::discord::{Card, SendError, card, fallback_art};
 use featherplay_integrations::{Discord, NowPlaying};
 use featherplay_store::{DiscordOptions, Settings};
 
@@ -254,9 +254,13 @@ struct Worker<C: Connect> {
     link: Option<C::Link>,
     /// The latest state, and when it arrived (its position was read then).
     latest: Option<(NowPlaying, SystemTime)>,
+    /// Keep the alternate through duplicate updates and seeks for this cover only.
+    use_fallback: bool,
     paused_since: Option<Instant>,
     /// What the profile shows now.
     shown: Option<Card>,
+    /// The last rejected activity. Suppress duplicates without treating it as visible.
+    refused: Option<Card>,
     /// "Clear activity": hidden until the next track or a resume.
     hidden: bool,
     /// No automatic attempt before this.
@@ -282,8 +286,10 @@ impl<C: Connect> Worker<C> {
             status: None,
             link: None,
             latest: None,
+            use_fallback: false,
             paused_since: None,
             shown: None,
+            refused: None,
             hidden: false,
             retry_at: None,
             backoff: FIRST_RETRY,
@@ -321,6 +327,10 @@ impl<C: Connect> Worker<C> {
             Msg::Show(np) => {
                 let was = self.latest.as_ref().map(|(np, _)| np);
                 let new_track = was.is_none_or(|w| w.track_id != np.track_id);
+                if new_track || was.is_some_and(|w| w.art_url != np.art_url) {
+                    self.use_fallback = false;
+                    self.refused = None;
+                }
                 let resumed = np.playing && was.is_some_and(|w| !w.playing);
                 if new_track || resumed {
                     self.hidden = false;
@@ -353,6 +363,8 @@ impl<C: Connect> Worker<C> {
                     }
                     self.link = None;
                     self.shown = None;
+                    self.refused = None;
+                    self.use_fallback = false;
                     self.retry_at = None;
                     self.backoff = FIRST_RETRY;
                     self.client_id = new_id.clone();
@@ -439,7 +451,11 @@ impl<C: Connect> Worker<C> {
     /// What the profile should show now, if anything.
     fn wanted(&self, now: Instant) -> Option<Card> {
         let (np, read_at) = self.latest.as_ref().filter(|_| self.wants_card(now))?;
-        Some(card(np, *read_at, &self.options))
+        let mut wanted = card(np, *read_at, &self.options);
+        if self.use_fallback {
+            wanted.image = fallback_art(np.track_id.as_deref());
+        }
+        Some(wanted)
     }
 
     /// Whether the profile should show something now (`wanted`, without making the card).
@@ -485,14 +501,19 @@ impl<C: Connect> Worker<C> {
     /// Brings the profile in line with the latest state. A connection lost on the way is
     /// tried again at once, once.
     fn sync(&mut self, now: Instant) {
-        if self.sync_once(now) {
-            self.sync_once(now);
+        let retrying = self.retry_at.is_some();
+        let delay = self.backoff;
+        if self.sync_once(now) && (retrying || self.sync_once(now)) {
+            // Discord can answer the handshake but never answer SET_ACTIVITY.
+            // After a second lost pipe, keep a retry scheduled even without a seek.
+            self.retry_at = Some(now + delay);
+            self.backoff = (delay * 2).min(MAX_RETRY);
         }
     }
 
     /// `true` when the connection was lost and another try makes sense.
     fn sync_once(&mut self, now: Instant) -> bool {
-        let want = self.wanted(now);
+        let mut want = self.wanted(now);
         match (&want, &self.shown) {
             (None, None) => return false,
             (Some(w), Some(s)) if same(w, s) => return false,
@@ -508,8 +529,29 @@ impl<C: Connect> Worker<C> {
         let Some(link) = &mut self.link else {
             return false;
         };
-        let sent = match &want {
-            Some(card) => link.set(card),
+        if let (Some(card), Some(refused)) = (&want, &self.refused)
+            && same(card, refused)
+        {
+            return false;
+        }
+        let start = Instant::now();
+        let sent = match &mut want {
+            Some(card) => {
+                let result = link.set(card);
+                if let Err(SendError::Refused(field)) = &result
+                    && field == "large_image"
+                    && let Some((np, _)) = &self.latest
+                    && let Some(other) = fallback_art(np.track_id.as_deref())
+                    && card.image.as_deref() != Some(&other)
+                {
+                    log!("Discord: cover refused, trying the video thumbnail once");
+                    self.use_fallback = true;
+                    card.image = Some(other);
+                    link.set(card)
+                } else {
+                    result
+                }
+            }
             None => link.clear(),
         };
         match sent {
@@ -521,8 +563,31 @@ impl<C: Connect> Worker<C> {
                             (Some(_), None) => ", with the time elapsed",
                             _ => "",
                         };
+                        let source = self
+                            .latest
+                            .as_ref()
+                            .and_then(|(np, _)| np.art_url.as_deref());
+                        let image = c.image.as_deref().unwrap_or_default();
+                        let kind = if image.is_empty() {
+                            "none"
+                        } else if image.starts_with("https://i.ytimg.com/") {
+                            "ytimg"
+                        } else if image.starts_with("https://lh3.googleusercontent.com/")
+                            || image.starts_with("https://yt3.googleusercontent.com/")
+                        {
+                            "googleusercontent"
+                        } else {
+                            "other"
+                        };
+                        let bytes = image.len();
+                        let choice = match source {
+                            Some(url) if url == image => "original",
+                            Some(url) if !image.is_empty() && url.starts_with(image) => "shortened",
+                            _ => "fallback",
+                        };
+                        let ms = start.elapsed().as_millis();
                         log!(
-                            "Discord: set {} - {}{time}",
+                            "Discord: set {} - {}{time}, cover {kind} {bytes} B ({choice}), reply in {ms} ms",
                             c.state.as_deref().unwrap_or(""),
                             c.details
                         );
@@ -530,12 +595,25 @@ impl<C: Connect> Worker<C> {
                     None => log!("Discord: cleared"),
                 }
                 self.shown = want;
+                self.refused = None;
                 false
             }
-            // Keep it as shown, so the same activity isn't sent again and again.
             Err(SendError::Refused(e)) => {
                 log!("Discord refused the activity: {e}");
-                self.shown = want;
+                if want.is_none() {
+                    // Dropping the pipe removes an activity Discord wouldn't clear.
+                    self.lose("clear refused");
+                    return false;
+                }
+                self.refused = want;
+                // A failed SET leaves the preceding song on the profile. A lost
+                // pipe drops that activity, but reconnecting must not resend this one.
+                if self.shown.take().is_some()
+                    && let Err(e) = link.clear()
+                {
+                    self.lose(&format!("clear failed ({e})"));
+                    return self.options.auto_reconnect;
+                }
                 false
             }
             Err(SendError::Gone(e)) => {
@@ -574,7 +652,9 @@ mod tests {
         connected_ids: Vec<String>,
         sets: Vec<Card>,
         clears: usize,
-        refuse: bool,
+        lose_on_clear: bool,
+        silent: bool,
+        refuse: Option<&'static str>,
     }
 
     #[derive(Clone, Default)]
@@ -593,8 +673,11 @@ mod tests {
                 return Err(SendError::Gone("pipe closed".into()));
             }
             s.sets.push(card.clone());
-            if s.refuse {
-                return Err(SendError::Refused("bad".into()));
+            if s.silent {
+                return Err(SendError::Gone("IPC timed out".into()));
+            }
+            if let Some(reason) = s.refuse {
+                return Err(SendError::Refused(reason.into()));
             }
             Ok(())
         }
@@ -604,6 +687,10 @@ mod tests {
                 return Err(SendError::Gone("pipe closed".into()));
             }
             s.clears += 1;
+            if s.lose_on_clear {
+                s.running = false;
+                return Err(SendError::Gone("pipe closed during clear".into()));
+            }
             Ok(())
         }
     }
@@ -878,6 +965,23 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_activity_pipe_backs_off_and_recovers_the_latest_track() {
+        let mut r = rig(true, DiscordOptions::default());
+        r.fake.seen().silent = true;
+        r.send(Msg::Show(np("a", true)), 0);
+        assert_eq!(r.sets(), 2);
+        assert_eq!(r.w.deadline(r.at(0)), Some(r.at(5)));
+        r.send(Msg::Show(np("b", true)), 1);
+        r.wake(5);
+        assert_eq!(r.sets(), 3);
+        assert_eq!(r.w.deadline(r.at(5)), Some(r.at(15)));
+        r.fake.seen().silent = false;
+        r.wake(15);
+        assert_eq!(r.fake.seen().sets.last().unwrap().details, "Song b");
+        assert_eq!(r.w.deadline(r.at(15)), None);
+    }
+
+    #[test]
     fn without_auto_reconnect_only_connect_tries() {
         let manual = DiscordOptions {
             auto_reconnect: false,
@@ -909,12 +1013,99 @@ mod tests {
     #[test]
     fn a_refused_activity_is_not_sent_again() {
         let mut r = rig(true, DiscordOptions::default());
-        r.fake.seen().refuse = true;
+        r.fake.seen().refuse = Some("bad");
         r.send(Msg::Show(np("a", true)), 0);
         r.wake(1);
         r.wake(2);
         assert_eq!(r.sets(), 1);
         assert_eq!(r.w.status, Some(Status::Connected));
+    }
+
+    #[test]
+    fn a_refused_replacement_clears_the_previous_track_once_even_if_the_pipe_dies() {
+        for lose_on_clear in [false, true] {
+            let mut r = rig(true, DiscordOptions::default());
+            r.send(Msg::Show(np("a", true)), 0);
+            assert_eq!(r.w.shown.as_ref().unwrap().details, "Song a");
+            let mut song = np("b", true);
+            song.art_url = Some("https://lh3.googleusercontent.com/cover=w544-h544".into());
+            r.fake.seen().refuse = Some("large_image");
+            r.fake.seen().lose_on_clear = lose_on_clear;
+            r.send(Msg::Show(song.clone()), 1);
+            assert!(r.w.shown.is_none());
+            assert_eq!(r.sets(), 3, "A, B and B's alternate");
+            assert_eq!(r.clears(), 1);
+            if lose_on_clear {
+                assert_eq!(r.w.status, Some(Status::NotConnected));
+                assert_eq!(r.w.deadline(r.at(1)), Some(r.at(6)));
+                r.fake.seen().running = true;
+                r.wake(6);
+            }
+            r.send(Msg::Show(song), 7);
+            r.wake(8);
+            assert_eq!(r.w.status, Some(Status::Connected));
+            assert_eq!(r.w.deadline(r.at(8)), None);
+            assert_eq!((r.sets(), r.clears()), (3, 1));
+            r.fake.seen().refuse = None;
+            r.send(Msg::Show(np("c", true)), 9);
+            assert_eq!(r.w.shown.as_ref().unwrap().details, "Song c");
+        }
+    }
+
+    #[test]
+    fn a_refused_cover_gets_one_alternate_until_new_art_arrives() {
+        let mut r = rig(true, DiscordOptions::default());
+        let mut song = np("a", true);
+        song.art_url = Some("https://lh3.googleusercontent.com/first=w544-h544".into());
+        r.fake.seen().refuse = Some("large_image");
+        r.send(Msg::Show(song.clone()), 0);
+        r.send(Msg::Show(song.clone()), 1);
+        assert_eq!(r.sets(), 2, "even if the alternate is refused too");
+        assert_eq!(
+            r.fake.seen().sets[1].image.as_deref(),
+            Some("https://i.ytimg.com/vi/a/hqdefault.jpg")
+        );
+        r.fake.seen().refuse = None;
+        song.art_url = Some("https://lh3.googleusercontent.com/second=w544-h544".into());
+        r.send(Msg::Show(song.clone()), 2);
+        r.send(Msg::Show(song.clone()), 3);
+        assert_eq!(r.sets(), 3);
+        assert_eq!(r.fake.seen().sets[2].image, song.art_url);
+    }
+
+    #[test]
+    fn a_late_cover_replaces_the_fallback_once_and_does_not_follow_the_next_song() {
+        let mut r = rig(true, DiscordOptions::default());
+        let mut song = np("a", true);
+        r.send(Msg::Show(song.clone()), 0);
+        song.art_url = Some("https://lh3.googleusercontent.com/cover=w544-h544".into());
+        r.send(Msg::Show(song.clone()), 1);
+        r.send(Msg::Show(song.clone()), 2);
+        r.send(Msg::Show(np("b", true)), 3);
+        let seen = r.fake.seen();
+        assert_eq!(seen.sets.len(), 3);
+        assert_eq!(seen.sets[1].image, song.art_url);
+        assert_eq!(
+            seen.sets[2].image.as_deref(),
+            Some("https://i.ytimg.com/vi/b/hqdefault.jpg")
+        );
+    }
+
+    #[test]
+    fn normal_six_second_position_updates_do_not_resend_but_a_seek_does() {
+        let mut r = rig(true, DiscordOptions::default());
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        for seconds in [0, 6, 12, 18, 24] {
+            let mut song = np("a", true);
+            let elapsed = Duration::from_secs(seconds);
+            song.position += elapsed;
+            if seconds == 24 {
+                song.position += Duration::from_secs(5);
+            }
+            r.w.handle(Msg::Show(song), r.at(seconds), start + elapsed);
+            r.w.sync(r.at(seconds));
+            assert_eq!(r.sets(), if seconds == 24 { 2 } else { 1 });
+        }
     }
 
     #[test]

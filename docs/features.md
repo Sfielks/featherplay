@@ -1,134 +1,76 @@
 # What featherplay does
 
-Every feature, with its keys and where its setting is. The
-[README](../README.md#features) has the short version, with pictures, and
-[Coming from Pear Desktop](coming-from-pear.md) lists them by Pear Desktop plugin.
+This guide covers the Rune interface in [builds from source](../README.md#build-from-source).
+If you installed 0.11.1, see the [guide for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/features.md).
+[Coming from Pear Desktop](coming-from-pear.md) compares the controls by plugin.
 
 ## Find your music
 
-- Without an account: search, artists, albums, public playlists, Home, Explore, radio and
-  lyrics. Signed in: your library, likes and History, with what you played on other devices.
-- Home opens on a card for the song you left off on, in its cover's colour, beside your
-  Shortcuts. The card has the artist's photo, every artist and the album as links, the year,
-  where it plays from and, in a wide window, the next two songs; then Resume, Like, Add to
-  playlist, Start radio and Go to artist. A click elsewhere on it opens Now playing. Your
-  shelves follow as rows of large covers, and your mixes. Shortcuts start with Liked songs (its
-  button shuffles), then your pins, what you played from lately and your library. Explore has
-  new releases, charts, moods and genres.
-- The sidebar holds your liked songs, playlists, albums and artists, the most recently played
-  first. Pin any of them to the top, or fold the sidebar to its icons with the button before
-  Back and Forward (`Ctrl+B`).
-- On playlists of your own, reorder songs by dragging them (click, `Ctrl`+click, `Shift`+click
-  or `Ctrl+A` to move several together) or with `Alt+Up` and `Alt+Down` (`Alt+Home` and
-  `Alt+End` to the top or end).
-- Every playlist has **Find** (`Ctrl+F`: titles, artists and albums, the match lit, "2 of
-  24") and a sort pill (Custom order, Title, Artist, Date added) under its header. Picking
-  songs (click, `Ctrl`+click, `Shift`+click) brings a bar with Play next, Add to playlist and,
-  on your own playlists, Remove, which takes them out at once with an Undo toast. Up next's
-  **Save** keeps the queue as a new playlist (Private, Unlisted or Public).
-- Search (`Ctrl+K`) filters by songs, videos (with uploads that aren't catalogue songs, such
-  as many game soundtracks; they play as songs), albums, artists and playlists, and opens any
-  YouTube or YouTube Music link you paste.
-- Quick search from anywhere (off until you turn it on in Settings > Window): a shortcut,
-  `Ctrl+Alt+K` unless you pick another, opens a small search box over whatever app you're
-  in. `Enter` plays what you pick, `Shift+Enter` plays it next, `Ctrl+Enter` opens it in
-  featherplay, and the empty box lists your last five picks.
-- Right-click a song or a playlist to play it next, queue it, shuffle it or start a radio, or
-  to rename or delete a playlist of your own; a playlist's own page has Rename and Delete in
-  its ⋯ too. An album's ⋯ menu likes or dislikes all its songs. A song's menu also has Go to
-  artist and Go to album, wherever the song shows (by [Sfielks](https://github.com/Sfielks),
+- Without an account, you can search, browse artists, albums and public playlists, start a
+  radio and read lyrics. Sign in for your Library, likes and History across devices.
+- On Home, resume the song you left off on or click its cover to open Now playing. Browse
+  your shelves or switch to **New releases**, **Charts** or **Moods & genres**.
+- When you're signed in, Home's **Shortcuts** start with Liked songs and any existing pins.
+  Settings > Home lets you hide the row or turn off **Suggest from what you play**,
+  which adds recent plays and items from your library.
+- Search (`Ctrl+K`) filters by songs, videos, albums, artists and playlists. Videos play
+  as audio. You can also paste a YouTube or YouTube Music link.
+- **Quick search from anywhere** (Settings > Window) opens a small search box over the app
+  you're using. Turn it on and press `Ctrl+Alt+K`, or set your own shortcut. Press `Enter`
+  to play a result, `Shift+Enter` to queue several picks in order, or `Ctrl+Enter` to open
+  the result in featherplay. If the main window already has focus or your desktop can't
+  show the box, the shortcut focuses the main search field.
+- In the song menu (⋯), play a song next, add it to the queue or a playlist, start a radio,
+  copy its link, or go to its artist or album (by [Sfielks](https://github.com/Sfielks),
   [#41](https://github.com/candygoogy/featherplay/pull/41)).
-- New playlist, from the sidebar, the Library's Playlists or a song's Add to playlist (where the
-  song goes straight in). New playlists are private.
-- Save to library: the bookmark beside Shuffle on an album or someone else's playlist (it
-  fills once saved; click it again to remove it), and Save to library in a song's menu. An
-  artist's Subscribe sits after Radio, with their subscriber count beside "Artist";
-  Unsubscribe asks nothing, and its toast has Undo. Library lists what you saved: Liked,
-  Songs (the songs saved to your library), Playlists, Albums, and Artists (the ones you
-  subscribe to). Each tab filters by title as you type and sorts by the default order, A to Z
-  or Z to A; Playlists, Albums and Artists show as a grid or a list (by
-  [Sfielks](https://github.com/Sfielks), [#33](https://github.com/candygoogy/featherplay/pull/33)).
-- Copy link, in a song's menu and in the ⋯ of an album, an artist, a playlist or any card,
-  puts its music.youtube.com link on the clipboard: a song's, an album's (its playlist link,
-  as YouTube Music's own Share gives it, once its page has been open), an artist's or a
-  playlist's.
-- An artist's page has their top songs, albums, singles and EPs, videos (played as songs), the
-  albums they're featured on and artists their fans also like. Show all, where a shelf has
-  more, opens every song or video, or the artist's whole discography of albums or singles and
-  EPs, which Sort by orders as YouTube Music does.
+- Save albums and songs to your library, subscribe to artists, and save playlists from the
+  playlist menu. Library has Playlists, Albums, Songs, Podcasts, Liked songs and Artists.
+  Filter as you type or sort A to Z or Z to A. Turn on **Show library as a list** in
+  Settings > Window to switch from cards to rows (by [Sfielks](https://github.com/Sfielks),
+  [#33](https://github.com/candygoogy/featherplay/pull/33)).
+- Choose **New playlist** in Library or from **Add to playlist**. Use **Playlist menu** to
+  rename or delete your own playlists.
+- **Find in playlist** (`Ctrl+F`) filters the list. Sort by title, artist or date added
+  when available. Use **Select** beside one or more songs, then **Selected** to play them next, add
+  them to the queue or add them to a playlist. On your own playlists you can remove the
+  selection with Undo, or switch to **Custom order** and choose **Move up** or **Move down**.
+- In **Up next**, drag songs into order, remove them or clear the queue. **Save** makes the
+  queue a new playlist (Private, Unlisted or Public).
 
 ## Listen
 
-- A click usually plays at once: the song under the pointer, the next one in the queue and the
-  one you left off on are fetched ahead.
-- Radio from any song, and similar songs (or the list again) when a list ends; what you add to
-  the queue plays before them. Up next reorders, removes and clears, and a right-click on a
-  song there opens its menu; Related shows songs like the one playing.
-- Synced lyrics, from LRCLIB or YouTube Music, follow the song in its cover's colour; click a
-  line to jump there. The line sung is a little larger than the rest, and the lines move up one
-  just after another as it changes. They're looked up only while on screen, and never with
-  Show lyrics off. For a version of a song (VIP, remix, sped up, live and the like; not a
-  remaster or an edit), LRCLIB's timing is checked against the original's: a record timed for
-  the original gives way to one timed for the version, or failing one shows its words untimed
-  (Choose other lyrics still uses it timed if you pick it).
-- Lyrics timed by the word (Settings > Lyrics or the ⋯ beside the Lyrics pill; off by
-  default): each word, or syllable, lights up as it's sung, where Lyrictified (an independent
-  lyrics service, asked by the song's title alone) or Unison (Better Lyrics' community lyrics,
-  asked by the song's YouTube video ID, and for a music video it has nothing for, by the
-  title and artist) has the song timed that way. Lyrictified comes
-  first, then Unison, then LRCLIB; all three are asked at once, the first lyrics found show
-  at once, and a preferred source answering later takes their place on the line being sung
-  (never lyrics timed by the line over ones timed by the word). Lyrics timed by the word show
-  only if they hold LRCLIB's lines (or the song's own) at about the same times: an entry
-  with other words, or timed for another cut of the song, gives way to the lyrics that
-  match. Lyrics in another script than LRCLIB's (Hangul or kana against romanization) can't
-  be compared, and stay. Lyrictified keeps a title it
-  doesn't hold, to look it up on its side for next time. Off, neither is asked. The credit
-  under the lines links to the song's page on Unison and to who timed it, or to Lyrictified.
-  A song timed only by the line says "Timed by line" in the full view's header, and pointing at
-  it says why.
-- **Lyrics glow and depth** (Settings > Lyrics or the ⋯ beside the Lyrics pill; Windows with
-  the graphics card, on by default): the line being sung glows softly, and the lines around
-  it blur a little more the further they are from it, until you hover or scroll. It turns
-  itself off in a contrast theme. In an instrumental break of 10 seconds or more after the
-  singing has started, synced lyrics fade out until it comes back or you move the pointer; a
-  song's intro keeps its lines on screen.
-- In Now playing's full lyrics view, Translate adds a translation under each lyric and
-  Romanize the line in Latin letters, for lyrics written in another script. Both are off until
-  you turn them on, with the round buttons beside the ⋯ or in Settings > Lyrics.
-  The translation is in the app's language and follows Settings > Language; Translation
-  language in that section picks another of the app's languages instead. You can change it
-  during playback or while Translate is off.
-- The ⋯ beside the Lyrics pill sets the lyrics' text size (also `Ctrl+=` and `Ctrl+-`), moves
-  the lines half a second sooner or later for a song whose timing is off, and finds other
-  lyrics on LRCLIB when the match is wrong. What you choose for a song is kept for it.
-- **Sync by tapping**, in the same ⋯ menu, fixes lyrics that drift: a VIP, sped-up or
-  extended version whose lyrics were timed for the original, early by a little at the start
-  and by more and more after. In the full view a bar says "Click each line as you hear it
-  start"; a click on a line then marks it instead of playing from it (Enter marks the line
-  after the one lit). One click moves the lines; a second on a line 30 seconds or more away
-  also sets their speed (up to 20 % slower or faster), and more clicks even out a click a
-  little early or late; clicking a line again replaces its click. The bar shows the fit
-  ("2.2 s later · 5 % slower"); Done or `Esc` ends it, as does leaving the full view
-  (another page, the cover view, karaoke or leaving immersive mode), the clicks kept. Reset
-  puts the song back on time.
-  The fit is kept for the song, the menu's half-second steps still move it, and every place
-  the lines show follows it (the mini player, desktop lyrics, karaoke, words timed by the
-  word). A version's words shown untimed because they were timed for the original can be
-  synced the same way, and then show timed. In Listen together each guest syncs their own.
-- Immersive mode, the button beside Translate and Romanize (or the same ⋯ menu), fills the
-  screen with the song and its lyrics: the controls fade away and the pointer hides, and both
-  come back for a few seconds when you move the mouse. The button opens its modes: Regular
-  full screen, with the cover and every line, or Karaoke, the synced line being sung large and
-  centred on the stage without the cover, sized to the screen (up to 84 px at Medium, 81 px on
-  a 4K screen at 150 %), with the next line waiting dimmed below it and gliding up into place
-  (its translation or romanization under it, short instrumental gaps shown by the same quiet
-  cue). The stage fades between
-  the two. Switching modes stays full screen, and the mode chosen is kept for the session; the
-  menu's exit row, `Esc`, or leaving the lyrics or Now playing ends it.
-- Desktop lyrics (Settings > Lyrics, the tray menu or `Ctrl+Shift+L`; off by default) show
-  the line being sung, and the next, in a small strip above other apps. Drag it where you
-  want it, then lock it to let clicks through.
+- Start a radio from a song, or turn on **Autoplay similar songs when a list ends** in
+  Settings > Playback. Songs you add to the queue play before Autoplay's.
+- Synced lyrics from LRCLIB or YouTube Music follow the song. Click a line to jump to it.
+  Scroll to read ahead, then choose **Synced lyrics** to follow the song again. Turn off
+  **Show lyrics** to stop lyric lookups. For remixes, live recordings and sped-up versions,
+  featherplay checks LRCLIB's timing against the original. If only the original's timing
+  is available, you can still read the words or use **Sync by tapping**.
+- **Lyrics timed by the word** (Settings > Lyrics or the Lyrics menu, off by default)
+  highlights each word or syllable as it's sung. Turning it on lets featherplay ask
+  Lyrictified and Unison for word timings. Lyrics can update as those services answer.
+  featherplay checks them against the song's lines when it has a match to compare.
+  See [Privacy](privacy.md) for what each service receives.
+- **Lyrics glow and depth** (Settings > Lyrics or the Lyrics menu, on by default) adds
+  a soft glow in the accent colour to the line being sung.
+- **Translate** adds a translation under each line. **Romanize** adds Latin letters for
+  lyrics in another script. Both are off by default. Turn them on in the Lyrics menu or
+  Settings > Lyrics. While Translate is on, **Translation language** lets you follow the
+  app's language or pick another of its languages.
+- In the Lyrics menu, change the text size, move the lines half a second sooner or later,
+  or choose other lyrics from LRCLIB. The timing and lyrics choice are saved for the song.
+- **Sync by tapping** in the Lyrics menu fixes timing that drifts during a song. Click each
+  line as you hear it start. One click shifts the lines. A second at least 30 seconds away
+  also adjusts their speed. Click a line again to replace that mark. Choose **Done** to
+  finish or **Reset** to put the song back on time. Your timing also applies to the mini
+  player, desktop lyrics and karaoke.
+- **Immersive mode** opens lyrics in full screen. After three seconds of inactivity the
+  controls hide. Move the pointer, tap or press `Tab` to bring them back. Press `Esc`
+  to close an open menu or leave full screen. For synced lyrics, **Karaoke** in the
+  Lyrics menu shows the current line large and the next line below it.
+- **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
+  shows the current and next lines above other apps. Lock the strip to let clicks through.
+  This option is unavailable on Wayland.
 - A sleep timer (off until you turn it on in Settings > Playback) adds a button to the player
   bar and the tray menu: pause in 15, 30 or 45 minutes or an hour, or at the end of the song,
   album or playlist, with the music fading out first.
@@ -139,17 +81,15 @@ Every feature, with its keys and where its setting is. The
   leaves out user uploads and podcast episodes, and SponsorBlock skips the talking in the
   music videos that remain.
 - It opens paused, with your queue, song and position, and never starts on its own.
-- "Not for me" skips a song and dislikes it on YouTube Music; press it again to take the
-  dislike off. Disliked songs are passed over when the queue moves on, but play when you pick
-  one (Skip songs I've disliked, in Settings > Playback).
-- Block artist, in a song's menu or the artist page's ⋯ menu (with Undo), skips the songs
-  where that artist is the main one, never a featured credit, in radio, autoplay, Up next and
-  playlists; lists show them dimmed, and a song you pick still plays. Skip explicit songs
-  does the same for songs YouTube Music marks explicit. Both are in Settings > Playback >
-  What plays, where Blocked artists lists them to unblock. Nothing is sent to YouTube. In a
-  Listen together room a guest hears the host's songs anyway: they're the host's pick.
-- Songs YouTube won't play right now show dimmed, say why when you point at them, and are
-  skipped, with one notice for the queue.
+- **Dislike** in the song menu marks a song on YouTube Music. Choose **Remove dislike** to
+  undo it. **Skip songs I've disliked** in Settings > Playback passes over disliked songs
+  unless you pick one yourself.
+- **Block artist** in the song menu (with Undo) skips songs by that main artist in radio,
+  autoplay, Up next and playlists. Featured appearances and songs you pick still play.
+  **Skip explicit songs** does the same for songs marked explicit by YouTube Music.
+  In Settings > Playback > Filters, **Blocked artists** lists
+  the artists you can unblock. Nothing is sent to YouTube. In a Listen together room a guest
+  hears the host's songs anyway.
 - If the output device you picked goes away, playback pauses and moves to the default one;
   with Keep playing when the output device changes (Settings > Sound) it plays on there.
   The volume follows a curve that matches how loudness sounds, in steps you choose, and the
@@ -157,7 +97,7 @@ Every feature, with its keys and where its setting is. The
 - **Proxy** (Settings > Playback > Proxy) routes requests through a custom `http://`,
   `https://`, `socks4://`, `socks4a://`, `socks5://` or `socks5h://` proxy instead of your
   system proxy, keeping any proxy username and password in your system credential store and
-  masked in Settings; **Look up YouTube directly** (Settings > Playback) asks Google's or
+  masked in Settings. **Look up YouTube directly** (Settings > Playback) asks Google's or
   Cloudflare's DNS over HTTPS for YouTube's server names when a DNS filter reroutes YouTube.
 
 ## Shape the sound
@@ -171,39 +111,31 @@ All off until you turn them on, except Match song volumes.
 - Skip silence trims the silence at a song's start and end, or also shortens long silences
   inside it (Settings > Playback).
 - Crossfade over 2, 5, 8 or 12 seconds, never between songs of one album (Settings >
-  Playback). The cover, title and colours change when the new song takes over, halfway
-  through, in a slow turn.
-- Songs of one album played in order join with no gap, as on the record.
-- Playback speed from 0.5× to 2×, at the same pitch (Settings > Playback, and the bar).
-- **Mono** plays both channels in each ear, for one earbud or hearing on one side, and
-  **Balance** moves the sound toward the left or the right in steps of 10% (Settings > Window >
-  Accessibility). Both work on the master bus, so on speakers through Play on too, and glide in
-  over a few milliseconds rather than jumping.
+  Playback). Songs of one album played in order join with no gap, as on the record.
+- Playback speed from 0.5× to 2×, at the same pitch (Settings > Playback).
+- **Mono** plays both channels in each ear, for one earbud or hearing on one side.
+  **Balance** moves the sound toward the left or right. Both are in Settings > Sound,
+  along with **Volume step** (1%, 2%, 5% or 10%).
 
 ## Fits into Windows
 
 - Media keys and the Windows media overlay work, with the cover, title and artist, and the
   taskbar thumbnail has Previous, Play and Next.
-- A left click on the tray icon opens a mini player (its Lyrics button expands it to the song's
-  synced lyrics), a right click Windows' own menu (in a Listen together room, with End the
-  room or Leave the room: the room goes on while featherplay plays in the tray). Closing
-  the window asks whether to quit or keep playing there, until you tell it to remember.
-- `Space` plays and pauses (outside text fields), `Ctrl+Left` and `Ctrl+Right` change song,
-  `Ctrl+S` shuffles, `Ctrl+R` steps through Repeat, `Up` and `Down` set the volume, `Ctrl+B`
-  folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+L` shows or hides lyrics, `Ctrl+=`
-  and `Ctrl+-` make them larger or smaller, `Ctrl+Shift+=` and `Ctrl+Shift+-` zoom the whole
-  window in or out (`Ctrl+Shift+0` back to 100%), `Ctrl+Shift+L` turns desktop lyrics on or off,
-  `Alt+Up` and `Alt+Down` reorder selected songs in your own playlists, and `Alt+Left` and
-  `Alt+Right` (or the mouse's side buttons) move between pages. On Linux, `Ctrl+Q` quits, as
-  the tray's Quit does, without asking. `Ctrl+/` lists them all, and the player's buttons name
-  theirs when you point at them.
-- **Start when you sign in to Windows**, in Settings > Window, off by default, opens
-  featherplay when you sign in, without taking the focus and paused until you press play;
-  with **Start in the tray** it shows only the tray icon.
-- The window opens where you left it, at the same size, maximised if it was. It narrows to
-  480 px, enough to sit beside other work: there the sidebar opens from a menu button, and Up
-  next as a sheet above the player bar.
-- Song-change notifications and global hotkeys of your own are in Settings > Window. On
+- Left-click the tray icon for the mini player and its lyrics. Right-click for the tray
+  menu. Under Settings > Window > **When I close the window**, choose **Ask**, **Close
+  featherplay** or **Keep playing in the tray**.
+- Press `Ctrl+/` to see the shortcuts. With no control focused, `Space` plays and pauses,
+  `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
+- `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through
+  Repeat. `Ctrl+L` shows or hides lyrics when enabled. `Ctrl+M` toggles the mini player.
+- `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter
+  in Library or a playlist, and `Alt+Left` goes back. On Linux, `Ctrl+Q` quits.
+- **Start when you sign in to Windows** in Settings > Window is off by default. Turn it
+  on to open featherplay paused when you sign in. With **Start in the tray** it shows
+  only the tray icon.
+- The window remembers its size and position. In a narrow window the sidebar folds to
+  icons and **Up next** takes the place of the current page until you close it.
+- **Track notifications** and **Global hotkeys** are in Settings > Window. On
   Linux, media keys go through MPRIS, and the tray works where the desktop has one.
 - **Show in the app menu** (Settings > Window, the Linux AppImage only), off by default, adds
   featherplay and its icon to your desktop's apps and makes it open `featherplay://` links;
@@ -215,109 +147,60 @@ All off until you turn them on, except Match song volumes.
   `.rpm` downloads the newer package and offers **Install update**, which opens it in your
   desktop's installer while featherplay keeps playing (with no installer, it shows the `apt`
   or `dnf` command to copy).
-- **Draw with** (Settings > Window > Performance, Windows only) switches the main window live
-  between your graphics card (Direct3D 12, the default, for smoother scrolling and animation)
-  and the processor (less memory); if the graphics card can't be used, it falls back to the
-  processor automatically.
+- **Draw with** (Settings > Window > Display) lets you choose **Graphics card** (the
+  default) or **Processor** while music plays. The setting shows which one is drawing
+  the window. If hardware acceleration is unavailable, the player can use the processor.
+  On Linux this choice applies to the main window. Detached windows use Rune’s GPU path.
+- **Frosted glass** blurs the background behind controls such as the player bar and
+  menus. You can turn it on or off while the app is running. It needs a compatible
+  graphics card and respects contrast and transparency settings.
 
 ## Keep track and share
 
-- **Stats**, in the sidebar, shows what you've played on this PC by week, month, year or all
-  time: plays, listening time, top songs, artists and albums, when you listen by hour and
-  weekday, and moments. Nothing is sent anywhere; Settings > Scrobbling > Stats lets you turn
-  **Listening stats** off (hiding Stats from the sidebar and play counts from pages and menus),
-  clear it, or bring in your past listens from ListenBrainz once.
-- Scrobbling to Last.fm, ListenBrainz or both, with clean titles and artists. Plays that
+- **Listening stats** in the sidebar shows your plays on this PC by week, month, year or all
+  time. See your listening time, top songs, artists and albums, when you listen by hour and
+  weekday, and moments. Under **Settings > Scrobbling**, turn off listening stats, clear them,
+  or bring in your past listens from ListenBrainz.
+- Scrobble to Last.fm, ListenBrainz or both, with clean titles and artists. Plays that
   couldn't be sent go later.
-- Discord status shows what you're playing, once you turn it on, with an optional **Custom app
-  ID** (Settings > Discord) so your status shows your own application's name, and Settings
-  previews what your friends see. A paused track leaves your status after a minute by
-  default, or right away, or after the time you pick under **Clear after a pause**.
+- Turn on **Discord status** under Settings > Discord to share what you're playing.
+  **Custom app ID** lets you show your own application's name. **Clear after a pause**
+  removes the song from your status after a minute by default.
 - A [local API](local-api.md) for Stream Deck plugins, stream overlays and scripts, and
-  [Amuse](local-api.md#amuse) support for the Amuse widget, both off until you turn them on.
-- The account menu switches between your Google accounts and their brand channels.
-- Signed in, what you play goes in your account's History, as on the web and the phone, so
-  Listen again and your recommendations learn from it (Settings > Account > Add what I play
-  to my history, on unless you turn it off).
+  [Amuse](local-api.md#amuse) support for the Amuse widget are both off until you turn them
+  on in Settings > Local API.
+- Choose **Listen together** in Settings > Playback or the song menu to start a room or
+  join one with an invitation. Share the link or room code with your friends.
+- **Account** switches between your Google accounts and their brand channels. Signed in,
+  what you play goes in your account's History, as on the web and the phone. Turn this off
+  under Settings > Account > **Add what I play to my history**.
 
 ## Make it yours
 
-- Dark, light, or System to follow Windows (on Linux your desktop's style, where it's the
-  first start's choice); the whole window crossfades as it changes.
-- **Title bar** (Settings > Window, Windows and Linux) switches live between Integrated (search,
-  Back and the window buttons in one row) and System (Windows' own plain title bar, or the
-  frame your Linux desktop draws). On Linux, Integrated is featherplay's own frame: drag the
-  row to move the window, double-click it to maximise, right-click it for the desktop's window
-  menu (Wayland, and GNOME on X11), resize from the window's edges and corners; the window
-  buttons are round, at the right.
-- **Background** (Settings > Window, Windows 11 22H2 and later) switches live between Solid,
-  Mica (tints the window with your wallpaper) and Mica Alt (more strongly), falling back to
-  Solid while Windows' Transparency effects are off, a contrast theme is on, or a colour theme
-  is active (where the control is disabled and your choice is kept for the Default theme).
-- **Frosted glass** (Settings > Window, Windows with the graphics card, on by default) adds
-  translucent blur to the player bar, menus, search suggestions, dialogs, toasts and sheets
-  inside the main window, tinted in the cover's or chosen accent's colour (staying neutral for
-  monochrome or missing art). When Background is Solid, it also applies Windows' transient
-  Acrylic backdrop to the floating mini player and quick search windows so they blur what sits
-  behind them on the desktop (on Mica or Mica Alt they follow that background instead). It
-  turns itself off in a contrast theme or when the processor draws.
-- **Player bar visualizer** (Settings > Window; by [babaruh](https://github.com/babaruh),
-  [#27](https://github.com/candygoogy/featherplay/pull/27)): Off (the default), Bars or Line,
-  never drawn behind a control or a word. With it on, the transport and the seek line move
-  beside the title and the visualizer gets a lane of its own, a quiet well between them and the
-  right-hand buttons; in a window under about 1050 px the bar keeps its usual layout and the
-  visualizer runs as a thin strip along the bar's foot. Both fade out at their ends. Bars show
-  the spectrum from bass on the left to treble on the right, fitted to the lane 12 px apart,
-  lit at the top, each with its peak as a faint column joined to it, and resting as a floor of
-  short stubs when paused; Line draws the phase-locked waveform, smoothed, as a crisp core over
-  a soft halo and a faint echo, gently fading out on pause or silence to a quiet midline. Both
-  carry a gentle hue sweep from the cover's or chosen accent (gold and orange sweep toward red,
-  never olive; with black-and-white art, the theme's own accent softened), and follow the
-  sound after the equalizer but not the volume. With Windows' animation effects
-  off it draws nothing (the choice is kept). In immersive mode it runs along the window's foot
-  while the controls are away (in karaoke as the stage's floor under the line: mirrored from
-  the centre with bass in the middle, at full height across the middle and fading out well
-  before the corners, taller on big screens, in the cover's colour lifted to read on its
-  field), and gives way to the bar's own when they come back.
-  It reads the sound only while it draws: a song plays and the window shows.
-- **Accessibility** (Settings > Window): **Zoom** scales everything in featherplay from 80% to
-  150% in steps of 10 (also `Ctrl+Shift+=`, `Ctrl+Shift+-` and `Ctrl+Shift+0`, with a toast
-  saying the zoom): text, sidebar, rows and the player bar together, the mini player, the
-  desktop lyrics and the quick search with them. The window keeps its size on screen and lays
-  out again, so a large zoom on a small screen brings the narrow layouts; a menu or popup open
-  then closes, to open again at its button. **Reduce motion**
-  (System, On, Off) overrides Windows' animation effects for featherplay: On keeps short fades
-  and drops movement and scaling, as the window does with them off. **High contrast** picks the
-  High contrast theme for Appearance's light or dark, and follows it when Appearance (or under
-  System, the desktop) changes (black and white, every text level 7:1 or more,
-  twice-as-strong edges and hover, a yellow or deep blue accent for marks and the focus ring);
-  both also sit in the Theme gallery. Screen readers announce each new song and each toast.
-  **The keyboard in menus and popups**: the song menu, the ⋯ menus (playlists, albums,
-  artists), the account menu, the sort and Settings' choice menus, Play on, the room's details
-  and the playlist's selection bar all work the same.
-  Opened from the keyboard (Enter on a page header's ⋯, Now playing's ⋯, Play on or the room's
-  pill, each a Tab stop), the first row has the keys; Up and Down, or Tab and Shift+Tab, move
-  over the rows that can be picked, wrapping at the ends; Home and End; Enter or Space picks;
-  Escape closes and the keys go back to what opened it. The row with the keys shows the focus
-  ring, and a screen reader reads it; opened with the mouse, no ring shows until a key is
-  pressed. The selection bar is a Tab stop of its own: Left and Right move along it, Escape
-  clears the selection.
-- **Card size** (Compact, Standard or Large, in Settings > Window and in the view switch on
-  Library's Playlists, Albums and Artists tabs) sets card density across Library, Search and artist discographies,
-  adjusting column count to the window width.
-- **Themes** (Settings > Window > Theme; by [babaruh](https://github.com/babaruh),
-  [#28](https://github.com/candygoogy/featherplay/pull/28)): Default, Catppuccin Mocha and
-  Latte, Dracula, Nord, Gruvbox Dark and Light, and High contrast dark and light set every colour in the window, each light
-  or dark as it is (High contrast's follows Appearance, which picking its other card sets), with its own accent. Every text level and the accent stay at 4.5:1 on
-  every surface; the song's cover still colours the player bar and Now playing, toned toward
-  the theme. Your own themes are a TOML file each in the themes folder; see
-  [Themes](themes.md). Clicking anywhere on the Theme row opens its gallery, and its tiles,
-  like the accent's colours, can be reached and picked with Tab and Enter.
-- The accent comes from the cover that's playing, or pick a fixed colour.
-- **Language** (Settings > Window): a menu with System, English and bundled translations
-  (Português (Brasil)). It follows the system's language by default; a pick applies on the
-  spot. Strings not translated yet show in English.
-- On Settings, the top bar's field searches the settings instead of music (`Ctrl+K` or
-  `Ctrl+F` there), and a link after the results searches music for the same words. Settings
-  also show in the top search's suggestions on other pages, until you turn off Show settings
-  in search suggestions (Settings > Window).
+- **Settings > Window** lets you choose Dark, Light or System to follow the desktop.
+  Under **Theme**, choose Default, Catppuccin Mocha or Latte, Dracula, Nord, Gruvbox Dark
+  or Light, or High contrast dark or light. [Themes](themes.md) also explains custom TOML
+  themes and accents (by [babaruh](https://github.com/babaruh),
+  [#28](https://github.com/candygoogy/featherplay/pull/28)).
+- The title bar is integrated by default where supported. Choose **System** under
+  **Settings > Window > Title bar** to use the desktop's title bar instead. On Windows 11
+  22H2 or later, **Settings > Window >
+  Background** offers **Solid** (the default), **Mica** and **Mica Alt**. To tint the window
+  with your wallpaper, use the Default theme, choose **Graphics card** under **Draw with**
+  and select a Mica background. The background changes while the player is open. Windows contrast themes
+  and turning off Windows transparency effects both give you a solid background.
+- **Player bar visualizer** (Settings > Window) is off by default. Choose **Bars**
+  for the spectrum or **Line** for the waveform. It sits beside the controls or along
+  the bottom of a narrow bar. It hides when you reduce motion or play on a network
+  speaker (by [babaruh](https://github.com/babaruh),
+  [#27](https://github.com/candygoogy/featherplay/pull/27)).
+- In Settings > Window > **Accessibility**, **Zoom** scales the main window's contents
+  from 80% to 150% in steps of 10. Use `Ctrl+Shift+=` and `Ctrl+Shift+-` to zoom in and out,
+  or `Ctrl+Shift+0` to return to 100%. **Reduce motion** can follow the system or stay on
+  or off. **High contrast** selects a dark or light high contrast theme.
+- **Card size** in Settings > Window sets Compact, Standard or Large cards.
+- **Language** in Settings > Window follows the system by default. Choose English or
+  Português (Brasil) to switch immediately. Untranslated text appears in English.
+- Use **Search settings** on the Settings page to search across tabs. Music search also
+  suggests settings unless you turn off **Show settings in search suggestions** in
+  Settings > Window.

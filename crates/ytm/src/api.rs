@@ -48,10 +48,10 @@ use ytmapi_rs::query::search::{
 use ytmapi_rs::query::{
     AddPlaylistItemsQuery, CreatePlaylistQuery, DeletePlaylistQuery, EditPlaylistQuery,
     EditSongLibraryStatusQuery, GetAlbumQuery, GetArtistQuery, GetLibraryAlbumsQuery,
-    GetLibraryArtistSubscriptionsQuery, GetLibraryPlaylistsQuery, GetLibrarySongsQuery,
-    GetLyricsIDQuery, GetLyricsQuery, GetPlaylistTracksQuery, GetSearchSuggestionsQuery,
-    GetWatchPlaylistQuery, PostQuery, Query, RatePlaylistQuery, RateSongQuery, SearchQuery,
-    SubscribeArtistQuery, UnsubscribeArtistsQuery,
+    GetLibraryArtistSubscriptionsQuery, GetLibraryPlaylistsQuery, GetLibraryPodcastsQuery,
+    GetLibrarySongsQuery, GetLyricsIDQuery, GetLyricsQuery, GetPlaylistTracksQuery,
+    GetSearchSuggestionsQuery, GetWatchPlaylistQuery, PostQuery, Query, RatePlaylistQuery,
+    RateSongQuery, SearchQuery, SubscribeArtistQuery, UnsubscribeArtistsQuery,
 };
 
 use self::cookies::Cookies;
@@ -83,6 +83,37 @@ const PAGE_ID: &str = "x-goog-pageid";
 
 /// A request's future, boxed in this crate (`raw_post`).
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
+
+/// A library list may have stopped at a failed continuation or the page limit.
+/// Its rows are still usable, but only a complete read can replace a cached list.
+#[derive(Debug, PartialEq)]
+pub struct LibraryRead<T> {
+    pub rows: T,
+    pub complete: bool,
+}
+
+impl<T> LibraryRead<T> {
+    pub fn complete(rows: T) -> Self {
+        Self {
+            rows,
+            complete: true,
+        }
+    }
+
+    fn partial(rows: T) -> Self {
+        Self {
+            rows,
+            complete: false,
+        }
+    }
+
+    pub fn map<U>(self, wrap: impl FnOnce(T) -> U) -> LibraryRead<U> {
+        LibraryRead {
+            rows: wrap(self.rows),
+            complete: self.complete,
+        }
+    }
+}
 
 /// A client for YouTube Music: signed in and acting as one identity, or signed out
 /// (`guest`). Cheap to clone. Rebuilds its underlying HTTP client automatically when
@@ -443,7 +474,7 @@ impl YtMusic {
     /// the list there. A mix's pages never run out of tokens; `PlaylistPaging` tells where
     /// its list ends. A signed-out first page is `AuthExpired` and nothing more is fetched;
     /// a later page that fails ends the list with the songs so far (`so_far`).
-    pub async fn liked_songs(&self) -> Result<Vec<Track>, ApiError> {
+    pub async fn liked_songs(&self) -> Result<LibraryRead<Vec<Track>>, ApiError> {
         self.account()?;
         let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw("VLLM"));
         let base = Post::of(&query);
@@ -453,21 +484,22 @@ impl YtMusic {
         while let Some(t) = page.token.take() {
             if paging.pages() >= MAX_PAGES {
                 capped("liked songs", tracks.len());
-                break;
+                return Ok(LibraryRead::partial(tracks));
             }
-            let next = async { paging.read(&self.account_read(&base.next(t)).await?) }.await;
+            let next =
+                async { paging.read_as(&self.account_read(&base.next(t)).await?, true) }.await;
             match next {
                 Ok(next) => page = next,
                 Err(e) => return so_far(tracks, paging.pages(), e, "liked songs"),
             }
             tracks.append(&mut page.tracks);
         }
-        Ok(tracks)
+        Ok(LibraryRead::complete(tracks))
     }
 
     /// Parsed from raw JSON with our own paging: ytmapi-rs 0.3.3 fails on
     /// library playlists whose subtitle has no track count.
-    pub async fn library_playlists(&self) -> Result<Vec<PlaylistSummary>, ApiError> {
+    pub async fn library_playlists(&self) -> Result<LibraryRead<Vec<PlaylistSummary>>, ApiError> {
         self.library_pages(
             Post::of(&GetLibraryPlaylistsQuery),
             convert::library_playlists_page,
@@ -475,9 +507,18 @@ impl YtMusic {
         .await
     }
 
+    /// Saved podcast shows and any automatic episode lists the account offers.
+    pub async fn library_podcasts(&self) -> Result<LibraryRead<Vec<PlaylistSummary>>, ApiError> {
+        self.library_pages(
+            Post::of(&GetLibraryPodcastsQuery::default()),
+            convert::library_podcasts_page,
+        )
+        .await
+    }
+
     /// Parsed from raw JSON with our own paging: ytmapi-rs 0.3.3 fails on an
     /// empty album library.
-    pub async fn library_albums(&self) -> Result<Vec<AlbumSummary>, ApiError> {
+    pub async fn library_albums(&self) -> Result<LibraryRead<Vec<AlbumSummary>>, ApiError> {
         self.library_pages(
             Post::of(&GetLibraryAlbumsQuery::default()),
             convert::library_albums_page,
@@ -488,7 +529,7 @@ impl YtMusic {
     /// The artists the account subscribes to (the library's Artists as YouTube Music shows
     /// it), paged from raw JSON (`library_pages`, by the shelf's tokens) and read a row at a
     /// time.
-    pub async fn library_subscriptions(&self) -> Result<Vec<ArtistSummary>, ApiError> {
+    pub async fn library_subscriptions(&self) -> Result<LibraryRead<Vec<ArtistSummary>>, ApiError> {
         self.library_pages(
             Post::of(&GetLibraryArtistSubscriptionsQuery::default()),
             convert::library_subscriptions_page,
@@ -498,7 +539,7 @@ impl YtMusic {
 
     /// The songs saved to the account's library (its Songs list), paged and read from raw
     /// JSON as `library_subscriptions`, each row as a playlist's.
-    pub async fn library_songs(&self) -> Result<Vec<Track>, ApiError> {
+    pub async fn library_songs(&self) -> Result<LibraryRead<Vec<Track>>, ApiError> {
         self.library_pages(
             Post::of(&GetLibrarySongsQuery::default()),
             convert::library_songs_page,
@@ -506,9 +547,8 @@ impl YtMusic {
         .await
     }
 
-    /// Accepts the id with or without the `VL` browse prefix. Liked songs
-    /// (`LM`) is the account's own, so a signed-out page is `AuthExpired`,
-    /// as in `liked_songs`, and a guest's is `SignInRequired`.
+    /// Accepts the id with or without the `VL` browse prefix. Liked songs and the two
+    /// automatic episode lists require the account, even on their later pages.
     pub async fn playlist(&self, id: &PlaylistId) -> Result<Playlist, ApiError> {
         let mut whole: Option<Playlist> = None;
         let pages = self
@@ -552,21 +592,19 @@ impl YtMusic {
         let query = playlist_query(id);
         let base = Post::of(&query);
         let base = &base;
-        let liked = convert::bare_playlist_id(&id.0) == "LM";
-        let fetch = move |token: String| self.playlist_page(base, liked, token);
+        let private = convert::account_playlist(&id.0);
+        let fetch = move |token: String| self.playlist_page(base, private, token);
         follow_playlist(first, rest, fetch, &mut each).await
     }
 
-    /// A playlist page after the first, by its continuation `token`: Liked songs' (`liked`)
-    /// as an account read, as its first page is (`playlist_first`), any other's as a
-    /// catalogue read. Boxed (`raw_post`).
+    /// A playlist's continuation uses the same account or catalogue read as its first page.
     fn playlist_page<'a>(
         &'a self,
         base: &'a Post<'a>,
-        liked: bool,
+        private: bool,
         token: String,
     ) -> Boxed<'a, String> {
-        if !liked {
+        if !private {
             return self.raw_post(base.next(token));
         }
         Box::pin(async move { self.account_read(&base.next(token)).await })
@@ -578,7 +616,7 @@ impl YtMusic {
         &self,
         id: &PlaylistId,
     ) -> Result<(Playlist, Option<PlaylistRest>), ApiError> {
-        let signed_in = convert::bare_playlist_id(&id.0) == "LM";
+        let signed_in = convert::account_playlist(&id.0);
         if signed_in {
             self.account()?;
         }
@@ -611,8 +649,8 @@ impl YtMusic {
         let query = playlist_query(rest.id());
         let base = Post::of(&query);
         let base = &base;
-        let liked = convert::bare_playlist_id(&rest.id().0) == "LM";
-        let fetch = move |token: String| self.playlist_page(base, liked, token);
+        let private = convert::account_playlist(&rest.id().0);
+        let fetch = move |token: String| self.playlist_page(base, private, token);
         follow_rest(rest, fetch, &mut each).await
     }
 
@@ -861,6 +899,9 @@ impl YtMusic {
 
     /// The first batch of a playlist's radio: songs like the playlist's.
     pub async fn playlist_radio(&self, p: &PlaylistId) -> Result<Vec<Track>, ApiError> {
+        if convert::podcast_playlist(&p.0) {
+            return Ok(Vec::new());
+        }
         let query = GetWatchPlaylistQuery::new_from_playlist_id(PlaylistID::from_raw(
             convert::playlist_radio_id(&p.0),
         ));
@@ -952,9 +993,9 @@ impl YtMusic {
     }
 
     /// Every identity the account switcher lists (the Google accounts signed in to the
-    /// cookie jar and their brand accounts), with the one this client acts as marked
-    /// `active`. The request YouTube Music's own "Switch account" sends. Read-only. Boxed
-    /// (`raw_post`).
+    /// cookie jar and their brand accounts), with the explicit identity or the switcher's
+    /// suggestion marked `active`. The request YouTube Music's own "Switch account" sends.
+    /// Read-only. Boxed (`raw_post`).
     #[inline(never)]
     pub fn accounts(&self) -> Boxed<'_, Vec<AccountIdentity>> {
         Box::pin(async move {
@@ -1242,7 +1283,7 @@ impl YtMusic {
         &self,
         base: Post<'_>,
         read: fn(&str, usize) -> convert::Page<Vec<T>>,
-    ) -> Result<Vec<T>, ApiError> {
+    ) -> Result<LibraryRead<Vec<T>>, ApiError> {
         let first = read(&self.account_read(&base).await?, 0);
         if first.logged_in == Some(false) {
             return Err(ApiError::AuthExpired);
@@ -1253,12 +1294,15 @@ impl YtMusic {
         while let Some(t) = token.take() {
             if pages >= MAX_PAGES {
                 capped("a library list", items.len());
-                break;
+                return Ok(LibraryRead::partial(items));
             }
             let page = match self.account_read(&base.next(t)).await {
                 Ok(raw) => read(&raw, pages),
                 Err(e) => return so_far(items, pages, e, "a library list"),
             };
+            if page.logged_in == Some(false) {
+                return Err(ApiError::AuthExpired);
+            }
             pages += 1;
             match page.items {
                 Ok(more) => items.extend(more),
@@ -1266,13 +1310,18 @@ impl YtMusic {
             }
             token = page.token;
         }
-        Ok(items)
+        Ok(LibraryRead::complete(items))
     }
 }
 
 /// A continuation page of a long list failed after `pages` pages: the rows so far stand
 /// rather than none (the log says the list is cut), unless the session expired.
-fn so_far<T>(items: Vec<T>, pages: usize, e: ApiError, what: &str) -> Result<Vec<T>, ApiError> {
+fn so_far<T>(
+    items: Vec<T>,
+    pages: usize,
+    e: ApiError,
+    what: &str,
+) -> Result<LibraryRead<Vec<T>>, ApiError> {
     if matches!(e, ApiError::AuthExpired) {
         return Err(e);
     }
@@ -1281,7 +1330,7 @@ fn so_far<T>(items: Vec<T>, pages: usize, e: ApiError, what: &str) -> Result<Vec
         pages + 1,
         items.len()
     );
-    Ok(items)
+    Ok(LibraryRead::partial(items))
 }
 
 /// A list longer than `MAX_PAGES` pages: said in the log, as it's cut there.
@@ -1387,7 +1436,9 @@ mod paging_tests {
     fn a_failed_later_page_keeps_the_rows_so_far_unless_signed_out() {
         let rows = vec![1, 2, 3];
         let net = ApiError::Network("reset".into());
-        assert_eq!(so_far(rows.clone(), 1, net, "x").unwrap(), rows);
+        let read = so_far(rows.clone(), 1, net, "x").unwrap();
+        assert_eq!(read.rows, rows);
+        assert!(!read.complete);
         assert!(matches!(
             so_far(rows, 1, ApiError::AuthExpired, "x"),
             Err(ApiError::AuthExpired)

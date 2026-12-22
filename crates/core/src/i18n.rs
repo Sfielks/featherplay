@@ -1,13 +1,11 @@
-//! Translations of the strings the Rust side shows (toasts, errors, the tray), from the same
-//! `.po` files as the window's `@tr` strings, so one file per language translates the whole
-//! app. The app's build script turns the `.po` files into a [`Catalog`] and [`install`]s it
-//! at startup; until then, and for any string a language doesn't translate, the English
-//! source text is shown.
+//! The window, tray and messages share one gettext `.po` file per language. The build script
+//! turns those files into a [`Catalog`] that the app [`install`]s at startup. Lookups fall
+//! back to the English source before installation and for missing translations.
 //!
 //! Strings are marked with [`tr!`](crate::tr) and [`trn!`](crate::trn), which take the
-//! source text as a literal, so the extractor (`po/update.sh`) finds them. Placeholders follow
-//! Slint's `@tr`: `{}` in order, `{0}` by position (a translation may reorder them), `{n}` for
-//! a plural's count, `{{` and `}}` for braces.
+//! source text as a literal so the extractor (`po/update.sh`) finds them. Use `{}` for arguments
+//! in order or `{0}` by position so translations can reorder them. `{n}` gives a plural's
+//! count. `{{` and `}}` give literal braces.
 //!
 //! Any thread may look strings up: the selected language is one atomic index.
 
@@ -409,7 +407,7 @@ macro_rules! tr {
 }
 
 /// `trn!("{n} song" | "{n} songs" % count, args…)`: the plural form for `count` in the
-/// selected language, as Slint's `@tr` writes plurals; `{n}` is the count.
+/// selected language. `{n}` is the count.
 #[macro_export]
 macro_rules! trn {
     ($context:literal => $one:literal | $many:literal % $n:expr $(, $arg:expr)* $(,)?) => {{

@@ -1,0 +1,267 @@
+use std::sync::Arc;
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::controller::{PlayingFrom, QueueAction};
+use featherplay_controller::place::Place;
+use featherplay_core::model::Track;
+use featherplay_core::text::plain;
+use featherplay_ytm::ApiError;
+use rune::{El, GrowthSpec, col, row};
+
+use super::{Tab, band, origin, request, select, shelves};
+use crate::browse::{Action, rows};
+use crate::ui::{body, button, hit, muted, scroll, section, title};
+use crate::{Page, State};
+
+pub(super) fn page(s: &State, width: f32, gutter: f32, sheet: bool) -> El {
+    let t = &s.theme;
+    let home = &s.home;
+    let tab = &home.tab;
+    let (key, empty) = match tab {
+        Tab::Feed => ("home-feed", "Nothing on Home yet"),
+        Tab::Releases => ("home-releases", "No new releases right now"),
+        Tab::Charts => ("home-charts", "No charts for this country"),
+        Tab::Moods => ("home-moods", "No moods or genres right now"),
+        Tab::Mood(_) => ("home-mood", "No playlists here yet"),
+        Tab::History => ("home-history", "Songs you play show up here"),
+    };
+    let bleed = if *tab == Tab::Feed { gutter } else { 0. };
+    let underlap = crate::frosted::underlap(s);
+    let mut page = scroll(key).scroll_margin(underlap).pb(underlap).gap(14.);
+    if *tab == Tab::Feed {
+        page = page.w(width + bleed).pt(32.).pb(24. + underlap).gap(32.);
+    }
+    if *tab == Tab::History {
+        page = page.child(title(t, &s.tr("History"), 28.));
+    } else if *tab != Tab::Feed {
+        page = page.child(tabs(s, width));
+        if *tab == Tab::Charts
+            && let Some(picker) = super::charts::picker(s, width)
+        {
+            page = page.child(picker);
+        }
+    }
+
+    if *tab == Tab::Feed {
+        if let Some(top) = band::top(s, width) {
+            page = page.child(top.w(width));
+        }
+    } else if let Tab::Mood(mood) = tab {
+        page = page.child(title(t, &plain(&mood.title), 26.));
+    }
+
+    let has_content = match tab {
+        Tab::History => !home.history.tracks.is_empty(),
+        Tab::Moods => !home.moods.is_empty(),
+        _ => !home.shelves().is_empty(),
+    };
+    let loading = home.loading();
+    if loading && !home.appending && !has_content {
+        page = page.child(muted(t, &s.tr("Loading")));
+    } else if let Some(error) = &home.error
+        && !home.appending
+    {
+        page = page.child(failure(s, error));
+    } else if !has_content && !home.appending {
+        page = page.child(section(t, &s.tr(empty)));
+    }
+
+    match tab {
+        Tab::History if has_content => page.child(history(s, width)),
+        Tab::Moods => page.child(moods(s, width)),
+        _ => {
+            if has_content {
+                page = page.child(shelves::list(s, width, bleed, sheet));
+            }
+            if *tab == Tab::Feed && home.feed.more.is_some() && (home.appending || !loading) {
+                if loading {
+                    page = page.child(muted(t, &s.tr("Loading more of Home")));
+                } else if home.appending
+                    && let Some(error) = &home.error
+                {
+                    page = page.child(failure(s, error));
+                } else {
+                    let generation = home.generation;
+                    page = page.child(
+                        button(t, "home-more", &s.tr("More"), false)
+                            .self_center()
+                            .on_visible(move |s: &mut State, visible, _| {
+                                if visible && origin(s, generation).is_some() {
+                                    request(s, true);
+                                }
+                            })
+                            .on_press(|s: &mut State| request(s, true)),
+                    );
+                }
+            }
+            page
+        }
+    }
+}
+
+fn explore(s: &mut State, to: Tab) {
+    // Switching tabs replaces this history entry. A mood is a detail page.
+    if matches!(s.home.tab, Tab::Mood(_)) || matches!(to, Tab::Mood(_)) {
+        s.remember_page();
+    } else {
+        s.clear_forward();
+    }
+    s.wheel.stop();
+    select(s, to);
+}
+
+fn tabs(s: &State, width: f32) -> El {
+    let tabs = [
+        (Tab::Releases, "New releases", "tab-releases"),
+        (Tab::Charts, "Charts", "tab-charts"),
+        (Tab::Moods, "Moods & genres", "tab-moods"),
+    ];
+    let mut bar = col().gap(6.);
+    let compact = width < 420.;
+    for group in tabs.chunks(if compact { 2 } else { 3 }) {
+        let mut line = row().gap(6.);
+        for (tab, text, key) in group {
+            let selected =
+                s.home.tab == *tab || (*tab == Tab::Moods && matches!(s.home.tab, Tab::Mood(_)));
+            let mut item = button(&s.theme, key, &s.tr(text), selected);
+            if compact {
+                item = item.grow(1.).min_w(0.);
+            }
+            let tab = tab.clone();
+            line = line.child(item.on_press(move |s: &mut State| {
+                if tab == s.home.tab {
+                    request(s, false);
+                } else {
+                    explore(s, tab.clone());
+                }
+            }));
+        }
+        bar = bar.child(line);
+    }
+    bar
+}
+
+fn failure(s: &State, error: &ApiError) -> El {
+    let t = &s.theme;
+    let msg = match error {
+        ApiError::SignInRequired if s.page == Page::History => "Sign in to see your history",
+        ApiError::SignInRequired => "Sign in to see this.",
+        ApiError::AuthExpired => "Your session has ended. Sign in to see this.",
+        _ if s.home.appending => "More of Home didn’t load",
+        ApiError::Network(_) => {
+            "Can't reach the music service. Check the connection, then try again."
+        }
+        ApiError::Parse(_) => "The music service sent something unexpected.",
+        ApiError::NotFound => "This isn't available.",
+    };
+    let action = if matches!(error, ApiError::SignInRequired | ApiError::AuthExpired) {
+        button(t, "home-sign-in", &s.tr("Sign in"), true)
+            .on_press(|s: &mut State| s.navigate(Page::Account))
+    } else {
+        button(t, "home-retry", &s.tr("Try again"), true)
+            .on_press(|s: &mut State| request(s, s.home.appending))
+    };
+    col()
+        .gap(10.)
+        .py(12.)
+        .child(body(t, &s.tr(msg)).wrap())
+        .child(action.self_start())
+}
+
+fn moods(s: &State, width: f32) -> El {
+    let columns = ((width / 175.) as usize).max(1);
+    let mut grid = col().gap(12.);
+    for (i, group) in s.home.moods.iter().enumerate() {
+        grid = grid.child(section(&s.theme, &plain(&group.title)));
+        for (j, chunk) in group.moods.chunks(columns).enumerate() {
+            let mut line = row().gap(8.);
+            for (k, mood) in chunk.iter().enumerate() {
+                let index = j * columns + k;
+                let generation = s.home.generation;
+                let key = format!("mood-{i}-{index}");
+                line = line.child(
+                    hit(&s.theme, &key, &mood.title)
+                        .w(((width - 8. * (columns - 1) as f32) / columns as f32).floor())
+                        .shrink()
+                        .h(46.)
+                        .px(12.)
+                        .fill(s.theme.panel)
+                        .child(
+                            title(&s.theme, &plain(&mood.title), 14.)
+                                .help_when_truncated(&mood.title),
+                        )
+                        .on_press(move |s: &mut State| {
+                            if origin(s, generation).is_some()
+                                && let Some(mood) =
+                                    s.home.moods.get(i).and_then(|g| g.moods.get(index))
+                            {
+                                explore(s, Tab::Mood(mood.clone()));
+                            }
+                        }),
+                );
+            }
+            grid = grid.child(line);
+        }
+    }
+    grid
+}
+
+pub(crate) fn history_song(s: &State, generation: u64, i: usize) -> Option<(Arc<Source>, &Track)> {
+    Some((origin(s, generation)?, s.home.history.tracks.get(i)?))
+}
+
+pub(crate) fn activate_history(s: &mut State, generation: u64, i: usize, action: Action) {
+    let Some((source, track)) = history_song(s, generation, i) else {
+        return;
+    };
+    if matches!(action, Action::Menu) {
+        s.open_track_menu(track.clone(), source);
+    } else if matches!(action, Action::Cover) && rows::current(s, track) {
+        s.send(featherplay_controller::controller::Action::Toggle);
+    } else if s.following() {
+        crate::rooms::blocked_pick(s);
+    } else {
+        s.edit_queue(
+            QueueAction::PlayFrom {
+                tracks: s.home.history.tracks.clone(),
+                start: i,
+                radio: false,
+                from: PlayingFrom::on_page(s.tr("History"), Place::History),
+            },
+            source,
+        );
+    }
+}
+
+fn history(s: &State, width: f32) -> El {
+    let generation = s.home.generation;
+    col()
+        .key("history-songs")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            s.home.history.tracks.len(),
+            56.,
+            move |_: &State, i| format!("day-{generation}-{i}").into(),
+            move |s: &State, i| history_row(s, width, i, generation),
+        )
+        .virtual_rows_version(generation)
+        .virtual_overscan(0.75, 0.3)
+}
+
+fn history_row(s: &State, width: f32, i: usize, generation: u64) -> El {
+    let history = &s.home.history;
+    let Some(track) = history.tracks.get(i) else {
+        return col();
+    };
+    let mut block = col().w_full();
+    if let Some(day) = history.headings.get(&i) {
+        block = block.child(
+            row()
+                .h(56.)
+                .center_y()
+                .child(section(&s.theme, &plain(day))),
+        );
+    }
+    block.child(rows::Song::History(generation, i).view(s, track, width))
+}

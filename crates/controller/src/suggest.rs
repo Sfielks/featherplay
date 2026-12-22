@@ -45,8 +45,8 @@ pub enum Next {
     Wait,
 }
 
-/// The typing's requests and their answers: which to ask for when, which answer may show,
-/// and the last answers. No Slint in here: the tests drive it, the field runs its one timer.
+/// Decides when to request suggestions, which replies to show and which to cache.
+/// The caller runs the timer.
 #[derive(Default)]
 pub struct Suggester {
     /// Edits so far.
@@ -212,33 +212,24 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_field_asks_nothing() {
-        assert_eq!(Suggester::default().edited("   "), Next::Hide);
+    fn an_empty_field_or_a_link_asks_nothing() {
+        for text in ["   ", "https://youtu.be/Jb6gcoR266U"] {
+            assert_eq!(Suggester::default().edited(text), Next::Hide, "{text:?}");
+        }
     }
 
     #[test]
-    fn a_link_asks_nothing() {
-        let mut s = Suggester::default();
-        assert_eq!(s.edited("https://youtu.be/Jb6gcoR266U"), Next::Hide);
-    }
-
-    #[test]
-    fn a_stale_answer_is_kept_for_later() {
+    fn a_stale_answer_is_cached_without_replacing_the_newer_one() {
         let mut s = Suggester::default();
         let first = ask_of(s.edited("daf"));
         s.edited("daft");
         let second = ask_of(s.due());
-        s.answered(second, "daft", answer("daft"));
-        s.answered(first, "daf", answer("daf"));
+        assert_eq!(
+            s.answered(second, "daft", answer("daft")),
+            Some(answer("daft"))
+        );
+        assert_eq!(s.answered(first, "daf", answer("daf")), None);
         assert_eq!(s.edited("daf"), Next::Show(answer("daf")));
-    }
-
-    #[test]
-    fn an_answer_after_the_rows_closed_is_dropped() {
-        let mut s = Suggester::default();
-        let ask = ask_of(s.edited("daft"));
-        s.close();
-        assert_eq!(s.answered(ask, "daft", answer("daft")), None);
     }
 
     #[test]
@@ -269,7 +260,7 @@ mod tests {
 
     /// `text` typed a letter every `every` ms on a fake clock, the one timer run as the field
     /// runs it: each request's time from the first key, and its query.
-    fn requests(text: &str, every: u64) -> Vec<(u64, String)> {
+    fn check_requests(text: &str, every: u64, expected: &[(u64, &str)]) {
         let ms = |d: Duration| d.as_millis() as u64;
         let keys: Vec<(u64, &str)> = text
             .char_indices()
@@ -282,7 +273,7 @@ mod tests {
         loop {
             // A timer due at a key's time fires first.
             let fires = match (timer, keys.peek()) {
-                (None, None) => return asked,
+                (None, None) => break,
                 (Some(t), Some((k, _))) => t <= *k,
                 (timer, _) => timer.is_some(),
             };
@@ -303,44 +294,35 @@ mod tests {
                 Next::Show(_) | Next::Wait => {}
             }
         }
-    }
-
-    fn at(list: &[(u64, &str)]) -> Vec<(u64, String)> {
-        list.iter().map(|(t, q)| (*t, q.to_string())).collect()
+        let got: Vec<_> = asked.iter().map(|(t, q)| (*t, q.as_str())).collect();
+        assert_eq!(got, expected, "{text:?} every {every} ms");
     }
 
     #[test]
-    fn typing_asks_from_the_third_letter_then_at_most_every_interval() {
-        // A key every 120 ms: "daf" at 240 ms, then one request per 200 ms for the text by
-        // then ("daft " is "daft" again), the last 80 ms after the last key.
-        assert_eq!(
-            requests("daft punk", 120),
-            at(&[
+    fn typing_observes_the_pause_and_request_interval() {
+        check_requests("da", 120, &[(300, "da")]);
+        // From the third letter on, at most one request every 200 ms.
+        check_requests(
+            "daft punk",
+            120,
+            &[
                 (240, "daf"),
                 (440, "daft"),
                 (640, "daft p"),
                 (840, "daft pu"),
                 (1040, "daft punk"),
-            ])
+            ],
         );
-    }
-
-    #[test]
-    fn quick_typing_keeps_to_the_interval() {
-        assert_eq!(
-            requests("the weeknd", 60),
-            at(&[
+        check_requests(
+            "the weeknd",
+            60,
+            &[
                 (120, "the"),
                 (320, "the we"),
                 (520, "the weekn"),
                 (720, "the weeknd"),
-            ])
+            ],
         );
-    }
-
-    #[test]
-    fn two_letters_are_asked_for_once_the_typing_pauses() {
-        assert_eq!(requests("da", 120), at(&[(300, "da")]));
     }
 
     #[test]
@@ -362,29 +344,24 @@ mod tests {
     }
 
     #[test]
-    fn an_older_prefix_answer_shows_while_the_typing_goes_on() {
-        let mut s = Suggester::default();
-        let ask = ask_of(s.edited("daf"));
-        assert_eq!(s.edited("daft"), Next::Wait);
-        assert_eq!(s.answered(ask, "daf", answer("daf")), Some(answer("daf")));
-    }
-
-    #[test]
-    fn an_older_answer_never_replaces_a_newer_one() {
-        let mut s = Suggester::default();
-        let first = ask_of(s.edited("daf"));
-        s.edited("daft");
-        let second = ask_of(s.due());
-        assert!(s.answered(second, "daft", answer("daft")).is_some());
-        assert_eq!(s.answered(first, "daf", answer("daf")), None);
-    }
-
-    #[test]
-    fn an_answer_for_text_no_longer_typed_is_dropped() {
-        let mut s = Suggester::default();
-        let ask = ask_of(s.edited("daft"));
-        s.edited("daf");
-        assert_eq!(s.answered(ask, "daft", answer("daft")), None);
+    fn a_pending_answer_only_shows_if_the_query_is_still_a_visible_prefix() {
+        for (query, next, expected) in [
+            ("daf", Some("daft"), Some(answer("daf"))),
+            ("daft", Some("daf"), None),
+            ("daft", None, None),
+        ] {
+            let mut s = Suggester::default();
+            let ask = ask_of(s.edited(query));
+            match next {
+                Some(text) => assert_eq!(s.edited(text), Next::Wait, "{query} to {text}"),
+                None => s.close(),
+            }
+            assert_eq!(
+                s.answered(ask, query, answer(query)),
+                expected,
+                "{query} to {next:?}"
+            );
+        }
     }
 
     fn mixed() -> SearchSuggestions {

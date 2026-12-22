@@ -77,10 +77,12 @@ rpm_requires=("glibc >= $glibc")
 for so in $(readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do
     case $so in
     libc.so.6 | libm.so.6 | libpthread.so.0 | libdl.so.2 | librt.so.1 | ld-linux-*) continue ;;
+    # Rune loads display and font libraries at runtime. The package lists below
+    # also cover direct links from the platform crate.
+    libxkbcommon.so.0 | libxkbcommon-x11.so.0 | libxcb.so.1 | libwayland-client.so.0 | \
+        libX11.so.6 | libfontconfig.so.1 | libfreetype.so.6) continue ;;
     libgcc_s.so.1) deb=libgcc-s1 rpm=libgcc ;;
     libstdc++.so.6) deb=libstdc++6 rpm=libstdc++ ;;
-    libfontconfig.so.1) deb=libfontconfig1 rpm=fontconfig ;;
-    libfreetype.so.6) deb=libfreetype6 rpm=freetype ;;
     # Ubuntu 24.04 and Debian 13 renamed it for the 64-bit time_t move.
     libasound.so.2) deb="libasound2t64 | libasound2" rpm=alsa-lib ;;
     libdbus-1.so.3) deb=libdbus-1-3 rpm=dbus-libs ;;
@@ -92,9 +94,9 @@ done
 # What it loads for its window (libs.sh's run-time list), and the font for the
 # interface's symbols when nothing else has them.
 deb_depends+=(libx11-6 libx11-xcb1 libxcursor1 libxi6 libxcb1 libxkbcommon0 libxkbcommon-x11-0
-    libwayland-client0 fonts-dejavu-core hicolor-icon-theme)
+    libwayland-client0 libfontconfig1 libfreetype6 fonts-dejavu-core hicolor-icon-theme)
 rpm_requires+=(libX11 libX11-xcb libXcursor libXi libxcb libxkbcommon libxkbcommon-x11
-    libwayland-client dejavu-sans-fonts hicolor-icon-theme)
+    libwayland-client fontconfig freetype dejavu-sans-fonts hicolor-icon-theme)
 deb_recommends=(fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji ca-certificates xdg-utils)
 rpm_recommends=(google-noto-sans-cjk-fonts google-noto-color-emoji-fonts
     google-noto-sans-math-fonts google-noto-sans-symbols-fonts google-noto-sans-arabic-fonts

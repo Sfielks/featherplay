@@ -1,6 +1,6 @@
 //! Offline engine tests against `fixtures/tone-10s.m4a` (440 Hz sine, AAC in MP4).
-//! They open the real output device, so they play briefly at a low volume.
-//! Run with `RUSTFLAGS="--cfg ci"` to skip them on machines without one.
+//! Ignored by default. They open the real output device and one plays a quiet tone.
+//! Run with `cargo nextest run -p featherplay-audio --test it --run-ignored only -E 'test(/^engine_local::/)'`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,7 +66,7 @@ fn wait_for(
 }
 
 #[test]
-#[cfg_attr(ci, ignore = "needs an output device")]
+#[ignore = "needs an output device"]
 fn seek_moves_position() {
     let tmp = TestTmp::new();
     let engine = AudioEngine::new(None, &tmp.0).expect("engine");
@@ -94,7 +94,7 @@ fn seek_moves_position() {
 }
 
 #[test]
-#[cfg_attr(ci, ignore = "needs an output device")]
+#[ignore = "needs an output device"]
 fn unknown_device_falls_back_to_default() {
     let tmp = TestTmp::new();
     let engine = AudioEngine::new(Some("featherplay test: no such device"), &tmp.0)
@@ -133,7 +133,7 @@ fn resume_latency(engine: &AudioEngine, from: Duration) -> Duration {
 }
 
 #[test]
-#[cfg_attr(ci, ignore = "needs an output device")]
+#[ignore = "needs an output device"]
 fn pause_then_resume_plays_to_the_end() {
     let tmp = TestTmp::new();
     let engine = AudioEngine::new(None, &tmp.0).expect("engine");
@@ -166,7 +166,7 @@ fn pause_then_resume_plays_to_the_end() {
 }
 
 #[test]
-#[cfg_attr(ci, ignore = "needs an output device")]
+#[ignore = "needs an output device"]
 fn seek_and_device_change_while_paused_then_resume() {
     let tmp = TestTmp::new();
     let engine = AudioEngine::new(None, &tmp.0).expect("engine");
@@ -179,6 +179,27 @@ fn seek_and_device_change_while_paused_then_resume() {
     });
     engine.pause();
     std::thread::sleep(STREAM_STOPPED);
+    #[cfg(windows)]
+    {
+        use featherplay_platform::perf::{process_sample, thread_name};
+
+        // Some devices signal every 10 ms even after Stop. The worker must wait
+        // for commands and device changes without running on every audio period.
+        let output = || {
+            process_sample()
+                .expect("process sample")
+                .threads
+                .into_iter()
+                .find(|t| thread_name(t.id) == "cpal_wasapi_out")
+                .expect("WASAPI output thread")
+        };
+        let before = output();
+        std::thread::sleep(Duration::from_millis(300));
+        let after = output();
+        assert_eq!(before.id, after.id);
+        let wakes = after.switches.saturating_sub(before.switches);
+        assert!(wakes < 10, "{wakes} wakeups while the output was stopped");
+    }
     engine.seek(Duration::from_secs(8));
     // Reopens the (default) device; the new stream stays stopped until `play()`.
     engine.set_device(Some("featherplay test: no such device"));

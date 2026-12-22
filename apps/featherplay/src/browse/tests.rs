@@ -1,0 +1,938 @@
+use super::*;
+use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+use featherplay_controller::link;
+use featherplay_core::model::{TrackId, VideoType};
+use featherplay_ytm::EntryId;
+
+fn recordings() -> Source {
+    Source::Fixtures(Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap()))
+}
+
+#[cfg(feature = "probe")]
+#[track_caller]
+pub(super) fn wait_for(
+    rt: &mut rune::Runtime<State>,
+    what: &str,
+    ready: impl Fn(&rune::Runtime<State>) -> bool,
+) {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready(rt) {
+        assert!(
+            !rt.state.quit && Instant::now() < deadline,
+            "waiting for {what} on {:?}",
+            rt.state.page
+        );
+        std::thread::park_timeout(Duration::from_millis(5));
+        rt.frame(0.005);
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn two_line_titles_keep_a_long_first_word_inside_their_column() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    // The short second word fits on its own. Checking only the last line
+    // would leave the first word running across the rest of the page.
+    let title = format!("{} Mix", "W".repeat(80));
+    for page in ["still-home", "album"] {
+        let mut s = crate::probe::start(page, true).unwrap();
+        s.settings.zoom = 150;
+        if page == "still-home" {
+            let track = s.player.as_mut().unwrap().current.as_mut().unwrap();
+            track.title.clone_from(&title);
+        } else {
+            s.browse.content.title.clone_from(&title);
+        }
+        let mut rt = crate::shell::app(s).headless_runtime((860., 900.), Env::new(true, 1.));
+        rt.frame(0.);
+        let heading = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.wrap && e.text.as_deref() == Some(title.as_str()))
+            .expect("full title on the two-line heading");
+        assert!(heading.text_cut, "{page} should elide the title");
+        let [width, _] = heading.text_size.unwrap();
+        assert!(width <= heading.rect[2] + 1., "{page} text width {width}");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_refused_removal_restores_the_selected_occurrence_without_a_network_read() {
+    use featherplay_controller::controller::{
+        Action, PendingRemovalState, PlaylistAction, PlaylistEvent, UiEvent,
+    };
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    use std::time::Duration;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let Rows::Playlist(list) = &mut s.browse.content.groups[0].rows else {
+        panic!("expected the editable demo playlist");
+    };
+    list.tracks[1] = list.tracks[0].clone();
+    list.added = (0..list.tracks.len() as u64).map(Some).collect();
+    let before = list.clone();
+    let revision = s.browse.order.revision;
+    crate::playlists::pick(&mut s, 1, revision, rune::Mods::NONE);
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    assert!(crate::playlists::selected(&rt.state, 1));
+    rt.click("playlist-tools");
+    assert!(
+        rt.find("playlist-remove").is_some(),
+        "missing removal action for selected duplicate"
+    );
+    // Fixture writes always succeed. Capture the real request and deliver
+    // the controller's pending and failed events for that same operation.
+    let mut actions = rt.state.transport.capture_actions();
+    rt.click("playlist-remove");
+    rt.state.transport.restore_actions();
+    let Ok(Action::PlaylistFrom(
+        PlaylistAction::Remove {
+            id,
+            playlist: target,
+            items,
+        },
+        source,
+    )) = actions.try_recv()
+    else {
+        panic!("Remove did not submit the selected occurrence");
+    };
+    let s = &mut rt.state;
+    assert!(s.transport.catalog.accepts_write(&source));
+    assert_eq!(target, before.summary.id);
+    assert_eq!(items.len(), 1);
+    assert_eq!(Some(&items[0].entry), before.entries[1].as_ref());
+    s.transport
+        .catalog
+        .removing(id, &target, vec![items[0].entry.clone()]);
+    s.event(UiEvent::Playlist(PlaylistEvent::PendingRemoval(Some(
+        PendingRemovalState {
+            id,
+            playlist: target.clone(),
+            count: 1,
+            hold: Duration::from_secs(30),
+        },
+    ))));
+    let mut left = before.clone();
+    left.tracks.remove(1);
+    left.entries.remove(1);
+    left.added.remove(1);
+    assert_eq!(playlist(s), Some(left.as_ref()));
+    assert!(
+        !crate::playlists::selected(s, 1),
+        "selection moved to the next song"
+    );
+    s.event(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
+    s.transport.catalog.removal_back(id);
+    s.event(UiEvent::Playlist(PlaylistEvent::RemovalFinished {
+        id,
+        playlist: target,
+        items,
+        error: Some(ApiError::Network("offline".into())),
+    }));
+    assert!(s.browse.task.is_none(), "rollback must work while offline");
+    assert_eq!(playlist(s), Some(before.as_ref()));
+    let expected = s
+        .tr("{} Check the connection, then try again.")
+        .replace("{}", &s.tr("Couldn't remove the songs."));
+    assert_eq!(s.toast.as_ref().map(|(text, _)| text), Some(&expected));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn active_library_tab_refresh_keeps_the_scrolled_list() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    // The recorded catalogue has enough liked songs to scroll.
+    let s = crate::probe::start("recorded-playlist", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|s, _| library(s));
+    wait_for(&mut rt, "liked songs", |rt| {
+        perf_ready(&rt.state) == Ok(true)
+    });
+    rt.frame(0.25);
+    let key = |s: &State| format!("browse-{}", s.browse.visit);
+    let offset = |rt: &rune::Runtime<State>| rt.scroll_offset_f64(&key(&rt.state)).unwrap().1;
+    rt.update(|s, tx| tx.scroll_to_instant(key(s), 0., 240.));
+    rt.frame(0.25);
+    let before = offset(&rt);
+    assert!(before > 0.);
+    let generation = rt.state.browse.generation;
+    let rows = rt.state.browse.content.groups[0].rows.len();
+
+    rt.click("library-liked");
+    assert_ne!(rt.state.browse.generation, generation);
+    assert_eq!(rt.state.browse.content.groups[0].rows.len(), rows);
+    assert_eq!(offset(&rt), before, "the refresh moved the list");
+    wait_for(&mut rt, "fresh liked songs", |rt| {
+        perf_ready(&rt.state) == Ok(true)
+    });
+    rt.frame(0.25);
+    assert_eq!(offset(&rt), before, "the fresh result moved the list");
+
+    rt.click("library-songs");
+    wait_for(&mut rt, "songs", |rt| perf_ready(&rt.state) == Ok(true));
+    rt.frame(0.25);
+    assert_eq!(offset(&rt), 0., "another tab should start at the top");
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn library_refresh_ignores_late_errors_and_only_clears_rows_on_auth_failure() {
+    let mut s = crate::probe::start("library", true).unwrap();
+    let rows = s.browse.content.groups[0].rows.len();
+    let source = s.source();
+    // Deliver errors before draining the fixture replies from the UI queue.
+    refresh(&mut s);
+    let stale = s.browse.generation;
+    refresh(&mut s);
+    let current = s.browse.generation;
+    let expired = || Update::End(Err(ApiError::AuthExpired));
+    receive(&mut s, stale, source.clone(), expired());
+    assert!(s.browse.error.is_none() && s.browse.task.is_some());
+
+    let offline = Update::End(Err(ApiError::Network("offline".into())));
+    receive(&mut s, current, source.clone(), offline);
+    assert!(matches!(s.browse.error, Some(ApiError::Network(_))));
+    assert_eq!(s.browse.content.groups[0].rows.len(), rows);
+
+    refresh(&mut s);
+    assert!(s.browse.error.is_none());
+    let retry = s.browse.generation;
+    receive(&mut s, retry, source, expired());
+    assert!(matches!(s.browse.error, Some(ApiError::AuthExpired)));
+    assert!(s.browse.content.groups.is_empty());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playlist_removal_and_undo_keep_the_viewport_and_refresh_row_actions() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("long-playlist", true).unwrap();
+    s.browse
+        .edit_order(|p| {
+            p.entries = (0..p.tracks.len())
+                .map(|i| Some(EntryId(i.to_string())))
+                .collect();
+            p.added.clear();
+            Some(())
+        })
+        .unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|s, tx| tx.scroll_to_instant(format!("browse-{}", s.browse.visit), 0., 5600.));
+    rt.frame(0.25);
+    let row = "playlist-pick-100";
+    let (_, y) = rt.find(row).expect("row 100 visible");
+    for undo in [false, true] {
+        let old = Pick {
+            generation: rt.state.browse.generation,
+            revision: rt.state.browse.order.revision,
+            group: 0,
+            index: 100,
+        };
+        rt.update(|s, _| {
+            if undo {
+                assert!(s.browse.restore_removal(1));
+            } else {
+                s.browse.remove_picked(1, &[100]);
+            }
+        });
+        rt.frame(0.);
+        rt.frame(0.25);
+        assert_eq!(rt.find(row).map(|p| p.1), Some(y), "undo={undo}");
+        assert!(!rt.state.browse.current(old));
+        let entry = if undo { "100" } else { "101" };
+        assert_eq!(
+            playlist(&rt.state).unwrap().entries[100],
+            Some(EntryId(entry.into()))
+        );
+        rt.click(row);
+        assert!(crate::playlists::selected(&rt.state, 100));
+        rt.frame(0.25);
+        let (_, actions) = rt.find("picked-next").expect("actions follow the viewport");
+        assert!((actions - (900. - 98. - 16. - 24.)).abs() < 1.);
+        rt.update(|_, tx| tx.focus("picked-next", true));
+        rt.key(rune::Key::Left.into());
+        rt.key(rune::Key::Text(" ".into()).into());
+        rt.frame(0.);
+        assert!(!crate::playlists::selected(&rt.state, 100));
+        assert_eq!(rt.find(row).unwrap().1, y);
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playlist_gaps_ease_out_for_surviving_rows_and_snap_under_reduced_motion() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::System;
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(false);
+    rt.frame(0.);
+    rt.frame(0.25);
+    let y = |rt: &rune::Runtime<State>, i| rt.find(&format!("playlist-pick-{i}")).unwrap().1;
+    let before = y(&rt, 1);
+    let after = y(&rt, 2);
+    rt.update(|s, _| s.browse.remove_picked(1, &[1]));
+    rt.frame(0.);
+    assert_eq!(y(&rt, 1), after);
+    rt.frame(0.075);
+    assert!((y(&rt, 1) - before - (after - before) / 8.).abs() < 0.1);
+    rt.frame(0.08);
+    assert_eq!(y(&rt, 1), before);
+    rt.update(|s, _| assert!(s.browse.restore_removal(1)));
+    rt.frame(0.);
+    assert_eq!(y(&rt, 1), before);
+    assert_eq!(y(&rt, 2), before);
+    rt.frame(0.075);
+    assert!((y(&rt, 2) - after + (after - before) / 8.).abs() < 0.1);
+    rt.frame(0.08);
+    assert_eq!(y(&rt, 2), after);
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.update(|s, _| s.browse.remove_picked(2, &[1]));
+    rt.frame(0.);
+    assert_eq!(y(&rt, 1), before);
+    assert!(rt.state.browse.order.gap.is_none());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn undo_after_sorting_restores_the_original_entries_and_view_order() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("playlist", true).unwrap();
+    let original = playlist(&s).unwrap().clone();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    rt.click("playlist-pick-1");
+    assert!(
+        crate::playlists::selected(&rt.state, 1),
+        "the row click did not select the second entry"
+    );
+    rt.click("browse-sort");
+    rt.click("order-Title");
+    let order = playlist_order(&rt.state).unwrap().to_vec();
+    assert!(crate::playlists::selected(&rt.state, 1));
+    rt.click("playlist-tools");
+    assert!(rt.find("playlist-up").is_none() && rt.find("playlist-down").is_none());
+    rt.key(rune::Key::Escape.into());
+    rt.set_viewport((860., 680.), 1.);
+    rt.update(|s, _| s.settings.zoom = 150);
+    rt.frame(0.);
+    rt.frame(0.25);
+    let ([x, _, w, _], _) = rt.presented("picked-remove").unwrap();
+    assert!(x > 0. && w == 40. && x + w < 860. / 1.5);
+    rt.click("picked-remove");
+    wait_for(&mut rt, "Undo", |rt| rt.find("playlist-undo").is_some());
+    let mut expected = original.entries.clone();
+    expected.remove(1);
+    assert_eq!(playlist(&rt.state).unwrap().entries, expected);
+    let (_, undo_y) = rt.find("playlist-undo").unwrap();
+    assert!(
+        undo_y > 680. / 1.5 - 180.,
+        "Undo belongs in the notice above playback"
+    );
+    rt.click("playlist-undo");
+    wait_for(&mut rt, "restored entries", |rt| {
+        rt.find("playlist-undo").is_none() && playlist(&rt.state) == Some(&original)
+    });
+    assert_eq!(playlist(&rt.state), Some(&original));
+    assert_eq!(playlist_order(&rt.state), Some(order.as_slice()));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn filtering_podcasts_opens_the_matching_read_only_show_and_plays_its_episodes() {
+    use featherplay_controller::controller::Action;
+    use rune::{Env, Key, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("library", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    rt.click("library-podcasts");
+    wait_for(&mut rt, "podcasts", |rt| perf_ready(&rt.state).unwrap());
+    rt.click("browse-find");
+    let query = Key::Text("group".into());
+    rt.key(query.clone().into());
+    rt.key_up(query.into());
+    rt.frame(1. / 60.);
+    assert_eq!(playlist_order(&rt.state), Some([2].as_slice()));
+    rt.focus_by_role_in("page-content", "button", "THE GROUP CHAT PODCAST SEASON 4");
+    rt.key(Key::Enter.into());
+    rt.key_up(Key::Enter.into());
+    rt.frame(1. / 60.);
+    wait_for(&mut rt, "show", |rt| perf_ready(&rt.state).unwrap());
+    rt.frame(0.25);
+    let show = PlaylistId("MPSPPLLIpuogIsAZQ".into());
+    assert_eq!(rt.state.browse.content.list_id(), Some(&show));
+    assert!(rt.find("browse-track-0-0").is_some());
+    for key in [
+        "playlist-tools",
+        "playlist-pick-0",
+        "browse-shuffle",
+        "browse-like-0-0",
+    ] {
+        assert!(rt.find(key).is_none(), "unexpected podcast control {key}");
+    }
+    let mut actions = rt.state.transport.capture_actions();
+    rt.click("browse-play-0");
+    rt.state.transport.restore_actions();
+    let Ok(Action::QueueFrom(
+        QueueAction::PlayFrom {
+            tracks,
+            start: 0,
+            radio: false,
+            from,
+        },
+        ..,
+    )) = actions.try_recv()
+    else {
+        panic!("Play should start the show in episode order");
+    };
+    assert_eq!(from.page, Some(Place::Playlist(show)));
+    assert_eq!(
+        tracks,
+        rt.state.browse.content.groups[0].rows.tracks().unwrap()
+    );
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn confirmed_delete_returns_to_playlists_and_back_skips_both_forms_of_the_id() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("library", true).unwrap();
+    s.browse.tab = Tab::Playlists;
+    open(
+        &mut s,
+        Detail::Playlist(PlaylistId("VLdemo-quiet-hours".into())),
+    );
+    open(
+        &mut s,
+        Detail::Playlist(PlaylistId("demo-quiet-hours".into())),
+    );
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_for(&mut rt, "playlist", |rt| perf_ready(&rt.state).unwrap());
+    rt.frame(0.25);
+    rt.click("playlist-tools");
+    assert!(rt.find("playlist-rename").is_some());
+    rt.click("playlist-delete");
+    assert_eq!(rt.state.page, Page::List, "Delete skipped confirmation");
+    rt.click("playlist-delete-confirm");
+    wait_for(&mut rt, "delete result", |rt| {
+        rt.state.page != Page::List || rt.state.toast.is_some()
+    });
+    assert_eq!(rt.state.page, Page::Library);
+    assert!(rt.state.browse.tab == Tab::Playlists);
+    assert!(
+        !rt.state.can_forward(),
+        "Forward would reopen the deleted playlist"
+    );
+    rt.state.back();
+    assert_eq!(rt.state.page, Page::Home, "Back reopened a deleted visit");
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_late_delete_prunes_both_stacks_without_leaving_an_unrelated_page() {
+    let mut s = crate::probe::start("library", true).unwrap();
+    let id = PlaylistId("demo-quiet-hours".into());
+    open(&mut s, Detail::Playlist(id.clone()));
+    let other = PlaylistId("demo-road-trip".into());
+    open(&mut s, Detail::Playlist(other.clone()));
+    open(
+        &mut s,
+        Detail::Playlist(PlaylistId("VLdemo-quiet-hours".into())),
+    );
+    s.navigate(Page::Settings);
+    s.back();
+    s.back();
+    s.playlist_deleted(&id);
+    assert!(showing_place(&s, &Place::Playlist(other.clone())));
+    s.forward();
+    assert_eq!(s.page, Page::Settings);
+    s.back();
+    assert!(showing_place(&s, &Place::Playlist(other)));
+    s.back();
+    assert_eq!(s.page, Page::Library);
+}
+
+#[cfg(feature = "probe")]
+fn settle_detail(s: &mut State) {
+    use std::time::{Duration, Instant};
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !perf_ready(s).unwrap() {
+        assert!(!s.quit && Instant::now() < deadline);
+        std::thread::park_timeout(Duration::from_millis(2));
+        s.drain();
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn back_and_forward_reuse_completed_detail_reads_only() {
+    use featherplay_controller::controller::UiEvent;
+    use featherplay_core::model::LikeStatus;
+
+    let mut s = crate::probe::start("recorded-playlist", true).unwrap();
+    let f = s.transport.catalog.fixtures().unwrap();
+    let album = Detail::Album(AlbumId("MPREb_left".into()));
+    let mix = PlaylistId("RDTMAK5uy_FIXTURE_MIX_100000000000000000000".into());
+    let reads = || (f.reads("album"), f.reads("playlist_mix"));
+    let (a, m) = reads();
+    open(&mut s, album.clone());
+    settle_detail(&mut s);
+    let first = s.browse_song(0, 0).unwrap();
+    let rating = if first.like == LikeStatus::Like {
+        LikeStatus::Indifferent
+    } else {
+        LikeStatus::Like
+    };
+    let first = first.id.clone();
+    let original = s.browse.source.clone().unwrap();
+    open(&mut s, Detail::Playlist(mix));
+    settle_detail(&mut s);
+    assert_eq!(reads(), (a + 1, m + 2));
+    s.event(UiEvent::RatingResult(first, Some(rating)));
+    s.back();
+    settle_detail(&mut s);
+    assert_eq!(reads(), (a + 1, m + 2), "Back refetched the album");
+    assert!(!Arc::ptr_eq(&original, s.browse.source.as_ref().unwrap()));
+    assert_eq!(s.browse_song(0, 0).unwrap().like, rating);
+    s.forward();
+    settle_detail(&mut s);
+    assert_eq!(playlist(&s).unwrap().tracks.len(), 8);
+    assert_eq!(reads(), (a + 1, m + 2), "Forward refetched the mix");
+    open(&mut s, album);
+    settle_detail(&mut s);
+    assert_eq!(reads(), (a + 2, m + 2), "a new visit needs a fresh read");
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("recorded-playlist", true).unwrap();
+    let f = s.transport.catalog.fixtures().unwrap();
+    let mut card = playlist(&s).unwrap().summary.clone();
+    card.title = "Fixture mix".into();
+    card.id = PlaylistId("RDTMAK5uy_FIXTURE_MIX_100000000000000000000".into());
+    s.navigate_with(Page::Library, |b| b.tab = Tab::Playlists);
+    settle_detail(&mut s);
+    s.browse.content = Content::single(Rows::Cards(vec![HomeItem::Playlist(card)]));
+    s.browse.reorder();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    let [x, y, w, h] = rt
+        .find_by_role_in("page-content", "button", "Fixture mix")
+        .unwrap()
+        .rect;
+    let (x, y) = (x + w / 2., y + h / 2.);
+    let before = f.reads("playlist_mix");
+    for dx in [-18., -6., 6., 18.] {
+        rt.pointer_move(x + dx, y);
+        rt.frame(0.06);
+    }
+    assert_eq!(f.reads("playlist_mix"), before, "the pointer was moving");
+    rt.frame(0.16);
+    wait_for(&mut rt, "first page on hover", |_| {
+        f.reads("playlist_mix") > before
+    });
+    assert_eq!(f.reads("playlist_mix"), before + 1);
+    rt.pointer_down(x + 18., y);
+    rt.pointer_up(x + 18., y);
+    rt.frame(0.);
+    wait_for(&mut rt, "whole mix", |rt| {
+        rt.state.page == Page::List && perf_ready(&rt.state).unwrap()
+    });
+    assert_eq!(playlist(&rt.state).unwrap().tracks.len(), 8);
+    assert_eq!(f.reads("playlist_mix"), before + 2);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_playlist_change_invalidates_history_even_with_the_other_id_prefix() {
+    use featherplay_controller::controller::{PlaylistEvent, UiEvent};
+
+    let mut s = crate::probe::start("recorded-playlist", true).unwrap();
+    let f = s.transport.catalog.fixtures().unwrap();
+    let id = playlist(&s).unwrap().summary.id.clone();
+    let bare = featherplay_ytm::convert::bare_playlist_id(&id.0);
+    let alias = if bare == id.0 {
+        format!("VL{bare}")
+    } else {
+        bare.to_owned()
+    };
+    s.navigate(Page::Settings);
+    let before = f.reads("playlist");
+    s.event(UiEvent::Playlist(PlaylistEvent::RemovalFinished {
+        id: 1,
+        playlist: PlaylistId(alias),
+        items: vec![],
+        error: None,
+    }));
+    s.back();
+    settle_detail(&mut s);
+    assert_eq!(playlist(&s).unwrap().summary.id, id);
+    assert_eq!(f.reads("playlist"), before + 1);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn changing_filters_reuses_results_and_back_restores_the_prior_query() {
+    let mut s = crate::probe::start("search", true).unwrap();
+    let first = s.browse.generation;
+    let tracks = s.browse.content.groups[0].rows.len();
+    assert!(tracks > 0);
+    select_filter(&mut s, SearchFilter::Albums);
+    assert!(s.browse.task.is_some());
+    select_filter(&mut s, SearchFilter::Songs);
+    assert!(s.browse.task.is_none());
+    assert_ne!(s.browse.generation, first);
+    assert_eq!(s.browse.content.groups[0].rows.len(), tracks);
+    select_filter(&mut s, SearchFilter::Albums);
+    search(&mut s, "another artist".into());
+    assert!(s.browse.search_tabs.is_empty());
+    s.back();
+    assert_eq!(
+        s.browse.search,
+        Some(("music".into(), SearchFilter::Albums))
+    );
+    s.forward();
+    assert_eq!(query(&s), Some("another artist"));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn history_ignores_repeated_liked_songs() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("home", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.click("liked-songs");
+    assert!(showing_liked(&rt.state));
+    let visit = rt.state.browse.visit;
+    rt.click("liked-songs");
+    assert_eq!(rt.state.browse.visit, visit);
+    rt.state.back();
+    assert_eq!(rt.state.page, Page::Home);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn history_replacing_the_library_tab_discards_forward() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("library", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.click("library-albums");
+    wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state).unwrap());
+    rt.update(|s, _| open(s, Detail::Album(AlbumId("album".into()))));
+    assert_eq!(rt.state.page, Page::List);
+    rt.update(|s, _| s.back());
+    wait_for(&mut rt, "albums again", |rt| perf_ready(&rt.state).unwrap());
+    assert!(rt.state.browse.tab == Tab::Albums && rt.state.can_forward());
+    rt.click("library-songs");
+    assert!(rt.state.browse.tab == Tab::Songs);
+    rt.state.forward();
+    assert_eq!(rt.state.page, Page::Library);
+    rt.state.back();
+    assert_eq!(rt.state.page, Page::Home);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn history_artist_releases_keep_the_selected_kind() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("recorded-playlist", true).unwrap();
+    open(&mut s, Detail::Artist(ArtistId("artist".into())));
+    settle_detail(&mut s);
+    assert_eq!(s.browse.content.title, "Daft Punk");
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 2600.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    rt.click("browse-more-1");
+    wait_for(&mut rt, "albums", |rt| perf_ready(&rt.state).unwrap());
+    assert_eq!(rt.state.browse.content.groups[0].rows.len(), 11);
+    assert_eq!(rt.state.browse.content.release_sorts().len(), 4);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Album · 2023"))
+    );
+    let singles = |rt: &mut rune::Runtime<State>| {
+        wait_for(rt, "singles", |rt| perf_ready(&rt.state).unwrap());
+        rt.frame(0.25);
+        let (_, y) = rt.find("release-1").expect("Singles & EPs chip");
+        assert_eq!(
+            rt.elements()
+                .iter()
+                .filter(|e| e.path.contains("page-content") && e.rect[1] + e.rect[3] < y)
+                .filter_map(|e| e.text.as_deref())
+                .find(|label| matches!(*label, "Albums" | "Singles & EPs")),
+            Some("Singles & EPs"),
+            "release heading above the chips"
+        );
+    };
+    rt.click("release-1");
+    singles(&mut rt);
+    rt.click("release-3");
+    singles(&mut rt);
+    let Some(Detail::Releases(d)) = &rt.state.browse.detail else {
+        panic!("sort left discography");
+    };
+    assert!(d.sort.is_some());
+    rt.update(|s, _| s.navigate(Page::Settings));
+    rt.update(|s, _| s.back());
+    singles(&mut rt);
+    assert!(rt.state.can_forward());
+    rt.click("release-0");
+    assert!(!rt.state.can_forward());
+    rt.update(|s, _| s.back());
+    wait_for(&mut rt, "artist", |rt| perf_ready(&rt.state).unwrap());
+    assert!(matches!(rt.state.browse.detail, Some(Detail::Artist(_))));
+    rt.click("browse-more-2");
+    singles(&mut rt);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn history_restores_the_original_search_tab_and_nested_detail() {
+    let mut s = crate::probe::start("search", true).unwrap();
+    let album = AlbumId("first-album".into());
+    let artist = ArtistId("first-artist".into());
+    open(&mut s, Detail::Artist(artist.clone()));
+    open(&mut s, Detail::Album(album.clone()));
+    library(&mut s);
+    open(&mut s, Detail::Album(AlbumId("second-album".into())));
+    s.browse.tab = Tab::Artists;
+    s.back();
+    assert_eq!(s.page, Page::Library);
+    assert!(s.browse.tab == Tab::Liked);
+    s.back();
+    assert!(matches!(s.browse.detail.as_ref(), Some(Detail::Album(id)) if id == &album));
+    s.back();
+    assert!(matches!(s.browse.detail.as_ref(), Some(Detail::Artist(id)) if id == &artist));
+    s.back();
+    assert_eq!(query(&s), Some("music"));
+    s.forward();
+    assert!(matches!(s.browse.detail.as_ref(), Some(Detail::Artist(id)) if id == &artist));
+    s.navigate(Page::Settings);
+    s.forward();
+    assert_eq!(
+        s.page,
+        Page::Settings,
+        "a new visit must discard the forward stack"
+    );
+}
+
+#[test]
+fn old_press_cannot_target_a_replacement_at_the_same_position() {
+    let mut browse = Browse::default();
+    let pick = Pick {
+        generation: browse.generation,
+        revision: browse.order.revision,
+        group: 0,
+        index: 0,
+    };
+    assert!(browse.current(pick));
+    browse.reorder();
+    assert!(!browse.current(pick));
+    let fresh = Pick {
+        revision: browse.order.revision,
+        ..pick
+    };
+    assert!(browse.current(fresh));
+    browse.finish_visit();
+    assert!(!browse.current(fresh));
+}
+
+#[tokio::test]
+async fn mix_streams_in_order_and_missing_metadata_never_retargets_an_edit() {
+    let source = recordings();
+    let mut list = Content::default();
+    let mut counts = Vec::new();
+    let id = PlaylistId("RDTMAK5uy_FIXTURE_MIX_100000000000000000000".into());
+    fetch(
+        &source,
+        Request::List(Detail::Playlist(id)),
+        None,
+        |update| {
+            match update {
+                Update::Part(PlaylistPart::First(first)) => list = Content::playlist(first),
+                Update::Part(PlaylistPart::More {
+                    tracks,
+                    entries,
+                    added,
+                }) => list.append(tracks, entries, added),
+                _ => panic!("expected playlist page"),
+            }
+            counts.push(list.groups[0].rows.len());
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts, [5, 8, 8]);
+    let first = list.groups[0].rows.tracks().unwrap()[0].clone();
+    let token = EntryId("repeat".into());
+    list.append(vec![first.clone()], vec![], vec![]);
+    list.append(vec![first], vec![Some(token.clone())], vec![Some(12)]);
+    let Rows::Playlist(p) = &list.groups[0].rows else {
+        panic!()
+    };
+    assert_eq!(p.tracks[0].id, p.tracks[9].id);
+    assert_eq!(p.entries[8], None);
+    assert_eq!(p.entries[9], Some(token));
+    assert_eq!(p.added[9], Some(12));
+    let mut order = Order {
+        sort: PlaylistSort::DateAdded,
+        ..Order::default()
+    };
+    order.rebuild(&list);
+    assert_eq!(order.index(0), Some(9));
+}
+
+#[tokio::test]
+async fn podcast_tab_keeps_automatic_feeds_and_show_on_short_refresh() {
+    let source = recordings();
+    let mut full = data::load(&source, Request::Library(Tab::Podcasts))
+        .await
+        .unwrap();
+    let mut short = data::load(&source, Request::Library(Tab::Podcasts))
+        .await
+        .unwrap();
+    short.partial = true;
+    let Rows::Cards(cards) = &mut short.groups[0].rows else {
+        panic!()
+    };
+    cards.truncate(1);
+    full.replace(short);
+    assert!(full.partial);
+    let Rows::Cards(cards) = &full.groups[0].rows else {
+        panic!()
+    };
+    let ids = cards
+        .iter()
+        .map(|item| match item {
+            HomeItem::Playlist(p) => p.id.0.as_str(),
+            _ => panic!("expected a podcast"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["RDPN", "SE", "MPSPPLLIpuogIsAZQ"]);
+    for direction in [SortDirection::Ascending, SortDirection::Descending] {
+        let rows = &full.groups[0].rows;
+        assert_eq!(rows.visible("", PlaylistSort::Title, direction), [0, 1, 2]);
+        assert_eq!(
+            rows.visible(data::card_name(&cards[1]), PlaylistSort::Title, direction),
+            [1]
+        );
+    }
+    let mut show = None;
+    fetch(
+        &source,
+        Request::List(Detail::Playlist(PlaylistId(ids[2].into()))),
+        None,
+        |update| {
+            if let Update::Part(PlaylistPart::First(p)) = update {
+                show = Some(Content::playlist(p));
+            }
+        },
+    )
+    .await
+    .unwrap();
+    let show = show.unwrap();
+    assert!(show.podcast);
+    let tracks = show.groups[0].rows.tracks().unwrap();
+    assert!(!tracks.is_empty());
+    assert!(tracks.iter().all(|t| t.video_type == VideoType::Episode));
+}
+
+#[tokio::test]
+async fn canonical_link_fetches_one_track_without_a_text_search() {
+    let source = recordings();
+    let id = TrackId("K0HSD_i2DvA".into());
+    let request = Request::Search(link::track_link(&id), SearchFilter::Songs);
+    let result = data::load(&source, request).await.unwrap();
+    let tracks = result.groups[0].rows.tracks().unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0].id, id);
+    let Source::Fixtures(set) = source else {
+        panic!()
+    };
+    assert_eq!(set.reads("search_songs"), 0);
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn pending_removal_between_playlist_pages_filters_both_without_losing_the_read() {
+    use featherplay_controller::controller::{PendingRemovalState, PlaylistEvent, UiEvent};
+
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut list = playlist(&s).unwrap().clone();
+    list.tracks[1] = list.tracks[0].clone();
+    let mut expected = list.clone();
+    let removed = [2, 1].map(|i| {
+        expected.tracks.remove(i);
+        expected.entries.remove(i).unwrap()
+    });
+    expected.pages = 2;
+    let rest = PlaylistPart::More {
+        tracks: list.tracks.split_off(2),
+        entries: list.entries.split_off(2),
+        added: vec![],
+    };
+
+    // Deliver both pages and the controller acknowledgement in a fixed order
+    // before draining any fixture callbacks.
+    refresh(&mut s);
+    let generation = s.browse.generation;
+    let source = playlist_source(&s).unwrap();
+    let part = |s: &mut State, part| receive(s, generation, source.clone(), Update::Part(part));
+    part(&mut s, PlaylistPart::First(Box::new(list)));
+    let id = 42;
+    s.transport
+        .catalog
+        .removing(id, &expected.summary.id, removed.into());
+    s.event(UiEvent::Playlist(PlaylistEvent::PendingRemoval(Some(
+        PendingRemovalState {
+            id,
+            playlist: expected.summary.id.clone(),
+            count: 2,
+            hold: std::time::Duration::from_secs(30),
+        },
+    ))));
+    part(&mut s, rest);
+    receive(&mut s, generation, source, Update::End(Ok(())));
+    assert_eq!(playlist(&s), Some(&expected));
+}

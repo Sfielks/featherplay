@@ -4,7 +4,7 @@
 //! about two of them. A measurement, run by hand in release on an otherwise quiet machine:
 //!
 //! ```text
-//! RUSTFLAGS="--cfg ci" cargo nextest run -p featherplay-audio --lib --release \
+//! cargo nextest run -p featherplay-audio --lib --release \
 //!     -E 'test(dsp::cost::)' --run-ignored only --no-capture
 //! ```
 

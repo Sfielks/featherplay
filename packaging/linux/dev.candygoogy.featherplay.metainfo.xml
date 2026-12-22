@@ -15,7 +15,7 @@
   <description>
     <p>
       featherplay plays your YouTube Music library, playlists, search results and radio from
-      one native program. It's written in Rust and drawn with Slint, so no web browser runs
+      one native program. It's written in Rust and drawn with Rune, so no web browser runs
       behind the window and nothing plays but the audio.
     </p>
     <p>It keeps what people use most in a desktop player:</p>

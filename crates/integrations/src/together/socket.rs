@@ -12,12 +12,12 @@ use std::time::Duration;
 use base64::Engine;
 use reqwest::Url;
 use reqwest::header::{CONNECTION, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, UPGRADE};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::{ClientMsg, PROTOCOL, RelayMsg, RoomCode, read_message};
-use crate::local_api::ws::accept_key;
+use crate::websocket::{self, CLOSE, CONTINUATION, Frame, PING, PONG, Peer, TEXT, accept_key};
 
 /// The largest message read from the relay: its own are well under 8 KiB.
 pub const MAX_MESSAGE: usize = 64 * 1024;
@@ -29,13 +29,6 @@ pub const SILENCE: Duration = Duration::from_secs(75);
 const CONNECT: Duration = Duration::from_secs(10);
 /// The most of a refusal's or a peek's body read: the relay's are a few dozen bytes.
 const MAX_BODY: usize = 16 * 1024;
-
-const CONTINUATION: u8 = 0x0;
-const TEXT: u8 = 0x1;
-const BINARY: u8 = 0x2;
-const CLOSE: u8 = 0x8;
-const PING: u8 = 0x9;
-const PONG: u8 = 0xA;
 
 /// Normal closure.
 const NORMAL: u16 = 1000;
@@ -356,18 +349,7 @@ fn write_client_frame(out: &mut Vec<u8>, opcode: u8, payload: &[u8]) {
 fn write_masked_frame(out: &mut Vec<u8>, opcode: u8, payload: &[u8], mask: [u8; 4]) {
     out.clear();
     out.reserve(payload.len() + 14);
-    out.push(0x80 | opcode);
-    match payload.len() {
-        n @ 0..=125 => out.push(0x80 | n as u8),
-        n @ 126..=0xFFFF => {
-            out.push(0x80 | 126);
-            out.extend_from_slice(&(n as u16).to_be_bytes());
-        }
-        n => {
-            out.push(0x80 | 127);
-            out.extend_from_slice(&(n as u64).to_be_bytes());
-        }
-    }
+    websocket::header(out, opcode, payload.len(), true);
     out.extend_from_slice(&mask);
     out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
 }
@@ -379,70 +361,8 @@ fn masked_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
     out
 }
 
-#[derive(Debug, PartialEq)]
-pub(crate) struct Frame {
-    fin: bool,
-    opcode: u8,
-    payload: Vec<u8>,
-}
-
-/// Reads one relay frame: unmasked, as RFC 6455 requires of a server, with a payload of
-/// `MAX_MESSAGE` at most.
-pub(crate) async fn read_frame<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<Frame> {
-    read_any_frame(rd, false).await
-}
-
-/// Reads one frame, `masked` as a client's must be or unmasked as a server's.
-async fn read_any_frame<R: AsyncRead + Unpin>(rd: &mut R, masked: bool) -> io::Result<Frame> {
-    let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
-    let mut head = [0u8; 2];
-    rd.read_exact(&mut head).await?;
-    let (fin, opcode) = (head[0] & 0x80 != 0, head[0] & 0x0F);
-    if head[0] & 0x70 != 0 {
-        return Err(bad("reserved bits"));
-    }
-    if (head[1] & 0x80 != 0) != masked {
-        return Err(bad(if masked {
-            "an unmasked client frame"
-        } else {
-            "a masked server frame"
-        }));
-    }
-    let len = match head[1] & 0x7F {
-        126 => {
-            let mut b = [0u8; 2];
-            rd.read_exact(&mut b).await?;
-            u64::from(u16::from_be_bytes(b))
-        }
-        127 => {
-            let mut b = [0u8; 8];
-            rd.read_exact(&mut b).await?;
-            u64::from_be_bytes(b)
-        }
-        n => u64::from(n),
-    };
-    match opcode {
-        CONTINUATION | TEXT | BINARY if len <= MAX_MESSAGE as u64 => {}
-        CLOSE | PING | PONG if len <= 125 && fin => {}
-        _ => return Err(bad("a frame featherplay doesn't take")),
-    }
-    let mut mask = [0u8; 4];
-    if masked {
-        rd.read_exact(&mut mask).await?;
-    }
-    let mut payload = vec![0u8; len as usize];
-    rd.read_exact(&mut payload).await?;
-    if masked {
-        payload
-            .iter_mut()
-            .enumerate()
-            .for_each(|(i, b)| *b ^= mask[i % 4]);
-    }
-    Ok(Frame {
-        fin,
-        opcode,
-        payload,
-    })
+async fn read_frame<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<Frame> {
+    websocket::read_frame(rd, Peer::Server, MAX_MESSAGE).await
 }
 
 /// The relay's side of a socket, for tests that stand in for the relay (feature
@@ -458,19 +378,19 @@ pub mod relay_side {
 
     /// A text frame, as the relay sends one.
     pub fn text(msg: &str) -> Vec<u8> {
-        crate::local_api::ws::frame(TEXT, msg.as_bytes())
+        crate::websocket::frame(TEXT, msg.as_bytes())
     }
 
     /// A normal close, as the relay sends one.
     pub fn close() -> Vec<u8> {
-        crate::local_api::ws::frame(CLOSE, &NORMAL.to_be_bytes())
+        crate::websocket::frame(CLOSE, &NORMAL.to_be_bytes())
     }
 
     /// A client's next text (its own `ping` included); `None` once it closes. Its pings and
     /// pongs are skipped.
     pub async fn read_text<R: AsyncRead + Unpin>(rd: &mut R) -> io::Result<Option<String>> {
         loop {
-            let f = read_any_frame(rd, true).await?;
+            let f = websocket::read_frame(rd, Peer::Client, MAX_MESSAGE).await?;
             match f.opcode {
                 TEXT => return Ok(Some(String::from_utf8_lossy(&f.payload).into_owned())),
                 CLOSE => return Ok(None),
@@ -551,9 +471,10 @@ async fn read_loop<R: AsyncRead + Unpin>(mut rd: R, out: mpsc::Sender<In>) -> St
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use tokio::io::AsyncReadExt;
 
     use super::*;
-    use crate::local_api::ws::frame;
+    use crate::websocket::frame;
 
     fn read_from(bytes: &[u8]) -> io::Result<Frame> {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -725,18 +646,36 @@ mod tests {
             .build()
             .expect("a runtime");
         let bytes = masked_frame(TEXT, b"hello", [9, 8, 7, 6]);
-        let f = rt.block_on(read_any_frame(&mut &bytes[..], true)).unwrap();
+        let f = rt
+            .block_on(websocket::read_frame(
+                &mut &bytes[..],
+                Peer::Client,
+                MAX_MESSAGE,
+            ))
+            .unwrap();
         assert_eq!((f.opcode, f.payload), (TEXT, b"hello".to_vec()));
         let plain = frame(TEXT, b"x");
-        assert!(rt.block_on(read_any_frame(&mut &plain[..], true)).is_err());
+        assert!(
+            rt.block_on(websocket::read_frame(
+                &mut &plain[..],
+                Peer::Client,
+                MAX_MESSAGE
+            ))
+            .is_err()
+        );
     }
 
     #[test]
     fn a_masked_or_huge_frame_is_refused() {
         assert!(read_from(&masked_frame(TEXT, b"x", [1, 1, 1, 1])).is_err());
         let mut huge = vec![0x81, 127];
-        huge.extend_from_slice(&(MAX_MESSAGE as u64 + 1).to_be_bytes());
-        assert!(read_from(&huge).is_err());
+        huge.extend_from_slice(&65_537u64.to_be_bytes());
+        assert_eq!(
+            read_from(&huge).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let limit = frame(TEXT, &vec![0; 65_536]);
+        assert_eq!(read_from(&limit).unwrap().payload.len(), 65_536);
     }
 
     proptest! {

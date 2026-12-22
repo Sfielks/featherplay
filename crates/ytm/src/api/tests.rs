@@ -250,6 +250,10 @@ async fn a_visitor_is_asked_to_sign_in_for_the_account_without_a_request() {
         guest.library_playlists().await,
         Err(ApiError::SignInRequired)
     );
+    assert_eq!(
+        guest.library_podcasts().await,
+        Err(ApiError::SignInRequired)
+    );
     assert_eq!(guest.history().await, Err(ApiError::SignInRequired));
     assert_eq!(
         guest.playlist(&PlaylistId("LM".into())).await.map(drop),
@@ -358,17 +362,29 @@ async fn no_page_is_asked_for_once_the_reader_has_stopped() {
     assert_eq!(follow_mix(true).await, ["page 5", "1 pages"]);
 }
 
-/// Liked songs' later pages are the account's own, as its first page is: an account read,
-/// so a guest is told to sign in without a request (a catalogue read would send one).
+/// A guest can't read automatic lists, including their continuation pages.
 #[tokio::test]
-async fn liked_songs_pages_after_the_first_are_account_reads() {
-    let (_, rest) =
-        convert::playlist_first(&mix_pages()[0], &PlaylistId("VLLM".into())).expect("first page");
+async fn automatic_playlists_require_the_account_on_every_page() {
     let guest = YtMusic::guest().unwrap();
-    let read = guest
-        .playlist_rest(rest.expect("more pages"), |_| ControlFlow::Continue(()))
-        .await;
-    assert_eq!(read, Err(ApiError::SignInRequired));
+    let pages = mix_pages();
+    for name in ["VLLM", "RDPN", "VLSE"] {
+        let id = PlaylistId(name.into());
+        assert_eq!(
+            guest.playlist_first(&id).await.map(drop),
+            Err(ApiError::SignInRequired)
+        );
+        let (_, rest) = convert::playlist_first(&pages[0], &id).expect("first page");
+        let read = guest
+            .playlist_rest(rest.expect("more pages"), |_| ControlFlow::Continue(()))
+            .await;
+        assert_eq!(read, Err(ApiError::SignInRequired));
+    }
+    // The existing playlist path makes the same single read as the pinned query.
+    let feed = playlist_query(&PlaylistId("RDPN".into()));
+    assert_eq!(
+        feed.header(),
+        ytmapi_rs::query::GetNewEpisodesQuery.header()
+    );
 }
 
 /// A move goes as the web player sends a dragged song: `ACTION_MOVE_VIDEO_BEFORE` with the

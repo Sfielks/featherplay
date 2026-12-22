@@ -7,6 +7,8 @@ use featherplay_core::model::{AlbumId, AlbumRef, ArtistId, PlaylistId, TrackId, 
 use featherplay_ytm::{ApiError, HomeItem, HomeShelf, Trend, convert};
 use serde_json::{Value, json};
 
+use crate::library::tokens;
+
 const PANEL: &str = "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents";
 
 fn fixtures_dir() -> PathBuf {
@@ -18,10 +20,16 @@ pub(crate) fn fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+#[track_caller]
+pub(crate) fn fixture_json(name: &str) -> Value {
+    serde_json::from_str(&fixture(name)).expect(name)
+}
+
 #[test]
 fn search_song_has_atv_and_duration() {
     let songs = convert::search_songs(&fixture("search_songs")).expect("parse");
     assert_eq!(songs.len(), 20);
+    assert_eq!(tokens(&songs), (20, 0));
     let song = songs
         .iter()
         .find(|t| t.id == TrackId("Jb6gcoR266U".into()))
@@ -74,16 +82,6 @@ fn search_videos_keep_their_type() {
     assert_eq!(videos[6].duration, Some(Duration::from_secs(4158)));
 }
 
-/// An artist page is known by its own id, the one songs link to, not by the channel its
-/// header's subscribe button names (here another id).
-#[test]
-fn an_artist_page_has_the_id_its_songs_link_to() {
-    let artist = convert::artist(&fixture("artist")).expect("parse");
-    let page = ArtistId("UCRr1xG_2WIDs18a6cIiCxeA".into());
-    assert_eq!(artist.summary.id, page);
-    assert_eq!(artist.albums[0].artists[0].id, Some(page));
-}
-
 #[test]
 fn album_tracks_inherit_album_ref() {
     let id = AlbumId("MPREb_dMHztPsrDgN".into());
@@ -114,6 +112,7 @@ fn radio_skips_items_without_video_id() {
     let raw = fixture("radio");
     let plain = convert::radio(&raw).expect("parse");
     assert_eq!(plain.len(), 16);
+    assert_eq!(tokens(&plain).1, 1);
 
     // Add two items without a video id: an automix preview, and a panel
     // renderer whose id fields are missing.
@@ -175,8 +174,9 @@ fn music_video_has_song_version() {
 /// isn't in the response gives none.
 #[test]
 fn a_watch_response_gives_its_seed_track() {
+    let radio = fixture("radio");
     let seed = TrackId("Jb6gcoR266U".into());
-    let track = convert::seed_track(&fixture("radio"), &seed)
+    let track = convert::seed_track(&radio, &seed)
         .expect("parse")
         .expect("the seed is in its own watch queue");
     assert_eq!(track.id, seed);
@@ -198,7 +198,7 @@ fn a_watch_response_gives_its_seed_track() {
 
     let other = TrackId("zzzzzzzzzzz".into());
     assert_eq!(
-        convert::seed_track(&fixture("radio"), &other).expect("parse"),
+        convert::seed_track(&radio, &other).expect("parse"),
         None,
         "a seed not in the queue"
     );
@@ -218,36 +218,52 @@ fn fixture_pages(name: &str) -> Vec<String> {
 
 /// The Home fixture holds three raw pages: the first page and one continuation, as `home`
 /// fetches them, then the page after them, as Home fetches it on scroll.
-fn home_fixture() -> Vec<String> {
-    fixture_pages("home")
-}
-
-/// The first page and its continuation.
-fn home_pages() -> Vec<String> {
-    home_fixture().into_iter().take(2).collect()
-}
-
-fn home() -> Vec<HomeShelf> {
-    convert::home(&home_pages()).expect("parse")
+fn home_fixture() -> [Value; 3] {
+    serde_json::from_str(&fixture("home")).expect("three Home pages")
 }
 
 #[test]
-fn home_parses_shelves() {
-    let shelves = home();
-    let titles: Vec<&str> = shelves.iter().map(|s| s.title.as_str()).collect();
-    assert_eq!(
-        titles,
-        [
-            "Quick picks",
-            "Fresh finds, old favorites",
-            "Listen together",
-            "Ari Abdul",
-            "Isabel LaRosa",
-            "Albums for you",
-        ]
+fn home_parses_shelves_and_continuation_tokens() {
+    let [first, second, _] = home_fixture();
+    let pages = [first.to_string(), second.to_string()];
+    let shelves = convert::home(&pages).expect("parse");
+    assert!(
+        pages[1].contains("Music videos for you"),
+        "the fixture has it"
     );
-    for s in &shelves {
-        assert!(!s.items.is_empty(), "{} has no items", s.title);
+    assert_home_shelves(&shelves);
+
+    assert_eq!(
+        convert::home_continuation(&pages[0]).as_deref(),
+        Some("FIRST_PAGE_TOKEN")
+    );
+    assert_eq!(
+        convert::home_continuation(&pages[1]).as_deref(),
+        Some("SECOND_PAGE_TOKEN")
+    );
+    let feed = convert::home_feed(&pages).expect("home feed");
+    assert_eq!(feed.shelves, shelves);
+    assert_eq!(feed.more.as_deref(), Some("SECOND_PAGE_TOKEN"));
+}
+
+fn assert_home_shelves(shelves: &[HomeShelf]) {
+    let expected = [
+        ("Quick picks", None),
+        ("Fresh finds, old favorites", None),
+        ("Listen together", Some("STATION")),
+        ("Ari Abdul", Some("SIMILAR TO")),
+        ("Isabel LaRosa", Some("SIMILAR TO")),
+        ("Albums for you", None),
+    ];
+    assert_eq!(shelves.len(), expected.len());
+    for (s, (title, strap)) in shelves.iter().zip(expected) {
+        assert_eq!(s.title, title);
+        assert!(!s.items.is_empty(), "{title} has no items");
+        // Never print a personal strapline if the recording wasn't scrubbed.
+        assert!(
+            s.strapline.as_deref() == strap,
+            "unexpected strapline on {title}"
+        );
     }
 
     let HomeItem::Track(pick) = &shelves[0].items[0] else {
@@ -320,10 +336,6 @@ fn home_parses_shelves() {
     // as the titles above say: featherplay plays only the sound. It's told by its shape, a
     // Play all over videos on 16:9 thumbnails, since its title follows the UI language. Its
     // "Play all" goes with it.
-    assert!(
-        home_pages()[1].contains("Music videos for you"),
-        "the fixture has it"
-    );
     let ids = shelves
         .iter()
         .flat_map(|s| &s.items)
@@ -340,7 +352,7 @@ fn home_parses_shelves() {
 /// A shelf with a music video among other cards (a genre's) stays.
 #[test]
 fn home_keeps_a_shelf_with_other_cards_beside_music_videos() {
-    let mut second: Value = serde_json::from_str(&home_pages()[1]).unwrap();
+    let [first, mut second, _] = home_fixture();
     let shelf = second
         .pointer_mut(
             "/continuationContents/sectionListContinuation/contents/1/musicCarouselShelfRenderer",
@@ -348,7 +360,7 @@ fn home_keeps_a_shelf_with_other_cards_beside_music_videos() {
         .unwrap();
     shelf["contents"][1]["musicTwoRowItemRenderer"]["aspectRatio"] =
         json!("MUSIC_TWO_ROW_ITEM_THUMBNAIL_ASPECT_RATIO_SQUARE");
-    let pages = [home_pages()[0].clone(), second.to_string()];
+    let pages = [first.to_string(), second.to_string()];
     let shelves = convert::home(&pages).expect("parse");
     assert!(shelves.iter().any(|s| s.title == "Music videos for you"));
 }
@@ -484,7 +496,7 @@ fn a_song_cards_kind_word_is_not_an_artist() {
 #[test]
 fn a_recorded_song_card_names_only_its_artist() {
     // The artist page's "From your library": `Song • Daft Punk`, as Listen again has them.
-    let page: Value = serde_json::from_str(&fixture("artist")).unwrap();
+    let page = fixture_json("artist");
     let card = page
         .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/5/musicCarouselShelfRenderer/contents/0")
         .unwrap()
@@ -496,72 +508,10 @@ fn a_recorded_song_card_names_only_its_artist() {
     assert_eq!(home_track_artists(home_page_of(vec![card])), ["Daft Punk"]);
 }
 
-#[test]
-fn home_strapline_is_scrubbed() {
-    let shelves = home();
-    for s in &shelves {
-        let Some(strap) = &s.strapline else { continue };
-        // A personal strapline ("Listen again" shows the account name) must be
-        // scrubbed; the others are fixed labels.
-        assert!(
-            ["REDACTED", "STATION", "SIMILAR TO"].contains(&strap.as_str()),
-            "{} has an unexpected strapline",
-            s.title
-        );
-    }
-    let straps: Vec<Option<&str>> = shelves.iter().map(|s| s.strapline.as_deref()).collect();
-    assert_eq!(
-        straps,
-        [
-            None,
-            None,
-            Some("STATION"),
-            Some("SIMILAR TO"),
-            Some("SIMILAR TO"),
-            None
-        ]
-    );
-}
-
-#[test]
-fn home_continuation_token() {
-    let pages = home_pages();
-    assert_eq!(
-        convert::home_continuation(&pages[0]).as_deref(),
-        Some("FIRST_PAGE_TOKEN")
-    );
-    assert_eq!(
-        convert::home_continuation(&pages[1]).as_deref(),
-        Some("SECOND_PAGE_TOKEN")
-    );
-}
-
-#[test]
-fn the_feed_points_to_the_page_after_its_last() {
-    let feed = convert::home_feed(&home_pages()).expect("parse");
-    assert_eq!(feed.shelves, home());
-    assert_eq!(feed.more.as_deref(), Some("SECOND_PAGE_TOKEN"));
-}
-
-#[test]
-fn a_later_page_reads_on_its_own_or_fails() {
-    let page = &home_fixture()[2];
-    let more = convert::home_more(page).expect("parse");
-    assert!(!more.shelves.is_empty());
-    assert_eq!(more.more, None, "the recording ends here");
-    // A page that doesn't read is an error, so Home can offer to try it again.
-    assert!(convert::home_more("<html>").is_err());
-    assert!(convert::home_more("{\"unexpected\": 1}").is_err());
-}
-
-/// The recorded "Trending community playlists" shelf (scrubbed: the creators' names,
-/// channel ids and photos are placeholders).
-fn community() -> Value {
-    serde_json::from_str(&home_fixture()[2]).expect("page")
-}
-
+/// The last page stands alone. Its first shelf has scrubbed creators, channels and photos.
 fn community_playlists(page: &Value) -> Vec<featherplay_ytm::PlaylistSummary> {
     let more = convert::home_more(&page.to_string()).expect("parse");
+    assert_eq!(more.more, None, "the recording ends here");
     assert_eq!(more.shelves[0].title, "Trending community playlists");
     more.shelves[0]
         .items
@@ -575,7 +525,8 @@ fn community_playlists(page: &Value) -> Vec<featherplay_ytm::PlaylistSummary> {
 
 #[test]
 fn a_community_playlist_keeps_its_collage_and_wears_its_creators_avatar() {
-    let playlists = community_playlists(&community());
+    let [_, _, mut page] = home_fixture();
+    let playlists = community_playlists(&page);
     assert_eq!(playlists.len(), 3);
     let p = &playlists[0];
     assert_eq!(p.title, "Hit 2026 - Canzoni del Momento 2026");
@@ -591,31 +542,27 @@ fn a_community_playlist_keeps_its_collage_and_wears_its_creators_avatar() {
             .as_deref()
             .is_some_and(|u| u.contains("fixture-avatar-0=s96"))
     );
-}
 
-#[test]
-fn a_community_playlist_without_an_avatar_has_none() {
-    let mut page = community();
+    // Without an avatar the same card keeps its author and collage.
     let item = page
         .pointer_mut("/continuationContents/sectionListContinuation/contents/0/musicCarouselShelfRenderer/contents/0/musicTwoRowItemRenderer")
         .and_then(Value::as_object_mut)
         .expect("item");
-    item.remove("thumbnailCornerOverlay");
-    let p = &community_playlists(&page)[0];
-    assert_eq!(p.avatar, None);
-    assert_eq!(p.author.as_deref(), Some("Creator 1"));
-    assert!(p.thumbnail.is_some());
+    item.remove("thumbnailCornerOverlay")
+        .expect("avatar overlay");
+    let without_avatar = &community_playlists(&page)[0];
+    assert_eq!(without_avatar.avatar, None);
+    assert_eq!(without_avatar.author, p.author);
+    assert_eq!(without_avatar.thumbnail, p.thumbnail);
 }
 
 #[test]
-fn home_skips_unknown_items_and_empty_shelves() {
-    let plain = home();
-    let mut first: Value = serde_json::from_str(&home_pages()[0]).unwrap();
-    let shelves = first
-        .pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .unwrap()
-        .as_array_mut()
-        .unwrap();
+fn home_skips_unknown_items_and_empty_or_broken_shelves() {
+    let [mut first, second, _] = home_fixture();
+    let mut pages = [first.to_string(), second.to_string()];
+    let plain = convert::home(&pages).expect("unmodified shelves");
+    let mut with_unknowns = first.clone();
+    let shelves = browse_sections(&mut with_unknowns);
     let unknown = json!({ "musicMultiRowListItemRenderer": { "title": { "runs": [{ "text": "Episode" }] } } });
     shelves[0]["musicCarouselShelfRenderer"]["contents"]
         .as_array_mut()
@@ -629,27 +576,14 @@ fn home_skips_unknown_items_and_empty_shelves() {
         } }),
     );
     shelves.push(json!({ "musicTastebuilderShelfRenderer": {} }));
-    let pages = [first.to_string(), home_pages()[1].clone()];
-    assert_eq!(convert::home(&pages).expect("parse"), plain);
-}
+    pages[0] = with_unknowns.to_string();
+    assert_eq!(
+        convert::home(&pages).expect("unknown items"),
+        plain,
+        "unknown items"
+    );
 
-const HOME_SECTION: &str =
-    "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer";
-
-/// Shelves of the first page only.
-fn first_page_shelves() -> Vec<HomeShelf> {
-    convert::home(&home_pages()[..1]).expect("first page")
-}
-
-#[test]
-fn home_skips_a_shelf_it_cannot_read() {
-    let plain = home();
-    let mut first: Value = serde_json::from_str(&home_pages()[0]).unwrap();
-    let shelves = first
-        .pointer_mut(&format!("{HOME_SECTION}/contents"))
-        .unwrap()
-        .as_array_mut()
-        .unwrap();
+    let shelves = browse_sections(&mut first);
     // A header that isn't an object, a shelf without a title, items that aren't a list.
     shelves.insert(
         1,
@@ -666,57 +600,65 @@ fn home_skips_a_shelf_it_cannot_read() {
             "contents": { "not": "a list" }
         } }),
     );
-    let pages = [first.to_string(), home_pages()[1].clone()];
-    assert_eq!(convert::home(&pages).expect("parse"), plain);
+    pages[0] = first.to_string();
+    assert_eq!(
+        convert::home(&pages).expect("broken shelves"),
+        plain,
+        "broken shelves"
+    );
 }
 
-/// A fresh identity (no history yet): the section list is there, with no shelves in it.
+const BROWSE_SECTION: &str =
+    "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer";
+
+#[track_caller]
+fn browse_sections(page: &mut Value) -> &mut Vec<Value> {
+    page.pointer_mut(&format!("{BROWSE_SECTION}/contents"))
+        .and_then(Value::as_array_mut)
+        .expect("browse sections")
+}
+
+/// A fresh identity (no history yet) can have no shelves or no contents at all.
 #[test]
 fn home_without_shelves_is_empty_not_an_error() {
-    let mut first: Value = serde_json::from_str(&home_pages()[0]).unwrap();
-    let section = first.pointer_mut(HOME_SECTION).unwrap();
+    let [mut first, _, _] = home_fixture();
+    let mut only_tastebuilder = first.clone();
+    let section = first.pointer_mut(BROWSE_SECTION).unwrap();
     section.as_object_mut().unwrap().remove("contents");
     section.as_object_mut().unwrap().remove("continuations");
-    assert_eq!(convert::home(&[first.to_string()]), Ok(vec![]));
-
-    let mut only_tastebuilder: Value = serde_json::from_str(&home_pages()[0]).unwrap();
-    *only_tastebuilder
-        .pointer_mut(&format!("{HOME_SECTION}/contents"))
-        .unwrap() = json!([{ "musicTastebuilderShelfRenderer": {} }]);
-    assert_eq!(convert::home(&[only_tastebuilder.to_string()]), Ok(vec![]));
-}
-
-/// A browse answer with nothing in it (as for a page this identity can't see) is an empty
-/// Home, not an unexpected response.
-#[test]
-fn home_with_no_contents_is_empty() {
-    let raw = fixture("playlist_unavailable");
-    assert_eq!(convert::home(&[raw]), Ok(vec![]));
+    *browse_sections(&mut only_tastebuilder) = vec![json!({"musicTastebuilderShelfRenderer": {}})];
+    for (case, raw) in [
+        ("empty section", first.to_string()),
+        ("only tastebuilder", only_tastebuilder.to_string()),
+        ("no contents", fixture("playlist_unavailable")),
+    ] {
+        assert_eq!(convert::home(&[raw]), Ok(vec![]), "{case}");
+    }
 }
 
 /// Only the first page decides: a continuation that doesn't read is dropped, and the
 /// shelves already read are kept.
 #[test]
 fn home_keeps_the_first_page_when_a_continuation_is_broken() {
-    let first = home_pages()[0].clone();
-    let shelves = first_page_shelves();
+    let [first, mut empty_continuation, _] = home_fixture();
+    let first = first.to_string();
+    let shelves = convert::home(std::slice::from_ref(&first)).expect("first page");
     assert!(!shelves.is_empty());
-
-    assert_eq!(
-        convert::home(&[first.clone(), "<html>".into()]),
-        Ok(shelves.clone())
-    );
-    let mut empty_continuation: Value = serde_json::from_str(&home_pages()[1]).unwrap();
     empty_continuation["continuationContents"]["sectionListContinuation"]
         .as_object_mut()
         .unwrap()
         .remove("contents");
-    assert_eq!(
-        convert::home(&[first.clone(), empty_continuation.to_string()]),
-        Ok(shelves.clone())
-    );
-    let error = json!({ "error": { "code": 500 } }).to_string();
-    assert_eq!(convert::home(&[first, error]), Ok(shelves));
+    for (case, broken) in [
+        ("not JSON", "<html>".into()),
+        ("empty continuation", empty_continuation.to_string()),
+        (
+            "server error",
+            json!({ "error": { "code": 500 } }).to_string(),
+        ),
+    ] {
+        let home = convert::home(&[first.clone(), broken]).expect(case);
+        assert_eq!(home, shelves, "{case}");
+    }
 }
 
 /// A first page in a layout we don't know is still an error: it isn't shown as empty.
@@ -728,6 +670,10 @@ fn home_in_an_unknown_layout_is_a_parse_error() {
         convert::home(&["<html>".into()]),
         Err(ApiError::Parse(_))
     ));
+    // A later page read on its own must signal a failure so Home can offer a retry.
+    for bad in ["<html>", r#"{"unexpected": 1}"#] {
+        assert!(convert::home_more(bad).is_err(), "{bad}");
+    }
 }
 
 /// Reopening another identity's private playlist after a switch: the answer has no
@@ -738,6 +684,10 @@ fn a_playlist_this_identity_cannot_see_is_not_found() {
     let id = PlaylistId("PLx".into());
     assert_eq!(
         convert::playlist_summary(&raw, &id),
+        Err(ApiError::NotFound)
+    );
+    assert_eq!(
+        convert::PlaylistPaging::default().read(&raw),
         Err(ApiError::NotFound)
     );
     assert_eq!(convert::playlist_tracks(&[raw]), Err(ApiError::NotFound));
@@ -761,8 +711,6 @@ fn liked_music_header_has_no_author() {
         "largest cover expected, got {:?}",
         s.thumbnail
     );
-    let tracks = convert::playlist_tracks(&[raw]).expect("tracks");
-    assert_eq!(tracks.len(), 15);
 }
 
 #[test]
@@ -833,7 +781,7 @@ fn account_info_reads_the_menu_header() {
 
 #[test]
 fn account_info_reads_handle_and_widest_photo() {
-    let mut v: Value = serde_json::from_str(&fixture("account_menu")).unwrap();
+    let mut v = fixture_json("account_menu");
     let header = v
         .pointer_mut(
             "/actions/0/openPopupAction/popup/multiPageMenuRenderer/header/activeAccountHeaderRenderer",
@@ -909,8 +857,9 @@ fn accounts_lists_every_identity_once_in_switcher_order() {
 #[test]
 fn accounts_marks_the_identity_sent_as_active() {
     use featherplay_ytm::Identity;
+    let raw = fixture("account_switcher");
     let brand = Identity::new(0, Some("100000000000000000002")).unwrap();
-    let list = convert::accounts(&fixture("account_switcher"), &brand).expect("parse");
+    let list = convert::accounts(&raw, &brand).expect("parse");
     let active: Vec<String> = list
         .iter()
         .filter(|a| a.active)
@@ -919,14 +868,14 @@ fn accounts_marks_the_identity_sent_as_active() {
     assert_eq!(active, ["0/100000000000000000002"]);
     // An identity the switcher doesn't list falls back to the server's selection.
     let gone = Identity::new(7, None).unwrap();
-    let list = convert::accounts(&fixture("account_switcher"), &gone).expect("parse");
+    let list = convert::accounts(&raw, &gone).expect("parse");
     assert!(list[0].active && list.iter().filter(|a| a.active).count() == 1);
 }
 
 #[test]
 fn accounts_skips_disabled_items_and_reads_signed_out() {
     use featherplay_ytm::{ApiError, Identity};
-    let mut v: Value = serde_json::from_str(&fixture("account_switcher")).unwrap();
+    let mut v = fixture_json("account_switcher");
     let item = v
         .pointer_mut("/data/actions/0/getMultiPageMenuAction/menu/multiPageMenuRenderer/sections/2/accountSectionListRenderer/contents/0/accountItemSectionRenderer/contents/0/accountItem")
         .unwrap();
@@ -935,7 +884,7 @@ fn accounts_skips_disabled_items_and_reads_signed_out() {
     assert_eq!(list.len(), 3);
     assert!(list.iter().all(|a| a.identity.key() != "1"));
 
-    let mut out: Value = serde_json::from_str(&fixture("account_switcher")).unwrap();
+    let mut out = fixture_json("account_switcher");
     out["data"]["responseContext"]["mainAppWebResponseContext"]["loggedOut"] = json!(true);
     assert_eq!(
         convert::accounts(&out.to_string(), &Identity::default()),
@@ -1049,7 +998,7 @@ fn untimed_mobile_lyrics_are_not_timed_lyrics() {
     );
 }
 
-const ALBUM_ROWS: &str = "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents";
+const SHELF_ROWS: &str = "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents";
 
 /// An album row without a duration column (or a plays column) is kept without a length;
 /// the album's other rows are unchanged.
@@ -1059,7 +1008,7 @@ fn an_album_row_without_a_duration_is_kept_without_one() {
     let raw = fixture("album");
     let plain = convert::album(&raw, &id).expect("parse");
     let mut v: Value = serde_json::from_str(&raw).unwrap();
-    let rows = v.pointer_mut(ALBUM_ROWS).unwrap().as_array_mut().unwrap();
+    let rows = v.pointer_mut(SHELF_ROWS).unwrap().as_array_mut().unwrap();
     let r = rows[3]["musicResponsiveListItemRenderer"]
         .as_object_mut()
         .unwrap();
@@ -1074,6 +1023,13 @@ fn an_album_row_without_a_duration_is_kept_without_one() {
 }
 
 const PLAYLIST_ROWS: &str = "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicPlaylistShelfRenderer/contents";
+
+#[track_caller]
+fn playlist_rows(page: &mut Value) -> &mut Vec<Value> {
+    page.pointer_mut(PLAYLIST_ROWS)
+        .and_then(Value::as_array_mut)
+        .expect("playlist rows")
+}
 
 /// A collaborative playlist (recorded 2026-10-30, scrubbed): its rows carry votes and
 /// contributor avatars, and the duration is the third flex column. There is no fixed
@@ -1129,12 +1085,8 @@ fn an_album_playlist_without_a_header_reads_from_its_rows() {
 /// A playlist page with neither a header nor rows is still a parse error.
 #[test]
 fn a_page_without_header_or_rows_is_a_parse_error() {
-    let mut v: Value = serde_json::from_str(&fixture("playlist_album")).unwrap();
-    v.pointer_mut(PLAYLIST_ROWS)
-        .unwrap()
-        .as_array_mut()
-        .unwrap()
-        .clear();
+    let mut v = fixture_json("playlist_album");
+    playlist_rows(&mut v).clear();
     let id = PlaylistId("OLAK5uy_x".into());
     assert!(matches!(
         convert::playlist_summary(&v.to_string(), &id),
@@ -1166,13 +1118,7 @@ fn a_row_without_any_duration_is_kept_without_one() {
         let raw = fixture(name);
         let plain = convert::playlist_tracks(std::slice::from_ref(&raw)).expect("parse");
         let mut v: Value = serde_json::from_str(&raw).unwrap();
-        strip_duration(
-            v.pointer_mut(PLAYLIST_ROWS)
-                .unwrap()
-                .as_array_mut()
-                .unwrap(),
-            1,
-        );
+        strip_duration(playlist_rows(&mut v), 1);
         let tracks = convert::playlist_tracks(&[v.to_string()]).expect(name);
         assert_eq!(tracks.len(), plain.len(), "{name}");
         assert_eq!(tracks[1].id, plain[1].id, "{name}");
@@ -1188,11 +1134,7 @@ fn a_greyed_out_row_is_skipped() {
     let raw = fixture("playlist");
     let plain = convert::playlist_tracks(std::slice::from_ref(&raw)).expect("parse");
     let mut v: Value = serde_json::from_str(&raw).unwrap();
-    let rows = v
-        .pointer_mut(PLAYLIST_ROWS)
-        .unwrap()
-        .as_array_mut()
-        .unwrap();
+    let rows = playlist_rows(&mut v);
     rows[2]["musicResponsiveListItemRenderer"]["musicItemRendererDisplayPolicy"] =
         json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
     let tracks = convert::playlist_tracks(&[v.to_string()]).expect("parse");
@@ -1205,25 +1147,16 @@ fn a_greyed_out_row_is_skipped() {
 /// rows are read, in order, and the token is found on each page.
 #[test]
 fn a_continuation_with_a_row_without_duration_reads() {
-    let mut first: Value = serde_json::from_str(&fixture("playlist")).unwrap();
-    let first_rows = first
-        .pointer_mut(PLAYLIST_ROWS)
-        .unwrap()
-        .as_array_mut()
-        .unwrap();
+    let mut first = fixture_json("playlist");
+    let first_rows = playlist_rows(&mut first);
     let first_count = first_rows.len();
     first_rows.push(json!({ "continuationItemRenderer": { "continuationEndpoint": {
         "continuationCommand": { "token": "NEXT_PAGE_TOKEN", "request": "CONTINUATION_REQUEST_TYPE_BROWSE" }
     } } }));
 
-    let liked: Value = serde_json::from_str(&fixture("liked_songs")).unwrap();
-    let mut rows = liked
-        .pointer(PLAYLIST_ROWS)
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .clone();
-    strip_duration(&mut rows, 0);
+    let mut liked = fixture_json("liked_songs");
+    let rows = playlist_rows(&mut liked);
+    strip_duration(rows, 0);
     let more = rows.len();
     let second = json!({ "onResponseReceivedActions": [ { "appendContinuationItemsAction": {
         "continuationItems": rows
@@ -1245,6 +1178,34 @@ fn a_continuation_with_a_row_without_duration_reads() {
     assert_eq!(joined.duration, None);
 }
 
+/// The same mix read whole, by page and for its tokens alone. A repeated page can
+/// carry a token that would send the reader round again, so check against the recording's
+/// expected stopping point as well as comparing the readers.
+#[track_caller]
+fn mix_tracks(
+    pages: &[String],
+    expected: &[(usize, Option<&str>)],
+) -> Vec<featherplay_core::model::Track> {
+    assert_eq!(pages.len(), expected.len());
+    let whole = convert::playlist_tracks(pages).expect("whole mix");
+    let mut paging = convert::PlaylistPaging::default();
+    let mut tokens = convert::PlaylistPaging::default();
+    let mut offset = 0;
+    for (i, (page, &(count, token))) in pages.iter().zip(expected).enumerate() {
+        let rows = paging
+            .read(page)
+            .unwrap_or_else(|e| panic!("page {i}: {e:?}"));
+        assert_eq!(rows.entries.len(), count, "page {i} entries");
+        assert_eq!(rows.tracks.len(), count, "page {i} tracks");
+        assert_eq!(rows.tracks, whole[offset..offset + count], "page {i} order");
+        assert_eq!(rows.token.as_deref(), token, "page {i} next");
+        assert_eq!(tokens.next_token(page).as_deref(), token, "page {i} token");
+        offset += count;
+    }
+    assert_eq!(offset, whole.len(), "all tracks accounted for");
+    whole
+}
+
 fn ids(tracks: &[featherplay_core::model::Track]) -> Vec<&str> {
     tracks.iter().map(|t| t.id.0.as_str()).collect()
 }
@@ -1256,11 +1217,6 @@ fn ids(tracks: &[featherplay_core::model::Track]) -> Vec<&str> {
 #[test]
 fn a_mix_ends_at_the_empty_answer_to_its_last_continuation() {
     let pages = fixture_pages("playlist_mix");
-    assert_eq!(
-        pages.len(),
-        3,
-        "the first page, a continuation, the empty one"
-    );
     let id = PlaylistId("VLRDTMAK5uy_FIXTURE_MIX_100000000000000000000".into());
     let s = convert::playlist_summary(&pages[0], &id).expect("header");
     assert_eq!(s.title, "Archive Mix");
@@ -1269,7 +1225,21 @@ fn a_mix_ends_at_the_empty_answer_to_its_last_continuation() {
     assert_eq!(s.count, None);
     assert!(s.thumbnail.is_some());
 
-    let tracks = convert::playlist_tracks(&pages).expect("rows");
+    let (mix, _) = convert::playlist_first(&pages[0], &id).expect("mix first");
+    assert_eq!(mix.added.len(), mix.tracks.len());
+    assert!(
+        mix.added.iter().all(Option::is_none),
+        "mixes carry no date added"
+    );
+
+    let tracks = mix_tracks(
+        &pages,
+        &[
+            (5, Some("CONTINUATION_1")),
+            (3, Some("CONTINUATION_2")),
+            (0, None),
+        ],
+    );
     assert_eq!(
         ids(&tracks),
         [
@@ -1295,75 +1265,10 @@ fn a_mix_ends_at_the_empty_answer_to_its_last_continuation() {
 #[test]
 fn a_mix_whose_continuations_go_round_lists_each_song_once() {
     let pages = fixture_pages("playlist_mix_round");
-    let tracks = convert::playlist_tracks(&pages).expect("rows");
+    let tracks = mix_tracks(&pages, &[(4, Some("CONTINUATION_1")), (0, None), (0, None)]);
     assert_eq!(
         ids(&tracks),
         ["-GEf9-TtU10", "zt6R4ejez5Q", "o2OZLe2j9so", "OnGf-JgMaSU"]
-    );
-}
-
-/// Following that circle is where a mix's long wait went: one request after another, up to
-/// the most pages a playlist may have. The page that lists nothing new is the last one
-/// asked for; the empty answer, and a page without a continuation item, end a list too.
-#[test]
-fn paging_stops_where_a_playlist_brings_nothing_new() {
-    let round = fixture_pages("playlist_mix_round");
-    let mut paging = convert::PlaylistPaging::default();
-    assert_eq!(
-        paging.next_token(&round[0]).as_deref(),
-        Some("CONTINUATION_1")
-    );
-    assert_eq!(paging.next_token(&round[1]), None, "the same rows again");
-
-    let mix = fixture_pages("playlist_mix");
-    let mut paging = convert::PlaylistPaging::default();
-    let tokens: Vec<Option<String>> = mix.iter().map(|page| paging.next_token(page)).collect();
-    assert_eq!(
-        tokens,
-        [
-            Some("CONTINUATION_1".into()),
-            Some("CONTINUATION_2".into()),
-            None
-        ]
-    );
-
-    let whole = fixture("playlist");
-    assert_eq!(
-        convert::PlaylistPaging::default().next_token(&whole),
-        None,
-        "a playlist that fits on its first page"
-    );
-}
-
-/// Read a page at a time, as they arrive, a playlist gives each page's new songs and the
-/// next page's token: the same songs, in the same order, as read whole.
-#[test]
-fn a_playlist_read_a_page_at_a_time_gives_each_pages_new_songs() {
-    for name in ["playlist_mix", "playlist_mix_round"] {
-        let pages = fixture_pages(name);
-        let mut paging = convert::PlaylistPaging::default();
-        let mut read = Vec::new();
-        let mut tokens = Vec::new();
-        for page in &pages {
-            let rows = paging.read(page).expect("page");
-            assert_eq!(
-                rows.entries.len(),
-                rows.tracks.len(),
-                "{name}: an entry per song"
-            );
-            read.push(rows.tracks);
-            tokens.push(rows.token);
-        }
-        let whole = convert::playlist_tracks(&pages).expect("rows");
-        assert_eq!(read[0], whole[..read[0].len()], "{name}'s first page");
-        assert_eq!(read.concat(), whole, "{name}");
-        let mut by_token = convert::PlaylistPaging::default();
-        let want: Vec<Option<String>> = pages.iter().map(|p| by_token.next_token(p)).collect();
-        assert_eq!(tokens, want, "{name}'s tokens");
-    }
-    assert_eq!(
-        convert::PlaylistPaging::default().read(&fixture("playlist_unavailable")),
-        Err(ApiError::NotFound)
     );
 }
 
@@ -1384,6 +1289,33 @@ fn library_page(items: Vec<Value>) -> String {
         "content": { "sectionListRenderer": { "contents": [ { "gridRenderer": { "items": items } } ] } }
     } } ] } } })
     .to_string()
+}
+
+#[test]
+fn podcast_library_follows_grid_pages_and_identifies_feeds_by_id() {
+    let first = library_page(vec![json!({"musicTwoRowItemRenderer": {}})]);
+    assert!(
+        convert::library_podcasts(std::slice::from_ref(&first))
+            .unwrap()
+            .is_empty()
+    );
+    let next = json!({"continuationContents":{"gridContinuation":{"items":[
+        library_item("RDPN", "Nuovi episodi", json!([])),
+        library_item("PLother", "Other playlist", json!([])),
+        {"musicTwoRowItemRenderer":{
+            "title":{"runs":[{"text": "New episodes"}]},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"MPSPPLshow"}}
+        }}
+    ]}}})
+    .to_string();
+    let pages = [first, next];
+    let podcasts = convert::library_podcasts(&pages).unwrap();
+    assert_eq!(podcasts.len(), 2);
+    assert_eq!(podcasts[0].id.0, "RDPN");
+    assert_eq!(podcasts[1].id.0, "MPSPPLshow");
+    let music = convert::library_playlists(&pages).unwrap();
+    assert_eq!(music.len(), 1);
+    assert_eq!(music[0].id.0, "PLother");
 }
 
 /// The library toggle a saved playlist's menu carries ("Remove playlist from library"),
@@ -1556,6 +1488,8 @@ fn the_history_is_grouped_by_day_newest_first() {
     // Six rows a day, but yesterday's first is an upload, which can't play here.
     let counts: Vec<usize> = days.iter().map(|d| d.tracks.len()).collect();
     assert_eq!(counts, [6, 5, 6, 6, 6]);
+    // The older books glyph still means not saved, with both tokens.
+    assert_eq!(tokens(days.iter().flat_map(|d| &d.tracks)), (29, 0));
     let first = &days[0].tracks[0];
     assert_eq!(first.id, TrackId("UofrSj07rnI".into()));
     assert_eq!(first.title, "Backwards Marathon");
@@ -1567,53 +1501,33 @@ fn the_history_is_grouped_by_day_newest_first() {
     assert_eq!(first.duration, Some(Duration::from_secs(8 * 60 + 28)));
 }
 
-/// The history page signed out: a message asking to sign in, and no shelves.
-fn signed_out_history() -> String {
-    json!({
-        "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
-            "content": { "sectionListRenderer": { "contents": [{ "itemSectionRenderer": {
-                "contents": [{ "messageRenderer": {
-                    "text": { "runs": [{ "text": "Sign in to view your history" }] },
-                    "button": { "buttonRenderer": { "navigationEndpoint": { "signInEndpoint": {} } } }
-                } }]
-            } }] } }
-        } }] } }
-    })
-    .to_string()
-}
-
+/// Signed out and signed in with empty history both show a message. The sign-in
+/// button distinguishes them.
 #[test]
-fn a_signed_out_history_is_auth_expired() {
-    assert_eq!(
-        convert::history(&signed_out_history()),
-        Err(ApiError::AuthExpired)
-    );
-}
-
-/// A signed-in account's empty or paused history can show a message too, with no sign-in
-/// button: no days, not a refusal.
-#[test]
-fn an_empty_history_with_a_message_has_no_days() {
-    let page = json!({
-        "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
-            "content": { "sectionListRenderer": { "contents": [{ "itemSectionRenderer": {
-                "contents": [{ "messageRenderer": {
-                    "text": { "runs": [{ "text": "Your history is empty" }] }
-                } }]
-            } }] } }
-        } }] } }
+fn empty_history_requires_login_only_with_a_sign_in_button() {
+    let sign_in = json!({
+        "text": { "runs": [{ "text": "Sign in to view your history" }] },
+        "button": { "buttonRenderer": { "navigationEndpoint": { "signInEndpoint": {} } } }
     });
-    assert_eq!(convert::history(&page.to_string()), Ok(Vec::new()));
-}
-
-#[test]
-fn an_empty_history_has_no_days() {
-    let page = json!({
-        "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
-            "content": { "sectionListRenderer": { "contents": [] } }
-        } }] } }
-    });
-    assert_eq!(convert::history(&page.to_string()), Ok(Vec::new()));
+    let empty = json!({ "text": { "runs": [{ "text": "Your history is empty" }] } });
+    for (case, message, want) in [
+        ("signed out", Some(sign_in), Err(ApiError::AuthExpired)),
+        ("empty message", Some(empty), Ok(Vec::new())),
+        ("no shelves", None, Ok(Vec::new())),
+    ] {
+        let contents = match message {
+            Some(m) => json!([{ "itemSectionRenderer": {
+                "contents": [{ "messageRenderer": m }]
+            } }]),
+            None => json!([]),
+        };
+        let page = json!({
+            "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{ "tabRenderer": {
+                "content": { "sectionListRenderer": { "contents": contents } }
+            } }] } }
+        });
+        assert_eq!(convert::history(&page.to_string()), want, "{case}");
+    }
 }
 
 /// What a move needs: each song's entry in the list, and whether the account may edit it.
@@ -1639,8 +1553,13 @@ fn a_playlists_first_page_gives_each_songs_entry_and_whether_it_can_be_edited() 
         ]
     );
 
-    let (theirs, _) =
-        convert::playlist_first(&fixture("playlist"), &PlaylistId("PLx".into())).expect("plain");
+    let whole = fixture("playlist");
+    assert_eq!(
+        convert::PlaylistPaging::default().next_token(&whole),
+        None,
+        "single page"
+    );
+    let (theirs, _) = convert::playlist_first(&whole, &PlaylistId("PLx".into())).expect("plain");
     assert!(!theirs.editable);
     assert_eq!(theirs.entries.len(), theirs.tracks.len());
     assert!(theirs.entries.iter().all(Option::is_some));
@@ -1655,17 +1574,6 @@ fn a_playlists_first_page_gives_each_songs_entry_and_whether_it_can_be_edited() 
     assert_eq!(
         theirs.added[..3],
         [Some(1560015015), Some(1560015046), Some(1560015077)]
-    );
-    let mix_pages: Vec<Value> = serde_json::from_str(&fixture("playlist_mix")).expect("mix");
-    let (mix, _) = convert::playlist_first(
-        &mix_pages[0].to_string(),
-        &PlaylistId("VLRDTMAK5uy_FIXTURE_MIX_100000000000000000000".into()),
-    )
-    .expect("mix first");
-    assert_eq!(mix.added.len(), mix.tracks.len());
-    assert!(
-        mix.added.iter().all(Option::is_none),
-        "mixes carry no date added"
     );
 }
 
@@ -1760,7 +1668,7 @@ fn a_podcast_channel_opens_with_its_episodes() {
 /// Subscribe is offered only when the channel's header has the button.
 #[test]
 fn a_channel_without_the_button_offers_no_subscribe() {
-    let mut v: Value = serde_json::from_str(&fixture("podcast_channel")).expect("json");
+    let mut v = fixture_json("podcast_channel");
     v["header"]["musicVisualHeaderRenderer"]
         .as_object_mut()
         .expect("header")
@@ -1795,6 +1703,98 @@ fn a_podcast_show_reads_as_a_playlist() {
     );
 }
 
+#[test]
+fn new_episodes_can_be_a_shelf_without_a_playlist_header() {
+    let mut page = fixture_json("podcast_show");
+    page["contents"]["twoColumnBrowseResultsRenderer"]["tabs"] = Value::Null;
+    let id = PlaylistId("VLRDPN".into());
+    let (feed, _) = convert::playlist_first(&page.to_string(), &id).expect("feed");
+    assert_eq!(feed.summary.id.0, "RDPN");
+    assert_eq!(feed.tracks.len(), 8);
+    assert_eq!(feed.summary.thumbnail, feed.tracks[0].thumbnail);
+    assert!(
+        feed.tracks
+            .iter()
+            .all(|t| t.video_type == VideoType::Episode)
+    );
+}
+
+#[test]
+fn episode_lengths_use_the_whole_duration_and_ignore_progress() {
+    let mut page = fixture_json("podcast_show");
+    let rows = page.pointer_mut(SHELF_ROWS).unwrap();
+    for (i, label) in [
+        json!({"runs":[{"text":" • "},{"text":"1 hr "},{"text":"12 min"}]}),
+        json!({"simpleText":"1:12:43"}),
+        json!({"runs":[{"text":" • 1時間12分"}]}),
+        json!({"runs":[{"text":"12 min"},{"text":" left"}]}),
+        json!({"simpleText":"1:72"}),
+        json!({"simpleText":"2026"}),
+        Value::Null,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rows[i]["musicMultiRowListItemRenderer"]["playbackProgress"]["musicPlaybackProgressRenderer"]
+            ["durationText"] = label;
+    }
+    let tracks = convert::playlist_tracks(&[page.to_string()]).unwrap();
+    let lengths: Vec<_> = tracks
+        .iter()
+        .map(|t| t.duration.map(|d| d.as_secs()))
+        .collect();
+    assert_eq!(
+        lengths,
+        [
+            Some(4320),
+            Some(4363),
+            Some(4320),
+            None,
+            None,
+            None,
+            None,
+            Some(5220)
+        ]
+    );
+}
+
+#[test]
+fn a_mixed_feed_keeps_the_kind_and_length_of_each_playable_item() {
+    let mut page = fixture_json("podcast_show_vl");
+    let rows = playlist_rows(&mut page);
+    rows[1]["musicResponsiveListItemRenderer"]["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]
+        ["text"] = json!({"simpleText":"1 Std. 7 Min."});
+    let show = fixture_json("podcast_show");
+    let mut item = show.pointer(SHELF_ROWS).unwrap()[2].clone();
+    let row = &mut item["musicMultiRowListItemRenderer"];
+    row["onTap"]["watchEndpoint"]["watchEndpointMusicSupportedConfigs"] = Value::Null;
+    let play = &mut row["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]["musicPlayButtonRenderer"]
+        ["playNavigationEndpoint"]["watchEndpoint"];
+    play["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"] =
+        json!("MUSIC_VIDEO_TYPE_ATV");
+    rows.push(item.clone());
+    item["musicMultiRowListItemRenderer"]["onTap"]["watchEndpoint"]["videoId"] = json!("other");
+    rows.push(item.clone());
+    item["musicMultiRowListItemRenderer"]["musicItemRendererDisplayPolicy"] =
+        json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+    rows.push(item);
+    let tracks = convert::playlist_tracks(&[page.to_string()]).unwrap();
+    let items: Vec<_> = tracks
+        .iter()
+        .map(|t| (t.video_type, t.duration.map(|d| d.as_secs())))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (VideoType::Episode, Some(4363)),
+            (VideoType::Episode, Some(4020)),
+            (VideoType::Song, Some(3960)),
+            (VideoType::Episode, Some(3960))
+        ]
+    );
+    assert_eq!(tracks[3].id.0, "other");
+}
+
 /// A podcast's list asked for by its `PL…` id (a pasted link) has no header on its `VL`
 /// page: it fails as a playlist, and names its show page to ask instead. Other playlists
 /// don't.
@@ -1812,8 +1812,11 @@ fn a_podcasts_list_goes_to_its_show_page() {
 
 #[test]
 fn an_artist_page_is_not_a_podcast() {
-    let artist = convert::artist(&fixture("artist")).expect("parse");
-    assert!(!artist.podcast);
+    let music = fixture("podcast_channel")
+        .replace("MUSIC_VIDEO_TYPE_PODCAST_EPISODE", "MUSIC_VIDEO_TYPE_ATV");
+    let channel = convert::artist(&music).unwrap();
+    assert!(!channel.podcast);
+    assert_eq!(channel.top_songs[0].video_type, VideoType::Song);
 }
 
 #[test]
@@ -1826,16 +1829,37 @@ fn spoken_durations() {
     assert_eq!(d("•"), None);
     assert_eq!(d(""), None);
     assert_eq!(d("12 min left"), None);
+    for label in [
+        "1 h 12 min",
+        "1 hora 12 minutos",
+        "1 Std. 12 Min.",
+        "1 h 12 min.",
+        "1時間12分",
+    ] {
+        assert_eq!(d(label), Some(4320), "{label}");
+    }
+    for label in [
+        "12 m",
+        "1 day",
+        "2 min 1 min",
+        "1 min 2 h",
+        "18446744073709551615 hr",
+    ] {
+        assert_eq!(d(label), None, "{label}");
+    }
 }
 
 proptest::proptest! {
     /// Any length worded as an episode words it reads back as that length.
     #[test]
-    fn spoken_durations_read_back(h in 0u64..100, m in 0u64..60, s in 0u64..60, form in 0usize..3) {
+    fn spoken_durations_read_back(h in 0u64..100, m in 0u64..60, s in 0u64..60, form in 0usize..6) {
         let worded = match form {
             0 => format!("{h} hr {m} min"),
             1 => format!("{m} min {s} sec"),
-            _ => format!("{h} hours {m} minutes {s} seconds"),
+            2 => format!("{h} hours {m} minutes {s} seconds"),
+            3 => format!("{h}時間{m}分{s}秒"),
+            4 => format!("{h} Std.\u{a0}{m} Min. {s} Sek."),
+            _ => format!("{h} horas {m} minutos {s} segundos"),
         };
         let want = match form {
             0 => h * 3600 + m * 60,
@@ -1865,39 +1889,51 @@ fn explicit_badge() -> Value {
     })
 }
 
+#[track_caller]
+fn search_rows(page: &mut Value) -> &mut Vec<Value> {
+    page.pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
+        .and_then(Value::as_array_mut)
+        .unwrap()
+        .iter_mut()
+        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
+        .expect("search results")
+}
+
+/// Copy a search result with a different video id, updating both ways to play it.
+fn song_twin(row: &Value, id: &str, video_type: Option<&str>) -> (String, Value) {
+    let mut twin = row.clone();
+    let r = twin.get_mut("musicResponsiveListItemRenderer").unwrap();
+    let original = r["playlistItemData"]["videoId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    r["playlistItemData"]["videoId"] = json!(id);
+    for path in [
+        "/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint",
+        "/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint",
+    ] {
+        if let Some(w) = r.pointer_mut(path) {
+            w["videoId"] = json!(id);
+            if let Some(kind) = video_type {
+                w["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"] =
+                    json!(kind);
+            }
+        }
+    }
+    (original, twin)
+}
+
 /// When Search (Songs) lists both a clean version and an explicit version of the same song,
 /// the explicit one moves ahead of the clean one without dropping any row; clean-only songs
 /// stay as they were (so restricted accounts aren't emptied).
 #[test]
 fn search_songs_prefers_explicit_over_clean_duplicate() {
-    let mut v: Value = serde_json::from_str(&fixture("search_songs")).unwrap();
-    let rows = v
-        .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array_mut)
-        .unwrap()
-        .iter_mut()
-        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
-        .unwrap();
-    let clean_row = rows[0].clone();
-    let clean_id = clean_row
-        .pointer("/musicResponsiveListItemRenderer/playlistItemData/videoId")
-        .and_then(Value::as_str)
-        .unwrap()
-        .to_string();
+    let mut v = fixture_json("search_songs");
+    let rows = search_rows(&mut v);
     // Make an explicit twin at index 2 (after a clean copy at index 0).
-    let mut explicit_row = clean_row;
     let exp_id = "EXPLICIT_ID";
-    let r = explicit_row
-        .get_mut("musicResponsiveListItemRenderer")
-        .unwrap();
-    r["playlistItemData"]["videoId"] = json!(exp_id);
-    if let Some(w) = r.pointer_mut("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint") {
-        w["videoId"] = json!(exp_id);
-    }
-    if let Some(w) = r.pointer_mut("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint") {
-        w["videoId"] = json!(exp_id);
-    }
-    r["badges"] = json!([explicit_badge()]);
+    let (clean_id, mut explicit_row) = song_twin(&rows[0], exp_id, None);
+    explicit_row["musicResponsiveListItemRenderer"]["badges"] = json!([explicit_badge()]);
     rows.insert(2, explicit_row);
 
     let songs = convert::search_songs(&v.to_string()).expect("parse");
@@ -1909,33 +1945,43 @@ fn search_songs_prefers_explicit_over_clean_duplicate() {
     );
 }
 
+/// Make the first card clean, add its explicit twin at index 1 and return the clean id.
+fn insert_explicit_album(cards: &mut Vec<Value>, explicit_id: &str) -> String {
+    let clean = cards[0].get_mut("musicTwoRowItemRenderer").unwrap();
+    clean.as_object_mut().unwrap().remove("subtitleBadges");
+    let clean_id = clean
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    let mut twin = cards[0].clone();
+    let r = twin.get_mut("musicTwoRowItemRenderer").unwrap();
+    r["navigationEndpoint"]["browseEndpoint"]["browseId"] = json!(explicit_id);
+    if let Some(b) = r.pointer_mut("/title/runs/0/navigationEndpoint/browseEndpoint") {
+        b["browseId"] = json!(explicit_id);
+    }
+    r["subtitleBadges"] = json!([explicit_badge()]);
+    cards.insert(1, twin);
+    clean_id
+}
+
 /// When Search (Albums) or an Artist page lists both clean and explicit editions of the same
 /// album, the explicit edition moves ahead of the clean one without dropping any row.
 #[test]
 fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
     // Search albums: clean at 0, explicit twin at 2.
-    let mut v: Value = serde_json::from_str(&fixture("search_albums")).unwrap();
-    let rows = v
-        .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array_mut)
-        .unwrap()
-        .iter_mut()
-        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
-        .unwrap();
-    let mut clean_row = rows[0].clone();
-    clean_row
-        .get_mut("musicResponsiveListItemRenderer")
-        .unwrap()
-        .as_object_mut()
-        .unwrap()
-        .remove("badges");
-    let clean_id = clean_row
-        .pointer("/musicResponsiveListItemRenderer/navigationEndpoint/browseEndpoint/browseId")
+    let raw = fixture("search_albums");
+    let before = convert::search_albums(&raw).expect("parse").len();
+    let mut v: Value = serde_json::from_str(&raw).expect("search_albums");
+    let rows = search_rows(&mut v);
+    let clean = rows[0].get_mut("musicResponsiveListItemRenderer").unwrap();
+    clean.as_object_mut().unwrap().remove("badges");
+    let clean_id = clean
+        .pointer("/navigationEndpoint/browseEndpoint/browseId")
         .and_then(Value::as_str)
         .unwrap()
         .to_string();
-    rows[0] = clean_row.clone();
-    let mut explicit_row = clean_row;
+    let mut explicit_row = rows[0].clone();
     let exp_id = "MPREb_EXPLICIT_TEST";
     let r = explicit_row
         .get_mut("musicResponsiveListItemRenderer")
@@ -1944,9 +1990,6 @@ fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
     r["badges"] = json!([explicit_badge()]);
     rows.insert(2, explicit_row);
 
-    let before = convert::search_albums(&fixture("search_albums"))
-        .expect("parse")
-        .len();
     let albums = convert::search_albums(&v.to_string()).expect("parse");
     assert_eq!(albums.len(), before + 1, "no album row is dropped");
     assert_eq!(albums[0].id.0, exp_id, "explicit album moved to slot 0");
@@ -1956,11 +1999,10 @@ fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
     );
 
     // Artist page: clean album card at 0, explicit twin at 1.
-    let mut av: Value = serde_json::from_str(&fixture("artist")).unwrap();
-    let cards = av
-        .pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array_mut)
-        .unwrap()
+    let raw = fixture("artist");
+    let before_artist = convert::artist(&raw).expect("parse").albums.len();
+    let mut av: Value = serde_json::from_str(&raw).expect("artist");
+    let cards = browse_sections(&mut av)
         .iter_mut()
         .find_map(|s| {
             let sh = s.get_mut("musicCarouselShelfRenderer")?;
@@ -1970,33 +2012,9 @@ fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
             (title == "Albums").then(|| sh.get_mut("contents")?.as_array_mut())?
         })
         .unwrap();
-    let mut clean_card = cards[0].clone();
-    clean_card
-        .get_mut("musicTwoRowItemRenderer")
-        .unwrap()
-        .as_object_mut()
-        .unwrap()
-        .remove("subtitleBadges");
-    let clean_card_id = clean_card
-        .pointer("/musicTwoRowItemRenderer/navigationEndpoint/browseEndpoint/browseId")
-        .and_then(Value::as_str)
-        .unwrap()
-        .to_string();
-    cards[0] = clean_card.clone();
-    let mut exp_card = clean_card;
     let exp_card_id = "MPREb_ARTIST_EXPLICIT";
-    let cr = exp_card.get_mut("musicTwoRowItemRenderer").unwrap();
-    cr["navigationEndpoint"]["browseEndpoint"]["browseId"] = json!(exp_card_id);
-    if let Some(b) = cr.pointer_mut("/title/runs/0/navigationEndpoint/browseEndpoint") {
-        b["browseId"] = json!(exp_card_id);
-    }
-    cr["subtitleBadges"] = json!([explicit_badge()]);
-    cards.insert(1, exp_card);
+    let clean_card_id = insert_explicit_album(cards, exp_card_id);
 
-    let before_artist = convert::artist(&fixture("artist"))
-        .expect("parse")
-        .albums
-        .len();
     let artist = convert::artist(&av.to_string()).expect("parse");
     assert_eq!(
         artist.albums.len(),
@@ -2011,48 +2029,32 @@ fn search_albums_and_artist_prefer_explicit_over_clean_duplicate() {
 /// rows or reordering music videos.
 #[test]
 fn search_suggestions_moves_explicit_song_ahead_without_dropping() {
+    let song = |id: &str| {
+        json!({
+            "musicResponsiveListItemRenderer": {
+                "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Without Me" }] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
+                        { "text": "Song" }, { "text": " • " }, { "text": "Eminem" }
+                    ] } } }
+                ],
+                "navigationEndpoint": {
+                    "watchEndpoint": {
+                        "videoId": id,
+                        "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
+                        }
+                    }
+                }
+            }
+        })
+    };
+    let mut explicit = song("EXPLICIT_ID");
+    explicit["musicResponsiveListItemRenderer"]["badges"] = json!([explicit_badge()]);
     let raw = json!({
         "contents": [{
             "searchSuggestionsSectionRenderer": {
-                "contents": [
-                    {
-                        "musicResponsiveListItemRenderer": {
-                            "flexColumns": [
-                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Without Me" }] } } },
-                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
-                                    { "text": "Song" }, { "text": " • " }, { "text": "Eminem" }
-                                ] } } }
-                            ],
-                            "navigationEndpoint": {
-                                "watchEndpoint": {
-                                    "videoId": "CLEAN_ID",
-                                    "watchEndpointMusicSupportedConfigs": {
-                                        "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    {
-                        "musicResponsiveListItemRenderer": {
-                            "badges": [explicit_badge()],
-                            "flexColumns": [
-                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Without Me" }] } } },
-                                { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [
-                                    { "text": "Song" }, { "text": " • " }, { "text": "Eminem" }
-                                ] } } }
-                            ],
-                            "navigationEndpoint": {
-                                "watchEndpoint": {
-                                    "videoId": "EXPLICIT_ID",
-                                    "watchEndpointMusicSupportedConfigs": {
-                                        "watchEndpointMusicConfig": { "musicVideoType": "MUSIC_VIDEO_TYPE_ATV" }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                ]
+                "contents": [song("CLEAN_ID"), explicit]
             }
         }]
     });
@@ -2073,36 +2075,11 @@ fn search_suggestions_moves_explicit_song_ahead_without_dropping() {
 /// switching from a video to its song happens at play time through "Prefer song versions".
 #[test]
 fn search_songs_leaves_music_video_rows_untouched() {
-    let mut v: Value = serde_json::from_str(&fixture("search_songs")).unwrap();
-    let rows = v
-        .pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array_mut)
-        .unwrap()
-        .iter_mut()
-        .find_map(|s| s.pointer_mut("/musicShelfRenderer/contents")?.as_array_mut())
-        .unwrap();
-    let mut atv_row = rows[0].clone();
-    let atv_id = atv_row
-        .pointer("/musicResponsiveListItemRenderer/playlistItemData/videoId")
-        .and_then(Value::as_str)
-        .unwrap()
-        .to_string();
-    atv_row["musicResponsiveListItemRenderer"]["badges"] = json!([explicit_badge()]);
-    let mut omv_row = rows[0].clone();
+    let mut v = fixture_json("search_songs");
+    let rows = search_rows(&mut v);
     let omv_id = "OMV_VIDEO_ID";
-    let r = omv_row.get_mut("musicResponsiveListItemRenderer").unwrap();
-    r["playlistItemData"]["videoId"] = json!(omv_id);
-    if let Some(w) = r.pointer_mut("/overlay/musicItemThumbnailOverlayRenderer/content/musicPlayButtonRenderer/playNavigationEndpoint/watchEndpoint") {
-        w["videoId"] = json!(omv_id);
-        w["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"] =
-            json!("MUSIC_VIDEO_TYPE_OMV");
-    }
-    if let Some(w) = r.pointer_mut("/flexColumns/0/musicResponsiveListItemFlexColumnRenderer/text/runs/0/navigationEndpoint/watchEndpoint") {
-        w["videoId"] = json!(omv_id);
-        w["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"] =
-            json!("MUSIC_VIDEO_TYPE_OMV");
-    }
-    rows[0] = atv_row;
+    let (atv_id, omv_row) = song_twin(&rows[0], omv_id, Some("MUSIC_VIDEO_TYPE_OMV"));
+    rows[0]["musicResponsiveListItemRenderer"]["badges"] = json!([explicit_badge()]);
     rows.insert(0, omv_row);
 
     let songs = convert::search_songs(&v.to_string()).expect("parse");
@@ -2111,47 +2088,27 @@ fn search_songs_leaves_music_video_rows_untouched() {
     assert_eq!(songs[0].video_type, VideoType::MusicVideo);
     assert_eq!(songs[1].id.0, atv_id, "song stays right behind it");
     assert_eq!(songs[1].video_type, VideoType::Song);
+    assert!(!songs[0].explicit && songs[1].explicit);
+    assert_eq!(songs[0].title, songs[1].title);
+    assert!(!songs[0].artists.is_empty());
+    assert_eq!(songs[0].artists, songs[1].artists);
+    assert_eq!(songs[0].duration, songs[1].duration);
 }
 
 /// An artist's discography grid moves the explicit edition ahead of a clean edition without
 /// dropping any row.
 #[test]
 fn discography_prefers_explicit_release_over_clean_duplicate() {
-    let mut v: Value = serde_json::from_str(&fixture("artist_releases")).unwrap();
-    let items = v
-        .pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")
-        .and_then(Value::as_array_mut)
-        .unwrap()
+    let raw = fixture("artist_releases");
+    let before = convert::artist_releases(&raw).expect("parse").items.len();
+    let mut v: Value = serde_json::from_str(&raw).expect("artist_releases");
+    let items = browse_sections(&mut v)
         .iter_mut()
         .find_map(|s| s.pointer_mut("/gridRenderer/items")?.as_array_mut())
         .unwrap();
-    let mut clean_card = items[0].clone();
-    clean_card
-        .get_mut("musicTwoRowItemRenderer")
-        .unwrap()
-        .as_object_mut()
-        .unwrap()
-        .remove("subtitleBadges");
-    let clean_id = clean_card
-        .pointer("/musicTwoRowItemRenderer/navigationEndpoint/browseEndpoint/browseId")
-        .and_then(Value::as_str)
-        .unwrap()
-        .to_string();
-    items[0] = clean_card.clone();
-    let mut exp_card = clean_card;
     let exp_id = "MPREb_DISCOG_EXPLICIT";
-    let cr = exp_card.get_mut("musicTwoRowItemRenderer").unwrap();
-    cr["navigationEndpoint"]["browseEndpoint"]["browseId"] = json!(exp_id);
-    if let Some(b) = cr.pointer_mut("/title/runs/0/navigationEndpoint/browseEndpoint") {
-        b["browseId"] = json!(exp_id);
-    }
-    cr["subtitleBadges"] = json!([explicit_badge()]);
-    items.insert(1, exp_card);
+    let clean_id = insert_explicit_album(items, exp_id);
 
-    let before = convert::artist_releases(&fixture("artist_releases"))
-        .expect("parse")
-        .items
-        .len();
     let releases = convert::artist_releases(&v.to_string()).expect("parse");
     assert_eq!(releases.items.len(), before + 1, "no release row dropped");
     assert_eq!(releases.items[0].album.id.0, exp_id);

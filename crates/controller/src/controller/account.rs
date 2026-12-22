@@ -42,14 +42,14 @@ use featherplay_store::{SecretKey, Settings, delete_secret, get_secret, set_secr
 use featherplay_ytm::{ApiError, Identity, YtMusic};
 
 pub use settings::Change;
-use sign_in::forget_library;
+pub(super) use settings::ProxySaves;
 pub(super) use sign_in::{save_renewals, saved_identity};
 
 use super::{Controller, Msg, UiEvent};
 use crate::catalog::Source;
 use crate::presence::{self, Presence};
 use crate::scrobbler::{
-    KeyRefusal, KeySource, LastfmKeys, Scrobblers, Service, build_keys, fingerprint,
+    Connection, KeyRefusal, KeySource, LastfmKeys, Service, build_keys, fingerprint,
     key_refused_text, lastfm_keys,
 };
 
@@ -164,10 +164,11 @@ pub enum AccountEvent {
 
 /// Results of the account's background work.
 pub(super) enum AccountMsg {
+    ScrobblerReady(Service, u64, Option<Connection>),
     /// The session, and whether it was stored for the next start (`keep_session`).
-    SignedIn(Result<(YtMusic, bool), String>),
+    SignedIn(Result<(YtMusic, bool, featherplay_store::LibraryCache), String>),
     /// Whether the account switcher still lists the saved identity the session started as.
-    IdentityChecked(Identity, Result<bool, ApiError>),
+    IdentityChecked(u64, Identity, Result<bool, ApiError>),
     /// What Credential Manager holds, for the Settings page.
     Checked {
         lastfm_session: bool,
@@ -195,6 +196,50 @@ pub(super) struct AccountState {
     lastfm_token: Option<(String, LastfmKeys)>,
     /// A ListenBrainz token is stored.
     listenbrainz: bool,
+    lastfm_read: KeyringWork,
+    listenbrainz_read: KeyringWork,
+}
+
+/// One outstanding keyring operation per service. Repeated edits while an
+/// unlock dialog is open replace the waiting edit, not the one already running.
+#[derive(Default)]
+struct KeyringWork(std::sync::Arc<std::sync::Mutex<KeyringQueue>>);
+
+#[derive(Default)]
+struct KeyringQueue {
+    running: bool,
+    next: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl KeyringWork {
+    fn cancel_waiting(&self) {
+        use featherplay_core::sync::LockExt;
+        self.0.lock_or_recover().next = None;
+    }
+
+    fn submit(&self, job: impl FnOnce() + Send + 'static) {
+        use featherplay_core::sync::LockExt;
+        let mut queue = self.0.lock_or_recover();
+        queue.next = Some(Box::new(job));
+        if queue.running {
+            return;
+        }
+        queue.running = true;
+        drop(queue);
+        // Keep the last operation even if quit stops waiting for its answer.
+        let work = self.0.clone();
+        crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
+            loop {
+                let mut queue = work.lock_or_recover();
+                let Some(job) = queue.next.take() else {
+                    queue.running = false;
+                    break;
+                };
+                drop(queue);
+                job();
+            }
+        });
+    }
 }
 
 impl Controller {
@@ -253,7 +298,7 @@ impl Controller {
                 self.account.lastfm_token = None;
                 self.settings.lastfm_enabled = false;
                 self.save_settings();
-                self.restart_scrobbler();
+                self.restart_scrobbler(Service::Lastfm);
                 crate::task::blocking_detached(&tokio::runtime::Handle::current(), || {
                     if let Err(e) = delete_secret(SecretKey::LastfmSession) {
                         log!("Last.fm: deleting the session failed: {e}");
@@ -268,7 +313,7 @@ impl Controller {
                 self.account.listenbrainz = false;
                 self.settings.listenbrainz_enabled = false;
                 self.save_settings();
-                self.restart_scrobbler();
+                self.restart_scrobbler(Service::ListenBrainz);
                 crate::task::blocking_detached(&tokio::runtime::Handle::current(), || {
                     if let Err(e) = delete_secret(SecretKey::ListenbrainzToken) {
                         log!("ListenBrainz: deleting the token failed: {e}");
@@ -281,19 +326,33 @@ impl Controller {
 
     pub(super) fn account_msg(&mut self, msg: AccountMsg) {
         match msg {
-            AccountMsg::SignedIn(Ok((api, kept))) => {
+            AccountMsg::ScrobblerReady(service, id, connection) => {
+                if self.scrobblers.finish(service, id, connection) {
+                    self.scrobblers.flush_service(service);
+                    self.refusal_notice();
+                }
+            }
+            AccountMsg::SignedIn(Ok((api, kept, cache))) => {
+                if !self
+                    .ui
+                    .catalog
+                    .publish_login(Source::Live(api.clone()), &cache, kept)
+                {
+                    return;
+                }
                 log!("signed in");
+                self.plays_asked += 1;
                 super::reconnect::keep_version(&self.paths, api.client_version());
                 self.unreachable = None;
                 self.resumed = false;
-                // A new session starts as its own identity, and may be another account:
-                // the Library's cached lists go before the window hears of it.
+                // A new session starts as its own identity, and may be another account.
+                self.episode_file.new_login(kept, &mut self.player);
                 if self.settings.identity.take().is_some() {
                     self.save_settings_now();
                 }
-                forget_library(&self.paths);
-                self.api = Some(api.clone());
-                self.ui.catalog.set(Source::Live(api));
+                self.session_file.set_login(Some(&api), kept);
+                self.api = Some(api);
+                self.clear_ratings();
                 self.song_versions.clear_missing();
                 // No identity is saved now: the window asks which one when there are several,
                 // holding the sign-in until it's chosen (`account_picker`).
@@ -304,10 +363,13 @@ impl Controller {
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.input(Input::SignedIn);
             }
-            AccountMsg::IdentityChecked(identity, listed) => {
-                let current = self.api.as_ref().map(|a| a.identity() == &identity);
+            AccountMsg::IdentityChecked(session, identity, listed) => {
+                let current = self
+                    .api
+                    .as_ref()
+                    .is_some_and(|a| a.session_number() == session && a.identity() == &identity);
                 match listed {
-                    _ if current != Some(true) => {}
+                    _ if !current => {}
                     Ok(true) => log!("saved identity {identity:?} is listed"),
                     // Gone from the cookie jar, or refused: the session's own works.
                     Ok(false) | Err(ApiError::AuthExpired) => {
@@ -358,7 +420,6 @@ impl Controller {
                     "Last.fm: API key {}; signed out",
                     if custom { "saved" } else { "removed" }
                 );
-                self.restart_scrobbler();
                 (self.ui.events)(UiEvent::AccountNotice(AccountEvent::LastfmKeys { custom }));
                 let hint = match (custom, build_keys().is_some()) {
                     (true, _) => {
@@ -381,7 +442,7 @@ impl Controller {
                 self.account.listenbrainz = true;
                 self.settings.listenbrainz_enabled = true;
                 self.save_settings();
-                self.restart_scrobbler();
+                self.restart_scrobbler(Service::ListenBrainz);
                 self.listenbrainz_event(
                     ListenBrainzStatus::SignedIn,
                     Some(tr!(
@@ -413,7 +474,7 @@ impl Controller {
                 self.account.lastfm_token = None;
                 self.settings.lastfm_enabled = true;
                 self.save_settings();
-                self.restart_scrobbler();
+                self.restart_scrobbler(Service::Lastfm);
                 self.lastfm_event(LastfmStatus::SignedIn, None);
             }
             AccountMsg::LastfmKeyRefused(fp, source) => {
@@ -438,19 +499,28 @@ impl Controller {
         }
     }
 
-    /// New scrobblers for the current settings, keys, session and token (or none).
-    fn restart_scrobbler(&mut self) {
+    /// A slow unlock for one service must not stall playback or reconnect the other.
+    fn restart_scrobbler(&mut self, service: Service) {
         let tx = self.tx.clone();
-        let mut scrobblers = Scrobblers::new(
-            &self.settings,
-            &self.paths,
-            std::sync::Arc::new(move |sent| {
-                let _ = tx.send(Msg::Scrobbled(sent));
-            }),
-        );
-        scrobblers.carry_over(&mut self.scrobblers);
-        self.scrobblers = scrobblers;
-        self.scrobblers.flush();
+        let reply = std::sync::Arc::new(move |sent| {
+            let _ = tx.send(Msg::Scrobbled(sent));
+        });
+        let worker = match service {
+            Service::Lastfm => &self.account.lastfm_read,
+            Service::ListenBrainz => &self.account.listenbrainz_read,
+        };
+        if let Some(id) = self
+            .scrobblers
+            .begin(service, &self.settings, &self.paths, reply)
+        {
+            let tx = self.tx.clone();
+            worker.submit(move || {
+                let ready = AccountMsg::ScrobblerReady(service, id, service.connect());
+                let _ = tx.send(Msg::Account(ready));
+            });
+        } else {
+            worker.cancel_waiting();
+        }
         self.refusal_notice();
     }
 
@@ -602,7 +672,7 @@ impl Controller {
         self.account.lastfm_token = None;
         self.settings.lastfm_enabled = false;
         self.save_settings();
-        self.restart_scrobbler();
+        self.restart_scrobbler(Service::Lastfm);
         let tx = self.tx.clone();
         crate::task::blocking_detached(&tokio::runtime::Handle::current(), move || {
             let result = store_keys(keys.as_ref())

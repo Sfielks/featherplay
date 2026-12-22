@@ -1,7 +1,7 @@
 //! The notification-area icon. The icon is the colour Tri-vane, in the drawing for the
 //! taskbar's theme (the light one has a crimson ring round the play), at the small-icon size
 //! for the primary display's scale; `refresh_icon` follows a change of either. A left click
-//! is a `TrayEvent::Click` (the app opens its mini player there); a right click opens
+//! sends a `TrayEvent::Click`. A right click opens
 //! Windows' own menu (`menu`), whose choices come back as `TrayEvent::Chose` through
 //! `Tray::menu_events`; a double click is a `TrayEvent::DoubleClick` (the app brings back a
 //! window hidden to the tray).
@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub use crate::common::tray::*;
 
 use super::icons;
+use super::media_controls::{MediaControls, MediaEvent};
 use super::taskbar::light_taskbar;
 use crate::window;
 use menu::{TrayMenu, in_taskbar_mode};
@@ -238,10 +239,18 @@ impl Tray {
         })
     }
 
-    /// The menu's choices, for the app to hand to the process's one muda menu-event handler:
-    /// muda keeps a single handler, and the window's native menus (Slint's, through the same
-    /// muda) need it too, so the tray doesn't set its own. Called with a chosen entry's id,
-    /// it returns whether the entry was the tray's (then `on_event` has its `Chose`).
+    /// Bind media keys before the main window exists. tray-icon owns a hidden
+    /// top-level HWND on this thread. Drop the binding before dropping the tray.
+    pub fn attach_media_controls(
+        &self,
+        on_event: impl Fn(MediaEvent) + Send + 'static,
+    ) -> Result<MediaControls, String> {
+        let window = window::Handle::from_hwnd(HWND(self.icon.window_handle()));
+        MediaControls::attach(window, on_event)
+    }
+
+    /// The app passes menu IDs here from muda's process-wide event handler.
+    /// Returns true if the entry belonged to the tray and `on_event` received its `Chose`.
     pub fn menu_events(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
         let on_event = self.on_event.clone();
         move |id| chose(id, &*on_event)
@@ -339,11 +348,10 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_takes_its_own_choices_and_leaves_slints_entries() {
+    fn the_menu_accepts_tray_choices_and_ignores_unrelated_ids() {
         let got = std::sync::Mutex::new(Vec::new());
         let on_event = |ev| got.lock().unwrap().push(ev);
         assert!(chose(TrayChoice::PlayPause.id(), &on_event));
-        // Slint's entries are `<window>|<entry>|<kind>`: the search field's Copy, say.
         assert!(!chose("123|1|Context", &on_event));
         assert_eq!(
             *got.lock().unwrap(),

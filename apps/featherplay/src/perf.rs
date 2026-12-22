@@ -1,277 +1,349 @@
-//! A scripted run of the real window, for the performance harness: built only with the
-//! `perf-harness` feature, and active only with `FEATHERPLAY_PERF_SCRIPT` naming a script.
-//! A build without the feature has none of it; a build with it and no script pays one cached
-//! flag read per paint.
-//!
-//! The script drives the window through the same callbacks its clicks, keys and wheel reach
-//! (`Nav`, the pages' globals, `Player`, the queue), one step at a time, and times each step
-//! from the app's own signals: the window's paints (the paint subclass in
-//! `crates/platform/src/windows/window.rs`, through `frame_log`), page loads applied (`app`),
-//! covers decoded (`covers`), suggestions shown (`suggest`), the background work still
-//! pending (`busy`) and the player's state (`app::on_event`). Each step writes one JSON line
-//! to `FEATHERPLAY_PERF_OUT` (or `perf.jsonl` in the log folder). Nothing moves the real pointer
-//! or takes the keyboard.
-//!
-//! `FEATHERPLAY_PERF_FIXTURES=1` shows the recorded fixtures (`fixtures`) instead of the
-//! account, so page tours repeat with no network: no sign-in is read, nothing is asked of
-//! Google. `FEATHERPLAY_PERF_ROWS=<n>` lengthens the fixture playlists to `n` rows.
-//!
-//! The runner script and the script language are documented with the measurements, which
-//! are kept outside the repo.
+//! Desktop and AppImage rigs. Keep the real window, controller, audio sink and
+//! update flow. Only catalog reads and stream resolution use local fixtures.
 
-use std::cell::RefCell;
-use std::sync::{Mutex, OnceLock};
-use std::task::Waker;
-use std::time::{Duration, Instant};
-
-use crate::controller::PlayerState;
-
-mod process;
-mod report;
 mod script;
-mod wait;
 
-pub use script::start;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
-/// A paint gap longer than this starts a new run of frames: the window was idle between.
-const RUN_GAP: Duration = Duration::from_millis(100);
-/// No paint for this long after a step's work is in: its animations are over.
-const QUIET: Duration = Duration::from_millis(250);
-const STEP_TIMEOUT: Duration = Duration::from_secs(20);
-const PLAY_TIMEOUT: Duration = Duration::from_secs(40);
-/// How often a wait on time alone looks again.
-const TICK: Duration = Duration::from_millis(20);
+use featherplay_controller::catalog::{Catalog, Source};
+use featherplay_controller::controller::Options;
+use featherplay_controller::fixtures::Fixtures;
+use featherplay_core::model::{Track, TrackId};
+use featherplay_streams::{ResolvedStream, Via};
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
 
-/// Whether a script runs: `FEATHERPLAY_PERF_SCRIPT` is set.
-pub fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("FEATHERPLAY_PERF_SCRIPT").is_some_and(|v| !v.is_empty()))
+use crate::{Page, Post, State, art, browse, home, preferences, search};
+use script::Step;
+
+fn script_path() -> Option<PathBuf> {
+    std::env::var_os("FEATHERPLAY_PERF_SCRIPT")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
 }
 
-/// Whether the window shows the fixtures instead of the account.
-pub fn fixtures() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| on() && std::env::var_os("FEATHERPLAY_PERF_FIXTURES").is_some())
+/// Called before controller startup. Even without an audio file the presence
+/// of the resolver disables reading the music account and resolving live URLs.
+pub(crate) fn prepare(catalog: &Catalog, mut options: Options) -> Result<Options, String> {
+    if script_path().is_some() && std::env::var_os("FEATHERPLAY_PERF_FIXTURES").is_some() {
+        let fixtures = Fixtures::load().map_err(|e| format!("perf fixtures: {e}"))?;
+        catalog.set(Source::Fixtures(Arc::new(fixtures.lengthened_by(lengthen))));
+        options.fixture_stream = Some(fixture_stream);
+    }
+    Ok(options)
 }
 
-/// With the fixtures, every song plays the local file `FEATHERPLAY_PERF_AUDIO` names (an
-/// `.m4a` or `.webm`), so the window can be measured while sound plays and after, with no
-/// stream asked of YouTube. Unset, the fixtures play nothing.
-pub fn fixture_stream() -> Option<featherplay_streams::ResolvedStream> {
-    if !fixtures() {
+fn lengthen(tracks: &mut Vec<Track>) {
+    let Some(rows) = std::env::var("FEATHERPLAY_PERF_ROWS")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+    else {
+        return;
+    };
+    let count = tracks.len();
+    if count > 0 && rows > count {
+        for i in count..rows {
+            tracks.push(tracks[i % count].clone());
+        }
+    }
+}
+
+fn fixture_stream() -> Option<ResolvedStream> {
+    let path = std::path::absolute(std::env::var_os("FEATHERPLAY_PERF_AUDIO")?).ok()?;
+    let url = reqwest::Url::from_file_path(&path).ok()?;
+    if url.has_host() {
         return None;
     }
-    let path = std::path::absolute(std::env::var_os("FEATHERPLAY_PERF_AUDIO")?).ok()?;
-    let len = std::fs::metadata(&path).ok()?.len();
-    let webm = path.extension().is_some_and(|e| e == "webm");
-    Some(featherplay_streams::ResolvedStream {
-        url: format!("file:///{}", path.display().to_string().replace('\\', "/")),
+    let metadata = path.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let webm = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("webm"));
+    Some(ResolvedStream {
+        url: url.to_string(),
         mime: if webm { "audio/webm" } else { "audio/mp4" }.into(),
         itag: if webm { 251 } else { 140 },
         bitrate_kbps: 128,
-        content_length: Some(len),
-        expires_at: std::time::SystemTime::now() + Duration::from_secs(6 * 3600),
+        content_length: Some(metadata.len()),
+        expires_at: SystemTime::now() + Duration::from_secs(6 * 3600),
         duration: None,
         available_at: None,
         video_title: None,
         first_tag: None,
         loudness_db: None,
-        via: featherplay_streams::Via::Fixture,
+        via: Via::Fixture,
     })
 }
 
-/// The rows a fixture playlist is lengthened to (`FEATHERPLAY_PERF_ROWS`), if set.
-pub fn rows() -> Option<usize> {
-    if !fixtures() {
-        return None;
-    }
-    std::env::var("FEATHERPLAY_PERF_ROWS").ok()?.parse().ok()
+// Only the main window's on_frame_drawn advances this. Polls and unchanged
+// frames cannot satisfy a navigation step by themselves.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn painted() {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `tracks` repeated to `rows()` rows, when that's set.
-pub fn lengthen<T: Clone>(tracks: &mut Vec<T>) {
-    let Some(n) = rows() else { return };
-    if tracks.is_empty() || tracks.len() >= n {
-        return;
-    }
-    let base = tracks.clone();
-    while tracks.len() < n {
-        tracks.push(base[tracks.len() % base.len()].clone());
-    }
-}
-
-// ----- What the app reports -------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mark {
-    /// A page load's result was applied (`Ctx::load`).
-    Load,
-    /// A cover was decoded and handed to the UI thread.
-    Cover,
-    /// The covers' pacer handed a card its cover (`covers`).
-    CoverShown,
-    /// Search suggestions were shown.
-    Suggest,
-    /// Search suggestions for the field's whole text were shown (not an earlier prefix's).
-    SuggestTyped,
-    /// The account is known (signed in or out).
-    Account,
-}
-
-#[derive(Clone, Default)]
-struct PlayerSeen {
-    id: String,
-    playing: bool,
-    audible: bool,
-}
-
-#[derive(Default)]
-struct Seen {
-    /// Paints since the step began: start and end.
-    paints: Vec<(Instant, Instant)>,
-    /// The desktop lyrics strip's paints since the step began (`desk-lyrics on` times them).
-    strip_paints: Vec<(Instant, Instant)>,
-    /// What `probe` read after each paint (NaN with no probe): a list's scroll offset.
-    probed: Vec<f32>,
-    probe: Option<Box<dyn Fn() -> f32>>,
-    /// Where the wheel filter takes the pointer to be, for wheel messages the harness posts
-    /// (the real pointer is elsewhere).
-    pointer: Option<slint::LogicalPosition>,
-    last_paint: Option<Instant>,
-    marks: Vec<(Mark, Instant)>,
-    /// When the pending background work last dropped to none.
-    first_paint_ever: Option<Instant>,
-    account_ever: Option<Instant>,
-    restored_ever: Option<Instant>,
-    player: PlayerSeen,
-    wakers: Vec<Waker>,
-}
-
-thread_local! {
-    static SEEN: RefCell<Seen> = RefCell::new(Seen::default());
-}
-
-/// Cover decodes since the step began, from tokio's blocking pool: count, total and slowest ms,
-/// and of the total, the image decode alone (the rest is the crop and the resize).
-static DECODES: Mutex<(u32, f64, f64, f64)> = Mutex::new((0, 0.0, 0.0, 0.0));
-
-fn wake() {
-    let wakers = SEEN.with_borrow_mut(|s| std::mem::take(&mut s.wakers));
-    for w in wakers {
-        w.wake();
-    }
-}
-
-/// A paint of the main window ended (`frame_log::around_paint`, from the paint subclass in
-/// `crates/platform/src/windows/window.rs`), on the UI thread.
-pub fn painted(started: Instant) {
-    let ended = Instant::now();
-    SEEN.with_borrow_mut(|s| {
-        s.first_paint_ever.get_or_insert(ended);
-        s.paints.push((started, ended));
-        let probed = s.probe.as_ref().map_or(f32::NAN, |p| p());
-        s.probed.push(probed);
-        s.last_paint = Some(ended);
-    });
-    wake();
-}
-
-/// One WM_PAINT of the desktop lyrics strip, timed: its Slint render and BitBlt. Wakes no
-/// step; `idle` reports them apart from the main window's.
-fn around_strip_paint(_whole: bool, paint: &mut dyn FnMut()) {
-    let started = Instant::now();
-    paint();
-    let ended = Instant::now();
-    SEEN.with_borrow_mut(|s| s.strip_paints.push((started, ended)));
-}
-
-/// Reads `probe` after every paint until it's taken away (`None`).
-pub fn set_probe(probe: Option<Box<dyn Fn() -> f32>>) {
-    SEEN.with_borrow_mut(|s| s.probe = probe);
-}
-
-/// The pointer the harness's posted wheel messages are under, if it posts any.
-pub fn pointer() -> Option<slint::LogicalPosition> {
-    SEEN.with_borrow(|s| s.pointer)
-}
-
-pub fn set_pointer(at: Option<slint::LogicalPosition>) {
-    SEEN.with_borrow_mut(|s| s.pointer = at);
-}
-
-/// Something the app did, on the UI thread.
-pub fn mark(mark: Mark) {
-    if !on() {
-        return;
-    }
-    let now = Instant::now();
-    SEEN.with_borrow_mut(|s| {
-        s.marks.push((mark, now));
-        if mark == Mark::Account {
-            s.account_ever.get_or_insert(now);
+pub(crate) fn start(s: &mut State) -> Result<(), String> {
+    let Some(path) = script_path() else {
+        return Ok(());
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("perf script: {e}"))?;
+    let out = std::env::var_os("FEATHERPLAY_PERF_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            featherplay_controller::diagnostics::log_dir(&featherplay_store::Paths::resolve())
+                .join("perf.jsonl")
+        });
+    // The restarted AppImage writes its own version to the same file.
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out)
+        .map_err(|e| format!("perf output: {e}"))?;
+    let post = s.post();
+    s.transport.runtime.spawn(async move {
+        if let Err(e) = run(&post, &mut file, &text).await {
+            featherplay_controller::log!("perf: {e}");
         }
     });
-    wake();
+    Ok(())
 }
 
-/// The player's state reached the window.
-pub fn player(state: &PlayerState) {
-    if !on() {
-        return;
-    }
-    let now = Instant::now();
-    SEEN.with_borrow_mut(|s| {
-        if state.current.is_some() {
-            s.restored_ever.get_or_insert(now);
+fn record(file: &mut impl Write, name: &str, arg: &str, mut fields: Value) -> Result<(), String> {
+    fields["step"] = json!(name);
+    fields["arg"] = json!(arg);
+    fields["version"] = json!(env!("CARGO_PKG_VERSION"));
+    let mut line = fields.to_string();
+    line.push('\n');
+    file.write_all(line.as_bytes())
+        .map_err(|e| format!("perf output: {e}"))
+}
+
+async fn run(post: &Post, file: &mut File, text: &str) -> Result<(), String> {
+    let steps = match script::parse(text) {
+        Ok(steps) => steps,
+        Err(error) => {
+            record(file, "error", "", json!({"error": error}))?;
+            return Err(error);
         }
-        s.player = PlayerSeen {
-            id: state
-                .current
-                .as_ref()
-                .map(|t| t.id.0.clone())
-                .unwrap_or_default(),
-            playing: state.playing,
-            audible: state.audible,
+    };
+    record(file, "begin", "", json!({}))?;
+    for step in steps {
+        if step.name == "wait" {
+            if let Ok(ms) = step.arg.parse::<u32>() {
+                sleep(Duration::from_millis(u64::from(ms))).await;
+                continue;
+            }
+            record(
+                file,
+                step.name,
+                step.arg,
+                json!({"error": "expected milliseconds"}),
+            )?;
+            continue;
+        }
+        if step.name == "quit" {
+            record(file, "quit", "", json!({}))?;
+            post.send(State::quit);
+            return Ok(());
+        }
+        let seconds = match step.name {
+            "startup" => 60,
+            "play-row" => 40,
+            _ => 20,
         };
+        let fields = match timeout(Duration::from_secs(seconds), perform(post, step)).await {
+            Ok(Ok(fields)) => fields,
+            Ok(Err(error)) => json!({"error": error}),
+            Err(_) => json!({"timeout": true, "error": "step timed out"}),
+        };
+        record(file, step.name, step.arg, fields)?;
+    }
+    record(file, "end", "", json!({}))
+}
+
+/// Only the action and status reads run on the UI thread. A queued action
+/// whose deadline elapsed while the window was busy must not run late.
+async fn ui<T: Send + 'static>(
+    post: &Post,
+    f: impl FnOnce(&mut State) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    post.send(move |s: &mut State| {
+        if !send.is_closed() && !s.quit {
+            let _ = send.send(f(s));
+        }
     });
-    wake();
+    receive.await.map_err(|_| "window closed".to_owned())?
 }
 
-/// The pending background work dropped to none (`busy`), on any thread.
-pub fn idle() {
-    // Kept here at once, not on the UI thread's next turn: a wait that finds nothing pending
-    // must also find when that began.
-    if let Ok(mut at) = IDLE_AT.lock() {
-        *at = Some(Instant::now());
-    }
-    let _ = slint::invoke_from_event_loop(wake);
+enum Wait {
+    Page(Page),
+    Song(TrackId),
+    Pressed,
 }
 
-/// When the pending background work last dropped to none.
-static IDLE_AT: Mutex<Option<Instant>> = Mutex::new(None);
-
-fn idle_at() -> Option<Instant> {
-    IDLE_AT.lock().ok().and_then(|at| *at)
+fn dispatch(s: &mut State, step: Step<'_>) -> Result<Wait, String> {
+    let page = match step.name {
+        "startup" => Page::Home,
+        "go" if step.arg == "about" => {
+            preferences::perf_about(s);
+            Page::Settings
+        }
+        "go" => {
+            let page = match step.arg {
+                "home" => Page::Home,
+                "library" => Page::Library,
+                "history" => Page::History,
+                "settings" => Page::Settings,
+                "now-playing" => Page::NowPlaying,
+                _ => return Err("unknown page".into()),
+            };
+            s.navigate(page);
+            page
+        }
+        "library" => {
+            if !browse::perf_library(s, step.index()?) {
+                return Err("unknown library tab".into());
+            }
+            Page::Library
+        }
+        "open-card" if s.page == Page::Home => {
+            let item = home::perf_card(s, step.index()?).ok_or("no such Home card")?;
+            s.open_item(item);
+            Page::List
+        }
+        "back" => {
+            s.back();
+            s.page
+        }
+        "search" => {
+            search::perf_search(s, step.arg.to_owned());
+            Page::Search
+        }
+        "play-row" if matches!(s.page, Page::List | Page::Library | Page::Search) => {
+            let previous = s.transport.catalog.play_id();
+            let id = browse::perf_play(s, step.index()?).ok_or("no such track row")?;
+            // A disabled or stale pick must not time the previous queue.
+            if previous == s.transport.catalog.play_id() || s.transport.actions.is_closed() {
+                return Err("the player did not accept the row".into());
+            }
+            return Ok(Wait::Song(id));
+        }
+        "press" => {
+            let pressed = match step.arg {
+                "Check for updates" => preferences::perf_check(s),
+                "Restart to update" => preferences::perf_restart(s),
+                _ => false,
+            };
+            return pressed
+                .then_some(Wait::Pressed)
+                .ok_or_else(|| "action unavailable".into());
+        }
+        _ => return Err(format!("line {}: unsupported step on this page", step.line)),
+    };
+    Ok(Wait::Page(page))
 }
 
-/// A cover decode took `ms`, on tokio's blocking pool.
-pub fn decoded(ms: f64) {
-    if !on() {
-        return;
-    }
-    if let Ok(mut d) = DECODES.lock() {
-        d.0 += 1;
-        d.1 += ms;
-        d.2 = d.2.max(ms);
+async fn perform(post: &Post, step: Step<'_>) -> Result<Value, String> {
+    let (line, name, arg) = (step.line, step.name.to_owned(), step.arg.to_owned());
+    let (start, before, wait) = ui(post, move |s| {
+        let before = if name == "startup" {
+            0
+        } else {
+            FRAMES.load(Ordering::Relaxed)
+        };
+        let start = Instant::now();
+        let wait = dispatch(
+            s,
+            Step {
+                line,
+                name: &name,
+                arg: &arg,
+            },
+        )?;
+        Ok((start, before, wait))
+    })
+    .await?;
+    match wait {
+        // A successful restart can close the window before another paint.
+        Wait::Pressed => Ok(json!({})),
+        Wait::Song(id) => audible(post, start, id).await,
+        Wait::Page(page) => settle(post, page, before).await,
     }
 }
 
-/// Of a cover's decode, the image decode alone took `ms`.
-pub fn decoded_alone(ms: f64) {
-    if !on() {
-        return;
+async fn audible(post: &Post, start: Instant, wanted: TrackId) -> Result<Value, String> {
+    loop {
+        sleep(Duration::from_millis(20)).await;
+        let id = wanted.clone();
+        let heard = ui(post, move |s| {
+            let audible = s
+                .player
+                .as_ref()
+                .is_some_and(|p| p.audible && p.current.as_ref().is_some_and(|t| t.id == id));
+            Ok(audible.then(|| start.elapsed().as_secs_f64() * 1000.0))
+        })
+        .await?;
+        if let Some(ms) = heard {
+            return Ok(json!({"audible": ms}));
+        }
     }
-    if let Ok(mut d) = DECODES.lock() {
-        d.3 += ms;
+}
+
+async fn settle(post: &Post, page: Page, before: u64) -> Result<Value, String> {
+    let mut ready_at = None;
+    loop {
+        sleep(Duration::from_millis(20)).await;
+        let ready = ui(post, move |s| {
+            if s.page != page || FRAMES.load(Ordering::Relaxed) == before {
+                return Ok(false);
+            }
+            let loaded = match page {
+                Page::Home | Page::History => home::perf_ready(s)?,
+                Page::Library | Page::Search | Page::List => browse::perf_ready(s)?,
+                _ => true,
+            };
+            Ok(loaded && art::perf_ready(s))
+        })
+        .await?;
+        // Allow newly mounted tiles to start their work. Waiting for
+        // all frames to stop would hang during ordinary playback.
+        if !ready {
+            ready_at = None;
+        } else if ready_at.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(250)
+        {
+            return Ok(json!({}));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_compact_json_lines_for_both_rig_readers() {
+        let mut bytes = Vec::new();
+        record(&mut bytes, "startup", "", json!({})).unwrap();
+        record(&mut bytes, "play-row", "0", json!({"audible": 42.5})).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains(r#""arg":"""#));
+        assert!(lines[1].contains(r#""step":"play-row""#));
+        assert!(lines[1].contains(r#""audible":42.5"#));
+        for line in lines {
+            let value: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(value["version"], env!("CARGO_PKG_VERSION"));
+            assert!(value.get("timeout").is_none() && value.get("error").is_none());
+        }
     }
 }

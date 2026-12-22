@@ -1,5 +1,5 @@
-//! The catalogue for the strings Rust shows: lookups by context, plurals by each language's
-//! rule, Slint's placeholders, and the `tr!` / `trn!` macros on the installed catalogue.
+//! Context lookups, plural rules, placeholder formatting and the `tr!` / `trn!` macros
+//! on the installed catalogue.
 
 use featherplay_core::i18n::{self, Catalog, Entry, Language, format, plural_form};
 use featherplay_core::{tr, trn};
@@ -215,10 +215,12 @@ mod best_match {
             .collect()
     }
 
+    const BUNDLED: &[&str] = &["en", "pt-BR"];
+
     #[test]
     fn examples() {
         // (case, preferred, available, want)
-        let cases: [(&str, &str, &[&str], Option<&str>); 15] = [
+        let cases: [(&str, &str, &[&str], Option<&str>); 17] = [
             ("exact", "pt-BR", &["en", "pt", "pt-BR"], Some("pt-BR")),
             (
                 "implied script",
@@ -253,12 +255,9 @@ mod best_match {
             ),
             ("Serbian Cyrillic isn't Latin", "sr-ME", &["en", "sr"], None),
             ("region to language", "pt-BR", &["en", "pt"], Some("pt")),
-            (
-                "language to a region",
-                "pt",
-                &["en", "pt-BR"],
-                Some("pt-BR"),
-            ),
+            ("Brazilian Portuguese", "pt-BR", BUNDLED, Some("pt-BR")),
+            ("language to a region", "pt", BUNDLED, Some("pt-BR")),
+            ("Portugal: next tag", "pt-PT en-GB", BUNDLED, Some("en")),
             (
                 "script kept",
                 "zh-Hant-TW",
@@ -277,43 +276,21 @@ mod best_match {
                 &["en", "de"],
                 Some("de"),
             ),
-            (
-                "case and underscores",
-                "PT_br",
-                &["en", "pt-BR"],
-                Some("pt-BR"),
-            ),
+            ("case and underscores", "PT_br", BUNDLED, Some("pt-BR")),
             ("none", "fr-FR", &["de"], None),
         ];
         for (case, preferred, available, want) in cases {
-            assert_eq!(best_match(&tags(preferred), available), want, "{case}");
+            assert_eq!(
+                best_match(&tags(preferred), available),
+                want,
+                "{case}: {preferred}"
+            );
         }
-    }
-
-    /// The languages featherplay bundles, with English: the system's Portuguese picks from
-    /// these (`language::resolve`).
-    const BUNDLED: &[&str] = &["en", "pt-BR"];
-
-    #[test]
-    fn brazilian_portuguese_follows_pt_br() {
-        assert_eq!(best_match(&tags("pt-BR"), BUNDLED), Some("pt-BR"));
-    }
-
-    #[test]
-    fn plain_portuguese_follows_pt_br() {
-        assert_eq!(best_match(&tags("pt"), BUNDLED), Some("pt-BR"));
-    }
-
-    #[test]
-    fn portugal_stays_in_english() {
-        assert_eq!(best_match(&tags("pt-PT"), BUNDLED), None);
-        // The next language in the list is still looked for.
-        assert_eq!(best_match(&tags("pt-PT en-GB"), BUNDLED), Some("en"));
     }
 
     #[test]
     fn other_portuguese_regions_stay_in_english() {
-        for region in ["pt-AO", "pt-MZ", "pt_CV", "pt-Latn-PT", "pt-150"] {
+        for region in ["pt-PT", "pt-AO", "pt-MZ", "pt_CV", "pt-Latn-PT", "pt-150"] {
             assert_eq!(best_match(&tags(region), BUNDLED), None, "{region}");
         }
     }

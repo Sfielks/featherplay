@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use featherplay_audio::AudioEngine;
 use featherplay_core::player::{Input, Player};
-use featherplay_store::{Paths, SecretKey, Settings, get_secret, load_session, set_secret};
+use featherplay_store::{Paths, SecretKey, Settings, get_secret, set_secret};
 use featherplay_streams::{Downloads, ResolveError, Sidecars, YtDlpResolver};
 use tokio::sync::mpsc;
 
+use super::session_file::SessionSaves;
 use super::{
     Controller, Msg, Options, UiEvent, UiLink, account, prefs, queue, reconnect, stream_quality,
 };
@@ -183,16 +184,22 @@ impl Controller {
         }
 
         let mut initial = Vec::new();
-        // The tag of the session restored (`SessionSaves::restored`).
-        let mut restoring = None;
         let mut unreachable = None;
         let mut resumed = false;
-        let api = match cookie_header(opts.fixture_stream.is_some()) {
+        let session = cookie_header(opts.fixture_stream.is_some());
+        // A dev cookie file can belong to a different account on every start.
+        let persistent = !matches!(session, Some((_, false)));
+        let episode_file = super::session_file::EpisodeFile::episodes(paths.clone(), persistent);
+        let api = match session {
             None => {
                 log!("no cookies: signed out");
                 None
             }
             Some((cookies, stored)) => {
+                if stored {
+                    ui.catalog
+                        .restore_library(featherplay_store::LibraryCache::new(&paths));
+                }
                 let identity = account::saved_identity(&settings);
                 let (result, at_once) =
                     reconnect::stored_session(&cookies, &identity, &paths).await;
@@ -242,11 +249,13 @@ impl Controller {
             settings.output_device.as_deref(),
             paths.cache.join("tmp"),
             tokio::runtime::Handle::current(),
-            move |ev| {
-                let _ = audio_tx.send(Msg::Audio(ev));
+            move |load, ev| {
+                let _ = audio_tx.send(Msg::Audio(load, ev));
             },
         )?;
         let player = Player::new(prefs(&settings));
+        let mut session_file = SessionSaves::new(paths.clone());
+        session_file.set_login(api.as_ref(), persistent);
 
         if let Some(seed) = opts.play {
             let api = api.as_ref().ok_or("--play needs a signed-in session")?;
@@ -268,14 +277,13 @@ impl Controller {
                 start: start.unwrap_or(0),
                 radio: true,
             });
-        } else if let Some(saved) = load_session(&paths) {
+        } else if let Some(saved) = session_file.load() {
             log!(
                 "restoring {} tracks at index {}",
-                saved.session.queue.len(),
-                saved.session.index
+                saved.queue.len(),
+                saved.index
             );
-            restoring = saved.queue_tag;
-            initial.push(Input::Restore(saved.session));
+            initial.push(Input::Restore(saved));
         }
         if let Some(at) = opts.start_at {
             initial.push(Input::SeekTo(at));
@@ -306,8 +314,10 @@ impl Controller {
             presence,
             segments: None,
             settings,
-            session_file: super::session_file::SessionSaves::new(paths.clone(), restoring),
+            session_file,
+            episode_file,
             settings_file: super::session_file::SettingsFile::settings(paths.clone()),
+            proxy_saves: Default::default(),
             play_log: super::plays::PlayLog::new(&paths),
             together: Default::default(),
             speakers: super::speakers::Speakers::default(),
@@ -328,6 +338,7 @@ impl Controller {
             buffering: false,
             crossfade: None,
             likes: HashMap::new(),
+            ratings: Default::default(),
             likes_rev: 0,
             playing_from,
             account: Default::default(),
@@ -360,8 +371,8 @@ impl Controller {
         let audio = AudioEngine::new_null_with_runtime_and_sink(
             paths.cache.join("tmp"),
             tokio::runtime::Handle::current(),
-            move |ev| {
-                let _ = audio_tx.send(Msg::Audio(ev));
+            move |load, ev| {
+                let _ = audio_tx.send(Msg::Audio(load, ev));
             },
         );
         let player = Player::new(prefs(&settings));
@@ -387,8 +398,10 @@ impl Controller {
             presence: None,
             segments: None,
             settings,
-            session_file: super::session_file::SessionSaves::new(paths.clone(), None),
+            session_file: SessionSaves::new(paths.clone()),
+            episode_file: super::session_file::EpisodeFile::episodes(paths.clone(), true),
             settings_file: super::session_file::SettingsFile::settings(paths.clone()),
+            proxy_saves: Default::default(),
             play_log: super::plays::PlayLog::new(&paths),
             together: Default::default(),
             speakers: super::speakers::Speakers::default(),
@@ -409,6 +422,7 @@ impl Controller {
             buffering: false,
             crossfade: None,
             likes: HashMap::new(),
+            ratings: Default::default(),
             likes_rev: 0,
             playing_from: Default::default(),
             account: Default::default(),
@@ -491,7 +505,7 @@ pub(super) fn cookie_header(fixtures: bool) -> Option<(String, bool)> {
     get_secret(SecretKey::YtCookies).map(|header| (header, true))
 }
 
-fn apply_startup_proxy_with(
+pub(super) fn apply_startup_proxy_with(
     settings: &mut Settings,
     get_auth: impl FnOnce() -> Option<String>,
     set_auth: impl FnOnce(&str) -> Result<(), String>,
@@ -506,7 +520,14 @@ fn apply_startup_proxy_with(
             // move credentials into the OS credential store and scrub `settings.proxy`.
             // When the store refuses them they stay where they are: scrubbed, the next
             // save would write them away, and the store wouldn't have them either.
-            let stored = match set_auth(&auth) {
+            let combined = match featherplay_proxy::combine_credentials(&clean, Some(&auth)) {
+                Ok(combined) => combined,
+                Err(e) => {
+                    log!("proxy: stored proxy setting ignored: {e}");
+                    return;
+                }
+            };
+            let stored = match set_auth(&combined) {
                 Ok(()) => true,
                 Err(e) => {
                     log!(
@@ -516,7 +537,8 @@ fn apply_startup_proxy_with(
                 }
             };
             if stored {
-                settings.proxy = clean.clone();
+                settings.proxy = clean;
+                settings.use_saved_proxy_auth = true;
                 match save_settings(settings) {
                     Ok(()) => {
                         log!(
@@ -528,17 +550,28 @@ fn apply_startup_proxy_with(
                     }
                 }
             }
-            match featherplay_proxy::combine_credentials(&clean, Some(&auth)) {
-                Ok(combined) => {
-                    if let Err(e) = featherplay_proxy::set_custom(&combined) {
-                        log!("proxy: stored proxy setting ignored: {e}");
-                    }
-                }
-                Err(e) => log!("proxy: stored proxy setting ignored: {e}"),
+            if let Err(e) = featherplay_proxy::set_custom(&combined) {
+                log!("proxy: stored proxy setting ignored: {e}");
             }
         }
         Ok(Some((clean, None))) => {
-            let auth = get_auth().filter(|a| !a.is_empty());
+            // New entries are the authenticated URL, so an interrupted settings save
+            // can't send a new password to the old host. Old entries are URL userinfo,
+            // which never contains a literal slash.
+            let auth = settings
+                .use_saved_proxy_auth
+                .then(get_auth)
+                .flatten()
+                .and_then(|saved| {
+                    if saved.contains("://") {
+                        if !featherplay_proxy::same_host(&clean, &saved) {
+                            return None;
+                        }
+                        featherplay_proxy::split_credentials(&saved).ok()??.1
+                    } else {
+                        Some(saved)
+                    }
+                });
             let applied = match featherplay_proxy::combine_credentials(&clean, auth.as_deref()) {
                 Ok(combined) => featherplay_proxy::set_custom(&combined),
                 Err(e) => {
@@ -602,7 +635,10 @@ mod tests {
         );
 
         assert_eq!(settings.proxy, "http://proxy.example:8080");
-        assert_eq!(stored.borrow().as_deref(), Some("ada:s3cret%401"));
+        assert_eq!(
+            stored.borrow().as_deref(),
+            Some("http://ada:s3cret%401@proxy.example:8080")
+        );
 
         // `settings.toml` on disk must never contain the plaintext password.
         let on_disk = std::fs::read_to_string(paths.config.join("settings.toml")).unwrap();

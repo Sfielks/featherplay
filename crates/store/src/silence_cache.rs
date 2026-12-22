@@ -4,7 +4,6 @@
 //! silent runs, in frames. No URL, nothing about the account. At most `CAP` songs; the
 //! oldest go first.
 
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 
@@ -14,6 +13,7 @@ use crate::{Paths, atomic};
 
 /// Songs kept: a few months of listening, about 50 KB.
 pub const CAP: usize = 500;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// A song's silent runs, as the audio engine's scan found them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,11 +53,15 @@ impl SilenceCache {
     /// The cache saved last; empty if there's none or it can't be read.
     pub fn load(paths: &Paths) -> SilenceCache {
         let path = paths.cache.join("silences.json");
-        let songs = fs::read(&path)
+        let mut songs = atomic::read_cache(&path, MAX_BYTES)
             .ok()
             .and_then(|b| serde_json::from_slice::<File>(&b).ok())
             .map(|f| f.songs)
             .unwrap_or_default();
+        if songs.len() > CAP {
+            songs.drain(..songs.len() - CAP);
+            songs.shrink_to_fit();
+        }
         SilenceCache { path, songs }
     }
 
@@ -87,8 +91,19 @@ impl SilenceCache {
 
     /// Serialises the cache to JSON bytes.
     pub fn to_bytes(&self) -> io::Result<Vec<u8>> {
-        let file = FileRef { songs: &self.songs };
-        serde_json::to_vec(&file).map_err(io::Error::other)
+        let mut songs = self.songs.as_slice();
+        loop {
+            let bytes = serde_json::to_vec(&FileRef { songs }).map_err(io::Error::other)?;
+            if bytes.len() <= MAX_BYTES {
+                return Ok(bytes);
+            }
+            // Extremely dense scans: retain the newest songs that fit rather
+            // than publishing a cache the next launch would have to reject.
+            if songs.len() <= 1 {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            songs = &songs[songs.len() / 2..];
+        }
     }
 
     /// Writes the cache (atomically, so a crash leaves the old one).

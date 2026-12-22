@@ -3,39 +3,45 @@
 # languages from it. Run it after adding, changing or removing a translatable string:
 #   apps/featherplay/po/update.sh
 #
-# 1. The strings Rust marks with tr!(…) and trn!(…), in src/ and in the crates, are extracted
-#    here with Perl (Git for Windows ships it).
-# 2. The @tr(…) strings in ui/ are added by slint-tr-extractor, at the Slint version the app
-#    uses: `cargo install slint-tr-extractor --version 1.19.1` (or point SLINT_TR_EXTRACTOR at
-#    it). No default context, as build.rs compiles them.
-# 3. Each po/<lang>/LC_MESSAGES/featherplay.po is merged with the new template by msgmerge
-#    (GNU gettext) when it's installed. Without it the script says so, and a translation tool
-#    does the same: Poedit's Translation > Update from POT File, for one.
-# 4. The test language, po/qps-ploc, is regenerated: every string in brackets.
-#
-# The test `translations::the_pot_holds_every_marked_string` fails while the template is out
-# of date.
+# 1. Extract .tr("…"), tr!(…) and trn!(…) with Perl (Git for Windows ships it).
+#    Mark a new label passed indirectly to .tr(label) as /* tr */ "Label" in its table.
+# 2. Merge the template into each language when GNU gettext is installed.
+# 3. Regenerate the test language, po/qps-ploc, with every string in brackets.
+# Pass --check to verify both generated files without writing anything.
 
 set -euo pipefail
 shopt -s nullglob
 cd "$(dirname "$0")/.."
 
-extractor=${SLINT_TR_EXTRACTOR:-slint-tr-extractor}
-if ! command -v "$extractor" >/dev/null; then
-    echo "update.sh: slint-tr-extractor not found." >&2
-    echo "  cargo install slint-tr-extractor --version 1.19.1, or set SLINT_TR_EXTRACTOR" >&2
-    exit 1
-fi
-
 pot=po/featherplay.pot
+pseudo=po/qps-ploc/LC_MESSAGES/featherplay.po
+case ${1:-} in
+    --check|'') ;;
+    *) echo "usage: update.sh [--check]" >&2; exit 2 ;;
+esac
 
 # 1. Rust: the header, then one entry per (context, id), with every place it's used.
 # A loop rather than `mapfile`, which macOS's bash 3.2 doesn't have.
 rust=()
-while IFS= read -r f; do rust+=("$f"); done < <({ find src -name '*.rs'; find ../../crates/*/src -name '*.rs'; } | sort)
-perl -e '
+while IFS= read -r f; do rust+=("$f"); done < <(find src ../../crates/*/src -name '*.rs' | LC_ALL=C sort)
+template=$(perl -e '
     my $str = qr/"((?:[^"\\]|\\.)*)"/s;
-    my (%refs, @order, %plural);
+    my (%refs, @order, %plural, %known, %marked);
+    # Labels in tables and match arms reach .tr(label) indirectly. Retain existing
+    # context-free labels while their literals are still present in the app.
+    my $pot = shift;
+    if (-f $pot) {
+        open my $old, "<:crlf", $pot or die "$pot: $!";
+        local $/ = "";
+        while (<$old>) {
+            next if /^msgctxt |^msgid_plural /m;
+            if (/^msgid (".*"(?:\n".*")*)/m) {
+                my $id = $1;
+                $id =~ s/^"|"$|"\n"//g;
+                $known{$id} = 1 if length $id;
+            }
+        }
+    }
     for my $file (@ARGV) {
         open my $fh, "<:raw", $file or die "$file: $!";
         local $/;
@@ -43,10 +49,26 @@ perl -e '
         close $fh;
         # Comment lines (doc comments show the macros) are blanked, keeping the line count.
         $src =~ s{^[ \t]*//[^\n]*}{}mg;
-        while ($src =~ /(?<![A-Za-z0-9_])trn?!\(\s*$str\s*(?:=>\s*$str\s*)?(?:\|\s*$str)?/g) {
-            my ($ctx, $id) = defined $2 ? ($1, $2) : ("", $1);
+        my $app = $file !~ m{^\.\./};
+        # A .tr(if …) or .tr(match …) may contain nested calls. Match balanced
+        # parentheses, ignoring any inside strings, then collect branch literals.
+        my $args = qr/(\((?:[^()"]++|"(?:[^"\\]|\\.)*"|(?-1))*\))/;
+        while ($src =~ /\.tr(?=\(\s*(?:if|match)\b)$args/g) {
+            my $branches = $1;
+            while ($branches =~ /(?:\{|=>)\s*$str/g) {
+                $known{$1} = 1;
+            }
+        }
+        my $call = qr/(?:(?<![A-Za-z0-9_])trn?!|\.tr)\(|\/\*\s*tr\s*\*\//;
+        if ($app && $file =~ m{/preferences[./]}) {
+            $call = qr/$call|\.(?:heading|field|toggle|switch|choices)\(/;
+        }
+        while ($src =~ /$call\s*$str\s*(?:=>\s*$str\s*)?(?:\|\s*$str)?|$str/g) {
+            next if defined $4 && !$app;
+            my ($ctx, $id) = defined $2 ? ($1, $2) : ("", $1 // $4);
             my $line = 1 + (substr($src, 0, $-[0]) =~ tr/\n//);
             my $key = "$ctx\x{1}$id";
+            $marked{$key} = 1 unless defined $4;
             push @order, $key unless $refs{$key};
             push @{ $refs{$key} }, "$file:$line";
             $plural{$key} = $3 if defined $3;
@@ -61,6 +83,7 @@ perl -e '
     print "\"Plural-Forms: nplurals=2; plural=(n != 1);\\n\"\n";
     for my $key (@order) {
         my ($ctx, $id) = split /\x{1}/, $key, 2;
+        next unless $marked{$key} || $known{$id};
         print "\n#: ", join(" ", @{ $refs{$key} }), "\n";
         print "msgctxt \"$ctx\"\n" if $ctx ne "";
         print "msgid \"$id\"\n";
@@ -70,18 +93,16 @@ perl -e '
             print "msgstr \"\"\n";
         }
     }
-' "${rust[@]}" > "$pot"
+' "$pot" "${rust[@]}")
+if [[ ${1:-} == --check ]]; then
+    printf '%s\n' "$template" | diff -u <(tr -d '\r' < "$pot") -
+else
+    printf '%s\n' "$template" > "$pot"
+fi
 
-# 2. Slint, joined into the same template.
-slint=()
-while IFS= read -r f; do slint+=("$f"); done < <(find ui -name '*.slint' | sort)
-"$extractor" --no-default-translation-context -j -o "$pot" "${slint[@]}"
-# On Windows the extractor writes its references with backslashes (ui\pages\x.slint): the
-# same template must come out on every system, so they're turned into forward slashes.
-perl -i -pe 'tr{\\}{/} if /^#:/' "$pot"
-
-# 3. The languages.
+# 2. The languages.
 for po in po/*/LC_MESSAGES/featherplay.po; do
+    [[ ${1:-} == --check ]] && break
     case "$po" in po/qps-ploc/*) continue ;; esac
     if command -v msgmerge >/dev/null; then
         msgmerge --quiet --update --backup=none "$po" "$pot"
@@ -90,11 +111,10 @@ for po in po/*/LC_MESSAGES/featherplay.po; do
     fi
 done
 
-# 4. The test language: each msgstr is its msgid (or plural) in brackets.
-mkdir -p po/qps-ploc/LC_MESSAGES
-perl -e '
+# 3. The test language: each msgstr is its msgid (or plural) in brackets.
+bracketed=$(perl -e '
     local $/ = "";
-    open my $fh, "<:raw", $ARGV[0] or die "$ARGV[0]: $!";
+    open my $fh, "<:crlf", $ARGV[0] or die "$ARGV[0]: $!";
     my @blocks = <$fh>;
     close $fh;
     shift @blocks; # the template header
@@ -128,6 +148,12 @@ perl -e '
             print "msgstr \"[$field{msgid}]\"\n";
         }
     }
-' "$pot" > po/qps-ploc/LC_MESSAGES/featherplay.po
+' "$pot")
+if [[ ${1:-} == --check ]]; then
+    printf '%s\n' "$bracketed" | diff -u <(tr -d '\r' < "$pseudo") -
+else
+    mkdir -p "$(dirname "$pseudo")"
+    printf '%s\n' "$bracketed" > "$pseudo"
+fi
 
 echo "update.sh: $(grep -c '^msgid "' "$pot") entries in $pot (with the header)"

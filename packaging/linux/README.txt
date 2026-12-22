@@ -35,7 +35,8 @@ fontconfig, FreeType and ALSA (with PipeWire or PulseAudio behind it, as desktop
 a Wayland or X11 session and its libraries (libxkbcommon, with libwayland-client, or with
 libX11, libX11-xcb, libxcb, libxkbcommon-x11, libXcursor and libXi), and the system's CA
 certificates (ca-certificates on Debian, Ubuntu, Fedora and Arch). A desktop
-distribution has all of these. (The AppImage carries its own libxkbcommon, libxkbcommon-x11,
+distribution has all of these. Rune can draw with the CPU when Vulkan is unavailable.
+(The AppImage carries its own libxkbcommon, libxkbcommon-x11,
 libXcursor and libXi; this archive carries no libraries.) Its TLS is built in (no OpenSSL needed); it trusts the
 certificates your system trusts, and with none installed, the Mozilla roots it carries.
 Settings go in ~/.config/featherplay, the cache in ~/.cache/featherplay.

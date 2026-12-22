@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs;
 use std::time::Duration;
 
@@ -16,6 +17,23 @@ use featherplay_store::{
 };
 
 use crate::home::{self, TestHome};
+
+#[test]
+fn an_oversized_episode_file_is_set_aside_before_replacing_it() {
+    let home = TestHome::new("episodes-bounds");
+    let paths = home.paths();
+    let file = paths.config.join("episodes.json");
+    fs::create_dir_all(&paths.config).unwrap();
+    fs::File::create(&file)
+        .unwrap()
+        .set_len(512 * 1024 + 1)
+        .unwrap();
+    let marks = featherplay_store::episodes::load(&paths);
+    assert!(!file.exists());
+    assert!(!home::named(&paths.config, "episodes.json.broken-").is_empty());
+    featherplay_store::episodes::save(&marks, &paths).unwrap();
+    assert!(file.metadata().unwrap().len() < 512 * 1024);
+}
 
 #[test]
 fn settings_defaults_when_missing() {
@@ -114,6 +132,7 @@ fn settings_defaults_when_missing() {
             lyrics_effects: true,
             dns_over_https: false,
             proxy: String::new(),
+            use_saved_proxy_auth: true,
             settings_in_suggestions: true,
             shortcuts: true,
             shortcut_suggestions: true,
@@ -128,6 +147,10 @@ fn settings_defaults_when_missing() {
         }
     );
     assert_eq!(s, Settings::default());
+
+    s.save(&home.paths()).unwrap();
+    let text = settings_text(&home.paths());
+    assert!(!text.contains("pins"), "{text}");
 }
 
 /// Settings with every key changed from its default.
@@ -245,6 +268,7 @@ fn every_setting_changed() -> Settings {
         lyrics_effects: false,
         dns_over_https: true,
         proxy: "socks5://127.0.0.1:1080".into(),
+        use_saved_proxy_auth: false,
         settings_in_suggestions: false,
         shortcuts: false,
         shortcut_suggestions: false,
@@ -266,6 +290,13 @@ fn every_setting_changed() -> Settings {
     }
 }
 
+fn config_names(p: &Paths) -> Vec<OsString> {
+    fs::read_dir(&p.config)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect()
+}
+
 #[test]
 fn settings_roundtrip() {
     let home = TestHome::new("settings-roundtrip");
@@ -283,14 +314,11 @@ fn settings_roundtrip() {
     };
     s2.save(&p).unwrap();
     assert_eq!(Settings::load(&p), s2);
-    let names: Vec<_> = fs::read_dir(&p.config)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["settings.toml"]);
+    assert_eq!(config_names(&p), ["settings.toml"]);
 }
 
 /// Writes `text` as the settings file and loads it.
+#[track_caller]
 fn load_text(p: &Paths, text: &str) -> Settings {
     fs::create_dir_all(&p.config).unwrap();
     fs::write(p.config.join("settings.toml"), text).unwrap();
@@ -498,27 +526,18 @@ clear_after_minutes = 3"
 fn settings_unknown_keys_ignored_and_bad_file_falls_back_to_defaults() {
     let home = TestHome::new("settings-bad");
     let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    let file = p.config.join("settings.toml");
-
-    fs::write(
-        &file,
-        "volume = 0.3\nfuture_key = \"x\"\n\n[future_table]\na = 1\n",
-    )
-    .unwrap();
+    let text = "volume = 0.3\nfuture_key = \"x\"\n\n[future_table]\na = 1\n";
     assert_eq!(
-        Settings::load(&p),
+        load_text(&p, text),
         Settings {
             volume: 0.3,
             ..Settings::default()
         }
     );
 
-    fs::write(&file, "this is = = not toml [").unwrap();
-    assert_eq!(Settings::load(&p), Settings::default());
-
-    fs::write(&file, "volume = \"loud\"\n").unwrap();
-    assert_eq!(Settings::load(&p), Settings::default());
+    for bad in ["this is = = not toml [", "volume = \"loud\"\n"] {
+        assert_eq!(load_text(&p, bad), Settings::default(), "{bad}");
+    }
 }
 
 #[test]
@@ -533,24 +552,28 @@ fn discord_pause_timeout_is_clamped() {
     assert_eq!(o.clear_after(), None);
 }
 
-/// A file without the key takes the one minute default. A saved value loads as written,
-/// 0 ("right away") included; an older file's 10, the old default, moves to the new one
-/// (`a_schema_2_file_moves_the_old_discord_pause_default_only`).
+/// Only a pre-schema-3 file's ten-minute default moves to the new one minute.
 #[test]
 fn discord_pause_timeout_defaults_to_a_minute_and_keeps_a_saved_value() {
     let home = TestHome::new("settings-discord-pause");
     let p = home.paths();
-    let minutes = |text: &str| load_text(&p, text).discord_options.clear_after_minutes;
-    assert_eq!(minutes("discord = true\n"), 1);
-    assert_eq!(minutes("[discord_options]\nclear_on_pause = true\n"), 1);
-    // A saved 10, the old default, moves to the new one (the schema 3 test below).
-    for saved in [0, 25] {
-        assert_eq!(
-            minutes(&format!(
-                "[discord_options]\nclear_after_minutes = {saved}\n"
-            )),
-            saved
-        );
+    for (text, want) in [
+        ("discord = true", 1),
+        ("[discord_options]\nclear_on_pause = true", 1),
+        ("[discord_options]\nclear_after_minutes = 0", 0),
+        ("[discord_options]\nclear_after_minutes = 25", 25),
+        ("schema = 2\n[discord_options]\nclear_after_minutes = 10", 1),
+        (
+            "schema = 2\n[discord_options]\nclear_after_minutes = 30",
+            30,
+        ),
+        (
+            "schema = 3\n[discord_options]\nclear_after_minutes = 10",
+            10,
+        ),
+    ] {
+        let s = load_text(&p, text);
+        assert_eq!(s.discord_options.clear_after_minutes, want, "{text}");
     }
 
     let right_away = Settings {
@@ -729,15 +752,31 @@ fn accent_colours_parse_as_typed() {
     assert_eq!(AccentColour(0x0A0B0C).to_string(), "#0A0B0C");
 }
 
+fn song(id: &str, title: &str) -> Track {
+    Track {
+        id: TrackId(id.into()),
+        title: title.into(),
+        artists: Vec::new(),
+        album: None,
+        duration: None,
+        video_type: VideoType::Song,
+        thumbnail: None,
+        like: LikeStatus::Indifferent,
+        counterpart: None,
+        explicit: false,
+        library: None,
+    }
+}
+
 #[test]
 fn session_roundtrip() {
     let home = TestHome::new("session");
     let p = home.paths();
     assert_eq!(load_session(&p), None);
 
-    let track = |id: &str, title: &str| Track {
-        id: TrackId(id.into()),
-        title: title.into(),
+    let first = Track {
+        id: TrackId("aaa".into()),
+        title: "First".into(),
         artists: vec![
             ArtistRef {
                 id: Some(ArtistId("UCartist".into())),
@@ -756,37 +795,16 @@ fn session_roundtrip() {
         video_type: VideoType::MusicVideo,
         thumbnail: Some("https://example.invalid/t.jpg".into()),
         like: LikeStatus::Like,
-        counterpart: Some(Box::new(Track {
-            id: TrackId("atv123".into()),
-            title: "Song".into(),
-            artists: Vec::new(),
-            album: None,
-            duration: None,
-            video_type: VideoType::Song,
-            thumbnail: None,
-            like: LikeStatus::Indifferent,
-            counterpart: None,
-            explicit: false,
-            library: None,
-        })),
+        counterpart: Some(Box::new(song("atv123", "Song"))),
         library: None,
         explicit: true,
     };
+    let second = Track {
+        artists: first.artists.clone(),
+        ..song("bbb", &"long ".repeat(60))
+    };
     let s = Session {
-        queue: vec![
-            track("aaa", "First"),
-            Track {
-                album: None,
-                duration: None,
-                thumbnail: None,
-                counterpart: None,
-                explicit: false,
-                library: None,
-                video_type: VideoType::Song,
-                like: LikeStatus::Indifferent,
-                ..track("bbb", &"long ".repeat(60))
-            },
-        ],
+        queue: vec![first, second].into(),
         continued: vec![1],
         index: 1,
         position_ms: 61_234,
@@ -868,15 +886,7 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
 
     let home = TestHome::new("session-held");
     let p = home.paths();
-    let mut s = Session {
-        queue: Vec::new(),
-        continued: Vec::new(),
-        index: 0,
-        position_ms: 1_000,
-        radio: false,
-        shuffle: false,
-        repeat: RepeatMode::Off,
-    };
+    let mut s = queued(&[]);
     save_session(&s, 1, &p).unwrap();
     // FILE_SHARE_READ only: no rename over it while it's open.
     let held = fs::OpenOptions::new()
@@ -888,29 +898,12 @@ fn a_session_save_that_fails_leaves_the_saved_one() {
     assert!(save_session(&s, 1, &p).is_err());
     drop(held);
     assert_eq!(load_session(&p).map(|l| l.session.position_ms), Some(1_000));
-    let names: Vec<_> = fs::read_dir(&p.config)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["session.json"]);
+    assert_eq!(config_names(&p), ["session.json"]);
 }
 
 fn queued(ids: &[&str]) -> Session {
-    let track = |id: &str| Track {
-        id: TrackId(id.into()),
-        title: id.into(),
-        artists: Vec::new(),
-        album: None,
-        duration: None,
-        video_type: VideoType::Song,
-        thumbnail: None,
-        like: LikeStatus::Indifferent,
-        counterpart: None,
-        explicit: false,
-        library: None,
-    };
     Session {
-        queue: ids.iter().map(|id| track(id)).collect(),
+        queue: ids.iter().map(|id| song(id, id)).collect::<Vec<_>>().into(),
         continued: Vec::new(),
         index: 0,
         position_ms: 1_000,
@@ -918,6 +911,18 @@ fn queued(ids: &[&str]) -> Session {
         shuffle: false,
         repeat: RepeatMode::Off,
     }
+}
+
+#[test]
+fn a_large_session_flushes_its_last_partial_buffer() {
+    let home = TestHome::new("session-buffered");
+    let paths = home.paths();
+    let mut session = queued(&["曲"; 1_025]);
+    session.index = 1_024;
+    save_session(&session, 42, &paths).unwrap();
+    let loaded = load_session(&paths).unwrap();
+    assert_eq!(loaded.queue_tag, Some(42));
+    assert_eq!(loaded.session, session);
 }
 
 /// The position saved after `session.json`, for its queue, is read over its own; and
@@ -1018,42 +1023,25 @@ fn paths_honour_featherplay_home() {
 }
 
 #[test]
-fn an_old_mini_player_pin_still_loads_and_is_not_written_again() {
-    let home = TestHome::new("settings-mini-pinned");
-    let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    let file = p.config.join("settings.toml");
-
-    // Files from 0.1.1 and before kept the mini player's pin between openings.
-    fs::write(&file, "mini_pinned = true\nvolume_step = 2\n").unwrap();
-    let old = Settings::load(&p);
-    assert_eq!(old.volume_step, 2, "the rest of the file still loads");
-    old.save(&p).unwrap();
-    let saved = fs::read_to_string(&file).unwrap();
-    assert!(!saved.contains("mini_pinned"), "{saved}");
-}
-
-#[test]
-fn an_old_cover_behind_the_lyrics_switch_still_loads_and_is_not_written_again() {
-    let home = TestHome::new("settings-lyrics-blur");
-    let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    let file = p.config.join("settings.toml");
-
-    // Builds before the cover's field was for everyone had a switch for it.
-    fs::write(&file, "lyrics_blur = true\nlyrics_translation = true\n").unwrap();
-    let old = Settings::load(&p);
-    assert!(old.lyrics_translation, "the rest of the file still loads");
-    old.save(&p).unwrap();
-    let saved = fs::read_to_string(&file).unwrap();
-    assert!(!saved.contains("lyrics_blur"), "{saved}");
+fn obsolete_switches_load_but_are_not_written_again() {
+    for (key, kept, want) in [
+        ("mini_pinned", "volume_step = 2", (2, false)),
+        ("lyrics_blur", "lyrics_translation = true", (5, true)),
+    ] {
+        let home = TestHome::new(key);
+        let p = home.paths();
+        let old = load_text(&p, &format!("{key} = true\n{kept}\n"));
+        assert_eq!((old.volume_step, old.lyrics_translation), want, "{key}");
+        old.save(&p).expect(key);
+        let saved = settings_text(&p);
+        assert!(!saved.contains(key), "{key} survived: {saved}");
+    }
 }
 
 #[test]
 fn lyrics_translation_target_survives_restart_independently_of_the_switch() {
     let home = TestHome::new("settings-lyrics-target");
     let paths = home.paths();
-    fs::create_dir_all(&paths.config).unwrap();
     // Missing, it follows the app; a value that isn't text loads as "" (the app reads it as
     // following too); a code loads as it is, even one this build doesn't bundle.
     for (field, want) in [
@@ -1061,15 +1049,7 @@ fn lyrics_translation_target_survives_restart_independently_of_the_switch() {
         ("lyrics_translation_target = 7", ""),
         ("lyrics_translation_target = 'xx'", "xx"),
     ] {
-        fs::write(
-            paths.config.join("settings.toml"),
-            format!(
-                "lyrics_translation = true
-{field}"
-            ),
-        )
-        .unwrap();
-        let legacy = Settings::load(&paths);
+        let legacy = load_text(&paths, &format!("lyrics_translation = true\n{field}"));
         assert!(legacy.lyrics_translation);
         assert_eq!(legacy.lyrics_translation_target, want, "{field}");
     }
@@ -1085,19 +1065,13 @@ fn lyrics_translation_target_survives_restart_independently_of_the_switch() {
     assert_eq!(Settings::load(&paths), prefs);
 }
 
-#[test]
-fn no_pins_write_nothing() {
-    let home = TestHome::new("settings-no-pins");
-    let p = home.paths();
-    Settings::default().save(&p).unwrap();
-    let text = fs::read_to_string(p.config.join("settings.toml")).unwrap();
-    assert!(!text.contains("pins"), "{text}");
+fn settings_text(p: &Paths) -> String {
+    fs::read_to_string(p.config.join("settings.toml")).unwrap()
 }
 
 /// The settings file as TOML, to check what was written rather than what loads back.
 fn settings_file(p: &Paths) -> toml::Table {
-    let text = fs::read_to_string(p.config.join("settings.toml")).unwrap();
-    toml::from_str(&text).unwrap()
+    toml::from_str(&settings_text(p)).unwrap()
 }
 
 /// A file from before the window's place was kept opens the window as before; a table this
@@ -1108,27 +1082,17 @@ fn settings_file(p: &Paths) -> toml::Table {
 fn the_main_windows_place_is_none_in_older_files_and_round_trips_without_a_position() {
     let home = TestHome::new("settings-main-window");
     let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    let file = p.config.join("settings.toml");
-    fs::write(
-        &file,
-        "schema = 1
-volume = 0.4
-",
-    )
-    .unwrap();
-    assert_eq!(Settings::load(&p).main_window, None);
+    let old = load_text(&p, "schema = 1\nvolume = 0.4\n");
+    assert_eq!(old.main_window, None);
 
-    fs::write(
-        &file,
+    let s = load_text(
+        &p,
         "volume = 0.4
 [main_window]
 position = [10.0, 20.0]
 maximised = true
 ",
-    )
-    .unwrap();
-    let s = Settings::load(&p);
+    );
     assert_eq!((s.main_window, s.volume), (None, 0.4));
 
     let s = Settings {
@@ -1146,46 +1110,11 @@ maximised = true
     assert_eq!(Settings::load(&p), s);
 }
 
-/// Schema 3: the old default pause timeout (10, which every save wrote) moves to the new
-/// default; a timeout the user picked stays.
-#[test]
-fn a_schema_2_file_moves_the_old_discord_pause_default_only() {
-    let home = TestHome::new("settings-schema-3-discord");
-    let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    let file = p.config.join("settings.toml");
-    fs::write(
-        &file,
-        "schema = 2\n[discord_options]\nclear_after_minutes = 10\n",
-    )
-    .unwrap();
-    assert_eq!(
-        Settings::load(&p).discord_options.clear_after_minutes,
-        DiscordOptions::default().clear_after_minutes
-    );
-    fs::write(
-        &file,
-        "schema = 2\n[discord_options]\nclear_after_minutes = 30\n",
-    )
-    .unwrap();
-    assert_eq!(Settings::load(&p).discord_options.clear_after_minutes, 30);
-    // A schema 3 file's 10 is a choice made since: it stays.
-    fs::write(
-        &file,
-        "schema = 3\n[discord_options]\nclear_after_minutes = 10\n",
-    )
-    .unwrap();
-    assert_eq!(Settings::load(&p).discord_options.clear_after_minutes, 10);
-}
-
 #[test]
 fn a_0_1_0_file_is_saved_with_the_current_schema() {
     let home = TestHome::new("settings-schema-0-save");
     let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    fs::write(p.config.join("settings.toml"), "volume = 0.4\n").unwrap();
-
-    Settings::load(&p).save(&p).unwrap();
+    load_text(&p, "volume = 0.4\n").save(&p).unwrap();
 
     let file = settings_file(&p);
     assert_eq!(file["schema"].as_integer(), Some(i64::from(SCHEMA)));
@@ -1206,38 +1135,29 @@ future_option = 1
 a = 1
 ";
 
-#[test]
-fn a_newer_file_loads_the_keys_this_build_knows() {
-    let home = TestHome::new("settings-schema-newer");
-    let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    fs::write(p.config.join("settings.toml"), NEWER).unwrap();
-
-    let s = Settings::load(&p);
-
-    assert_eq!((s.volume, s.discord_options.links), (0.3, false));
-}
-
-#[test]
-fn saving_over_a_newer_file_keeps_its_schema_and_unknown_keys() {
-    let home = TestHome::new("settings-schema-newer-save");
-    let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    fs::write(p.config.join("settings.toml"), NEWER).unwrap();
-
-    let mut s = Settings::load(&p);
-    s.volume = 0.9;
-    s.save(&p).unwrap();
-
-    let file = settings_file(&p);
+#[track_caller]
+fn assert_unknown_keys_preserved(file: &toml::Table) {
     assert_eq!(file["schema"].as_integer(), Some(99));
-    assert_eq!(file["volume"].as_float(), Some(0.9));
     assert_eq!(file["future_key"].as_str(), Some("x"));
     assert_eq!(file["future_table"]["a"].as_integer(), Some(1));
     assert_eq!(
         file["discord_options"]["future_option"].as_integer(),
         Some(1)
     );
+}
+
+#[test]
+fn saving_over_a_newer_file_keeps_its_schema_and_unknown_keys() {
+    let home = TestHome::new("settings-schema-newer-save");
+    let p = home.paths();
+    let mut s = load_text(&p, NEWER);
+    assert_eq!((s.volume, s.discord_options.links), (0.3, false));
+    s.volume = 0.9;
+    s.save(&p).unwrap();
+
+    let file = settings_file(&p);
+    assert_unknown_keys_preserved(&file);
+    assert_eq!(file["volume"].as_float(), Some(0.9));
     assert_eq!(file["discord_options"]["links"].as_bool(), Some(false));
 }
 
@@ -1261,13 +1181,7 @@ fn a_value_of_the_wrong_type_takes_its_default_and_keeps_the_rest() {
         .and_then(toml::Value::as_table_mut)
         .unwrap()
         .insert("links".into(), toml::Value::String("x".into()));
-    fs::write(
-        p.config.join("settings.toml"),
-        toml::to_string(&file).unwrap(),
-    )
-    .unwrap();
-
-    let loaded = Settings::load(&p);
+    let loaded = load_text(&p, &toml::to_string(&file).unwrap());
 
     let defaults = Settings::default();
     assert_eq!(
@@ -1290,27 +1204,14 @@ fn a_value_of_the_wrong_type_takes_its_default_and_keeps_the_rest() {
 fn a_newer_file_with_a_bad_value_keeps_its_unknown_keys_on_save() {
     let home = TestHome::new("settings-salvage-newer");
     let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    fs::write(
-        p.config.join("settings.toml"),
-        format!("notifications = 3\n{NEWER}"),
-    )
-    .unwrap();
-
-    let s = Settings::load(&p);
+    let s = load_text(&p, &format!("notifications = 3\n{NEWER}"));
     assert_eq!((s.volume, s.discord_options.links), (0.3, false));
     s.save(&p).unwrap();
 
     let file = settings_file(&p);
-    assert_eq!(file["schema"].as_integer(), Some(99));
+    assert_unknown_keys_preserved(&file);
     assert_eq!(file["notifications"].as_bool(), Some(false));
     assert_eq!(file["volume"].as_float(), Some(0.3));
-    assert_eq!(file["future_key"].as_str(), Some("x"));
-    assert_eq!(file["future_table"]["a"].as_integer(), Some(1));
-    assert_eq!(
-        file["discord_options"]["future_option"].as_integer(),
-        Some(1)
-    );
 }
 
 /// Desktop lyrics' values a newer featherplay or a hand edit left: each key that isn't one
@@ -1321,8 +1222,6 @@ fn a_newer_file_with_a_bad_value_keeps_its_unknown_keys_on_save() {
 fn bad_desktop_lyrics_values_take_their_defaults_key_by_key() {
     let home = TestHome::new("settings-desktop-lyrics-bad");
     let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
-    let file = p.config.join("settings.toml");
     let text = "volume = 0.5
 
 [desktop_lyrics]
@@ -1332,8 +1231,7 @@ size = \"huge\"
 place = { x = \"left\", bottom = 990 }
 hinted = 3
 ";
-    fs::write(&file, text).unwrap();
-    let s = Settings::load(&p);
+    let s = load_text(&p, text);
     assert_eq!(
         s.desktop_lyrics,
         DesktopLyrics {
@@ -1348,8 +1246,7 @@ locked = true
 size = \"large\"
 place = { x = 2000000000, bottom = -2000000000, screen = [0, 0, 1, 1] }
 ";
-    fs::write(&file, far).unwrap();
-    let s = Settings::load(&p).desktop_lyrics;
+    let s = load_text(&p, far).desktop_lyrics;
     assert!(s.locked && s.size == StripSize::Large);
     assert_eq!(
         s.place.map(|p| (p.x, p.bottom)),
@@ -1382,11 +1279,20 @@ fn writes_of_one_file_at_once_all_succeed() {
 
     write_atomic(&file, b"last").unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), "last");
-    let names: Vec<_> = fs::read_dir(&p.config)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .collect();
-    assert_eq!(names, ["lyrics.json"]);
+    assert_eq!(config_names(&p), ["lyrics.json"]);
+}
+
+#[test]
+fn cache_reads_stop_at_the_limit_without_accepting_a_truncated_prefix() {
+    let home = TestHome::new("cache-bound");
+    let file = home.0.join("cache.json");
+    write_atomic(&file, b"[1]").unwrap();
+    assert_eq!(featherplay_store::read_cache(&file, 3).unwrap(), b"[1]");
+    std::fs::write(&file, b"[1]x").unwrap();
+    assert_eq!(
+        featherplay_store::read_cache(&file, 3).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidData
+    );
 }
 
 /// A hand edit that broke the TOML (a duplicate key) isn't overwritten by the defaults that
@@ -1395,11 +1301,8 @@ fn writes_of_one_file_at_once_all_succeed() {
 fn a_settings_file_that_isnt_toml_is_kept_aside_before_the_defaults_save() {
     let home = TestHome::new("settings-broken");
     let p = home.paths();
-    fs::create_dir_all(&p.config).unwrap();
     let broken = "volume = 0.5\nvolume = 0.6\nrelay = \"wss://relay.example\"\n";
-    fs::write(p.config.join("settings.toml"), broken).unwrap();
-
-    let s = Settings::load(&p);
+    let s = load_text(&p, broken);
     assert_eq!(s, Settings::default());
     s.save(&p).unwrap();
     let kept = home::named(&p.config, "settings.toml.broken-");

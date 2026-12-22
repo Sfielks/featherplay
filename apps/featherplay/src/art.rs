@@ -1,0 +1,679 @@
+//! Start at mount so virtual lists can prefetch their overscan. Unmounting
+//! the last tile for a pending URL cancels its request.
+
+mod field;
+mod load;
+mod turn;
+pub(crate) use turn::{advance_turn, begin_turn, end_turn, next_turn};
+#[cfg(test)]
+mod tests;
+
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use featherplay_core::model::Track;
+use featherplay_integrations::together::is_video_id;
+use rune::{El, Pixels, el};
+use tokio::task::AbortHandle;
+
+use crate::State;
+
+const CAPACITY: usize = 256;
+const PIXEL_BUDGET: usize = 40 * 1024 * 1024;
+const RETRY: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Crop {
+    Square,
+    Video,
+}
+
+fn physical_width(size: f32, scale: f32) -> u32 {
+    (size * if scale > 0. { scale } else { 1. }).round() as u32
+}
+
+fn request_edge(size: f32, scale: f32) -> u32 {
+    // Keep the common CDN sizes. Intermediate steps avoid spending a
+    // 544-square allocation on every 168-point grid tile at 150%.
+    let pixels = physical_width(size, scale);
+    [120, 226, 256, 320, 384, 448, 544, 640, 800, 960, 1200]
+        .into_iter()
+        .find(|&edge| edge >= pixels)
+        .unwrap_or(1200)
+}
+
+type Entries = HashMap<Arc<str>, Entry>;
+
+#[derive(Default)]
+pub(crate) struct Artwork {
+    pub(crate) scale: Cell<f32>,
+    entries: Entries,
+    videos: Entries,
+    turn: Option<turn::Turn>,
+    #[cfg(not(feature = "probe"))]
+    mini: Overlay,
+    generation: u64,
+    clock: Cell<u64>,
+    #[cfg(not(any(test, feature = "probe")))]
+    disk: Arc<load::Disk>,
+}
+
+#[derive(Default)]
+struct Entry {
+    used: Cell<u64>,
+    ready: Option<Cover>,
+    loading: Option<Loading>,
+    retry_at: Option<Instant>,
+    // Largest request already satisfied before freeing a mip level.
+    reduced_from: u32,
+}
+
+struct Cover {
+    edge: u32,
+    pixels: Pixels,
+    smaller: Vec<(u32, Pixels)>,
+    bytes: usize,
+    accent: Option<u32>,
+    dominant: rune::Color,
+    fields: Option<[field::Field; 2]>,
+}
+
+impl Cover {
+    // Drop the largest level first. A visible album can share a cache
+    // with an entire overscan band, even on a single 4K monitor.
+    fn release_level(&mut self) -> bool {
+        if self.edge <= 120 {
+            return false;
+        }
+        let Some(level) = self.smaller.pop() else {
+            return false;
+        };
+        let (w, h) = self.pixels.size();
+        self.bytes -= w as usize * h as usize * 4;
+        (self.edge, self.pixels) = level;
+        true
+    }
+
+    fn for_size(&self, size: f32, scale: f32) -> &Pixels {
+        let physical = physical_width(size, scale);
+        self.smaller
+            .iter()
+            .find(|(side, _)| *side >= physical)
+            .map_or(&self.pixels, |(_, pixels)| pixels)
+    }
+}
+
+struct Loading {
+    ticket: u64,
+    tiles: usize,
+    handoff: bool,
+    task: AbortHandle,
+}
+
+impl Drop for Loading {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Entry {
+    fn needs(&self, edge: u32) -> bool {
+        edge > self.reduced_from
+            && self.ready.as_ref().is_none_or(|image| image.edge < edge)
+            && (self.reduced_from > 0 || self.retry_at.is_none_or(|at| Instant::now() >= at))
+    }
+}
+
+impl Artwork {
+    fn for_crop(&self, crop: Crop) -> &Entries {
+        match crop {
+            Crop::Square => &self.entries,
+            Crop::Video => &self.videos,
+        }
+    }
+
+    fn for_crop_mut(&mut self, crop: Crop) -> &mut Entries {
+        match crop {
+            Crop::Square => &mut self.entries,
+            Crop::Video => &mut self.videos,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len() + self.videos.len()
+    }
+
+    // Both shapes compete for one budget and share the same recency clock.
+    fn iter(&self) -> impl Iterator<Item = (Crop, &Arc<str>, &Entry)> {
+        [Crop::Square, Crop::Video].into_iter().flat_map(|crop| {
+            self.for_crop(crop)
+                .iter()
+                .map(move |(key, entry)| (crop, key, entry))
+        })
+    }
+
+    fn tick(&self) -> u64 {
+        let next = self.clock.get().wrapping_add(1);
+        self.clock.set(next);
+        next
+    }
+
+    fn prune(&mut self) {
+        let mut bytes: usize = self
+            .iter()
+            .filter_map(|(_, _, e)| e.ready.as_ref())
+            .map(|r| r.bytes)
+            .sum();
+        if self.len() <= CAPACITY && bytes <= PIXEL_BUDGET {
+            return;
+        }
+        let now = Instant::now();
+        while self.len() > CAPACITY || bytes > PIXEL_BUDGET {
+            let Some((crop, key, _)) = self
+                .iter()
+                .filter(|(_, _, entry)| {
+                    entry.loading.is_none() && (bytes <= PIXEL_BUDGET || entry.ready.is_some())
+                })
+                .min_by_key(|(_, _, entry)| {
+                    // Spread the reduction across old tiles before taking
+                    // a second level from a tile still in its cooldown.
+                    (
+                        bytes > PIXEL_BUDGET && entry.retry_at.is_some_and(|at| at > now),
+                        entry.used.get(),
+                    )
+                })
+            else {
+                break;
+            };
+            let key = key.clone();
+            if self.len() > CAPACITY {
+                if let Some(image) = self
+                    .for_crop_mut(crop)
+                    .remove(&key)
+                    .and_then(|entry| entry.ready)
+                {
+                    bytes -= image.bytes;
+                }
+            } else if let Some(entry) = self.for_crop_mut(crop).get_mut(&key)
+                && let Some(image) = &mut entry.ready
+            {
+                bytes -= image.bytes;
+                let from = image.edge;
+                if image.release_level() {
+                    bytes += image.bytes;
+                    entry.reduced_from = entry.reduced_from.max(from);
+                } else {
+                    entry.ready = None;
+                    entry.reduced_from = 0;
+                }
+                entry.retry_at = Some(now + Duration::from_secs(1));
+            }
+        }
+    }
+
+    fn join(&mut self, url: &str, crop: Crop, edge: u32) -> bool {
+        let Some(entry) = self.for_crop_mut(crop).get_mut(url) else {
+            return false;
+        };
+        if let Some(loading) = &mut entry.loading {
+            if !std::mem::take(&mut loading.handoff) {
+                loading.tiles += 1;
+            }
+            return true;
+        }
+        !entry.needs(edge)
+    }
+
+    fn unmount(&mut self, url: &str, crop: Crop) {
+        let entries = self.for_crop_mut(crop);
+        let Some(entry) = entries.get_mut(url) else {
+            return;
+        };
+        let Some(loading) = entry.loading.as_mut() else {
+            return;
+        };
+        loading.tiles -= 1;
+        if loading.tiles == 0 {
+            entry.loading = None;
+            if entry.ready.is_none() {
+                entries.remove(url);
+            }
+        }
+    }
+
+    fn finish(&mut self, url: &str, crop: Crop, ticket: u64, result: Option<load::Decoded>) {
+        let Some(entry) = self.for_crop_mut(crop).get_mut(url) else {
+            return;
+        };
+        // Reset or eviction can be followed by a request for the very same URL.
+        if entry
+            .loading
+            .as_ref()
+            .is_none_or(|job| job.ticket != ticket)
+        {
+            return;
+        }
+        entry.loading = None;
+        let Some(loaded) = result else {
+            entry.retry_at = Some(Instant::now() + RETRY);
+            return;
+        };
+        entry.ready = Some(loaded.cover);
+        self.prune();
+    }
+}
+
+fn request(s: &mut State, url: &Arc<str>, crop: Crop, edge: u32) {
+    if s.art.join(url, crop, edge) {
+        return;
+    }
+    if s.art.len() >= CAPACITY && s.art.iter().all(|(_, _, e)| e.loading.is_some()) {
+        return;
+    }
+    let ticket = s.art.tick();
+    let post = s.post();
+    let source = s.source();
+    let key = url.clone();
+    #[cfg(not(any(test, feature = "probe")))]
+    let disk = s.art.disk.clone();
+    let work = s.transport.runtime.spawn(async move {
+        let result = load::read(
+            source.clone(),
+            key.clone(),
+            crop,
+            edge,
+            #[cfg(not(any(test, feature = "probe")))]
+            disk,
+        )
+        .await;
+        post.send(move |s: &mut State| {
+            // Hold the permit until the UI takes ownership, bounding queued frames too.
+            let current = s.transport.catalog.accepts_write(&source);
+            s.art.finish(&key, crop, ticket, result.filter(|_| current));
+        });
+    });
+    let entry = s.art.for_crop_mut(crop).entry(url.clone()).or_default();
+    entry.used.set(ticket);
+    entry.loading = Some(Loading {
+        ticket,
+        tiles: 1,
+        handoff: false,
+        task: work.abort_handle(),
+    });
+    entry.retry_at = None;
+    entry.reduced_from = 0;
+    if s.art.len() > CAPACITY {
+        s.art.prune();
+    }
+}
+
+#[cfg(any(feature = "perf-harness", feature = "probe"))]
+pub(crate) fn perf_ready(s: &State) -> bool {
+    s.art.iter().all(|(_, _, entry)| entry.loading.is_none())
+}
+
+pub(crate) fn reset(s: &mut State) {
+    s.art.turn = None;
+    #[cfg(not(feature = "probe"))]
+    {
+        s.art.mini = Overlay::default();
+    }
+    s.art.generation = s.art.generation.wrapping_add(1);
+    s.art.entries.clear();
+    s.art.videos.clear();
+}
+
+/// Secondary windows and incoming songs share the main cache. Each subscribes
+/// once and only releases the request it joined, even after a size upgrade.
+#[derive(Default)]
+pub(crate) struct Overlay {
+    pending: Option<(Arc<str>, u64)>,
+}
+
+impl Overlay {
+    pub(crate) fn pixels(&mut self, s: &mut State, url: Option<&str>, edge: u32) -> Option<Pixels> {
+        let url = url.filter(|url| !url.is_empty() && url.len() <= 2048);
+        if let Some((old, ticket)) = self.pending.take()
+            && let Some(entry) = s.art.entries.get(&old)
+            && entry
+                .loading
+                .as_ref()
+                .is_some_and(|job| job.ticket == ticket)
+        {
+            if Some(old.as_ref()) == url {
+                self.pending = Some((old, ticket));
+                return entry.ready.as_ref().map(|cover| cover.pixels.clone());
+            }
+            s.art.unmount(&old, Crop::Square);
+        }
+
+        let url = url?;
+        let key = if let Some((key, entry)) = s.art.entries.get_key_value(url) {
+            entry.used.set(s.art.tick());
+            if !entry.needs(edge) {
+                return entry.ready.as_ref().map(|cover| cover.pixels.clone());
+            }
+            key.clone()
+        } else {
+            Arc::from(url)
+        };
+        request(s, &key, Crop::Square, edge);
+        let entry = s.art.entries.get(&key)?;
+        if let Some(job) = &entry.loading {
+            self.pending = Some((key, job.ticket));
+        }
+        entry.ready.as_ref().map(|cover| cover.pixels.clone())
+    }
+}
+
+#[cfg(not(feature = "probe"))]
+pub(crate) fn mini_pending(s: &State) -> bool {
+    s.art.mini.pending.is_some()
+}
+
+#[cfg(not(feature = "probe"))]
+pub(crate) fn mini_pixels(s: &mut State, visible: bool) -> Option<Pixels> {
+    let url = if visible {
+        s.current()
+            .and_then(track_url)
+            .filter(|url| url.len() <= 2048)
+            .map(|url| {
+                s.art
+                    .entries
+                    .get_key_value(url.as_ref())
+                    .map_or_else(|| Arc::from(url.as_ref()), |(key, _)| key.clone())
+            })
+    } else {
+        None
+    };
+    let mut image = std::mem::take(&mut s.art.mini);
+    let pixels = image.pixels(s, url.as_deref(), 120);
+    s.art.mini = image;
+    pixels
+}
+
+pub(crate) fn trim(s: &mut State) {
+    reset(s);
+    s.art.entries.shrink_to_fit();
+    s.art.videos.shrink_to_fit();
+}
+
+pub(crate) fn sleeve(s: &State) -> Option<Arc<str>> {
+    Some(playing_entry(s)?.0.clone())
+}
+
+pub(crate) fn playing_colours(s: &State) -> Option<(rune::Color, u32)> {
+    if let Some(frame) = turn::frame(s) {
+        return Some((frame.dominant, frame.accent));
+    }
+    let cover = playing_entry(s)?.1;
+    Some((cover.dominant, cover.accent?))
+}
+
+pub(crate) fn accent(s: &State) -> Option<u32> {
+    playing_colours(s).map(|(_, accent)| accent)
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn accent_for(s: &State, url: &str) -> Option<u32> {
+    s.art.entries.get(url)?.ready.as_ref()?.accent
+}
+
+pub(crate) fn failed(s: &State, url: &str) -> bool {
+    s.art
+        .entries
+        .get(url)
+        .is_some_and(|e| e.ready.is_none() && e.retry_at.is_some())
+}
+
+pub(crate) fn dominant_for(s: &State, url: &str) -> Option<rune::Color> {
+    Some(s.art.entries.get(url)?.ready.as_ref()?.dominant)
+}
+
+fn playing_entry(s: &State) -> Option<(&Arc<str>, &Cover)> {
+    let url = track_url(s.current()?)?;
+    let cache = &s.art.entries;
+    let (key, entry) = cache
+        .get_key_value(url.as_ref())
+        .filter(|(_, entry)| entry.ready.is_some() || entry.retry_at.is_some())
+        .or_else(|| cache.get_key_value(crate::controls::pending_cover(s)?))?;
+    Some((key, entry.ready.as_ref()?))
+}
+
+/// A list thumbnail can become the current sleeve without another request.
+/// Only then build its small field, once, from the cached decoded pixels.
+pub(crate) fn current_colour(s: &mut State) -> Option<rune::Color> {
+    s.current()?;
+    if let Some(frame) = turn::frame(s) {
+        return Some(if s.theme.themed {
+            rune::Color::srgb(frame.accent)
+        } else {
+            frame.dominant
+        });
+    }
+    // The logo colour is for an idle player. Missing artwork uses the
+    // same neutral ink as a monochrome sleeve.
+    let Some((url, cover)) = playing_entry(s) else {
+        return Some(rune::Color::srgb(0x808080));
+    };
+    let colour = if s.theme.themed {
+        rune::Color::srgb(cover.accent?)
+    } else {
+        cover.dominant
+    };
+    if cover.fields.is_none() && !s.theme.high_contrast {
+        let url = url.clone();
+        prepare_field(s, &url);
+    }
+    Some(colour)
+}
+
+fn prepare_field(s: &mut State, url: &str) {
+    if let Some(entry) = s.art.entries.get(url)
+        && let Some(cover) = &entry.ready
+        && cover.fields.is_none()
+    {
+        entry.used.set(s.art.tick());
+        let fields = cover
+            .pixels
+            .with_rgba(|w, h, bytes| {
+                let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
+                Some(field::fields(&image))
+            })
+            .flatten();
+        if let Some(fields) = fields
+            && let Some(cover) = s.art.entries.get_mut(url).and_then(|e| e.ready.as_mut())
+        {
+            cover.fields = Some(fields);
+            cover.bytes += field::BYTES;
+            s.art.prune();
+        }
+    }
+}
+
+pub(crate) fn current_field(s: &State) -> Option<&field::Field> {
+    // Cached artwork must not recolour the bar or the Now playing caption
+    // when the OS turns on high contrast after the image has loaded.
+    if s.theme.high_contrast {
+        return None;
+    }
+    if let Some(frame) = turn::frame(s) {
+        return Some(&frame.field);
+    }
+    let cover = playing_entry(s)?.1;
+    Some(&cover.fields.as_ref()?[usize::from(!s.theme.dark)])
+}
+
+#[cfg(all(test, feature = "probe"))]
+pub(crate) fn prime_field(s: &mut State, track: &Track) -> rune::Color {
+    let url = Arc::<str>::from(track_url(track).unwrap().as_ref());
+    let tile = s
+        .transport
+        .runtime
+        .block_on(load::read(s.source(), url.clone(), Crop::Square, 226))
+        .unwrap()
+        .cover;
+    let mean = tile.fields.as_ref().unwrap()[usize::from(!s.theme.dark)].mean;
+    s.art.entries.insert(
+        url,
+        Entry {
+            ready: Some(tile),
+            ..Default::default()
+        },
+    );
+    mean
+}
+
+pub(crate) fn track_url(track: &Track) -> Option<Cow<'_, str>> {
+    if let Some(url) = track.thumbnail.as_deref().filter(|url| !url.is_empty()) {
+        return Some(Cow::Borrowed(url));
+    }
+    let id = &track.id.0;
+    #[cfg(any(test, feature = "probe"))]
+    if let Some(slug) = id.strip_prefix("demo-")
+        && load::slug_ok(slug)
+    {
+        return Some(Cow::Owned(format!("demo://{slug}")));
+    }
+    // The relay can omit Up next thumbnails to fit its message budget.
+    is_video_id(id).then(|| Cow::Owned(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")))
+}
+
+impl State {
+    fn placeholder(&self, tile: El, width: f32, height: f32) -> El {
+        let t = &self.theme;
+        let glyph = (height * 0.4).round();
+        let empty = if t.themed {
+            t.raised
+        } else {
+            rune::Color::srgb(if t.dark { 0x272727 } else { 0xe5e5e5 })
+        };
+        tile.fill(empty).border(1., t.overlay(0.078, 0.102)).child(
+            crate::ui::Icon::Note
+                .element(glyph, t.dim.alpha(0.6))
+                .absolute((width - glyph) * 0.5, (height - glyph) * 0.5)
+                .a11y_hidden(),
+        )
+    }
+
+    pub(crate) fn cover(&self, track: &Track, size: f32) -> El {
+        self.image(track_url(track).as_deref(), size)
+    }
+
+    pub(crate) fn image(&self, url: Option<&str>, size: f32) -> El {
+        self.cropped_image(url, size, size, Crop::Square, None)
+    }
+
+    pub(crate) fn playing_cover(&self, track: Option<&Track>, size: f32) -> El {
+        let url = track.and_then(track_url);
+        self.cropped_image(
+            url.as_deref(),
+            size,
+            size,
+            Crop::Square,
+            crate::controls::pending_cover(self),
+        )
+    }
+
+    pub(crate) fn video_cover(&self, track: &Track, width: f32, height: f32) -> El {
+        self.cropped_image(
+            track_url(track).as_deref(),
+            width,
+            height,
+            Crop::Video,
+            None,
+        )
+    }
+
+    fn cropped_image(
+        &self,
+        url: Option<&str>,
+        width: f32,
+        height: f32,
+        crop: Crop,
+        previous: Option<&str>,
+    ) -> El {
+        let mut tile = el()
+            .size(width, height)
+            .fill(self.theme.raised)
+            .radius((width / 9.).min(12.));
+        let Some(url) = url.filter(|url| !url.is_empty() && url.len() <= 2048) else {
+            return self.placeholder(tile, width, height);
+        };
+        let edge = request_edge(width, self.art.scale.get());
+        let cached = self.art.for_crop(crop).get_key_value(url);
+        let mut displayed = 0;
+        if let Some((_, entry)) = cached {
+            entry.used.set(self.art.tick());
+            if let Some(image) = &entry.ready {
+                displayed = image.edge;
+                tile = tile.pixels(image.for_size(width, self.art.scale.get()));
+            }
+        }
+        if displayed == 0 {
+            // Keep the new URL's request mounted even while old pixels
+            // fill the tile. The same two-second deadline bounds both.
+            tile = if let Some(old) = previous.and_then(|key| self.art.entries.get(key))
+                && let Some(image) = &old.ready
+                && cached.is_none_or(|(_, entry)| entry.retry_at.is_none())
+            {
+                old.used.set(self.art.tick());
+                tile.pixels(image.for_size(width, self.art.scale.get()))
+            } else {
+                self.placeholder(tile, width, height)
+            };
+        }
+        // The same mounted grid cannot fit a second time just because
+        // playback advanced. Allow a larger surface to upgrade immediately.
+        let reduced =
+            cached.is_some_and(|(_, entry)| displayed < edge && edge <= entry.reduced_from);
+        if !reduced && cached.is_some_and(|(_, entry)| !entry.needs(edge)) {
+            return tile;
+        }
+
+        // A larger tile may share a pending thumbnail. Re-mount it to upgrade
+        // once the smaller pixels arrive. Keep URLs out of Rune's diagnostic keys.
+        let generation = self.art.generation;
+        let mut hash = DefaultHasher::new();
+        (generation, url, crop, edge, displayed).hash(&mut hash);
+        let key = format!("art-{:x}", hash.finish());
+        let url: Arc<str> = cached.map_or_else(|| url.into(), |(key, _)| key.clone());
+        if reduced {
+            return tile.child(el().key(key).on_unmount(move |s: &mut State, tx| {
+                // A fresh visit can afford the original size again. Ignore
+                // stale departures after replacement or account changes.
+                if s.art.generation == generation
+                    && let Some(entry) = s.art.for_crop_mut(crop).get_mut(&url)
+                    && entry
+                        .ready
+                        .as_ref()
+                        .is_some_and(|image| image.edge == displayed)
+                {
+                    entry.reduced_from = 0;
+                }
+                tx.live_only();
+            }));
+        }
+        let leaving = url.clone();
+        tile.child(
+            el().size(width, height)
+                .key(key)
+                .on_mount(move |s: &mut State, tx| {
+                    if s.art.generation == generation {
+                        request(s, &url, crop, edge);
+                    }
+                    tx.live_only();
+                })
+                .on_unmount(move |s: &mut State, tx| {
+                    if s.art.generation == generation {
+                        s.art.unmount(&leaving, crop);
+                    }
+                    tx.live_only();
+                }),
+        )
+    }
+}

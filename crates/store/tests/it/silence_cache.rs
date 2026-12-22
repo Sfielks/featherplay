@@ -23,7 +23,17 @@ fn the_oldest_song_goes_past_the_cap() {
     cache.insert("vid-0", silences(0));
     cache.insert("one-more", silences(9));
     cache.save().expect("save");
+    // An older or externally edited file can also exceed today's limit.
+    let mut saved: serde_json::Value = serde_json::from_slice(&cache.to_bytes().unwrap()).unwrap();
+    let songs = saved["songs"].as_array_mut().unwrap();
+    assert_eq!(songs.len(), CAP);
+    songs.insert(
+        0,
+        serde_json::json!({"id":"too-old", "rate":48000, "frames":1, "runs":[]}),
+    );
+    std::fs::write(cache.path(), saved.to_string()).unwrap();
     let back = SilenceCache::load(&home.paths());
+    assert_eq!(back.get("too-old"), None);
     assert_eq!(back.get("vid-1"), None, "the oldest went");
     assert_eq!(back.get("vid-0"), Some(&silences(0)));
     assert_eq!(back.get("vid-2"), Some(&silences(2)));

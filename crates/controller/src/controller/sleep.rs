@@ -16,6 +16,7 @@ use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
 use featherplay_core::player::Input;
+use featherplay_core::queue::Queue;
 
 use super::{Controller, UiEvent};
 
@@ -85,6 +86,34 @@ pub(super) struct SleepTimer {
     fade_span: Duration,
     /// The kind, minutes and fade last sent.
     shown: Option<(SleepKind, u32, bool)>,
+    list: ListTime,
+}
+
+/// The list after the current song, until autoplay. Only a queue edit or a move to
+/// another song can change this sum. The current position and playback speed stay live.
+#[derive(Debug, Default)]
+struct ListTime {
+    revision: u64,
+    index: usize,
+    songs: usize,
+    length: Duration,
+}
+
+impl ListTime {
+    fn left(&mut self, queue: &Queue) -> (usize, Duration) {
+        let (_, index) = queue.all();
+        if self.revision != queue.revision() || self.index != index {
+            let upcoming = queue.upcoming();
+            let songs = queue.autoplay_start().unwrap_or(upcoming.len());
+            *self = Self {
+                revision: queue.revision(),
+                index,
+                songs,
+                length: upcoming[..songs].iter().filter_map(|t| t.duration).sum(),
+            };
+        }
+        (self.songs, self.length)
+    }
 }
 
 /// The minutes `left`, rounded up, at least 1: 24 min 1 s is "25 min".
@@ -133,17 +162,19 @@ impl Controller {
     pub(super) fn sleep_action(&mut self, action: SleepAction) {
         log!("sleep timer: {action:?}");
         let now = Instant::now();
-        let left = self.sleep_left(now);
-        self.sleep_reset();
-        self.sleep.mode = match action {
+        let mode = match action {
             SleepAction::Minutes(m) => {
                 Mode::At(now + Duration::from_secs(u64::from(m) * 60).min(MOST))
             }
             SleepAction::SongEnd => Mode::SongEnd,
             SleepAction::ListEnd => Mode::ListEnd,
-            SleepAction::AddQuarter => Mode::At(now + more(left.unwrap_or_default())),
+            SleepAction::AddQuarter => {
+                Mode::At(now + more(self.sleep_left(now).unwrap_or_default()))
+            }
             SleepAction::Off => Mode::Off,
         };
+        self.sleep_reset();
+        self.sleep.mode = mode;
         self.sleep_check();
     }
 
@@ -191,7 +222,8 @@ impl Controller {
                 return;
             }
             Mode::SongEnd | Mode::ListEnd => {
-                let arm = self.sleep.mode == Mode::SongEnd || self.list_left().0 == 0;
+                let arm = self.sleep.mode == Mode::SongEnd
+                    || self.sleep.list.left(self.player.queue()).0 == 0;
                 if arm != self.sleep.armed {
                     self.sleep.armed = arm;
                     self.feed(Input::PauseAtEnd(arm));
@@ -265,7 +297,7 @@ impl Controller {
     /// a list while the current song's length isn't known yet (a song's end still pauses
     /// it, without a fade). For a list, from the later songs' lengths known (one without
     /// counts as 0).
-    fn sleep_left(&self, now: Instant) -> Option<Duration> {
+    fn sleep_left(&mut self, now: Instant) -> Option<Duration> {
         let song = || {
             let length = self.player.queue().current().and_then(|t| t.duration);
             song_left(length, self.player.position())
@@ -274,20 +306,10 @@ impl Controller {
             Mode::Off => return None,
             Mode::At(end) => return Some(end.saturating_duration_since(now)),
             Mode::SongEnd => song()?,
-            Mode::ListEnd => song()? + self.list_left().1,
+            Mode::ListEnd => song()? + self.sleep.list.left(self.player.queue()).1,
         };
-        let speed = super::playback_speed(&self.settings).max(0.25);
+        let speed = self.effective_speed().max(0.25);
         Some(song_time.div_f32(speed))
-    }
-
-    /// The list's songs still to come after the current one (before autoplay's), and their
-    /// length.
-    fn list_left(&self) -> (usize, Duration) {
-        let queue = self.player.queue();
-        let upcoming = queue.upcoming();
-        let list = &upcoming[..queue.autoplay_start().unwrap_or(upcoming.len())];
-        let length = list.iter().filter_map(|t| t.duration).sum();
-        (list.len(), length)
     }
 
     /// Sends the window the timer's state when its kind, minutes or fade changed.
@@ -354,6 +376,31 @@ mod tests {
 
     fn secs(s: u64) -> Duration {
         Duration::from_secs(s)
+    }
+
+    #[test]
+    fn list_time_follows_moves_edits_and_the_autoplay_boundary() {
+        use crate::controller::tests::track;
+
+        let mut time = ListTime::default();
+        let mut queue = Queue::new();
+        let mut unknown = track("b");
+        unknown.duration = None;
+        queue.replace(vec![track("a"), unknown, track("c")], 0, false);
+        queue.append_continuation(vec![track("radio")]);
+        assert_eq!(time.left(&queue), (2, secs(200)));
+        queue.advance();
+        assert_eq!(time.left(&queue), (1, secs(200)));
+        queue.back(Duration::ZERO);
+        assert_eq!(time.left(&queue), (2, secs(200)));
+        queue.set_duration(|t| t.id.0 == "b", secs(120));
+        assert_eq!(time.left(&queue), (2, secs(320)));
+        queue.remove(1);
+        assert_eq!(time.left(&queue), (1, secs(120)));
+        queue.advance();
+        assert_eq!(time.left(&queue), (0, Duration::ZERO));
+        queue.play_next_upcoming(0);
+        assert_eq!(time.left(&queue), (1, secs(200)));
     }
 
     #[test]

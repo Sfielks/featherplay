@@ -16,8 +16,6 @@ homepage = "https://featherplay.candygoogy.dev"
 # An `unsafe fn` body is not one big unsafe block: each unsafe operation inside it needs its
 # own `unsafe {}` with its own SAFETY comment.
 unsafe_op_in_unsafe_fn = "deny"
-# `--cfg ci` (RUSTFLAGS) ignores the tests that need an output device.
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(ci)"] }
 
 [workspace.lints.clippy]
 # Every `unsafe` block says, in a `// SAFETY:` comment, which invariant makes it sound.
@@ -32,8 +30,6 @@ print_stdout = "deny"
 # `default-features = false` is set where members must trim defaults
 # (a member cannot turn off defaults that the workspace entry leaves on).
 [workspace.dependencies]
-slint = { version = "=1.19.1", default-features = false }
-slint-build = "=1.19.1"
 ytmapi-rs = { version = "=0.3.3", default-features = false }
 rodio = { version = "=0.23.0", default-features = false }
 # `system-proxy`: every client goes through Windows' manual proxy when one is set, as it does
@@ -58,12 +54,10 @@ proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # `platform::media_controls`' own, over zbus.
 souvlaki = { version = "=0.9.3", default-features = false }
 tray-icon = "=0.26.1"
-# Linux's tray: a StatusNotifierItem and its menu over D-Bus, no GTK. On zbus 5 with async-io
-# (Slint's and the Secret Service store's), its blocking API on a thread of its own; adds four
-# small crates (arc-swap, crossbeam-queue, pastey, task-local).
+# Linux's tray publishes a StatusNotifierItem and its menu over D-Bus. The tray thread
+# uses the blocking API, with the same async-io runtime as the Secret Service store.
 ksni = { version = "=0.3.7", default-features = false, features = ["async-io", "blocking"] }
-# Linux, X11: where the mini player goes (the pointer, the monitors, the work area). In the
-# tree already through winit.
+# On X11 the platform crate queries the pointer, monitors and work area for window placement.
 x11rb = { version = "=0.13.2", default-features = false }
 # 0.10: on X11, the Quote, NumpadEnter and NumpadEqual keys register (Windows' code is
 # unchanged from 0.9).
@@ -76,17 +70,13 @@ webview2-com = "=0.39.1"
 # whose regex we never call.
 keyring-core = "=1.0.1"
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
-# The Secret Service store (GNOME Keyring, KWallet) for keyring-core on Linux. Pure Rust over
-# zbus, which Slint's winit backend brings in already, on zbus's own async-io thread, so it
-# works from any thread with no runtime around; the session with the service is encrypted
-# with Rust's crypto crates (aes, cbc, hkdf, sha2), no OpenSSL.
+# The Secret Service store (GNOME Keyring, KWallet) for keyring-core on Linux. zbus runs
+# its own async-io thread so callers need no runtime. Rust crates encrypt the session.
 zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
 # The Secret Service client under that store, with the same features: `credentials` makes an
 # item itself when the keyring lists one it no longer has.
 secret-service = { version = "=5.2.0", features = ["rt-async-io-crypto-rust"] }
-# macOS: AppKit and Foundation through objc2, as Slint's winit backend reaches them (in the
-# tree already): the screens and the menu bar the mini player is placed by, and bringing a
-# window forward.
+# On macOS, AppKit and Foundation provide screen and menu bar geometry and bring windows forward.
 objc2 = { version = "=0.6.5", default-features = false }
 objc2-app-kit = { version = "=0.3.2", default-features = false }
 objc2-foundation = { version = "=0.3.2", default-features = false }
@@ -109,16 +99,13 @@ hmac = "=0.13.0"
 # thread priority, CPU times, the local time and signals in `platform`'s Linux module.
 libc = "=0.2.191"
 windows = "=0.62.2"
-# Linux only, all in the lock tree already through Slint. fontconfig's C API, linked as
-# fontique links it: `platform::fonts` asks it for the fallback families.
+# On Linux `platform::fonts` asks fontconfig for fallback families.
 yeslogic-fontconfig-sys = "=6.0.1"
-# The clipboard for `platform::clipboard` (Slint's winit backend uses it for its own).
+# The system clipboard on Linux and macOS.
 arboard = { version = "=3.7.0", default-features = false }
-# Linux only, in the lock tree already (Slint, the Secret Service store): the session bus that
-# `platform::media_controls` serves MPRIS on and `platform::notify` sends notifications over,
-# and the tray test's stand-in StatusNotifierWatcher.
+# Linux session bus access for MPRIS, notifications and the tray test's StatusNotifierWatcher.
 zbus = "=5.19.0"
-# The window handle `featherplay-platform` takes, and that the app reads out of Slint's window.
+# The window handle `featherplay-platform` takes, and that the app reads from its window.
 raw-window-handle = "=0.6.2"
 serde = { version = "=1.0.230", features = ["derive", "rc"] }
 serde_json = "=1.0.157"
@@ -139,17 +126,8 @@ flate2 = "=1.1.10"
 # Windows targets (no bindgen, no libclang). No default features beyond `std`: no module
 # loader, no macros. `allocator` gives each run a heap of its own (`js.rs`, `RunHeap`).
 rquickjs = { version = "=0.14.0", default-features = false, features = ["std", "allocator"] }
-# For the UI. Each one is already in the lock tree through slint or ytmapi-rs.
 # Cover decoding and resizing, and the PNGs that `--snapshot` writes.
 image = { version = "=0.25.10", default-features = false }
-# `--snapshot` renders offscreen by driving slint's skia renderer in software mode directly.
-i-slint-renderer-skia = { version = "=1.19.1", default-features = false }
-# Names the dirty region in the skia renderer's `RenderBuffer` trait, for the offscreen
-# windows that present like softbuffer does (`offscreen::install_presenting`).
-i-slint-core = { version = "=1.19.1", default-features = false }
-# Hands the tray's menu events to the one muda handler, which Slint's menus share
-# (vendor/i-slint-backend-winit/VENDORED.md, change 5).
-i-slint-backend-winit = { version = "=1.19.1", default-features = false }
 # Rasterises the Tri-vane logo into the window, exe and tray icons at build time.
 resvg = { version = "=0.48.1", default-features = false }
 # Embeds the logo `.ico` into featherplay.exe as its icon resource (rc.exe from the SDK).
@@ -168,18 +146,9 @@ bytes = "=1.12.1"
 base64 = { version = "=0.23.1", default-features = false }
 # The local API's token, from the system's CSPRNG; in the tree already (tempfile).
 getrandom = "=0.4.3"
-# Translations: the build script reads the `.po` files for the Rust side's catalogue with the
-# parser slint-build uses; in the tree already.
 rspolib = "=0.1.2"
 
-# Slint's skia renderer with featherplay's changes: the software and GPU (wgpu/D3D12) surfaces'
-# speed and memory, no SVG renderer, and no GPU calls in builds without the `gpu` feature.
-# See vendor/i-slint-renderer-skia/VENDORED.md.
 [patch.crates-io]
-i-slint-renderer-skia = { path = "vendor/i-slint-renderer-skia" }
-# Slint's winit backend without the SVG renderer, and one menu-event handler shared with the
-# tray. See vendor/i-slint-backend-winit/VENDORED.md.
-i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
 # The pure-Rust Opus decoder with its naive DFT swapped for rustfft (4-5x realtime to ~325x).
 # See vendor/opus-decoder/VENDORED.md.
 opus-decoder = { path = "vendor/opus-decoder" }
@@ -253,8 +222,7 @@ opt-level = 3
 # (PNG and deflate stay at "z", as YTM covers are JPEG or WebP and PNGs are only written by
 # `--snapshot`). Only their own code gets the level: image's generic code, `resize` among it,
 # is compiled in the app at "z", so the resize is the app's own (`covers/resize.rs`, SSE2 on
-# x86-64). Slint's runtime, renderer and text crates at 3 cost ~950 KB and made a frame only
-# 3-11 % cheaper, within the noise: they stay at "z".
+# x86-64).
 [profile.release.package.image]
 opt-level = 3
 [profile.release.package.image-webp]
@@ -266,25 +234,4 @@ opt-level = 3
 [profile.release.package.simd-adler32]
 opt-level = 3
 [profile.release.package.crc32fast]
-opt-level = 3
-
-# Slint's runtime and renderer and the text crates under them walk and draw the item tree on
-# every frame. At 3 (2026-12-03, release ceilings, 3 alternating rounds against "z") steady
-# frames got 10-25 % cheaper: a 4K Home scroll's p95 4.85 to 3.81 ms, Settings' first show
-# 16.6 to 12.2 ms, menus 4.3 to 3.3 ms, the related list 1.51 to 1.29 ms. It costs 1.07 MB of
-# the exe (38,022,656 to 39,147,008 B with the build keys). Tried on 2026-11-08 for the runtime,
-# renderer and text crates: 3-11 %, within the noise then, and dropped.
-[profile.release.package.i-slint-core]
-opt-level = 3
-[profile.release.package.i-slint-renderer-skia]
-opt-level = 3
-[profile.release.package.parley]
-opt-level = 3
-[profile.release.package.harfrust]
-opt-level = 3
-[profile.release.package.skrifa]
-opt-level = 3
-[profile.release.package.read-fonts]
-opt-level = 3
-[profile.release.package.fontique]
 opt-level = 3

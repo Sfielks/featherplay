@@ -2,18 +2,23 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use crate::browsers::{
-    Browser, CHROMIUM, FIREFOX, Kind, Located, ProfileLock, ThisPc, cookies, launch_plain,
+    Browser, CHROMIUM, EDGE, FIREFOX, Kind, Located, ProfileLock, ThisPc, cookies, launch_plain,
 };
 
 /// Every browser found here, in each of its places: the launcher the sign-in would use, and
 /// each exe in `FEATHERPLAY_TEST_BROWSERS` (paths split by `:`, e.g. a Snap's or a Flatpak's,
 /// taken for Firefox when their name says so and for Chromium otherwise).
 fn browsers() -> Vec<(&'static Browser, Located)> {
+    // Keep the first pass through all browsers intact. Two more fresh Edge profiles
+    // on the desktop rig exercise its intermittent first start. Every run must pass.
+    let repeat = std::env::var_os("FEATHERPLAY_TEST_REPEAT_EDGE").is_some();
     let mut out: Vec<_> = crate::browsers::ALL
         .into_iter()
+        .chain(std::iter::repeat_n(&EDGE, if repeat { 2 } else { 0 }))
         .filter_map(|b| Some((b, b.locate(&ThisPc)?)))
         .collect();
     if let Some(list) = std::env::var_os("FEATHERPLAY_TEST_BROWSERS") {
@@ -45,21 +50,25 @@ fn live_browser_signs_in_plainly_then_is_read_from_disk() {
     let home = std::env::var_os("FEATHERPLAY_HOME").expect("set FEATHERPLAY_HOME");
     let all = browsers();
     assert!(!all.is_empty(), "no known browser here");
-    for (browser, found) in all {
+    let mut failures = Vec::new();
+    for (index, (browser, found)) in all.into_iter().enumerate() {
         let parent = found
             .sandbox
             .profiles(&ThisPc)
             .unwrap_or_else(|| PathBuf::from(&home));
-        let profile = parent.join(format!("featherplay-signin-test-{}", std::process::id()));
+        let profile = parent.join(format!(
+            "featherplay-signin-test-{}-{index}",
+            std::process::id()
+        ));
         eprintln!(
-            "starting {} ({:?}): {}, profile in {}",
+            "starting {} ({:?}): {}, profile {}",
             browser.name,
             found.sandbox,
             found.exe.display(),
-            parent.display()
+            profile.display()
         );
-        let _ = std::fs::remove_dir_all(&profile);
-        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::create_dir(&profile).unwrap();
         let mut args: Vec<OsString> = match browser.kind {
             Kind::Chromium => {
                 let mut dir = OsString::from("--user-data-dir=");
@@ -76,22 +85,51 @@ fn live_browser_signs_in_plainly_then_is_read_from_disk() {
         args.push(page.into());
         let lock = ProfileLock::new(&profile, browser.kind);
         let started = Instant::now();
-        let window = launch_plain(&found.exe, &args, Some(lock)).unwrap();
+        let window = match launch_plain(&found.exe, &args, Some(lock.clone())) {
+            Ok(window) => window,
+            Err(e) => {
+                std::fs::remove_dir_all(&profile).unwrap();
+                failures.push(format!("{}: launch failed: {e}", browser.name));
+                continue;
+            }
+        };
+        let mut locked = false;
         let loaded = loop {
+            if !locked && lock.holder().is_some() {
+                locked = true;
+                eprintln!(
+                    "{}: profile locked after {:.1} s",
+                    browser.name,
+                    started.elapsed().as_secs_f32()
+                );
+            }
             match served.recv_timeout(Duration::from_millis(100)) {
-                Ok(()) => break true,
-                Err(_) if window.exited() || started.elapsed() > Duration::from_secs(90) => {
-                    break false;
+                Ok(()) => break Ok(()),
+                Err(RecvTimeoutError::Disconnected) => break Err("page server stopped"),
+                Err(_) if window.exited() => break Err("exited before loading the page"),
+                Err(_) if started.elapsed() >= Duration::from_secs(90) => {
+                    break Err("still running without loading the page after 90 s");
                 }
                 Err(_) => {}
             }
         };
         eprintln!(
-            "{}: loaded the page: {loaded}, after {:.1} s",
+            "{}: {}, after {:.1} s",
             browser.name,
+            loaded.err().unwrap_or("loaded the page"),
             started.elapsed().as_secs_f32()
         );
-        let mut closed = loaded && window.wait(Duration::from_secs(30));
+        if loaded.is_err() && browser.kind == Kind::Chromium {
+            eprintln!(
+                "{}: First Run={}, Local State={}, Default/Preferences={}",
+                browser.name,
+                profile.join("First Run").exists(),
+                profile.join("Local State").exists(),
+                profile.join("Default/Preferences").exists()
+            );
+        }
+        let mut closed =
+            window.exited() || (loaded.is_ok() && window.wait(Duration::from_secs(30)));
         if !closed {
             // Opera and Yandex Browser open a start page when the last tab closes, so the
             // page can't close their window (its close button ends them: seen in WSL). Asked
@@ -106,12 +144,15 @@ fn live_browser_signs_in_plainly_then_is_read_from_disk() {
             started.elapsed().as_secs_f32()
         );
         drop(window);
-        assert!(loaded, "{} didn't load the page within 90 s", browser.name);
-        assert!(
-            closed,
-            "{} didn't exit when its window closed",
-            browser.name
-        );
+        if loaded.is_err() || !closed {
+            std::fs::remove_dir_all(&profile).unwrap();
+            failures.push(format!(
+                "{}: {}",
+                browser.name,
+                loaded.err().unwrap_or("didn't exit when its window closed")
+            ));
+            continue;
+        }
 
         let read = cookies::read(&profile, browser.kind);
         let removed = std::fs::remove_dir_all(&profile).is_ok() && !profile.exists();
@@ -136,4 +177,5 @@ fn live_browser_signs_in_plainly_then_is_read_from_disk() {
             browser.name
         );
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

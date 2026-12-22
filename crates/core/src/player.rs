@@ -6,6 +6,9 @@
 //! video's song version when "prefer song versions" is on, so `Resolved` answers with that
 //! id too.
 
+mod episodes;
+pub use episodes::{EpisodeMarks, SIGNED_OUT};
+
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
@@ -113,9 +116,14 @@ pub enum Input {
     ClearUpcoming,
     /// Right after the current track. On an empty queue it plays.
     PlayNext(Track),
-    /// Right after the current track, in their order (a whole playlist). On an empty queue
-    /// the first one plays.
-    PlayNextAll(Vec<Track>),
+    /// Play a previous occurrence now, keeping the entire upcoming queue.
+    Replay(Track),
+    /// A whole list, in order, following the last quick search pick if still upcoming.
+    /// Otherwise right after the current track. On an empty queue the first one plays.
+    PlayNextAll {
+        tracks: Vec<Track>,
+        after: Option<TrackId>,
+    },
     /// At the end of the queue, before any autoplay tracks. On an empty queue the first one
     /// plays.
     Enqueue(Vec<Track>),
@@ -131,9 +139,14 @@ pub enum Input {
     /// The account took a rating: every queue entry of the track gets it, so one disliked
     /// now is passed over when it comes round.
     SetLike(TrackId, LikeStatus),
-    /// The catalog's details of a song queued with little more than its id: its entries get
-    /// what they lack (`Queue::fill_details`). Nothing else changes.
-    FillDetails(Track),
+    /// Forget ratings and library actions when the account changes.
+    ClearQueueAccountData,
+    /// Apply a host message's covers or a catalog reply as one queue update.
+    /// No stream changes (`Queue::fill_details`).
+    FillDetails {
+        tracks: Vec<Track>,
+        from_host: bool,
+    },
     /// The song version of the music video `video`, found after it was queued: its entries
     /// still to come play the song (with "prefer song versions" on). The current one plays
     /// on as it started.
@@ -299,6 +312,8 @@ impl PlaybackPrefs {
 enum Phase {
     /// Nothing loaded in the engine for the current track.
     Empty,
+    /// The last track was left. Only the pending page can supply the next one.
+    WaitingForContinuation,
     /// Waiting for `Resolved { id }`, then load at `start`.
     Resolving { id: TrackId, start: Duration },
     /// `Load` was emitted. `started` once the engine reported `Started` for that load.
@@ -316,6 +331,8 @@ enum Phase {
 enum Preload {
     /// Not requested for the current track yet.
     Idle,
+    /// No playable entry ahead. Another clock tick cannot change that.
+    NoNext,
     Requested(TrackId),
     Ready(TrackId, StreamInfo),
     /// Requested for this id and failed, or it's the current track (Repeat One). Not
@@ -325,6 +342,7 @@ enum Preload {
 
 pub struct Player {
     prefs: PlaybackPrefs,
+    episodes: episodes::Episodes,
     queue: Queue,
     status: Status,
     position: Duration,
@@ -363,8 +381,6 @@ pub struct Player {
     continuation_pending: bool,
     /// The last track a continuation was requested for, so an empty answer isn't re-asked.
     continuation_for: Option<TrackId>,
-    /// The queue ran out while a continuation was on its way; advance when it lands.
-    waiting_for_continuation: bool,
     shuffle: bool,
     repeat: RepeatMode,
     auth_expired: bool,
@@ -392,6 +408,7 @@ impl Player {
         queue.set_list_end(prefs.list_end);
         Player {
             prefs,
+            episodes: episodes::Episodes::default(),
             queue,
             status: Status::Idle,
             position: Duration::ZERO,
@@ -413,7 +430,6 @@ impl Player {
             shuffles: 0,
             continuation_pending: false,
             continuation_for: None,
-            waiting_for_continuation: false,
             shuffle: false,
             repeat: RepeatMode::Off,
             auth_expired: false,
@@ -491,11 +507,11 @@ impl Player {
     }
 
     /// The state to persist: the whole queue (history included), the position and modes.
-    /// Copies the tracks once, and nothing else of the queue.
+    /// Shares the queue's entries until the next edit, just like the window.
     pub fn session(&self) -> Session {
         let p = self.session_position();
         Session {
-            queue: self.queue.all().0.to_vec(),
+            queue: self.queue.shared().0,
             continued: self.queue.continuation_indices(),
             index: p.index,
             position_ms: p.position_ms,
@@ -509,7 +525,14 @@ impl Player {
     pub fn session_position(&self) -> SessionPosition {
         SessionPosition {
             index: self.queue.all().1,
-            position_ms: self.position.as_millis() as u64,
+            // The final episode stays in the queue after its natural end.
+            position_ms: if self.status == Status::Idle
+                && self.queue.current().is_some_and(|t| self.episodes.local(t))
+            {
+                0
+            } else {
+                self.position.as_millis() as u64
+            },
             radio: self.is_radio(),
             shuffle: self.shuffle,
             repeat: self.repeat,
@@ -525,6 +548,10 @@ impl Player {
         // only by moving the position.
         let restore = matches!(input, Input::Restore(_));
         let may_change = !matches!(input, Input::Tick { .. });
+        if may_change && self.preload == Preload::NoNext {
+            // A continuation, rating, filter or other input can make a track playable.
+            self.preload = Preload::Idle;
+        }
         match input {
             Input::PlayTracks {
                 tracks,
@@ -619,15 +646,26 @@ impl Player {
                     self.queue_edited(&mut out);
                 }
             }
+            Input::Replay(track) => {
+                let empty = self.queue.current().is_none();
+                self.queue.play_next(track);
+                if empty {
+                    self.added(true, &mut out);
+                } else {
+                    // One edit. Don't start a preload or publish an intermediate queue.
+                    self.skip_to(0, &mut out);
+                    out.push(Effect::PersistSession);
+                }
+            }
             Input::PlayNext(track) => {
                 let empty = self.queue.current().is_none();
                 self.queue.play_next(track);
                 self.added(empty, &mut out);
             }
-            Input::PlayNextAll(tracks) => {
+            Input::PlayNextAll { tracks, after } => {
                 if !tracks.is_empty() {
                     let empty = self.queue.current().is_none();
-                    self.queue.play_next_all(tracks);
+                    self.queue.play_next_all(tracks, after.as_ref());
                     self.added(empty, &mut out);
                 }
             }
@@ -653,8 +691,19 @@ impl Player {
                     self.queue_edited(&mut out);
                 }
             }
-            Input::FillDetails(t) => {
-                if self.queue.fill_details(&t) {
+            Input::ClearQueueAccountData => {
+                if self.queue.clear_account_data() {
+                    self.replan_preload(&mut out);
+                    out.push(Effect::PersistSession);
+                    out.push(Effect::StateChanged);
+                }
+            }
+            Input::FillDetails { tracks, from_host } => {
+                let mut changed = false;
+                for track in &tracks {
+                    changed |= self.queue.fill_details(track, from_host);
+                }
+                if changed {
                     out.push(Effect::PersistSession);
                     out.push(Effect::StateChanged);
                 }
@@ -686,11 +735,7 @@ impl Player {
                     if self.can_switch_current(&video)
                         && self.queue.set_current_song_version(&video, &song)
                     {
-                        let paused = !self.play_intent && self.status == Status::Paused;
                         self.load_current(Duration::ZERO, &mut out);
-                        if paused {
-                            self.set_status(Status::Paused, &mut out);
-                        }
                         changed = true;
                     }
                     // Upcoming entries upgrade too, even if the next track's video was
@@ -719,6 +764,7 @@ impl Player {
         }
         if restore || out.contains(&Effect::PersistSession) {
             self.unsaved = false;
+            self.checkpoint_episode();
         }
         out
     }
@@ -729,7 +775,14 @@ impl Player {
         if !self.prefs.prefer_song_versions {
             return input;
         }
-        let songs = |tracks: Vec<Track>| tracks.into_iter().map(Track::into_song_version).collect();
+        let songs = |mut tracks: Vec<Track>| {
+            for t in &mut tracks {
+                if t.song_version().is_some() {
+                    t.swap_version();
+                }
+            }
+            tracks
+        };
         match input {
             Input::PlayTracks {
                 tracks,
@@ -743,8 +796,12 @@ impl Player {
             Input::ContinuationLoaded(seed, tracks) => {
                 Input::ContinuationLoaded(seed, songs(tracks))
             }
+            Input::Replay(t) => Input::Replay(t.into_song_version()),
             Input::PlayNext(t) => Input::PlayNext(t.into_song_version()),
-            Input::PlayNextAll(tracks) => Input::PlayNextAll(songs(tracks)),
+            Input::PlayNextAll { tracks, after } => Input::PlayNextAll {
+                tracks: songs(tracks),
+                after,
+            },
             Input::Enqueue(tracks) => Input::Enqueue(songs(tracks)),
             Input::ExtendList { tracks, mix } => Input::ExtendList {
                 tracks: songs(tracks),
@@ -763,8 +820,8 @@ impl Player {
         self.queue.drop_upcoming_continuation();
         self.continuation_pending = false;
         self.continuation_for = None;
-        if self.waiting_for_continuation {
-            self.waiting_for_continuation = false;
+        if self.phase == Phase::WaitingForContinuation {
+            self.phase = Phase::Empty;
             self.play_intent = false;
             self.status = Status::Idle;
         }
@@ -776,7 +833,7 @@ impl Player {
             self.failures.clear();
             self.told_refused = false;
             self.play_intent = true;
-            self.enter_track(Duration::ZERO, out);
+            self.enter_track(out);
             out.push(Effect::PersistSession);
         } else {
             self.queue_edited(out);
@@ -798,7 +855,7 @@ impl Player {
     fn replan_preload(&mut self, out: &mut Vec<Effect>) {
         let next = self.next_track().map(|t| self.play_id(t));
         let planned = match &self.preload {
-            Preload::Idle => None,
+            Preload::Idle | Preload::NoNext => None,
             Preload::Requested(id) | Preload::Ready(id, _) | Preload::Done(id) => Some(id),
         };
         if planned.is_some() && planned == next.as_ref() {
@@ -825,7 +882,7 @@ impl Player {
         self.leave_current(LeftBy::Picked, out);
         self.failures.clear();
         self.play_intent = true;
-        self.enter_track(Duration::ZERO, out);
+        self.enter_track(out);
     }
 
     /// The player has no clock or randomness of its own: the latest tick's time, mixed
@@ -875,9 +932,8 @@ impl Player {
         self.parked = None;
         self.continuation_pending = false;
         self.continuation_for = None;
-        self.waiting_for_continuation = false;
         self.play_intent = true;
-        self.enter_track(Duration::ZERO, out);
+        self.enter_track(out);
     }
 
     fn toggle(&mut self, out: &mut Vec<Effect>) {
@@ -899,7 +955,9 @@ impl Player {
                         out.push(Effect::Play);
                         self.set_status(status, out);
                     }
-                    Phase::Resolving { .. } => self.set_status(Status::Loading, out),
+                    Phase::Resolving { .. } | Phase::WaitingForContinuation => {
+                        self.set_status(Status::Loading, out)
+                    }
                     // Nothing loaded (restored session) or the URL expired while paused.
                     _ => {
                         self.stream = None;
@@ -916,64 +974,71 @@ impl Player {
                     } else {
                         self.position
                     };
-                    self.enter_track(start, out);
+                    self.enter_at(Some(start), out);
                 }
             }
         }
     }
 
-    fn next(&mut self, out: &mut Vec<Effect>) {
-        // "Next" leaves a repeated track.
+    /// Next leaves a repeated track, even when it must wait for another page.
+    fn advance_to_next(&mut self) -> bool {
         if self.repeat == RepeatMode::One {
             self.queue.set_repeat(RepeatMode::Off);
         }
         let moved = self.move_on();
         self.queue.set_repeat(self.repeat);
-        if moved {
+        moved
+    }
+
+    fn next(&mut self, out: &mut Vec<Effect>) {
+        if self.advance_to_next() {
             self.leave_current(LeftBy::Next, out);
             self.play_intent = true;
-            self.enter_track(Duration::ZERO, out);
+            self.enter_track(out);
         } else if self.continuation_pending {
             // The last track: go on once the continuation lands.
             self.leave_current(LeftBy::Next, out);
             self.play_intent = true;
-            self.waiting_for_continuation = true;
-            self.set_status(Status::Loading, out);
+            self.wait_for(Phase::WaitingForContinuation, out);
         }
     }
 
     fn previous(&mut self, out: &mut Vec<Effect>) {
         match self.queue.back(self.position) {
-            BackAction::Restart => match self.phase {
-                Phase::Loaded { .. } if self.status != Status::Idle => {
-                    self.position = Duration::ZERO;
-                    out.push(Effect::Seek(Duration::ZERO));
+            BackAction::Restart => {
+                self.episodes.automatic = false;
+                match self.phase {
+                    Phase::Loaded { .. } if self.status != Status::Idle => {
+                        self.position = Duration::ZERO;
+                        out.push(Effect::Seek(Duration::ZERO));
+                    }
+                    // No seek goes out, so the state does: the bar shows the restart.
+                    Phase::Resolving { ref mut start, .. } => {
+                        *start = Duration::ZERO;
+                        self.position = Duration::ZERO;
+                        out.push(Effect::StateChanged);
+                    }
+                    _ => {
+                        self.position = Duration::ZERO;
+                        out.push(Effect::StateChanged);
+                    }
                 }
-                // No seek goes out, so the state does: the bar shows the restart.
-                Phase::Resolving { ref mut start, .. } => {
-                    *start = Duration::ZERO;
-                    self.position = Duration::ZERO;
-                    out.push(Effect::StateChanged);
-                }
-                _ => {
-                    self.position = Duration::ZERO;
-                    out.push(Effect::StateChanged);
-                }
-            },
+            }
             BackAction::Previous => {
                 self.leave_current(LeftBy::Previous, out);
                 self.play_intent = true;
-                self.enter_track(Duration::ZERO, out);
+                self.enter_track(out);
             }
         }
     }
 
     fn seek(&mut self, to: Duration, out: &mut Vec<Effect>) {
+        self.episodes.automatic = false;
         self.position = to;
         match self.phase {
             Phase::Loaded { .. } => out.push(Effect::Seek(to)),
             Phase::Resolving { ref mut start, .. } => *start = to,
-            Phase::Empty => {}
+            Phase::Empty | Phase::WaitingForContinuation => {}
         }
     }
 
@@ -1056,8 +1121,9 @@ impl Player {
         if self.preload != Preload::Idle {
             return;
         }
-        // In radio the next track may still be on its way; check again on the next tick.
+        // Avoid walking a whole filtered list four times a second while nothing changes.
         let Some(next) = self.next_track() else {
+            self.preload = Preload::NoNext;
             return;
         };
         let next = self.play_id(next);
@@ -1112,7 +1178,10 @@ impl Player {
         let (Some(current), Some(next)) = (self.queue.current(), self.next_track()) else {
             return;
         };
-        if played_as(self.prefs, next) != next_id
+        // A spoken ending must play through. An incoming episode may need a nonzero start.
+        if self.episodes.local(current)
+            || self.episodes.local(next)
+            || played_as(self.prefs, next) != next_id
             || same_album(current, next)
             || !self.fresh(next_info)
         {
@@ -1136,7 +1205,7 @@ impl Player {
         self.expired_retries = 0;
         if self.move_on() {
             self.fade_in = Some(fade);
-            self.enter_track(Duration::ZERO, out);
+            self.enter_track(out);
         }
     }
 
@@ -1224,21 +1293,21 @@ impl Player {
             return;
         }
         self.expired_retries = 0;
+        self.episodes.complete();
         if std::mem::take(&mut self.pause_at_end) {
             // The sleep timer: the next song waits, paused at its start (or, at the end of
             // the queue, the last one stays). Pause the output (and any speaker) here too.
             self.play_intent = false;
             out.push(Effect::Pause);
             if self.move_on() {
-                self.enter_track(Duration::ZERO, out);
+                self.enter_track(out);
             } else {
                 self.set_status(Status::Idle, out);
             }
         } else if self.move_on() {
-            self.enter_track(Duration::ZERO, out);
+            self.enter_track(out);
         } else if self.continuation_pending {
-            self.waiting_for_continuation = true;
-            self.set_status(Status::Loading, out);
+            self.wait_for(Phase::WaitingForContinuation, out);
         } else {
             // End of the queue: the last track stays current, and play starts it over.
             // Pause the output so a speaker pauses and stops streaming silence.
@@ -1310,15 +1379,15 @@ impl Player {
         let Preload::Ready(id, info) = &self.preload else {
             return None;
         };
-        let (current, next) = (self.queue.current()?, self.next_track()?);
-        let follows = self
-            .queue
-            .upcoming()
-            .first()
-            .is_some_and(|t| std::ptr::eq(t, next));
-        (follows
+        // A gapless join can only be with the immediate neighbour. Searching past
+        // skipped tracks on every tick cannot find another eligible entry.
+        let current = self.queue.current()?;
+        let next = self.queue.upcoming().first()?;
+        (!self.episodes.local(current)
+            && !self.episodes.local(next)
             && played_as(self.prefs, next) == id
             && same_album(current, next)
+            && !passed_over(self.prefs, &self.refused, &self.filters, next)
             && self.fresh(info))
         .then_some(id)
     }
@@ -1399,10 +1468,10 @@ impl Player {
         };
         self.queue.append_continuation(tracks);
         out.push(Effect::StateChanged);
-        if self.waiting_for_continuation {
-            self.waiting_for_continuation = false;
-            if self.move_on() {
-                self.enter_track(Duration::ZERO, out);
+        if self.phase == Phase::WaitingForContinuation {
+            self.phase = Phase::Empty;
+            if self.advance_to_next() {
+                self.enter_track(out);
             } else {
                 self.play_intent = false;
                 out.push(Effect::Pause);
@@ -1416,7 +1485,7 @@ impl Player {
         let mut queue = Queue::new();
         queue.set_repeat(session.repeat);
         queue.set_list_end(self.prefs.list_end);
-        queue.replace(session.queue, session.index, session.radio);
+        queue.replace_shared(session.queue, session.index, session.radio);
         queue.restore_continuation_indices(&session.continued);
         // The saved order is already the play order, so it isn't shuffled again; the flag
         // is kept for the UI and the next save.
@@ -1424,6 +1493,8 @@ impl Player {
         self.shuffle = session.shuffle;
         self.repeat = session.repeat;
         self.position = Duration::from_millis(session.position_ms);
+        self.episodes
+            .enter(self.queue.current(), Some(self.position));
         self.phase = Phase::Empty;
         self.stream = None;
         self.spare = None;
@@ -1441,7 +1512,6 @@ impl Player {
         self.parked = None;
         self.continuation_pending = false;
         self.continuation_for = None;
-        self.waiting_for_continuation = false;
         let status = if self.queue.current().is_some() {
             Status::Paused
         } else {
@@ -1493,10 +1563,9 @@ impl Player {
             return;
         }
         if self.move_on() {
-            self.enter_track(Duration::ZERO, out);
+            self.enter_track(out);
         } else if self.continuation_pending {
-            self.waiting_for_continuation = true;
-            self.set_status(Status::Loading, out);
+            self.wait_for(Phase::WaitingForContinuation, out);
         } else {
             self.stop(failure.detail, out);
         }
@@ -1505,7 +1574,6 @@ impl Player {
     fn stop(&mut self, detail: String, out: &mut Vec<Effect>) {
         self.play_intent = false;
         self.fade_in = None;
-        self.waiting_for_continuation = false;
         out.push(Effect::Pause);
         out.push(Effect::ShowError(Stop {
             cause: stop_cause(&self.failures),
@@ -1550,8 +1618,13 @@ impl Player {
     }
 
     /// The queue's current entry changed: reset per-entry state and load it.
-    fn enter_track(&mut self, start: Duration, out: &mut Vec<Effect>) {
+    fn enter_track(&mut self, out: &mut Vec<Effect>) {
+        self.enter_at(None, out);
+    }
+
+    fn enter_at(&mut self, explicit: Option<Duration>, out: &mut Vec<Effect>) {
         self.reset_entry(out);
+        let start = self.episodes.enter(self.queue.current(), explicit);
         let preload = std::mem::replace(&mut self.preload, Preload::Idle);
         let Some(track) = self.queue.current() else {
             self.phase = Phase::Empty;
@@ -1574,8 +1647,7 @@ impl Player {
             Preload::Requested(pid) if pid == id && !have_stream => {
                 // Its resolve is already running; wait for that answer.
                 self.position = start;
-                self.phase = Phase::Resolving { id, start };
-                self.set_status(Status::Loading, out);
+                self.wait_for(Phase::Resolving { id, start }, out);
                 self.maybe_continue(out);
                 return;
             }
@@ -1600,6 +1672,17 @@ impl Player {
         }
     }
 
+    /// A pause survives a change of request. The next toggle must resume it.
+    fn wait_for(&mut self, phase: Phase, out: &mut Vec<Effect>) {
+        self.phase = phase;
+        let status = if self.play_intent {
+            Status::Loading
+        } else {
+            Status::Paused
+        };
+        self.set_status(status, out);
+    }
+
     /// Loads the current track at `start`, reusing a fresh stream for it or resolving one.
     fn load_current(&mut self, start: Duration, out: &mut Vec<Effect>) {
         let Some(track) = self.queue.current() else {
@@ -1614,19 +1697,23 @@ impl Player {
         } else {
             self.stream = None;
             out.push(Effect::Resolve(id.clone()));
-            self.phase = Phase::Resolving { id, start };
-            self.set_status(Status::Loading, out);
+            self.wait_for(Phase::Resolving { id, start }, out);
         }
         self.maybe_continue(out);
     }
 
-    fn load(&mut self, id: TrackId, start: Duration, out: &mut Vec<Effect>) {
+    fn load(&mut self, id: TrackId, mut start: Duration, out: &mut Vec<Effect>) {
         if let Some((sid, info)) = &self.stream
             && *sid == id
         {
             // Before the state goes out: the bar and the integrations read the queue.
             let info = *info;
             self.learn_duration(&id, &info);
+            if std::mem::take(&mut self.episodes.automatic)
+                && info.duration.is_some_and(|end| start >= end)
+            {
+                start = Duration::ZERO;
+            }
         }
         self.position = start;
         if let Some(fade) = self.fade_in.take()
@@ -1688,6 +1775,8 @@ impl Player {
             .upcoming()
             .last()
             .or(self.queue.current())
+            // The music continuation endpoint cannot supply the next episode.
+            .filter(|t| t.video_type != VideoType::Episode)
             .map(|t| t.id.clone());
         let Some(last) = last else { return };
         if self.continuation_for.as_ref() == Some(&last) {
@@ -1744,7 +1833,6 @@ impl Player {
         let prefs = self.prefs;
         self.queue
             .peek_ahead_past(n, |t| passed_over(prefs, &self.refused, &self.filters, t))
-            .into_iter()
             .map(|t| play_id(prefs, t))
             .collect()
     }
@@ -1768,6 +1856,7 @@ impl Player {
 
     /// Ends the current song's listen: an `Effect::Listened` if it was heard long enough.
     fn close_listen(&mut self, by: LeftBy, out: &mut Vec<Effect>) {
+        self.checkpoint_episode();
         out.extend(self.take_listen(by).map(Effect::Listened));
     }
 
@@ -1779,6 +1868,7 @@ impl Player {
     /// The app quits: the current song's listen, if it was heard long enough
     /// (`LeftBy::Quit`). It isn't counted again.
     pub fn leave(&mut self) -> Option<Listen> {
+        self.checkpoint_episode();
         self.take_listen(LeftBy::Quit)
     }
 }

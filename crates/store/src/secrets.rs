@@ -38,7 +38,7 @@ pub enum SecretKey {
     ListenbrainzToken,
     /// The local API's bearer token.
     LocalApiToken,
-    /// Custom proxy credentials (`user:pass`, percent-encoded as in a URL).
+    /// Authenticated proxy URL. Older entries contain only percent-encoded userinfo.
     ProxyAuth,
 }
 

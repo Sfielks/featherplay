@@ -5,33 +5,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "A light native Windows player for YouTube Music, in Rust and Slint"
+description = "A native music player for Windows and Linux"
 publish = false
 
-# The library holds everything but argument parsing, so `tests/` can reach `ui_bridge`.
-[lib]
-path = "src/lib.rs"
-
-[[bin]]
-name = "featherplay"
-path = "src/main.rs"
-
 [features]
-# `FEATHERPLAY_COOKIES_FILE` (a plaintext cookie header) is read by debug builds only.
-# This turns it on in a release build too, for measuring a release build on the dev
-# cookie file. Never on in a published build.
+# Isolated controller, null audio, no account, no native window.
+probe = ["rune/tooling", "featherplay-controller/test-support", "featherplay-platform/perf", "dep:tempfile"]
 dev-cookies-file = ["featherplay-controller/dev-cookies-file"]
-# The performance harness's scripted run of the window (`src/perf.rs`), started by
-# `FEATHERPLAY_PERF_SCRIPT`. Never on in a published build.
-perf-harness = ["featherplay-platform/perf"]
-# Updates from a test server on 127.0.0.1 with a test key (the controller's feature of the
-# same name), for the AppImage update test. Never on in a published build.
 update-test-server = ["featherplay-controller/update-test-server"]
-# Windows only, on in the published Windows builds (`release.yml`): the main window draws with
-# Skia on the GPU, Direct3D 12 through wgpu, with the processor (Skia in software) as a
-# setting and as the fallback when the GPU can't make a surface (`app::renderer_name`). About
-# 5.3 MB of exe. Without it everything draws in software, as the Linux build does.
-gpu = ["slint/renderer-skia"]
+perf-harness = ["featherplay-platform/perf"]
 
 [dependencies]
 featherplay-audio = { path = "../../crates/audio" }
@@ -47,58 +29,44 @@ featherplay-proxy = { path = "../../crates/proxy" }
 featherplay-store = { path = "../../crates/store" }
 featherplay-streams = { path = "../../crates/streams" }
 featherplay-ytm = { path = "../../crates/ytm" }
-# Offscreen `--snapshot`: skia in software mode, without a window.
-i-slint-renderer-skia = { workspace = true }
-# The dirty region type in that renderer's `RenderBuffer` trait.
-i-slint-core = { workspace = true }
-# The whole-window zoom (`apply_zoom`), and on Windows and macOS the tray's menu events, which
-# go to the one muda handler Slint's native menus share (vendor/i-slint-backend-winit/VENDORED.md).
-i-slint-backend-winit = { workspace = true }
-# Covers: decoded and resized off the UI thread; `--snapshot` writes PNGs.
+rune = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false, features = [
+    "full-runtime", "virtual-list", "cpu-boot", "dbus",
+    "text-full", "accessibility", "desktop-shell", "png",
+    "retained-paint", "partial-damage", "uber-shaders", "wgsl-compiler", "layer-effects",
+    "svg", "text-edit", "text-selection", "x11", "metal-backend"
+] }
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
-# Reads the HWND out of `slint::WindowHandle`; slint doesn't re-export the trait.
-raw-window-handle = { workspace = true }
-# The log takes Info and up (`diagnostics::init` in the controller crate), so in a release
-# build the debug and trace records of every crate (wgpu, naga, symphonia, reqwest, ...) are
-# left out at compile time instead of being checked and dropped at run time. Here, in the
-# app only: the crates' own release test harnesses (`timing`) still see reqwest's debug lines.
 log = { workspace = true, features = ["release_max_level_info"] }
-# Covers are fetched with it. Its TLS is `featherplay-proxy`'s, as for every crate.
-reqwest = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-# Names the files of the cover cache.
-sha2 = { workspace = true }
-# Skia in software (`winit` + `skia-software`) unless the `gpu` feature adds the GPU renderer.
-# Software stays the lighter one: at 4K, shown, about 85 MB committed against the GPU's 340 MB
-# plus 280 MB of video memory (2026-11-27).
-# `unstable-winit-030` reaches winit's window: the wheel filter, and the tray's mini player
-# (a borderless popup with no taskbar button, closed when it loses the activation).
-slint = { workspace = true, features = ["std", "compat-1-2", "backend-winit", "renderer-skia-software", "raw-window-handle-06", "unstable-winit-030"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = { version = "=3.27.0", optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+toml.workspace = true
 
-# The user's colour themes, a TOML file each (`palettes::custom`); the store's own.
-toml = { workspace = true }
+# The renderer switch uses the native event loop and host from this exact Rune revision.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+rune-host = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false }
+rune-window = { git = "https://github.com/anomalyco/rune", rev = "cf16c6a1109477a8efe848cc8884134ba3d01334", default-features = false }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_UI_HiDpi"] }
 
 [dev-dependencies]
-# The text layout cache's counters (`testing`), for `tests/app/list_text_measure.rs`.
-i-slint-core = { workspace = true, features = ["testing"] }
-# This thread's cycles, the process's priority, its private bytes, heaps and allocations,
-# for the measurements in `tests/app/`.
-featherplay-platform = { path = "../../crates/platform", features = ["perf"] }
-# Property tests of the code that reads covers and colours (`follow::backdrop`).
-proptest = { workspace = true }
-# Names a test's design covers by the SHA-1 of their URL, as `--fixtures` finds them.
-sha1 = { workspace = true }
-# A paused clock for the lyrics lookup's tests, whose sources answer seconds apart.
+proptest.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [build-dependencies]
-embed-resource = { workspace = true }
-resvg = { workspace = true }
-rspolib = { workspace = true }
-slint-build = { workspace = true }
+embed-resource.workspace = true
+resvg.workspace = true
+rspolib.workspace = true
 
 [lints]
 workspace = true

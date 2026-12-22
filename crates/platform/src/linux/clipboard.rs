@@ -1,6 +1,5 @@
-//! The clipboard, through arboard: the Wayland clipboard where the compositor offers the
-//! data-control protocol, else the X11 one (XWayland's, on a Wayland desktop), as Slint's
-//! own copy and paste reach it.
+//! arboard uses the Wayland clipboard where the compositor offers the data-control
+//! protocol. Otherwise it uses the X11 clipboard (XWayland's on a Wayland desktop).
 //!
 //! On X11 and Wayland the program that copied serves the text to whoever pastes, so the
 //! clipboard handle lives as long as the app: what featherplay copied stays pasteable until

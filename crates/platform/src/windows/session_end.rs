@@ -1,9 +1,8 @@
 //! Closing when Windows asks: at sign-out and shutdown, and when the installer (upgrading in
 //! place) or the uninstaller needs the exe. Windows and the Restart Manager ask by sending
-//! WM_QUERYENDSESSION, then WM_ENDSESSION, to every top-level window. winit's window doesn't
-//! act on them, and it may be hidden in the tray, so featherplay keeps a hidden top-level
-//! window of its own, on its own thread, which answers by quitting the way the tray's Quit
-//! does: the session is saved, then the process exits.
+//! WM_QUERYENDSESSION, then WM_ENDSESSION, to every top-level window. A hidden top-level
+//! window on its own thread handles both messages even when the main window is in the tray.
+//! It takes the same path as the tray's Quit command, saving the session before exit.
 //!
 //! The uninstaller (`packaging/windows/featherplay.iss`) sends the same two messages to the
 //! windows of class `CLASS` whose process runs the installed exe, so it never closes a

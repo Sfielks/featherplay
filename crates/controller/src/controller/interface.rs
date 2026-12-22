@@ -33,6 +33,34 @@ pub struct Options {
     pub fixture_stream: Option<fn() -> Option<ResolvedStream>>,
 }
 
+impl Action {
+    /// Stamp the selection before it enters the channel. A later card may still
+    /// be loading when the controller receives this action or its reply.
+    pub fn radio(catalog: &Catalog, seed: TrackId) -> Self {
+        Self::Radio {
+            seed,
+            origin: Arc::new(catalog.source()),
+            request: catalog.request_play(),
+        }
+    }
+
+    /// Explicit selections invalidate earlier radio and catalog answers. Queue edits
+    /// that only add or reorder tracks must not cancel an in-flight selection.
+    pub fn selects_playback(&self) -> bool {
+        matches!(
+            self,
+            Self::Play { .. }
+                | Self::Next
+                | Self::Previous
+                | Self::Radio { .. }
+                | Self::BackTo { .. }
+                | Self::Queue(
+                    QueueAction::PlayFrom { .. } | QueueAction::Replay(_) | QueueAction::SkipTo(_)
+                )
+        )
+    }
+}
+
 /// What the window asks for (pages, the bar). The integrations still send `UiCommand`s.
 #[derive(Debug)]
 pub enum Action {
@@ -47,7 +75,11 @@ pub enum Action {
         radio: bool,
     },
     /// Fetch the radio of a track and play it.
-    Radio(TrackId),
+    Radio {
+        seed: TrackId,
+        origin: Arc<crate::catalog::Source>,
+        request: u64,
+    },
     SeekTo(Duration),
     /// The 0..1 slider value. `save` (on release) also stores it in the settings.
     SetVolume {
@@ -56,13 +88,15 @@ pub enum Action {
     },
     /// Like or unlike: one write to the account.
     Rate(TrackId, LikeStatus),
-    /// A rating the window wrote itself (the album menu's bulk job, `album_actions`): kept as
-    /// a `Rate` that went through is, for the bar and the queue. Nothing is sent.
-    Rated(TrackId, LikeStatus),
+    /// A window click belongs to the login and identity that displayed the button.
+    RateFrom(TrackId, LikeStatus, Arc<crate::catalog::Source>),
+    /// Reserve all affected songs in one turn, in order with individual clicks.
+    RateAlbum(Vec<TrackId>, LikeStatus, Arc<crate::catalog::Source>),
     /// Undo after "Not for me": back to `track`, at `at` (`queue::back_to_inputs`).
     BackTo {
         track: Track,
         at: Duration,
+        source: Arc<crate::catalog::Source>,
     },
     /// The song menu and the artist page: block this artist (`true`), so moving on passes
     /// over the songs where they're the main artist, or unblock it (`filters.rs`).
@@ -80,6 +114,8 @@ pub enum Action {
     SetRepeat(RepeatMode),
     /// The Up next panel's edits.
     Queue(QueueAction),
+    /// Reject late catalog selections and edits to an outdated Up next list.
+    QueueFrom(QueueAction, Arc<crate::catalog::Source>, SharedTracks),
     /// Sign-in, sign-out and settings.
     Account(AccountAction),
     /// Resolve this track ahead of a click: a row the pointer rests on, Home's featured
@@ -99,6 +135,8 @@ pub enum Action {
     Sleep(SleepAction),
     /// Playlist tools: undoable song removal and saving the queue as a playlist.
     Playlist(PlaylistAction),
+    /// A playlist edit or queue save belongs to the login and identity that requested it.
+    PlaylistFrom(PlaylistAction, Arc<crate::catalog::Source>),
     /// The Play on menu: find speakers while it's open, play on one, back to This PC.
     Speakers(SpeakerAction),
     /// Settings › Stats: bring the ListenBrainz listens in, or stop bringing them in.
@@ -246,6 +284,16 @@ impl FromIterator<Track> for SharedTracks {
 #[derive(Clone, Debug)]
 pub enum UiEvent {
     Player(Box<PlayerState>),
+    /// Once the audio starts, independently of selection, retries and position updates.
+    TrackStarted(Box<Track>),
+    /// The account confirmed this rating, or rejected the optimistic change.
+    RatingResult(TrackId, Option<LikeStatus>),
+    /// Album progress must not acknowledge an optimistic single-song click.
+    AlbumRating {
+        id: TrackId,
+        result: Result<LikeStatus, featherplay_ytm::ApiError>,
+        finished: bool,
+    },
     /// `signed_in` is also true while a stored session can't connect
     /// (`Source::Unreachable`): the window keeps its signed-in look and pages offer Try
     /// again.

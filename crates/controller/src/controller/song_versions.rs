@@ -36,6 +36,8 @@ const RADIO_FRESH: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(super) struct SongVersions {
+    /// Watch playlists can finish after a different account took over the queue.
+    pub(super) rating_epoch: u64,
     /// Each video asked about, with its song version or `None` (it has none, or the lookup
     /// failed). Oldest first.
     known: VecDeque<(TrackId, Option<Track>)>,
@@ -43,12 +45,33 @@ pub(super) struct SongVersions {
     running: Vec<TrackId>,
     /// The lookups' watch playlists: (video, when, tracks). Oldest first.
     radios: VecDeque<(TrackId, Instant, Vec<Track>)>,
-    /// Radio continuations after a video being looked up: its watch playlist answers them
-    /// when the lookup ends (`continuation_after`), so the radio isn't asked for twice.
-    waiting: Vec<TrackId>,
+    /// Two successive queues can ask for the same last song. Only the newest
+    /// request may answer, even when the older one failed.
+    pub(super) continuation: u64,
+    /// The current continuation may be waiting for a video's watch playlist.
+    waiting: Option<TrackId>,
 }
 
 impl SongVersions {
+    pub(super) fn clear_ratings(&mut self) {
+        self.rating_epoch += 1;
+        self.radios.clear();
+        for (_, song) in &mut self.known {
+            if let Some(song) = song {
+                song.clear_account_data();
+            }
+        }
+    }
+
+    /// A pending play or continuation still needs its answer after a switch.
+    pub(super) fn check_ratings(&self, epoch: u64, tracks: &mut [Track]) {
+        if epoch != self.rating_epoch {
+            for track in tracks {
+                track.clear_account_data();
+            }
+        }
+    }
+
     fn known(&self, video: &TrackId) -> Option<&Option<Track>> {
         self.known.iter().find(|(v, _)| v == video).map(|(_, s)| s)
     }
@@ -59,6 +82,12 @@ impl SongVersions {
 
     pub fn is_running(&self, video: &TrackId) -> bool {
         self.running.contains(video)
+    }
+
+    /// A queue or restored-track hint can finish before the video's song lookup.
+    /// Cache its answer without starting the video while the song can still win.
+    pub(super) fn defers_stream(&self, player: &Player, video: &TrackId) -> bool {
+        self.is_running(video) && player.can_switch_current(video)
     }
 
     fn remember(&mut self, video: TrackId, song: Option<Track>) {
@@ -93,22 +122,26 @@ impl SongVersions {
         self.running.push(video.clone());
     }
 
+    /// Supersede both a radio request and a continuation held for a lookup.
+    pub(super) fn begin_continuation(&mut self) -> u64 {
+        self.waiting = None;
+        self.continuation += 1;
+        self.continuation
+    }
+
     /// Holds the radio continuation after `last` for the lookup of that video, if one is on
     /// its way: its watch playlist is the same request. False when none is.
     pub fn wait_for(&mut self, last: &TrackId) -> bool {
         if !self.running.contains(last) {
             return false;
         }
-        if !self.waiting.contains(last) {
-            self.waiting.push(last.clone());
-        }
+        self.waiting = Some(last.clone());
         true
     }
 
     /// The continuation held for the lookup of `video` (`wait_for`), handed back once.
     pub fn continuation_after(&mut self, video: &TrackId) -> Option<TrackId> {
-        let at = self.waiting.iter().position(|v| v == video)?;
-        Some(self.waiting.swap_remove(at))
+        self.waiting.take_if(|last| last == video)
     }
 
     /// Drops cached "no song version" entries while keeping discovered song versions. Called
@@ -182,11 +215,11 @@ impl SongVersions {
 pub(super) fn with_song_versions(mut input: Input, known: &SongVersions) -> Input {
     let tracks: &mut [Track] = match &mut input {
         Input::PlayTracks { tracks, .. }
-        | Input::PlayNextAll(tracks)
+        | Input::PlayNextAll { tracks, .. }
         | Input::Enqueue(tracks)
         | Input::ExtendList { tracks, .. }
         | Input::ContinuationLoaded(_, tracks) => tracks,
-        Input::PlayNext(t) => std::slice::from_mut(t),
+        Input::PlayNext(t) | Input::Replay(t) => std::slice::from_mut(t),
         _ => return input,
     };
     for t in tracks.iter_mut() {
@@ -253,10 +286,11 @@ impl Controller {
         log!("song version of {}: {why}", id.0);
         self.song_versions.started(id);
         let source = self.ui.catalog.source();
+        let epoch = self.song_versions.rating_epoch;
         let (id, tx) = (id.clone(), self.tx.clone());
         crate::task::spawn_detached(async move {
             let result = source.radio(&id).await;
-            let _ = tx.send(Msg::SongVersion(id, result));
+            let _ = tx.send(Msg::SongVersion(id, epoch, result));
         });
     }
 
@@ -343,14 +377,15 @@ impl Controller {
 }
 
 /// Whether `video` is still the current track waiting on a deferred stream resolve (including
-/// while paused during the lookup) and no stream resolve is already running for it.
+/// while paused during the lookup). A running hint needs `resolve` to take it over.
 fn should_resume_deferred(player: &Player, streams: &Streams, video: &TrackId) -> bool {
-    player.resolving() == Some(video) && streams.resolve_of(video).is_none()
+    player.resolving() == Some(video) && !streams.requested_by_player(video)
 }
 
 #[cfg(test)]
 mod tests {
     use featherplay_core::model::LikeStatus;
+    use featherplay_core::player::{Effect, PlaybackPrefs, Status, StreamInfo};
 
     use super::*;
 
@@ -386,6 +421,24 @@ mod tests {
         s.started(&id("v"));
         s.done(&id("v"), Some(watch_playlist()), Instant::now());
         s
+    }
+
+    #[test]
+    fn account_ratings_stay_out_of_cached_and_late_watch_playlists() {
+        let mut versions = SongVersions::default();
+        let epoch = versions.rating_epoch;
+        let mut tracks = watch_playlist();
+        tracks[0].counterpart.as_mut().unwrap().like = LikeStatus::Like;
+        tracks[1].like = LikeStatus::Dislike;
+        let now = Instant::now();
+        versions.done(&id("v"), Some(tracks.clone()), now);
+        versions.clear_ratings();
+        assert!(versions.radio(&id("v"), now).is_none());
+        let mut video = typed("v", VideoType::MusicVideo);
+        versions.fill(&mut video);
+        assert_eq!(video.song_version().unwrap().like, LikeStatus::Indifferent);
+        versions.check_ratings(epoch, &mut tracks);
+        assert_eq!(tracks, watch_playlist());
     }
 
     #[test]
@@ -435,6 +488,20 @@ mod tests {
         assert_eq!(s.radio(&id("s"), now), Some(watch_playlist()));
         assert_eq!(s.radio(&id("a"), now), None);
         assert_eq!(s.radio(&id("v"), now + RADIO_FRESH), None, "too old");
+    }
+
+    #[test]
+    fn a_new_continuation_replaces_even_one_for_the_same_seed() {
+        let mut s = SongVersions::default();
+        let first = s.begin_continuation();
+        s.started(&id("a"));
+        assert!(s.wait_for(&id("a")));
+        let second = s.begin_continuation();
+        assert_ne!(first, second);
+        assert_eq!(s.continuation_after(&id("a")), None);
+        assert!(s.wait_for(&id("a")));
+        assert_eq!(s.continuation_after(&id("a")), Some(id("a")));
+        assert_eq!(s.continuation, second);
     }
 
     /// A cold click: the radio's continuation after the video waits for the lookup on its
@@ -507,13 +574,8 @@ mod tests {
         assert_eq!(s.radios[0].0, id("fresh"));
     }
 
-    /// Pausing during a deferred song-version lookup that returns no song must still resume
-    /// resolving the video so a later resume plays instead of getting stuck in `Loading`.
-    #[test]
-    fn pausing_during_a_deferred_lookup_still_resolves_the_video() {
-        use featherplay_core::player::{Effect, PlaybackPrefs, Status, StreamInfo};
-
-        let mut player = Player::new(PlaybackPrefs {
+    fn video_player() -> Player {
+        Player::new(PlaybackPrefs {
             prefer_song_versions: true,
             skip_non_music_in_radio: true,
             scrobble_other_media: false,
@@ -522,7 +584,70 @@ mod tests {
             crossfade: None,
             fade_on_skip: false,
             speed_percent: 100,
+        })
+    }
+
+    #[test]
+    fn a_restored_video_hint_cannot_beat_its_song_lookup() {
+        let mut player = video_player();
+        player.handle(play(typed("v", VideoType::MusicVideo)));
+        player.handle(Input::Restore(player.session()));
+        player.handle(Input::Toggle);
+        let mut versions = SongVersions::default();
+        let v = id("v");
+        versions.started(&v);
+        assert!(versions.defers_stream(&player, &v));
+        let song = versions
+            .done(&v, Some(watch_playlist()), Instant::now())
+            .unwrap();
+        assert!(!versions.defers_stream(&player, &v));
+        let fx = player.handle(Input::SongVersion { video: v, song });
+        assert!(fx.contains(&Effect::Resolve(id("s"))));
+    }
+
+    #[test]
+    fn a_deferred_video_takes_over_its_queue_hint_before_a_pause() {
+        let mut player = video_player();
+        player.handle(Input::PlayTracks {
+            tracks: vec![
+                typed("a", VideoType::Song),
+                typed("b", VideoType::Song),
+                typed("v", VideoType::MusicVideo),
+            ],
+            start: 0,
+            radio: false,
         });
+        let now = SystemTime::now();
+        let mut streams = Streams::default();
+        let v = id("v");
+        streams.ahead(Some(&id("b")), std::slice::from_ref(&v), now);
+        streams.start_hints();
+        let hint = streams.resolve_of(&v).unwrap();
+        player.handle(Input::SkipTo(1));
+        // The lookup found no song. The video resolve must take over the hint.
+        if should_resume_deferred(&player, &streams, &v) {
+            streams.want(&v, now);
+        }
+        // The hint has answered, but Pause reaches the controller first.
+        player.handle(Input::Toggle);
+        streams.ahead(None, &[], now);
+        assert_eq!(streams.resolve_of(&v), Some(hint));
+        let fx = player.handle(Input::Resolved {
+            id: v,
+            result: Ok(StreamInfo {
+                expires_at: now + Duration::from_secs(3600),
+                duration: None,
+            }),
+        });
+        assert!(!fx.contains(&Effect::Play));
+        assert!(player.handle(Input::Toggle).contains(&Effect::Play));
+    }
+
+    /// Pausing during a deferred song-version lookup that returns no song must still resume
+    /// resolving the video so a later resume plays instead of getting stuck in `Loading`.
+    #[test]
+    fn pausing_during_a_deferred_lookup_still_resolves_the_video() {
+        let mut player = video_player();
         let streams = Streams::default();
 
         // Click on a music video -> enters Phase::Resolving; Controller defers stream resolve.
@@ -562,18 +687,7 @@ mod tests {
     /// deferred resolve must still run, or it stays in `Loading`.
     #[test]
     fn a_video_seeked_during_the_lookup_still_resolves_when_a_song_is_found() {
-        use featherplay_core::player::PlaybackPrefs;
-
-        let mut player = Player::new(PlaybackPrefs {
-            prefer_song_versions: true,
-            skip_non_music_in_radio: true,
-            scrobble_other_media: false,
-            list_end: Default::default(),
-            skip_disliked: true,
-            crossfade: None,
-            fade_on_skip: false,
-            speed_percent: 100,
-        });
+        let mut player = video_player();
         let streams = Streams::default();
         player.handle(play(typed("v", VideoType::MusicVideo)));
         player.handle(Input::SeekTo(Duration::from_secs(30)));

@@ -133,6 +133,38 @@ fn discord_card_links_and_button_can_be_hidden() {
 }
 
 #[test]
+fn discord_serializes_the_cover_separately_from_the_album_link() {
+    let mut np = playing();
+    let base = "https://i.ytimg.com/vi/vid123/hqdefault.jpg";
+    let cover = format!(
+        "https://yt3.googleusercontent.com/{}=w544-h544-l90-rj",
+        "a".repeat(83)
+    );
+    let long = format!("{base}?sqp={}", "x".repeat(240));
+    for (url, image) in [
+        (Some(cover.as_str()), cover.as_str()),
+        (Some(&long), base),
+        (None, base),
+    ] {
+        np.art_url = url.map(str::to_owned);
+        for links in [true, false] {
+            let opts = DiscordOptions {
+                links,
+                ..Default::default()
+            };
+            let c = card(&np, read_at(), &opts);
+            let sent = serde_json::to_value(discord::activity(&c)).unwrap();
+            let assets = &sent["assets"];
+            assert_eq!(assets["large_image"], image);
+            assert_eq!(
+                assets["large_url"].as_str(),
+                links.then_some("https://music.youtube.com/browse/MPREb_album")
+            );
+        }
+    }
+}
+
+#[test]
 fn discord_activity_sends_the_play_song_button() {
     // What goes down the pipe: Discord draws the button from `buttons` (for others only;
     // it hides an activity's buttons from its own user).

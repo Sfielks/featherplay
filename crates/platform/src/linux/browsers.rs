@@ -407,10 +407,17 @@ impl Browser {
         let place = place(self)?;
         let mut sandboxed = None;
         for exe in candidates(place, pc) {
-            if !pc.is_file(&exe) || leads_elsewhere(place, &exe, pc) {
+            if !pc.is_file(&exe) {
                 continue;
             }
-            match sandbox(&exe, place, pc) {
+            let resolved = pc.resolve(&exe);
+            if resolved
+                .as_deref()
+                .is_some_and(|to| leads_elsewhere(place, to))
+            {
+                continue;
+            }
+            match sandbox(&exe, resolved, place, pc) {
                 Sandbox::None => {
                     return Some(Located {
                         exe,
@@ -427,7 +434,7 @@ impl Browser {
 
     /// The sandbox the launcher at `exe` runs this browser in.
     pub fn sandbox_of(&self, exe: &Path, pc: &impl Lookup) -> Sandbox {
-        place(self).map_or(Sandbox::None, |p| sandbox(exe, p, pc))
+        place(self).map_or(Sandbox::None, |p| sandbox(exe, None, p, pc))
     }
 }
 
@@ -457,10 +464,7 @@ fn candidates(place: &Place, pc: &impl Lookup) -> Vec<PathBuf> {
 
 /// A generic command that `update-alternatives` points at another known browser's launcher:
 /// with only Chrome Beta installed, `google-chrome` is Beta, not Chrome.
-fn leads_elsewhere(place: &Place, exe: &Path, pc: &impl Lookup) -> bool {
-    let Some(to) = pc.resolve(exe) else {
-        return false;
-    };
+fn leads_elsewhere(place: &Place, to: &Path) -> bool {
     PLACES
         .iter()
         .filter(|p| p.id != place.id)
@@ -488,9 +492,11 @@ fn data_home(pc: &impl Lookup) -> Option<PathBuf> {
 }
 
 /// The sandbox the launcher at `exe` (one of `place`'s) runs its browser in.
-fn sandbox(exe: &Path, place: &Place, pc: &impl Lookup) -> Sandbox {
-    let resolved = pc.resolve(exe).unwrap_or_else(|| exe.to_path_buf());
-    for p in [exe, resolved.as_path()] {
+fn sandbox(exe: &Path, resolved: Option<PathBuf>, place: &Place, pc: &impl Lookup) -> Sandbox {
+    // Reuse the channel check's target. A failed lookup still gets a second try.
+    let resolved = resolved.or_else(|| pc.resolve(exe));
+    let resolved = resolved.as_deref().unwrap_or(exe);
+    for p in [exe, resolved] {
         // /snap/bin/{command}: a Snap's app is `{name}.{app}`, or just `{name}`.
         if let Ok(command) = p.strip_prefix("/snap/bin")
             && let Some(name) = snap_name(command.as_os_str().as_bytes())
@@ -502,7 +508,7 @@ fn sandbox(exe: &Path, place: &Place, pc: &impl Lookup) -> Sandbox {
         }
     }
     // A wrapper script that hands over to one (Ubuntu's `chromium-browser`).
-    let Some(head) = pc.head(&resolved) else {
+    let Some(head) = pc.head(resolved) else {
         return Sandbox::None;
     };
     if !head.starts_with(b"#!") {
@@ -804,6 +810,16 @@ impl Drop for Running {
     }
 }
 
+/// Chrome and Edge exit before opening a page when the profile's singleton
+/// socket would exceed the Unix socket path limit. Its directory has a random
+/// six-byte suffix. Check the longer of the two names, in filesystem bytes.
+fn socket_fits(dir: &Path) -> bool {
+    std::os::unix::net::SocketAddr::from_pathname(
+        dir.join("com.microsoft.Edge.XXXXXX/SingletonSocket"),
+    )
+    .is_ok()
+}
+
 /// Starts `exe` with `args`: a browser as the user would start it, for the sign-in window.
 /// Nothing of the app's reaches it but its arguments (every descriptor of the app's is
 /// close-on-exec; its standard ones are /dev/null). It leads a process group of its own,
@@ -818,6 +834,15 @@ pub fn launch_plain(
     lock: Option<ProfileLock>,
 ) -> io::Result<Running> {
     let mut command = Command::new(exe);
+    if args
+        .iter()
+        .any(|a| a.as_bytes().starts_with(b"--user-data-dir="))
+        && std::env::var_os("TMPDIR").is_some_and(|dir| !socket_fits(Path::new(&dir)))
+    {
+        // Only this browser child falls back to its normal temporary directory.
+        // Leave the profile, browser settings and parent environment alone.
+        command.env_remove("TMPDIR");
+    }
     command
         .args(args)
         .stdin(Stdio::null())

@@ -8,6 +8,7 @@
 //! - Save the play queue as a playlist (`Source::create_playlist`), with no request for an
 //!   empty queue (`PlayerState::queue_savable` turns the button off).
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use featherplay_core::model::{PlaylistId, TrackId};
@@ -16,6 +17,7 @@ use featherplay_core::queue::Queue;
 use featherplay_ytm::{ApiError, PlaylistPrivacy, PlaylistRemove};
 
 use super::{Controller, Msg, PlayingFrom, UiEvent};
+use crate::catalog::Source;
 
 /// The longest a playlist removal waits before it is sent to YouTube Music: a backstop, as
 /// the window flushes it when its Undo toast goes (which a hover can hold open).
@@ -24,7 +26,7 @@ pub const REMOVAL_HOLD: Duration = Duration::from_secs(30);
 /// Maximum wait when flushing a pending removal during app shutdown.
 const SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// Playlist-tools actions sent from the window to the controller (`Action::Playlist`).
+/// Playlist tools sent through `Action::PlaylistFrom` or `Action::Playlist`.
 #[derive(Debug)]
 pub enum PlaylistAction {
     /// Hold a removal of `items` from `playlist` until flushed, at most [`REMOVAL_HOLD`]
@@ -92,8 +94,10 @@ pub enum PlaylistEvent {
 }
 
 /// One removal held in memory awaiting its Undo deadline.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct HeldRemoval {
+    /// Undo can outlive a session change. Never pick up the next login at flush.
+    pub(super) source: Box<Source>,
     pub(super) id: u64,
     pub(super) playlist: PlaylistId,
     pub(super) items: Vec<PlaylistRemove>,
@@ -131,6 +135,7 @@ impl PendingRemovals {
     /// if `items` is non-empty, or `None` when `items` is empty.
     pub(super) fn hold(
         &mut self,
+        source: Source,
         id: u64,
         playlist: PlaylistId,
         items: Vec<PlaylistRemove>,
@@ -147,6 +152,7 @@ impl PendingRemovals {
             hold: self.hold,
         };
         self.pending = Some(HeldRemoval {
+            source: Box::new(source),
             id,
             playlist,
             items,
@@ -217,7 +223,13 @@ impl Controller {
         self.playlist_removals.set_hold(hold);
     }
 
-    pub(super) fn playlist_action(&mut self, action: PlaylistAction) {
+    // Keep the accepted login through the hold or async save. Only unscoped
+    // actions look up the current source, and undo/flush already have one.
+    fn playlist_source(&self, origin: Option<Arc<Source>>) -> Source {
+        origin.map_or_else(|| self.ui.catalog.source(), Arc::unwrap_or_clone)
+    }
+
+    pub(super) fn playlist_action(&mut self, action: PlaylistAction, origin: Option<Arc<Source>>) {
         match action {
             PlaylistAction::Remove {
                 id,
@@ -225,9 +237,13 @@ impl Controller {
                 items,
             } => {
                 let entries = items.iter().map(|i| i.entry.clone()).collect();
-                let Some((previous, state)) =
-                    (self.playlist_removals).hold(id, playlist.clone(), items, Instant::now())
-                else {
+                let Some((previous, state)) = self.playlist_removals.hold(
+                    self.playlist_source(origin),
+                    id,
+                    playlist.clone(),
+                    items,
+                    Instant::now(),
+                ) else {
                     return;
                 };
                 self.ui.catalog.removing(id, &playlist, entries);
@@ -260,7 +276,7 @@ impl Controller {
                 self.flush_playlist_removal(playlist.as_ref());
             }
             PlaylistAction::SaveQueueAsPlaylist { title, privacy } => {
-                self.save_queue_as_playlist(title, privacy);
+                self.save_queue_as_playlist(origin, title, privacy);
             }
         }
     }
@@ -296,7 +312,6 @@ impl Controller {
             return;
         };
         (self.ui.events)(UiEvent::Playlist(PlaylistEvent::PendingRemoval(None)));
-        let source = self.ui.catalog.source();
         log!(
             "playlist {}: flushing removal #{} ({} track(s)) on quit",
             held.playlist.0,
@@ -305,7 +320,8 @@ impl Controller {
         );
         let result = match tokio::time::timeout(
             SHUTDOWN_FLUSH_TIMEOUT,
-            source.remove_from_playlist(&held.playlist, &held.items),
+            held.source
+                .remove_from_playlist(&held.playlist, &held.items),
         )
         .await
         {
@@ -314,11 +330,10 @@ impl Controller {
                 "timed out flushing playlist removal on quit".into(),
             )),
         };
-        self.playlist_removed(held.id, held.playlist, held.items, result);
+        self.playlist_removed(held, result);
     }
 
     fn send_playlist_removal(&self, held: HeldRemoval) {
-        let source = self.ui.catalog.source();
         let tx = self.tx.clone();
         log!(
             "playlist {}: sending removal #{} ({} track(s))",
@@ -327,25 +342,28 @@ impl Controller {
             held.items.len()
         );
         crate::task::spawn_detached(async move {
-            let result = source
+            let result = held
+                .source
                 .remove_from_playlist(&held.playlist, &held.items)
                 .await;
-            let _ = tx.send(Msg::PlaylistRemoved(
-                held.id,
-                held.playlist,
-                held.items,
-                result,
-            ));
+            let _ = tx.send(Msg::PlaylistRemoved(held, result));
         });
     }
 
-    pub(super) fn playlist_removed(
-        &mut self,
-        id: u64,
-        playlist: PlaylistId,
-        items: Vec<PlaylistRemove>,
-        result: Result<(), ApiError>,
-    ) {
+    pub(super) fn playlist_removed(&mut self, held: HeldRemoval, result: Result<(), ApiError>) {
+        let HeldRemoval {
+            source,
+            id,
+            playlist,
+            items,
+            ..
+        } = held;
+        if !self.ui.catalog.accepts_write(&source) {
+            if result.is_err() {
+                self.ui.catalog.removal_back(id);
+            }
+            return;
+        }
         let error = match result {
             Ok(()) => {
                 log!(
@@ -372,7 +390,12 @@ impl Controller {
         }));
     }
 
-    fn save_queue_as_playlist(&mut self, title: Option<String>, privacy: PlaylistPrivacy) {
+    fn save_queue_as_playlist(
+        &self,
+        origin: Option<Arc<Source>>,
+        title: Option<String>,
+        privacy: PlaylistPrivacy,
+    ) {
         let title = title
             .as_deref()
             .map(str::trim)
@@ -386,12 +409,12 @@ impl Controller {
             log!("save queue as playlist: the queue is empty");
             return;
         }
-        let source = self.ui.catalog.source();
+        let source = self.playlist_source(origin);
         let tx = self.tx.clone();
         log!("save queue as playlist ({count} track(s), {privacy:?})");
         crate::task::spawn_detached(async move {
             let result = source.create_playlist(&title, &tracks, privacy).await;
-            let _ = tx.send(Msg::QueueSaved(title, count, result));
+            let _ = tx.send(Msg::QueueSaved(Box::new(source), title, count, result));
         });
     }
 
@@ -447,15 +470,85 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn queued_playlist_actions_cannot_cross_accounts() {
+        use crate::controller::{Action, tests::offline};
+        use crate::fixtures::{FixtureSet, Fixtures};
+        use featherplay_store::Paths;
+
+        let home = crate::test_home("playlist-origin");
+        let mut c = offline(Paths::from_home(&home)).await;
+        let catalog = c.ui.catalog.clone();
+        let login =
+            || Source::Fixtures(Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap()));
+        catalog.set(login());
+        let old = Arc::new(catalog.source());
+        let remove = |id| PlaylistAction::Remove {
+            id,
+            playlist: PlaylistId("PL1".into()),
+            items: vec![item("e1", "v1")],
+        };
+        let save = |title: &str| PlaylistAction::SaveQueueAsPlaylist {
+            title: Some(title.into()),
+            privacy: PlaylistPrivacy::Private,
+        };
+        let queued_remove = Action::PlaylistFrom(remove(1), old.clone());
+        let queued_save = Action::PlaylistFrom(save("old"), old.clone());
+
+        catalog.set(login());
+        let current = Arc::new(catalog.source());
+        c.action(queued_remove);
+        assert!(c.playlist_removal_due().is_none());
+        c.action(Action::PlaylistFrom(remove(2), current.clone()));
+        c.action(Action::PlaylistFrom(
+            PlaylistAction::UndoRemoval(None),
+            old.clone(),
+        ));
+        c.action(Action::PlaylistFrom(
+            PlaylistAction::FlushRemoval(None),
+            old,
+        ));
+        assert_eq!(c.playlist_removals.pending.as_ref().unwrap().id, 2);
+
+        // Only the save tasks hold senders after restoring the controller's channel.
+        // Drain them all so a late stale write cannot escape the assertion.
+        c.player.handle(Input::Enqueue(vec![track("v1")]));
+        let (tx, mut replies) = tokio::sync::mpsc::unbounded_channel();
+        let original = std::mem::replace(&mut c.tx, tx);
+        c.action(queued_save);
+        c.action(Action::PlaylistFrom(save("current"), current));
+        c.tx = original;
+        let reply = replies.recv().await.expect("current save");
+        assert!(matches!(&reply, Msg::QueueSaved(source, title, 1, Ok(_))
+            if catalog.accepts_write(source) && title == "current"));
+        assert!(replies.recv().await.is_none());
+
+        catalog.set(login());
+        c.ui.events = Box::new(|event| assert!(!matches!(event, UiEvent::Playlist(_))));
+        c.message(reply);
+    }
+
     #[test]
     fn hold_undo_flush_and_due_transitions() {
         let mut p = PendingRemovals::new(Duration::from_secs(5));
         let t0 = Instant::now();
         let pl = PlaylistId("PL1".into());
-        assert!(p.hold(1, pl.clone(), vec![], t0).is_none());
+        assert!(
+            p.hold(Source::Unreachable, 1, pl.clone(), vec![], t0)
+                .is_none()
+        );
         assert!(p.due().is_none());
 
-        let (prev, state) = p.hold(1, pl.clone(), vec![item("e1", "v1")], t0).unwrap();
+        let (prev, state) = p
+            .hold(
+                Source::Unreachable,
+                1,
+                pl.clone(),
+                vec![item("e1", "v1")],
+                t0,
+            )
+            .unwrap();
         assert!(prev.is_none());
         assert_eq!(state.count, 1);
         assert_eq!(state.hold, Duration::from_secs(5));
@@ -471,9 +564,18 @@ mod tests {
         assert!(p.due().is_none());
 
         // Holding a second removal while one is active flushes the first.
-        let (_, first) = p.hold(2, pl.clone(), vec![item("e2", "v2")], t0).unwrap();
+        let (_, first) = p
+            .hold(
+                Source::Unreachable,
+                2,
+                pl.clone(),
+                vec![item("e2", "v2")],
+                t0,
+            )
+            .unwrap();
         let (flushed, second) = p
             .hold(
+                Source::Unreachable,
                 3,
                 pl.clone(),
                 vec![item("e3", "v3"), item("e4", "v4")],
@@ -492,11 +594,14 @@ mod tests {
         assert!(p.due().is_none());
 
         // Reaching the deadline takes the held removal.
-        let (_, third) = p.hold(4, pl, vec![item("e5", "v5")], t0).unwrap();
+        let (_, third) = p
+            .hold(Source::Unreachable, 4, pl, vec![item("e5", "v5")], t0)
+            .unwrap();
         let due = p
             .take_due(t0 + Duration::from_secs(5))
             .expect("due at deadline");
         assert_eq!(due.id, third.id);
+        assert!(matches!(*due.source, Source::Unreachable));
         assert!(p.due().is_none());
     }
 

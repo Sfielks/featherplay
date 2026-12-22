@@ -1,0 +1,77 @@
+//! Home and Now playing share a blurred, tone-mapped sleeve. Its backing
+//! pixels stay small and independent of window size and zoom.
+
+use image::{GenericImageView, Rgba, imageops};
+use rune::{Color, El, Pixels, el};
+
+const SIDE: usize = 24;
+pub(super) const BYTES: usize = SIDE * SIDE * 4 * 2;
+
+pub(crate) struct Field {
+    pub mean: Color,
+    pub pixels: Pixels,
+}
+
+impl Field {
+    pub fn background(&self, width: f32, height: f32) -> El {
+        self.slice(width, height, 0., 0.)
+    }
+
+    pub fn slice(&self, width: f32, height: f32, x: f32, y: f32) -> El {
+        // Keep the centre 80% of the longer side, as in the original player.
+        let side = width.max(height) / 0.8;
+        el().absolute((width - side) / 2. - x, (height - side) / 2. - y)
+            .size(side, side)
+            .pixels(&self.pixels)
+    }
+}
+
+pub(super) fn fields(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> [Field; 2] {
+    let n = SIDE as u32;
+    let thumbnail = imageops::resize(cover, n, n, imageops::FilterType::Triangle);
+    let mut px: Vec<_> = thumbnail
+        .pixels()
+        .map(|p| [p[0], p[1], p[2]].map(f32::from))
+        .collect();
+    // Three 7-tap box passes match the original radius. Repeat the edge
+    // texel so the sides never pick up a dark border.
+    for _ in 0..3 {
+        for along in [true, false] {
+            for k in 0..SIDE {
+                let at = |i| if along { k * SIDE + i } else { i * SIDE + k };
+                let row: [_; SIDE + 6] =
+                    std::array::from_fn(|i| px[at(i.saturating_sub(3).min(SIDE - 1))]);
+                for (i, window) in row.windows(7).enumerate() {
+                    px[at(i)] =
+                        std::array::from_fn(|c| window.iter().map(|v| v[c]).sum::<f32>() / 7.);
+                }
+            }
+        }
+    }
+    let byte = |v: f32| v.round().clamp(0., 255.) as u8;
+    let rgb = |[r, g, b]: [f32; 3]| Color::srgb_u8(byte(r), byte(g), byte(b));
+    let lab: Vec<_> = px.into_iter().map(|v| rgb(v).to_oklab()).collect();
+    [true, false].map(|dark| {
+        let mut bytes = Vec::with_capacity(SIDE * SIDE * 4);
+        let mut sum = [0.; 3];
+        for (i, &[l, a, b, _]) in lab.iter().enumerate() {
+            let c = a.hypot(b).max(f32::EPSILON);
+            let (light, k) = if dark {
+                (0.17 + 0.19 * l, c.min(0.10) / c)
+            } else {
+                (0.87 + 0.08 * l, (c * 0.6).min(0.055) / c)
+            };
+            let toned = Color::from_oklab_mapped([light, a * k, b * k, 1.]).premul_srgb(1.);
+            if (4..20).contains(&(i / SIDE)) && (2..22).contains(&(i % SIDE)) {
+                for j in 0..3 {
+                    sum[j] += toned[j];
+                }
+            }
+            bytes.extend(toned.map(|v| byte(v * 255.)));
+        }
+        Field {
+            mean: rgb(sum.map(|v| v * 255. / (16. * 20.))),
+            pixels: Pixels::from_rgba(n, n, bytes),
+        }
+    })
+}

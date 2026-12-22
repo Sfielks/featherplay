@@ -36,7 +36,7 @@ impl Controller {
 
     /// The filters the player moves on with: none for a guest in a room (`together.rs`).
     pub(super) fn player_filters(&self) -> ListenFilters {
-        if self.together.is_guest() {
+        if self.together.guest_in_room() {
             ListenFilters::default()
         } else {
             self.listen_filters()

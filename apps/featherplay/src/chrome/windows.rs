@@ -1,0 +1,394 @@
+//! Windows keeps the sizing frame and the native caption hit tests. Rune owns
+//! the pixels and the accessible actions. A system caption can be restored
+//! without replacing the window or its taskbar and media registrations.
+
+#[cfg(not(feature = "probe"))]
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use featherplay_platform::window::{self, CaptionButton, CaptionState, TitleBar};
+use rune::{Color, Cx, El, Icon, icon, row};
+
+use super::HEIGHT;
+use crate::State;
+
+const BUTTON: f32 = 46.;
+const STRIP: f32 = 3. * BUTTON;
+
+#[derive(Default)]
+pub(crate) struct Chrome {
+    // The window procedure can run during a layout or a settings change.
+    // Share only the last geometry and queue feedback for the next turn.
+    bar: Rc<RefCell<TitleBar>>,
+    controls: RefCell<Vec<(f32, f32)>>,
+    caption: Option<CaptionState>,
+    #[cfg(not(feature = "probe"))]
+    frame: Rc<Cell<Frame>>,
+}
+
+#[cfg(not(feature = "probe"))]
+#[derive(Clone, Copy, Default)]
+enum Frame {
+    #[default]
+    Initial,
+    Installed(bool),
+    Unavailable(bool),
+}
+
+pub(crate) fn inset(s: &State) -> f32 {
+    #[cfg(not(feature = "probe"))]
+    match s.chrome.frame.get() {
+        Frame::Initial => {}
+        Frame::Installed(true) | Frame::Unavailable(true) => return STRIP,
+        Frame::Installed(false) | Frame::Unavailable(false) => return 0.,
+    }
+    if s.settings.system_title_bar {
+        0.
+    } else {
+        STRIP
+    }
+}
+
+/// Rune records the integrated client height for live recreation. Windows
+/// then adds a caption to that height before our subclass extends the client
+/// area again. Keep the old outer height across both Mica and renderer swaps.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn preserve_outer_height(mut app: rune::App<State>) -> rune::App<State> {
+    let mut release = app.on_window_released.take();
+    let mut install = app.on_window.take();
+    let saved = Rc::new(Cell::new(None));
+    let previous = saved.clone();
+    app.on_window_released(move |handle| {
+        previous.set(handle.native_window().and_then(|w| {
+            // A system caption and maximised restore bounds already use
+            // decorated frame metrics. Check the actual top edge as in placement.
+            if w.is_maximized()
+                || w.is_minimized() == Some(true)
+                || w.fullscreen().is_some()
+                || w.inner_position().ok()?.y != w.outer_position().ok()?.y
+            {
+                return None;
+            }
+            Some(w.outer_size().height)
+        }));
+        if let Some(release) = &mut release {
+            release(handle);
+        }
+    })
+    .on_window(move |handle| {
+        // Resize while the replacement is still decorated, before Rune
+        // samples its geometry and presents the first frame.
+        if let Some(previous) = saved.take()
+            && let Some(w) = handle.native_window()
+            && !w.is_maximized()
+            && w.fullscreen().is_none()
+        {
+            let mut size = w.inner_size();
+            if let Some(height) = decorated_height(previous, w.outer_size().height, size.height) {
+                size.height = height;
+                let _ = w.request_inner_size(size);
+            }
+        }
+        if let Some(install) = &mut install {
+            install(handle);
+        }
+    })
+}
+
+#[cfg(not(feature = "probe"))]
+fn decorated_height(previous: u32, outer: u32, inner: u32) -> Option<u32> {
+    let excess = outer.checked_sub(previous)?;
+    inner.checked_sub(excess).filter(|&h| h > 0 && h < inner)
+}
+
+/// Register on every native creation, including GPU recovery. No HWND
+/// escapes Rune's handle borrow.
+#[cfg(not(feature = "probe"))]
+pub(crate) fn installer(s: &State) -> impl Fn(&rune::WindowHandle) + 'static {
+    use featherplay_store::Settings;
+
+    let post = s.post();
+    let bar = s.chrome.bar.clone();
+    let frame = s.chrome.frame.clone();
+    let initial = !s.settings.system_title_bar;
+    // The subclass skips calls below this upper bound. The exact height
+    // changes with UI zoom and is part of the hit map.
+    let max_zoom = Settings::ZOOMS.into_iter().max().unwrap_or(Settings::ZOOM);
+    let bound = HEIGHT * f32::from(max_zoom) / f32::from(Settings::ZOOM);
+    move |window| {
+        let on = match frame.get() {
+            Frame::Installed(on) => on,
+            _ => initial,
+        };
+        let read = bar.clone();
+        let report = post.clone();
+        let result = window.with_raw_handle(|raw| {
+            let h = window::Handle::from_raw(raw.as_raw()).ok_or("missing Win32 handle")?;
+            window::own_title_bar(
+                h,
+                on,
+                bound,
+                move || read.try_borrow().map(|bar| bar.clone()).unwrap_or_default(),
+                move |caption| report.send(move |s| s.chrome.caption = Some(caption)),
+            )
+        });
+        match result.flatten() {
+            Ok(()) => frame.set(Frame::Installed(on)),
+            Err(error) => {
+                frame.set(Frame::Unavailable(false));
+                featherplay_controller::log!("title bar: {error}");
+            }
+        }
+    }
+}
+
+#[cfg(not(feature = "probe"))]
+pub(crate) fn sync(s: &State) -> bool {
+    let Frame::Installed(on) = s.chrome.frame.get() else {
+        return false;
+    };
+    let wanted = !s.settings.system_title_bar;
+    if wanted == on {
+        return false;
+    }
+    let Some(window) = &s.desktop.window else {
+        return false;
+    };
+    let result = window.with_raw_handle(|raw| {
+        let h = window::Handle::from_raw(raw.as_raw()).ok_or("missing Win32 handle")?;
+        window::set_own_title_bar(h, wanted)
+    });
+    match result.flatten() {
+        Ok(()) => s.chrome.frame.set(Frame::Installed(wanted)),
+        Err(error) => {
+            // A failed switch must leave a previously integrated window
+            // with its controls until the next native creation.
+            s.chrome.frame.set(Frame::Unavailable(on));
+            featherplay_controller::log!("switch title bar: {error}");
+        }
+    }
+    true
+}
+
+/// Controls are (left, width) pairs in the same logical units as the header.
+pub(crate) fn hits(s: &State, controls: &[(f32, f32)]) {
+    let mut spans = s.chrome.controls.borrow_mut();
+    spans.clear();
+    spans.extend_from_slice(controls);
+}
+
+fn layout(bar: &mut TitleBar, controls: &[(f32, f32)], width: f32, scale: f32) {
+    let px = |value: f32| (value * scale).round() as i32;
+    bar.height = px(HEIGHT);
+    bar.buttons_x = px(width - STRIP);
+    bar.button_w = px(BUTTON);
+    bar.controls.clear();
+    for &(x, w) in controls {
+        if w > 0. {
+            bar.controls.push((px(x), px(x + w)));
+        }
+    }
+}
+
+macro_rules! glyph {
+    ($name:literal, $path:literal) => {
+        Icon {
+            name: concat!("featherplay-caption-", $name),
+            view: 10.,
+            body: concat!(
+                r#"<path fill="none" stroke="currentColor" stroke-width="1" d=""#,
+                $path,
+                r#""/>"#
+            ),
+        }
+    };
+}
+
+static MINIMISE: Icon = glyph!("minimise", "M0 5.5 H10");
+static MAXIMISE: Icon = glyph!("maximise", "M0.5 0.5 H9.5 V9.5 H0.5 Z");
+static RESTORE: Icon = glyph!(
+    "restore",
+    "M2.5 0.5 H9.5 V7.5 H7.5 M0.5 2.5 H7.5 V9.5 H0.5 Z"
+);
+static CLOSE: Icon = glyph!("close", "M0.2 0.2 L9.8 9.8 M9.8 0.2 L0.2 9.8");
+
+pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
+    if inset(s) == 0. || cx.is_full_screen() {
+        return None;
+    }
+    let width = cx.window_size().0;
+    layout(
+        &mut s.chrome.bar.borrow_mut(),
+        &s.chrome.controls.borrow(),
+        width,
+        cx.env().scale,
+    );
+    let state = s.chrome.caption.unwrap_or(CaptionState {
+        active: true,
+        maximised: cx.is_maximized(),
+        hover: None,
+        pressed: None,
+    });
+    let button = |action, id: &str, name: String, glyph: &'static Icon| {
+        let theme = &s.theme;
+        let over = state.hover == Some(action);
+        let down = over && state.pressed == Some(action);
+        let (bg, fg) = if over && theme.high_contrast {
+            (theme.solid, theme.on_solid)
+        } else if over && action == CaptionButton::Close {
+            (
+                Color::srgb(0xc42b1c).alpha(if down { 0.9 } else { 1. }),
+                Color::WHITE.alpha(if down { 0.7 } else { 1. }),
+            )
+        } else {
+            let alpha = match (theme.dark, over, down) {
+                (_, false, _) => 0.,
+                (true, _, true) => 0.039,
+                (true, _, false) => 0.059,
+                (false, _, true) => 0.024,
+                (false, _, false) => 0.035,
+            };
+            let fg = if state.active || theme.high_contrast {
+                theme.text
+            } else {
+                theme.text.alpha(if theme.dark { 0.365 } else { 0.361 })
+            };
+            (theme.text.alpha(alpha), fg)
+        };
+        row()
+            .key(id)
+            .role("button")
+            .label(name)
+            .focusable(false)
+            .size(BUTTON, HEIGHT)
+            .center()
+            .fill(bg)
+            .child(icon(glyph, 10.).color(fg))
+            // Mouse presses are non-client messages. Screen readers should
+            // issue the same system command, including the normal close flow.
+            .on_press(move |s: &mut State| {
+                if let Some(window) = &s.desktop.window {
+                    let _ = window.with_raw_handle(|raw| {
+                        if let Some(h) = window::Handle::from_raw(raw.as_raw()) {
+                            window::caption_button(h, action);
+                        }
+                    });
+                }
+            })
+    };
+    let (label, glyph) = if state.maximised {
+        (s.tr("Restore"), &RESTORE)
+    } else {
+        (s.tr("Maximise"), &MAXIMISE)
+    };
+    Some(
+        row()
+            .key("caption")
+            .absolute(width - STRIP, 0.)
+            .size(STRIP, HEIGHT)
+            .child(button(
+                CaptionButton::Minimise,
+                "caption-minimise",
+                s.tr("Minimise"),
+                &MINIMISE,
+            ))
+            .child(button(
+                CaptionButton::Maximise,
+                "caption-maximise",
+                label,
+                glyph,
+            ))
+            .child(button(
+                CaptionButton::Close,
+                "caption-close",
+                s.tr("Close"),
+                &CLOSE,
+            )),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use window::{TitleHit, title_hit};
+
+    #[cfg(not(feature = "probe"))]
+    #[test]
+    fn repeated_integrated_replacements_preserve_outer_height() {
+        for (caption, bottom) in [(31, 8), (39, 10), (47, 12)] {
+            let mut outer = 808;
+            for _ in 0..4 {
+                let integrated = outer - bottom;
+                let created = integrated + caption + bottom;
+                let height = decorated_height(outer, created, integrated).unwrap();
+                outer = height + caption + bottom;
+                assert_eq!(outer, 808);
+            }
+        }
+        assert_eq!(decorated_height(808, 808, 769), None);
+        assert_eq!(decorated_height(0, 808, 769), None);
+    }
+
+    #[test]
+    fn controls_caption_and_resize_match_the_zoomed_view() {
+        let mut bar = TitleBar::default();
+        let scale = 1.25 * 1.5;
+        layout(&mut bar, &[(80., 32.), (220., 410.)], 1000., scale);
+        let at = |x: f32, y: f32| {
+            title_hit(
+                &bar,
+                (x * scale).round() as i32,
+                (y * scale).round() as i32,
+                5,
+            )
+        };
+        assert_eq!(at(80., 1.), TitleHit::Top);
+        assert_eq!(at(80., 20.), TitleHit::Client);
+        assert_eq!(at(112., 20.), TitleHit::Drag);
+        assert_eq!(at(340., 20.), TitleHit::Client);
+        assert_eq!(at(810., 20.), TitleHit::Drag);
+        assert_eq!(at(810., HEIGHT), TitleHit::Client);
+        assert_eq!(at(885., 20.), TitleHit::Button(CaptionButton::Minimise));
+        assert_eq!(at(931., 20.), TitleHit::Button(CaptionButton::Maximise));
+        assert_eq!(at(977., 20.), TitleHit::Button(CaptionButton::Close));
+        layout(&mut bar, &[], 1200., 1.);
+        assert_eq!(title_hit(&bar, 90, 20, 0), TitleHit::Drag);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn caption_labels_follow_maximisation_and_system_frame_choice() {
+        let _scope = rune::tooling::HeadlessScopeGuard::enter();
+        let s = crate::probe::start("home", true).unwrap();
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 720.), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        for (name, x) in [("Minimise", 962.), ("Maximise", 1008.), ("Close", 1054.)] {
+            let button = rt
+                .find_by_role_in("caption", "button", &rt.state.tr(name))
+                .unwrap();
+            assert!(!button.focusable);
+            assert_eq!(button.rect, [x, 0., BUTTON, HEIGHT]);
+        }
+        for id in ["sidebar", "back", "forward", "room", "search"] {
+            let (x, y) = rt.find(id).unwrap();
+            assert_eq!(
+                title_hit(&rt.state.chrome.bar.borrow(), x as i32, y as i32, 4),
+                TitleHit::Client,
+                "{id} must not drag the window"
+            );
+        }
+        rt.set_maximized(true);
+        rt.frame(0.);
+        assert!(
+            rt.find_by_role_in("caption", "button", &rt.state.tr("Restore"))
+                .is_ok()
+        );
+        rt.update(|s, _| s.settings.system_title_bar = true);
+        rt.frame(0.);
+        assert!(rt.find("caption").is_none());
+        rt.update(|s, _| s.settings.system_title_bar = false);
+        rt.frame(0.);
+        assert!(rt.find("caption-close").is_some());
+    }
+}

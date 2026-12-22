@@ -80,8 +80,10 @@ pub(super) fn outcome(result: Result<YtMusic, ApiError>) -> Outcome {
 }
 
 /// The reconnect schedule while unreachable.
-#[derive(Debug)]
 pub(super) struct Reconnect {
+    /// A resumed session may already have supplied ratings. Compare in memory
+    /// only, since another home can replace the shared login while offline.
+    previous_session: Option<u64>,
     /// Automatic tries scheduled so far.
     scheduled: usize,
     in_flight: bool,
@@ -92,6 +94,7 @@ impl Reconnect {
     /// Right after the first failed connect.
     pub(super) fn after_failure(now: Instant) -> Reconnect {
         let mut r = Reconnect {
+            previous_session: None,
             scheduled: 0,
             in_flight: false,
             due: None,
@@ -144,20 +147,27 @@ impl Controller {
     /// expired", or unreachable with its reconnects (the page and the API are one host, so
     /// the pages' requests are failing too; a reconnect reloads them).
     pub(super) fn refreshed(&mut self, result: Result<Option<String>, ApiError>) {
-        if !std::mem::take(&mut self.resumed) {
+        if !self.resumed {
             // Signed in, out or expired meanwhile: that state stands.
             return;
         }
         match result {
             Ok(version) => {
                 log!("signed in behind the start");
+                self.resumed = false;
+                self.sync_episode_owner();
                 keep_version(&self.paths, version);
             }
+            // Keep the login pending through input's initial tick. The reauth
+            // effect then ends the session without claiming a pending selection.
             Err(ApiError::AuthExpired) => self.input(Input::AuthExpired),
             Err(e) => {
                 log!("connecting with the stored session failed: {e}");
-                self.api = None;
-                self.unreachable = Some(Reconnect::after_failure(Instant::now()));
+                self.resumed = false;
+                let mut reconnect = Reconnect::after_failure(Instant::now());
+                reconnect.previous_session = self.api.take().map(|api| api.session_number());
+                self.unreachable = Some(reconnect);
+                self.end_rating_session();
                 self.ui.catalog.set(Source::Unreachable);
                 (self.ui.events)(UiEvent::Unreachable);
             }
@@ -184,7 +194,7 @@ impl Controller {
                     if stored && let Ok(api) = &result {
                         account::save_renewals(api, &cookies);
                     }
-                    Some(result)
+                    Some((result, stored))
                 }
                 None => None,
             };
@@ -193,13 +203,13 @@ impl Controller {
     }
 
     /// A reconnect's result; `None`: the stored session is gone.
-    pub(super) fn reconnected(&mut self, result: Option<Result<YtMusic, ApiError>>) {
+    pub(super) fn reconnected(&mut self, result: Option<(Result<YtMusic, ApiError>, bool)>) {
         let Some(state) = &mut self.unreachable else {
             // Signed in, out or expired meanwhile: that state stands.
             return;
         };
-        match result.map(outcome) {
-            Some(Outcome::Unreachable) => {
+        match result.map(|(reply, stored)| (outcome(reply), stored)) {
+            Some((Outcome::Unreachable, _)) => {
                 state.failed(Instant::now());
                 match state.due() {
                     Some(due) => log!(
@@ -210,18 +220,38 @@ impl Controller {
                 }
                 (self.ui.events)(UiEvent::Unreachable);
             }
-            Some(Outcome::Live(api)) => {
+            Some((Outcome::Live(api), stored)) => {
                 let api = *api;
+                let changed = state
+                    .previous_session
+                    .is_some_and(|previous| previous != api.session_number());
                 log!("signed in");
                 keep_version(&self.paths, api.client_version());
                 self.unreachable = None;
+                // Re-read credentials can come from a different source. In
+                // particular, a dev override may have appeared while offline.
+                if stored != self.session_file.persistent() {
+                    self.ui.catalog.replace_session(None);
+                    if stored {
+                        self.ui
+                            .catalog
+                            .restore_library(featherplay_store::LibraryCache::new(&self.paths));
+                    }
+                    self.episode_file.new_login(stored, &mut self.player);
+                }
+                self.session_file.set_login(Some(&api), stored);
                 self.api = Some(api.clone());
+                self.sync_episode_owner();
                 self.ui.catalog.set(Source::Live(api));
+                if changed {
+                    self.plays_asked += 1;
+                    self.clear_ratings();
+                }
                 self.song_versions.clear_missing();
                 (self.ui.events)(UiEvent::Account { signed_in: true });
                 self.check_identity();
             }
-            Some(Outcome::Expired) => {
+            Some((Outcome::Expired, _)) => {
                 self.unreachable = None;
                 self.input(Input::AuthExpired);
             }
@@ -229,6 +259,9 @@ impl Controller {
                 log!("no cookies: signed out");
                 self.unreachable = None;
                 self.ui.catalog.sign_out();
+                self.plays_asked += 1;
+                self.session_file.set_owner(None);
+                self.clear_ratings();
                 (self.ui.events)(UiEvent::Account { signed_in: false });
             }
         }

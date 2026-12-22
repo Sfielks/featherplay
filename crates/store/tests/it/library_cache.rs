@@ -81,6 +81,36 @@ fn a_damaged_file_reads_as_nothing() {
         .expect("a cache file");
     fs::write(&file, b"{ not json").expect("damage");
     assert_eq!(cache.load::<Vec<Track>>("", LibraryList::Liked), None);
+    cache
+        .save("", LibraryList::Liked, &vec![track("new")])
+        .unwrap();
+    // An invalid map key fails after the writer has already emitted a full buffer.
+    let invalid = (
+        "x".repeat(100_000),
+        std::collections::BTreeMap::from([((1, 2), 3)]),
+    );
+    assert!(cache.save("", LibraryList::Liked, &invalid).is_err());
+    assert_eq!(
+        cache.load::<Vec<Track>>("", LibraryList::Liked),
+        Some(vec![track("new")])
+    );
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    struct SwitchLogin<'a>(&'a LibraryCache);
+    impl serde::Serialize for SwitchLogin<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            self.0.revoke();
+            serde::Serialize::serialize("stale", serializer)
+        }
+    }
+    cache
+        .save("", LibraryList::Liked, &SwitchLogin(&cache))
+        .unwrap();
+    assert_eq!(
+        home.cache().load::<Vec<Track>>("", LibraryList::Liked),
+        Some(vec![track("new")])
+    );
+    assert_eq!(fs::read_dir(file.parent().unwrap()).unwrap().count(), 1);
+    assert!(cache.save("", LibraryList::Liked, &invalid).is_ok());
 }
 
 #[test]

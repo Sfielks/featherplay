@@ -211,31 +211,20 @@ fn engine_seek_during_a_crossfade_ends_the_fade_on_the_new_track() {
 
 // Where the music ends: the tail scan.
 
-/// `name`'s music end, scanned from a stream `length` long.
-fn scanned(name: &str, mime: &str, length: Duration) -> Option<Duration> {
+#[test]
+fn the_tail_scan_finds_the_music_end_with_or_without_a_silent_outro() {
     let env = env();
-    let (media, n, _) = env.open(&local(name).url);
-    crate::tail::music_end(media, n, mime, length, &AtomicBool::new(false))
-}
-
-#[test]
-fn the_tail_scan_finds_where_a_silent_outro_starts() {
-    near(
-        scanned("silence-ends.m4a", "audio/mp4", Duration::from_secs(6)),
-        4.0,
-    );
-}
-
-#[test]
-fn the_tail_scan_of_a_song_that_sounds_to_its_end() {
-    near(
-        scanned("tone-10s.m4a", "audio/mp4", Duration::from_secs(10)),
-        10.0,
-    );
-    near(
-        scanned("tone-10s.webm", WEBM, Duration::from_secs(10)),
-        10.0,
-    );
+    for (name, mime, secs, end) in [
+        ("silence-ends.m4a", "audio/mp4", 6, 4.0),
+        ("tone-10s.m4a", "audio/mp4", 10, 10.0),
+        ("tone-10s.webm", WEBM, 10, 10.0),
+    ] {
+        let (media, n, _) = env.open(&local(name).url);
+        eprintln!("tail scan of {name}");
+        let length = Duration::from_secs(secs);
+        let got = crate::tail::music_end(media, n, mime, length, &AtomicBool::new(false));
+        near(got, end);
+    }
 }
 
 /// `silence-ends.m4a` as a 6 s stream.
@@ -306,7 +295,7 @@ fn engine_scans_a_download_once_it_is_complete() {
 /// second with the AAC tone playing alone, during a 5 s crossfade into the Opus tone (two
 /// decoders and the ramps), then with the Opus tone alone; and one tail scan of each. A
 /// measurement, run by hand in release on an otherwise quiet machine:
-/// `RUSTFLAGS="--cfg ci" cargo nextest run -p featherplay-audio --lib --release -E 'test(crossfade_cpu)' --run-ignored only --no-capture`
+/// `cargo nextest run -p featherplay-audio --lib --release -E 'test(crossfade_cpu)' --run-ignored only --no-capture`
 #[test]
 #[ignore = "a measurement; run it in release"]
 fn crossfade_cpu() {

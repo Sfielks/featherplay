@@ -3,7 +3,7 @@
 //! the ring ran dry. A measurement, run by hand on an otherwise quiet machine:
 //!
 //! ```text
-//! RUSTFLAGS="--cfg ci" cargo nextest run -p featherplay-audio --lib \
+//! cargo nextest run -p featherplay-audio --lib \
 //!     -E 'test(under_load::)' --run-ignored only --no-capture
 //! ```
 //!
@@ -53,16 +53,16 @@ fn scan_beside(stop: Arc<AtomicBool>) -> Option<JoinHandle<u32>> {
         let client = crate::http::stream_client(crate::http::READ_TIMEOUT).expect("client");
         let mut done = 0;
         while !stop.load(Ordering::Relaxed) {
-            let opened = Media::open(
-                &src,
-                rt.handle(),
-                &client,
-                &tmp(),
-                &HeadCache::default(),
-                ErrorSlot::default(),
-                None,
-            )
-            .expect("open");
+            let opened = rt
+                .block_on(Media::open(
+                    &src,
+                    &client,
+                    &tmp(),
+                    &HeadCache::default(),
+                    ErrorSlot::default(),
+                    None,
+                ))
+                .expect("open");
             if crate::scan::silences(opened.media, opened.len, &src.mime, &stop).is_some() {
                 done += 1;
             }

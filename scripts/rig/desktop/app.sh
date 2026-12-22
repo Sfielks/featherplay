@@ -12,7 +12,7 @@
 #                    (server-side decorations), screenshots with grim; FEATHERPLAY_HOME
 #                    in place of the XDG folders.
 #   app.sh weston    weston's headless backend: no server-side decorations, so the title
-#                    bar is the one winit draws itself, as on GNOME. Screenshots with
+#                    bar is drawn by the app, as on GNOME. Screenshots with
 #                    weston-screenshooter.
 #
 # Needs `session.sh start` first, and the app built with the harness (lib.sh, APP).

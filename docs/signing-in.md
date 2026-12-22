@@ -1,15 +1,17 @@
 # Signing in
 
-You don't need an account to listen. Signed out, featherplay searches, opens artists, albums
-and public playlists, shows Home and Explore, and plays songs with their radio and lyrics.
-Your library, liked songs, history and playlists need your account. There are three
-ways in:
+You don't need an account to listen. You can search, browse Home, artists, albums and public
+playlists, start a radio and read lyrics. Sign in for your library, liked songs, history
+and playlists.
 
-- **Sign in with Google**, the default on Windows, opens Google's own sign-in page in a small
-  Microsoft Edge WebView2 window, which Windows 11 includes and most Windows 10 PCs have with
-  Edge. Its address bar comes from WebView2, not from the page, and reads "Google's page" on
-  Google's sign-in pages. **Switch Google account** always uses it, because it remembers your
-  accounts. Linux has no such window.
+In [builds from source](../README.md#build-from-source), choose **Sign in** in the sidebar.
+If you're already signed in, choose **Account > Switch Google account** to see the same
+options. For the released interface, see
+[Signing in with 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/signing-in.md).
+
+- **Sign in with Google** on Windows opens Google's own page in the Account view using
+  Microsoft Edge WebView2. featherplay shows the address reported by WebView2 and labels
+  Google's sign-in pages **Google's page**.
 - **Use Microsoft Edge**, **Use Google Chrome**, **Use Brave** or **Use Vivaldi** (or another
   channel of Chrome, Edge or Brave, such as Chrome Beta or Brave Nightly, or Yandex Browser;
   on Linux Chromium, Firefox, Opera, Opera GX and Brave Origin too) opens that browser itself,
@@ -22,20 +24,19 @@ ways in:
   from the profile's cookie file itself; nothing talks to the browser. Either way it keeps the
   YouTube Music session, drops every other cookie and deletes the profile. If you close it
   before you've signed in, nothing is kept; if you leave it open, featherplay closes it after
-  15 minutes and still reads the profile, so a sign-in you finished isn't lost. The option
-  offers the browser you used last, else your default one, else the first installed
-  (**Change** lists the others). On Linux a Snap or Flatpak browser works too: its temporary
-  profile goes in the folder its sandbox may use. With a channel installed beside the stable
-  one, the stable one comes first. On Windows Opera isn't offered, as it starts through a
+  15 minutes and still reads the profile, so a sign-in you finished isn't lost.
+  **Use your browser** lists the browsers featherplay found. On Linux a Snap or Flatpak
+  browser works too. Its temporary profile goes in the folder its sandbox may use.
+  If you have several channels of a browser installed, the stable one comes first.
+  On Windows Opera isn't offered, as it starts through a
   launcher, nor is Brave Origin, which asks to check your purchase in every new profile; on
-  Linux Firefox's forks (LibreWolf, Floorp, Zen) aren't for now. If your default browser isn't
-  one of them, the option says so until you've picked or used one. If none of them is
-  installed, it reads **Use your browser**, "None found that featherplay can open", and
-  **Why?** lists the ones it can open.
-- **Paste from any browser** works with every browser, through its developer tools:
+  Linux Firefox's forks (LibreWolf, Floorp, Zen) aren't for now. If no supported browser
+  is installed, you'll see "None found that featherplay can open".
+- **Paste from any browser** uses your browser's developer tools.
   1. Open music.youtube.com in a private window and sign in.
   2. Press F12, open the Network tab, type browse in its filter and reload the page.
-  3. Right-click the browse request, pick Copy and then Copy as cURL, then paste it into the field.
+  3. Right-click the browse request and choose Copy as cURL.
+  4. In featherplay, choose **Paste and sign in**, then clear your clipboard.
 
   Close the private window after copying: a pasted session can still stop working when the
   browser it came from signs out or renews it.
@@ -46,15 +47,18 @@ ways in:
   YouTube cookies that haven't expired. On Linux with no browser featherplay can
   open, this option is open already.
 
-featherplay never reads your password, and the main window never contains a browser. It keeps
-the session in Windows Credential Manager, or on Linux in your desktop's keyring; the session
-gives the same access to your account as a signed-in browser, so treat it like a password.
+featherplay never reads your password. It keeps the session in Windows Credential Manager
+or on Linux in your desktop's keyring. The session gives the same access to your account
+as a signed-in browser, so treat it like a password.
 When YouTube Music renews the session cookies as featherplay loads its page, featherplay
 updates the saved copy.
-**Sign out**, in Settings > Account or the account menu, removes it. yt-dlp never receives your
-session cookies: stream lookups run without an account, and only age-restricted songs or
-lookups that hit YouTube's bot check on a VPN or proxy are requested directly by featherplay
-using your session. If you set a custom **Proxy** in Settings > Playback,
+To remove it, open **Account**, choose **Sign out**, then **Confirm sign out**. This also
+clears the library cache and removes the saved sign-in shared by featherplay profiles
+on this device.
+
+yt-dlp never receives your session cookies. Stream lookups run without an account.
+featherplay uses your session directly only for age-restricted songs or lookups that hit
+YouTube's bot check on a VPN or proxy. If you set a custom **Proxy** in Settings > Playback,
 WebView2 and browser sign-in go through it too. A proxy with a user name and password is the
 exception: featherplay won't hand those to a browser, nor sign in around the proxy, so those
 two ways say so and you paste from any browser instead.
@@ -68,6 +72,5 @@ windows entirely, choose **Use Microsoft Edge** (or another browser) and sign in
 
 ## When it doesn't work
 
-[Troubleshooting](troubleshooting.md#signing-in-doesnt-work) covers a browser marked
-"Not available on this PC", a browser that isn't offered on Linux, a sign-in that
-isn't picked up, and "Signed in for this run only".
+[Troubleshooting](troubleshooting.md#signing-in-doesnt-work) covers blocked browsers,
+sign-ins that aren't picked up and sessions that last only until you quit.

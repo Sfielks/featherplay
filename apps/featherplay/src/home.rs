@@ -1,0 +1,580 @@
+//! Home, Explore and listening history share a shelf viewer and request lifecycle.
+
+mod band;
+mod cache;
+mod charts;
+mod rail;
+mod shelves;
+mod shortcuts;
+mod view;
+
+pub(crate) use rail::{continue_wheel, poll_rail};
+pub(crate) use shelves::{artwork, captions};
+pub(crate) use shortcuts::{
+    album_pin, card_pinned, library, liked_art, liked_menu, pin_card, played, playlist_changed,
+    queue_started, sidebar,
+};
+pub(crate) use view::{activate_history, history_song};
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use featherplay_controller::catalog::Source;
+use featherplay_core::model::Track;
+use featherplay_ytm::{
+    ApiError, Charts, HistoryDay, HomeFeed, HomeItem, HomeShelf, Mood, MoodSection,
+};
+use rune::{Cx, El};
+use tokio::task::JoinHandle;
+
+use crate::{Page, State};
+
+#[derive(Clone, Default, PartialEq)]
+pub(crate) enum Tab {
+    #[default]
+    Feed,
+    Releases,
+    Charts,
+    Moods,
+    Mood(Mood),
+    History,
+}
+
+impl Tab {
+    fn page(&self) -> Page {
+        match self {
+            Self::Feed => Page::Home,
+            Self::History => Page::History,
+            _ => Page::Explore,
+        }
+    }
+}
+
+#[derive(Default)]
+struct History {
+    tracks: Vec<Track>,
+    // History can include the same song more than once, even within a day.
+    headings: HashMap<usize, String>,
+}
+
+impl From<Vec<HistoryDay>> for History {
+    fn from(days: Vec<HistoryDay>) -> Self {
+        let mut history = Self::default();
+        for day in days.into_iter().filter(|day| !day.tracks.is_empty()) {
+            history.headings.insert(history.tracks.len(), day.title);
+            history.tracks.extend(day.tracks);
+        }
+        history
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Home {
+    pub(crate) tab: Tab,
+    generation: u64,
+    origin: Option<Arc<Source>>,
+    task: Option<JoinHandle<()>>,
+    appending: bool,
+    error: Option<ApiError>,
+    feed: HomeFeed,
+    cached_at: Option<u64>,
+    pending: Option<HomeFeed>,
+    pages: usize,
+    fetched: Option<Instant>,
+    discovery: Vec<HomeShelf>,
+    charts: charts::ChartTab,
+    moods: Vec<MoodSection>,
+    history: History,
+    offsets: std::cell::RefCell<HashMap<usize, rail::Position>>,
+    rail_rest: Option<f64>,
+    wheel_rail: Option<rail::Rail>,
+    shortcuts: shortcuts::Shortcuts,
+    sidebar_started: bool,
+}
+
+impl Home {
+    fn shelves(&self) -> &[HomeShelf] {
+        match self.tab {
+            Tab::Feed => &self.feed.shelves,
+            Tab::Releases | Tab::Mood(_) => &self.discovery,
+            Tab::Charts => self.charts.shelves(),
+            Tab::Moods | Tab::History => &[],
+        }
+    }
+
+    fn loading(&self) -> bool {
+        self.task.is_some() || (self.tab == Tab::Charts && self.charts.task.is_some())
+    }
+
+    fn invalidate(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.appending = false;
+        self.charts.open = false;
+        self.error = None;
+    }
+
+    fn replace(&mut self, feed: HomeFeed) {
+        self.feed = feed;
+        self.pages = 2; // The initial request includes the first continuation.
+        self.cached_at = None;
+        self.offsets.get_mut().clear();
+    }
+
+    fn revisit(&mut self) {
+        if let Some(feed) = self.pending.take() {
+            self.replace(feed);
+        } else if self
+            .cached_at
+            .is_some_and(|at| !cache::recent(at, cache::now()))
+        {
+            self.replace(HomeFeed::default());
+        } else {
+            return;
+        }
+        self.invalidate();
+    }
+
+    fn accept(&mut self, data: Reply) {
+        // Rows that were visible during a refresh still referenced the old order.
+        self.generation = self.generation.wrapping_add(1);
+        match data {
+            Reply::Feed(mut feed) => {
+                feed.shelves.retain(|s| !s.items.is_empty());
+                if self.appending {
+                    if self.pending.is_some() {
+                        // The live continuation can repeat an older cached shelf.
+                        feed.shelves.retain(|next| {
+                            !self.feed.shelves.iter().any(|s| s.title == next.title)
+                        });
+                    }
+                    self.feed.shelves.append(&mut feed.shelves);
+                    self.pages += 1;
+                    self.feed.more = feed
+                        .more
+                        .filter(|token| self.pages < 10 && Some(token) != self.feed.more.as_ref());
+                } else {
+                    self.fetched = Some(Instant::now());
+                    if self.cached_at.is_some() && self.feed.shelves != feed.shelves {
+                        // Keep the cards under the pointer until the next visit.
+                        self.feed.more.clone_from(&feed.more);
+                        self.pages = 2;
+                        self.pending = Some(feed);
+                    } else {
+                        self.replace(feed);
+                    }
+                }
+            }
+            Reply::Discovery(mut shelves) => {
+                clean_explore(&mut shelves);
+                self.discovery = shelves;
+                self.offsets.get_mut().clear();
+            }
+            Reply::Charts(charts) => {
+                self.charts.accept(charts);
+                self.offsets.get_mut().clear();
+            }
+            Reply::Moods(mut sections) => {
+                sections.retain(|section| !section.moods.is_empty());
+                self.moods = sections;
+            }
+            Reply::History(history) => self.history = history,
+        }
+        self.appending = false;
+    }
+}
+
+fn clean_explore(shelves: &mut Vec<HomeShelf>) {
+    shelves.retain(|s| !s.items.is_empty());
+    for item in shelves.iter_mut().flat_map(|s| &mut s.items) {
+        if let HomeItem::Playlist(p) = item
+            && p.author
+                .as_deref()
+                .is_some_and(|a| a.starts_with("YouTube"))
+        {
+            p.author = None;
+        }
+    }
+}
+
+pub(crate) fn reset(s: &mut State) {
+    // Never reuse a ticket still held by a previous account's task.
+    s.home.invalidate();
+    if let Some((_, task)) = s.home.charts.task.take() {
+        task.abort();
+    }
+    s.home = Home {
+        generation: s.home.generation,
+        ..Home::default()
+    };
+}
+
+pub(crate) fn enter(s: &mut State, page: Page, explore: Option<Tab>) {
+    if s.home
+        .origin
+        .as_ref()
+        .is_some_and(|origin| !s.transport.catalog.accepts_write(origin))
+    {
+        reset(s);
+    } else if s.home.task.is_some() {
+        s.home.invalidate();
+    }
+    s.home.shortcuts.dismiss_sidebar_menu();
+    s.home.charts.open = false;
+    // A login or identity switch can leave the user on Account or Settings.
+    // Home primes the sidebar in select(), other pages need that first visit too.
+    if !s.home.sidebar_started && s.signed_in && s.transport.catalog.accepts_write(&s.source()) {
+        if page != Page::Home {
+            shortcuts::visit(s);
+        }
+        s.home.sidebar_started = true;
+    }
+    match page {
+        Page::History => select(s, Tab::History),
+        Page::Home => select(s, Tab::Feed),
+        Page::Explore => {
+            let tab = explore.unwrap_or_else(|| match &s.home.tab {
+                Tab::History | Tab::Feed => Tab::Releases,
+                other => other.clone(),
+            });
+            select(s, tab);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El {
+    view::page(s, width, gutter, cx.window_size().0 < 72. + 340. + 540.)
+}
+
+/// The initial sidebar loads playlists. Its album and artist chips load on demand.
+#[cfg(feature = "probe")]
+pub(crate) fn preview_returning(s: &mut State) -> Result<(), String> {
+    let fixtures = s.transport.catalog.fixtures().ok_or("No demo catalog")?;
+    use featherplay_store::LibraryList;
+    let items = fixtures
+        .library_playlists()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(HomeItem::Playlist)
+        .collect::<Vec<_>>();
+    library(&mut s.home, &items, LibraryList::Playlists);
+    shortcuts::visit(s);
+    Ok(())
+}
+
+fn select(s: &mut State, tab: Tab) {
+    if tab == Tab::Feed {
+        s.home.revisit();
+        shortcuts::visit(s);
+    }
+    let home = &mut s.home;
+    if tab != home.tab {
+        home.invalidate();
+        home.offsets.get_mut().clear();
+        home.discovery.clear();
+        home.tab = tab;
+    }
+    match home.tab {
+        Tab::Feed
+            if home
+                .fetched
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(30 * 60)) => {}
+        Tab::Moods if !home.moods.is_empty() => {}
+        Tab::Charts if home.charts.data.is_some() => {}
+        Tab::History if !s.signed_in => {
+            home.history = History::default();
+            home.error = Some(ApiError::SignInRequired);
+        }
+        _ if !home.discovery.is_empty() => {}
+        _ => request(s, false),
+    }
+}
+
+enum Reply {
+    Feed(HomeFeed),
+    Discovery(Vec<HomeShelf>),
+    Charts(Charts),
+    Moods(Vec<MoodSection>),
+    History(History),
+}
+
+async fn load(
+    source: &Source,
+    tab: Tab,
+    more: Option<String>,
+    country: Option<String>,
+) -> Result<Reply, ApiError> {
+    Ok(match tab {
+        Tab::Feed => Reply::Feed(match more {
+            Some(token) => source.home_more(&token).await?,
+            None => source.home().await?,
+        }),
+        Tab::Releases => Reply::Discovery(source.new_releases().await?),
+        Tab::Charts => Reply::Charts(source.charts(country.as_deref()).await?),
+        Tab::Moods => Reply::Moods(source.moods().await?),
+        Tab::Mood(mood) => Reply::Discovery(source.mood_playlists(&mood.params).await?.shelves),
+        Tab::History => Reply::History(source.history().await?.into()),
+    })
+}
+
+fn request(s: &mut State, append: bool) {
+    if s.home.loading() {
+        return;
+    }
+    let more = if append {
+        let Some(token) = s.home.feed.more.clone() else {
+            return;
+        };
+        Some(token)
+    } else {
+        None
+    };
+    s.home.invalidate();
+    s.home.appending = append;
+    let generation = s.home.generation;
+    let tab = s.home.tab.clone();
+    let charts = tab == Tab::Charts;
+    let country = if charts {
+        s.home.charts.requested.clone()
+    } else {
+        None
+    };
+    let page = tab.page();
+    let source = s.source();
+    let post = s.post();
+    let cache = cache::reserve(s, &source);
+    if tab == Tab::Feed
+        && !append
+        && s.home.feed.shelves.is_empty()
+        && let Some(cache) = &cache
+    {
+        cache.preview(s, source.clone());
+    }
+    let task = s.transport.runtime.spawn(async move {
+        let result = load(&source, tab, more, country).await;
+        let save = match (&result, &cache) {
+            (Ok(Reply::Feed(feed)), Some(_)) if !append => Some(feed.shelves.clone()),
+            _ => None,
+        };
+        post.send(move |s: &mut State| {
+            if charts {
+                // Chart requests can finish after a tab switch. Only an account
+                // reset retires their ticket before the answer arrives.
+                if s.home.charts.task.as_ref().map(|t| t.0) != Some(generation) {
+                    return;
+                }
+                s.home.charts.task = None;
+            } else {
+                if s.home.generation != generation {
+                    return;
+                }
+                s.home.task = None;
+            }
+            let current = if matches!(source.as_ref(), Source::Unreachable) {
+                matches!(s.source().as_ref(), Source::Unreachable)
+            } else {
+                s.transport.catalog.accepts_write(&source)
+            };
+            if !current || cache.as_ref().is_some_and(|c| !c.active()) {
+                if !charts {
+                    s.home.appending = false;
+                }
+                return;
+            }
+            if charts && s.home.tab != Tab::Charts {
+                if let Ok(Reply::Charts(data)) = result {
+                    s.home.origin = Some(source);
+                    s.home.charts.accept(data);
+                }
+                return;
+            }
+            if !charts && s.page != page {
+                s.home.appending = false;
+                return;
+            }
+            match result {
+                Ok(data) => {
+                    if let Some((cache, shelves)) = cache.zip(save) {
+                        cache.save(shelves);
+                    }
+                    s.home.origin = Some(source);
+                    s.home.accept(data);
+                }
+                Err(error) => {
+                    if matches!(error, ApiError::AuthExpired | ApiError::SignInRequired) {
+                        if let Some(cache) = cache {
+                            cache.forget();
+                        }
+                        let tab = s.home.tab.clone();
+                        reset(s);
+                        s.home.tab = tab;
+                    } else if page == Page::Home && !append && s.home.cached_at.is_some() {
+                        return;
+                    }
+                    s.home.error = Some(error);
+                }
+            }
+        });
+    });
+    if charts {
+        s.home.charts.task = Some((generation, task));
+    } else {
+        s.home.task = Some(task);
+    }
+}
+
+/// Handlers refer to a position within an immutable catalog response. Reject a
+/// retained row if a reload, navigation or account change replaced that response.
+fn origin(s: &State, generation: u64) -> Option<Arc<Source>> {
+    let source = s.home.origin.as_ref()?;
+    (s.page == s.home.tab.page()
+        && s.home.generation == generation
+        && s.transport.catalog.accepts_write(source))
+    .then(|| source.clone())
+}
+
+#[cfg(any(feature = "perf-harness", feature = "probe"))]
+pub(crate) fn perf_ready(s: &State) -> Result<bool, String> {
+    if s.home.error.is_some() {
+        return Err("Home failed to load".into());
+    }
+    Ok(!s.home.loading() && origin(s, s.home.generation).is_some())
+}
+
+/// The desktop tour counts only cards that open pages, across all shelves.
+#[cfg(all(feature = "perf-harness", not(feature = "probe")))]
+pub(crate) fn perf_card(s: &State, index: usize) -> Option<HomeItem> {
+    origin(s, s.home.generation)?;
+    s.home
+        .shelves()
+        .iter()
+        .flat_map(|shelf| &shelf.items)
+        .filter(|item| !matches!(item, HomeItem::Track(_)))
+        .nth(index)
+        .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+
+    #[test]
+    fn a_cached_feed_keeps_its_place_until_reopened() {
+        let fresh = Fixtures::load_set(FixtureSet::Recorded)
+            .unwrap()
+            .home()
+            .unwrap();
+        let mut first = fresh.shelves[0].clone();
+        first.title = "Cached".into();
+        let mut home = Home {
+            cached_at: Some(cache::now()),
+            feed: HomeFeed {
+                shelves: vec![first.clone()],
+                more: None,
+            },
+            ..Home::default()
+        };
+        home.accept(Reply::Feed(fresh.clone()));
+        assert_eq!(home.feed.shelves, [first.clone()]);
+        assert_eq!(home.feed.more, fresh.more);
+        home.appending = true;
+        home.accept(Reply::Feed(HomeFeed {
+            shelves: vec![first],
+            more: None,
+        }));
+        assert_eq!(home.feed.shelves.len(), 1);
+        let ticket = home.generation;
+        home.revisit();
+        assert_ne!(home.generation, ticket);
+        assert_eq!(home.feed, fresh);
+        assert!(home.pending.is_none() && home.cached_at.is_none());
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn explore_and_home_have_distinct_navigation() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let state = crate::probe::start("home", true).unwrap();
+        let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("home-pick").is_some());
+        rt.click("explore");
+        assert_eq!(rt.state.page, Page::Explore);
+        assert!(rt.find("tab-releases").is_some());
+        // Use the fixture already in memory so no page load races the click.
+        rt.update(|s, _| {
+            s.home.moods = s.transport.catalog.fixtures().unwrap().moods().unwrap();
+        });
+        rt.click("tab-moods");
+        assert!(rt.state.home.tab == Tab::Moods);
+        rt.click("mood-0-0");
+        assert!(matches!(rt.state.home.tab, Tab::Mood(_)));
+        rt.click("back");
+        assert!(
+            rt.state.home.tab == Tab::Moods,
+            "Back skipped Moods & genres"
+        );
+        rt.click("back");
+        assert_eq!(rt.state.page, Page::Home);
+        rt.update(|s, _| s.forward());
+        assert!(rt.state.home.tab == Tab::Moods);
+        rt.update(|s, _| s.forward());
+        assert!(matches!(rt.state.home.tab, Tab::Mood(_)));
+        rt.click("home");
+        assert_eq!(rt.state.page, Page::Home);
+        assert!(rt.find("home-pick").is_some());
+        assert!(rt.find("tab-releases").is_none());
+    }
+
+    #[test]
+    fn a_continuation_keeps_the_first_shelves_and_stops_at_the_end() {
+        let fixtures = Fixtures::load_set(FixtureSet::Recorded).unwrap();
+        let mut home = Home::default();
+        home.accept(Reply::Feed(fixtures.home().unwrap()));
+        let first = home.feed.shelves.clone();
+        let next = fixtures
+            .home_more(home.feed.more.as_deref().unwrap())
+            .unwrap();
+        home.appending = true;
+        home.accept(Reply::Feed(next));
+        assert!(home.feed.shelves.starts_with(&first));
+        assert!(home.feed.shelves.len() > first.len());
+        assert!(home.feed.more.is_none());
+    }
+
+    #[test]
+    fn history_preserves_repeat_plays_and_skips_empty_day_headings() {
+        let song = Fixtures::load_set(FixtureSet::Recorded)
+            .unwrap()
+            .history()
+            .unwrap()
+            .into_iter()
+            .flat_map(|day| day.tracks)
+            .next()
+            .unwrap();
+        let history = History::from(vec![
+            HistoryDay {
+                title: "Today".into(),
+                tracks: vec![song.clone(), song.clone()],
+            },
+            HistoryDay {
+                title: "Empty".into(),
+                tracks: vec![],
+            },
+            HistoryDay {
+                title: "Earlier".into(),
+                tracks: vec![song],
+            },
+        ]);
+        assert_eq!(history.tracks.len(), 3);
+        assert_eq!(history.headings[&0], "Today");
+        assert_eq!(history.headings[&2], "Earlier");
+        assert_eq!(history.headings.len(), 2);
+    }
+}

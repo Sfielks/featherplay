@@ -1,0 +1,537 @@
+use std::io::Cursor;
+use std::sync::Arc;
+
+use featherplay_controller::{catalog::Source, task::blocking};
+use image::{
+    DynamicImage, GenericImageView, ImageFormat, ImageReader, Limits, RgbaImage, imageops,
+};
+use rune::{Color, Pixels};
+use tokio::sync::{Semaphore, SemaphorePermit};
+
+use super::Crop;
+
+#[cfg(test)]
+#[path = "load/live/flight.rs"]
+mod flight;
+#[cfg(not(any(test, feature = "probe")))]
+mod live;
+#[cfg(not(any(test, feature = "probe")))]
+pub(super) use live::Disk;
+#[cfg(any(test, not(feature = "probe")))]
+mod url;
+
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+static WORKERS: Semaphore = Semaphore::const_new(4);
+
+pub(super) struct Decoded {
+    pub cover: super::Cover,
+    _permit: SemaphorePermit<'static>,
+}
+
+impl Decoded {
+    fn new(image: RgbaImage, edge: u32, crop: Crop, permit: SemaphorePermit<'static>) -> Self {
+        Self {
+            cover: cover(image, edge, crop),
+            _permit: permit,
+        }
+    }
+}
+
+fn cover(image: RgbaImage, edge: u32, crop: Crop) -> super::Cover {
+    if crop == Crop::Video {
+        // Only shelves use wide art. Square rows, accents and fields always
+        // come from the independent sleeve for this URL.
+        return super::Cover {
+            edge,
+            bytes: image.len(),
+            pixels: Pixels::from_rgba(image.width(), image.height(), image.into_raw()),
+            smaller: Vec::new(),
+            accent: None,
+            dominant: Color::BLACK,
+            fields: None,
+        };
+    }
+    let thumb = imageops::resize(&image, 48, 48, imageops::FilterType::Triangle);
+    let fields = (image.width() > 120).then(|| super::field::fields(&thumb));
+    let mut bytes = image.len()
+        + if fields.is_some() {
+            super::field::BYTES
+        } else {
+            0
+        };
+    // Raw Rune pixels have no mip chain. Prefilter the common small squares
+    // here so a sleeve shared with Now playing still reads well in a row.
+    let smaller = [24, 40, 64, 104, 224]
+        .into_iter()
+        .take_while(|side| side * 3 <= image.width() * 2)
+        .map(|side| {
+            let source = if side == 24 && image.width() >= 48 {
+                &thumb
+            } else {
+                &image
+            };
+            // Box averages are cheap and exact for integer reductions.
+            let scaled = if source.width().is_multiple_of(side) {
+                imageops::thumbnail(source, side, side)
+            } else {
+                imageops::resize(source, side, side, imageops::FilterType::Triangle)
+            };
+            bytes += scaled.len();
+            (side, Pixels::from_rgba(side, side, scaled.into_raw()))
+        })
+        .collect();
+    super::Cover {
+        edge,
+        accent: accent(&image),
+        dominant: dominant(&thumb),
+        fields,
+        bytes,
+        smaller,
+        pixels: Pixels::from_rgba(image.width(), image.height(), image.into_raw()),
+    }
+}
+
+/// Keep the dominant hue separate from the average accent. In particular,
+/// a small orange sun on a purple sleeve should leave the banner purple.
+fn dominant(thumb: &RgbaImage) -> Color {
+    use std::f32::consts::TAU;
+    const BINS: usize = 36;
+    let mut weights = [0.; BINS];
+    let mut sums = [[0.; 4]; BINS];
+    let mut light = 0.;
+    for pixel in thumb.pixels() {
+        let [r, g, b, _] = pixel.0;
+        let [l, a, b, _] = Color::srgb_u8(r, g, b).to_oklab();
+        light += l;
+        let c = a.hypot(b);
+        if c > 0.03 {
+            let i = (b.atan2(a).rem_euclid(TAU) / TAU * BINS as f32) as usize % BINS;
+            if l > 0.18 && l < 0.95 {
+                weights[i] += c;
+            }
+            for (sum, component) in sums[i].iter_mut().zip([l, a, b, 1.]) {
+                *sum += c * component;
+            }
+        }
+    }
+    if weights.iter().sum::<f32>() < 0.0015 * 48. * 48. {
+        return Color::from_oklab_mapped([light / (48. * 48.), 0., 0., 1.]);
+    }
+    // Include neighbouring bins so a hue straddling a boundary still wins.
+    let smooth = |i: usize| weights[i] + weights[(i + 1) % BINS] + weights[(i + 2) % BINS];
+    let best = (0..BINS)
+        .max_by(|&a, &b| smooth(a).total_cmp(&smooth(b)))
+        .unwrap_or_default();
+    let [l, a, b, w] = std::array::from_fn(|j| {
+        sums[best][j] + sums[(best + 1) % BINS][j] + sums[(best + 2) % BINS][j]
+    });
+    Color::from_oklab_mapped([l / w, a / w, b / w, 1.])
+}
+
+pub(super) fn slug_ok(slug: &str) -> bool {
+    !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+pub(super) async fn read(
+    source: Arc<Source>,
+    url: Arc<str>,
+    crop: Crop,
+    edge: u32,
+    #[cfg(not(any(test, feature = "probe")))] disk: Arc<Disk>,
+) -> Option<Decoded> {
+    let permit = WORKERS.acquire().await.ok()?;
+    match source.as_ref() {
+        Source::Fixtures(f) => {
+            if f.is_demo() && !url.strip_prefix("demo://").is_some_and(slug_ok) {
+                return None;
+            }
+            let f = f.clone();
+            blocking(move || {
+                let path = f.cover_file(&url)?;
+                let bytes = featherplay_store::read_cache(&path, MAX_BYTES).ok()?;
+                decode(&bytes, edge, crop, permit)
+            })
+            .await
+            .ok()?
+        }
+        #[cfg(not(any(test, feature = "probe")))]
+        Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => {
+            let online = !matches!(source.as_ref(), Source::Unreachable);
+            live::fetch(disk, &url, edge, crop, permit, online).await
+        }
+        #[cfg(any(test, feature = "probe"))]
+        Source::Live(_) | Source::SignedOut(_) | Source::Unreachable => None,
+    }
+}
+
+fn decode(
+    bytes: &[u8],
+    edge: u32,
+    crop: Crop,
+    permit: SemaphorePermit<'static>,
+) -> Option<Decoded> {
+    Some(Decoded::new(
+        decode_crop(bytes, edge, crop)?,
+        edge,
+        crop,
+        permit,
+    ))
+}
+
+impl Crop {
+    fn height(self, width: u32) -> u32 {
+        match self {
+            Self::Square => width,
+            Self::Video => ((width * 9 + 8) / 16).max(1),
+        }
+    }
+}
+
+fn decode_crop(bytes: &[u8], edge: u32, crop: Crop) -> Option<RgbaImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    if !matches!(
+        reader.format(),
+        Some(ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Png)
+    ) {
+        return None;
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let mut image = reader.decode().ok()?;
+    let (w, h) = image.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let (cw, ch) = if crop == Crop::Video {
+        // The middle 16:9 strip of a 4:3 thumbnail excludes both bands.
+        if w * 9 > h * 16 {
+            ((h * 16 + 4) / 9, h)
+        } else {
+            (w, crop.height(w))
+        }
+    } else {
+        // Square sleeves must also discard bands before cropping the sides.
+        let band = h / 8;
+        let letterboxed = w * 3 == h * 4
+            && band > 0
+            && (0..band).chain(h - band..h).step_by(2).all(|y| {
+                (0..w)
+                    .step_by(4)
+                    .all(|x| image.get_pixel(x, y).0[..3].iter().all(|&b| b < 24))
+            });
+        let side = w.min(if letterboxed { h - 2 * band } else { h });
+        (side, side)
+    };
+    let height = crop.height(edge);
+    if (cw, ch) != (w, h) {
+        let (x, y) = ((w - cw) / 2, (h - ch) / 2);
+        // Downsample from a borrowed rectangle without copying it first. Keep
+        // the native channel type so rounding matches thumbnail_exact.
+        image = match &image {
+            DynamicImage::ImageRgb8(rgb) if cw > edge => {
+                let area = rgb.view(x, y, cw, ch);
+                DynamicImage::ImageRgb8(imageops::thumbnail(&*area, edge, height))
+            }
+            DynamicImage::ImageRgba8(rgba) if cw > edge => {
+                let area = rgba.view(x, y, cw, ch);
+                DynamicImage::ImageRgba8(imageops::thumbnail(&*area, edge, height))
+            }
+            _ => image.crop_imm(x, y, cw, ch),
+        };
+    }
+    if image.width() > edge {
+        image = image.thumbnail_exact(edge, height);
+    }
+    Some(image.into_rgba8())
+}
+
+// Sample a small grid. Weight colourful pixels so neutral borders and titles
+// don't wash out the colour used by the follow-cover theme.
+fn accent(image: &RgbaImage) -> Option<u32> {
+    let mut rgb = [0u64; 3];
+    let mut total = 0u64;
+    let step = (image.width() / 32).max(1) as usize;
+    for row in image.rows().step_by(step) {
+        for pixel in row.step_by(step) {
+            let [r, g, b, a] = pixel.0;
+            let chroma = r.max(g).max(b) - r.min(g).min(b);
+            let weight = u64::from(a) * (1 + u64::from(chroma));
+            for (sum, byte) in rgb.iter_mut().zip([r, g, b]) {
+                *sum += weight * u64::from(byte);
+            }
+            total += weight;
+        }
+    }
+    (total != 0).then(|| {
+        rgb.into_iter()
+            .fold(0, |v, sum| (v << 8) | (sum / total) as u32)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+    use proptest::prelude::*;
+
+    #[test]
+    fn large_grid_keeps_a_filtered_sleeve_under_pressure() {
+        use crate::art::{Artwork, Entry, PIXEL_BUDGET};
+        let mut art = Artwork::default();
+        // Nine columns, six mounted rows at 150%. The textures have
+        // distinct URLs. Reuse the same source to avoid 54 decodes.
+        let tile = cover(RgbaImage::new(384, 384), 384, Crop::Square);
+        for i in 0..54 {
+            let mut entry = Entry::default();
+            entry.used.set(art.tick());
+            entry.ready = Some(crate::art::Cover {
+                edge: tile.edge,
+                bytes: tile.bytes - crate::art::field::BYTES,
+                pixels: tile.pixels.clone(),
+                smaller: tile.smaller.clone(),
+                accent: tile.accent,
+                dominant: tile.dominant,
+                fields: None,
+            });
+            art.entries.insert(i.to_string().into(), entry);
+            art.prune();
+        }
+        let bytes: usize = art
+            .entries
+            .values()
+            .filter_map(|e| e.ready.as_ref())
+            .map(|r| r.bytes)
+            .sum();
+        assert!(bytes <= PIXEL_BUDGET);
+        let first = &art.entries["0"];
+        let sleeve = first
+            .ready
+            .as_ref()
+            .expect("visible first tile became a placeholder");
+        assert!(sleeve.for_size(231., 1.5).size().0 >= 104);
+        assert!(!first.needs(384), "immediate reload loop");
+        assert_eq!(art.entries["53"].ready.as_ref().unwrap().edge, 384);
+
+        // A playback tick rebuilds the same nine columns each second.
+        // Age the deadlines without sleeping and count new decode requests.
+        let mut requests = 0;
+        for _ in 0..30 {
+            for i in 0..54 {
+                let key = i.to_string();
+                let entry = art.entries.get_mut(key.as_str()).unwrap();
+                entry.retry_at = entry
+                    .retry_at
+                    .map(|at| at - std::time::Duration::from_secs(1));
+                if !art.join(&key, Crop::Square, 384) {
+                    requests += 1;
+                }
+            }
+        }
+        assert_eq!(
+            requests, 0,
+            "stationary grid kept requesting full-size covers"
+        );
+        assert!(
+            art.entries["0"].needs(640),
+            "a larger surface can still upgrade"
+        );
+
+        #[cfg(feature = "probe")]
+        {
+            use crate::State;
+            use rune::{App, AppSpec, Env, tooling::HeadlessScopeGuard};
+            let _scope = HeadlessScopeGuard::enter();
+            let mut s = crate::probe::start("still-queue", true).unwrap();
+            s.art = art;
+            s.art.scale.set(1.5);
+            let size = (231., 231.);
+            let spec = AppSpec::without_init("test", size, |s: &State, _| {
+                if s.hidden {
+                    rune::el()
+                } else {
+                    s.image(Some("0"), 231.)
+                }
+            });
+            let mut rt = App::new(spec)
+                .with_state(s)
+                .headless_runtime(size, Env::new(true, 1.5));
+            rt.frame(0.);
+            rt.update(|s, _| s.position_ms += 1_000);
+            rt.frame(1.);
+            assert!(crate::art::perf_ready(&rt.state));
+            rt.update(|s, _| s.hidden = true);
+            rt.frame(0.);
+            assert!(
+                rt.state.art.entries["0"].needs(384),
+                "a new visit must be able to upgrade"
+            );
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_small_sleeve_is_promoted_on_the_first_themed_frame() {
+        use crate::art::{Entry, current_field, track_url};
+        use featherplay_store::ColourTheme;
+        let mut s = crate::probe::start("still-queue", true).unwrap();
+        s.settings.colour_theme = ColourTheme::CatppuccinMocha;
+        let key = track_url(s.current().unwrap()).unwrap().into_owned();
+        let image = RgbaImage::from_pixel(96, 96, Rgba([36, 144, 230, 255]));
+        let tile = cover(image, 120, Crop::Square);
+        assert!(tile.fields.is_none());
+        s.art.entries.insert(
+            key.into(),
+            Entry {
+                ready: Some(tile),
+                ..Entry::default()
+            },
+        );
+        s.update_theme();
+        assert!(
+            current_field(&s).is_some(),
+            "theme order changed the backdrop"
+        );
+    }
+
+    #[test]
+    fn home_art_keeps_video_edges_and_centres_the_square_for_the_same_thumbnail() {
+        let red = Rgba([255, 0, 0, 255]);
+        let green = Rgba([0, 255, 0, 255]);
+        let blue = Rgba([0, 0, 255, 255]);
+        let original = RgbaImage::from_fn(640, 480, |x, y| match (x, y) {
+            (_, 0..60 | 420..) => Rgba([0, 0, 0, 255]),
+            (0..100, _) => red,
+            (540.., _) => blue,
+            _ => green,
+        });
+        let mut png = Cursor::new(Vec::new());
+        original.write_to(&mut png, ImageFormat::Png).unwrap();
+        let wide = decode_crop(png.get_ref(), 320, Crop::Video).unwrap();
+        assert_eq!(wide.dimensions(), (320, 180));
+        assert_eq!(*wide.get_pixel(0, 0), red);
+        assert_eq!(*wide.get_pixel(319, 179), blue);
+        let square = decode_crop(png.get_ref(), 224, Crop::Square).unwrap();
+        assert_eq!(square.dimensions(), (224, 224));
+        assert!(square.pixels().all(|p| *p == green));
+    }
+
+    #[test]
+    fn shared_sleeve_filters_row_detail_and_selects_by_device_size() {
+        // A bilinear sample at every third pixel misses both outer stripes.
+        let stripes = RgbaImage::from_fn(120, 120, |x, _| {
+            Rgba([if x % 3 == 1 { 255 } else { 0 }, 0, 0, 255])
+        });
+        let sleeve = cover(stripes, 120, Crop::Square);
+        assert_eq!(sleeve.for_size(24., 1.).size(), (24, 24));
+        let row = sleeve.for_size(40., 1.);
+        assert_eq!(row.size(), (40, 40));
+        row.with_rgba(|_, _, bytes| {
+            assert!(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [85, 0, 0, 255])
+            );
+        })
+        .unwrap();
+        assert_eq!(sleeve.for_size(40., 1.5).size(), (64, 64));
+        assert_eq!(sleeve.for_size(40., 2.).size(), (120, 120));
+        assert_eq!(sleeve.bytes, (120 * 120 + 24 * 24 + 40 * 40 + 64 * 64) * 4);
+
+        let tiny = cover(RgbaImage::new(16, 16), 120, Crop::Square);
+        assert_eq!(tiny.for_size(24., 1.).size(), (16, 16));
+        assert_eq!(tiny.bytes, 16 * 16 * 4);
+    }
+
+    #[test]
+    fn dominant_hue_keeps_the_sleeve_and_ignores_neutral_pixels() {
+        let cover = RgbaImage::from_fn(48, 48, |x, _| {
+            if x < 42 {
+                Rgba([60, 36, 47, 255])
+            } else {
+                Rgba([235, 138, 69, 255])
+            }
+        });
+        let [_, a, b, _] = dominant(&cover).to_oklab();
+        assert!(a > 0.03 && b < 0.);
+        let grey = RgbaImage::from_pixel(48, 48, Rgba([80, 80, 80, 255]));
+        let [_, a, b, _] = dominant(&grey).to_oklab();
+        assert!(a.hypot(b) < 0.001);
+    }
+
+    #[test]
+    fn demo_webp_decodes_but_invalid_and_oversized_images_are_rejected() {
+        let demo = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../crates/controller/fixtures/demo/covers/origami.webp"
+        ));
+        let cover = decode_crop(demo, 120, Crop::Square).unwrap();
+        assert_eq!(cover.dimensions(), (120, 120));
+        assert!(accent(&cover).is_some());
+        assert!(decode_crop(b"invalid", 120, Crop::Square).is_none());
+        for (w, h) in [(2049, 1), (1, 2049)] {
+            let mut png = Cursor::new(Vec::new());
+            RgbaImage::new(w, h)
+                .write_to(&mut png, ImageFormat::Png)
+                .unwrap();
+            assert!(decode_crop(png.get_ref(), 120, Crop::Square).is_none());
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn cropped_thumbnails_match_the_owned_crop(
+            side in 2u32..40, padding in 1u32..16, vertical in any::<bool>(),
+            alpha in any::<bool>(), wide in any::<bool>(),
+        ) {
+            let (crop, cw, ch) = if wide {
+                let unit = side.div_ceil(8);
+                (Crop::Video, 16 * unit, 9 * unit)
+            } else {
+                (Crop::Square, side, side)
+            };
+            let extra = 2 * padding + 1;
+            let (w, h) = if vertical { (cw, ch + extra) } else { (cw + extra, ch) };
+            let pixels = RgbaImage::from_fn(w, h, |x, y| {
+                Rgba([50 + x as u8, y as u8, (x * y) as u8, (x ^ y) as u8])
+            });
+            let mut original = DynamicImage::ImageRgba8(pixels);
+            if !alpha {
+                original = DynamicImage::ImageRgb8(original.into_rgb8());
+            }
+            let mut png = Cursor::new(Vec::new());
+            original.write_to(&mut png, ImageFormat::Png).unwrap();
+            let edge = cw / 2;
+            let expected = original
+                .crop_imm((w - cw) / 2, (h - ch) / 2, cw, ch)
+                .thumbnail_exact(edge, if wide { ch.div_ceil(2) } else { edge })
+                .into_rgba8();
+            prop_assert_eq!(decode_crop(png.get_ref(), edge, crop).unwrap(), expected);
+        }
+
+        #[test]
+        fn square_crop_keeps_the_centre_and_rgba_order(
+            side in 1u32..40, padding in 0u32..16, portrait in any::<bool>(), edge in 1u32..40,
+        ) {
+            let long = side + 2 * padding;
+            let (w,h) = if portrait { (side,long) } else { (long,side) };
+            let color = Rgba([225, 64, 15, 255]);
+            let original = RgbaImage::from_fn(w,h, |x,y| {
+                let i = if portrait {y} else {x};
+                if (padding..padding + side).contains(&i) { color } else { Rgba([30,31,32,255]) }
+            });
+            let mut png = Cursor::new(Vec::new());
+            original.write_to(&mut png, ImageFormat::Png).unwrap();
+            let cover = decode_crop(png.get_ref(), edge, Crop::Square).unwrap();
+            prop_assert_eq!(cover.dimensions(), (edge.min(side),edge.min(side)));
+            prop_assert!(cover.pixels().all(|p| *p == color));
+            prop_assert_eq!(accent(&cover), Some(0xe1400f));
+        }
+    }
+}

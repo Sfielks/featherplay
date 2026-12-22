@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use featherplay_controller::controller::{Action, QueueAction, add_input, queue_edit};
 use featherplay_core::model::{LikeStatus, Track, TrackId, VideoType};
-use featherplay_core::player::{Input, PlaybackPrefs, Player};
+use featherplay_core::player::{Effect, Input, PlaybackPrefs, Player, StreamInfo};
 
 fn track(id: &str) -> Track {
     Track {
@@ -109,21 +109,48 @@ fn other_actions_are_not_queue_edits() {
 /// track again.
 #[test]
 fn quick_search_picks_play_next_in_the_order_picked() {
-    use featherplay_controller::controller::play_after_inputs;
+    assert!(
+        add_input(QueueAction::PlayAfter {
+            tracks: Vec::new(),
+            after: None,
+        })
+        .is_none()
+    );
+    let pick = |tracks, after| add_input(QueueAction::PlayAfter { tracks, after }).unwrap();
     let mut player = player_with(&["now", "a", "b"]);
-    for input in play_after_inputs(player.queue(), vec![track("x")], None) {
-        player.handle(input);
-    }
+    player.handle(pick(vec![track("x")], None));
     let x = TrackId("x".into());
+    player.handle(Input::Resolved {
+        id: TrackId("now".into()),
+        result: Ok(StreamInfo {
+            expires_at: std::time::SystemTime::now() + Duration::from_secs(3600),
+            duration: Some(Duration::from_secs(200)),
+        }),
+    });
+    player.handle(Input::AudioStarted);
     let two = vec![track("y"), track("z")];
-    for input in play_after_inputs(player.queue(), two, Some(&x)) {
-        player.handle(input);
-    }
+    // No intermediate edits: the next track stays x throughout, with no new resolves.
+    let effects = player.handle(pick(two, Some(x.clone())));
+    assert_eq!(effects, [Effect::PersistSession, Effect::StateChanged]);
     assert_eq!(upcoming(&player), ["x", "y", "z", "a", "b"]);
+    // An earlier pick and an untouched copy further down must both be ignored.
+    let mut duplicates = player_with(&["now", "later", "x"]);
+    for (song, after) in [
+        ("video", None),
+        ("y", Some("video")),
+        ("video", Some("y")),
+        ("z", Some("video")),
+    ] {
+        let mut t = track(song);
+        if song == "video" {
+            t.video_type = VideoType::MusicVideo;
+            t.counterpart = Some(Box::new(track("x")));
+        }
+        duplicates.handle(pick(vec![t], after.map(|s| TrackId(s.into()))));
+    }
+    assert_eq!(upcoming(&duplicates), ["x", "y", "x", "z", "later", "x"]);
     // `x` has played: what comes after it goes right after the current track.
     let mut player = player_with(&["now", "a"]);
-    for input in play_after_inputs(player.queue(), vec![track("w")], Some(&x)) {
-        player.handle(input);
-    }
+    player.handle(pick(vec![track("w")], Some(x)));
     assert_eq!(upcoming(&player), ["w", "a"]);
 }

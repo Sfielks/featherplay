@@ -1,0 +1,406 @@
+use super::*;
+use featherplay_core::model::{LikeStatus, Track, VideoType};
+use featherplay_ytm::EntryId;
+
+#[cfg(feature = "probe")]
+#[test]
+fn losing_the_catalog_retires_pending_writes_and_their_replies() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let source = browse::playlist_source(&s).unwrap();
+    let down = |s: &mut State| {
+        pick(s, 0, 0, Mods::NONE);
+        show(s, source.clone(), Mode::Tools, "");
+        bulk(s, Bulk::Down);
+        s.playlists.revision
+    };
+    let old = down(&mut s);
+    // Keep the same page in the harness to make an old reply match even
+    // the same playlist and catalog. Only the request number distinguishes it.
+    event(&mut s, &UiEvent::Unreachable);
+    let baseline = browse::playlist(&s).unwrap().clone();
+    let new = down(&mut s);
+    let refused = || Err(featherplay_ytm::ApiError::Network("offline".into()));
+    reorder::finished(&mut s, old, refused());
+    assert_ne!(browse::playlist(&s), Some(&baseline));
+    reorder::finished(&mut s, new, refused());
+    assert_eq!(browse::playlist(&s), Some(&baseline));
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn alt_moves_keep_duplicate_entries_and_dates_together_and_reveal_the_destination() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("long-playlist", true).unwrap();
+    let source = browse::playlist_source(&s).unwrap();
+    let len = s
+        .browse
+        .edit_order(|p| {
+            p.tracks[2] = p.tracks[0].clone();
+            let n = p.tracks.len();
+            p.entries = (0..n).map(|i| Some(EntryId(i.to_string()))).collect();
+            p.added = (0..n as u64).map(Some).collect();
+            Some(n)
+        })
+        .unwrap();
+    pick(&mut s, 0, 0, Mods::NONE);
+    pick(&mut s, 2, 0, Mods::CTRL);
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    for (key, first) in [
+        (Key::Down, 2),
+        (Key::Up, 1),
+        (Key::End, len - 2),
+        (Key::Home, 0),
+    ] {
+        let event = KeyEvent {
+            key,
+            mods: Mods::ALT,
+        };
+        rt.key(event.clone());
+        rt.key_up(event);
+        rt.frame(0.1);
+        let p = browse::playlist(&rt.state).unwrap();
+        assert_eq!(
+            rt.state.playlists.selection.visible(&source, None),
+            [first, first + 1]
+        );
+        assert_eq!(p.tracks[first], p.tracks[first + 1]);
+        assert_eq!(
+            &p.entries[first..first + 2],
+            &[Some(EntryId("0".into())), Some(EntryId("2".into()))]
+        );
+        assert_eq!(&p.added[first..first + 2], &[Some(0), Some(2)]);
+        assert!(rt.find(&format!("playlist-pick-{first}")).is_some());
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playlist_gutter_click_clears_the_selection_after_the_song_menu_closes() {
+    use rune::{Env, PhysicalInput, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("long-playlist", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.click("playlist-pick-1");
+    rt.physical_input(PhysicalInput::Modifiers(Mods::SHIFT));
+    rt.click("playlist-pick-2");
+    rt.physical_input(PhysicalInput::Modifiers(Mods::NONE));
+    rt.frame(0.);
+    assert!(selected(&rt.state, 1) && selected(&rt.state, 2));
+    assert!(rt.find("playlist-selection").is_some());
+
+    rt.click("browse-menu-0-2");
+    assert!(menus::song_open(&rt.state));
+    let [left, top, _, height] = rt.presented("playlist-pick-2").unwrap().0;
+    let (x, y) = (left - 12., top + height / 2.);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(!menus::song_open(&rt.state));
+    assert!(selected(&rt.state, 1) && selected(&rt.state, 2));
+
+    rt.wheel(x, y, -60.);
+    rt.frame(0.);
+    rt.frame(0.25);
+    assert!(rt.presented("playlist-pick-2").unwrap().0[1] < top);
+    rt.pointer_down(x, y);
+    rt.frame(0.);
+    assert!(selected(&rt.state, 1) && selected(&rt.state, 2));
+    rt.pointer_up(x, y);
+    rt.frame(0.);
+    assert!(!has_picks(&rt.state));
+    assert!(rt.state.playlists.selection.anchor.is_none());
+    assert!(rt.find("playlist-selection").is_none());
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("long-playlist", true).unwrap();
+    let source = browse::playlist_source(&s).unwrap();
+    let (generation, revision) = s.browse.prepare_version();
+    pick(&mut s, 1, revision, Mods::NONE);
+    pick(&mut s, 2, revision, Mods::CTRL);
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.frame(0.25);
+    let ([left, _, _, _], _) = rt.presented("playlist-pick-0").unwrap();
+    let x = left + 100.;
+    let (_, from) = rt.find("playlist-pick-2").unwrap();
+    let (_, to) = rt.find("playlist-pick-0").unwrap();
+    rt.pointer_down(x, from);
+    rt.pointer_move(x, from - 8.);
+    rt.pointer_move(x, to);
+    rt.pointer_up(x, to);
+    rt.frame(0.1);
+    assert_eq!(rt.state.playlists.selection.visible(&source, None), [0, 1]);
+    let before = browse::playlist(&rt.state).unwrap().entries.clone();
+    let ([_, top, _, h], _) = rt.presented(&format!("browse-{generation}")).unwrap();
+    let edge = top + h - 4.;
+    let (_, from) = rt.find("playlist-pick-2").unwrap();
+    rt.pointer_down(x, from);
+    rt.pointer_move(x, from + 8.);
+    rt.pointer_move(x, edge);
+    for _ in 0..10 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("playlist-pick-2").unwrap().1 < from - 20.);
+    rt.key(Key::Escape.into());
+    rt.pointer_up(x, edge);
+    rt.frame(0.1);
+    assert_eq!(browse::playlist(&rt.state).unwrap().entries, before);
+    assert_eq!(rt.state.playlists.selection.visible(&source, None), [2]);
+}
+
+#[test]
+fn selection_follows_visible_order_and_expires_on_a_new_visit() {
+    let source = Arc::new(Source::Unreachable);
+    let next = Arc::new(Source::Unreachable);
+    let mut picked = Selection::default();
+    for i in [3, 0, 1] {
+        picked = picked.pick(&source, None, 4, 0, i, Mods::CTRL);
+    }
+    assert_eq!(picked.visible(&source, None), [0, 1, 3]);
+    assert_eq!(picked.visible(&source, Some(&[3, 2, 0])), [3, 0]);
+    assert!(picked.visible(&next, None).is_empty());
+    picked = picked.pick(&next, None, 4, 0, 1, Mods::CTRL);
+    assert_eq!(picked.visible(&next, None), [1]);
+    picked = picked.pick(&next, None, 4, 0, 1, Mods::CTRL);
+    assert!(picked.visible(&next, None).is_empty());
+}
+
+#[test]
+fn shift_picks_visible_occurrences_and_resets_after_sorting() {
+    let source = Arc::new(Source::Unreachable);
+    let order = Some([3, 0, 4, 2].as_slice());
+    let mut picked = Selection::default().pick(&source, order, 5, 1, 0, Mods::NONE);
+    picked = picked.pick(&source, order, 5, 1, 2, Mods::SHIFT);
+    assert_eq!(picked.visible(&source, order), [0, 4, 2]);
+    picked = picked.pick(&source, order, 5, 1, 3, Mods::SHIFT);
+    assert_eq!(picked.visible(&source, order), [3, 0]);
+    picked = picked.pick(&source, None, 5, 2, 4, Mods::SHIFT);
+    assert_eq!(picked.visible(&source, None), [4]);
+    picked = picked.pick(&source, None, 5, 2, 1, Mods::NONE);
+    assert_eq!(picked.visible(&source, None), [1]);
+}
+
+fn summary(id: &str, owned: bool) -> PlaylistSummary {
+    PlaylistSummary {
+        id: PlaylistId(id.into()),
+        title: id.into(),
+        author: None,
+        count: None,
+        views: None,
+        avatar: None,
+        thumbnail: None,
+        owned,
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn song_picker_wraps_over_virtual_rows_and_back() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("now-playing", true).unwrap();
+    let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.click("now-menu");
+    rt.click("song-add");
+    rt.frame(0.);
+    rt.update(|s, tx| {
+        // Supersede any outstanding library request with a long destination list.
+        s.playlists.revision += 1;
+        s.playlists.dialog.as_mut().unwrap().library = Some(Ok(LibraryRead::complete(
+            (0..100).map(|i| summary(&format!("PL{i}"), true)).collect(),
+        )));
+        tx.focus("picker-back", true);
+    });
+    rt.frame(0.);
+    let revision = rt.state.playlists.revision;
+    let first = format!("destination-{revision}-0");
+    let last = format!("destination-{revision}-99");
+    for (key, focus) in [
+        (Key::Up, last.as_str()),
+        (Key::Down, "picker-back"),
+        (Key::Down, "destination-new"),
+        (Key::Down, first.as_str()),
+        (Key::End, last.as_str()),
+        (Key::Home, "picker-back"),
+    ] {
+        rt.key(key.clone().into());
+        rt.key_up(key.into());
+        rt.frame(0.);
+        rt.settle_all();
+        assert_eq!(rt.presented_focus_key(), Some(focus));
+    }
+}
+
+#[test]
+fn destination_picker_excludes_follows_and_special_lists() {
+    assert!(destination(&summary("PLmine", true)));
+    assert!(!destination(&summary("PLsaved", false)));
+    for id in ["VLLM", "SE", "RDPN", "MPSPshow"] {
+        assert!(!destination(&summary(id, true)));
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn sidebar_playlist_edits_confirm_the_current_library_target_without_opening_it() {
+    use featherplay_store::LibraryList;
+    use featherplay_ytm::HomeItem;
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    use std::time::{Duration, Instant};
+
+    fn open(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(0.);
+        assert!(rt.find("sidebar-menu").is_some());
+    }
+
+    fn wait(rt: &mut Runtime<State>, id: &str, expected: Option<(&str, bool)>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while rt.state.home.sidebar_playlist(id) != expected {
+            assert!(Instant::now() < deadline, "waiting for {id}");
+            std::thread::park_timeout(Duration::from_millis(2));
+            rt.frame(0.005);
+        }
+        assert_eq!(rt.state.page, Page::Home);
+    }
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let mut mine = summary("VLPLmine", true);
+    mine.title = "𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥".into();
+    let rows = [
+        HomeItem::Playlist(mine),
+        HomeItem::Playlist(summary("PLsaved", false)),
+    ];
+    crate::home::library(&mut s.home, &rows, LibraryList::Playlists);
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    let first = "sidebar-row-0-0";
+    open(&mut rt, first);
+    assert!(rt.find("sidebar-remove").is_none());
+    let ([_, top, _, h], _) = rt.presented("sidebar-menu").unwrap();
+    let ([_, y, _, row], _) = rt.presented("sidebar-delete").unwrap();
+    assert!(
+        top >= 0. && y + row <= top + h && top + h <= 800.,
+        "panel top {top}, height {h}, Delete top {y}, height {row}"
+    );
+    rt.click("sidebar-pin");
+    open(&mut rt, first);
+    assert!(rt.find("sidebar-unpin").is_some());
+    rt.click("sidebar-rename");
+    assert_eq!(rt.state.playlists.draft.text.trim(), "𝙍𝙤𝙖𝙙 𝙩𝙧𝙞𝙥");
+    rt.update(|s, _| s.playlists.draft = TextEdit::new("   "));
+    rt.click("playlist-submit");
+    assert!(dialog_open(&rt.state));
+    rt.update(|s, _| s.playlists.draft = TextEdit::new("  New name  "));
+    rt.click("playlist-submit");
+    wait(&mut rt, "PLmine", Some(("New name", true)));
+
+    open(&mut rt, first);
+    rt.click("sidebar-delete");
+    assert!(rt.find("playlist-delete-confirm").is_some());
+    rt.key(Key::Escape.into());
+    rt.key_up(Key::Escape.into());
+    rt.frame(0.);
+    assert!(!dialog_open(&rt.state));
+    assert!(rt.state.home.sidebar_playlist("PLmine").is_some());
+
+    open(&mut rt, "sidebar-row-0-1");
+    assert!(rt.find("sidebar-rename").is_none() && rt.find("sidebar-delete").is_none());
+    rt.click("sidebar-remove");
+    wait(&mut rt, "PLsaved", None);
+    open(&mut rt, first);
+    rt.click("sidebar-delete");
+    rt.click("playlist-delete-confirm");
+    wait(&mut rt, "PLmine", None);
+
+    open(&mut rt, "liked-songs");
+    for key in [
+        "sidebar-play",
+        "sidebar-shuffle",
+        "sidebar-next",
+        "sidebar-enqueue",
+        "sidebar-copy",
+    ] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    for key in [
+        "sidebar-radio",
+        "sidebar-pin",
+        "sidebar-delete",
+        "sidebar-rename",
+        "sidebar-remove",
+    ] {
+        assert!(rt.find(key).is_none(), "{key}");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn sidebar_delete_expires_when_ownership_changes_under_the_confirmation() {
+    use featherplay_store::LibraryList;
+    use featherplay_ytm::HomeItem;
+    let mut s = crate::probe::start("home-returning", true).unwrap();
+    let load = |s: &mut State, owned| {
+        let rows = [HomeItem::Playlist(summary("PLmine", owned))];
+        crate::home::library(&mut s.home, &rows, LibraryList::Playlists);
+    };
+    load(&mut s, true);
+    sidebar_edit(&mut s, "PLmine", true);
+    load(&mut s, false);
+    let Some(Dialog {
+        source,
+        mode: Mode::Delete(target),
+        ..
+    }) = &s.playlists.dialog
+    else {
+        panic!("missing confirmation");
+    };
+    assert!(!target.current(&s, source));
+}
+
+#[test]
+fn removals_name_occurrences_and_never_partially_submit_a_selection() {
+    let track = Track {
+        id: TrackId("repeat".into()),
+        title: String::new(),
+        artists: vec![],
+        album: None,
+        duration: None,
+        video_type: VideoType::Song,
+        thumbnail: None,
+        like: LikeStatus::Indifferent,
+        counterpart: None,
+        library: None,
+        explicit: false,
+    };
+    let mut p = Playlist {
+        summary: summary("PLmine", true),
+        tracks: vec![track; 3],
+        pages: 1,
+        entries: vec![Some(EntryId("a".into())), None, Some(EntryId("b".into()))],
+        added: vec![],
+        editable: true,
+        saved: None,
+    };
+    let removed = removals(&p, &[2, 0]).unwrap();
+    assert_eq!(removed[0].entry.0, "b");
+    assert_eq!(removed[1].entry.0, "a");
+    assert_eq!(removed[0].track, removed[1].track);
+    assert!(removals(&p, &[0, 1]).is_none());
+    assert!(removals(&p, &[0, 3]).is_none());
+    p.editable = false;
+    assert!(removals(&p, &[0]).is_none());
+}

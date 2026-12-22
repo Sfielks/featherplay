@@ -1,8 +1,13 @@
 # Privacy
 
 featherplay sends no telemetry. Its only server is the small relay for
-[Listen together](#listen-together), which nothing connects to until you open an invite, type
-a room's code or start a room; the rest is a static website. It connects to:
+[Listen together](#listen-together). The rest of the website is static.
+
+The settings below are for [builds from source](../README.md#build-from-source).
+See [Privacy in 0.11.1](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/privacy.md)
+for the released interface.
+
+## What featherplay connects to
 
 - **YouTube Music and Google**, for your music, covers, streams and sign-in. Streams are
   looked up without your account; only a song YouTube restricts by age, or a lookup that hits
@@ -10,7 +15,7 @@ a room's code or start a room; the rest is a static website. It connects to:
   YouTube Music's own player does (a bot-checked route stays on the signed-in lookup for 30
   minutes, or until you change your proxy or DNS setting). Signed in, a song you play for more
   than a few seconds goes in your account's History, as it does from the web player, with
-  **Add what I play to my history** on (Settings > Account; on by default). Off or signed
+  **Add what I play to my history** on (Settings > Account, on by default). Off or signed
   out, featherplay reports no plays;
 - **GitHub**, to download yt-dlp and Deno in the background on the first run and to update
   yt-dlp; **featherplay's site and dl.deno.land** only when GitHub can't be reached on the
@@ -34,7 +39,7 @@ a room's code or start a room; the rest is a static website. It connects to:
 - **LRCLIB**, for lyrics, only while lyrics are on screen (desktop lyrics count). It gets the
   song's title, artist, album and length, and in **Choose other lyrics** the words you search
   for;
-- **Google Translate**, only while lyrics are on screen and Translation or Romanization is
+- **Google Translate**, only while lyrics are on screen and **Translate** or **Romanize** is
   on. It gets the displayed lyric lines in batches and returns their translation in the
   app's language (or the one picked in Settings > Lyrics) or their Latin-script rendering. Results stay in memory for the session
   and are never written to disk;
@@ -47,7 +52,7 @@ a room's code or start a room; the rest is a static website. It connects to:
 - **Last.fm and ListenBrainz**, only if you connect them;
 - **Discord**, only if you turn on the status, through the Discord app on your own PC;
 - **featherplay's relay** for Listen together, when you check an invitation, start a room
-  or join one. Opening an invite link looks up the room before you confirm joining;
+  or join one. Opening an invite link looks up the room before you confirm joining.
 - **Speakers on your own network** (DLNA), for Play on speakers: a search for them on the
   local network (an SSDP multicast) only while the Play on menu is open (and never with
   Settings › Sound › Find speakers on the network off), and while playing on
@@ -55,8 +60,7 @@ a room's code or start a room; the rest is a static website. It connects to:
   music as featherplay plays it, served on your local network only, at an address with a
   random part, and only while that speaker plays. Nothing about it leaves your network.
 
-The DNS check, which runs shortly after featherplay starts and sometimes again when YouTube
-refuses songs, asks only your system's own resolver; Copy diagnostics shows what it found. The
+The DNS check in Copy diagnostics asks only your system's own resolver, and the
 [local API](local-api.md), off by default, sends nothing anywhere: it listens on 127.0.0.1 for
 apps on your PC that have its token. The [Amuse](local-api.md#amuse) endpoint, off by default too, has no
 token: while it's on, any app on your PC, and the Amuse widget's page, can see what's playing.
@@ -102,7 +106,7 @@ token and your proxy's user name and password are kept in Windows Credential Man
 |---|---|---|
 | Settings (including whether translation and romanization are on, any custom proxy or Discord app ID you set), the play queue, scrobbles waiting to be sent, the lyrics' timing and picks per song, the artists you blocked | `%APPDATA%\featherplay` | `~/.config/featherplay` |
 | Listening history for the Stats page (stays on this PC, nothing is sent; optional one-time import from ListenBrainz) | `%APPDATA%\featherplay\stats` | `~/.config/featherplay/stats` |
-| Covers, the library's pages, the helpers, quick search's last picks (on Windows, compiled GPU shaders and the sign-in window's data too) | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
+| Covers, library pages, suggestions for Home shortcuts, helpers and, on Windows, WebView2 sign-in data | `%LOCALAPPDATA%\featherplay` | `~/.cache/featherplay` |
 | Logs | `%LOCALAPPDATA%\featherplay\logs` | `~/.local/state/featherplay/logs` |
 
 Signing in with your own browser uses a temporary profile in the cache folder (on Linux, for a
@@ -114,7 +118,8 @@ YouTube Music cookies. The song links looked up in the last session are kept
 there until they expire (a few hours), so songs start sooner after a restart; like every
 YouTube stream link, each one contains your public IP address.
 
-**Start when you sign in** adds the entry your system runs at sign-in: a `featherplay` value
+Under **Settings > Window**, **Start when you sign in to Windows** or **Start when you log
+in** on Linux adds the entry your system runs at sign-in. It's a `featherplay` value
 under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, or
 `~/.config/autostart/dev.candygoogy.featherplay.desktop` on Linux. Turning it off removes it.
 

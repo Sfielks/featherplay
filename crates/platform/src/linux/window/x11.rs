@@ -1,8 +1,6 @@
-//! What the mini player's placement and the main window's start ask the X server, over a
-//! connection of its own made for each question (rare): the pointer, the monitors (RandR), the
-//! work area the window manager leaves beside its panels (`_NET_WORKAREA`), and the scale
-//! winit gives windows (`WINIT_X11_SCALE_FACTOR`, else `Xft.dpi`). And bringing a window back
-//! (`activate`), and the window menu of the app's own title bar (`window_menu`).
+//! X11 window placement queries. Each opens its own connection to the X server for the
+//! pointer, monitors (RandR), work area (`_NET_WORKAREA`) or scale estimate. This module
+//! also asks the window manager to bring a window forward or show its menu.
 
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
@@ -188,7 +186,7 @@ fn within(monitor: ScreenRect, work: ScreenRect) -> ScreenRect {
     }
 }
 
-/// The scale winit gives windows on X11: `WINIT_X11_SCALE_FACTOR` when it's a number, else
+/// Estimate the scale for window placement using `WINIT_X11_SCALE_FACTOR` when positive, else
 /// the resources' `Xft.dpi` over 96, else 1.
 fn scale(conn: &RustConnection) -> f32 {
     let positive = |s: &str| s.trim().parse::<f32>().ok().filter(|v| *v > 0.0);

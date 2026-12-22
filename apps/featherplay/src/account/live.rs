@@ -1,0 +1,573 @@
+use super::{browser, paste};
+use crate::{Page, State};
+use featherplay_controller::{
+    catalog::Source,
+    controller::{AccountAction, AccountEvent, Action, Change, Cookies, UiEvent},
+};
+use featherplay_platform::{Feature, supports};
+use featherplay_store::Paths;
+use featherplay_ytm::{AccountIdentity, Identity};
+use std::sync::Arc;
+use tokio::task::AbortHandle;
+
+#[cfg(windows)]
+mod frame;
+#[cfg(test)]
+mod tests;
+mod view;
+pub(super) use view::page;
+
+#[derive(Default, PartialEq)]
+enum Step {
+    #[default]
+    Manage,
+    Methods,
+    Browser(&'static str),
+    #[cfg(windows)]
+    Window,
+    Paste,
+    Checking,
+    Switching(Identity),
+    Accepted,
+    Reconnecting,
+    ConfirmOut,
+    SigningOut,
+}
+
+#[derive(Debug, PartialEq)]
+enum Gate {
+    Pass,
+    Start,
+    Read,
+    Wait,
+    Release,
+}
+
+struct Offers {
+    found: Vec<browser::Offer>,
+    preferred: Option<usize>,
+    default_unusable: bool,
+    storage: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Account {
+    source: Option<Arc<Source>>,
+    step: Step,
+    revision: u64,
+    message: Option<String>,
+    ask: bool,
+    unsaved: bool,
+    expired: bool,
+    identities: Vec<AccountIdentity>,
+    loading: Option<AbortHandle>,
+    offers: Option<Offers>,
+    show_paste: bool,
+    running: Option<browser::Cancel>,
+    #[cfg(windows)]
+    frame: Option<frame::Frame>,
+}
+
+impl Account {
+    // AskIdentity and Account can land in separate polls. From the first
+    // event through the switch acknowledgement nothing else may sign us in.
+    fn gate(&mut self, event: &UiEvent) -> Gate {
+        match event {
+            UiEvent::AskIdentity => {
+                self.cancel();
+                self.transition(Step::Checking);
+                self.identities.clear();
+                self.ask = true;
+                self.unsaved = false;
+                self.expired = false;
+                self.offers = None;
+                self.show_paste = false;
+                Gate::Start
+            }
+            UiEvent::SignInNotSaved => {
+                self.unsaved = true;
+                Gate::Pass
+            }
+            UiEvent::Account { signed_in: true } if self.ask => {
+                if self.step == Step::Checking {
+                    self.transition(Step::Manage);
+                    Gate::Read
+                } else {
+                    Gate::Wait
+                }
+            }
+            UiEvent::Identity(identity) if self.ask => {
+                if matches!(self.step, Step::Switching(_)) && self.switched(identity) {
+                    self.accept();
+                    Gate::Release
+                } else {
+                    Gate::Wait
+                }
+            }
+            UiEvent::Account { signed_in: false } | UiEvent::Unreachable if self.ask => {
+                self.ask = false;
+                self.transition(Step::Manage);
+                self.identities.clear();
+                Gate::Pass
+            }
+            _ => Gate::Pass,
+        }
+    }
+
+    fn accept(&mut self) {
+        self.ask = false;
+        self.transition(Step::Accepted);
+    }
+
+    // The account page keeps the warning for this login. Only toast it
+    // when the picker releases the sign-in, never on a later reconnect.
+    fn show_unsaved_notice(&self) -> bool {
+        self.unsaved && self.step == Step::Accepted
+    }
+
+    fn default_choice(&self) -> Option<Identity> {
+        // Escape and the button must wait for the suggested channel. Only
+        // a completed, empty lookup should fall back to the base identity.
+        if !self.ask || self.step != Step::Manage || self.loading.is_some() {
+            return None;
+        }
+        Some(
+            self.identities
+                .iter()
+                .find(|a| a.active)
+                .map(|a| a.identity.clone())
+                .unwrap_or_default(),
+        )
+    }
+
+    // Drop old presses and asynchronous replies, even if the user reopens the same page.
+    fn transition(&mut self, step: Step) {
+        self.revision = self.revision.wrapping_add(1);
+        self.step = step;
+        self.message = None;
+        if let Some(task) = self.loading.take() {
+            task.abort();
+        }
+    }
+
+    fn cancel(&mut self) {
+        if let Some(running) = &self.running {
+            running.cancel();
+        }
+        #[cfg(windows)]
+        if let Some(frame) = &mut self.frame {
+            frame.cancel();
+        }
+    }
+
+    fn listed(&mut self, mut list: Vec<AccountIdentity>, current: &Identity) -> bool {
+        self.loading = None;
+        // The switcher's suggestion can be a brand channel even though the
+        // current requests have no brand header. Keep it selectable.
+        if self.ask && list.len() > 1 {
+            let default = list.iter().position(|a| a.active).unwrap_or(0);
+            for (i, item) in list.iter_mut().enumerate() {
+                item.active = i == default;
+            }
+        } else if list.len() > 1 {
+            for item in &mut list {
+                item.active = item.identity == *current;
+            }
+        }
+        self.identities = list;
+        if self.identities.is_empty() {
+            self.message = Some(featherplay_core::tr!("Couldn’t list accounts. Try again.").into());
+        }
+        if self.identities.len() == 1 && self.ask {
+            self.accept();
+            return true;
+        }
+        false
+    }
+
+    fn switched(&mut self, identity: &Identity) -> bool {
+        let failed = matches!(&self.step, Step::Switching(target) if target != identity);
+        self.transition(Step::Manage);
+        if failed {
+            self.message = Some(
+                featherplay_core::tr!("Couldn’t switch accounts. Choose another account.").into(),
+            );
+            return false;
+        }
+        for item in &mut self.identities {
+            item.active = &item.identity == identity;
+        }
+        if !self.identities.iter().any(|a| a.active) {
+            self.identities.clear();
+        }
+        true
+    }
+
+    fn confirm_out(&mut self) -> Option<Action> {
+        if self.step != Step::ConfirmOut {
+            return None;
+        }
+        self.transition(Step::SigningOut);
+        Some(Action::Account(AccountAction::SignOut))
+    }
+
+    fn busy(&self) -> bool {
+        #[cfg(windows)]
+        if self.frame.is_some() {
+            return true;
+        }
+        self.running.is_some()
+    }
+}
+
+pub(crate) fn active_identity(s: &State) -> Option<&AccountIdentity> {
+    if !s.signed_in || !current(s, s.account.revision) {
+        return None;
+    }
+    s.account.identities.iter().find(|a| a.active)
+}
+
+pub(crate) fn pending(s: &State) -> bool {
+    s.account.ask
+}
+
+// Only the picker may use the new source until the choice is settled.
+pub(crate) fn hold(s: &mut State, event: &UiEvent) -> bool {
+    // The catalog can already belong to a newer sign-in whose events are
+    // queued behind this reply. Never release that login with the old pick.
+    if let UiEvent::Identity(identity) = event
+        && pending(s)
+        && !matches!(
+            (s.account.source.as_deref(), s.transport.catalog.source()),
+            (Some(Source::Live(held)), Source::Live(live))
+                if held.session_number() == live.session_number() && live.identity() == identity
+        )
+    {
+        return true;
+    }
+    match s.account.gate(event) {
+        Gate::Pass => false,
+        Gate::Start => {
+            s.signed_in = false;
+            s.account.source = Some(Arc::new(s.transport.catalog.source()));
+            false
+        }
+        Gate::Read => {
+            load(s);
+            true
+        }
+        Gate::Wait => true,
+        Gate::Release => {
+            s.event(UiEvent::Account { signed_in: true });
+            true
+        }
+    }
+}
+
+pub(crate) fn use_default(s: &mut State) {
+    if pending(s) && s.account.step == Step::ConfirmOut {
+        enter(s);
+        return;
+    }
+    if let Some(identity) = s.account.default_choice()
+        && current(s, s.account.revision)
+    {
+        switch(s, identity);
+    }
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        if let Some(task) = self.loading.take() {
+            task.abort();
+        }
+        self.cancel();
+        if let Some(running) = self.running.take() {
+            running.wait_ended(std::time::Duration::from_secs(3));
+        }
+    }
+}
+
+fn current(s: &State, revision: u64) -> bool {
+    let a = &s.account;
+    a.revision == revision
+        && a.source.as_deref().is_some_and(|source| {
+            !matches!(source, Source::Fixtures(_)) && s.transport.catalog.accepts_write(source)
+        })
+}
+
+pub(crate) fn enter(s: &mut State) {
+    if cfg!(test) {
+        return;
+    }
+    if s.account.source.is_none() {
+        s.account.source = Some(s.source());
+    }
+    match s.account.step {
+        Step::ConfirmOut => s.account.transition(Step::Manage),
+        Step::Methods => return methods(s),
+        Step::Manage => {}
+        _ => return,
+    }
+    match s.account.source.as_deref() {
+        Some(Source::SignedOut(_)) => methods(s),
+        Some(Source::Live(_)) if s.account.loading.is_none() && s.account.identities.is_empty() => {
+            load(s)
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn event(s: &mut State, event: &UiEvent) {
+    if cfg!(test) {
+        return;
+    }
+    match event {
+        UiEvent::AccountNotice(AccountEvent::SessionExpired) => s.account.expired = true,
+        UiEvent::AccountNotice(AccountEvent::SignInFailed(reason)) if !pending(s) => {
+            methods(s);
+            s.account.message = Some(reason.clone());
+            if s.page != Page::Account {
+                s.notice(s.tr("That sign-in didn't work"));
+            }
+        }
+        UiEvent::Identity(identity) => {
+            s.account.cancel();
+            s.account.source = Some(s.source());
+            s.account.switched(identity);
+            if s.page == Page::Account
+                && s.account.identities.is_empty()
+                && s.account.message.is_none()
+            {
+                load(s);
+            }
+        }
+        UiEvent::Account { .. } | UiEvent::Unreachable => {
+            let source = s.source();
+            if matches!(source.as_ref(), Source::Fixtures(_)) {
+                return;
+            }
+            if s.account.source.is_none() {
+                // Crash recovery is independent of whether the account page ever opens.
+                s.transport
+                    .runtime
+                    .spawn_blocking(|| browser::sweep(&Paths::resolve().cache));
+            }
+            let a = &mut s.account;
+            let accepted = a.step == Step::Accepted;
+            let show_unsaved = a.show_unsaved_notice();
+            a.cancel();
+            a.source = Some(source.clone());
+            a.transition(Step::Manage);
+            if !accepted {
+                a.identities.clear();
+            }
+            a.show_paste = false;
+            a.offers = None;
+            if matches!(source.as_ref(), Source::Live(_)) {
+                a.expired = false;
+                if show_unsaved {
+                    s.notice(
+                        s.tr("Your sign-in works for this run only. featherplay couldn’t save it."),
+                    );
+                }
+            } else {
+                a.ask = false;
+                a.unsaved = false;
+            }
+            if accepted {
+                // State::event enters this page after dispatch. Don't start
+                // Home twice or add the completed picker to Back history.
+                s.page = Page::Home;
+            } else if s.page == Page::Account {
+                enter(s);
+            } else if s.account.expired {
+                s.navigate(Page::Account);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn load(s: &mut State) {
+    let Some(source) = s.account.source.clone() else {
+        return;
+    };
+    let Source::Live(api) = source.as_ref() else {
+        return;
+    };
+    let identity = api.identity().clone();
+    s.account.transition(Step::Manage);
+    let revision = s.account.revision;
+    let post = s.post();
+    let job = s.transport.runtime.spawn(async move {
+        let list = source.accounts().await.unwrap_or_default();
+        post.send(move |s: &mut State| {
+            if !current(s, revision) {
+                return;
+            }
+            if s.account.listed(list, &identity) {
+                s.event(UiEvent::Account { signed_in: true });
+            }
+        });
+    });
+    s.account.loading = Some(job.abort_handle());
+}
+
+fn send(s: &mut State, action: Action) {
+    if !s.send(action) {
+        s.account.transition(Step::Manage);
+        s.account.message = Some(s.tr("The player disconnected. Restart featherplay."));
+    }
+}
+
+fn pick(s: &mut State, index: usize) {
+    let Some(item) = s.account.identities.get(index) else {
+        return;
+    };
+    if item.active && !s.account.ask {
+        return;
+    }
+    let identity = item.identity.clone();
+    switch(s, identity);
+}
+
+fn switch(s: &mut State, identity: Identity) {
+    s.account.transition(Step::Switching(identity.clone()));
+    send(s, Action::Account(AccountAction::SwitchIdentity(identity)));
+}
+
+fn methods(s: &mut State) {
+    let a = &mut s.account;
+    a.transition(Step::Methods);
+    a.ask = false;
+    a.offers = None;
+    let revision = a.revision;
+    let preferred = s.settings.sign_in_browser.clone();
+    let post = s.post();
+    s.transport.runtime.spawn_blocking(move || {
+        let (found, preferred, default_unusable) = browser::offers(preferred.as_deref());
+        let storage = supports(Feature::SecretStorage);
+        post.send(move |s: &mut State| {
+            if current(s, revision) {
+                s.account.show_paste |= !cfg!(windows) && found.iter().all(|o| o.blocked.is_some());
+                s.account.offers = Some(Offers {
+                    found,
+                    preferred,
+                    default_unusable,
+                    storage,
+                });
+            }
+        });
+    });
+}
+
+fn check(s: &mut State, header: String) {
+    s.account.transition(Step::Checking);
+    send(s, Action::Account(AccountAction::SignIn(Cookies(header))));
+}
+
+fn paste_session(s: &mut State, tx: &mut rune::Tx) {
+    s.account.transition(Step::Paste);
+    let revision = s.account.revision;
+    tx.read_clipboard(move |s: &mut State, clipboard, _| {
+        if !current(s, revision) || s.page != Page::Account {
+            if s.account.revision == revision {
+                s.account.transition(Step::Manage);
+            }
+            return;
+        }
+        // Never put this in a text edit, undo history, accessibility tree or message.
+        let text = clipboard.text().to_owned();
+        let post = s.post();
+        s.transport.runtime.spawn_blocking(move || {
+            let result = paste::check_cookie_header(&text);
+            post.send(move |s: &mut State| {
+                if !current(s, revision) {
+                    return;
+                }
+                if s.page != Page::Account {
+                    s.account.transition(Step::Manage);
+                    return;
+                }
+                match result {
+                    Ok(header) => check(s, header),
+                    Err(message) => {
+                        methods(s);
+                        s.account.message = Some(message.into());
+                    }
+                }
+            });
+        });
+    });
+}
+
+fn can_open(s: &mut State) -> bool {
+    if featherplay_proxy::custom_username().is_some() {
+        s.account.show_paste = true;
+        s.account.message = Some(s.tr("The proxy in Settings needs a user name and password. featherplay won't hand those to a browser, or sign in around the proxy. Paste from any browser below, or use a proxy without a password."));
+        return false;
+    }
+    if s.account.busy() {
+        s.account.message =
+            Some(s.tr("The previous sign-in window is still closing. Try again shortly."));
+        return false;
+    }
+    true
+}
+
+fn launch(s: &mut State, index: usize) {
+    let Some(offer) = s
+        .account
+        .offers
+        .as_ref()
+        .and_then(|o| o.found.get(index))
+        .copied()
+    else {
+        return;
+    };
+    if offer.blocked.is_some() || !can_open(s) {
+        return;
+    }
+    let browser = offer.browser;
+    if s.settings.sign_in_browser.as_deref() != Some(browser.id) {
+        let change = Change::SignInBrowser(browser.id.into());
+        change.apply(&mut s.settings);
+        if !s.send(Action::Account(AccountAction::Set(change))) {
+            return;
+        }
+    }
+    s.account.transition(Step::Browser(browser.name));
+    let revision = s.account.revision;
+    let post = s.post();
+    let started = browser::start(browser, Paths::resolve().cache, move |result| {
+        post.send(move |s: &mut State| {
+            use browser::Outcome;
+            s.account.running = None;
+            if !current(s, revision) {
+                return;
+            }
+            let message = match result {
+                Outcome::SignedIn(header) => return check(s, header),
+                Outcome::Cancelled => None,
+                Outcome::Closed => {
+                    Some("It closed before you finished signing in. Try again when you're ready.")
+                }
+                Outcome::TimedOut => Some(/* tr */ "Sign-in timed out. Try again."),
+                Outcome::Blocked => Some(
+                    /* tr */ "This browser blocked sign-in. Try another browser.",
+                ),
+                _ => Some("Couldn’t sign in. Try again or choose another browser."),
+            };
+            methods(s);
+            s.account.message = message.map(|m| s.tr(m));
+        });
+    });
+    match started {
+        Ok(cancel) => s.account.running = Some(cancel),
+        Err(_) => {
+            methods(s);
+            s.account.message = Some(s.tr("The sign-in window didn't open"));
+        }
+    }
+}

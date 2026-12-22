@@ -22,20 +22,14 @@ yanked = "deny"
 unmaintained = "all"
 unsound = "all"
 ignore = [
-    # pin-utils, unmaintained: only Slint's build-time macros use it (slint-macros through
-    # spin_on), never the app at run time. No known vulnerability; it goes when Slint drops it.
-    { id = "RUSTSEC-2026-0441", reason = "build-time only, through slint-macros; no fix upstream yet" },
-    # chrono, unmaintained: Slint's core (i-slint-core) and ytmapi-rs use it, no crate of ours.
+    # chrono, unmaintained: ytmapi-rs uses it, no crate of ours.
     # No known vulnerability; it goes when they move to jiff or time.
-    { id = "RUSTSEC-2026-0543", reason = "chrono, through i-slint-core and ytmapi-rs; no known vulnerability, no fix upstream yet" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono, through ytmapi-rs; no known vulnerability, no fix upstream yet" },
     # Linux, unmaintained, no successor yet. zvariant, zvariant_derive and zbus_names are
-    # zbus's own crates (MPRIS, notifications, the keyring store, the tray and Slint's winit
-    # backend use zbus); ttf-parser reads the fonts of winit's Wayland window frame
-    # (sctk-adwaita, ab_glyph).
+    # zbus's own crates, used by MPRIS, notifications, the keyring store and the tray.
     { id = "RUSTSEC-2026-0370", reason = "zvariant, part of zbus; no known vulnerability" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names, part of zbus; no known vulnerability" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, part of zbus; no known vulnerability" },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser, through winit's Wayland frame; no known vulnerability" },
     # Crates no build compiles: the Windows-only tray-icon's Linux dependencies (gtk), which
     # the several targets bring into cargo-deny's graph (see [licenses] below).
     { id = "RUSTSEC-2024-0429", reason = "glib, only under tray-icon's Linux dependencies, which no build compiles" },
@@ -61,9 +55,6 @@ allow = [
   # Linux only: webpki-root-certs, Mozilla's root certificates as data, for a system with no
   # CA certificates of its own.
   "CDLA-Permissive-2.0",
-  # Slint (`slint`, `i-slint-*`) offers GPL-3.0-only OR this OR its Software License 3.0;
-  # featherplay takes the Royalty-free License 2.0, so only that one is allowed.
-  "LicenseRef-Slint-Royalty-free-2.0",
 ]
 confidence-threshold = 0.9
 # Given several targets, cargo-deny keeps a dependency whose cfg matches any of them, so the
@@ -71,6 +62,8 @@ confidence-threshold = 0.9
 # system-deps), though no build compiles them. target-lexicon comes in that way; its licence
 # is allowed for that crate only.
 exceptions = [
+  # Inter and IBM Plex Mono font assets distributed with Rune.
+  { crate = "rune-text-fonts", allow = ["OFL-1.1"] },
   { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
 ]
 
@@ -79,7 +72,7 @@ exceptions = [
 ignore = true
 
 [bans]
-# The Slint and windows-rs trees bring several versions of the same crates; report them,
+# The Rune and windows-rs trees bring several versions of the same crates; report them,
 # don't fail on them.
 multiple-versions = "warn"
 wildcards = "deny"
@@ -87,9 +80,8 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 [sources]
-# Only crates.io. The patched crates are path dependencies in `vendor/`, which this check
-# doesn't cover; there are no git dependencies.
+# Rune's runtime crates come from one revision of its upstream repository.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+allow-git = ["https://github.com/anomalyco/rune"]

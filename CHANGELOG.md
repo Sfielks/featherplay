@@ -6,13 +6,51 @@ Notable changes to featherplay, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Podcasts** in Library shows saved shows and, when available, New episodes and Episodes
+  for later. Unfinished episodes resume on this device.
+- **Previously played** in Up next keeps the last 50 plays from this session. Replay a song
+  without losing the songs you queued ([#47](https://github.com/candygoogy/featherplay/issues/47)).
+- Artist pages show live performances and the artist's own playlists when available.
+- Middle-click a list to scroll it by moving the pointer. Move sideways over a shelf to
+  scroll along it. Click again or press Escape to stop.
+- LRCLIB can now supply word-by-word highlighting when a song has word timings.
+- Contributors can use `cargo build-light` and `cargo test-light` on machines with
+  limited memory or disk space. See [Building with limited memory](CONTRIBUTING.md#building-with-limited-memory-or-disk-space).
+
 ### Changed
 
+- Quick picks shows three songs per column. Smaller Home cards bring more albums and
+  playlists into view.
+- Wide lyrics views give the album cover more space. On very wide screens you can
+  open Up next without moving the line you’re reading.
+- The mini player fades in cached lyrics on song changes. Desktop lyrics fade out on close.
+- Clocks follow the system's 12-hour or 24-hour format. The Windows installer chooses
+  a supported language automatically.
+- Tests that play through an audio device now require an explicit opt-in. The regular
+  test command can reuse dependencies from a development build.
 - **Each run has a log of its own, named by when it started**, such as
   `featherplay-2026-12-18_18-09-42.log`, so the run where a problem happened is easy to find.
   The last 5 runs are kept. A long run's file trims itself at 2 MiB to the run's start and its
   newest lines, with a line marking what was left out. 0.11.1's `featherplay.log` and
   `featherplay.1.log` are removed at the next start.
+
+### Fixed
+
+- Guests who pick another song or edit Up next stay with the host. **Room details** lets
+  them leave when they want to play their own music. With system window controls, the room
+  button is beside Back on Now playing.
+- Listen together carries artwork for upcoming songs, including radio queues. Older rooms
+  can show video thumbnails when the host sends no cover.
+- Discord presence recovers from a stalled connection and retries with a video thumbnail
+  if Discord explicitly rejects the cover.
+- Block artist targets the first credit even if only a featured artist has a channel.
+- A late lyrics update no longer applies tap timing to different words or timestamps,
+  or replaces lyrics you picked yourself.
+- A slow radio or album request no longer takes over after a newer selection.
+  Quick Search keeps your Shift+Enter picks in order even when an album takes longer to load.
+- Skipping a song while it loads stops its decoder even when the server has yet to reply.
 
 ## [0.11.1] - 2026-12-18
 

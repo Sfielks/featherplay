@@ -37,6 +37,20 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn an_in_flight_report_keeps_the_identity_that_heard_the_song() {
+        let brand = Identity::new(0, Some("123")).unwrap();
+        let mut current = YtMusic::resume("SAPISID=x; SID=y;", &brand, "1.20261101.01.00").unwrap();
+        let reporting = reporter(Some(&current), true).unwrap();
+        let personal = Identity::new(0, None).unwrap();
+        current = current.as_identity(&personal).unwrap();
+        assert_eq!(reporting.identity(), &brand);
+        assert_eq!(
+            reporter(Some(&current), true).unwrap().identity(),
+            &personal
+        );
+    }
+
     /// Signed out or with the setting off, nothing is reported.
     #[test]
     fn signed_out_or_off_nothing_is_sent() {

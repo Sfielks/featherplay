@@ -81,31 +81,50 @@ impl Equalizer {
         if self.active == 0 {
             return;
         }
-        const CHUNK: usize = 64;
-        let order = &self.order[..self.active];
-        let channels = self.state.len();
-        let preamp = self.preamp;
-        let mut lane = [0.0f64; CHUNK];
-        for chunk in buf.chunks_mut(CHUNK * channels) {
-            let frames = chunk.len() / channels;
-            if frames == 0 {
-                break;
-            }
-            for (c, st) in self.state.iter_mut().enumerate() {
-                for (i, dst) in lane[..frames].iter_mut().enumerate() {
-                    *dst = f64::from(chunk[i * channels + c]) * preamp;
-                }
-                for &k in order {
-                    self.coeffs[k].run_slice(&mut st[k], &mut lane[..frames]);
-                }
-                for (i, &v) in lane[..frames].iter().enumerate() {
-                    chunk[i * channels + c] = v as f32;
-                }
-            }
+        if self.state.len() == 2 {
+            self.filter::<2>(buf);
+        } else {
+            self.filter::<1>(buf);
         }
         for st in &mut self.state {
             for band in st {
                 biquad::flush(band);
+            }
+        }
+    }
+
+    // Stereo channels are independent. Keeping both in one frame lets the compiler
+    // filter them in parallel without changing the order of samples in either ear.
+    fn filter<const N: usize>(&mut self, buf: &mut [f32]) {
+        const CHUNK: usize = 64;
+        let channels = self.state.len();
+        let mut lane = [[0.0f64; N]; CHUNK];
+        for chunk in buf.chunks_mut(CHUNK * channels) {
+            let frames = chunk.len() / channels;
+            let lane = &mut lane[..frames];
+            for (group, state) in self.state.as_chunks_mut::<N>().0.iter_mut().enumerate() {
+                let start = group * N;
+                for (i, dst) in lane.iter_mut().enumerate() {
+                    for j in 0..N {
+                        dst[j] = f64::from(chunk[i * channels + start + j]) * self.preamp;
+                    }
+                }
+                for &k in &self.order[..self.active] {
+                    let mut history = state.each_ref().map(|st| st[k]);
+                    for frame in &mut *lane {
+                        for j in 0..N {
+                            frame[j] = self.coeffs[k].run(&mut history[j], frame[j]);
+                        }
+                    }
+                    for j in 0..N {
+                        state[j][k] = history[j];
+                    }
+                }
+                for (i, src) in lane.iter().enumerate() {
+                    for j in 0..N {
+                        chunk[i * channels + start + j] = src[j] as f32;
+                    }
+                }
             }
         }
     }

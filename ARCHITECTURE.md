@@ -1,27 +1,62 @@
 # How featherplay is built
 
-This is a map of the code for whoever maintains it. It says how the parts fit, which thread
-does what, and where things are kept on disk. The last part, [Target structure](#target-structure),
-was the plan for making the code easier to own and for adding Linux, and all of it is built:
-phases 2 to 4 reshaped the code, phase 5 wrote the platform crate's `linux` module, and
-phase 6 added the Linux test rigs. Its decisions are listed at its end.
-
-Paths are relative to the repository root. Each module's own doc comment says more than
-this file does; when the two disagree, the code is right and this file needs fixing.
+This guide follows a click from the Rune window to the audio device and back. It maps
+the [threads](#threads-and-how-they-talk), [crates](#the-crates) and [files](#files)
+involved. Paths are relative to the repository root.
 
 ## The repository at a glance
 
 | Folder | What's in it |
 |---|---|
-| `apps/featherplay` | The app: startup, the window and its pages (Rust in `src/`, Slint in `ui/`), the controller, and the app's own tests (`tests/app/`). |
-| `crates/*` | Thirteen library crates: the music logic, the network clients, the audio engine, the stream resolver, saved state, the integrations, Play on speakers, the platform layer and the app's logic that needs no window (the controller crate). None of them uses Slint. |
-| `vendor/` | Five patched third-party crates, swapped in through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
+| `apps/featherplay` | Native startup, Rune views, window state, the desktop integrations and the offline probe. Rust and app tests live in `src/`. Fonts and logo artwork live in `ui/`. |
+| `crates/*` | The libraries for playback, catalogue access, storage, integrations, platform services and the window-independent controller. |
+| `vendor/` | Audio dependencies patched through `[patch.crates-io]` in `Cargo.toml`. Each has a `VENDORED.md` that lists its changes. |
 | `packaging/` | The Inno Setup installer, the Linux AppImage and archive (`packaging/linux/`), the winget and Scoop manifests, the third-party licence list, and the release signing scripts. |
 | `site/` | The website: static Astro pages on Cloudflare, plus one small Worker that serves `/music/*` in byte ranges (`site/README.md`). |
 | `docs/` | User-facing docs, such as `docs/local-api.md`. |
 
-The app crate is about 84,000 lines of Rust, its tests included, and 32,000 of Slint. The
-crates together have about 101,000 lines of Rust.
+## The Rune app
+
+Only `apps/featherplay` depends on Rune. Its `Cargo.toml` pins a Git revision and selects
+the runtime, rendering, text, accessibility and desktop features. Views are Rust functions
+that return Rune elements. The build script bundles the gettext catalogue, renders icons
+from `ui/logo/` and embeds the Windows resources.
+
+### Startup and test modes
+
+`apps/featherplay/src/main.rs` chooses the entry point at compile time. All three builds
+produce a binary named `featherplay`.
+
+| Build | Entry point and behaviour |
+|---|---|
+| Default | `launch.rs` parses the command line, handles a second launch and starts the controller. It passes an empty argument list to Rune so a link can't supply framework options. The native window supports GPU rendering and a CPU fallback. |
+| `probe` | `probe.rs` runs the views headlessly. `transport/offline.rs` sets up a temporary home inside an absolute, local `FEATHERPLAY_HOME`, a demo catalogue, a local AAC fixture and null audio output. A filter limits which actions can reach the controller. |
+| `perf-harness` without `probe` | `perf.rs` drives the native app from `FEATHERPLAY_PERF_SCRIPT`. With a script and `FEATHERPLAY_PERF_FIXTURES=1`, it substitutes fixtures for the catalogue and stream resolver. The desktop rigs supply local audio with `FEATHERPLAY_PERF_AUDIO` and collect step results in `FEATHERPLAY_PERF_OUT`. |
+
+Only the AppImage update rig needs the additional `update-test-server` feature. See
+[CONTRIBUTING.md](CONTRIBUTING.md#tests) for the separate test runs.
+
+### Window and state
+
+Under `apps/featherplay/src/`, start with these modules.
+
+- `shell.rs` builds the Rune `App<State>`, wires the setup, poll, key and close handlers,
+  and composes the header, navigation, current page, Up next, player bar and overlays.
+  The default size is 1280×800 and the minimum is 860×600. A narrow window collapses
+  the sidebar and can show Up next in place of the page.
+- `state.rs` owns the current `Page`, navigation history, settings, playback snapshot and
+  each feature's state. `State::enter` starts the work for a page. An account change
+  replaces the catalogue source and clears the old account's page state and pending work.
+- `home.rs` handles Home and History. `browse.rs` handles the library, lists and search
+  results. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
+  and `queue.rs` handle edits and actions for the displayed items.
+- `controls.rs` owns the player controls and Now playing. `lyrics.rs` coordinates lyrics
+  across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
+  `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
+- `launch.rs` attaches native integrations, the mini player and desktop lyrics once Rune
+  supplies a window handle. A Wayland window recreated after hiding gets a fresh handle.
+  `desktop/live.rs` connects the window to the tray, media controls, hotkeys and session
+  events. `placement.rs` handles window size and position.
 
 ## How a click becomes sound
 
@@ -29,17 +64,18 @@ Here is what happens when you click a song row, from the page to the speakers.
 
 ### 1. The page sends an action
 
-A page's Slint callback runs Rust on the UI thread. Home's, for example, is in
-`apps/featherplay/src/pages/home.rs`. It calls `Ctx::send` (`apps/featherplay/src/app.rs`)
-with `Action::Play { tracks, start, radio }`. `Action` is defined in
-`crates/controller/src/controller.rs`. The send goes into an unbounded tokio channel, so the
-UI never waits.
+Double-click a song in History or click its cover. The shared row in
+`apps/featherplay/src/browse/rows.rs` distinguishes those gestures. Clicking the
+current song's cover toggles playback.
+To start a new queue, `home/view.rs` checks the list generation and calls
+`State::edit_queue` with `QueueAction::PlayFrom`.
+The edit carries the list, starting row and where it came from. The window checks that
+the catalogue still accepts the source and sends `Action::QueueFrom` with that source
+and the displayed Up next snapshot. `State::send` applies the room's rules first.
+`Transport` passes the action to the controller on an unbounded tokio channel.
 
-Before the click there's often a head start. A row the pointer rests on sends
-`Action::Prefetch`, and the rows on screen go as `Action::Prepare`
-(`apps/featherplay/src/prepare.rs`). The controller then resolves those songs ahead
-(`crates/controller/src/controller/streams.rs`), so a click often finds its stream already
-there and its first 256 KB already in memory. A stream is loaded, preloaded, joined on,
+The controller can resolve upcoming songs ahead of playback
+(`crates/controller/src/controller/streams.rs`). A stream is loaded, preloaded, joined on,
 saved or restored only while the client that issued its URL is on (`YtDlpResolver::usable`).
 When the resolver turns a client off (its `health_epoch` goes up, looked at after each
 refusal, as each resolve ends, and before a kept stream is used), the controller drops every
@@ -57,9 +93,10 @@ The controller (`crates/controller/src/controller.rs`) runs one loop (`Controlle
 waits on a timer tick, the background results (`Msg`), the integrations' commands
 (`UiCommand`), the window's actions (`Action`), the sleep timer's next wake
 (`crates/controller/src/controller/sleep.rs`) while it runs, and a held playlist removal's
-cap, 30 s (`crates/controller/src/controller/playlist_tools.rs`), while one is pending: the
-window flushes it sooner, when its Undo toast goes.
-`Action::Play` becomes `Input::PlayTracks` for the player state machine in
+cap of 30 s (`crates/controller/src/controller/playlist_tools.rs`). The controller checks
+the source again and checks that the edit applies to the queue the window saw.
+`QueueAction::PlayFrom` becomes `Input::PlayTracks` in
+`crates/controller/src/controller/queue.rs` for the state machine in
 `crates/core/src/player.rs`.
 
 The player is pure logic, with no I/O. It answers each input with a list of `Effect`s:
@@ -238,24 +275,12 @@ In order, from the decoded samples to the device:
    (`crates/audio/src/dsp/eq.rs`, `crates/audio/src/dsp/biquad.rs`), the **compressor**
    for "Even out loudness" (`crates/audio/src/dsp/compressor.rs`), the volume, and a safety
    **limiter** (`crates/audio/src/dsp/limiter.rs`) while the equalizer or compressor is on,
-   then **Mono** and the left/right **balance** (Settings > Window > Accessibility;
+   then **Mono** and the left/right **balance** (in Settings,
    `Bus::stereo_step`), which only mix or lower the first two channels, gliding to a change
    over 256 frames; centred and not mono they leave the samples untouched. Every output has a
-   bus, so they reach Play on's speakers too. After it, while the player bar's visualizer draws, the bus writes the mix as mono into the
-   visualizer's tap (`crates/audio/src/scope.rs`: a ring of atomics, the volume taken back
-   out); off, the tap is one relaxed load per block. The window reads the ring through a
-   `Scope` (a lazily initialized FFT into pitch-spaced bands with high-frequency tilt that rise
-   at once and fall slowly, with hanging peak caps and bass energy, or a phase-locked,
-   triangle-downsampled waveform with auto-gain) on a 30 fps clock in
-   `apps/featherplay/src/visualizer.rs`, which runs only while the visualizer is on, there's
-   motion, a song plays and the window shows (and while bars, peak caps, bass glow or the line
-   fade settle to rest on pause), and writes the bars' heights, peak caps and bass
-   energy (left to right from bass to treble) or the line's points into models for
-   `ui/bar_scope.slint`, which draws them as plain rectangles (a path set anew each frame opened
-   a 64 MB GPU heap at 4K) in the bar's own lane beside the moved transport, along the bar's
-   foot in a narrow window, or across immersive mode's band (karaoke's horizon mirrors each
-   band from the centre; `BarScope.place`), never behind a control. How many there are follows
-   the width they draw across (`BarScope.span`).
+   bus, so they reach Play on's speakers too. The optional visualizer tap takes mono
+   samples from the mix into a ring of atomics (`crates/audio/src/scope.rs`). The
+   `Scope` reader can turn those samples into frequency bands or a waveform.
 
 Settings reach the audio thread as atomics. Nothing on that thread waits for a lock (a
 gapless join only tries one), allocates or does I/O.
@@ -285,7 +310,7 @@ on from where it was. It also plays on when the output that reopened is the same
 only the stream failed (cpal reports any error but an xrun as a lost stream), and nothing moved
 to other speakers. The stream's error is logged.
 
-The device list (Settings' Output device, the Play on menu's This PC) comes from
+The Output device list in Settings comes from
 `featherplay_audio::output_devices`: each device's `id`, which the settings keep and
 `set_device` takes, and its `name`, which the rows show. On Windows both are the endpoint's
 name, as before. On Linux (`crates/audio/src/devices/linux.rs`), with a sound server
@@ -306,95 +331,37 @@ After each change the controller sends `UiEvent::Player` with a `PlayerState`. I
 slice of the queue's own entries (`Queue::shared`; the queue copies them before a change
 while a state still holds them): the controller sends the same one again while the queue
 still matches it, so a pause or a seek copies no track, neither do the window's copies of
-the state, and a long queue is held once. The
-`events` callback in `UiLink` posts it to the UI thread with
-`slint::invoke_from_event_loop`. There, `on_event` (`apps/featherplay/src/app.rs`) updates
-the bar, the queue panel, the pages and, through `apps/featherplay/src/bar.rs`, the media
-controls and the tray (`apps/featherplay/src/shell.rs`).
+the state, and a long queue is held once.
 
-The song lists hold no rows of their own. Up next's model (`UpNext`,
-`apps/featherplay/src/queue_panel.rs`) makes each row from those shared tracks as Slint asks
-for it; a page's list (`TrackList`, `apps/featherplay/src/pages/content.rs`, its model
-`pages/list_rows.rs`) makes its rows from its tracks, which it shares with the song menu
-(`song_menu::share`: Liked songs on the Library page and as a playlist hold their songs once).
-Both keep only the covers of the rows on screen and 60 either side, from the rows the list
-says it shows (`ShownRows`, through `apps/featherplay/src/prepare.rs`), so a list of thousands
-scrolled through doesn't keep every cover it passed; 30 s hidden, only the rows on screen keep
-the covers the GPU drew (`memory::let_go_of_kept`).
+The `UiLink::events` callback in `apps/featherplay/src/transport.rs` sends the event on a
+standard channel and wakes Rune. A second channel carries `Post` updates from workers.
+`State::drain` handles up to 64 messages from each channel per poll and requests another
+wake if a batch reaches the limit. The initial poll picks up events that arrived before
+Rune installed the wake callback. `State::event` gives the feature modules their updates
+and refreshes the window's playback snapshot.
 
-The frame lays itself out by the window's width (`apps/featherplay/ui/app.slint`), down to
-480 px: the full sidebar, the icon rail below 1100 px and a drawer from the top bar's menu
-button below 560; Up next as a panel beside the page, or a sheet above the bar where the
-rail, the panel and a page's least width don't fit side by side (under 952 px). The player
-bar gives up its groups in turn below 1000 px (`apps/featherplay/ui/bottom_bar.slint`).
-`apps/featherplay/ui/README.md` has the widths and the rules.
+While an audible track is playing, `State::poll` advances the displayed position from
+the last sample and playback speed. It schedules a wake after 200 ms, or 50 ms for
+lyrics and secondary views. Hiding or minimising the window trims art and asks the
+controller to trim memory. A visible secondary view can still need progress updates.
+Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
+behind pending changes on the actions channel and waits for the controller to finish.
 
-On Windows the window draws its own title bar: the row at its top (`apps/featherplay/ui/top_bar.slint`)
-takes the caption's place. `crates/platform/src/windows/window/title_bar.rs` subclasses the
-window: `WM_NCCALCSIZE` takes the caption out of the frame (the borders, corners, shadow and
-resize edges stay Windows'), and `WM_NCHITTEST` answers with the pure `title_hit`
-(`crates/platform/src/common/window.rs`) from the row's controls, which
-`apps/featherplay/src/title_bar.rs` reads from the window (`AppWindow.caption-hits`): the free
-space is the caption (drag, double-click, the window menu, Aero Snap), the top band resizes, and
-the window buttons are Windows' own buttons to it (Snap layouts on maximise). Their pointer
-messages arrive as non-client ones; the subclass turns them into the hover and press the row
-draws, and the click into the system command. Settings > Window > Title bar switches to Windows'
-caption and back, live.
-
-On Linux the same row is the title bar, but the window has no frame at all: `Frame.bare` sets
-the window's `no-frame`, which Slint's winit backend turns into winit's decorations (off before
-the window is first made, so it never shows the desktop's frame). The platform crate has no
-winit, so the app does the frame's work from the window's winit events:
-`apps/featherplay/src/title_bar/linux.rs` (`Pointer`, which the window's one event filter in
-`wheel.rs` asks first) reads the same `title_hit` and the pure `resize_edge` (a 6 px band
-inside the edges, 16 px corners; `crates/platform/src/common/window.rs`). The free space moves
-the window (`drag_window`), a double-click there maximises or restores it, a right-click opens
-the window menu (`show_window_menu` on Wayland, `_GTK_SHOW_WINDOW_MENU` on X11 through
-`platform::window::window_menu`), the band resizes (`drag_resize_window`, with the resize
-pointer shapes), and the window buttons' hover, press and click are set there (round ones,
-`Theme.caption-w` 36 px slots, 8 px in: `caption-pad`). An X11 window manager that puts a
-title bar above the bare window anyway (its frame more than 4 px taller above the window than
-below it, so an even shadow or border doesn't count; WSLg's Weston does this) turns the row's
-window buttons off for the session (`title_bar::wanted`). The desktop's button
-layout (GNOME's `button-layout`) isn't read: the buttons are always at the right. No rounded
-corners or shadow: those need a transparent window and an input region winit doesn't give.
-
-On Windows 11 (22H2 and later), `apps/featherplay/src/backdrop.rs` sets DWM's Mica or Mica Alt
-backdrop under the main window (`platform::window::backdrop`), falling back to Solid while
-Transparency effects are off or a contrast theme is on. The sign-in window follows that same
-background live; the floating borderless popups (mini player and quick search) follow Mica or
-Mica Alt when picked, and on Solid use Windows' transient Acrylic (`DWMSBT_TRANSIENTWINDOW`)
-while Frosted glass is active so those separate windows blur what sits behind them on the
-desktop. It also keeps `Theme.frosted` (Settings > Window > Frosted glass) and
-`LyricsData.effects` (Settings > Lyrics > Lyrics glow and depth) in sync with GPU drawing and
-Windows' contrast theme. For the cover-following accent
-and Now playing's blurred background, `apps/featherplay/src/follow.rs` extracts a palette on
-tokio's blocking pool (`apps/featherplay/src/follow/colour.rs`) and builds the blurred row bank
-on a persistent worker pool (`apps/featherplay/src/follow/backdrop.rs`, consumed by the
-vendored Skia renderer's changes 24, 25, 32 and 59).
-
-The colour themes (Settings > Window > Theme) live in `apps/featherplay/src/palettes.rs`: each
-built-in palette as a `Def` of `0xRRGGBB` colours, the user's theme files (`.toml` in
-`Paths::themes`, parsed there: read off the UI thread, at start beside the window's making
-(`settings::read_at_start`, waited for before the first frame) and on the blocking pool when
-Settings opens, half a second after the window comes back and on Reload, and read again only
-when a file's change time or size moved; no watcher; regular files up to 64 KB), and the contrast floors both are checked against (`problems`). `apply`
-puts a palette on `Theme.palette` (`ThemePalette` in `ui/theme.slint`) and turns
-`Theme.themed` on: the surface and text tokens read it, the overlays take its `ink` through
-`Theme.over`, and Frosted glass takes its surfaces at the Default's alphas. The Default theme
-has no palette. Settings' row and gallery are `apps/featherplay/src/pages/settings/window.rs`.
-Appearance System hands Slint's palette back to the platform (`Theme.apply`): Slint's winit
-backend sets the process-wide colour scheme from Windows' app mode or, on Linux, from the
-freedesktop portal's `color-scheme` and its changes, and `Theme.dark` flips with it, which starts
-the crossfade (`follow::theme_changed`).
+The queue and browse views use Rune's virtual rows and grids
+(`apps/featherplay/src/queue/panel.rs`, `apps/featherplay/src/browse/rows.rs`). They
+mount visible items and some nearby ones. Mounting a cover subscribes to its URL in
+`apps/featherplay/src/art.rs`. Requests for the same URL can share a load. Unmounting
+the last subscriber cancels a pending request. The in-memory cache tracks decoded bytes
+and entry count separately from the disk cache. `State::update_theme` combines the
+appearance setting, system preference, palette and optional cover accent.
 
 ## Threads and how they talk
 
 | Thread or runtime | Owns | Started in |
 |---|---|---|
-| Main thread (Slint's event loop) | The window, pages, `Ctx`, covers shown, the tray icon, media controls, taskbar buttons, hotkeys, and the windows that exist only while they show: the mini player (placed by `apps/featherplay/src/popup.rs` beside the tray icon's click, or, for a click in the hidden icons' flyout, in the work area's corner at the notification area's end of the taskbar, which `platform::window::taskbar` finds; expanded to its lyrics, it mirrors the main window's `LyricsData` into its own, sharing the line models, and the lyrics' timers serve it as a view on screen: `mini::sync_lyrics`, `mini::progress_changed`), the quick search box (`apps/featherplay/src/quick_search.rs`, centred by the size its window really got) and the desktop lyrics' strip (`apps/featherplay/src/desktop_lyrics.rs`) | `app::run`, `run_window` (`apps/featherplay/src/app.rs`) |
-| `featherplay-controller` | The controller loop: the player, the music API client, the resolver, the audio engine handle, settings, scrobblers | `app::run` |
-| The shared tokio runtime (multi-thread, at most 4 workers, `featherplay-tokio`) | Every async task: the controller (run with `block_on` on its thread), resolves, audio stream downloads, API calls, the UI's page loads (`Ctx::load`), cover fetches, the local API server. Cover decoding and audio chunk writes run on its blocking pool. | `app::run` |
+| Main thread (Rune event loop) | The window, `State`, page views, visible art and desktop callbacks | `apps/featherplay/src/launch.rs`, `apps/featherplay/src/shell.rs` |
+| `featherplay-controller` | The controller loop, player, music API client, resolver, audio engine handle, settings and scrobblers | `apps/featherplay/src/transport.rs` |
+| Shared tokio runtime (up to 4 `featherplay-tokio` workers) | Resolvers, downloads, API calls, page loads, artwork and local API. The controller thread runs its own future with `block_on`. | `Transport::launch` |
 | `featherplay-audio` | The engine: voices, the output device, `AudioEvent`s (invoking the controller's sink directly and sharing `featherplay-tokio` for downloads) | `crates/audio/src/engine.rs` |
 | `featherplay-decode-<n>`, `featherplay-scan-<n>` | One decoder per loaded track; one silence scan per track | `crates/audio/src/voice.rs`, `crates/audio/src/scan.rs` |
 | `featherplay-remote` | While playing on a speaker, in place of the output device: pulls the mix through the master bus in real time for the speaker's stream, only while it listens | `crates/audio/src/remote.rs` |
@@ -403,12 +370,11 @@ the crossfade (`follow::theme_changed`).
 | `featherplay-discord` | Discord's blocking IPC | `crates/controller/src/presence.rs` |
 | `featherplay-proxy` | Asks WinHTTP for a proxy script or auto-detection | `crates/proxy/src/lookups.rs` |
 | `featherplay-log` | Appends log lines to the file | `crates/controller/src/diagnostics.rs` |
-| `featherplay-writes` | The saves nobody waits for (the lyrics' choices, listening stats play lines, the sidebar's records: what was opened and played lately, what was removed from Home's Shortcuts and what the pins name; the session's position every 10 s of playback, the whole session when the queue changed), one after another in the order they were made; started by the first | `crates/controller/src/task.rs` |
-| `featherplay-gpu` (Windows, `gpu` build) | Makes the wgpu instance, adapter, device and queue and warms Skia's D3D12 pipelines off the UI thread ahead of the first frame and on restore after the 30 s release | `vendor/i-slint-renderer-skia/wgpu_30_surface.rs` (`prepare_gpu`, called from `apps/featherplay/src/app.rs` and `apps/featherplay/src/memory.rs`) |
+| `featherplay-writes` | Serialises background saves, including listening stats, settings and session updates | `crates/controller/src/task.rs` |
 | `featherplay-endsession` | A hidden window that hears Windows' end-of-session messages and second launches (to show the window, with `--quick-search` to open the quick search box, or with a join link to look a room up: the room code's number in the message's lParam) | `crates/platform/src/windows/session_end.rs` |
-| ksni's thread (Linux) | The tray icon's StatusNotifierItem and menu on the session bus; their events go to the main thread with `slint::invoke_from_event_loop` | `crates/platform/src/linux/tray.rs` |
+| `featherplay-desktop` (Linux) | Registers the tray and MPRIS, delivers the latest menu and playback state and handles teardown off the window thread | `apps/featherplay/src/desktop/live/native/bus.rs` |
 | global-hotkey's thread (Linux, X11) | The hotkeys' key grabs. global-hotkey takes one event handler per process, so featherplay installs one that looks each press up among the keys registered now (`ROUTES`): the three hotkeys send a `UiCommand`, the quick search's key opens the box | `crates/integrations/src/hotkeys.rs` |
-| `featherplay-signin`, `featherplay-browser-signin`, `featherplay-browser-pipe` | The WebView2 sign-in (Windows), with its own COM apartment and message loop; the browser sign-in and (Windows) its DevTools pipe. The browser sign-in thread starts the browser plainly and waits for the user to close it (15 minutes at most; on Linux until the profile's lock is let go too), then on Windows starts it headless on the same profile with the pipe, and on Linux reads the profile's cookie database from disk | `crates/platform/src/windows/webview.rs`, `apps/featherplay/src/pages/sign_in/browser.rs`, `apps/featherplay/src/pages/sign_in/browser/cdp.rs`, `crates/platform/src/linux/browsers/cookies.rs` |
+| `featherplay-signin`, `featherplay-browser-signin`, `featherplay-browser-pipe` | The WebView2 sign-in (Windows), with its own COM apartment and message loop; the browser sign-in and (Windows) its DevTools pipe. The browser sign-in thread starts the browser plainly and waits for the user to close it (15 minutes at most; on Linux until the profile's lock is let go too), then on Windows starts it headless on the same profile with the pipe, and on Linux reads the profile's cookie database from disk | `crates/platform/src/windows/webview.rs`, `apps/featherplay/src/account/browser.rs`, `apps/featherplay/src/account/browser/cdp.rs`, `crates/platform/src/linux/browsers/cookies.rs` |
 | `featherplay-instance`, `featherplay-session-end`, `featherplay-spawner` (Linux) | The single-instance socket, which a second launch asks to show the window, with `--quick-search` to open the quick search box, or with a join link to look a room up (`join` and the code's number, `common::instance::request`); `SIGTERM` and `SIGHUP`, which close the app as Windows' end of session does; the thread the helpers start on, so the kernel ties them to the app | `crates/platform/src/linux/instance.rs`, `crates/platform/src/linux/session_end.rs`, `crates/platform/src/linux/process.rs` |
 
 There are also short-lived threads, such as opening the log folder and registering the app's
@@ -421,31 +387,28 @@ They talk like this:
 - **Integrations to controller:** `UiCommand`s (`crates/integrations/src/lib.rs`) on another
   unbounded channel (`UiLink::commands`). The media card, taskbar buttons, tray, hotkeys and
   local API all send these. Unbounded means a window procedure or WinRT callback never blocks.
-- **Controller to window:** `UiEvent`s through `UiLink::events`, a closure that calls
-  `slint::invoke_from_event_loop`. It must not block.
+- **Controller to window.** `UiLink::events` queues each `UiEvent` and wakes the window.
+  The callback must return without waiting for a frame.
 - **Background work to controller:** `Msg` on the controller's own channel. Tasks never touch
   the controller's state directly.
 - **Controller to engine:** method calls that send a std channel message to the engine
   thread. Play, pause and volume are atomics the audio thread reads directly.
 - **Engine to controller:** `AudioEvent`s, sent directly into the controller's channel from the engine's sink.
-- **UI loads:** `Ctx::load` runs work on tokio and applies the result back on the UI thread.
-  Nothing on the UI thread blocks on the network.
+- **UI loads.** Workers send owned results through `Post::send`. Only the window thread
+  applies these updates to `State`.
 - **Shared data:** the `Catalog` (`crates/controller/src/catalog.rs`) is the current data
   source (signed-in API, visitor, or fixtures). The UI and the controller both hold it.
-- **The library's writes from the pages:** Save to library and Subscribe
-  (`apps/featherplay/src/saves.rs`) go through `Ctx::load` with the `Catalog`'s source, one
-  write per press: the control switches at once and back on failure. What changed this run
-  is laid over the Library page's and the sidebar's lists as they're fetched, until the
-  service lists it. Copy link (`apps/featherplay/src/share.rs`) builds each kind's link with
-  `featherplay_controller::link::share_link`, the inverse of the link parser.
+- **Library writes.** For example, `toggle_saved` in `apps/featherplay/src/browse/view.rs`
+  passes the album or artist operation to `menus::request`. It guards against repeated
+  clicks while saving and applies the result only to the same page generation.
 
 ## The crates
 
 | Crate | Package | What it does | May depend on |
 |---|---|---|---|
 | `crates/core` | `featherplay-core` | Pure logic: the track model, the queue, the player state machine, scrobble rules, the session cookie rules and `cookie:` header both sign-ins use (`session`), translations (`tr!`) and the matching of the user's languages to the bundled ones (`i18n::best_match`). No I/O. | serde only |
-| `crates/platform` | `featherplay-platform` | Everything that talks to the OS, one module per OS (`windows`, `linux`, `macos`), and which features an OS lacks (`supports`), among them the entry that starts featherplay at sign-in (`autostart`: the HKCU `Run` value, or the XDG autostart file). Phase 2 moved the OS code into it and phase 5 wrote the `linux` module ([Target structure](#phase-2-a-platform-crate)); what Linux lacks, `supports` reports. | core |
-| `crates/proxy` | `featherplay-proxy` | The proxy every HTTP client, yt-dlp and sign-in browser go through (custom proxy from Settings supporting HTTP/HTTPS/SOCKS4/SOCKS5 with live route tracking and `shared_api_client()`, else the environment, else Windows' settings; a proxy with a user name and password is never handed to a sign-in window or browser, so with one those ways refuse and point to pasting, `apps/featherplay/src/pages/sign_in.rs`), DNS redirect checks (`dns.rs`), optional DNS over HTTPS for YouTube hosts (`doh.rs`, "Look up YouTube directly"), and TLS roots with a built-in fallback when a system has no certificate store (`roots.rs`) | platform |
+| `crates/platform` | `featherplay-platform` | Everything that talks to the OS, one module per OS (`windows`, `linux`, `macos`), and which features an OS lacks (`supports`), among them the entry that starts featherplay at sign-in (`autostart`: the HKCU `Run` value, or the XDG autostart file). | core |
+| `crates/proxy` | `featherplay-proxy` | The proxy every HTTP client, yt-dlp and sign-in browser go through (custom proxy from Settings supporting HTTP/HTTPS/SOCKS4/SOCKS5 with live route tracking and `shared_api_client()`, else the environment, else Windows' settings; a proxy with a user name and password is never handed to a sign-in window or browser, so with one those ways refuse and point to pasting, `apps/featherplay/src/account.rs`), DNS redirect checks (`dns.rs`), optional DNS over HTTPS for YouTube hosts (`doh.rs`, "Look up YouTube directly"), and TLS roots with a built-in fallback when a system has no certificate store (`roots.rs`) | platform |
 | `crates/store` | `featherplay-store` | Paths, settings (with the desktop lyrics' table), the saved session, the lyrics chosen per song, the local listening stats record (`stats.rs`), secrets in Credential Manager or the Secret Service, the library and silence caches | core, platform |
 | `crates/ytm` | `featherplay-ytm` | The YouTube Music client over ytmapi-rs: requests (`crates/ytm/src/api.rs`; the sign-in reads music.youtube.com's page only as far as its client version, `crates/ytm/src/api/page.rs`), parsing (`crates/ytm/src/convert.rs`; what a page says about the library, read by icon and endpoint: each song row's library tokens, an album's or playlist's save toggle and audio playlist, an artist's subscribe button, in `convert/library.rs`), the library writes (`save_playlist_to_library`, which saves albums too by their audio playlist, `song_library`, `subscribe`), and the plays reported to the account's history as the web player reports them (`crates/ytm/src/api/plays.rs`; the controller's `controller/history.rs` decides when) | core, proxy |
 | `crates/streams` | `featherplay-streams` | The stream resolver: native step, QuickJS, yt-dlp, the helper downloads | core, proxy, platform |
@@ -455,13 +418,17 @@ They talk like this:
 | `crates/lyrics` | `featherplay-lyrics` | LRC parsing, LRCLIB lookups and its text search ("Choose other lyrics"), lyrics timed by the word from Unison and Lyrictified (TTML and enhanced LRC; off by default), the check that two sources' lines agree (`agree.rs`), the fit of a song's lyrics timing to taps on its lines (`tap.rs`), and optional batched translation and romanization | proxy |
 | `crates/integrations` | `featherplay-integrations` | Hotkeys (the three of Settings and the quick search's), SponsorBlock, Discord, the local API, and Listen together's room protocol and relay socket (`together.rs`, `together/socket.rs`); `UiCommand` and `NowPlaying`, which the platform's tray, media controls and thumb buttons map to and from; the tray's hover text and the track's toast | core, proxy, store, platform |
 | `crates/speakers` | `featherplay-speakers` | Play on speakers: DLNA renderers found by an SSDP search, their device descriptions, SOAP control (AVTransport, RenderingControl, ConnectionManager) and the HTTP stream of the app's mix | nothing of ours |
-| `crates/controller` | `featherplay-controller` | The app's logic that needs no window ([Target structure](#phase-3-a-controller-crate)): the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and row picking (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, Listen together's rooms (`controller/together.rs`), the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics, speakers |
-| `apps/featherplay` | `featherplay` | Everything else: startup, the window, pages (including Listening Stats in `src/pages/stats.rs` and `ui/pages/stats.slint`, and a playlist's Find, sort and selection bar, and an own playlist's Remove with Undo, in `src/pages/playlist/tools.rs`), the window backdrop (`src/backdrop.rs`), cover colour and Now playing's field (`src/follow/`), the UI bridge, the update check's triggers and toasts, sign-in, the perf harness | all of the above, Slint |
+| `crates/controller` | `featherplay-controller` | The app's logic that needs no window: the controller loop (`controller`, with the sleep timer and its fade in `controller/sleep.rs` and undoable playlist removals and queue saving in `controller/playlist_tools.rs`), scrobbling (`scrobbler`), listening stats (`stats.rs`, `stats/import.rs`), playlist reordering and removal (`playlist_edit.rs`), local playlist find, sort and row picking (`playlist_tools.rs`), Discord presence (`presence`), the data source the pages share (`catalog`) and the recorded `fixtures`, diagnostics (the log, `log!`, crash files, Copy diagnostics), link parsing, the search suggestions' pacing, the update check and download, Listen together's rooms (`controller/together.rs`), the detached task helpers, and `Place` (where a pick leads or a queue came from), which the app maps to its pages | core, platform, proxy, store, streams, ytm, audio, integrations, lastfm, listenbrainz, lyrics, speakers |
+| `apps/featherplay` | `featherplay` | The Rune app, desktop integration, account flow, probe and desktop harness | controller, integrations, audio, streams, ytm, lyrics, store, proxy, platform, core |
 
-The rules: library crates never depend on Slint or on the app; the controller crate not on
-winit or `windows` either (only `platform` reaches the OS). `core` depends on nothing of
-ours, and `platform` on `core` only (no winit either). Every crate uses the workspace's
-exact pins and lints (`Cargo.toml`).
+Library crates have no dependency on Rune or the app. The controller stays independent
+of a window. The platform crate depends only on core among the workspace crates.
+`Cargo.toml` defines the workspace pins and lints.
+
+The [light build aliases](CONTRIBUTING.md#building-with-limited-memory-or-disk-space)
+in `.cargo/config.toml` use one build job and disable incremental compilation and debug
+information. They keep the same Rust views and assets. `cargo build-light` builds the
+native player and `cargo test-light` enables the workspace probe tests.
 
 ```
 featherplay (app) ─┬─ controller ─┬─ lastfm ────── proxy, core
@@ -482,29 +449,12 @@ featherplay (app) ─┬─ controller ─┬─ lastfm ────── proxy
                    └─ core
 ```
 
-The vendored crates are `vendor/i-slint-backend-winit` (4 active changes: no SVG renderer; one
-menu-event handler for Slint's menus and the tray's; Windows' animation switch left to the app;
-the whole-window zoom, Slint's scale factor times Settings' Zoom, `apply_zoom` moving the open
-windows), `vendor/i-slint-renderer-skia` (renderer
-changes for the software surface, no SVG renderer, changes 16 and 22 keeping Skia's GPU
-backend out of a build without the GPU renderer, change 29 for the Windows build's `gpu`
-feature (drawing the main window on Direct3D 12 through wgpu, or in software by the setting
-or when the GPU can't make a surface, releasing the GPU surface 30 s after the window hides;
-a window back after that stays DWM-cloaked until its first GPU frame, 250 ms at most:
-`memory::restore_starts`; the mini player, always drawn in software, is cloaked the same way
-while it moves and resizes between compact and its lyrics, until its first frame at the new
-size: `popup::resize_anchored`),
-and changes 46–59 adding a direct DXGI `FLIP_SEQUENTIAL` swapchain with buffer age 2,
-empty-dirty-region frame skipping, cached quarter-res frosted bar backdrop, single-pass cached
-group blur/glow, downscaled `BackdropBlur` and A8 drop shadows, bounded frosted-popover
-opacity layers, idle D3D12 heap compaction (with changes 65 and 67, the frame after it lets
-go of every texture the renderer keeps and moves the covers', so emptied heaps go back), and
-Skia GPU/CPU/shadow/group-blur cache budgets),
+The vendored crates are
 `vendor/opus-decoder` (rustfft in place of a naive DFT),
 `vendor/symphonia-core` (its FFT tables built on first use, not stored in the binary) and
 `vendor/cpal` (its ALSA host opening a PCM it doesn't list, such as a sound-server output by
-name). Each
-`VENDORED.md` lists its changes by number.
+name, stopping WASAPI output wakeups while paused, and sleeping the PulseAudio worker while
+corked). Each `VENDORED.md` lists its changes by number.
 
 ## Where things live
 
@@ -515,59 +465,61 @@ name). Each
 `%LOCALAPPDATA%\featherplay` (cache) on Windows, and on Linux the XDG folders
 `$XDG_CONFIG_HOME/featherplay` and `$XDG_CACHE_HOME/featherplay` (`~/.config`, `~/.cache`).
 `{state}` below, the logs' folder, is `$XDG_STATE_HOME/featherplay` (`~/.local/state`) on
-Linux and the cache folder everywhere else. Nothing is created until something is saved.
+Linux and the cache folder on Windows or with `FEATHERPLAY_HOME`. On macOS, the default
+config, cache and log roots are under `~/Library/Application Support`, `~/Library/Caches`
+and `~/Library/Logs`, each with a `featherplay` subfolder.
+Nothing is created until something is saved.
 A file that's missing or unreadable gives the defaults. Otherwise the settings, and the
 files added in 0.4.0, are read key by key: a value of the wrong type, out of range or from a
 newer version takes that key's default, and the rest are kept. In `settings.toml` that holds
 for every setting and for each key of a table such as `[discord_options]`; the log names the
 keys it dropped. Every save writes a temp file of its own beside the target and renames it
 over (`crates/store/src/atomic.rs`), so two saves at once both land whole; the saves
-that nobody waits for (the lyrics' choices, the sidebar's recent list, the session) run one
+that nobody waits for (such as listening stats and session updates) run one
 after another on `featherplay-writes`, so the newer copy lands last.
 
 | Where | What | Written by |
 |---|---|---|
-| `{config}/settings.toml` | Settings, written by `SettingsFile` on `featherplay-writes` (only the newest of those waiting; sign-in, account switch and sign-out write at once, and the last one at quit); its `[desktop_lyrics]` table holds the strip's switch, size, lock and place, and `[main_window]` where the main window was left (`apps/featherplay/src/window_place.rs` saves it, `crates/controller/src/window_place.rs` decides where it opens) | `crates/store/src/settings.rs`, `crates/store/src/desktop_lyrics.rs`, `crates/store/src/window_place.rs`, `crates/controller/src/controller/session_file.rs` |
+| `{config}/settings.toml` | Settings, written by `SettingsFile` on `featherplay-writes` (only the newest of those waiting; sign-in, account switch and sign-out write at once, and the last one at quit); its `[desktop_lyrics]` table holds the strip's switch, size, lock and place, and `[main_window]` where the main window was left (`apps/featherplay/src/placement.rs` saves it, `crates/controller/src/window_place.rs` decides where it opens) | `crates/store/src/settings.rs`, `crates/store/src/desktop_lyrics.rs`, `crates/store/src/window_place.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/lyrics.json` | The lyrics' timing (an offset, and a speed once synced by tapping: `crates/lyrics/src/tap.rs`) and the lyrics picked, per song (at most 1,000 songs) | `crates/store/src/lyrics_choices.rs` |
-| `{config}/filters.json` | The blocked artists (channel id and name, at most 500), the same for every account on this PC; read leniently, removed when empty, saved on `featherplay-writes`. The rules (`ListenFilters`: main artist only, explicit with Skip explicit songs) are in `crates/core/src/filters.rs`, applied by the player's `passed_over`, the window's `Filtered` global (`apps/featherplay/src/filters.rs`); a guest in a room gets none in the player (`player_filters`), as the room's songs are the host's pick | `crates/store/src/filters.rs`, `crates/controller/src/controller/filters.rs` |
-| `{config}/session.json` | The queue and position, restored paused, with a random `queue_tag`, and the positions of the entries Autoplay added (`continued`, left out when none), so Up next's divider comes back. Written whole only when the queue changed since the last whole save (`Queue::revision`), after a failed write, and at quit (on the controller's thread): the controller copies the session and `SessionFile` writes it on `featherplay-writes`, only the newest of those waiting. 0.7.0 and before read it alone | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
+| `{config}/filters.json` | The blocked artists (channel id and name, at most 500), the same for every account on this PC; read leniently, removed when empty, saved on `featherplay-writes`. The rules (`ListenFilters`: main artist only, explicit with Skip explicit songs) are in `crates/core/src/filters.rs`, applied by the player's `passed_over`, with the window's copy updated by `UiEvent::Filters`; a guest in a room gets none in the player (`player_filters`), as the room's songs are the host's pick | `crates/store/src/filters.rs`, `crates/controller/src/controller/filters.rs` |
+| `{config}/episodes.json` | Up to 256 recent podcast resume positions, keyed by identity and episode. Personal playback updates them and completion clears them. Replacing the login invalidates signed-in bookmarks before saving credentials. The marker `episodes.invalid` protects against interrupted writes. | `crates/core/src/player/episodes.rs`, `crates/store/src/episodes.rs`, `crates/controller/src/controller/session_file.rs` |
+| `{config}/session.json` | The device-wide queue and position, restored paused, with a random `queue_tag`, and the positions of the entries Autoplay added (`continued`, left out when none), so Up next's divider comes back. Written whole only when the queue changed since the last whole save (`Queue::revision`), after a failed write, and at quit (on the controller's thread): the controller copies the session and `SessionFile` writes it on `featherplay-writes`, only the newest of those waiting. 0.7.0 and before read it alone | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/session-position.json` | The index, position, radio, shuffle and repeat (`SessionPosition`) with the `queue_tag` of the `session.json` they belong to: every 10 s of playback with the queue unchanged, only this is copied and written (after each whole save too). Read over `session.json`'s own only when the tags match and the index fits; missing, damaged or stale, it's ignored | `crates/store/src/session.rs`, `crates/controller/src/controller/session_file.rs` |
 | `{config}/scrobble-queue.json`, `{config}/listenbrainz-queue.json` | Scrobbles waiting to be sent | `crates/controller/src/scrobbler.rs` |
-| `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/pages/stats.rs`, `apps/featherplay/ui/pages/stats.slint`) | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |
+| `{config}/stats/` | `plays-YYYY-MM.jsonl`: one JSON line per song heard at least 5 s, appended on `featherplay-writes` when left (and optional one-time ListenBrainz listens brought in); read for the Stats page (`apps/featherplay/src/stats.rs`) | `crates/store/src/stats.rs`, `crates/controller/src/stats.rs`, `crates/controller/src/stats/import.rs` |
 | `{state}/logs/` | One log per run, named by its start (`featherplay-2026-12-18_18-09-42.log`), the last 5 runs kept; a run's file trims itself at 2 MiB to its first 256 KiB and newest 1 MiB; crash files | `crates/controller/src/diagnostics/logfile.rs`, `crates/controller/src/diagnostics/crash.rs` |
-| `{cache}/covers/` | Cover art, an LRU disk cache | `apps/featherplay/src/covers.rs` |
-| `{cache}/library/` | Library lists and the Home feed, per identity (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `subscriptions.json`: the Artists tab since 0.9.1, `artists.json` before it, still read until the first is saved); the sidebar's and Home Shortcuts' records (`recent.json`, `played.json`, `hidden.json`, `pinned.json`) | `crates/store/src/library_cache.rs`, `apps/featherplay/src/sidebar.rs` |
+| `{cache}/covers/` | Cover art, an LRU disk cache | `apps/featherplay/src/art/load/live.rs` |
+| `{cache}/library/` | The catalog revokes the old login's cache access before replacement. Unsaved logins keep library results in memory. Persisted lists and Home feed are keyed by identity (`liked.json`, `songs.json`, `playlists.json`, `albums.json`, `podcasts.json`, `subscriptions.json`: the Artists tab since 0.9.1, `artists.json` before it, still read until the first is saved). | `crates/store/src/library_cache.rs`, `crates/controller/src/catalog.rs` |
 | `{cache}/streams.json` | Resolved streams kept for the next start | `crates/controller/src/controller/streams.rs` |
 | `{cache}/silences.json` | Silences found by skip silence | `crates/store/src/silence_cache.rs` |
 | `{cache}/client-version.txt` | The client version of the last session | `crates/store/src/session.rs` |
-| `{cache}/quick-search.json` | The quick search's last five picks | `apps/featherplay/src/quick_search.rs` |
-| `{cache}/shaders/shaders.dxbc` | Windows, GPU renderer: the shaders FXC compiled for Skia (DXBC), keyed by a hash of their source and options, at most 8 MB; another FXC version starts it over | `crates/platform/src/windows/shader_cache.rs` |
 | `{cache}/sidecars/` | yt-dlp and Deno (`FEATHERPLAY_SIDECARS_DIR` overrides this in every build, release builds included) | `crates/streams/src/sidecars.rs` |
 | `{cache}/resolver/` | The native resolver's `state.json`, preprocessed players (`players/`), and `health.json` (the clients off for SABR-only answers, until when) | `crates/streams/src/native.rs`, `crates/streams/src/health.rs` |
 | `{cache}/yt-dlp-cache/`, `{cache}/deno-dir/` | The helpers' own caches | `crates/streams/src/ytdlp.rs`, `crates/streams/src/sidecars.rs` |
 | `{cache}/tmp/` | Audio being downloaded; stale files cleared at start | `crates/audio/src/tmp.rs` |
 | `{cache}/updates/`, `{cache}/update-check.json` | A downloaded setup (AppImage, package) and the last update check | `crates/controller/src/updates.rs`, `crates/controller/src/updates/install.rs` |
-| `{cache}/webview2/`, `{cache}/signin-*` | The WebView2 sign-in profile; a browser sign-in's temporary profile (on Linux, a Snap's or a Flatpak's is `featherplay-signin-*` in `~/snap/<name>/common` or `~/.var/app/<app id>/cache`, which its sandbox reaches) | `apps/featherplay/src/pages/sign_in.rs`, `apps/featherplay/src/pages/sign_in/browser/profile.rs`, `crates/platform/src/linux/browsers.rs` (`Sandbox::profiles`) |
+| `{cache}/webview2/`, `{cache}/signin-*` | The WebView2 sign-in profile; a browser sign-in's temporary profile (on Linux, a Snap's or a Flatpak's is `featherplay-signin-*` in `~/snap/<name>/common` or `~/.var/app/<app id>/cache`, which its sandbox reaches) | `apps/featherplay/src/account.rs`, `apps/featherplay/src/account/browser/profile.rs`, `crates/platform/src/linux/browsers.rs` (`Sandbox::profiles`) |
 
 Outside these folders, **Start when you sign in** keeps one entry the system runs at
 sign-in (`crates/platform/src/windows/autostart.rs`, `crates/platform/src/linux/autostart.rs`):
 the `featherplay` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (Windows'
 Startup apps turn it off in `...\Explorer\StartupApproved\Run`), or
 `$XDG_CONFIG_HOME/autostart/dev.candygoogy.featherplay.desktop`. Each starts featherplay with
-`--autostart`. Whether it's on is read from there, never kept in the settings, and every
-start repoints an entry left at an old path (`apps/featherplay/src/autostart.rs`).
+`--autostart`. The app reads the entry from the OS. Where registration is allowed,
+`apps/featherplay/src/launch/registration.rs` refreshes an existing entry at startup.
 
 On Linux, **Show in the app menu** (the AppImage only; `crates/platform/src/linux/app_menu.rs`,
-`apps/featherplay/src/pages/settings/app_menu.rs`) writes
+`apps/featherplay/src/preferences/startup_apps.rs`) writes
 `$XDG_DATA_HOME/applications/dev.candygoogy.featherplay.desktop` (the packaged entry with the
 AppImage in `Exec` and `TryExec`, marked `X-featherplay-AppImage=true`) and the icons out of the
 AppImage into `$XDG_DATA_HOME/icons/hicolor`, then runs `update-desktop-database` and `xdg-mime`
 (the `featherplay://` handler) where present; off removes them and featherplay's line in
-`mimeapps.list`. As for the autostart entry, it's read from the files, and every start
-repoints a marked entry at a moved AppImage (`app_menu::refresh_entry`). Another app's entry
-whose `Exec` or `TryExec` names the AppImage (AppImageLauncher, Gear Lever) makes the switch
+`mimeapps.list`. Startup refreshes the marked entry for a moved AppImage when registration
+is allowed. Another app's entry whose `Exec` or `TryExec` names the AppImage
+(AppImageLauncher, Gear Lever) makes the switch
 fixed, and `identity::desktop_entry` gives its name to MPRIS and notifications. The windows
-carry `APP_ID` as their Wayland app ID and X11 class (`slint::set_xdg_app_id` in `app::run`).
+carry `APP_ID` through `rune::set_app_id` in `apps/featherplay/src/launch.rs`.
 
 ### Credentials
 
@@ -602,21 +554,20 @@ catalogue in it, is refused too); an unclear answer keeps the session. A history
 only asks to sign in counts as a refusal too. Writes are never replayed.
 
 Dev builds can read the cookie header from a file named by `FEATHERPLAY_COOKIES_FILE` instead
-(see `apps/featherplay/src/main.rs`).
+(see `crates/controller/src/controller/startup.rs`).
 
 The Last.fm API key and the Discord client ID for official builds are compiled in from
 environment variables (`option_env!` in `crates/controller/src/scrobbler.rs` and
-`crates/controller/src/presence.rs`). A build without them still works: Last.fm accepts a
-user's own API key (Settings > Scrobbling > API settings) and Discord accepts a user's own
-Custom app ID (Settings > Discord).
+`crates/controller/src/presence.rs`). A build without them accepts user credentials
+under "Last.fm API settings" and "Custom app ID" in Settings.
 
 ### Logs and Copy diagnostics
 
 Every `log!` line, and every `log` record from the crates, is redacted and written to
 the run's own file in `{state}/logs/` by the `featherplay-log` thread
-(`crates/controller/src/diagnostics.rs`). A panic leaves a crash file beside it. Settings >
-About's "Copy diagnostics" builds a short report (`crates/controller/src/diagnostics/report.rs`):
-versions, the output device, which services are on, the proxy, the last helper download and
+(`crates/controller/src/diagnostics.rs`). A panic leaves a crash file beside it.
+"Copy diagnostics" in Settings builds a short report (`crates/controller/src/diagnostics/report.rs`).
+It includes versions, the output device, which services are on, the proxy, the last helper download and
 sign-in save errors, and the last few resolver errors. It says whether you're signed in,
 never as whom.
 
@@ -662,9 +613,11 @@ featherplay. Three parts:
   (`state_message`), as the relay measures it. Unplayable songs: the counterpart, then a search, else sit it out; the
   host skips one only when its room says so and more than half of the guests can't play it
   (`skip_unplayable`). After removing someone, the host's view suggests the lock
-  (`suggest_lock`). The room's Up next carries no covers (`room_track`), so a guest playing on
-  alone (the room lost or ended, or not following it) looks the coverless songs up by id, the current one and the
-  next as they come (`together_fill`, `Input::FillDetails`), never while following an open room.
+  (`suggest_lock`). The host shares optional, validated thumbnail URLs for Up next.
+  A guest can show video thumbnails for missing covers from older peers without a catalog
+  lookup. When playing alone, the guest can fill in missing song details by id as before
+  (`together_fill`, `Input::FillDetails`). While connected, local picks and queue edits leave
+  the host's queue intact. The notice opens room details, where leaving is explicit.
   When the host's connection drops, the relay says how long it waits
   (`host_away`'s `grace_ms`, or `host_grace_ms` in a welcome) and the view keeps the moment
   (`host_due`). A connection of its own that drops is tried again quickly for `RECONNECT`
@@ -683,7 +636,7 @@ featherplay. Three parts:
   why it ignored it (not following, sitting out, lost), and a guest's presses. The test `tests/it/together.rs` runs two controllers in one room on a
   stand-in relay (hyper's upgrade and the socket's own frames, `relay_side`, feature
   `test-support`).
-- **Join links** (`apps/featherplay/src/instance.rs`): the Windows installer registers
+- **Join links** (`apps/featherplay/src/launch/arguments.rs`): the Windows installer registers
   `featherplay://` for the user (`[Registry]` in `packaging/windows/featherplay.iss`) and the
   Linux desktop file declares `x-scheme-handler/featherplay`, so a link starts featherplay
   with it as its only argument. A launch with a `featherplay:` argument takes nothing else
@@ -691,32 +644,15 @@ featherplay. Three parts:
   link counts (`RoomCode::from_app_link`). A second launch hands the code to the running
   featherplay as a number below 2^31 (`RoomCode::to_number`, `Ask::Join`): Windows in the show
   message's lParam, Linux and macOS as `join <10 digits>` on the instance socket. Either way
-  the controller gets `TogetherAction::Look`, never a join, so the window asks "Join Ana's
-  room?" first. Scoop's portable copy registers nothing.
-- **The window** (`apps/featherplay/ui/together.slint`, `apps/featherplay/src/together.rs`):
-  the title bar's room pill on every page (`RoomPill`, placed by `TopBar` and drawn by
-  app.slint after Up next, which runs up under the row's right end; the faces alone where the
-  window is narrow; with the system's title bar, as on macOS, Now playing has no such row and
-  no pill), its details (`RoomLayer`: people, who can't hear the song, Copy invite
-  link, the host's switches, Remove, End or Leave), and the dialogs (`RoomDialogs`): the share
-  sheet after Start a room, Join a room's box, and the confirm. `together.rs` fills the
-  `Together` global from `UiEvent::Together` and turns `TogetherNotice` into toasts, the Join
-  box's error or the confirm; the confirm drops further `Ask`s while it's open, so a page
-  opening links in a loop can't stack questions. In a room the tray menu has End the room or
-  Leave the room before Show featherplay (`together::tray_room`, the platform's `RoomMenu`),
-  as the room goes on with the window in the tray. A guest of a room only the host controls
-  loses the bar's Shuffle, Previous, Next and Repeat (`Together.controls-hidden`), and
-  following the host, Up next's Clear (the room sends its queue again); in a lost room they
-  play alone, their controls back and their presses their own (`together_press`, and
-  `together_follow` follows nothing until Rejoin). A guest sitting a song out sees "Sitting
-  this one out" under Now playing's title, when they rejoin ("You'll rejoin at the next song,
-  in 2:31.", counted down once a second from `TogetherView::rejoin_due`, the host's song end
-  as it last said it; without the countdown while the host is paused), and Why?, whose toast
-  says the reason. While the host is away, the details count
-  its wait down ("Waiting for Alex to come back… 1:52"), once a second only while they're
-  open. The pill presses as the Lyrics pill does (0.96, then the release spring). The defaults live in Settings ›
-  Playback › Listen together (the relay's address shows there only when a settings file
-  names another). Snapshots: `listen-*`, `now-playing-listen-guest`.
+  the controller gets `TogetherAction::Look` and the user confirms before joining.
+  Scoop's portable copy registers nothing.
+- **The room page** (`apps/featherplay/src/rooms/page.rs`) opens from the header and
+  displays room details, people and controls. `apps/featherplay/src/rooms.rs` receives
+  `UiEvent::Together`, tracks room membership and checks each action in `rooms::permit`.
+  Even a paused guest shares the host's queue. Picking local music or editing that queue
+  directs a connected guest to room details, where leaving is explicit. Playback
+  controls go through the controller's `together_press` rules. After a lost connection
+  the guest can play locally until reconnecting.
 
 ## The helpers: yt-dlp and Deno
 
@@ -746,7 +682,7 @@ long as the app (`spawn_tied`), because the kernel ties a child to the thread th
 ## Updates and signing
 
 `crates/controller/src/updates.rs` asks GitHub for the latest release (the app's
-`apps/featherplay/src/updates.rs` starts the runs and shows the toasts). It does this at
+`apps/featherplay/src/preferences/update.rs` triggers checks and presents the result). It checks at
 most once a day, at startup, when playback resumes after a check is due, or when you click
 "Check for updates". It keeps the answer in `{cache}/update-check.json`. It also looks for
 an open "Playback broken" issue from a maintainer, to link from the failure toast.
@@ -773,13 +709,13 @@ runs, it would hand over to it and exit). A copy from the `.tar.gz` only announc
 release's page. A copy the `.deb` or `.rpm` installed, which a package manager owns and the
 app can't replace, downloads the newer package of its own format and architecture
 (`install::package_name`) the same way, into `{cache}/updates/`, and offers "Install update"
-(About's banner B10, the toast). That hands the file to the desktop's installer
+in Settings. That hands the file to the desktop's installer
 (`install::open_package`): the default app for its MIME type (`xdg-mime query default`, or
 `gio mime`; an archive manager doesn't count, `install::pick_handler`), opened with `gio
 open` (`xdg-open` without gio), as arguments, never through a shell and never with sudo or
 pkexec. featherplay keeps running; the installer replaces it, and the next start (no longer
 older than the release) deletes the package as it deletes a used setup. With no installer, or
-one that fails, the app's sheet (`ui/package_sheet.slint`) shows `install::install_command`
+one that fails, Settings shows `install::install_command`
 (`sudo apt install` / `sudo dnf install` and the path, quoted for a shell) with Copy. With
 automatic installs off, "Get it" downloads the package in the browser (`Release::get_url`).
 `updates::Kind::Package` is detected by the marker the package puts beside its binary,
@@ -819,22 +755,11 @@ the controller's state.
 
 ## Play on speakers
 
-featherplay plays on DLNA (UPnP AV) renderers on the local network. The window's part is
-the bar's Play on button and its popup (`apps/featherplay/ui/play_on.slint`,
-`apps/featherplay/src/play_on.rs`): the controller takes `Action::Speakers` (`SpeakerAction`:
-start and stop the search, connect, disconnect) and sends `UiEvent::Speakers`
-(`SpeakersState`: the speakers found, whether a search runs, where playback goes,
-`SpeakerOutput`), from which the window fills the popup, the bar's chip and the toasts.
-Speakers are told apart by their device id (`Speaker::id`, the UDN; `SpeakerOutput` carries
-it too), as two can share a name; the name is only shown. The popup's search starts when it
-opens and stops when it closes; only its first search reads as one ("Looking for
-speakers…"), so the re-searches every 10 s keep the last result and its height. A list
-taller than the window scrolls inside the popup, kept 8 px under the window's top. Its Listen together items
-open the share sheet or Join a room (`together.rs`), or the room's details while in one; the
-song menu has Play on… and Listen together… too (the narrow window's only way in), and
-Settings › Sound's Output device menu lists the speakers found after this PC's devices
-(`outputs_changed`). The hints and toasts are the window's own translated texts;
-`LostWhy::message` stays the log's.
+featherplay plays on DLNA (UPnP AV) renderers on the local network.
+The Play on panel (`apps/featherplay/src/controls/panels.rs`) sends `Action::Speakers`
+to start or stop discovery and connect or disconnect a speaker. `UiEvent::Speakers`
+reports search progress, devices and the current output. Two devices can share a name.
+The control uses `Speaker::id` (the UDN) to identify the selected speaker.
 
 - **Finding them** (`crates/speakers/src/ssdp.rs`, `description.rs`): an SSDP `M-SEARCH`
   for `MediaRenderer:1` from a port of its own, answers read for 2.5 s, then each device
@@ -864,7 +789,7 @@ Settings › Sound's Output device menu lists the speakers found after this PC's
   connection go or stopped meanwhile (`Renderer::resume`). While playing on one it asks the
   transport's state every 5 s, and not at all while paused; two unanswered asks, or a stop it didn't send, and playback pauses and
   comes back to the PC (`play_to(None, true)`, which sends `AudioEvent::DeviceLost`), with
-  `SpeakerOutput::Lost` for the window's toast with Resume. A volume set while connecting
+  `SpeakerOutput::Lost` for the window's notice. A volume set while connecting
   wins over the speaker's own once it plays. Playing on the same speaker again waits for the
   last session's `Stop` before the new `SetAVTransportURI`, so the stop can't land after it.
 - **Windows Firewall:** the stream's listener is featherplay's only one off loopback, so
@@ -877,367 +802,31 @@ Settings › Sound's Output device menu lists the speakers found after this PC's
 
 ## Target structure
 
-This part is the plan for phases 2 to 4, and all three are built; phase 5 (the `linux`
-module) and phase 6 (the Linux rigs) came after them (see phase 2's status). The goals are:
-
-- Linux becomes "write one module", not "touch 30 files".
-- The app crate holds the UI and nothing else.
-- No file is so long that it's hard to read.
-
-Phases 2 to 4 don't change what the Windows app does. Behaviour, UI, settings, file formats
-and on-disk locations stay the same. Tests may move with their code, but their assertions
-don't change.
-
-The [decisions](#decisions-for-these-phases) at the end settle the choices these phases need.
+The platform and controller split dates to 0.3.0. These boundaries still guide where
+new code belongs.
 
 ### Phase 2: a platform crate
 
-**Done.** The Windows code is in `crates/platform/src/windows/`, and the workspace builds for
-Linux with `linux/` as stubs (CI's `linux` job). Phase 5 then wrote the `linux` module, one
-area file at a time, with `supports` turning each feature on as it landed; the stubs left are
-for what Linux doesn't have (thumb buttons, the title bar colour, an app registration) or
-doesn't do yet (the system's proxy settings, a private heap per QuickJS run). CI's `linux`
-job runs clippy and the tests on Ubuntu, on x86_64 and aarch64. Phase 6 added the rigs that
-need a desktop session, a sound server or other distributions:
-`.github/workflows/linux-rig.yml`, `linux-rig-sound.yml` and `linux-rig-appimage.yml`, each
-called from `ci.yml`, with their scripts in `scripts/rig/`.
-
-A new crate, `crates/platform` (`featherplay-platform`), holds everything that talks to the
-operating system. It sits low in the graph. It may depend on OS crates and on
-`featherplay-core`, but not on Slint, winit or any other featherplay crate.
-
-```
-crates/platform/src/
-  lib.rs          picks the module with cfg, re-exports its functions and types
-  common/         what an area's versions share: plain types, events, logic with no OS calls
-  windows/        today's code, moved here
-  linux/          stubs in phase 2, the Linux code since phase 5
-```
-
-The rules:
-
-- It exposes plain functions and types. Window functions take the window as a
-  `platform::window::Handle`, an HWND on Windows (decision 2). The Slint side, finding the
-  handle and calling back into the UI, stays in the app's `shell.rs`.
-- A trait only where a test needs a fake. Two such seams exist already and stay where they
-  are: `NativeWindow` in `apps/featherplay/src/app.rs` (the offscreen tests set a stand-in;
-  what it answers, such as the desktop's animation switch that Reduce motion's System
-  follows, is asked through it, so a test runs the same on any machine) and `System` in `crates/proxy/src/lookups.rs` (the proxy tests).
-- No macOS stubs, but the layout leaves room for a `macos/` module.
-- A feature a platform lacks says so: `platform::supports(Feature::TaskbarButtons)` returns
-  false, and its functions return an `Unsupported` error rather than doing nothing silently.
-  The UI can then hide that setting later. Phase 2 only adds the reporting; Windows supports
-  everything it does today.
-- `windows`, `webview2-com`, `tauri-winrt-notification` and `windows-native-keyring-store`
-  move under `[target.'cfg(windows)'.dependencies]` in every crate.
-- CI's `linux` job builds for Linux on every push (since phase 5, clippy and the tests);
-  `scripts/linux-check.sh` runs `cargo check` and clippy for `x86_64-unknown-linux-gnu`
-  before a push.
-
-**What moves.** This list comes from a `git grep` for `windows::`, `webview2_com`,
-`HWND`, `extern "system"`, `creation_flags`, `CREATE_NO_WINDOW`,
-`winit::platform::windows`, `std::os::windows`, `souvlaki`, `tray_icon`,
-`global_hotkey` and `tauri_winrt`. Every file it found is listed here.
-
-| Today | What it does there | Goes to | Stays behind |
-|---|---|---|---|
-| `apps/featherplay/src/native.rs` | Title bar colour, opaque surface, repaint on invalidate, window icon, theme change, minimise and is-minimised, display change, live resize, bring forward, press activation, foreground window, global press hook, client origin, frame insets, taskbar button created, work area, popup border, animation setting, clipboard | `platform::window`, `platform::clipboard` | `chrome.rs`: the theme's `slint::Color`s become the plain `Rgb`, and the icon bytes from the app's build script are passed in. `frame_log.rs`: `FEATHERPLAY_FRAME_LOG`, which the paint watch calls around each paint. |
-| `apps/featherplay/src/app.rs` | `Win32` impl of `NativeWindow`; `run_window` wires the window hooks | Calls `platform::window` | The trait, and the wiring (it's Slint glue) |
-| `apps/featherplay/src/shell.rs` | Finds the HWND through `raw-window-handle`; attaches SMTC, thumb buttons, tray and hotkeys | | All of it, as the Slint side. It hands the platform crate a `window::Handle`. |
-| `apps/featherplay/src/popup.rs`, `apps/featherplay/src/mini.rs` | Mini player window attributes (`winit::platform::windows`), placement by the tray, closing on a press elsewhere | Placement and press watching: `platform::window` | The winit attributes hook, under `cfg(windows)`. It names winit types, not Win32 ones. |
-| `apps/featherplay/src/instance.rs` | One instance per home: named mutex, finding the running copy's window | `platform::instance` | The key for this run's `FEATHERPLAY_HOME`, the log lines and the start sequence |
-| `apps/featherplay/src/endsession.rs` | Hidden window for the end of the session and second launches | `platform::session_end` | |
-| `apps/featherplay/src/identity.rs`, `crates/integrations/src/identity.rs` | AUMID, Start menu shortcut, registry entry, `--unregister` | `platform::identity` | The app's startup call |
-| `apps/featherplay/src/memory.rs` | Private bytes, heap compaction | `platform::memory` | Releasing the renderer's buffers, and the images hidden items still hold (`flush_stale_images` reads every image item's source, `visible: false` ones too), and, 30 s hidden, its GPU surface and the shown page's covers (Slint) |
-| `apps/featherplay/src/diagnostics/clock.rs`, `apps/featherplay/src/diagnostics/system.rs` | Local time (`GetLocalTime`), the Windows version from the registry | `platform::system` | The log and report formatting |
-| `apps/featherplay/src/controller/account.rs` (`open_url`), `apps/featherplay/src/pages/about.rs` (open the log folder) | `ShellExecuteW` | `platform::open` | |
-| `apps/featherplay/src/pages/settings.rs`, `apps/featherplay/src/top_bar.rs` | Title bar recolour, copy the API token, clipboard state | Already go through `native`; they call `platform` instead | |
-| `apps/featherplay/src/pages/sign_in/webview.rs` | WebView2 on its own COM thread | `platform::webview` | The page's strings and the cookie check (`session.rs`) |
-| `apps/featherplay/src/pages/sign_in/frame.rs` | The sign-in frame window; its Win32 subclass | Subclass: `platform::webview` | The Slint frame |
-| `apps/featherplay/src/pages/sign_in/browser/known.rs`, `apps/featherplay/src/pages/sign_in/browser/launch.rs` | Finding Edge, Chrome, Brave and Vivaldi (registry, file associations); starting one with the DevTools pipe in a kill-on-close job | `platform::browsers` | `browser.rs`, `cdp.rs`, `profile.rs`, `session.rs`: no Win32 there, apart from a test helper in `browser.rs` |
-| `apps/featherplay/src/updates/install.rs` | Install location from the uninstall key; starting the setup outside the job | `platform::installer` | Download and signature checks |
-| `apps/featherplay/src/fonts.rs` | Fallback families by Windows name; letting go of the fonts nothing draws with 30 s after the window hides (`let_go`) | The family list: `platform::fonts` | The fontique registration and its file cache (it uses `i_slint_core`), the renderer's typefaces (`release_fonts`) |
-| `apps/featherplay/src/perf.rs` | Process times, system queries, heap walks, window messages | Moves too (decision 3) | |
-| `crates/integrations/src/tray.rs`, `crates/integrations/src/tray_menu.rs`, `crates/integrations/src/icons.rs`, `crates/integrations/build.rs` | Tray icon, hover text, the themed menu, the icon drawings | `platform::tray` | |
-| `crates/integrations/src/smtc.rs` | Media controls through souvlaki | `platform::media_controls` | |
-| `crates/integrations/src/taskbar.rs` | Thumb buttons, taskbar theme | `platform::taskbar` | |
-| `crates/integrations/src/notify.rs` | WinRT toasts | `platform::notify` | |
-| `crates/integrations/src/hotkeys.rs` | Global hotkeys (global-hotkey) | Stays in integrations (decision 4) | |
-| `crates/store/src/secrets.rs` | Credential Manager store, `Local` persistence, 2,560-byte chunks | The store backend and its limits: `platform::credentials` | Keys, chunking, error redaction |
-| `crates/proxy/src/winhttp.rs` | WinHTTP proxy lookup | `platform::proxy` | The `System` trait and lookups in `crates/proxy` |
-| `crates/audio/src/priority.rs` | MMCSS "Pro Audio", decoder and scan priority | `platform::thread` | |
-| `crates/audio/src/tmp.rs`, `crates/audio/src/download.rs` | Is a temp file in use; positioned reads and writes | `platform::files` | |
-| `crates/audio/src/dsp/cost.rs`, `crates/audio/src/stream_tests.rs` (tests only) | Thread CPU time | `platform::thread` (a test helper) | |
-| `crates/streams/src/sidecars.rs` | No console window for helpers | `platform::process` | The pins (decision 5) |
-| `crates/streams/src/native.rs` | Kill-on-close job for the preprocessor | `platform::process` | |
-| `crates/streams/src/js.rs` | A private Windows heap for each QuickJS run | `platform::heap` (create, alloc, free, destroy) | The rquickjs `Allocator` impl |
-| `apps/featherplay/tests/app/support.rs`, `apps/featherplay/tests/app/memory.rs`, `apps/featherplay/tests/app/smoothness.rs` | Hand-declared kernel32 calls | `platform::thread` and `platform::memory` | |
-
-**What stays in `crates/integrations`.** Discord (`crates/integrations/src/discord.rs`),
-SponsorBlock (`crates/integrations/src/sponsorblock.rs`) and the local API with Amuse
-(`crates/integrations/src/local_api/`). These are services, not OS
-features. `UiCommand` and `NowPlaying` stay there too. The platform crate can't use them,
-because it sits below integrations. So the tray, the media controls and the thumb buttons
-report their own small events (play/pause, next, previous, show, quit, a menu choice). The
-app maps those to `UiCommand`, as `shell.rs` already does for the tray's events.
-
-**Done when:**
-
-- Outside `crates/platform/src/windows/` and `vendor/`, nothing names `windows::`,
-  `webview2_com` or a Win32 type.
-- The Linux check job passes with stubs.
-- Tests, snapshots, exe size and perf timings match the baseline.
+`crates/platform/src/lib.rs` selects `windows/`, `linux/` or `macos/` at compile time
+and re-exports a common interface. Shared types and logic belong in `common/`.
+`platform::supports(Feature)` describes availability. Keep OS-specific services here
+and attach them to Rune windows in the app. Cross-platform hotkey routing stays in
+`crates/integrations`. Keep helper pins in `crates/streams/src/sidecars.rs`, which
+the workflows and site build also read.
 
 ### Phase 3: a controller crate
 
-**Done**, in two steps (3a and 3b, at the end of this section). The plan as it was:
-
-A new crate, `crates/controller` (`featherplay-controller`), holds the app's logic that
-doesn't need a window. It must not depend on Slint, winit or `windows`. The app crate keeps
-pages, the UI bridge, windows and startup.
-
-**What moves**, about 14,500 of the app crate's 44,000 lines:
-
-| Module | Notes |
-|---|---|
-| `apps/featherplay/src/controller.rs` and all of `apps/featherplay/src/controller/` (`account`, `local_api`, `notice`, `queue`, `reconnect`, `silences`, `song_versions`, `streams`) | The loop, its actions and effects, stream preparation and resolves ahead |
-| `apps/featherplay/src/scrobbler.rs` | Last.fm and ListenBrainz |
-| `apps/featherplay/src/presence.rs` | Discord presence and its thread |
-| `apps/featherplay/src/catalog.rs` | The data source the UI and controller share |
-| `apps/featherplay/src/link.rs` | Link parsing. `search_page`, which returns a UI `Page`, stays in the app. |
-| `apps/featherplay/src/updates.rs` (the check: `Release`, `Stamp`, `Remote`, `Status`, `help`, the runner's network part) and `apps/featherplay/src/updates/install.rs` (download and verify) | The triggers and the banner and toast (`arm`, `page_settled`, `maybe_run`, `show`, `restart`, the snapshot helpers) stay in the app. |
-| `apps/featherplay/src/suggest.rs` (`Suggester`, `Next`, `Pick`, `pick_of`) | The pacing and cache of search suggestions. The Slint models and timer stay. |
-| `apps/featherplay/src/diagnostics.rs` and `apps/featherplay/src/diagnostics/` | Moves too (decision 6) |
-
-**What must be cut.** These are the ties those modules have today to the app, Slint or Win32.
-Files in this table are under `apps/featherplay/src/`.
-
-| Tie | Where | Plan |
-|---|---|---|
-| `crate::app::spawn_detached`, `crate::app::blocking_detached` | `controller.rs`, most of `controller/`, `scrobbler.rs`, `updates.rs` | Plain tokio helpers. They move to the controller crate and the app imports them. |
-| `crate::pages::sign_in::sweep_browser_profiles` | `controller.rs` (startup) | The app calls it before starting the controller. Or it moves with `browser/profile.rs`, which has no UI. |
-| `crate::router::Page` | `controller/queue.rs` (`PlayingFrom::page`), `link.rs` | A plain enum in the controller crate (album, playlist, artist and so on), which the app maps to `Page`. `Page::kind` returns a Slint type, so `Page` can't move as it is. |
-| `crate::perf::fixtures`, `crate::perf::fixture_stream` | `controller.rs`, `controller/streams.rs` | A field in `Options`, set by the app when the harness runs |
-| `crate::diagnostics::*` (`helpers_failed`, `resolve_failed`, `set_tool_versions`, `report`, `sign_in_kept`) | `controller.rs`, `controller/account.rs` | Move with diagnostics (decision 6) |
-| `crate::fixtures::Fixtures` | `catalog.rs` (`Source::Fixtures`) | Moves with the catalog (decision 7) |
-| `crate::updates` (`Help`, `Release`, `help`) | `controller.rs`, `controller/notice.rs` | Move with the update check |
-| `windows::` in `open_url` | `controller/account.rs` | Gone after phase 2 (`platform::open`) |
-| `slint::invoke_from_event_loop` | `updates.rs` (`changed_elsewhere`) | A callback the app gives the update runner |
-| The `log!` macro | everywhere | The `log` crate's macros, which already reach the log file through `Facade`, or a `log!` exported by the controller crate |
-
-**Built: step 3a, the lower layer.** `crates/controller` exists, with no Slint, winit or
-`windows` in its tree (`windows` comes only through `featherplay-platform`'s Windows
-dependencies). In it so far: `task` (`spawn_detached`, `blocking_detached`; the app reaches
-them as `crate::task`), `diagnostics` with `uptime` and the `log!` macro (the app takes it in
-with `#[macro_use]` and re-exports `diagnostics`), `link` (`search_page` stays in the app's
-`link.rs`), `suggest` (the Slint rows and the timer stay in the app's `suggest.rs`), and
-`updates` with `install` (the app's `updates.rs` keeps the triggers, toasts, "Restart to
-update" and the snapshot states, re-exports the check, and gives the runs their redraw of
-About through `updates::on_change`). The plain enum is `place::Place` (`Album`, `Playlist`,
-`Artist`, `History`), which the app turns into its `Page` (`From<Place> for Page`); search
-suggestions' picks use it now, and `PlayingFrom::page` can take it when the queue moves. The
-offline update tests and their fixtures are in `crates/controller/tests/`; the release keys
-stay in `apps/featherplay/keys/`, where the signing scripts read them.
-
-**Built: step 3b, the controller.** On top of 3a: `controller` (the loop and all of
-`controller/`), `scrobbler`, `presence`, `catalog` and `fixtures`, with the demo set's files
-(`crates/controller/fixtures/demo`). The ties were cut this way:
-
-- `PlayingFrom::page` is a `Place`; the Up next panel maps it to a `Page` to open it.
-- The app sweeps the browser sign-in's leftover profiles (`sweep_browser_profiles`) just
-  before it starts the controller's thread, instead of the controller during its start.
-- The performance harness sets `Options::fixture_stream` (its local file for every song;
-  set, the controller reads no account, fetches no helpers and resolves nothing) and
-  lengthens the fixtures' lists through `Fixtures::lengthened_by`. The controller crate has
-  no harness feature; a build without the harness leaves both unset.
-- The `dev-cookies-file` feature is the controller crate's too; the app's turns it on.
-- The Last.fm keys and the Discord client ID are still `option_env!` at compile time, now
-  in the controller crate: cargo gives every crate the same environment.
-
-The app keeps the name `crate::controller` for the interface (a re-export, as every page
-imports from it) and reaches the rest of the crate by its own name
-(`featherplay_controller::catalog`, `::diagnostics`, `::task` and so on). Scrobbling's and
-presence's internals are the crate's own; only `build_keys` and Discord's `Status` are
-public. The controller's tests, and the queue tests that need no window (`playing_from`,
-`song_menu_queue`), run in `cargo nextest run -p featherplay-controller`.
-
-The numbers: the app crate's `src/` went from 39,841 lines before phase 3 to 26,218 (35,525
-after 3a); the controller crate has 13,857 lines in `src/` and 15,035 with its tests.
-
-**The interface.** `UiLink` (`crates/controller/src/controller.rs`):
-
-- **In:** `Action` (the window) and `UiCommand` (integrations and the local API), each on an
-  unbounded channel; `Options` at start.
-- **Out:** one `Fn(UiEvent) + Send` callback. `UiEvent::Player(PlayerState)` is the state,
-  and the other variants are notices (account changes, toasts, errors, the update banner,
-  Discord and local API status, silence marks). The app's callback posts them to the event
-  loop. A test's callback can collect them.
-- **Shared:** the `Catalog`.
-
-**Done when:**
-
-- The controller's tests run without creating a window.
-- The app crate has lost roughly a third of its Rust.
+`UiLink` is the boundary between the controller and its caller. The caller supplies
+channels for actions and commands, a callback for events and a shared catalogue.
+Tests can drive that interface without a window. Diagnostics, fixtures and the update
+checker live with the controller. The app supplies the triggers, user-facing status
+and the optional test stream.
 
 ### Phase 4: smaller files
 
-**Done.** Each file in the table below is now a parent file plus a folder of the same name
-(`native.rs` and `native/`), split along the lines proposed, with its tests beside the code
-they test or in a `tests.rs` of their own. Code moved verbatim; public paths stay the same
-through re-exports, so no caller changed. Where the split went further than proposed:
-`ytm/src/api/http.rs` (the HTTP client) and `controller/src/updates/stamp.rs` (the check's
-stamp), each to bring its parent under 1,000 lines. `parts.slint`, `settings.slint`,
-`home.slint` and `content.slint` re-export what moved out of them, so no `import` changed.
+Keep feature code beside its parent module. For example, `browse.rs` delegates
+catalogue reads to `browse/data.rs` and row construction to `browse/rows.rs`. Keep the
+core playback state machine together in `crates/core/src/player.rs`.
 
-**Over 1,000 lines now** (counted on main, the tests inside a file included). The test
-files and `player.rs` stay on purpose; the others passed 1,000 after phase 4, and the last
-column gives the split that would help:
-
-| File | Lines | Why, or the split that would help |
-|---|---|---|
-| `apps/featherplay/src/follow/backdrop.rs` | 1,963 | The field blur/tone maths apart from row-bank baking, worker pool and tests |
-| `apps/featherplay/src/covers.rs` | 1,944 | The disk cache and decode pipeline apart from the GPU/memory eviction and tests |
-| `apps/featherplay/src/pages/settings/search.rs` | 1,892 | `table()`, the settings' row table, to `search/table.rs`, and the tests to `search/tests.rs` |
-| `crates/proxy/src/lib.rs` | 1,732 | Custom proxy validation/redaction and tests apart from client building |
-| `apps/featherplay/src/lyrics.rs` | 1,697 | View updates, word-timing and instrumental-break state apart from tests |
-| `crates/core/src/player.rs` | 1,696 | One state machine reads best in one place (decision 9) |
-| `crates/streams/src/native/request.rs` | 1,692 | Request building, direct JSON parser and property tests |
-| `crates/ytm/tests/it/convert.rs` | 1,624 | Test file (decision 8) |
-| `crates/streams/src/chain/tests.rs` | 1,561 | Test file (decision 8): `chain.rs`'s tests, moved out whole |
-| `apps/featherplay/ui/bottom_bar.slint` | 1,556 | The volume's pieces (`VolumeSlider`, `VolumeRow`, `VolumeButton`, `VolumeLayer`) and the speed's (`SpeedPill`, `SpeedLayer`) to files of their own |
-| `apps/featherplay/src/snapshot.rs` | 1,543 | The tests' offscreen `Scene` apart from the `--snapshot` command (`run`, `render`); `snapshot/table.rs` already holds the page list |
-| `apps/featherplay/ui/pages/now_playing.slint` | 1,524 | The side-by-side layout and lyrics header apart from the cover and wash pieces |
-| `crates/core/tests/it/player.rs` | 1,501 | Test file (decision 8) |
-| `apps/featherplay/ui/pages/lyrics.slint` | 1,496 | Line/word rendering and glow/depth layers apart from the full-view header and menus |
-| `apps/featherplay/ui/app.slint` | 1,481 | Main window shell, overlays and dialogs |
-| `apps/featherplay/src/app.rs` | 1,472 | `Ctx` and its load helpers apart from `run`, `run_window` and `on_event`; not an obvious line |
-| `crates/platform/src/windows/window.rs` | 1,439 | The tests to `window/tests.rs` |
-| `apps/featherplay/src/lyrics/lookup.rs` | 1,410 | The provider race and fallback logic apart from its tests |
-| `apps/featherplay/src/follow.rs` | 1,333 | The tests to `follow/tests.rs` |
-| `crates/streams/src/chain.rs` | 1,277 | Ad-gate, bot-check and client-retry state apart from `Chain::run` |
-| `apps/featherplay/ui/pages/home/hero.slint` | 1,262 | Hero card apart from the band field and narrow-width layout |
-| `apps/featherplay/ui/pages/settings/rows.slint` | 1,229 | `Segmented`, `Switch`, `Field` and `Dropdown` controls apart from row wrappers |
-| `apps/featherplay/src/sidebar.rs` | 1,229 | Persistence records (`recent`, `played`, `hidden`, `pinned`) apart from UI syncing and tests |
-| `apps/featherplay/src/pages/stats.rs` | 1,195 | Formatting/chart builders apart from page callbacks and tests |
-| `apps/featherplay/src/pages/content.rs` | 1,188 | Track-list model updates and cover release apart from tests |
-| `apps/featherplay/src/pages/settings.rs` | 1,188 | Section bindings apart from shell/page wiring |
-| `crates/store/tests/it/store.rs` | 1,172 | Test file (decision 8); its per-key tests are two tables now |
-| `apps/featherplay/src/quick_search.rs` | 1,162 | The tests can move out to `quick_search/tests.rs` |
-| `crates/streams/src/js.rs` | 1,128 | Bytecode cache and QuickJS runner apart from tests |
-| `crates/streams/src/native.rs` | 1,123 | The resolver's health/cache helpers apart from request building and tests |
-| `apps/featherplay/ui/pages/home.slint` | 1,119 | Shortcuts grid apart from the shelves |
-| `crates/ytm/src/api.rs` | 1,102 | Raw InnerTube query types apart from `YtMusic` methods |
-| `crates/controller/src/updates/install.rs` | 1,034 | The tests to `updates/install/tests.rs` |
-| `crates/store/src/settings.rs` | 1,020 | Barely over; setting enums and lenient deserialisation can split if it grows |
-| `crates/audio/src/voice/source.rs` | 1,012 | Barely over; tests can move out if it grows |
-| `crates/controller/src/presence.rs` | 1,006 | Discord presence formatting and custom app ID handling apart from tests |
-| `crates/controller/src/scrobbler.rs` | 1,000 | Barely over; Last.fm and ListenBrainz workers can split if it grows |
-
-**Duplicates** (`cargo tree -d`, normal dependencies, Windows x64, checked for 0.4.1). The
-workspace's unused `symphonia = "=0.6.1"` entry is gone (the audio crate pins 0.5.5, rodio's
-version). Every other duplicate comes from a crate we don't own, and none can go with a
-lock-file change alone. The newest copies are `windows-sys` 0.61, `itertools` 0.15 and
-`syn` 3 (Slint's compiler, at build time), `hashbrown` 0.17 (fontique, parley, indexmap) and
-`miniz_oxide` 0.9 (flate2). `muda` 0.19 and `keyboard-types` 0.7 went on 2026-11-20: Slint's winit backend takes
-tray-icon's muda 0.21 (vendored then, upstream since Slint 1.19). The older
-ones:
-
-| Older copy | Pulled in by | To remove it |
-|---|---|---|
-| `windows` 0.44 | souvlaki 0.8.3 | Gone in phase 5: souvlaki 0.9.3, on `windows` 0.62 like the rest |
-| `windows-sys` 0.59 | global-hotkey 0.10 (the latest, as 0.9 was) | upstream |
-| `windows-sys` 0.52 | winit 0.30, glutin | upstream |
-| `getrandom` 0.2 | uuid 0.8 in discord-rich-presence 1.1.0 (the latest) | upstream |
-| `bitflags` 1 | symphonia-core 0.5 | upstream |
-| `itertools` 0.14 | ytmapi-rs 0.3.3 | upstream |
-| `hashbrown` 0.14, 0.16 | rowan, clru (Slint) | upstream |
-| `smol_str` 0.2, `syn` 2 | winit; proc macros (build time) | upstream |
-| `miniz_oxide` 0.8 | png 0.18 (image, tiny-skia) | upstream |
-
-Phase 5 took souvlaki 0.9.3 for the Windows media card: the same SMTC calls on `windows`
-0.62, so `windows` 0.44 left the tree. It stays Windows only: its MPRIS backends poll every
-10 ms, so Linux serves MPRIS itself over zbus (`platform::media_controls`). global-hotkey went
-to 0.10 in phase 5 for its X11 key fixes; 0.10 still pulls `windows-sys` 0.59.
-
-The plan as it was:
-
-These source files were over 1,000 lines. The count leaves out `vendor/`, `spikes/`,
-`target/` and the test folders, and includes the tests inside `src/` files. Where a file's
-tests start late, the code part is smaller than the total.
-
-| File | Lines (code before tests) | Proposed split |
-|---|---|---|
-| `apps/featherplay/ui/pages/settings.slint` | 2,849 | One component per section (playback, sound, lyrics, scrobbling, Discord, local API, window, account) in `ui/pages/settings/`; the shared rows and dialogs in their own file |
-| `crates/streams/src/native.rs` | 2,766 (1,570) | `native/` with the resolver and its health; the embed page and `state.json`; request bodies and the answer's parsing; the players' cache and the preprocessing child |
-| `crates/ytm/src/convert.rs` | 2,681 (2,620) | One file per section it already has: lyrics, search, playlists and library, album and artist, radio, account, Home, Explore, history |
-| `crates/streams/src/chain.rs` | 1,910 (817) | The code is under 1,000. Move the tests to `chain/tests.rs`. |
-| `apps/featherplay/src/pages/settings.rs` | 1,818 (1,595) | One module per section, matching the Slint split |
-| `apps/featherplay/src/perf.rs` | 1,784 | Moves too (decision 3) |
-| `crates/controller/src/controller/streams.rs` | 1,776 (1,093) | The resolve-ahead queue (hints, page slots) apart from the saved streams; tests beside each |
-| `apps/featherplay/src/pages/home.rs` | 1,693 (1,155) | The feed and its paging and disk cache; the hero and its wash; the shelf layout (`arrange`) |
-| `crates/ytm/src/api.rs` | 1,674 (1,311) | The `YtMusic` methods apart from the raw query types and the guest token |
-| `crates/audio/src/voice.rs` | 1,627 (1,144) | The ring and its seqlock; the decoder thread; `RingSource` and its gains |
-| `crates/controller/src/controller.rs` | 1,596 | The interface types (`Action`, `UiEvent`, `PlayerState`, `UiLink`); startup; effects; messages |
-| `crates/audio/src/stream_tests.rs` | 1,552 (all tests) | By area: start, seek, crossfade, devices |
-| `apps/featherplay/src/updates.rs` | 1,521 (1,414) | Splits in phase 3 (check versus UI) |
-| `apps/featherplay/ui/parts.slint` | 1,517 | Rows, cards, covers, buttons and text styles in separate files |
-| `crates/core/src/player.rs` | 1,386 | Stays (decision 9) |
-| `crates/controller/src/controller/account.rs` | 1,354 (1,044) | Sign-in and identity apart from settings changes |
-| `apps/featherplay/src/snapshot.rs` | 1,297 | The page table apart from the offscreen run |
-| `crates/streams/src/ytdlp.rs` | 1,285 (747) | Under 1,000 without its tests: tests to their own file |
-| `apps/featherplay/src/lyrics.rs` | 1,285 (1,006) | Fetching and caching apart from the view |
-| `crates/audio/src/engine.rs` | 1,226 (1,174) | The public `AudioEngine` handle apart from the engine thread |
-| `apps/featherplay/src/pages/sign_in/webview.rs` | 1,215 (886) | Moves to the platform crate in phase 2; tests to their own file |
-| `apps/featherplay/src/pages/sign_in/browser.rs` | 1,212 (574) | Tests to their own file |
-| `apps/featherplay/src/native.rs` | 1,164 | Splits as it moves into `platform::window` and `platform::clipboard` |
-| `crates/streams/src/sidecars.rs` | 1,152 (820) | Tests to their own file |
-| `apps/featherplay/ui/pages/home.slint` | 1,121 | The hero apart from the shelves |
-| `apps/featherplay/ui/pages/content.slint` | 1,022 | Look again after the other splits |
-| `apps/featherplay/src/covers.rs` | 1,021 (913) | Under 1,000 without its tests |
-
-Three integration test files are over 1,000 lines too: `crates/core/tests/it/player.rs`,
-`crates/ytm/tests/it/convert.rs` and `crates/store/tests/it/store.rs`. They can split by
-area into modules of the same test program (decision 8: they stay).
-
-**The perf harness.** `apps/featherplay/src/perf.rs` builds only with the `perf-harness`
-feature. It reaches into the app from several places in `apps/featherplay/src/` (`app.rs`,
-`covers.rs`, `suggest.rs`, `busy.rs`, `fixtures.rs`, `native.rs`, `controller.rs`,
-`controller/streams.rs`). The plan
-is a `perf/` module folder behind the same feature: the script runner, the measurements, and
-the hooks. Its Win32 calls move to the platform crate.
-
-**Duplicates.** Run `cargo tree -d` and remove duplicate dependency versions where that's
-safe. The lock file has two versions of `windows`, for example. Any file left over 1,000
-lines gets listed here, with the reason.
-
-### Decisions for these phases
-
-These were open questions in the first draft. Each has a default now; say so if one should change.
-
-1. **Translations in the platform crate.** It depends on `featherplay-core` and uses `tr!`.
-   Core is pure logic with serde only, so this keeps the plumbing small.
-2. **The window handle type.** `platform::window::Handle`, a small `Copy` type each OS
-   module defines: on Windows it holds the HWND, on Linux the X11 window id or the Wayland
-   surface. It's built in one place, `Handle::from_raw` from Slint's `raw-window-handle`,
-   which the app's `shell::handle` (and `shell::when_handle`, for windows made later) calls;
-   a raw handle of another kind gives none. Outside the platform crate it's opaque but for
-   `Debug`, which prints the HWND in hex as the log has always shown it. Every window
-   function, the media controls, the thumb buttons, the sign-in page's frame and the window
-   in front (`window::Foreground`) take or give it; the Windows module unwraps it to an
-   `HWND` inside.
-3. **The perf harness's Win32 calls** (and the hand-declared kernel32 calls in
-   `apps/featherplay/tests/app/`) move to the platform crate, behind a `perf` feature where
-   only the harness needs them. No named exceptions to "nothing outside platform names Win32".
-4. **Hotkeys** stay in `crates/integrations`: `global-hotkey` is cross-platform and the file
-   has no Win32 code. A Wayland portal version, if it ever comes, goes in the platform crate.
-5. **Helper pins** stay in `crates/streams/src/sidecars.rs`, one table per
-   `cfg(target_os, target_arch)`, because two workflows and the site's build read that file.
-   Only the process handling moves.
-6. **Diagnostics** (the log, the report, redaction) move into the controller crate. The app
-   already depends on it, so `log!` stays usable everywhere above it.
-7. **Fixtures** move with the catalog into the controller crate. The perf harness's hooks in
-   them become a callback the app sets, so the controller crate never sees the harness.
-8. **Long test files** stay as they are. They don't affect how the app reads.
-9. **`crates/core/src/player.rs`** stays one file: one state machine reads best in one place.
-10. **Unsupported reporting.** One `Feature` enum and `platform::supports(Feature)`, so every
-    platform's gaps are listed in one place.
+The Linux implementation and its [desktop, sound and packaging checks](RELEASING.md#2-run-the-checks)
+followed in phases 5 and 6.

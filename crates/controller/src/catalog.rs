@@ -5,11 +5,13 @@
 //! Every call goes out once; nothing here retries or loops.
 
 use std::ops::ControlFlow;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use featherplay_core::model::{AlbumId, ArtistId, LikeStatus, PlaylistId, Track, TrackId};
-use featherplay_core::sync::RwLockExt;
-use featherplay_ytm::convert::bare_playlist_id;
+use featherplay_core::sync::{LockExt, RwLockExt};
+use featherplay_store::LibraryCache;
+use featherplay_ytm::api::LibraryRead;
+use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
 use featherplay_ytm::{
     AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, BrowseRef,
     Charts, EntryId, HistoryDay, HomeFeed, HomeShelf, MoodPage, MoodSection, Playlist,
@@ -123,50 +125,62 @@ impl Source {
         }
     }
 
-    pub async fn library_playlists(&self) -> Result<Vec<PlaylistSummary>, ApiError> {
+    pub async fn library_playlists(&self) -> Result<LibraryRead<Vec<PlaylistSummary>>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.library_playlists().await,
-            Source::Fixtures(f) => f.library_playlists(),
+            Source::Fixtures(f) => f.library_playlists().map(LibraryRead::complete),
         }
     }
 
-    pub async fn liked_songs(&self) -> Result<Vec<Track>, ApiError> {
+    /// Keep the automatic feeds the account offers first, then its shows in service order.
+    pub async fn library_podcasts(&self) -> Result<LibraryRead<Vec<PlaylistSummary>>, ApiError> {
+        let mut read = match self {
+            Source::SignedOut(_) => return Err(ApiError::SignInRequired),
+            Source::Unreachable => return Err(unreachable()),
+            Source::Live(api) => api.library_podcasts().await?,
+            Source::Fixtures(f) => LibraryRead::complete(f.library_podcasts()?),
+        };
+        order_podcasts(&mut read.rows);
+        Ok(read)
+    }
+
+    pub async fn liked_songs(&self) -> Result<LibraryRead<Vec<Track>>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.liked_songs().await,
-            Source::Fixtures(f) => f.liked_songs(),
+            Source::Fixtures(f) => f.liked_songs().map(LibraryRead::complete),
         }
     }
 
-    pub async fn library_albums(&self) -> Result<Vec<AlbumSummary>, ApiError> {
+    pub async fn library_albums(&self) -> Result<LibraryRead<Vec<AlbumSummary>>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.library_albums().await,
-            Source::Fixtures(f) => f.library_albums(),
+            Source::Fixtures(f) => f.library_albums().map(LibraryRead::complete),
         }
     }
 
     /// The library's artists: the ones the account subscribes to.
-    pub async fn library_artists(&self) -> Result<Vec<ArtistSummary>, ApiError> {
+    pub async fn library_artists(&self) -> Result<LibraryRead<Vec<ArtistSummary>>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.library_subscriptions().await,
-            Source::Fixtures(f) => f.library_artists(),
+            Source::Fixtures(f) => f.library_artists().map(LibraryRead::complete),
         }
     }
 
     /// The songs saved to the library (its Songs list).
-    pub async fn library_songs(&self) -> Result<Vec<Track>, ApiError> {
+    pub async fn library_songs(&self) -> Result<LibraryRead<Vec<Track>>, ApiError> {
         match self {
             Source::SignedOut(_) => Err(ApiError::SignInRequired),
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) => api.library_songs().await,
-            Source::Fixtures(f) => f.library_songs(),
+            Source::Fixtures(f) => f.library_songs().map(LibraryRead::complete),
         }
     }
 
@@ -294,6 +308,7 @@ impl Source {
         match self {
             Source::Unreachable => Err(unreachable()),
             Source::Live(api) | Source::SignedOut(api) => api.playlist_radio(id).await,
+            Source::Fixtures(_) if podcast_playlist(&id.0) => Ok(Vec::new()),
             Source::Fixtures(f) => f.radio(),
         }
     }
@@ -432,6 +447,17 @@ impl Source {
 /// The playlist the fixtures say they made (`Source::create_playlist`).
 const CREATED_FIXTURE: &str = "PLfixturecreated";
 
+fn order_podcasts(rows: &mut Vec<PlaylistSummary>) {
+    // A continuation can repeat a show from anywhere on an earlier page.
+    let mut seen = std::collections::HashSet::with_capacity(rows.len());
+    rows.retain(|row| seen.insert(row.id.clone()));
+    rows.sort_by_key(|row| match row.id.0.as_str() {
+        "RDPN" => 0,
+        "SE" => 1,
+        _ => 2,
+    });
+}
+
 /// What every call says while the stored session can't connect.
 fn unreachable() -> ApiError {
     ApiError::Network("the stored session couldn't connect yet".into())
@@ -440,11 +466,43 @@ fn unreachable() -> ApiError {
 /// A playlist removal's id, its playlist's bare id and the entries it takes out.
 type Removal = (u64, String, Vec<EntryId>);
 
+#[derive(Default)]
+struct Session {
+    /// None means signed out. The visitor client is built on demand.
+    source: Option<Source>,
+    /// Only a persisted login may use the per-identity files.
+    cache: Option<LibraryCache>,
+    /// Credentials are being replaced. The UI cannot use this handle until
+    /// the controller publishes the matching result.
+    pending: Option<LibraryCache>,
+}
+
+impl Session {
+    fn matches(&self, source: &Source) -> bool {
+        match (source, &self.source) {
+            (Source::Live(a), Some(Source::Live(b))) => {
+                a.session_number() == b.session_number() && a.identity() == b.identity()
+            }
+            (Source::Unreachable, Some(Source::Unreachable)) | (Source::SignedOut(_), None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// A pending selection supersedes older requests, but the previous playlist can
+/// still receive pages until a replacement actually starts.
+#[derive(Default)]
+struct Playback {
+    requested: u64,
+    playing: u64,
+}
+
 /// The shared source plus the tokio runtime its calls run on.
 #[derive(Clone)]
 pub struct Catalog {
-    /// `None` means signed out (the visitor client is constructed lazily on first read).
-    source: Arc<RwLock<Option<Source>>>,
+    session: Arc<RwLock<Session>>,
+    /// Shared by the UI and external controls that can supersede an in-flight play.
+    playback: Arc<Mutex<Playback>>,
     /// The visitor client, built on demand so signed-in sessions never hold an unused one.
     guest: Arc<OnceLock<Option<YtMusic>>>,
     /// The entries playlist removals take out (`controller/playlist_tools.rs`), with the
@@ -459,11 +517,47 @@ impl Catalog {
     /// only if a caller actually reads `source()` while signed out.
     pub fn new(rt: Handle) -> Result<Catalog, ApiError> {
         Ok(Catalog {
-            source: Arc::new(RwLock::new(None)),
+            session: Arc::default(),
+            playback: Arc::default(),
             guest: Arc::new(OnceLock::new()),
             removed: Arc::default(),
             rt,
         })
+    }
+
+    /// Supersede any pending catalog play, leaving additive requests alone.
+    pub fn request_play(&self) -> u64 {
+        let mut play = self.playback.lock_or_recover();
+        play.requested = play.requested.wrapping_add(1);
+        play.requested
+    }
+
+    pub fn still_wanted(&self, request: u64) -> bool {
+        request == self.playback.lock_or_recover().requested
+    }
+
+    /// The UI replaced the queue or cancelled all loads on a room or account change.
+    pub fn replace_queue(&self) {
+        let mut play = self.playback.lock_or_recover();
+        play.requested = play.requested.wrapping_add(1);
+        play.playing = play.requested;
+    }
+
+    /// Check the reply and retire the previous playlist in the same critical section.
+    pub(crate) fn accept_radio(&self, request: u64, starts: bool) -> bool {
+        let mut play = self.playback.lock_or_recover();
+        if request != play.requested {
+            return false;
+        }
+        if starts {
+            play.playing = request;
+        }
+        true
+    }
+
+    /// Changes even when the same playlist is selected again.
+    pub fn play_id(&self) -> u64 {
+        self.playback.lock_or_recover().playing
     }
 
     fn guest(&self) -> Option<YtMusic> {
@@ -480,13 +574,74 @@ impl Catalog {
 
     /// Back to the visitor client: a sign-out, or a session that ended.
     pub fn sign_out(&self) {
-        *self.source.write_or_recover() = None;
+        self.replace_session(None);
+    }
+
+    /// The stored credential is present. Its library is available even when
+    /// the connection fails and the controller reports Unreachable.
+    pub(crate) fn restore_library(&self, cache: LibraryCache) {
+        self.session.write_or_recover().cache = Some(cache);
+    }
+
+    /// Before changing the stored credential, withdraw access to the old files
+    /// and drain in-flight disk operations without holding the catalog lock.
+    pub(crate) fn replace_session(&self, pending: Option<LibraryCache>) {
+        let previous = {
+            let mut session = self.session.write_or_recover();
+            if pending.is_none() {
+                session.source = None;
+            }
+            session.pending = pending;
+            session.cache.take()
+        };
+        if let Some(cache) = previous {
+            cache.revoke();
+        }
+    }
+
+    /// An older sign-in may finish after a replacement or sign-out.
+    pub(crate) fn publish_login(&self, source: Source, cache: &LibraryCache, kept: bool) -> bool {
+        let mut session = self.session.write_or_recover();
+        if !session
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.same_login(cache))
+        {
+            return false;
+        }
+        session.cache = session.pending.take().filter(|_| kept);
+        session.source = Some(source);
+        true
+    }
+
+    /// Reserve disk access with the request, before any asynchronous work.
+    /// Never look up a fresh handle from a delayed save.
+    pub fn library_cache(&self, source: &Source) -> Option<LibraryCache> {
+        let session = self.session.read_or_recover();
+        session
+            .cache
+            .as_ref()
+            .filter(|_| session.matches(source))
+            .cloned()
+    }
+
+    /// A delayed write must neither publish private data nor expire a new login.
+    pub fn accepts_write(&self, source: &Source) -> bool {
+        let session = self.session.read_or_recover();
+        if session.pending.is_some() {
+            return false;
+        }
+        match (source, &session.source) {
+            (Source::Fixtures(a), Some(Source::Fixtures(b))) => Arc::ptr_eq(a, b),
+            (Source::SignedOut(_), Some(Source::SignedOut(_))) => true,
+            _ => session.matches(source),
+        }
     }
 
     /// The source is replaced whole, so a panic elsewhere never leaves it half-set: a
     /// poisoned lock still holds the last source, rather than signing the app out.
     pub fn source(&self) -> Source {
-        if let Some(source) = self.source.read_or_recover().as_ref() {
+        if let Some(source) = self.session.read_or_recover().source.as_ref() {
             return source.clone();
         }
         match self.guest() {
@@ -499,13 +654,13 @@ impl Catalog {
     /// cloning it or building the visitor client.
     pub fn live_or_fixtures(&self) -> bool {
         matches!(
-            self.source.read_or_recover().as_ref(),
+            self.session.read_or_recover().source.as_ref(),
             Some(Source::Live(_) | Source::Fixtures(_))
         )
     }
 
     pub fn set(&self, source: Source) {
-        *self.source.write_or_recover() = Some(source);
+        self.session.write_or_recover().source = Some(source);
     }
 
     pub fn runtime(&self) -> &Handle {
@@ -557,7 +712,7 @@ impl Catalog {
     }
 
     pub fn fixtures(&self) -> Option<Arc<Fixtures>> {
-        match self.source.read_or_recover().as_ref() {
+        match self.session.read_or_recover().source.as_ref() {
             Some(Source::Fixtures(f)) => Some(f.clone()),
             _ => None,
         }
@@ -592,12 +747,68 @@ mod tests {
 
     #[test]
     fn the_fixture_library_has_one_own_playlist_then_saved_ones() {
-        let playlists = block_on(fixtures().library_playlists()).expect("playlists");
+        let read = block_on(fixtures().library_playlists()).expect("playlists");
+        assert!(read.complete);
+        let playlists = read.rows;
         assert!(
             playlists[0].owned,
             "the recorded playlist stands for an own one"
         );
         assert!(playlists.len() > 1 && playlists[1..].iter().all(|p| !p.owned));
+    }
+
+    #[test]
+    fn the_podcast_library_opens_each_feed_as_read_only_episodes() {
+        let source = fixtures();
+        let read = block_on(source.library_podcasts()).expect("podcasts");
+        assert!(read.complete);
+        assert_eq!(
+            read.rows
+                .iter()
+                .map(|p| p.id.0.as_str())
+                .collect::<Vec<_>>(),
+            ["RDPN", "SE", "MPSPPLLIpuogIsAZQ"]
+        );
+        let Source::Fixtures(f) = &source else {
+            unreachable!()
+        };
+        assert_eq!(f.reads("library_podcasts"), 1);
+        let [new, saved, show] = read.rows.as_slice() else {
+            unreachable!()
+        };
+        let mut other = show.clone();
+        other.id = PlaylistId("MPSPAnother".into());
+        let mut repeated = show.clone();
+        repeated.title.clear();
+        let mut pages = vec![
+            show.clone(),
+            other.clone(),
+            saved.clone(),
+            repeated,
+            new.clone(),
+        ];
+        order_podcasts(&mut pages);
+        assert_eq!(pages, [new.clone(), saved.clone(), show.clone(), other]);
+        assert_eq!(f.reads("podcast_show") + f.reads("podcast_show_vl"), 0);
+        for card in read.rows {
+            assert!(!card.owned && card.thumbnail.is_some());
+            let (page, rest) = block_on(source.playlist_first(&card.id)).expect("episodes");
+            assert_eq!(page.summary.id, card.id);
+            assert_eq!(page.summary.title, card.title);
+            assert!(!page.editable && page.saved.is_none() && rest.is_none());
+            assert!(!page.tracks.is_empty());
+            assert!(
+                page.tracks
+                    .iter()
+                    .all(|t| t.video_type == featherplay_core::model::VideoType::Episode)
+            );
+            assert!(
+                block_on(source.playlist_radio(&card.id))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert_eq!(f.reads("radio") + f.reads("playlist_mix"), 0);
     }
 
     /// The fixture artist's "Show all"s open: the songs playlist, and the recorded

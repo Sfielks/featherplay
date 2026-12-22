@@ -6,80 +6,109 @@
 //! A second launch's request to show the window comes through the single-instance socket,
 //! which `listen` opens (`instance::serve`), as Windows answers it from its end-session window.
 
+use std::io::Read;
+use std::os::fd::IntoRawFd;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 pub use crate::common::session_end::*;
 
-/// The pipe's write end the signal handler writes to; -1 before `listen`.
+/// The pipe's write end, or -1 before setup and once a signal has claimed it.
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 
 const SIGNALS: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGHUP];
 
 extern "C" fn on_signal(_signal: libc::c_int) {
-    let fd = WAKE.load(Ordering::Relaxed);
+    let fd = WAKE.swap(-1, Ordering::Relaxed);
     if fd >= 0 {
         let byte = 1u8;
-        // SAFETY: `write` is async-signal-safe; the buffer is a local byte. A full pipe
-        // drops the byte, and one is enough.
-        let _ = unsafe { libc::write(fd, (&raw const byte).cast(), 1) };
+        // SAFETY: the swap transfers sole ownership of the writer. Both calls are
+        // async-signal-safe. One byte always fits and wakes the reader even if a
+        // child has inherited the pipe before exec. EOF covers a failed write.
+        unsafe {
+            libc::write(fd, (&raw const byte).cast(), 1);
+            libc::close(fd);
+        }
+    }
+}
+
+/// Keep both descriptors alive until the first signal or a failed setup. Dropping
+/// the thread closure also rolls back setup when the OS cannot start a thread.
+struct Listener {
+    read: std::io::PipeReader,
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+    signalled: bool,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if self.signalled {
+            // From here a second signal ends the process.
+            for signal in SIGNALS {
+                let _ = set_handler(signal, libc::SIG_DFL);
+            }
+            return;
+        }
+        for (signal, old) in &self.previous {
+            // SAFETY: restore the action returned for this signal during setup.
+            unsafe { libc::sigaction(*signal, old, std::ptr::null_mut()) };
+        }
+        let fd = WAKE.swap(-1, Ordering::Relaxed);
+        if fd >= 0 {
+            // SAFETY: the swap returns ownership of the writer if no signal took it.
+            unsafe { libc::close(fd) };
+        } else {
+            // Keep the reader alive for a signal already writing during setup.
+            let _ = self.read.read_exact(&mut [0]);
+        }
     }
 }
 
 /// Calls `on_end` (once, on a thread of its own) when the process gets `SIGTERM` or
 /// `SIGHUP`, and answers a second launch's request to show the window with `show`.
 pub fn listen(on_end: impl FnOnce() + Send + 'static, show: Option<Show>) -> Result<(), String> {
-    let mut fds = [0 as libc::c_int; 2];
-    // SAFETY: a valid out array of two descriptors.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(format!(
-            "session end: pipe: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    let [read, write] = fds;
-    WAKE.store(write, Ordering::Relaxed);
+    let (read, write) = std::io::pipe().map_err(|e| format!("session end: pipe: {e}"))?;
+    let mut listener = Listener {
+        read,
+        previous: Vec::with_capacity(SIGNALS.len()),
+        signalled: false,
+    };
+    WAKE.store(write.into_raw_fd(), Ordering::Relaxed);
     for signal in SIGNALS {
-        set_handler(signal, on_signal as *const () as libc::sighandler_t)
+        let old = set_handler(signal, on_signal as *const () as libc::sighandler_t)
             .map_err(|e| format!("session end: signal {signal}: {e}"))?;
+        listener.previous.push((signal, old));
     }
     std::thread::Builder::new()
         .name("featherplay-session-end".into())
         .spawn(move || {
-            let mut byte = 0u8;
-            loop {
-                // SAFETY: our pipe's read end and a local one-byte buffer.
-                let n = unsafe { libc::read(read, (&raw mut byte).cast(), 1) };
-                if n == 1 {
-                    break;
-                }
-                if n == 0
-                    || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                {
-                    return;
-                }
+            let result = listener.read.read_exact(&mut [0]);
+            if result.is_ok()
+                || result.is_err_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof)
+            {
+                listener.signalled = true;
+                drop(listener);
+                on_end();
             }
-            // From here a second signal ends the process, as it would without featherplay's
-            // handler.
-            for signal in SIGNALS {
-                let _ = set_handler(signal, libc::SIG_DFL);
-            }
-            on_end();
         })
         .map_err(|e| format!("session end: thread: {e}"))?;
     show.map_or(Ok(()), crate::instance::serve)
 }
 
-fn set_handler(signal: libc::c_int, handler: libc::sighandler_t) -> std::io::Result<()> {
+fn set_handler(
+    signal: libc::c_int,
+    handler: libc::sighandler_t,
+) -> std::io::Result<libc::sigaction> {
     // SAFETY: an all-zero `sigaction` is a valid value (no flags, an empty mask) before the
     // fields are set.
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
     action.sa_sigaction = handler;
     action.sa_flags = libc::SA_RESTART;
-    // SAFETY: a valid action; the handler only does async-signal-safe work.
-    if unsafe { libc::sigaction(signal, &action, std::ptr::null_mut()) } != 0 {
+    let mut old = action;
+    // SAFETY: valid input and output actions. The handler only does async-signal-safe work.
+    if unsafe { libc::sigaction(signal, &action, &mut old) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(())
+    Ok(old)
 }
 
 /// Nothing waits for it: the process ends when `main` returns.

@@ -54,19 +54,21 @@ if [ "$action" = install ]; then
         apt-get install -y -q -o Acquire::Retries=3 -o APT::Install-Recommends=true "$file" \
             >"$out/pkg-install.txt" 2>&1
         code=$?
-        installed=$(dpkg-query -W -f '${Status} ${Version}' featherplay 2>/dev/null)
+        expected=$(dpkg-deb --show --showformat='install ok installed ${Version} ${Architecture}' "$file")
+        installed=$(dpkg-query -W -f '${Status} ${Version} ${Architecture}' featherplay 2>/dev/null)
         recommends=$(dpkg-deb -f "$file" Recommends | tr ',' '\n' | sed 's/|.*//; s/(.*//; s/ //g')
         is_installed() { dpkg-query -W -f '${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
     else
         # Weak dependencies on, as dnf's default is (Fedora's container image turns them off).
         dnf -y install --setopt=install_weak_deps=True "$file" >"$out/pkg-install.txt" 2>&1
         code=$?
+        expected=$(rpm -qp "$file" 2>/dev/null)
         installed=$(rpm -q featherplay 2>/dev/null)
         recommends=$(rpm -qp --recommends "$file" 2>/dev/null | sed 's/ .*//')
         is_installed() { rpm -q --whatprovides "$1" >/dev/null 2>&1; }
     fi
-    if [ "$code" != 0 ] || [ -z "$installed" ]; then
-        result FAIL "the $format didn't install (exit $code; pkg-install.txt)"
+    if [ "$code" != 0 ] || [ -z "$expected" ] || [ "$installed" != "$expected" ]; then
+        result FAIL "the $format didn't install (exit $code; wanted '$expected', got '$installed'; pkg-install.txt)"
         exit 1
     fi
     missing=
@@ -90,6 +92,10 @@ if [ "$action" = install ]; then
         [ -e "$f" ] || absent="$absent $f"
     done
     [ -z "$absent" ] || result FAIL "missing after the install:$absent"
+    [ -x /usr/bin/featherplay ] || result FAIL "the installed binary isn't executable"
+    desktop=/usr/share/applications/$app_id.desktop
+    grep -Fxq 'Exec=featherplay %u' "$desktop" || result FAIL "the desktop launcher doesn't forward a URI"
+    grep -Fq 'x-scheme-handler/featherplay;' "$desktop" || result FAIL "the desktop entry lacks the URI handler"
     marker=$(cat /usr/share/featherplay/package 2>/dev/null)
     [ "$marker" = $format ] || result FAIL "the package marker says '$marker', not $format"
     handler=skipped

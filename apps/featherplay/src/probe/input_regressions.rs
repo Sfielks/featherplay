@@ -1,0 +1,619 @@
+//! Main-window input through Rune, recording requests before the offline filter.
+use featherplay_controller::controller::{
+    AccountAction, Action, Change, Speaker, SpeakerAction, SpeakerOutput, SpeakersState, UiEvent,
+};
+use featherplay_core::model::RepeatMode;
+use featherplay_store::ReduceMotion;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+
+use crate::{Page, State, shell};
+
+fn window(page: &str) -> Runtime<State> {
+    let s = super::start(page, true).unwrap();
+    let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt
+}
+
+fn actions(rt: &mut Runtime<State>, run: impl FnOnce(&mut Runtime<State>)) -> Vec<Action> {
+    let mut received = rt.state.transport.capture_actions();
+    run(rt);
+    rt.state.transport.restore_actions();
+    // A visible list may settle while the keys are pressed.
+    std::iter::from_fn(|| received.try_recv().ok())
+        .filter(|action| !matches!(action, Action::Prepare(_)))
+        .collect()
+}
+
+fn command(c: char) -> KeyEvent {
+    KeyEvent {
+        key: Key::Command(c),
+        mods: Mods::CMD,
+    }
+}
+
+fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
+    let event = key.into();
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(1. / 60.);
+}
+
+#[test]
+fn play_on_respects_discovery_and_distinguishes_speakers_with_the_same_name() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = super::start("still-home", true).unwrap();
+    s.settings.find_speakers = false;
+    let kitchen = |id: &str| Speaker {
+        id: id.into(),
+        name: "Kitchen".into(),
+    };
+    s.event(UiEvent::Speakers(SpeakersState {
+        searching: false,
+        speakers: vec![kitchen("uuid:one"), kitchen("uuid:two")],
+        output: SpeakerOutput::Playing {
+            id: "uuid:two".into(),
+            name: "Kitchen".into(),
+            volume: None,
+        },
+    }));
+    let mut rt = shell::app(s).headless_runtime((1440., 1080.), Env::new(true, 1.));
+    rt.frame(0.);
+    let label = rt.state.tr("Play on");
+    let chip = rt.find_by_role_in("player-bar", "button", &label).unwrap();
+    assert!(chip.rect[2] > 60., "no room for the speaker name");
+    rt.focus_by_role_in("player-bar", "button", &label);
+    let sent = actions(&mut rt, |rt| press(rt, Key::Enter));
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(rt.find_by_role("dialog", &label).is_ok());
+    assert!(rt.find_all_by_role("button", "Kitchen").is_empty());
+    press(&mut rt, Key::Escape);
+    assert!(rt.find("bar-popup").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("play-on"));
+
+    rt.state.settings.find_speakers = true;
+    let sent = actions(&mut rt, |rt| {
+        press(rt, Key::Enter);
+        assert_eq!(rt.find_all_by_role("button", "Kitchen").len(), 2);
+        rt.click("play-speaker-uuid:two");
+    });
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                Action::Speakers(SpeakerAction::StartDiscovery),
+                Action::Speakers(SpeakerAction::StopDiscovery),
+            ]
+        ),
+        "reconnected to the current output: {sent:?}"
+    );
+    assert!(rt.find("bar-popup").is_none());
+    let sent = actions(&mut rt, |rt| {
+        rt.click("play-on");
+        rt.click("play-speaker-uuid:one");
+    });
+    let [
+        Action::Speakers(SpeakerAction::StartDiscovery),
+        Action::Speakers(SpeakerAction::Connect(id)),
+        Action::Speakers(SpeakerAction::StopDiscovery),
+    ] = sent.as_slice()
+    else {
+        panic!("expected exactly one speaker pick between opening and closing: {sent:?}");
+    };
+    assert_eq!(id, "uuid:one");
+    assert!(rt.find("bar-popup").is_none());
+}
+
+#[test]
+fn long_speaker_list_scrolls_above_the_bar_without_moving_home() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = super::start("still-home", true).unwrap();
+    s.settings.find_speakers = true;
+    s.event(UiEvent::Speakers(SpeakersState {
+        searching: false,
+        speakers: (0..12)
+            .map(|i| Speaker {
+                id: format!("uuid:{i}"),
+                name: format!("Room {i}"),
+            })
+            .collect(),
+        output: SpeakerOutput::ThisPc,
+    }));
+    let mut rt = shell::app(s).headless_runtime((860., 600.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.click("play-on");
+    rt.frame(0.);
+    let [_, top, _, height] = rt.presented("bar-popup").unwrap().0;
+    let bar = rt.presented("player-bar").unwrap().0;
+    assert!(top >= 0. && top + height <= bar[1]);
+    let feed = rt.scroll_offset_f64("home-feed").unwrap().1;
+    let (x, y) = rt.find("bar-popup-content").unwrap();
+    rt.wheel_event(
+        rune::WheelEvent::new(0., -60.)
+            .notch(true)
+            .ticks(Some(-1.))
+            .at(x, y),
+    );
+    rt.frame(0.);
+    assert!(rt.find("bar-popup").is_some());
+    assert!(rt.scroll_offset_f64("bar-popup-content").unwrap().1 > 0.);
+    assert_eq!(rt.scroll_offset_f64("home-feed").unwrap().1, feed);
+}
+
+#[test]
+fn idle_shortcuts_navigate_and_toggle_the_mini_player_without_starting_playback() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("home");
+    assert!(rt.state.current().is_none());
+    let sent = actions(&mut rt, |rt| {
+        press(rt, Key::Text(" ".into()));
+        press(rt, command('s'));
+        press(rt, command('r'));
+        rt.click("settings");
+        assert_eq!(rt.state.page, Page::Settings);
+        for (key, page) in [(Key::Left, Page::Home), (Key::Right, Page::Settings)] {
+            press(
+                rt,
+                KeyEvent {
+                    key,
+                    mods: Mods::ALT,
+                },
+            );
+            assert_eq!(rt.state.page, page);
+        }
+        press(rt, command('m'));
+        assert!(crate::mini::is_open(&rt.state));
+        press(rt, command('m'));
+        assert!(!crate::mini::is_open(&rt.state));
+    });
+    assert!(
+        !sent.iter().any(|a| matches!(
+            a,
+            Action::Toggle | Action::Play { .. } | Action::SetRepeat(_) | Action::SetShuffle(_)
+        )),
+        "{sent:?}"
+    );
+    press(&mut rt, command('q'));
+    assert_eq!(rt.state.quit, cfg!(target_os = "linux"));
+}
+
+#[test]
+fn closing_remembers_only_the_checked_choice_and_asks_again_after_cancel() {
+    use featherplay_store::CloseAction;
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("home");
+    let ask = |rt: &mut Runtime<State>| {
+        assert!(matches!(rt.request_close(), rune::CloseResponse::Defer));
+        rt.frame(0.);
+        assert!(rt.find("remember-close").is_some());
+    };
+    rt.state.settings.close_action = CloseAction::Ask;
+    let sent = actions(&mut rt, |rt| {
+        ask(rt);
+        press(rt, Key::Escape);
+        assert!(rt.find("confirm-quit").is_none());
+        ask(rt);
+        press(rt, Key::Tab);
+        press(rt, Key::Tab);
+        press(rt, Key::Text(" ".into()));
+        rt.click("hide");
+        assert!(rt.state.desktop.hidden && !rt.state.quit);
+        assert_eq!(rt.state.settings.close_action, CloseAction::Ask);
+        rt.state.desktop.hidden = false;
+        ask(rt);
+        press(rt, Key::Tab);
+        press(rt, Key::Enter);
+        assert!(rt.state.desktop.hidden && !rt.state.quit);
+        assert_eq!(rt.state.settings.close_action, CloseAction::Tray);
+        rt.state.desktop.hidden = false;
+        rt.state.settings.close_action = CloseAction::Ask;
+        ask(rt);
+        press(rt, Key::Enter);
+        assert!(rt.state.quit);
+    });
+    let choices: Vec<_> = sent
+        .iter()
+        .filter_map(|a| match a {
+            Action::Account(AccountAction::Set(Change::CloseAction(v))) => Some(*v),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(choices, [CloseAction::Tray, CloseAction::Quit]);
+}
+
+#[test]
+fn mouse_navigation_consumes_both_edges_but_only_moves_on_release() {
+    use rune::{PointerButton, WindowEvent};
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("home");
+    rt.click("settings");
+    for (button, page) in [
+        (PointerButton::Back, Page::Home),
+        (PointerButton::Forward, Page::Settings),
+    ] {
+        let start = rt.state.page;
+        for pressed in [true, false] {
+            let event = WindowEvent::PointerButton {
+                button,
+                pressed,
+                position: None,
+                mods: Mods::default(),
+            };
+            rt.update(|s, tx| assert!(crate::wheel::anchor::event(s, &event, tx)));
+            rt.frame(0.);
+            assert_eq!(rt.state.page, if pressed { start } else { page });
+        }
+    }
+}
+
+#[test]
+fn window_shortcuts_ignore_extra_modifiers() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("home");
+    let extra = if cfg!(target_os = "macos") {
+        Mods::CTRL
+    } else {
+        Mods::LOGO
+    };
+    for modifier in [Mods::ALT, Mods::SHIFT, extra] {
+        for key in ['q', 'm'] {
+            let mut chord = command(key);
+            chord.mods |= modifier;
+            press(&mut rt, chord);
+            assert!(!rt.state.quit, "quit with {modifier:?}");
+            assert!(!crate::mini::is_open(&rt.state), "opened with {modifier:?}");
+        }
+    }
+}
+
+#[test]
+fn window_shortcuts_ignore_auto_repeat() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("home");
+    rt.repeat_key(command('q'));
+    rt.key(command('m'));
+    rt.repeat_key(command('m'));
+    rt.key_up(command('m'));
+    rt.frame(0.);
+    assert!(!rt.state.quit);
+    assert!(crate::mini::is_open(&rt.state));
+    press(&mut rt, command('m'));
+    assert!(!crate::mini::is_open(&rt.state));
+}
+
+#[test]
+fn window_shortcuts_list_includes_sizing_playlist_and_escape_keys_at_maximum_zoom() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = super::start("home", true).unwrap();
+    s.settings.zoom = 150;
+    let mut rt = shell::app(s).headless_runtime((860., 600.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    press(&mut rt, command('/'));
+    let elements = rt.elements();
+    for binding in [
+        "Ctrl+= / -",
+        "Ctrl+Shift+= / -",
+        "Ctrl+Shift+0",
+        "Ctrl+A",
+        "Alt+↑ / ↓",
+        "Alt+Home / End",
+        &rt.state.tr("Esc"),
+    ] {
+        assert!(
+            elements.iter().any(|e| e.path.contains("/shortcut-list/")
+                && e.text.as_deref() == Some(binding)
+                && !e.text_cut),
+            "missing or clipped {binding}"
+        );
+    }
+    let (x, y) = rt.find("shortcut-list").unwrap();
+    rt.wheel_event(rune::WheelEvent::new(0., -600.).at(x, y));
+    rt.frame(0.);
+    assert!(rt.scroll_offset_f64("shortcut-list").unwrap().1 > 0.);
+}
+
+#[test]
+fn desktop_lyrics_shortcut_matches_help_and_only_toggles_once() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("home");
+    let key = KeyEvent {
+        key: Key::Command('l'),
+        mods: Mods::CMD | Mods::SHIFT,
+    };
+    let sent = actions(&mut rt, |rt| {
+        let mut alt = key.clone();
+        alt.mods.alt = true;
+        press(rt, alt);
+        rt.key(key.clone());
+        rt.repeat_key(key.clone());
+        rt.key_up(key.clone());
+        rt.frame(0.);
+    });
+    assert!(
+        matches!(sent.as_slice(),
+            [Action::Account(AccountAction::Set(Change::DesktopLyrics(d)))] if d.on && d.hinted
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(rt.state.page, Page::Home);
+    for offered in [true, false] {
+        rt.state.settings.lyrics = offered;
+        press(&mut rt, command('/'));
+        let elements = rt.elements();
+        for binding in ["Ctrl+Shift+L", "Ctrl+L", "Ctrl+= / -"] {
+            let listed = elements.iter().any(|e| e.text.as_deref() == Some(binding));
+            assert_eq!(listed, offered, "{binding}");
+        }
+        press(&mut rt, Key::Escape);
+    }
+    let sent = actions(&mut rt, |rt| press(rt, key));
+    assert!(sent.is_empty(), "{sent:?}");
+    assert!(rt.state.settings.desktop_lyrics.on);
+}
+
+#[test]
+fn sidebar_key_ignores_repeats_and_never_changes_the_setting_behind_now_playing() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-home");
+    let sent = actions(&mut rt, |rt| {
+        let mut alt = command('b');
+        alt.mods.alt = true;
+        press(rt, alt);
+        rt.key(command('b'));
+        rt.repeat_key(command('b'));
+        rt.key_up(command('b'));
+        rt.frame(0.);
+        rt.update(|s, _| s.navigate(Page::NowPlaying));
+        rt.frame(0.);
+        press(rt, command('b'));
+    });
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Action::Account(AccountAction::Set(
+                Change::SidebarCollapsed(true)
+            ))]
+        ),
+        "{sent:?}"
+    );
+    assert!(rt.state.settings.sidebar_collapsed);
+}
+
+#[test]
+fn search_focus_uses_the_settings_field_after_leaving_now_playing_and_on_quick_search() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-settings");
+    rt.update(|s, _| s.navigate(Page::NowPlaying));
+    rt.frame(0.);
+    press(&mut rt, command('k'));
+    assert_eq!(rt.state.page, Page::Settings);
+    assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
+    press(&mut rt, Key::Escape);
+    assert_ne!(rt.presented_focus_key(), Some("preferences-search"));
+    rt.state.focus_search = true;
+    rt.frame(1. / 60.);
+    assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
+}
+
+#[test]
+fn shortcut_list_toggles_with_slash_and_shifted_question_mark_but_not_while_typing() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("album");
+    let shifted = KeyEvent {
+        key: Key::Command('?'),
+        mods: Mods::CMD | Mods::SHIFT,
+    };
+    press(&mut rt, command('/'));
+    assert!(rt.find("shortcut-list").is_some());
+    press(&mut rt, command('k'));
+    assert_ne!(rt.presented_focus_key(), Some("search"));
+    press(&mut rt, command('/'));
+    assert!(rt.find("shortcut-list").is_none());
+    press(&mut rt, shifted.clone());
+    assert!(rt.find("shortcut-list").is_some());
+    press(&mut rt, Key::Escape);
+    assert!(rt.find("shortcut-list").is_none());
+    assert_eq!(rt.state.page, Page::List);
+
+    press(&mut rt, command('k'));
+    for chord in [command('/'), shifted] {
+        press(&mut rt, chord);
+        assert_eq!(rt.presented_focus_key(), Some("search"));
+        assert!(rt.find("shortcut-list").is_none());
+    }
+}
+
+#[test]
+fn transport_keys_ignore_text_focus_and_act_once_per_press_after_escape() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-home");
+    let keys = [
+        KeyEvent::from(Key::Text(" ".into())),
+        KeyEvent {
+            key: Key::Left,
+            mods: Mods::CMD,
+        },
+        KeyEvent {
+            key: Key::Right,
+            mods: Mods::CMD,
+        },
+        command('s'),
+        command('r'),
+    ];
+    press(&mut rt, command('k'));
+    assert_eq!(rt.presented_focus_key(), Some("search"));
+    let sent = actions(&mut rt, |rt| {
+        for key in &keys {
+            press(rt, key.clone());
+        }
+        for key in [Key::Up, Key::Down, Key::Left, Key::Right] {
+            press(rt, key);
+        }
+    });
+    assert!(sent.is_empty(), "{sent:?}");
+    for _ in 0..3 {
+        if !rt.has_focus() {
+            break;
+        }
+        press(&mut rt, Key::Escape);
+    }
+    assert!(!rt.has_focus());
+    let sent = actions(&mut rt, |rt| {
+        for _ in 0..2 {
+            for key in &keys {
+                rt.key(key.clone());
+                rt.repeat_key(key.clone());
+                rt.key_up(key.clone());
+                rt.frame(1. / 60.);
+            }
+        }
+    });
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                Action::Toggle,
+                Action::Previous,
+                Action::Next,
+                Action::SetShuffle(true),
+                Action::SetRepeat(RepeatMode::All),
+                Action::Toggle,
+                Action::Previous,
+                Action::Next,
+                Action::SetShuffle(false),
+                Action::SetRepeat(RepeatMode::One),
+            ]
+        ),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn plain_arrows_seek_five_seconds_and_save_only_the_last_volume_step() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-home");
+    rt.state.settings.volume_step = 5;
+    rt.state.player.as_mut().unwrap().volume = 0.37;
+    let start = rt.state.position_ms;
+    let sent = actions(&mut rt, |rt| {
+        press(rt, Key::Left);
+        press(rt, Key::Right);
+        press(rt, Key::Up);
+        rt.click("next");
+        rt.frame(0.);
+        assert_eq!(rt.presented_focus_key(), Some("next"));
+        press(rt, Key::Down);
+        rt.frame(0.9);
+    });
+    let [
+        Action::SeekTo(back),
+        Action::SeekTo(forward),
+        Action::SetVolume {
+            value: up,
+            save: false,
+        },
+        Action::Next,
+        Action::SetVolume {
+            value: down,
+            save: false,
+        },
+    ] = sent.as_slice()
+    else {
+        panic!("expected two seeks and two volume previews: {sent:?}");
+    };
+    assert_eq!(back.as_millis() + 5000, u128::from(start));
+    assert_eq!(forward.as_millis(), u128::from(start));
+    assert!((*up - 0.40).abs() < 1e-6 && (*down - 0.35).abs() < 1e-6);
+    let saved = actions(&mut rt, |rt| {
+        rt.frame(1.);
+    });
+    let [Action::SetVolume { value, save: true }] = saved.as_slice() else {
+        panic!("expected a single save after the keys rested: {saved:?}");
+    };
+    assert!((*value - 0.35).abs() < 1e-6);
+}
+
+#[test]
+fn crossfade_arrows_seek_in_the_song_the_engine_is_playing() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("still-home");
+    // In the first half of a fade the old title is still visible, but
+    // the engine already seeks in the new song. Hold its clock at 1 s.
+    use std::time::Duration;
+    let mut incoming = rt.state.player.clone().unwrap();
+    incoming.current = Some(incoming.upcoming[0].clone());
+    incoming.playing = true;
+    incoming.audible = false;
+    incoming.position = Duration::from_secs(1);
+    incoming.crossfade = Some(Duration::from_secs(8));
+    let song = incoming.current.clone();
+    rt.state.event(UiEvent::Player(incoming));
+    assert_ne!(rt.state.current(), song.as_ref());
+    let sent = actions(&mut rt, |rt| press(rt, Key::Right));
+    assert!(
+        matches!(sent.as_slice(), [Action::SeekTo(at)] if *at == Duration::from_secs(6)),
+        "{sent:?}"
+    );
+    assert_eq!(rt.state.current(), song.as_ref());
+}
+
+#[test]
+fn accessibility_controls_and_zoom_keys_update_the_view_and_request_saves() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window("settings");
+    press(&mut rt, command('f'));
+    press(&mut rt, Key::Text("accessibility".into()));
+    let sent = actions(&mut rt, |rt| {
+        rt.click_by_role("switch", &rt.state.tr("Mono"));
+        let increase = format!(
+            "{} {}, {}",
+            rt.state.tr("Increase"),
+            rt.state.tr("Balance"),
+            rt.state.tr("Centre")
+        );
+        rt.focus_by_role("button", &increase);
+        press(rt, Key::Enter);
+        let motion = format!("{}, {}", rt.state.tr("Reduce motion"), rt.state.tr("On"));
+        rt.click_by_role("button", &motion);
+        let zoom = format!("{}, {}", rt.state.tr("Zoom"), rt.state.tr("110%"));
+        rt.click_by_role("button", &zoom);
+        assert_eq!(rt.state.settings.zoom, 110);
+        for (c, expected) in [('=', 120), ('0', 100)] {
+            press(
+                rt,
+                KeyEvent {
+                    key: Key::Command(c),
+                    mods: Mods::CMD | Mods::SHIFT,
+                },
+            );
+            assert_eq!(rt.state.settings.zoom, expected);
+            assert!((rt.state.art.scale.get() - f32::from(expected) / 100.).abs() < 1e-6);
+        }
+    });
+    assert!(rt.state.settings.mono);
+    assert_eq!(rt.state.settings.balance, 1);
+    assert_eq!(rt.state.settings.reduce_motion, ReduceMotion::On);
+    let changes: Vec<_> = sent
+        .into_iter()
+        .filter_map(|action| match action {
+            Action::Account(AccountAction::Set(change)) => Some(change),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(
+            changes.as_slice(),
+            [
+                Change::Mono(true),
+                Change::Balance(1),
+                Change::ReduceMotion(ReduceMotion::On),
+                Change::Zoom(110),
+                Change::Zoom(120),
+                Change::Zoom(100),
+            ]
+        ),
+        "{changes:?}"
+    );
+}

@@ -2,10 +2,8 @@
 //! are stubs still: the watches are made but never fire, the queries find nothing, and the
 //! title bar keeps the desktop's colours (`supports(Feature::TitleBarColour)` is false).
 //!
-//! On an X11 desktop the mini player is placed by the tray icon as on Windows: `pointer` and
-//! `work_area_at` ask the X server (`x11`). Wayland lets an app neither place its windows
-//! nor learn where anything is on screen, so there `work_area_at` finds nothing and the mini
-//! player opens as an ordinary window (`supports(Feature::MiniPlayerPlacement)` is false).
+//! On X11, `pointer` and `work_area_at` ask the X server (`x11`). On Wayland, the compositor
+//! controls placement and these queries return `None`.
 //! `bring_forward` asks the X11 window manager to bring a window back; Wayland's compositor
 //! decides that alone. For the same reason `monitors`, which the main window's place between
 //! runs is checked against, lists the X11 monitors and none on Wayland.
@@ -108,9 +106,7 @@ pub fn dark_mode(_h: Handle, _dark: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// What the app draws of the window buttons and the window. Never reported from here: on Linux
-/// the app's own title bar runs through winit in the app (its `title_bar`), which this crate
-/// doesn't use.
+/// Window button state. The Linux backend does not report it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptionState {
     pub hover: Option<CaptionButton>,
@@ -119,8 +115,7 @@ pub struct CaptionState {
     pub maximised: bool,
 }
 
-/// Always an error: on Linux the app makes the window frameless and moves and sizes it through
-/// winit itself (its `title_bar`); there's no window procedure here to hook.
+/// Always returns an error. Linux has no Win32 window procedure to hook for caption events.
 pub fn own_title_bar(
     _h: Handle,
     _on: bool,
@@ -141,7 +136,7 @@ pub fn contrast() -> Option<Contrast> {
     None
 }
 
-/// Does nothing: the app's winit glue presses the window buttons on Linux (its `title_bar`).
+/// The Linux backend does not handle caption button presses.
 pub fn caption_button(_h: Handle, _button: CaptionButton) {}
 
 /// Nothing to do: the window is opaque already.
@@ -218,8 +213,7 @@ pub fn bring_forward(h: Handle) {
 }
 
 /// Opens the window manager's window menu for `h` at `(x, y)` on the screen (physical
-/// pixels), for the app's own title bar on X11 (`x11::window_menu`). On Wayland winit asks the
-/// compositor itself (`show_window_menu`), so this does nothing there.
+/// pixels) on X11. On Wayland only the compositor can show the menu, so this does nothing.
 pub fn window_menu(h: Handle, x: i32, y: i32) {
     if let Window::X11(w) = h.0
         && let Err(e) = u32::try_from(w)
@@ -245,7 +239,7 @@ pub fn foreground() -> Option<Foreground> {
 
 /// A watch on presses anywhere on screen, which never fires here: there's no taskbar of the
 /// app's to press, and a press on another window takes the focus from the mini player, which
-/// closes it (winit's `Focused(false)`).
+/// closes it.
 pub struct PressWatch {
     _none: (),
 }
@@ -281,7 +275,7 @@ pub fn taskbar() -> Option<Taskbar> {
 }
 
 /// On an X11 desktop, the work area (the monitor's, less the panels) of the monitor at
-/// `(x, y)` (physical pixels), and the scale winit gives windows there; `None` on Wayland,
+/// `(x, y)` (physical pixels), and the estimated window scale. Returns `None` on Wayland,
 /// where nothing is known of the screen.
 pub fn work_area_at(x: i32, y: i32) -> Option<(ScreenRect, f32)> {
     if !x11_session() {
@@ -303,8 +297,7 @@ pub fn monitors() -> Vec<Monitor> {
         .unwrap_or_default()
 }
 
-/// Not needed here: a window made maximised (winit's attribute) is mapped so by the window
-/// manager or compositor, without showing first.
+/// The window manager or compositor handles the initial maximised state.
 pub fn maximise_quietly(_h: Handle, _normal: Option<ScreenRect>) -> Result<(u32, u32), String> {
     Err("made maximised by its attributes on Linux".into())
 }
@@ -333,8 +326,7 @@ pub fn restored_bounds(_h: Handle) -> Option<Restored> {
     None
 }
 
-/// Nothing to do: X11 lets clicks through by the window's input shape alone, which winit
-/// sets.
+/// Nothing to do. The window's input shape alone controls click-through on X11.
 pub fn layered_opaque(_h: Handle) -> Result<(), String> {
     Ok(())
 }

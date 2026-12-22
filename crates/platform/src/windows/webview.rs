@@ -960,7 +960,7 @@ unsafe extern "system" fn follow_proc(
         // SAFETY: the arguments this subclass was called with.
         return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     }
-    // SAFETY: the arguments this subclass was called with; winit lays the frame out first.
+    // SAFETY: pass the original arguments through so the window lays out its frame first.
     let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     // SAFETY: `data` is the box from `follow`, alive until WM_NCDESTROY.
     let remote = unsafe { *(data as *const Remote) };

@@ -112,54 +112,52 @@ fn titles_should_match_across_case_punctuation_apostrophes_and_feat_parts() {
         "don\u{2019}t stop the music"
     ));
     assert!(same_title("Señorita", "SEÑORITA!"));
-    assert!(same_title("Stay (feat. Justin Bieber)", "Stay"));
-    assert!(same_title("Stay [ft. Justin Bieber]", "Stay"));
-    assert!(same_title("Stay feat. Justin Bieber", "Stay"));
+    for title in [
+        "Stay (feat. Justin Bieber)",
+        "Stay [ft. Justin Bieber]",
+        "Stay feat. Justin Bieber",
+        "Stay (ft Justin Bieber)",
+        "Stay [ft Justin Bieber]",
+        "Stay ft. Justin Bieber",
+    ] {
+        assert!(same_title(title, "Stay"), "{title}");
+    }
+    // Outside a guest credit, "ft" can be part of the title.
+    assert!(!same_title("Left Alone", "Le"));
+    assert!(!same_title("Ft Worth", "Worth"));
+    assert!(!same_title("Six Ft Under", "Six"));
+    assert!(!same_title(
+        "Six Feet Under (2000 Ft Mix)",
+        "Six Feet Under"
+    ));
     assert!(!same_title("Don't Stop The Music", "Don't Stop Me Now"));
     assert!(!same_title("Stay", "Stay With Me"));
 }
 
 #[test]
 fn artists_should_match_duplicated_and_joined_names() {
-    assert!(same_artist("Rihanna", "Rihanna/Rihanna"));
-    assert!(same_artist("Rihanna", "rihanna rihanna"));
-    assert!(same_artist("Rihanna", "Rihanna feat. Jay-Z"));
-    assert!(same_artist("Rihanna", "Rihanna, Jay-Z"));
-    assert!(same_artist("Rihanna", "Rihanna & Jay-Z"));
+    for artist in [
+        "Rihanna/Rihanna",
+        "rihanna rihanna",
+        "Rihanna feat. Jay-Z",
+        "Rihanna ft. Jay-Z",
+        "Rihanna, Jay-Z",
+        "Rihanna & Jay-Z",
+    ] {
+        assert!(same_artist("Rihanna", artist), "{artist}");
+    }
     assert!(same_artist("Beyoncé", "BEYONCE"));
     assert!(same_artist("Simon & Garfunkel", "Simon & Garfunkel"));
     assert!(!same_artist("Rihanna", "Jamie Cullum"));
 }
 
-/// A stand-in for lrclib.net on a local port: `get` answers with `get_status` (and an
-/// empty record), `search` with `search_body`. Serves `requests` requests, then stops.
-fn stand_in(get_status: u16, search_body: &'static str, requests: usize) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
-    let base = format!("http://{}/api/", listener.local_addr().expect("address"));
-    std::thread::spawn(move || {
-        for stream in listener.incoming().take(requests) {
-            let Ok(mut stream) = stream else { continue };
-            let mut line = String::new();
-            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-            reader.read_line(&mut line).expect("request line");
-            // Read the headers up to the blank line.
-            let mut header = String::new();
-            while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
-                header.clear();
-            }
-            let (status, body) = if line.starts_with("GET /api/get") {
-                (get_status, "{}")
-            } else {
-                (200, search_body)
-            };
-            let reply = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(reply.as_bytes());
-        }
-    });
-    base
+fn stand_in(get_status: u16, search_body: &str, requests: usize) -> String {
+    serve(
+        (get_status, "{}".into()),
+        (200, search_body.into()),
+        requests,
+    )
+    .0
 }
 
 #[tokio::test]
@@ -242,15 +240,19 @@ async fn an_answer_of_no_stated_length_past_the_cap_should_be_refused() {
     assert!(e.to_string().contains("too large"), "{e}");
 }
 
-/// A stand-in for lrclib.net answering `get` and `search` each with its (status, body), as
-/// long as the test runs; counts the requests it answered.
 fn counting_stand_in(get: (u16, String), search: (u16, String)) -> (String, Arc<AtomicUsize>) {
+    // Count even unexpected requests for as long as the test runs.
+    serve(get, search, usize::MAX)
+}
+
+/// Reply to each local get or search with the given status and body.
+fn serve(get: (u16, String), search: (u16, String), requests: usize) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
     let base = format!("http://{}/api/", listener.local_addr().expect("address"));
     let count = Arc::new(AtomicUsize::new(0));
     let served = count.clone();
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
+        for stream in listener.incoming().take(requests) {
             let Ok(mut stream) = stream else { continue };
             let mut line = String::new();
             let mut reader = BufReader::new(stream.try_clone().expect("clone"));
@@ -339,6 +341,7 @@ async fn a_versions_record_timed_for_the_original_should_show_its_words_untimed(
         via: Via::Exact,
         id: Some(9268605),
         copied_timing: Some(copied),
+        lyricsfile: None,
     } = &found
     else {
         panic!("the record's words untimed expected, got {found:?}");
@@ -351,6 +354,27 @@ async fn a_versions_record_timed_for_the_original_should_show_its_words_untimed(
             .ends_with("its timing the original recording's")
     );
     // `/api/get`, then one search for the original.
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+
+    // A copy without a plain field falls back to the same timed lines, gaps included.
+    let mut record: serde_json::Value = serde_json::from_str(GET_AURORA_VIP).expect("record");
+    record["plainLyrics"] = serde_json::Value::Null;
+    let (base, served) = counting_stand_in((200, record.to_string()), (200, SEARCH_AURORA.into()));
+    let client = LrcLib::with_base(&base).expect("client");
+    let fallback = client.find(&aurora_vip()).await.expect("an answer");
+    // Only the plain field has an extra break after line 20.
+    assert!(text.contains("line 20\n\nPlaceholder line 21"));
+    let expected = text.replace("line 20\n\n", "line 20\n");
+    assert_eq!(
+        fallback,
+        Lookup::Found {
+            lyrics: Lyrics::Plain(expected),
+            via: Via::Exact,
+            id: Some(9268605),
+            lyricsfile: None,
+            copied_timing: Some(copied.clone()),
+        }
+    );
     assert_eq!(served.load(Ordering::SeqCst), 2);
 }
 

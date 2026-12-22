@@ -160,7 +160,7 @@ describe("codes, names and fields", () => {
     expect(s.position_ms).toBe(song.duration_ms);
     expect(s.playing).toBe(false);
     expect((s.up_next as any[]).length).toBe(5);
-    expect((s.up_next as any[])[0].thumbnail).toBeUndefined();
+    expect((s.up_next as any[]).map((t) => t.thumbnail)).toEqual(Array(5).fill("https://i.ytimg.com/x.jpg"));
     expect(playState({ track: { id: "nope", title: "x" } })).toBeNull();
   });
 
@@ -177,8 +177,16 @@ describe("codes, names and fields", () => {
     ]) {
       expect(isCover(bad)).toBe(false);
     }
-    const s = playState({ track: { ...song, thumbnail: "https://evilytimg.com/x.jpg" } })!;
-    expect((s.track as any).thumbnail).toBeUndefined();
+    for (const thumbnail of [
+      "https://evilytimg.com/x.jpg",
+      "https://i.ytimg.com/" + "x".repeat(400),
+      "https://i.ytimg.com/x\ny",
+    ]) {
+      const t = { ...song, thumbnail };
+      const s = playState({ track: t, up_next: [t, song] })!;
+      expect((s.track as any).thumbnail).toBeUndefined();
+      expect((s.up_next as any[]).map((u) => u.thumbnail)).toEqual([undefined, undefined]);
+    }
   });
 
   it("keeps a position within a day when the song's length isn't known", () => {
@@ -233,14 +241,6 @@ describe("opening", () => {
     expect((await host.next("members")).members).toHaveLength(2);
   });
 
-  it("takes MAX_MEMBERS people", async () => {
-    const { code } = await room();
-    for (let i = 1; i < MAX_MEMBERS; i++) await connect(code);
-    const full = await open(code);
-    expect(full.status).toBe(403);
-    expect(await full.json()).toEqual({ error: "full" });
-  });
-
   it("tells who hosts before joining", async () => {
     const { code } = await room("Ana");
     await connect(code);
@@ -252,52 +252,35 @@ describe("opening", () => {
     expect(none.status).toBe(404);
   });
 
-  it("turns away an address after too many wrong codes", { timeout: 15_000 }, async () => {
+  async function checkWrongCodes(code: string, address: (attempt: number) => string) {
     await clearOfMinuteEdge();
-    const headers = { "CF-Connecting-IP": "198.51.100.9" };
     const statuses: number[] = [];
     for (let i = 0; i < 13; i++) {
-      const res = await exports.default.fetch(
-        "https://relay.test/v1/rooms/ABCD-2345/peek?protocol=1",
-        { headers },
-      );
+      const headers = { "CF-Connecting-IP": address(i) };
+      const res = await exports.default.fetch(`https://relay.test/v1/rooms/${code}/peek?protocol=1`, {
+        headers,
+      });
       statuses.push(res.status);
     }
-    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
+    expect(statuses.slice(0, 10)).toEqual(Array(10).fill(404));
     expect(statuses.at(-1)).toBe(429);
+  }
+
+  it("turns away an address after too many wrong codes", { timeout: 15_000 }, async () => {
+    await checkWrongCodes("ABCD-2345", () => "198.51.100.9");
   });
 
   it("answers a code with broken percent-encoding like any wrong code, and counts it", { timeout: 15_000 }, async () => {
-    await clearOfMinuteEdge();
-    const headers = { "CF-Connecting-IP": "198.51.100.23" };
     const bad = await exports.default.fetch("https://relay.test/v1/rooms/%E0%A4%A?protocol=1", {
       headers: { Upgrade: "websocket" },
     });
     expect(bad.status).toBe(404);
     expect(await bad.json()).toEqual({ error: "no_room" });
-    const statuses: number[] = [];
-    for (let i = 0; i < 13; i++) {
-      const res = await exports.default.fetch("https://relay.test/v1/rooms/%/peek?protocol=1", {
-        headers,
-      });
-      statuses.push(res.status);
-    }
-    expect(statuses.slice(0, 10).every((s) => s === 404)).toBe(true);
-    expect(statuses.at(-1)).toBe(429);
+    await checkWrongCodes("%", () => "198.51.100.23");
   });
 
   it("counts wrong codes from one IPv6 /64 together, whichever address of it tries", { timeout: 15_000 }, async () => {
-    await clearOfMinuteEdge();
-    const statuses: number[] = [];
-    for (let i = 0; i < 13; i++) {
-      const headers = { "CF-Connecting-IP": `2001:db8:7:7::${(i + 1).toString(16)}` };
-      const res = await exports.default.fetch(
-        "https://relay.test/v1/rooms/ABCD-2345/peek?protocol=1",
-        { headers },
-      );
-      statuses.push(res.status);
-    }
-    expect(statuses.at(-1)).toBe(429);
+    await checkWrongCodes("ABCD-2345", (i) => `2001:db8:7:7::${(i + 1).toString(16)}`);
   });
 });
 
@@ -306,19 +289,25 @@ describe("in a room", () => {
     const { host, code } = await room();
     const guest = await connect(code);
     await guest.next("welcome");
-    host.send({ type: "state", track: song, position_ms: 5000, playing: true, extra: "x" });
+    const up_next = Array.from({ length: 5 }, (_, i) => ({
+      ...song,
+      id: String(i).padStart(11, "0"),
+      thumbnail: `https://lh3.googleusercontent.com/album${i}=w120`,
+    }));
+    host.send({ type: "state", track: song, position_ms: 5000, playing: true, up_next, extra: "x" });
     const s = await guest.next("state");
     expect(s).toEqual({
       type: "state",
       track: song,
       position_ms: 5000,
       playing: true,
-      up_next: [],
+      up_next,
       age_ms: 0,
     });
     const late = await connect(code);
     const w = await late.next("welcome");
     expect(w.state.track).toEqual(song);
+    expect(w.state.up_next).toEqual(up_next);
     expect(w.state.age_ms).toBeGreaterThanOrEqual(0);
   });
 
@@ -437,12 +426,14 @@ describe("in a room", () => {
     expect((await open(code)).status).toBe(403);
   });
 
-  it("takes a guest back into a full room, in place of its old connection", async () => {
+  it("refuses new guests in a full room but lets a returning guest replace its connection", async () => {
     const { code } = await room();
     const guest = await connect(code);
     const w = await guest.next("welcome");
     for (let i = 2; i < MAX_MEMBERS; i++) await connect(code);
-    expect((await open(code)).status).toBe(403);
+    const full = await open(code);
+    expect(full.status).toBe(403);
+    expect(await full.json()).toEqual({ error: "full" });
     const back = await connect(code, `&token=${w.member_token}`);
     expect((await back.next("welcome")).members).toHaveLength(MAX_MEMBERS);
   });

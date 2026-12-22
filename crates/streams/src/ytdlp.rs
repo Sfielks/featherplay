@@ -553,7 +553,7 @@ impl YtDlpResolver {
         extractor_args: Option<&str>,
         quality: Quality,
     ) -> Result<ResolvedStream, ResolveError> {
-        if !self.sidecars.ytdlp().is_file() || !self.sidecars.deno().is_file() {
+        if !self.sidecars.installed() {
             return Err(ResolveError::ToolMissing);
         }
         let cmd = self.command(id, extractor_args, quality);

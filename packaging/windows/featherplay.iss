@@ -28,7 +28,7 @@
 #ifndef ArtDir
   #error Pass /DArtDir=<the featherplay build script's OUT_DIR>.
 #endif
-; The Visual C++ runtime the exe links (through Skia), for Arch: the build tools'
+; The Visual C++ runtime for Arch comes from the build tools'
 ; Microsoft.VC14x.CRT folder (build-installer.sh finds it). Installed beside the exe, so
 ; featherplay starts on a Windows without the VC++ Redistributable.
 #ifndef CrtDir
@@ -93,7 +93,10 @@ DisableWelcomePage=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
+; Use the Windows display language even on upgrades from English-only setup.
 ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
+UsePreviousLanguage=no
 WizardStyle=modern dynamic
 SetupIconFile={#ArtDir}\featherplay.ico
 ; The light logo (a crimson ring round the play) on a light wizard, the dark one on dark.
@@ -119,7 +122,38 @@ Compression=lzma2/max
 SolidCompression=yes
 
 [Languages]
+; Official wizard translations shipped with the pinned compiler. Keep English
+; first for unmatched languages. The player's own catalogues are independent.
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "ar"; MessagesFile: "compiler:Languages\Arabic.isl"
+Name: "hy"; MessagesFile: "compiler:Languages\Armenian.isl"
+Name: "ptBR"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+Name: "bg"; MessagesFile: "compiler:Languages\Bulgarian.isl"
+Name: "ca"; MessagesFile: "compiler:Languages\Catalan.isl"
+Name: "co"; MessagesFile: "compiler:Languages\Corsican.isl"
+Name: "cs"; MessagesFile: "compiler:Languages\Czech.isl"
+Name: "da"; MessagesFile: "compiler:Languages\Danish.isl"
+Name: "nl"; MessagesFile: "compiler:Languages\Dutch.isl"
+Name: "fi"; MessagesFile: "compiler:Languages\Finnish.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+Name: "he"; MessagesFile: "compiler:Languages\Hebrew.isl"
+Name: "hu"; MessagesFile: "compiler:Languages\Hungarian.isl"
+Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "nb"; MessagesFile: "compiler:Languages\Norwegian.isl"
+Name: "pl"; MessagesFile: "compiler:Languages\Polish.isl"
+Name: "pt"; MessagesFile: "compiler:Languages\Portuguese.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "sk"; MessagesFile: "compiler:Languages\Slovak.isl"
+Name: "sl"; MessagesFile: "compiler:Languages\Slovenian.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl"
+Name: "ta"; MessagesFile: "compiler:Languages\Tamil.isl"
+Name: "th"; MessagesFile: "compiler:Languages\Thai.isl"
+Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
+Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -132,8 +166,7 @@ Source: "{#CrtDir}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 #if FileExists(CrtDir + "\vcruntime140_1.dll")
 Source: "{#CrtDir}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
 #endif
-; featherplay's licence and the third-party notices, which the BSD, MIT and IJG licences of
-; code linked into the exe ask to ship with it. As .txt, so a double click opens them.
+; Ship featherplay's licence and third-party notices as .txt so a double click opens them.
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\THIRD_PARTY.md"; DestDir: "{app}"; DestName: "THIRD_PARTY.txt"; Flags: ignoreversion
 

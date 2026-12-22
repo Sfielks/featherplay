@@ -229,8 +229,8 @@ impl log::Log for Facade {
         let most = if ours(m.target()) {
             log::Level::Info
         } else if cfg!(target_os = "linux") && m.target().starts_with("arboard") {
-            // Slint's clipboard warns at every start on a compositor without the Wayland
-            // data-control protocol (GNOME's, WSLg's), then uses the X11 one as it should.
+            // arboard warns when the compositor lacks the Wayland data-control protocol
+            // and then falls back to the X11 clipboard.
             log::Level::Error
         } else {
             log::Level::Warn

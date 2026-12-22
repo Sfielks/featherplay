@@ -1,0 +1,757 @@
+//! Song and card actions retain the record and login that produced the row.
+mod card;
+pub(crate) mod opener;
+mod popup;
+mod song;
+#[cfg(all(test, feature = "probe"))]
+mod tests;
+
+pub(crate) use card::open_card;
+use popup::Anchor;
+use song::song;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::controller::{Action, PlayerState, QueueAction, UiEvent};
+use featherplay_controller::link::{Link, share_link};
+use featherplay_controller::place::Place;
+use featherplay_core::model::{ArtistRef, LikeStatus, Track, TrackId};
+use featherplay_ytm::ApiError;
+use rune::{El, FocusGroupAxis, Key, Tx, col, row};
+
+use crate::queue::Edit;
+use crate::ui::{Icon, body, hit, icon_button, muted, scroll, title};
+use crate::{Page, State, album_actions, browse, playlists};
+
+#[derive(Default)]
+pub(crate) struct Menus {
+    pub shortcuts: bool,
+    pub album: Option<album_actions::Dialog>,
+    pub rating_album: Option<album_actions::Job>,
+    song: Option<(Track, Arc<Source>)>,
+    card: Option<Arc<card::Card>>,
+    anchor: Option<Anchor>,
+    upcoming: Option<Upcoming>,
+    picker_return: Option<Box<PickerReturn>>,
+    undo_block: Option<(ArtistRef, bool)>,
+    saved: HashMap<TrackId, bool>,
+    ratings: HashMap<TrackId, LikeStatus>,
+    pending: HashMap<TrackId, PendingRating>,
+    pub(crate) rated_track: Option<Box<Track>>,
+}
+
+// The controller serializes writes per login, identity and track. Menus
+// resets on account changes, so only the count and last intent are needed.
+struct PendingRating {
+    writes: usize,
+    latest: LikeStatus,
+}
+
+impl Menus {
+    fn rating(&self, track: &Track) -> LikeStatus {
+        self.rating_override(&track.id).unwrap_or(track.like)
+    }
+
+    pub(crate) fn rating_pending(&self, id: &TrackId) -> bool {
+        self.pending.contains_key(id)
+    }
+
+    fn rating_override(&self, id: &TrackId) -> Option<LikeStatus> {
+        self.pending
+            .get(id)
+            .map(|p| p.latest)
+            .or_else(|| self.ratings.get(id).copied())
+    }
+
+    // Keep the controller snapshot intact for rollback and queue operations.
+    // Only copy the current song while the displayed rating differs.
+    fn project_rating(&mut self, current: Option<&Track>) {
+        self.rated_track = current.and_then(|track| {
+            let like = self.rating(track);
+            (like != track.like).then(|| {
+                let mut shown = Box::new(track.clone());
+                shown.like = like;
+                shown
+            })
+        });
+    }
+
+    // Restored pages can go straight into the queue. Only confirmed
+    // ratings belong in those tracks, even during an optimistic toggle.
+    pub(crate) fn apply_confirmed_ratings(&self, tracks: &mut [Track]) {
+        if self.ratings.is_empty() {
+            return;
+        }
+        for track in tracks {
+            if let Some(&rating) = self.ratings.get(&track.id) {
+                track.like = rating;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Upcoming {
+    index: usize,
+    revision: u64,
+    play_id: u64,
+    advanced: bool,
+}
+
+impl Upcoming {
+    fn position(self, s: &State, track: &Track) -> Option<(usize, usize)> {
+        let rows = &s.player.as_ref()?.upcoming;
+        (self.revision == s.queue.revision
+            && self.play_id == s.transport.catalog.play_id()
+            && rows.get(self.index)?.id == track.id)
+            .then_some((self.index, rows.len()))
+    }
+
+    // Only Play next follows a song through a normal advance. Movement
+    // commands depend on the neighbours shown when the menu opened.
+    fn advance(&mut self, old: &PlayerState, next: &PlayerState, revision: u64) {
+        if self.revision.wrapping_add(1) != revision || self.index == 0 {
+            return;
+        }
+        let Some(row) = old.upcoming.get(self.index) else {
+            return;
+        };
+        if old.queue.playing_from == next.queue.playing_from
+            && next
+                .current
+                .as_ref()
+                .is_some_and(|t| t.id == old.upcoming[0].id)
+            && old.upcoming[1..] == next.upcoming[..]
+            && old.upcoming.iter().filter(|t| t.id == row.id).count() == 1
+        {
+            self.index -= 1;
+            self.revision = revision;
+            self.advanced = true;
+        }
+    }
+}
+
+struct PickerReturn {
+    track: Track,
+    source: Arc<Source>,
+    anchor: Option<Anchor>,
+    upcoming: Option<Upcoming>,
+}
+
+fn back_to_song(s: &mut State, tx: &mut Tx) {
+    let Some(previous) = s.menus.picker_return.take() else {
+        return;
+    };
+    open(s, previous.track, previous.source);
+    if song_open(s) {
+        s.menus.anchor = previous.anchor;
+        s.menus.upcoming = previous.upcoming;
+        tx.focus("song-add", tx.focus_visible());
+        tx.scroll_into_view_in("song-actions", "song-add");
+    }
+}
+
+pub(crate) fn rating(s: &State, t: &Track) -> LikeStatus {
+    s.menus.rating(t)
+}
+
+pub(crate) fn confirmed_rating(s: &State, id: &TrackId) -> Option<LikeStatus> {
+    s.menus.ratings.get(id).copied()
+}
+
+fn refresh_rating(s: &mut State, id: &TrackId) {
+    if let Some(track) = s.player.as_ref().and_then(|p| p.current.as_ref())
+        && track.id == *id
+    {
+        s.menus.project_rating(Some(track));
+    }
+}
+
+pub(crate) fn rate(s: &mut State, id: &TrackId, latest: LikeStatus, source: Arc<Source>) -> bool {
+    if !account(s, &source, "Sign in to rate songs")
+        || !s.send(Action::RateFrom(id.clone(), latest, source))
+    {
+        return false;
+    }
+    let pending = s
+        .menus
+        .pending
+        .entry(id.clone())
+        .or_insert(PendingRating { writes: 0, latest });
+    pending.writes += 1;
+    pending.latest = latest;
+    refresh_rating(s, id);
+    true
+}
+
+pub(crate) fn confirm_rating(s: &mut State, id: &TrackId, status: LikeStatus) {
+    s.menus.ratings.insert(id.clone(), status);
+    if let Some((track, _)) = &mut s.menus.song
+        && track.id == *id
+    {
+        track.like = status;
+    }
+    refresh_rating(s, id);
+}
+
+// Play, Enqueue and Undo can receive the bar's optimistic copy. A rejected
+// write must never make it back into the queue via one of those actions.
+pub(crate) fn queue_rating(s: &State, track: &Track) -> LikeStatus {
+    if let Some(status) = confirmed_rating(s, &track.id) {
+        return status;
+    }
+    if let Some(current) = s.player.as_ref().and_then(|p| p.current.as_ref())
+        && current.id == track.id
+        && s.menus.pending.contains_key(&track.id)
+    {
+        return current.like;
+    }
+    track.like
+}
+
+pub(crate) fn open(s: &mut State, mut track: Track, source: Arc<Source>) {
+    close(s);
+    if !current(s, &source) {
+        return;
+    }
+    track.like = queue_rating(s, &track);
+    if let Some(&saved) = s.menus.saved.get(&track.id)
+        && let Some(library) = &mut track.library
+    {
+        Arc::make_mut(library).saved = saved;
+    }
+    s.wheel.stop();
+    s.menus.song = Some((track, source));
+}
+
+pub(crate) fn anchor(s: &mut State, tx: &mut Tx) {
+    if popup_open(s) {
+        s.menus.anchor = tx.focused().map(|key| Anchor::Button(key.to_owned()));
+        // A modal normally takes the first live action. After clicking,
+        // Down should select that action and Enter alone should do nothing.
+        if tx.press_point().is_some() || !tx.focus_visible() {
+            tx.focus("actions-panel", false);
+        }
+    }
+}
+
+pub(crate) fn anchor_at(s: &mut State, tx: &mut Tx, at: rune::PointerPress) {
+    // Menu and Shift+F10 also dispatch to on_secondary_press. A real right
+    // click can leave keyboard focus on an entirely different row.
+    if tx.press_activation().is_none() && !tx.touch_tap() && tx.focus_visible() {
+        anchor(s, tx);
+    } else if popup_open(s) {
+        s.menus.anchor = Some(Anchor::Point(at));
+        tx.focus("actions-panel", false);
+    }
+}
+
+pub(crate) fn open_upcoming(
+    s: &mut State,
+    track: Track,
+    source: Arc<Source>,
+    index: usize,
+    revision: u64,
+) {
+    if revision == s.queue.revision {
+        open(s, track, source);
+        s.menus.upcoming = Some(Upcoming {
+            index,
+            revision,
+            play_id: s.transport.catalog.play_id(),
+            advanced: false,
+        });
+    }
+}
+
+pub(crate) fn song_open(s: &State) -> bool {
+    s.menus.song.is_some() && !playlists::dialog_open(s) && s.menus.undo_block.is_none()
+}
+
+pub(crate) fn popup_open(s: &State) -> bool {
+    song_open(s) || s.menus.card.is_some()
+}
+
+pub(crate) fn visible(s: &State) -> bool {
+    s.menus.shortcuts
+        || s.menus.album.is_some()
+        || s.menus.song.is_some()
+        || s.menus.card.is_some()
+        || s.menus.undo_block.is_some()
+        || playlists::dialog_open(s)
+}
+
+pub(crate) fn close(s: &mut State) -> bool {
+    s.menus.upcoming = None;
+    s.menus.anchor = None;
+    s.menus.picker_return = None;
+    let list = playlists::close(s);
+    let song = take_song(s);
+    let card = s.menus.card.take();
+    if card.is_some() {
+        s.wheel.stop();
+    }
+    let album = s.menus.album.take();
+    let undo = s.menus.undo_block.take();
+    std::mem::take(&mut s.menus.shortcuts)
+        || list
+        || song.is_some()
+        || card.is_some()
+        || album.is_some()
+        || undo.is_some()
+}
+
+pub(crate) fn event(s: &mut State, ev: &UiEvent) {
+    match ev {
+        UiEvent::Player(player) => {
+            if let Some(row) = &mut s.menus.upcoming
+                && let Some(old) = &s.player
+            {
+                row.advance(old, player, s.queue.revision);
+            }
+            s.menus.project_rating(player.current.as_ref());
+        }
+        UiEvent::Together(_) => card::dismiss_if_empty(s),
+        UiEvent::AlbumRating {
+            id,
+            result,
+            finished,
+        } => {
+            if s.menus.rating_album.is_some()
+                && let Ok(status) = result
+            {
+                confirm_rating(s, id, *status);
+            }
+            album_actions::progress(s, result.as_ref().err(), *finished);
+        }
+        UiEvent::RatingResult(id, status) => {
+            if let Some(pending) = s.menus.pending.get_mut(id) {
+                pending.writes -= 1;
+                if pending.writes == 0 {
+                    s.menus.pending.remove(id);
+                }
+            }
+            if let Some(status) = status {
+                confirm_rating(s, id, *status);
+            } else {
+                refresh_rating(s, id);
+            }
+        }
+        UiEvent::Account { .. }
+        | UiEvent::AskIdentity
+        | UiEvent::Identity(_)
+        | UiEvent::Unreachable => {
+            s.menus = Menus::default();
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn current(s: &State, source: &Source) -> bool {
+    (!cfg!(feature = "probe") || matches!(source, Source::Fixtures(_)))
+        && s.transport.catalog.accepts_write(source)
+}
+
+pub(crate) fn account(s: &mut State, source: &Source, reason: &'static str) -> bool {
+    if matches!(source, Source::Unreachable) {
+        s.notice(s.tr("Can't reach the music service. Check the connection, then try again."));
+        return false;
+    }
+    if !s.signed_in || !source.signed_in() {
+        s.notice(s.tr(reason));
+        s.navigate(Page::Account);
+        return false;
+    }
+    current(s, source)
+}
+
+// Both checks matter. The service must see the original identity even when a
+// switch happens after dispatch, and a late reply must leave the new UI alone.
+pub(crate) fn request<
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+>(
+    s: &State,
+    source: Arc<Source>,
+    work: impl FnOnce(Arc<Source>) -> F + Send + 'static,
+    done: impl FnOnce(&mut State, Result<T, ApiError>) + Send + 'static,
+) {
+    if !current(s, &source) {
+        return;
+    }
+    let post = s.post();
+    let catalog = s.transport.catalog.clone();
+    s.transport.runtime.spawn(async move {
+        if catalog.accepts_write(&source) {
+            let result = work(source.clone()).await;
+            post.send(move |s: &mut State| {
+                if current(s, &source) {
+                    done(s, result);
+                }
+            });
+        }
+    });
+}
+
+pub(crate) fn failure(s: &mut State, what: &'static str, e: &ApiError) {
+    let advice = match e {
+        ApiError::AuthExpired | ApiError::SignInRequired => "{} Sign in again, then try once more.",
+        ApiError::Network(_) => "{} Check the connection, then try again.",
+        ApiError::NotFound | ApiError::Parse(_) => "{} The music service said no.",
+    };
+    s.notice(s.tr(advice).replace("{}", &s.tr(what)));
+}
+
+pub(crate) fn choice(s: &State, key: &str, label: &str) -> El {
+    hit(&s.theme, key, label).h(36.).px(10.).w_full().child(
+        body(&s.theme, label)
+            .min_w(0.)
+            .grow(1.)
+            .help_when_truncated(label),
+    )
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn shortened_menu_choice_keeps_the_artist_name() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+
+    const LABEL: &str = "Go to artist · A collaboration with a very long artist name";
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("still-queue", true).unwrap();
+    let mut rt = Runtime::new(
+        state,
+        |s, _| col().w_full().child(choice(s, "artist", LABEL)),
+        (220., 48.),
+        Env::new(true, 1.5),
+    );
+    rt.frame(0.);
+    let elements = rt.elements();
+    let label = elements
+        .iter()
+        .find(|e| e.text.as_deref() == Some(LABEL))
+        .unwrap();
+    assert!(label.text_cut);
+    assert_eq!(label.help.as_deref(), Some(LABEL));
+    assert!(rt.find_by_role("button", LABEL).is_ok());
+}
+
+pub(crate) fn copy(s: &State, link: Link) -> El {
+    choice(s, "menu-copy", &s.tr("Copy link")).on_press(move |s: &mut State, tx: &mut Tx| {
+        copy_link(s, tx, &link);
+    })
+}
+
+fn copy_link(s: &mut State, tx: &mut Tx, link: &Link) {
+    close(s);
+    if !cfg!(feature = "probe") {
+        tx.copy_then(share_link(link), |s: &mut State, result, _| {
+            s.notice(s.tr(if result.is_ok() {
+                "Link copied"
+            } else {
+                "Couldn't copy the link."
+            }));
+        });
+    }
+}
+
+pub(crate) fn menu_step(event: &rune::KeyEvent, at: Option<usize>, count: usize) -> Option<usize> {
+    use rune::Mods;
+    if count == 0 {
+        return None;
+    }
+    Some(match (&event.key, event.mods) {
+        (Key::Tab, Mods::SHIFT) | (Key::Up, Mods::NONE) => {
+            at.filter(|&i| i > 0).unwrap_or(count) - 1
+        }
+        (Key::Down | Key::Tab, Mods::NONE) => at.map_or(0, |i| (i + 1) % count),
+        (Key::Home, Mods::NONE) => 0,
+        (Key::End, Mods::NONE) => count - 1,
+        _ => return None,
+    })
+}
+
+pub(crate) fn frame(s: &State, width: f32, heading: &str, height: f32, contents: El) -> El {
+    let t = &s.theme;
+    let from_song =
+        contents.key_ref() == Some("playlist-destinations") && s.menus.picker_return.is_some();
+    let mut dismiss = icon_button(t, "actions-dismiss", &s.tr("Close"), Icon::Close, false)
+        .on_press(|s: &mut State| {
+            close(s);
+        });
+    let contents = match contents.key_ref() {
+        Some("album-actions" | "playlist-actions") => {
+            // Rune starts on the first enabled action and skips disabled
+            // rating or pin commands as the active account changes.
+            dismiss = dismiss.tab_index(-1);
+            contents
+                .focus_group()
+                .focus_group_axis(FocusGroupAxis::Vertical)
+                .focus_group_wrap(true)
+        }
+        _ => contents,
+    };
+    let mut panel = col()
+        .key("actions-panel")
+        .role("dialog")
+        .label(heading)
+        .w(width.min(376.))
+        .h(height)
+        .shrink()
+        .min_h(0.)
+        .px(14.)
+        .py(14.)
+        .gap(10.)
+        .radius(16.)
+        .fill(t.panel)
+        .border(1., t.border)
+        .child(
+            row()
+                .center_y()
+                .gap(8.)
+                .children(from_song.then(|| {
+                    icon_button(t, "picker-back", &s.tr("Back"), Icon::Back, false)
+                        .on_press(back_to_song)
+                }))
+                .child(title(t, heading, 18.).grow(1.).min_w(0.).help(heading))
+                .child(dismiss),
+        )
+        .child(contents);
+    if from_song {
+        panel = panel
+            .on_key_preview(|s: &mut State, event, tx| {
+                if event.key == Key::Escape {
+                    back_to_song(s, tx);
+                    true
+                } else {
+                    playlists::step_picker(s, event, tx)
+                }
+            })
+            .on_unmount(|s: &mut State, _| {
+                if !playlists::dialog_open(s) {
+                    s.menus.picker_return = None;
+                }
+            });
+    }
+    crate::frosted::Surface::Dialog.apply(s, panel)
+}
+
+pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
+    if s.menus.shortcuts {
+        let t = &s.theme;
+        let mut list = scroll("shortcut-list").gap(5.);
+        for (binding, action) in [
+            ("Ctrl+K", s.tr("Search")),
+            ("Ctrl+F", s.tr("Find")),
+            ("Ctrl+B", s.tr("Toggle sidebar")),
+            ("Ctrl+M", s.tr("Mini player")),
+            ("Space", s.tr("Play or pause")),
+            ("← / →", s.tr("Seek 5 seconds")),
+            ("Ctrl+← / →", s.tr("Previous or next song")),
+            ("↑ / ↓", s.tr("Volume")),
+            ("Ctrl+S", s.tr("Shuffle")),
+            ("Ctrl+R", s.tr("Repeat")),
+            ("Ctrl+L", s.tr("Lyrics")),
+            ("Ctrl+Shift+L", s.tr("Desktop lyrics")),
+            ("Ctrl+= / -", s.tr("Lyrics text size")),
+            ("Ctrl+Shift+= / -", s.tr("Zoom in or out")),
+            ("Ctrl+Shift+0", s.tr("Reset zoom to 100%")),
+            ("Ctrl+A", s.tr("Select all songs in a playlist")),
+            ("Alt+↑ / ↓", s.tr("Move selected songs up or down")),
+            ("Alt+Home / End", s.tr("Move selection to top or bottom")),
+            ("Alt+←", s.tr("Back")),
+            ("Alt+→", s.tr("Forward")),
+            (&s.tr("Esc"), s.tr("Clear selection, close or go back")),
+            #[cfg(target_os = "linux")]
+            ("Ctrl+Q", s.tr("Quit")),
+            ("Ctrl+/", s.tr("Keyboard shortcuts")),
+        ] {
+            if (matches!(binding, "Ctrl+L" | "Ctrl+= / -") && !s.settings.lyrics)
+                || (binding == "Ctrl+Shift+L" && !crate::lyrics::desktop_offered(s))
+            {
+                continue;
+            }
+            list = list.child(
+                row()
+                    .w_full()
+                    .h(28.)
+                    .gap(8.)
+                    .center_y()
+                    .child(
+                        body(t, &action)
+                            .min_w(0.)
+                            .grow(1.)
+                            .help_when_truncated(action),
+                    )
+                    .child(muted(t, binding).shrink_by(0.)),
+            );
+        }
+        return Some(frame(s, width, &s.tr("Keyboard shortcuts"), 520., list));
+    }
+    if let Some((artist, blocked)) = &s.menus.undo_block {
+        let msg = if *blocked {
+            "Blocked {}. Their songs are skipped."
+        } else {
+            "Unblocked {}."
+        };
+        let undo = choice(s, "menu-undo-block", &s.tr("Undo")).on_press(|s: &mut State| {
+            if let Some((artist, blocked)) = s.menus.undo_block.take() {
+                s.send(Action::BlockArtist(artist, !blocked));
+            }
+        });
+        return Some(frame(
+            s,
+            width,
+            &s.tr(msg).replace("{}", &artist.name),
+            112.,
+            undo,
+        ));
+    }
+    if let Some((track, source)) = &s.menus.song {
+        return current(s, source).then(|| song(s, width, track));
+    }
+    if let Some(card) = &s.menus.card {
+        return card::panel(s, width, card);
+    }
+    album_actions::panel(s, width).or_else(|| playlists::panel(s, width))
+}
+
+#[derive(Clone, Copy)]
+enum Pick {
+    Play,
+    Next,
+    Upcoming(Edit),
+    Queue,
+    Radio,
+    Rate(LikeStatus),
+    Add,
+    Save,
+    Artist(usize),
+    Album,
+    Block(bool),
+    Speakers,
+    Room,
+    Search,
+    Copy,
+}
+
+fn block_artist(s: &mut State, artist: ArtistRef, on: bool) {
+    if s.filters.blocks(&artist) != on && s.send(Action::BlockArtist(artist.clone(), on)) {
+        s.menus.undo_block = Some((artist, on));
+    }
+}
+
+fn take_song(s: &mut State) -> Option<(Track, Arc<Source>)> {
+    let song = s.menus.song.take()?;
+    // A closing menu must not own the next wheel gesture.
+    s.wheel.stop();
+    Some(song)
+}
+
+fn apply(s: &mut State, tx: &mut Tx, pick: Pick) {
+    let Some((t, origin)) = take_song(s) else {
+        return;
+    };
+    let upcoming = s.menus.upcoming.take();
+    if !current(s, &origin) {
+        return;
+    }
+    if s.following() && matches!(pick, Pick::Play | Pick::Next | Pick::Queue | Pick::Radio) {
+        crate::rooms::blocked_pick(s);
+        return;
+    }
+    match pick {
+        Pick::Copy => copy_link(s, tx, &Link::Track(t.id)),
+        Pick::Upcoming(edit) => {
+            if let Some(row) = upcoming
+                && row.position(s, &t).is_some()
+                && (!row.advanced || matches!(edit, Edit::Next(i) if i == row.index))
+            {
+                edit.apply(s, row.revision, &origin);
+            }
+        }
+        Pick::Play => {
+            s.play_tracks(vec![t], 0, origin);
+        }
+        Pick::Next => {
+            s.edit_queue(QueueAction::PlayNext(t), origin);
+        }
+        Pick::Queue => {
+            s.edit_queue(QueueAction::Enqueue(vec![t]), origin);
+        }
+        Pick::Radio => {
+            s.play_radio(&t, origin);
+        }
+        Pick::Rate(status) => {
+            s.rate(&t, status, origin);
+        }
+        Pick::Add => {
+            let anchor = s.menus.anchor.take();
+            playlists::add(s, origin.clone(), vec![t.id.clone()]);
+            if playlists::dialog_open(s) {
+                s.menus.picker_return = Some(Box::new(PickerReturn {
+                    track: t,
+                    source: origin,
+                    anchor,
+                    upcoming,
+                }));
+                tx.focus("picker-back", tx.focus_visible());
+            }
+        }
+        Pick::Save => {
+            if let Some(toggle) = t.library
+                && account(s, &origin, "Sign in to save songs to your library")
+            {
+                let saved = !toggle.saved;
+                request(
+                    s,
+                    origin,
+                    move |src| async move { src.song_library(toggle.token()).await },
+                    move |s, result| match result {
+                        Ok(()) => {
+                            s.menus.saved.insert(t.id.clone(), saved);
+                            if let Some((open, _)) = &mut s.menus.song
+                                && open.id == t.id
+                                && let Some(toggle) = &mut open.library
+                            {
+                                Arc::make_mut(toggle).saved = saved;
+                            }
+                            let msg = if saved {
+                                "Saved {} to your library"
+                            } else {
+                                "Removed {} from your library"
+                            };
+                            s.notice(s.tr(msg).replace("{}", &t.title));
+                            if s.page == Page::Library {
+                                browse::refresh(s);
+                            }
+                        }
+                        Err(e) => failure(s, /* tr */ "Couldn't update your library.", &e),
+                    },
+                );
+            }
+        }
+        Pick::Artist(i) => {
+            if let Some(id) = t.artists.get(i).and_then(|artist| artist.id.clone()) {
+                browse::open_place(s, Place::Artist(id));
+            }
+        }
+        Pick::Album => {
+            if let Some(album) = t.album {
+                browse::open_place(s, Place::Album(album.id));
+            }
+        }
+        Pick::Block(on) => {
+            if let Some(artist) = t.artists.into_iter().next() {
+                block_artist(s, artist, on);
+            }
+        }
+        Pick::Speakers => crate::controls::play_on(s),
+        Pick::Room => s.navigate(Page::Room),
+        Pick::Search => {
+            let artist = t.artists.first().map_or("", |a| &a.name);
+            browse::search(s, format!("{} {}", artist, t.title));
+        }
+    }
+}

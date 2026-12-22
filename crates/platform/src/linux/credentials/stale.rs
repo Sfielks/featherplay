@@ -91,10 +91,26 @@ pub(super) fn is_missing_item(e: &Error) -> bool {
         text.push('\n');
         source = e.source();
     }
+    // The same errors can name the service, an expired session or an unlock prompt.
+    // A missing collection isn't evidence that its items are gone either. Keep those
+    // failures visible instead of reporting a signed-out user or creating a new item.
+    if let Some((_, rest)) = text.split_once("/org/freedesktop/secrets") {
+        let path = rest
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '/')))
+            .next()
+            .unwrap_or_default();
+        if !path
+            .strip_prefix("/collection/")
+            .is_some_and(|tail| tail.contains('/'))
+        {
+            return false;
+        }
+    }
     [
         "org.freedesktop.dbus.error.unknownobject",
         "org.freedesktop.secret.error.nosuchobject",
-        "does not exist",
+        "object does not exist",
+        "item does not exist",
         "no such secret item",
         "no such object",
     ]
@@ -315,6 +331,7 @@ mod tests {
     #[derive(Debug, Default)]
     struct Keyring {
         stale: bool,
+        locked: bool,
         items: HashMap<String, Vec<u8>>,
         made: Vec<(String, Vec<(String, String)>)>,
     }
@@ -334,7 +351,11 @@ mod tests {
             if self.gone {
                 return Err(Error::PlatformFailure(GONE.into()));
             }
-            Ok(self.keyring.lock().unwrap())
+            let keyring = self.keyring.lock().unwrap();
+            if keyring.locked {
+                return Err(Error::NoStorageAccess("SS Error: object locked".into()));
+            }
+            Ok(keyring)
         }
     }
 
@@ -510,6 +531,17 @@ mod tests {
         assert!(!is_missing_item(&failure(
             "zbus error: org.freedesktop.DBus.Error.UnknownMethod: Unknown method 'Foo'"
         )));
+        assert!(!is_missing_item(&failure(
+            "The name org.freedesktop.secrets does not exist"
+        )));
+        for path in ["", "/collection/login", "/session/s1", "/prompt/p2"] {
+            let error = GONE.replace("/collection/login/4", path);
+            assert!(matches!(found(failure(&error)), Found::Error(_)), "{error}");
+            assert!(matches!(
+                gone_is_none(failure(&error)),
+                Error::PlatformFailure(_)
+            ));
+        }
         assert!(!is_missing_item(&Error::NoStorageAccess(
             "SS Error: object locked".into()
         )));
@@ -543,6 +575,26 @@ mod tests {
         entry().delete_credential().unwrap();
         assert!(matches!(entry().get_secret(), Err(Error::NoEntry)));
         assert!(matches!(entry().delete_credential(), Err(Error::NoEntry)));
+    }
+
+    #[test]
+    fn a_locked_item_among_gone_ones_is_never_replaced() {
+        let (keyring, store) = stale_keyring();
+        let entry = store.build("featherplay-test", "dummy", None).unwrap();
+        entry.set_secret(b"original").unwrap();
+        keyring.lock().unwrap().locked = true;
+        assert!(matches!(entry.get_secret(), Err(Error::NoStorageAccess(_))));
+        assert!(matches!(
+            entry.set_secret(b"new"),
+            Err(Error::NoStorageAccess(_))
+        ));
+        assert!(matches!(
+            entry.delete_credential(),
+            Err(Error::NoStorageAccess(_))
+        ));
+        keyring.lock().unwrap().locked = false;
+        assert_eq!(entry.get_secret().unwrap(), b"original");
+        assert_eq!(keyring.lock().unwrap().made.len(), 1);
     }
 
     #[test]

@@ -90,7 +90,7 @@ fn commit() -> (usize, usize) {
 /// What skip silence's scan of a whole track costs: CPU, wall time at below-normal
 /// priority, and the most memory it added. `SCAN_FILE` names an Opus WebM file (default:
 /// the 10 s tone). A measurement, run by hand in release on an otherwise quiet machine:
-/// `RUSTFLAGS="--cfg ci" SCAN_FILE=<path> cargo nextest run -p featherplay-audio --lib --release -E 'test(silence_scan_cpu)' --run-ignored only --no-capture`
+/// `SCAN_FILE=<path> cargo nextest run -p featherplay-audio --lib --release -E 'test(silence_scan_cpu)' --run-ignored only --no-capture`
 #[test]
 #[ignore = "a measurement; run it in release"]
 fn silence_scan_cpu() {

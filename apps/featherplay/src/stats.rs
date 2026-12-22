@@ -1,0 +1,135 @@
+//! The play record belongs to this PC. Catalog actions still belong to the
+//! source that supplied the page, even if an old row survives an account switch.
+mod charts;
+mod format;
+mod page;
+mod settings;
+mod tops;
+
+use std::sync::Arc;
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::stats::{self, Ask, CountOf, Now, View};
+use featherplay_controller::task;
+use featherplay_core::{tr, trn};
+
+use crate::{Page, State};
+use format::{count, plays};
+
+pub(crate) use format::date;
+pub(crate) use page::view;
+pub(crate) use settings::{event, settings, warm};
+pub(crate) use tops::{activate, top_song};
+
+#[derive(Default)]
+pub(crate) struct Stats {
+    ask: Ask,
+    generation: u64,
+    data: Option<View>,
+    origin: Option<Arc<Source>>,
+    photos: tops::Photos,
+    loading: bool,
+    expanded: bool,
+    past: settings::Past,
+    #[cfg(feature = "probe")]
+    cleared: bool,
+}
+
+impl Stats {
+    fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.data = None;
+        self.origin = None;
+        self.photos.cancel();
+        self.loading = false;
+        self.expanded = false;
+    }
+}
+
+pub(crate) fn reset(s: &mut State) {
+    // ListenBrainz is independent of the music account. Keep its connection
+    // and the single in-flight job, including the lock against concurrent clear.
+    s.stats.invalidate();
+    s.stats.photos = tops::Photos::default();
+    s.stats.past.confirm = false;
+}
+
+#[cfg(not(feature = "probe"))]
+fn directory() -> std::path::PathBuf {
+    featherplay_store::stats::dir(&featherplay_store::Paths::resolve())
+}
+
+pub(crate) fn enter(s: &mut State) {
+    s.stats.invalidate();
+    s.stats.past.confirm = false;
+    if !s.settings.keep_listening_stats || s.stats.past.removing {
+        return;
+    }
+    let generation = s.stats.generation;
+    let ask = s.stats.ask;
+    s.stats.loading = true;
+    let source = s.source();
+    #[cfg(feature = "probe")]
+    let demo = (!s.stats.cleared).then(|| source.clone());
+    s.stats.origin = Some(source);
+    let post = s.post();
+    s.transport.runtime.spawn(async move {
+        let data = task::blocking(move || {
+            let now = Now::current();
+            #[cfg(feature = "probe")]
+            {
+                let tracks = match demo.as_deref() {
+                    Some(Source::Fixtures(f)) => f.library_songs().unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                stats::view_of(&stats::demo(&tracks, now), ask, now)
+            }
+            #[cfg(not(feature = "probe"))]
+            stats::view(&directory(), ask, now)
+        })
+        .await;
+        post.send(move |s: &mut State| {
+            if s.stats.generation != generation {
+                return;
+            }
+            s.stats.loading = false;
+            if s.page == Page::Stats && s.settings.keep_listening_stats {
+                s.stats.data = data.ok();
+                #[cfg(not(feature = "probe"))]
+                if s.stats.data.as_ref().is_some_and(|view| view.nothing) {
+                    settings::check_connection(s);
+                }
+            }
+        });
+    });
+}
+
+fn origin(s: &State, generation: u64) -> Option<Arc<Source>> {
+    let source = s.stats.origin.as_ref()?;
+    (s.page == Page::Stats
+        && s.settings.keep_listening_stats
+        && s.stats.generation == generation
+        && (!cfg!(feature = "probe") || matches!(source.as_ref(), Source::Fixtures(_)))
+        && s.transport.catalog.accepts_write(source))
+    .then(|| source.clone())
+}
+
+pub(crate) fn counts_line(s: &State, of: CountOf, key: &str) -> Option<String> {
+    if cfg!(feature = "probe") || !s.settings.keep_listening_stats || s.stats.past.removing {
+        return None;
+    }
+    // Never block a menu or header waiting for the cache or the disk.
+    let seen = stats::counts_now(of, key)??;
+    let first = date(seen.first.div_euclid(86_400));
+    Some(match of {
+        CountOf::Song => format!(
+            "{} · {}",
+            trn!(
+                "Played {} time" | "Played {} times" % seen.plays,
+                count(seen.plays)
+            ),
+            tr!("first on {}", first)
+        ),
+        _ => tr!("{} from you · first heard {}", plays(seen.plays), first),
+    })
+}

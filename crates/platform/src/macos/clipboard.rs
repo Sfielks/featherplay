@@ -1,5 +1,5 @@
-//! The clipboard, through arboard: the general pasteboard (`NSPasteboard`), as Slint's own
-//! copy and paste reach it. The handle is kept for the app's life, as on Linux.
+//! arboard accesses the general pasteboard (`NSPasteboard`). The handle is kept for the
+//! app's life, as on Linux.
 
 use std::sync::{Mutex, MutexGuard};
 

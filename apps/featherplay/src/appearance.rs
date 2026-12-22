@@ -1,0 +1,142 @@
+//! Main-window settings. Zoom and motion are per view, including offscreen
+//! views. Only the live window should ask the desktop to change its frame.
+
+#[cfg(not(feature = "probe"))]
+mod live;
+#[cfg(not(feature = "probe"))]
+pub(crate) use live::{Appearance, configure, poll};
+#[cfg(all(windows, not(feature = "probe")))]
+pub(crate) use live::{overlay_position, renderer_changed};
+
+use featherplay_controller::controller::{AccountAction, Action, Change};
+use featherplay_store::{ReduceMotion, Settings};
+use rune::{Color, Cx, Key, KeyEvent};
+
+use crate::State;
+
+/// Call before reading the layout size. Rune applies the same zoom to text,
+/// hit testing and pointer coordinates, without changing the saved bounds.
+pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> Color {
+    let zoom = f32::from(s.settings.zoom) / f32::from(Settings::ZOOM);
+    cx.zoom(zoom);
+    s.art.scale.set(cx.env().scale);
+    s.wheel.zoom.set(Some(zoom));
+    match s.settings.reduce_motion {
+        ReduceMotion::System => {}
+        ReduceMotion::On => cx.reduced_motion(true),
+        ReduceMotion::Off => cx.reduced_motion(false),
+    }
+    cx.caption_color(s.theme.text);
+    #[cfg(not(feature = "probe"))]
+    if live::show_material(s, cx) {
+        return Color::TRANSPARENT;
+    }
+    s.theme.bg
+}
+
+pub(crate) fn force_colors(theme: &mut crate::ui::Theme, colors: rune::SystemContrast) {
+    theme.high_contrast = true;
+    theme.dark = colors.window.luminance() < colors.text.luminance();
+    theme.bg = colors.window;
+    theme.panel = colors.window;
+    theme.raised = colors.window;
+    theme.text = colors.text;
+    theme.dim = colors.text;
+    theme.border = colors.text;
+    theme.danger = colors.text;
+    theme.active = colors.window;
+    theme.hover = colors.text.alpha(0.1);
+    theme.accent = colors.link;
+    theme.playback = colors.link;
+    theme.on_accent = colors.window;
+    theme.solid = colors.highlight;
+    theme.on_solid = colors.highlight_text;
+}
+
+fn zoom_target(current: u8, event: &KeyEvent) -> Option<u8> {
+    let m = event.mods;
+    if !m.shift || m.alt || !(m.cmd || m.ctrl) || (m.logo && !cfg!(target_os = "macos")) {
+        return None;
+    }
+    // The host can report the shifted character or its base key.
+    let key = match &event.key {
+        Key::Command(c) => *c,
+        Key::Text(text) if text.len() == 1 => text.chars().next()?,
+        _ => return None,
+    };
+    match key {
+        '=' | '+' => Some(
+            Settings::ZOOMS
+                .into_iter()
+                .find(|&v| v > current)
+                .unwrap_or(current),
+        ),
+        '-' | '_' => Some(
+            Settings::ZOOMS
+                .into_iter()
+                .rev()
+                .find(|&v| v < current)
+                .unwrap_or(current),
+        ),
+        '0' | ')' => Some(Settings::ZOOM),
+        _ => None,
+    }
+}
+
+pub(crate) fn zoom_key(s: &mut State, event: &KeyEvent) -> bool {
+    let Some(zoom) = zoom_target(s.settings.zoom, event) else {
+        return false;
+    };
+    if zoom != s.settings.zoom && s.send(Action::Account(AccountAction::Set(Change::Zoom(zoom)))) {
+        s.settings.zoom = zoom;
+        crate::menus::close(s);
+        s.notice(featherplay_core::tr!("Zoom {}%", zoom));
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Mods;
+
+    #[test]
+    fn zoom_shortcuts_follow_the_saved_steps_and_stop_at_both_ends() {
+        let target = |current, key| {
+            zoom_target(
+                current,
+                &KeyEvent {
+                    key,
+                    mods: Mods::CTRL | Mods::SHIFT,
+                },
+            )
+        };
+        for pair in Settings::ZOOMS.windows(2) {
+            assert_eq!(target(pair[0], Key::Command('=')), Some(pair[1]));
+            assert_eq!(target(pair[1], Key::Text("_".into())), Some(pair[0]));
+        }
+        assert_eq!(target(150, Key::Command('+')), Some(150));
+        assert_eq!(target(80, Key::Command('-')), Some(80));
+        assert_eq!(target(130, Key::Text(")".into())), Some(Settings::ZOOM));
+    }
+
+    #[test]
+    fn leave_text_lyrics_and_altgr_chords_alone() {
+        for mods in [
+            Mods::SHIFT,
+            Mods::CTRL,
+            Mods::CTRL | Mods::SHIFT | Mods::ALT,
+        ] {
+            assert_eq!(
+                zoom_target(
+                    100,
+                    &KeyEvent {
+                        key: Key::Command('+'),
+                        mods
+                    }
+                ),
+                None
+            );
+        }
+    }
+}

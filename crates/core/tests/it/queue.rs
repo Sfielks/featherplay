@@ -48,11 +48,11 @@ fn advance_follows_the_repeat_mode() {
 fn peek_ahead_follows_the_play_order() {
     let ahead = |q: &Queue, n| -> Vec<String> {
         q.peek_ahead_past(n, |t| t.id.0 == "c")
-            .iter()
             .map(|t| t.id.0.clone())
             .collect()
     };
     let mut q = Queue::new();
+    assert!(ahead(&q, 2).is_empty());
     q.replace(tracks(&["a", "b", "c", "d", "e"]), 2, false);
     assert_eq!(ahead(&q, 3), ["d", "e"], "the end of the list");
     q.set_repeat(RepeatMode::All);
@@ -61,6 +61,11 @@ fn peek_ahead_follows_the_play_order() {
     assert_eq!(ahead(&q, 5), ["b", "a"], "one lap at most");
     q.set_repeat(RepeatMode::One);
     assert_eq!(ahead(&q, 3), ["a"], "the current track again");
+    q.replace(tracks(&["c"]), 0, true);
+    assert_eq!(ahead(&q, 3), ["c"], "repeat one ignores the filter");
+    assert!(ahead(&q, 0).is_empty());
+    q.set_repeat(RepeatMode::All);
+    assert!(ahead(&q, 3).is_empty(), "every entry was passed over");
 }
 
 #[test]
@@ -132,8 +137,17 @@ fn needs_continuation_only_for_radio() {
 fn append_continuation_skips_duplicates() {
     let mut q = Queue::new();
     q.replace(tracks(&["a", "b", "c"]), 1, true);
-    q.append_continuation(tracks(&["a", "c", "d", "e", "d"]));
+    let mut page = tracks(&["a", "c", "video", "d", "e", "d", "other"]);
+    // The rejected video's other ID is already in history. Its own ID is
+    // still free for a later entry, which then excludes the final duplicate.
+    page[2].counterpart = Some(Box::new(track("a")));
+    page[3].counterpart = Some(Box::new(track("video")));
+    page[6].counterpart = Some(Box::new(track("video")));
+    q.append_continuation(page);
     assert_eq!(ids(q.upcoming()), ["c", "d", "e"]);
+    let revision = q.revision();
+    q.append_continuation(tracks(&["a", "video", "e"]));
+    assert_eq!(q.revision(), revision, "no fresh recordings");
 }
 
 /// A long playlist's later pages, arriving after a play from it started: they follow the
@@ -220,6 +234,31 @@ fn a_shuffled_list_extended_after_it_started_mixes_the_new_tracks_in() {
     );
 }
 
+/// A whole page owns the same random draws as its individual entries. The old
+/// shuffle order must also survive appended songs, a removed entry and duplicates.
+#[test]
+fn a_mixed_page_matches_inserting_each_track_in_turn() {
+    for seed in [0, 1, 7, 42, u64::MAX] {
+        let mut page = Queue::new();
+        page.replace(tracks(&["a", "b", "c", "a", "d", "e"]), 1, false);
+        page.set_shuffle(true, seed);
+        page.remove(2);
+        page.enqueue(tracks(&["added"]));
+        page.append_continuation(tracks(&["autoplay"]));
+        let mut singles = page.clone();
+        let more: Vec<_> = (0..100).map(|i| track(&format!("t{i}"))).collect();
+        for t in &more {
+            singles.extend_list(vec![t.clone()], None);
+        }
+        page.extend_list(more, None);
+        assert_eq!(page.all(), singles.all());
+        assert_eq!(page.continuation_indices(), singles.continuation_indices());
+        page.set_shuffle(false, 0);
+        singles.set_shuffle(false, 0);
+        assert_eq!(page.all(), singles.all());
+    }
+}
+
 #[test]
 fn autoplay_starts_at_the_first_continued_track() {
     let mut q = Queue::new();
@@ -243,6 +282,21 @@ fn autoplay_starts_at_the_first_continued_track() {
     // A new queue has no continuation yet.
     q.replace(tracks(&["a", "b"]), 0, false);
     assert!(!q.is_radio());
+    assert_eq!(q.autoplay_start(), None);
+}
+
+#[test]
+fn dropping_autoplay_keeps_user_picks_below_the_divider() {
+    let mut q = Queue::new();
+    q.replace(tracks(&["a", "b", "c"]), 0, false);
+    q.append_continuation(tracks(&["d", "e", "f"]));
+    q.move_item(0, 4);
+    q.move_item(0, 2);
+    let (shown, from) = q.shared();
+    assert!(q.drop_upcoming_continuation());
+    assert_eq!(ids(q.upcoming()), ["c", "b"]);
+    assert_eq!(ids(&shown[from..]), ["d", "e", "c", "f", "b"]);
+    assert!(!q.drop_upcoming_continuation());
     assert_eq!(q.autoplay_start(), None);
 }
 
@@ -355,7 +409,13 @@ fn entries_swap_versions_whole() {
         library: None,
         ..video("v")
     };
-    let as_song = with_song.clone().into_song_version();
+    let copy = with_song.clone();
+    let storage = std::ptr::from_ref(copy.counterpart.as_deref().unwrap());
+    let as_song = copy.into_song_version();
+    assert!(std::ptr::eq(
+        storage,
+        as_song.counterpart.as_deref().unwrap()
+    ));
     let mut q = Queue::new();
     q.replace(vec![track("a"), as_song.clone(), video("w")], 0, false);
 
@@ -414,6 +474,8 @@ fn shared_entries_are_copied_only_when_they_change() {
     q.advance();
     q.set_like(&track("a").id, track("a").like);
     q.set_versions(true);
+    assert!(!q.set_current_song_version(&track("other").id, &track("song")));
+    q.move_item(0, 0);
     let (still, from) = q.shared();
     assert!(std::sync::Arc::ptr_eq(&shown, &still), "nothing changed");
     assert_eq!(from, 2);
@@ -428,4 +490,46 @@ fn shared_entries_are_copied_only_when_they_change() {
     q.clear_upcoming();
     assert!(q.upcoming().is_empty());
     assert_eq!(shown.len(), 4);
+}
+
+proptest::proptest! {
+    /// A batch has the same final order as inserting the picks individually and moving
+    /// each of them just past the anchor. Entry identity matters with duplicates, and
+    /// shuffle remembers the insertion order even when the play order was moved.
+    #[test]
+    fn play_next_batch_matches_individual_edits(
+        seed in 0..64u64, pick in 0..9usize, count in 0..12usize,
+    ) {
+        let mut batch = Queue::new();
+        let mut initial = tracks(&["past", "now", "a", "b", "a", "c"]);
+        initial[4].title = "the other copy".into();
+        batch.replace(initial, 1, false);
+        if seed % 2 == 1 {
+            batch.set_shuffle(true, seed);
+        }
+        batch.append_continuation(tracks(&["d", "e"]));
+        let mut first = track("first");
+        first.counterpart = Some(Box::new(track("video")));
+        batch.play_next(first);
+        let anchor = ["video", "first", "a", "b", "c", "d", "e", "past", "gone"][pick];
+        let mut individual = batch.clone();
+        let at = individual.upcoming().iter().position(|t| {
+            t.id.0 == anchor || t.counterpart.as_ref().is_some_and(|c| c.id.0 == anchor)
+        });
+        let more: Vec<_> = (0..count).map(|i| track(&format!("add{i}"))).collect();
+        for t in more.iter().rev() {
+            individual.play_next(t.clone());
+        }
+        if let Some(at) = at {
+            for _ in 0..count {
+                individual.move_item(0, at + count);
+            }
+        }
+        batch.play_next_all(more, Some(&track(anchor).id));
+        proptest::prop_assert_eq!(batch.all(), individual.all());
+        proptest::prop_assert_eq!(batch.continuation_indices(), individual.continuation_indices());
+        batch.set_shuffle(false, 0);
+        individual.set_shuffle(false, 0);
+        proptest::prop_assert_eq!(batch.all(), individual.all());
+    }
 }

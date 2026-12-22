@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -23,14 +24,37 @@ fn position_file(p: &Paths) -> PathBuf {
 pub struct SavedSession {
     pub session: Session,
     pub queue_tag: Option<u64>,
+    /// Opaque, per-queue comparison value for the controller. Older files lack it.
+    pub rating_owner: Option<[u8; 32]>,
 }
 
 /// `session.json` as written: the session, then the tag that ties the position file to it.
 #[derive(Serialize)]
-struct SessionOut<'a> {
+struct SessionOut<'a, Q> {
+    queue: Q,
+    #[serde(skip_serializing_if = "<[usize]>::is_empty")]
+    continued: &'a [usize],
     #[serde(flatten)]
-    session: &'a Session,
+    position: SessionPosition,
     queue_tag: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rating_owner: Option<[u8; 32]>,
+}
+
+/// Strip account data in the writer, keeping at most one temporary row alive.
+/// A pending save can then share the entire queue even for a temporary login.
+struct UnownedQueue<'a>(&'a [Track]);
+
+impl Serialize for UnownedQueue<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|track| {
+            let mut row = Cow::Borrowed(track);
+            if track.has_account_data() {
+                row.to_mut().clear_account_data();
+            }
+            row
+        }))
+    }
 }
 
 /// `session.json` as read. The session's fields again rather than a flattened `Session`,
@@ -47,6 +71,9 @@ struct SessionIn {
     repeat: RepeatMode,
     #[serde(default)]
     queue_tag: Option<u64>,
+    // A malformed or newer marker must not discard an otherwise playable queue.
+    #[serde(default)]
+    rating_owner: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -62,9 +89,13 @@ struct PositionFile {
 /// leaves `session.json`'s position.
 pub fn load_session(p: &Paths) -> Option<SavedSession> {
     let bytes = fs::read(file(p)).ok()?;
-    let read: SessionIn = serde_json::from_slice(&bytes).ok()?;
+    let mut read: SessionIn = serde_json::from_slice(&bytes).ok()?;
+    drop(bytes);
+    // The parsed vector can have thousands of unused slots. The player
+    // and its saved snapshot share this allocation for the life of the queue.
+    read.queue.shrink_to_fit();
     let mut session = Session {
-        queue: read.queue,
+        queue: read.queue.into(),
         continued: read.continued,
         index: read.index,
         position_ms: read.position_ms,
@@ -80,6 +111,9 @@ pub fn load_session(p: &Paths) -> Option<SavedSession> {
     Some(SavedSession {
         session,
         queue_tag: read.queue_tag,
+        rating_owner: read
+            .rating_owner
+            .and_then(|v| serde_json::from_value(v).ok()),
     })
 }
 
@@ -91,12 +125,39 @@ fn load_position(p: &Paths, tag: u64, len: usize) -> Option<SessionPosition> {
 
 /// Writes the whole session to `config/session.json` (atomically), tagged `queue_tag`.
 pub fn save_session(s: &Session, queue_tag: u64, p: &Paths) -> io::Result<()> {
+    write_session(s, &s.queue, queue_tag, None, p)
+}
+
+/// Keep the ratings' owner marker in the same atomic write as the queue it describes.
+/// Without a persistent owner, write the queue without ratings or library actions.
+pub fn save_session_with_owner(
+    s: &Session,
+    queue_tag: u64,
+    rating_owner: Option<[u8; 32]>,
+    p: &Paths,
+) -> io::Result<()> {
+    if rating_owner.is_some() {
+        write_session(s, &s.queue, queue_tag, rating_owner, p)
+    } else {
+        write_session(s, UnownedQueue(&s.queue), queue_tag, None, p)
+    }
+}
+
+fn write_session(
+    s: &Session,
+    queue: impl Serialize,
+    queue_tag: u64,
+    rating_owner: Option<[u8; 32]>,
+    p: &Paths,
+) -> io::Result<()> {
     let out = SessionOut {
-        session: s,
+        queue,
+        continued: &s.continued,
+        position: s.position(),
         queue_tag,
+        rating_owner,
     };
-    let bytes = serde_json::to_vec(&out).map_err(io::Error::other)?;
-    atomic::write(&file(p), &bytes)
+    atomic::stage_json(&file(p), &out, None)?.commit()
 }
 
 /// Writes the position of the queue saved with `queue_tag` to `config/session-position.json`

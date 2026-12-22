@@ -9,11 +9,16 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
+use featherplay_core::sync::RwLockExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::{Paths, atomic};
+
+/// Room for over a kilobyte per row in a 100,000-song library.
+const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 /// One of the Library's tabs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +29,7 @@ pub enum LibraryList {
     Playlists,
     Albums,
     Artists,
+    Podcasts,
     /// The playlists, albums and artists opened or played lately, for the sidebar's order.
     /// Kept on this device only.
     Recent,
@@ -46,6 +52,7 @@ impl LibraryList {
             LibraryList::Songs => "songs.json",
             LibraryList::Playlists => "playlists.json",
             LibraryList::Albums => "albums.json",
+            LibraryList::Podcasts => "podcasts.json",
             // The subscriptions since 0.9.1; `artists.json` held the artists of the library's
             // songs (`older_file_name`).
             LibraryList::Artists => "subscriptions.json",
@@ -74,26 +81,48 @@ impl LibraryList {
 #[derive(Clone, Debug)]
 pub struct LibraryCache {
     dir: PathBuf,
+    /// All tasks for one login share the same permit. A replacement waits for
+    /// the final rename, while queued and still-encoding writes are revoked.
+    active: Arc<RwLock<bool>>,
 }
 
 impl LibraryCache {
     pub fn new(paths: &Paths) -> LibraryCache {
         LibraryCache {
             dir: paths.cache.join("library"),
+            active: Arc::new(RwLock::new(true)),
         }
+    }
+
+    pub fn revoke(&self) {
+        *self.active.write_or_recover() = false;
+    }
+
+    pub fn active(&self) -> bool {
+        *self.active.read_or_recover()
+    }
+
+    pub fn same_login(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.active, &other.active)
     }
 
     /// The list last saved for `identity`, else what an older version kept in its place
     /// (`LibraryList::older_file_name`). Missing, unreadable or from an older format: `None`.
     pub fn load<T: DeserializeOwned>(&self, identity: &str, list: LibraryList) -> Option<T> {
-        let bytes = fs::read(self.file(identity, list))
+        let active = self.active.read_or_recover();
+        if !*active {
+            return None;
+        }
+        let read = |file: PathBuf| atomic::read_cache(&file, MAX_BYTES);
+        let bytes = read(self.file(identity, list))
             .or_else(|e| match list.older_file_name() {
                 Some(older) if e.kind() == io::ErrorKind::NotFound => {
-                    fs::read(self.dir.join(dir_name(identity)).join(older))
+                    read(self.dir.join(dir_name(identity)).join(older))
                 }
                 _ => Err(e),
             })
             .ok()?;
+        drop(active);
         serde_json::from_slice(&bytes).ok()
     }
 
@@ -104,12 +133,24 @@ impl LibraryCache {
         list: LibraryList,
         value: &T,
     ) -> io::Result<()> {
-        let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
-        atomic::write(&self.file(identity, list), &bytes)
+        if !self.active() {
+            return Ok(());
+        }
+        let path = self.file(identity, list);
+        let staged = atomic::stage_json(&path, value, Some(MAX_BYTES));
+        let active = self.active.read_or_recover();
+        if !*active {
+            return Ok(());
+        }
+        staged?.commit()
     }
 
     /// Forgets every identity's lists.
     pub fn clear(&self) -> io::Result<()> {
+        let active = self.active.read_or_recover();
+        if !*active {
+            return Ok(());
+        }
         match fs::remove_dir_all(&self.dir) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
@@ -119,6 +160,10 @@ impl LibraryCache {
     /// Forgets `list` for every identity, keeping the other lists. One that can't be
     /// removed doesn't stop the others; the first error is returned.
     pub fn forget(&self, list: LibraryList) -> io::Result<()> {
+        let active = self.active.read_or_recover();
+        if !*active {
+            return Ok(());
+        }
         let dirs = match fs::read_dir(&self.dir) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             other => other?,

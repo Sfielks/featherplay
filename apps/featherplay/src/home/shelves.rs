@@ -1,0 +1,560 @@
+use featherplay_core::model::{ArtistRef, LikeStatus, Track, VideoType};
+use featherplay_core::text::plain;
+use featherplay_core::{tr, trn};
+use featherplay_ytm::convert::podcast_playlist;
+use featherplay_ytm::{HomeItem, HomeShelf};
+use rune::{Align, Color, El, GrowthSpec, col, row};
+
+use super::{Tab, origin, rail::Rail};
+use crate::State;
+use crate::prepare;
+use crate::ui::{Icon, hit, icon_button, line, motion, title};
+
+fn subtitle<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    parts.map(plain).collect::<Vec<_>>().join(", ")
+}
+
+pub(super) fn artists(artists: &[ArtistRef]) -> String {
+    subtitle(artists.iter().map(|a| a.name.as_str()))
+}
+
+pub(crate) fn captions(item: &HomeItem) -> (String, String) {
+    match item {
+        HomeItem::Track(t) => (plain(&t.display_title()).into_owned(), artists(&t.artists)),
+        HomeItem::Artist(a) => (plain(&a.name).into_owned(), tr!("Artist").to_owned()),
+        HomeItem::Album(a) => {
+            let names = a.artists.iter().map(|artist| artist.name.as_str());
+            (
+                plain(&a.title).into_owned(),
+                subtitle(names.chain(a.year.as_deref())),
+            )
+        }
+        HomeItem::Playlist(p) => {
+            let count = p.count.map(|n| {
+                if podcast_playlist(&p.id.0) {
+                    trn!("{n} episode" | "{n} episodes" % n)
+                } else {
+                    trn!("{n} song" | "{n} songs" % n)
+                }
+            });
+            let parts = [p.author.as_deref(), p.views.as_deref(), count.as_deref()];
+            (
+                plain(&p.title).into_owned(),
+                subtitle(parts.into_iter().flatten()),
+            )
+        }
+    }
+}
+
+pub(crate) fn artwork(s: &State, item: &HomeItem, size: f32) -> El {
+    match item {
+        HomeItem::Track(t) => s.cover(t, size),
+        HomeItem::Artist(a) => s.image(a.thumbnail.as_deref(), size).radius(size / 2.),
+        HomeItem::Album(a) => s.image(a.thumbnail.as_deref(), size),
+        HomeItem::Playlist(p) => s.image(p.thumbnail.as_deref(), size),
+    }
+}
+
+impl super::Home {
+    pub(crate) fn prepare_generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn shelf_moving(&self, shelf: usize) -> bool {
+        self.offsets
+            .borrow()
+            .get(&shelf)
+            .is_some_and(|pos| pos.moving())
+    }
+
+    pub(crate) fn rail_scrolling(&self) -> bool {
+        self.wheel_rail
+            .is_some_and(|rail| rail.generation == self.generation && self.shelf_moving(rail.index))
+    }
+}
+
+impl State {
+    pub(crate) fn home_song(&self, shelf: usize, index: usize) -> Option<&Track> {
+        let home = &self.home;
+        if self.page != home.tab.page() || home.origin.is_none() {
+            return None;
+        }
+        match home.shelves().get(shelf)?.items.get(index)? {
+            HomeItem::Track(t) => Some(t),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn open(s: &mut State, generation: u64, shelf: usize, index: usize) {
+    if origin(s, generation).is_some()
+        && let Some(item) = s
+            .home
+            .shelves()
+            .get(shelf)
+            .and_then(|row| row.items.get(index))
+    {
+        s.open_item(item.clone());
+    }
+}
+
+pub(super) fn track_text(s: &State, track: &Track, name: &str, by: &str) -> El {
+    let t = &s.theme;
+    let color = if s.current().is_some_and(|now| now.id == track.id) {
+        t.accent
+    } else if (!s.following() && s.filters.why(track).is_some())
+        || crate::menus::rating(s, track) == LikeStatus::Dislike
+        || track.ids().any(|id| s.refused.contains(id))
+    {
+        t.dim
+    } else {
+        t.text
+    };
+    col()
+        .grow(1.)
+        .min_w(0.)
+        .child(title(t, name, 14.).color(color).help_when_truncated(name))
+        .child(line(by, 12., 400., t.dim).help_when_truncated(by))
+}
+
+pub(super) fn list(s: &State, width: f32, bleed: f32, sheet: bool) -> El {
+    col()
+        .key("home-shelves")
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            s.home.shelves().len(),
+            296.,
+            |_: &State, i| format!("shelf-{i}").into(),
+            move |s: &State, i| shelf(s, i, width, bleed, sheet),
+        )
+        .virtual_overscan(0.65, 0.25)
+}
+
+const GAP: f32 = 20.;
+const SONG_ROWS: usize = 3;
+const ROW_HEIGHT: f32 = 56.;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shape {
+    Cards,
+    Songs,
+    Videos,
+    Artists,
+    Playlists,
+}
+
+impl Shape {
+    fn of(items: &[HomeItem], feed: bool) -> Self {
+        if items.iter().all(|i| matches!(i, HomeItem::Track(_))) {
+            let videos = items
+                .iter()
+                .filter(|i| matches!(i, HomeItem::Track(t) if t.video_type != VideoType::Song))
+                .count();
+            if videos * 2 > items.len() {
+                return Self::Videos;
+            }
+            if feed && items.len() >= 4 {
+                return Self::Songs;
+            }
+        } else if items.iter().all(|i| matches!(i, HomeItem::Artist(_))) {
+            return Self::Artists;
+        } else if items.iter().all(|i| matches!(i, HomeItem::Playlist(_))) {
+            return Self::Playlists;
+        }
+        Self::Cards
+    }
+
+    fn layout(self, width: f32, feed: bool, sheet: bool) -> Layout {
+        let fit = |cell: f32| ((width + GAP) / (cell + GAP)).floor() as usize;
+        let divided = |columns: usize| ((width + GAP) / columns as f32 - GAP).floor().max(1.);
+        let (cell, per_page) = if self == Self::Songs {
+            let columns = fit(320.).max(if sheet { 1 } else { 2 });
+            let cell = if columns == 1 && width < 320. + GAP + 140. {
+                width
+            } else {
+                divided(columns).min(320.)
+            };
+            (cell, columns)
+        } else if feed {
+            let cell = if self == Self::Videos {
+                (width * 0.8).floor().clamp(1., 300.)
+            } else {
+                ((width - 2. * GAP) / 2.).floor().clamp(1., 168.)
+            };
+            (cell, fit(cell).max(1))
+        } else {
+            let target = match self {
+                Self::Playlists => 160.,
+                Self::Artists => 120.,
+                Self::Videos => 300.,
+                _ => 192.,
+            };
+            let columns = fit(target).max(2);
+            (divided(columns).min(target), columns)
+        };
+        let art = if self == Self::Videos {
+            (cell * 9. / 16.).round()
+        } else {
+            cell
+        };
+        let height = match self {
+            Self::Songs => SONG_ROWS as f32 * ROW_HEIGHT,
+            Self::Artists => art + 8. + 24.,
+            _ => art + 8. + 40.,
+        };
+        Layout {
+            shape: self,
+            cell,
+            art,
+            height,
+            per_page,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Layout {
+    shape: Shape,
+    cell: f32,
+    art: f32,
+    height: f32,
+    per_page: usize,
+}
+
+fn shelf(s: &State, i: usize, width: f32, bleed: f32, sheet: bool) -> El {
+    let Some(shelf) = s.home.shelves().get(i) else {
+        return col();
+    };
+    let feed = s.home.tab == Tab::Feed;
+    let layout = Shape::of(&shelf.items, feed).layout(width, feed, sheet);
+    let rows = if layout.shape == Shape::Songs {
+        SONG_ROWS
+    } else {
+        1
+    };
+    let rail = Rail {
+        index: i,
+        generation: s.home.generation,
+        columns: shelf.items.len().div_ceil(rows),
+        per_page: layout.per_page,
+        step: layout.cell + GAP,
+    };
+    let block = rail.view(
+        s,
+        width,
+        bleed,
+        layout.height,
+        heading(s, shelf, width),
+        |index, whole| {
+            let start = index * rows;
+            let mut stack = col().key(format!("column-{index}")).w(layout.cell);
+            for (row, item) in shelf.items[start..].iter().take(rows).enumerate() {
+                stack = stack.child(card(s, item, i, start + row, layout, whole));
+            }
+            stack
+        },
+    );
+    if i + 1 < s.home.shelves().len() {
+        block.pb(32.)
+    } else {
+        block
+    }
+}
+
+fn heading(s: &State, shelf: &HomeShelf, width: f32) -> El {
+    let t = &s.theme;
+    let name = if s.home.tab == Tab::Charts && shelf.title == "Top artists" {
+        s.tr("Top artists")
+    } else {
+        plain(&shelf.title).into_owned()
+    };
+    let mut line = row().center_y().gap(8.).size((width - 88.).max(1.), 32.);
+    if shelf.strapline.as_deref() == Some("SIMILAR TO") {
+        line = line.child(title(t, &s.tr("Similar to"), 16.).color(t.dim).shrink());
+    }
+    col().h(48.).child(
+        line.child(
+            title(t, &name, 24.)
+                .min_w(0.)
+                .grow(1.)
+                .help_when_truncated(&name),
+        ),
+    )
+}
+
+fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: bool) -> El {
+    let cell = layout.cell;
+    let t = &s.theme;
+    let (name, by) = captions(item);
+    let generation = s.home.generation;
+    let label = if matches!(item, HomeItem::Track(_)) {
+        s.tr("Play {}").replace("{}", &name)
+    } else {
+        name.clone()
+    };
+    let label = if by.is_empty() {
+        label
+    } else {
+        format!("{label} · {by}")
+    };
+    let menu = move |s: &mut State| {
+        if let Some(source) = origin(s, generation)
+            && let Some(item) = s.home.shelves().get(i).and_then(|row| row.items.get(j))
+        {
+            crate::menus::open_card(s, item.clone(), source);
+        }
+    };
+    let mut tile = hit(t, &format!("home-card-{i}-{j}"), &label)
+        .on_secondary_press(crate::menus::opener::secondary(menu))
+        .w(cell)
+        .focusable(whole)
+        .on_press(move |s: &mut State| open(s, generation, i, j));
+    tile = crate::browse::watch_card(s, tile, item);
+    if let HomeItem::Track(track) = item {
+        tile = prepare::Row::Home(generation, i, j).watch(tile);
+        if layout.shape == Shape::Songs {
+            tile = prepare::song(tile, i, j);
+            let button = icon_button(
+                t,
+                &format!("home-menu-{i}-{j}"),
+                &s.tr("Song menu"),
+                Icon::More,
+                false,
+            )
+            .label(format!("{} · {name}", s.tr("Song menu")))
+            .focusable(whole)
+            .on_press(crate::menus::opener::button(menu));
+            let mut song = row().w(cell).center_y();
+            if !t.hover_held {
+                song = song.hover_group();
+            }
+            return song
+                .child(
+                    tile.w((cell - 32.).max(1.))
+                        .h(ROW_HEIGHT)
+                        .gap(12.)
+                        .child(s.cover(track, 40.))
+                        .child(track_text(s, track, &name, &by)),
+                )
+                .child(button.group_opacity(0., 1.));
+        }
+    }
+    let round = layout.shape == Shape::Artists;
+    let name_line = title(t, &name, 14.).w_full().help_when_truncated(&name);
+    let mut details = col().w(cell).child(if round {
+        name_line.align(Align::Center)
+    } else {
+        name_line
+    });
+    if !round {
+        details = details.child(
+            line(&by, 12., 400., t.dim)
+                .w_full()
+                .help_when_truncated(&by),
+        );
+    }
+    let radius = if round { cell / 2. } else { 10. };
+    let image = match item {
+        HomeItem::Track(track) if layout.shape == Shape::Videos => {
+            s.video_cover(track, cell, layout.art)
+        }
+        _ => artwork(s, item, cell),
+    }
+    .radius(radius);
+    let veil = row()
+        .absolute(0., 0.)
+        .size(cell, layout.art)
+        .radius(radius)
+        .group_fill(Color::BLACK.alpha(0.18))
+        .group_press()
+        .press_fill(Color::BLACK.alpha(if t.dark { 0.34 } else { 0.30 }));
+    let cover = motion::press(row().size(cell, layout.art), 0.96)
+        .group_press()
+        .child(image)
+        .child(veil);
+    if !t.hover_held {
+        tile = tile.hover_group();
+    }
+    tile = tile
+        .press_group()
+        .h(layout.height)
+        .child(col().w(cell).gap(8.).child(cover).child(details));
+    if !s.following() && layout.art >= 48. {
+        let inset = if round { cell * 0.146 } else { 8. };
+        let d = if cell < 152. { 34. } else { 40. };
+        let mut play = hit(
+            t,
+            &format!("home-play-{i}-{j}"),
+            &s.tr("Play {}").replace("{}", &name),
+        )
+        .absolute(cell - d - inset, layout.art - d - inset)
+        .size(d, d)
+        .center()
+        .radius(d / 2.)
+        .focusable(whole)
+        .fill(Color::BLACK.alpha(0.65))
+        .press_fill(Color::BLACK.alpha(0.88))
+        .group_opacity(0., 1.)
+        .child(Icon::Play.element(d / 2., Color::WHITE))
+        .on_secondary_press(crate::menus::opener::secondary(menu))
+        .on_press(move |s: &mut State| {
+            if origin(s, generation).is_some()
+                && let Some(item) = s
+                    .home
+                    .shelves()
+                    .get(i)
+                    .and_then(|row| row.items.get(j))
+                    .cloned()
+            {
+                crate::quick::play_item(s, &item);
+            }
+        });
+        if matches!(item, HomeItem::Track(_)) {
+            play = prepare::Row::Home(generation, i, j).press(play);
+        }
+        if !t.hover_held {
+            play = play.hover_fill(Color::BLACK.alpha(0.8));
+        }
+        tile = tile.child(motion::press(play, 0.96));
+    }
+    if let HomeItem::Playlist(p) = item
+        && let Some(url) = &p.avatar
+        && layout.art >= 48.
+    {
+        tile = tile.child(
+            row()
+                .absolute(8., layout.art - 40.)
+                .size(32., 32.)
+                .radius(16.)
+                .fill(t.bg)
+                .center()
+                .child(s.image(Some(url), 28.).radius(14.)),
+        );
+    }
+    tile
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HomeItem, Shape, captions};
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn only_a_rested_song_card_hints_and_only_the_grid_prepares() {
+        use featherplay_controller::controller::Action;
+        use rune::{Env, tooling::HeadlessScopeGuard};
+
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        let mut song = s.home_song(1, 0).unwrap().clone();
+        song.id.0 = "card-only".into();
+        s.home.feed.shelves[0].items[0] = HomeItem::Track(song.clone());
+        let mut actions = s.transport.capture_actions();
+        let mut rt = crate::shell::app(s).headless_runtime((1440., 1440.), Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find("home-card-0-0").unwrap();
+        let (other, _) = rt.find("home-card-0-1").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.frame(0.06);
+        rt.pointer_move(other, y);
+        rt.frame(0.);
+        rt.frame(0.16);
+        assert!(actions.is_empty());
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.frame(0.15);
+        rt.frame(0.4);
+        let mut hints = vec![];
+        let mut screens = vec![];
+        while let Ok(action) = actions.try_recv() {
+            match action {
+                Action::Prefetch { id, track } => hints.push((id, track)),
+                Action::Prepare(rows) => screens.push(rows),
+                _ => panic!("unexpected action"),
+            }
+        }
+        assert_eq!(hints, [(song.id.clone(), Some(song))]);
+        assert_eq!(screens.len(), 1);
+        assert!(!screens[0].is_empty());
+        for (i, (id, track)) in screens[0].iter().enumerate() {
+            assert_eq!(track.as_ref(), rt.state.home_song(1, i));
+            assert_eq!(id, &track.as_ref().unwrap().id);
+        }
+    }
+
+    #[test]
+    fn captions_include_years_and_playlist_details() {
+        use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+        let feed = Fixtures::load_set(FixtureSet::Demo)
+            .unwrap()
+            .home()
+            .unwrap();
+        assert_eq!(captions(&feed.shelves[2].items[1]).1, "Josh Woodward, 2007");
+        let mut mix = feed.shelves[0].items[0].clone();
+        assert_eq!(captions(&mix).1, "6 songs");
+        let HomeItem::Playlist(p) = &mut mix else {
+            panic!()
+        };
+        p.author = Some("Listener".into());
+        p.views = Some("10 views".into());
+        p.id.0 = "SE".into();
+        p.count = Some(1);
+        assert_eq!(captions(&mix).1, "Listener, 10 views, 1 episode");
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn shelf_actions_wait_for_real_pointer_movement_after_scrolling() {
+        use rune::{Env, WheelEvent, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let state = crate::probe::start("home", true).unwrap();
+        let mut rt = crate::shell::app(state).headless_runtime((980., 1440.), Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find("home-card-2-0").unwrap();
+        let y = y - 30.;
+        let actions = |rt: &rune::Runtime<crate::State>| {
+            ["home-play-2-0", "shelf-next-2"].map(|key| rt.presented(key).unwrap().1)
+        };
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.frame(0.2);
+        assert_eq!(actions(&rt), [1., 1.]);
+        rt.wheel_event(
+            WheelEvent::new(0., -60.)
+                .at(x, y)
+                .notch(true)
+                .ticks(Some(-1.)),
+        );
+        rt.frame(0.);
+        rt.frame(0.2);
+        rt.pointer_move(x + 3., y);
+        rt.frame(0.);
+        rt.frame(0.2);
+        assert_eq!(actions(&rt), [0., 0.]);
+        rt.pointer_move(x + 4., y);
+        rt.frame(0.);
+        rt.frame(0.2);
+        assert_eq!(actions(&rt), [1., 1.]);
+    }
+
+    #[test]
+    fn home_and_explore_use_their_own_tile_and_song_breakpoints() {
+        let grid = |width, sheet| Shape::Songs.layout(width, true, sheet);
+        assert_eq!(grid(479., true).cell, 479.);
+        assert_eq!(grid(480., true).cell, 320.);
+        assert_eq!(grid(500., false).cell, 240.);
+        assert_eq!(grid(659., true).per_page, 1);
+        assert_eq!(grid(660., true).per_page, 2);
+        assert_eq!(grid(1000., false).per_page, 3);
+        assert_eq!(grid(1000., false).height, 168.);
+        assert_eq!(Shape::Cards.layout(320., true, true).cell, 140.);
+        assert_eq!(Shape::Cards.layout(828., true, false).per_page, 4);
+        assert_eq!(Shape::Videos.layout(320., true, true).art, 144.);
+        assert_eq!(Shape::Artists.layout(828., true, false).cell, 168.);
+        assert_eq!(Shape::Artists.layout(828., false, false).cell, 120.);
+        assert_eq!(Shape::Playlists.layout(828., false, false).cell, 160.);
+        assert_eq!(Shape::Cards.layout(828., false, false).cell, 192.);
+    }
+}

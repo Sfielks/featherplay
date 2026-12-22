@@ -384,6 +384,12 @@ pub struct Sidecars {
     pub dir: PathBuf,
 }
 
+/// An interrupted install can leave an empty file. Both the resolver and installer
+/// must treat it as missing for the next download to repair it.
+fn helper_present(exe: &Path) -> bool {
+    exe.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 impl Sidecars {
     /// Downloads whichever sidecar is missing from the pinned releases and checks it
     /// against its pinned sha256. `progress(name, bytes_done, bytes_total)`; `bytes_total`
@@ -395,11 +401,9 @@ impl Sidecars {
         self.install(&Downloads::pinned(), &progress).await
     }
 
-    /// Both sidecars are there, and not empty: a crash or power cut right after an install
-    /// can leave an empty file, which would otherwise stand for the helper for good.
+    /// Both sidecars are there and nonempty.
     pub fn installed(&self) -> bool {
-        let there = |p: PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0);
-        there(self.ytdlp()) && there(self.deno())
+        helper_present(&self.ytdlp()) && helper_present(&self.deno())
     }
 
     /// `ensure`, from `from`.
@@ -414,7 +418,7 @@ impl Sidecars {
             .map_err(|e| io_err(HelperFault::NoSpace, "creating the sidecar dir", e))?;
         let http = from.client()?;
 
-        if !self.ytdlp().is_file() {
+        if !helper_present(&self.ytdlp()) {
             let part = self.dir.join(format!("{YTDLP_EXE}.part"));
             fetch(&http, from, &from.ytdlp, &part, "yt-dlp", progress).await?;
             put_in_place(&part, &self.ytdlp()).await?;
@@ -422,7 +426,7 @@ impl Sidecars {
             touch(&self.dir.join(UPDATE_STAMP)).await;
         }
 
-        if !self.deno().is_file() {
+        if !helper_present(&self.deno()) {
             let zip = self.dir.join(format!("{DENO_ZIP}.part"));
             fetch(&http, from, &from.deno, &zip, "deno", progress).await?;
             let exe_part = self.dir.join(format!("{DENO_EXE}.part"));
@@ -457,7 +461,7 @@ impl Sidecars {
     }
 
     async fn version_of(&self, exe: &Path) -> Option<String> {
-        if !exe.is_file() {
+        if !helper_present(exe) {
             return None;
         }
         let mut cmd = self.command(exe);
@@ -499,7 +503,7 @@ impl Sidecars {
         if !force && is_recent(&stamp) {
             return Ok(());
         }
-        if !self.ytdlp().is_file() {
+        if !helper_present(&self.ytdlp()) {
             return Err(ResolveError::ToolMissing);
         }
         let mut cmd = self.command(&self.ytdlp());
@@ -871,11 +875,11 @@ async fn put_in_place(part: &Path, exe: &Path) -> Result<(), ResolveError> {
     })
     .await
     .map_err(|e| io_err(HelperFault::Blocked, &format!("installing {name}"), e))?;
-    if !exe.is_file() {
+    if !helper_present(exe) {
         return Err(sidecar_err(
             HelperFault::Blocked,
             &format!("installing {name}"),
-            "it was removed right after it was saved",
+            "it was missing or empty right after it was saved",
         ));
     }
     Ok(())

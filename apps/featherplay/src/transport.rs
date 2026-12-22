@@ -1,0 +1,351 @@
+//! The controller future stays on its own thread. The window drains events on wake.
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use featherplay_controller::catalog::Catalog;
+#[cfg(not(feature = "probe"))]
+use featherplay_controller::controller::Options;
+use featherplay_controller::controller::{Action, Controller, UiEvent, UiLink};
+use featherplay_integrations::UiCommand;
+use featherplay_store::{Paths, Settings};
+use tokio::runtime::{Builder, Handle};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+
+use crate::Wake;
+
+#[cfg(feature = "probe")]
+mod offline;
+
+pub(crate) struct Transport {
+    pub actions: UnboundedSender<Action>,
+    #[cfg(all(test, feature = "probe"))]
+    controller_actions: UnboundedSender<Action>,
+    pub commands: UnboundedSender<UiCommand>,
+    pub events: mpsc::Receiver<UiEvent>,
+    pub settings: Settings,
+    pub catalog: Catalog,
+    pub runtime: Handle,
+    pub startup: Startup,
+    shutdown: Option<(oneshot::Sender<()>, mpsc::Receiver<()>)>,
+}
+
+// Ready, cancellation and the watchdog compete for one decision. A driver
+// returning after shutdown or timeout must never start playback or save a session.
+#[derive(Clone, Default)]
+pub(crate) struct Startup(Arc<OnceLock<Outcome>>);
+
+enum Outcome {
+    Ready(Box<Settings>),
+    Failed(String),
+    Cancelled,
+}
+
+impl Startup {
+    fn fail(&self, message: String, wake: &Wake) {
+        if self.0.set(Outcome::Failed(message)).is_ok() {
+            wake();
+        }
+    }
+
+    #[cfg(not(feature = "probe"))]
+    pub fn check(&self) -> Result<(), String> {
+        match self.0.get() {
+            Some(Outcome::Failed(message)) => Err(message.clone()),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Transport {
+    #[cfg(not(feature = "probe"))]
+    pub fn start(options: Options, wake: Wake) -> Result<Self, String> {
+        // Only local preferences are needed to create and place the window.
+        let paths = Paths::resolve();
+        let mut settings = Settings::load(&paths);
+        if cfg!(target_os = "linux") && !Settings::saved(&paths) {
+            settings.theme = featherplay_store::ThemeMode::System;
+        }
+        crate::i18n::Language::new(&settings);
+        // A legacy proxy may still contain credentials. Only the worker
+        // needs it until the migration has run.
+        let proxy = std::mem::take(&mut settings.proxy);
+        let window = settings.clone();
+        settings.proxy = proxy;
+        Self::launch(window, wake.clone(), wake, move |link| {
+            Controller::apply_startup_proxy(&mut settings, &paths);
+            #[cfg(feature = "perf-harness")]
+            let options = crate::perf::prepare(&link.catalog, options)?;
+            Ok((Controller::start(options, link, Some(settings)), ()))
+        })
+    }
+
+    #[cfg(feature = "probe")]
+    pub fn offline(
+        wake: Wake,
+        set: featherplay_controller::fixtures::FixtureSet,
+    ) -> Result<Self, String> {
+        // Headless callers need the local catalog and the test controller's
+        // settings immediately. Keep startup signals separate from event wakes.
+        let (ready, wait) = mpsc::channel();
+        let notify = Arc::new(move || {
+            let _ = ready.send(());
+        });
+        let mut transport = Self::launch(Settings::default(), wake, notify, move |link| {
+            offline::prepare(link, set)
+        })?;
+        wait.recv_timeout(Duration::from_secs(45))
+            .map_err(|e| format!("Could not start offline controller: {e}"))?;
+        match transport.startup.0.get() {
+            Some(Outcome::Ready(settings)) => transport.settings.clone_from(settings),
+            Some(Outcome::Failed(error)) => return Err(error.clone()),
+            _ => return Err("Offline startup cancelled".into()),
+        }
+        Ok(transport)
+    }
+
+    pub fn startup(&self) -> Option<Result<(), &str>> {
+        match self.startup.0.get()? {
+            Outcome::Ready(_) => Some(Ok(())),
+            Outcome::Failed(error) => Some(Err(error)),
+            Outcome::Cancelled => None,
+        }
+    }
+
+    /// The worker may have migrated legacy credentials to the OS keyring.
+    /// Preserve any UI-only changes (including the probe's theme override).
+    pub fn sync_proxy(&self, settings: &mut Settings) {
+        if let Some(Outcome::Ready(effective)) = self.startup.0.get() {
+            settings.proxy.clone_from(&effective.proxy);
+            settings.use_saved_proxy_auth = effective.use_saved_proxy_auth;
+        }
+    }
+
+    fn launch<F, G>(
+        settings: Settings,
+        wake: Wake,
+        notify: Wake,
+        prepare: impl FnOnce(UiLink) -> Result<(F, G), String> + Send + 'static,
+    ) -> Result<Self, String>
+    where
+        F: Future<Output = Result<Controller, String>>,
+    {
+        let workers = thread::available_parallelism().map_or(4, |n| n.get().min(4));
+        let rt = Builder::new_multi_thread()
+            .worker_threads(workers)
+            .thread_name("featherplay-tokio")
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let runtime = rt.handle().clone();
+        let catalog = Catalog::new(runtime.clone()).map_err(|e| e.to_string())?;
+        let (cancel, cancelled) = oneshot::channel();
+        let (finished, done) = mpsc::channel();
+        let (actions, input) = unbounded_channel();
+        let (commands, controls) = unbounded_channel();
+        let (output, events) = mpsc::channel();
+        let startup = Startup::default();
+        let status = startup.clone();
+        let on_exit = WakeOnExit {
+            wake: wake.clone(),
+            status: status.clone(),
+            notify: notify.clone(),
+        };
+        let link = UiLink {
+            commands: controls,
+            controls: commands.downgrade(),
+            actions: input,
+            events: Box::new(move |event| {
+                if output.send(event).is_ok() {
+                    wake();
+                }
+            }),
+            catalog: catalog.clone(),
+        };
+        thread::Builder::new()
+            .name("featherplay-controller".into())
+            .spawn(move || {
+                let exit = on_exit;
+                // A timer on another worker can still wake the window if the
+                // controller is blocked in native device or keyring code.
+                let watchdog = rt.spawn({
+                    let status = status.clone();
+                    let notify = notify.clone();
+                    async move {
+                        tokio::time::sleep(Duration::from_secs(40)).await;
+                        status.fail("Controller startup timed out".into(), &notify);
+                    }
+                });
+                // Keep the probe's temporary home alive through runtime shutdown.
+                let mut guard = None;
+                let result = rt.block_on(async {
+                    let controller = tokio::select! {
+                        biased;
+                        _ = cancelled => return Ok(()),
+                        result = async {
+                            let (start, keep) = prepare(link)?;
+                            guard = Some(keep);
+                            start.await
+                        } => result?,
+                    };
+                    watchdog.abort();
+                    let ready = Outcome::Ready(Box::new(controller.settings().clone()));
+                    if status.0.set(ready).is_ok() {
+                        notify();
+                        controller.run().await;
+                    }
+                    Ok::<_, String>(())
+                });
+                if let Err(error) = result {
+                    status.fail(error, &notify);
+                }
+                #[cfg(not(feature = "probe"))]
+                featherplay_platform::session_end::saved();
+                rt.shutdown_timeout(Duration::from_secs(2));
+                drop(guard);
+                drop(exit);
+                let _ = finished.send(());
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            #[cfg(all(test, feature = "probe"))]
+            controller_actions: actions.clone(),
+            actions,
+            commands,
+            events,
+            settings,
+            catalog,
+            runtime,
+            startup,
+            shutdown: Some((cancel, done)),
+        })
+    }
+
+    /// Intercept UI commands without intercepting shutdown on assertion failure.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn capture_actions(&mut self) -> tokio::sync::mpsc::UnboundedReceiver<Action> {
+        let (send, received) = unbounded_channel();
+        self.actions = send;
+        received
+    }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn restore_actions(&mut self) {
+        self.actions.clone_from(&self.controller_actions);
+    }
+
+    pub fn stop(&mut self) -> Result<(), &'static str> {
+        let Some((cancel, done)) = self.shutdown.take() else {
+            return Ok(());
+        };
+        let _ = self.startup.0.set(Outcome::Cancelled);
+        let _ = cancel.send(());
+        let timeout = if matches!(self.startup.0.get(), Some(Outcome::Ready(_))) {
+            // Keep the command channel open so Quit follows pending settings on actions.
+            #[cfg(all(test, feature = "probe"))]
+            self.restore_actions();
+            let _ = self.actions.send(Action::Quit);
+            Duration::from_secs(12)
+        } else {
+            Duration::from_secs(3)
+        };
+        done.recv_timeout(timeout).map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => "Controller shutdown timed out",
+            mpsc::RecvTimeoutError::Disconnected => "Controller thread panicked",
+        })
+    }
+}
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        if let Err(error) = self.stop() {
+            featherplay_controller::log!("{error}");
+        }
+    }
+}
+
+// Ctrl+C, a desktop Quit and a panic all disconnect events. Wake a sleeping window
+// after the sender has gone so it can observe that disconnection.
+struct WakeOnExit {
+    wake: Wake,
+    status: Startup,
+    notify: Wake,
+}
+
+impl Drop for WakeOnExit {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.status
+                .fail("Controller thread panicked".into(), &self.notify);
+        }
+        (self.wake)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_gets_settings_before_startup_and_is_woken_on_failure() {
+        let (release, stalled) = oneshot::channel();
+        let (send, notified) = mpsc::channel();
+        let settings = Settings {
+            start_in_tray: true,
+            ..Default::default()
+        };
+        let mut transport = Transport::launch(
+            settings,
+            Arc::new(|| {}),
+            Arc::new(move || send.send(()).unwrap()),
+            move |link| {
+                (link.events)(UiEvent::Account { signed_in: true });
+                Ok((
+                    async move {
+                        stalled.await.unwrap();
+                        Err("audio unavailable".into())
+                    },
+                    (),
+                ))
+            },
+        )
+        .unwrap();
+        assert!(transport.settings.start_in_tray);
+        assert_eq!(transport.startup(), None);
+        release.send(()).unwrap();
+        notified.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(transport.startup(), Some(Err("audio unavailable")));
+        transport.stop().unwrap();
+        #[cfg(not(feature = "probe"))]
+        assert_eq!(transport.startup.check().unwrap_err(), "audio unavailable");
+    }
+
+    #[test]
+    fn shutdown_cancels_pending_startup_without_waiting_for_the_deadline() {
+        let (send, entered) = mpsc::channel();
+        let mut transport = Transport::launch(
+            Settings::default(),
+            Arc::new(|| {}),
+            Arc::new(|| {}),
+            move |link| {
+                Ok((
+                    async move {
+                        send.send(()).unwrap();
+                        std::future::pending().await
+                    },
+                    link,
+                ))
+            },
+        )
+        .unwrap();
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        transport.stop().unwrap();
+        transport.stop().unwrap();
+        assert!(transport.actions.is_closed());
+        assert!(matches!(
+            transport.startup.0.get(),
+            Some(Outcome::Cancelled)
+        ));
+    }
+}

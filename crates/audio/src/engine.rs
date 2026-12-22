@@ -47,7 +47,7 @@ impl AudioRuntime {
     }
 }
 
-pub(crate) type EventSink = Box<dyn Fn(AudioEvent) + Send + 'static>;
+pub(crate) type EventSink = Box<dyn Fn(u64, AudioEvent) + Send + 'static>;
 
 pub(crate) enum Msg {
     Load {
@@ -57,7 +57,7 @@ pub(crate) enum Msg {
     },
     Preload(StreamSource),
     /// The preloaded track at this URL follows the current one with no gap; `None`: none.
-    JoinNext(Option<String>),
+    JoinNext(Option<Arc<str>>),
     Crossfade {
         src: StreamSource,
         fade: Duration,
@@ -127,11 +127,14 @@ pub(crate) enum Msg {
     },
     Ended {
         voice: u64,
+        /// The ring position the mixer reached the end of, before any later seek.
+        seek_seq: u64,
     },
     /// The voice `from` played to its end and its source went on into `to` with no gap.
     Joined {
         from: u64,
         to: u64,
+        seek_seq: u64,
     },
     /// A voice ramped down to silence (`voice::Fade::Out`) and left the mixer.
     FadedOut {
@@ -158,6 +161,8 @@ pub(crate) enum Msg {
 #[derive(Default)]
 struct Status {
     current: Option<Arc<VoiceShared>>,
+    /// What the controller most recently asked to follow the current song.
+    requested_join: Option<Arc<str>>,
     /// The preloaded voice, if any. For tests.
     #[cfg(test)]
     preloaded: Option<Arc<VoiceShared>>,
@@ -237,6 +242,8 @@ pub struct AudioEngine {
     controls: Arc<Controls>,
     status: Arc<Mutex<Status>>,
     seq: AtomicU64,
+    /// The newest load requested, even before the engine thread receives it.
+    requested_load: AtomicU64,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -260,13 +267,13 @@ impl AudioEngine {
     }
 
     /// Like [`AudioEngine::new`], but runs stream I/O on `rt` instead of starting a
-    /// private Tokio runtime, and delivers each [`AudioEvent`] directly to `on_event` on
-    /// the engine thread (avoiding a relay thread). `on_event` must not block.
+    /// private Tokio runtime. The engine thread calls `on_event(seq, event)` directly.
+    /// It must not block. Check queued events with [`Self::accepts_event`] on delivery.
     pub fn with_runtime_and_sink(
         device: Option<&str>,
         temp_dir: impl Into<PathBuf>,
         rt: tokio::runtime::Handle,
-        on_event: impl Fn(AudioEvent) + Send + 'static,
+        on_event: impl Fn(u64, AudioEvent) + Send + 'static,
     ) -> Result<AudioEngine, String> {
         Self::start(
             device,
@@ -293,7 +300,7 @@ impl AudioEngine {
     pub fn new_null_with_runtime_and_sink(
         temp_dir: impl Into<PathBuf>,
         rt: tokio::runtime::Handle,
-        on_event: impl Fn(AudioEvent) + Send + 'static,
+        on_event: impl Fn(u64, AudioEvent) + Send + 'static,
     ) -> AudioEngine {
         let plugged = Arc::new(AtomicBool::new(true));
         Self::start(
@@ -386,8 +393,24 @@ impl AudioEngine {
             controls,
             status,
             seq: AtomicU64::new(0),
+            requested_load: AtomicU64::new(0),
             thread: Some(thread),
         })
+    }
+
+    /// Next can overtake a queued track event. A seek also supersedes an end
+    /// already on its way, but the same voice won't announce its start twice.
+    pub fn accepts_event(&self, seq: u64, event: &AudioEvent) -> bool {
+        match event {
+            AudioEvent::Ended => seq == self.seq.load(Ordering::SeqCst),
+            AudioEvent::Started
+            | AudioEvent::Joined
+            | AudioEvent::Skipped
+            | AudioEvent::Buffering(true)
+            | AudioEvent::Error(_) => seq == self.requested_load.load(Ordering::SeqCst),
+            // Device events, URL-specific reports and the end of buffering still apply.
+            _ => true,
+        }
     }
 
     /// Makes `src` the current track at `start_at` and pauses; call `play()` to hear it.
@@ -395,6 +418,7 @@ impl AudioEngine {
     pub fn load(&self, src: StreamSource, start_at: Duration) {
         self.controls.paused.store(true, Ordering::SeqCst);
         let seq = self.pending(start_at);
+        self.requested_load.store(seq, Ordering::SeqCst);
         self.send(Msg::Load { src, start_at, seq });
         self.send(Msg::Paused);
     }
@@ -411,14 +435,28 @@ impl AudioEngine {
     /// preload has its first samples decoded by then, no fade is running and skip silence is
     /// off (it would cut into the join); otherwise the current track ends as usual.
     pub fn join_next(&self, url: Option<&str>) {
-        self.send(Msg::JoinNext(url.map(str::to_owned)));
+        let url = url.map(Arc::from);
+        self.status
+            .lock_or_recover()
+            .requested_join
+            .clone_from(&url);
+        self.send(Msg::JoinNext(url));
+    }
+
+    /// A queue edit may have armed a different join while `Joined` was in flight.
+    pub fn joined_as_requested(&self) -> bool {
+        let s = self.status.lock_or_recover();
+        s.current
+            .as_ref()
+            .is_some_and(|voice| s.requested_join.as_deref() == Some(voice.url.as_str()))
     }
 
     /// Fetches the first 256 KB of `src` into memory, so a later `load()` or `preload()`
     /// of the same URL starts without waiting for the network; one that comes while the
     /// fetch is on its way takes its request over. Cheap to call again: a URL
-    /// already fetched or on its way is left alone. The 8 newest are kept. A refused URL
-    /// is told (`AudioEvent::PreloadRefused`).
+    /// already fetched or on its way is left alone. At most 8 fetches run at once,
+    /// and the 8 newest completed heads are kept. A refused URL is told
+    /// (`AudioEvent::PreloadRefused`).
     pub fn prefetch(&self, src: &StreamSource) {
         if src.url.starts_with("https://") || src.url.starts_with("http://") {
             self.send(Msg::Prefetch(src.url.clone()));
@@ -449,6 +487,7 @@ impl AudioEngine {
     /// `load`, a `seek` or another device ends the fade, the old track at once.
     pub fn crossfade_to(&self, src: StreamSource, fade: Duration) {
         let seq = self.pending(Duration::ZERO);
+        self.requested_load.store(seq, Ordering::SeqCst);
         self.send(Msg::Crossfade { src, fade, seq });
         self.play();
     }
@@ -761,7 +800,7 @@ mod tests {
             Some(plugged),
             crate::http::READ_TIMEOUT,
             Some(tokio::runtime::Handle::current()),
-            Some(Box::new(move |ev| {
+            Some(Box::new(move |_, ev| {
                 let _ = tx.send(ev);
             })),
         )

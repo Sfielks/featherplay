@@ -7,7 +7,7 @@
 //! (`catching_up` until it's back within `SETTLED`). A guest's Pause pauses only them, and
 //! Catch up follows the host again; Next, Previous and seeking go to the host when the room
 //! lets everyone control, and do nothing otherwise, as does Play while the host is paused
-//! (the guest keeps following). Picking other music stops following too.
+//! (the guest keeps following). The guest leaves before picking their own music.
 //!
 //! In a room a guest's timing settings follow the room: speed, skip silence and crossfade
 //! are off, autoplay doesn't run past the host's queue, and SponsorBlock doesn't skip (the
@@ -36,7 +36,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use featherplay_core::model::{ArtistRef, Track, TrackId, VideoType};
+use featherplay_core::model::{ArtistRef, RepeatMode, Track, TrackId, VideoType};
 use featherplay_core::player::{Input, Status};
 use featherplay_integrations::together::socket::{self, Event, Peek, Refusal, Target};
 use featherplay_integrations::together::{
@@ -189,6 +189,8 @@ pub enum TogetherNotice {
     Gone,
     /// A guest's press while only the host controls.
     HostControls,
+    /// A guest tried to replace or edit the host's queue.
+    RoomQueue,
 }
 
 /// The host's state as a guest last heard it, and when.
@@ -355,6 +357,8 @@ pub(super) struct Sent {
     pub playing: bool,
     pub position: Duration,
     pub up_next: Vec<String>,
+    /// Before cutting the message to size, so omitted artwork never causes a resend loop.
+    covers: Vec<Option<String>>,
     pub at: Instant,
 }
 
@@ -383,13 +387,13 @@ pub(super) fn host_should_send(sent: Option<&Sent>, now_state: &Sent) -> bool {
     if sent.track != now_state.track
         || sent.playing != now_state.playing
         || sent.up_next != now_state.up_next
+        || sent.covers != now_state.covers
     {
         return true;
     }
     host_drifted(sent, now_state.position, now_state.at)
 }
 
-/// The room's song from a track: long text cut, covers only from YouTube's image hosts.
 /// The host skips a song guests can't play when its room says so and more than half of the
 /// room's `guests` reported it (`reports`, one per guest): one guest can't skip for everyone,
 /// and sits the song out instead.
@@ -397,6 +401,7 @@ pub(super) fn skip_unplayable(settings: RoomSettings, reports: u32, guests: u32)
     settings.skip_unplayable && reports.saturating_mul(2) > guests
 }
 
+/// The room's song from a track: long text cut, covers only from YouTube's image hosts.
 pub(super) fn room_track(t: &Track, full: bool) -> RoomTrack {
     let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
     RoomTrack {
@@ -412,10 +417,35 @@ pub(super) fn room_track(t: &Track, full: bool) -> RoomTrack {
             .then(|| t.album.as_ref().map(|a| cut(&a.title, 200)))
             .flatten(),
         duration_ms: t.duration.map(|d| d.as_millis() as u64),
-        thumbnail: t
-            .thumbnail
-            .clone()
-            .filter(|u| full && u.len() <= 400 && is_cover(u)),
+        thumbnail: t.thumbnail.as_ref().filter(|u| is_cover(u)).cloned(),
+    }
+}
+
+/// Match by video id even across repeats, reorders and a natural advance.
+fn with_cover<'a>(state: &'a PlayState, id: &str) -> Option<&'a RoomTrack> {
+    state
+        .track
+        .iter()
+        .chain(&state.up_next)
+        .find(|t| t.id == id && t.thumbnail.is_some())
+}
+
+/// A cover can be omitted to fit the relay limit. Check repeats in this message
+/// before carrying over older art, even when the missing copy is the current song.
+fn fill_covers(state: &mut PlayState, previous: Option<&PlayState>) {
+    let mut missing = [const { None }; UP_NEXT + 1];
+    for (t, slot) in state.track.iter().chain(&state.up_next).zip(&mut missing) {
+        if t.thumbnail.is_none() {
+            *slot = with_cover(state, &t.id)
+                .or_else(|| with_cover(previous?, &t.id))
+                .and_then(|src| src.thumbnail.clone());
+        }
+    }
+    let tracks = state.track.iter_mut().chain(&mut state.up_next);
+    for (t, cover) in tracks.zip(missing) {
+        if cover.is_some() {
+            t.thumbnail = cover;
+        }
     }
 }
 
@@ -463,7 +493,7 @@ pub(super) fn track_of(r: &RoomTrack) -> Track {
     }
 }
 
-/// The state message, its Up next cut until it fits the relay's limit (`MAX_STATE`).
+/// Never lose a song to an optional Up next cover. Shed the furthest covers first.
 pub(super) fn state_message(state: PlayState) -> ClientMsg {
     let mut msg = ClientMsg::State(state);
     loop {
@@ -471,10 +501,23 @@ pub(super) fn state_message(state: PlayState) -> ClientMsg {
         let ClientMsg::State(s) = &mut msg else {
             return msg;
         };
-        if len <= MAX_STATE || s.up_next.is_empty() {
+        if len <= MAX_STATE {
             return msg;
         }
-        s.up_next.pop();
+        if let Some(t) = s.up_next.iter_mut().rfind(|t| t.thumbnail.is_some()) {
+            t.thumbnail = None;
+        } else if s.up_next.pop().is_none() {
+            // Even the current song alone can overflow with escaped text or emoji.
+            let Some(t) = s.track.as_mut() else {
+                return msg;
+            };
+            if t.album.take().is_none() && t.artists.pop().is_none() {
+                if t.title.is_empty() {
+                    return msg;
+                }
+                t.title = t.title.chars().take(t.title.chars().count() / 2).collect();
+            }
+        }
     }
 }
 
@@ -492,17 +535,22 @@ pub(super) fn copies(
         _ => true,
     };
     let mut out: Vec<Track> = Vec::new();
-    for t in counterpart.into_iter().chain(found) {
+    for mut t in counterpart.into_iter().chain(found) {
         if t.id.0 != song.id
             && !tried.contains(&t.id)
             && is_video_id(&t.id.0)
             && close(&t)
             && !out.iter().any(|o| o.id == t.id)
         {
+            // Both the search and the room's spare copies can outlive a login.
+            // Match the account-neutral tracks received directly from the host.
+            t.clear_account_data();
             out.push(t);
+            if out.len() == 4 {
+                break;
+            }
         }
     }
-    out.truncate(4);
     out
 }
 
@@ -519,6 +567,8 @@ pub(super) struct Room {
     sent: Option<Sent>,
     /// A guest: the host's state.
     follow: Option<Follow>,
+    /// A matching current song can still belong to a personal radio or playlist.
+    owns_queue: bool,
     /// A guest: the up next last queued, by id.
     queued: Vec<String>,
     /// A guest: the copy played for the room's song (`None`: the song itself).
@@ -547,17 +597,19 @@ impl Room {
     }
 
     /// The host's new state: a new song clears what was tried for the last.
-    fn follow(&mut self, state: PlayState, age_ms: u64) {
-        let song = |f: &Option<Follow>| {
-            f.as_ref()
-                .and_then(|f| f.state.track.as_ref().map(|t| t.id.clone()))
-        };
-        let before = song(&self.follow);
+    fn follow(&mut self, mut state: PlayState, age_ms: u64) {
+        fill_covers(&mut state, self.follow.as_ref().map(|f| &f.state));
+        let changed = self
+            .follow
+            .as_ref()
+            .and_then(|f| f.state.track.as_ref())
+            .map(|t| &t.id)
+            != state.track.as_ref().map(|t| &t.id);
         let at = Instant::now()
             .checked_sub(Duration::from_millis(age_ms.min(60_000)))
             .unwrap_or_else(Instant::now);
         self.follow = Some(Follow { state, at });
-        if song(&self.follow) != before {
+        if changed {
             self.copy = None;
             self.tried.clear();
             self.left.clear();
@@ -581,6 +633,8 @@ impl Room {
 /// late events are ignored.
 pub(super) struct Together {
     room: Option<Room>,
+    /// A guest suspends local shuffle and repeat while the host orders the queue.
+    local_order: Option<(bool, RepeatMode)>,
     generation: u64,
     /// The member tokens of the rooms this featherplay was a guest in since it started (in
     /// memory only), so joining one of them again is the same person to its relay.
@@ -606,6 +660,7 @@ impl Default for Together {
     fn default() -> Self {
         Together {
             room: None,
+            local_order: None,
             generation: 0,
             tokens: Vec::new(),
             bare: VecDeque::new(),
@@ -650,8 +705,18 @@ impl Together {
         }
     }
 
+    pub(super) fn in_room(&self) -> bool {
+        self.room
+            .as_ref()
+            .is_some_and(|r| r.view.phase != Phase::Lost)
+    }
+
     pub fn is_guest(&self) -> bool {
         self.room.as_ref().is_some_and(|r| !r.view.host)
+    }
+
+    pub(super) fn guest_in_room(&self) -> bool {
+        self.is_guest() && self.in_room()
     }
 
     /// When a held-back check runs (`Room::due`).
@@ -700,8 +765,12 @@ impl Controller {
             TogetherAction::Leave => self.together_leave(true),
             TogetherAction::CatchUp => {
                 if let Some(room) = self.together.room.as_mut() {
+                    if !room.view.host {
+                        self.plays_asked += 1;
+                    }
                     room.view.following = true;
                 }
+                self.together_order();
                 self.together_follow(true, false);
                 self.together_show();
             }
@@ -773,6 +842,11 @@ impl Controller {
         let Some(relay) = self.relay() else {
             return self.together_notice(TogetherNotice::Unavailable);
         };
+        // A radio requested before joining or while disconnected must not replace the
+        // host's song, even if its answer arrives after the guest leaves again.
+        if !host && self.together.room.as_ref().is_none_or(|r| r.view.following) {
+            self.plays_asked += 1;
+        }
         self.together.generation += 1;
         let generation = self.together.generation;
         let (out, outbox) = mpsc::unbounded_channel();
@@ -810,6 +884,7 @@ impl Controller {
                     },
                     sent: None,
                     follow: None,
+                    owns_queue: false,
                     queued: Vec::new(),
                     copy: None,
                     tried: Vec::new(),
@@ -988,6 +1063,7 @@ impl Controller {
         };
         self.together_connect(target, retry_delay(window, lost_for, tries), host);
         if newly_lost {
+            self.together_timing();
             self.together_notice(TogetherNotice::Lost);
         }
     }
@@ -1267,11 +1343,16 @@ impl Controller {
         let current = queue.current();
         let upcoming = queue.upcoming();
         let up_next_slice = &upcoming[..upcoming.len().min(UP_NEXT)];
+        let covers = current
+            .into_iter()
+            .chain(up_next_slice)
+            .map(|t| &t.thumbnail);
         let playing = self.player.wants_play();
         let position = self.player.position();
         if let Some(sent) = room.sent.as_ref()
             && sent.track.as_deref() == current.map(|t| t.id.0.as_str())
             && sent.playing == playing
+            && sent.covers.iter().eq(covers.clone())
             && sent.up_next.len() == up_next_slice.len()
             && sent
                 .up_next
@@ -1291,6 +1372,7 @@ impl Controller {
             playing,
             position,
             up_next: up_next_slice.iter().map(|t| t.id.0.clone()).collect(),
+            covers: covers.cloned().collect(),
             at: now,
         };
         let new_song = room.sent.as_ref().is_none_or(|s| s.track != snapshot.track);
@@ -1353,7 +1435,7 @@ impl Controller {
         let plan = guest_plan_ref(
             follow,
             wanted,
-            current_id,
+            if room.owns_queue { current_id } else { None },
             local_playing,
             local_loading,
             local_position,
@@ -1394,6 +1476,8 @@ impl Controller {
             Plan::Nothing | Plan::Play(_) | Plan::Wait => {}
             Plan::Seek(_) => room.seeked = Some(now),
             Plan::Load { .. } => {
+                room.owns_queue = true;
+                self.playing_from = Default::default();
                 room.seeked = Some(now);
                 room.loaded = Some(now);
             }
@@ -1402,6 +1486,23 @@ impl Controller {
             room.loaded = Some(now);
         }
         let is_load = matches!(plan, Plan::Load { .. });
+        // A natural advance or late artwork can enrich tracks already queued, without
+        // replacing the queue (which would resolve the next stream again).
+        let mut details = Vec::new();
+        if !is_load {
+            let local = self.player.queue();
+            for t in local
+                .current()
+                .into_iter()
+                .chain(local.upcoming().iter().take(UP_NEXT))
+            {
+                if let Some(src) = with_cover(&follow.state, &t.id.0)
+                    && t.thumbnail != src.thumbnail
+                {
+                    details.push(track_of(src));
+                }
+            }
+        }
         let (first, queue) = if is_load || requeue {
             let follow = room.follow.as_ref().expect("checked above");
             room.queued = follow.state.up_next.iter().map(|t| t.id.clone()).collect();
@@ -1457,6 +1558,12 @@ impl Controller {
                 self.together_show();
                 return did;
             }
+        }
+        if !details.is_empty() {
+            self.input(Input::FillDetails {
+                tracks: details,
+                from_host: true,
+            });
         }
         // The host's Up next, also when it cleared it.
         if requeue {
@@ -1524,7 +1631,10 @@ impl Controller {
                     id.0,
                     if song.id == id { "found" } else { "another id" }
                 );
-                self.input(Input::FillDetails(song));
+                self.input(Input::FillDetails {
+                    tracks: vec![song],
+                    from_host: false,
+                });
             }
             Ok(None) => log!("listen together: no details for {}", id.0),
             Err(e) => log!("listen together: details of {}: {e}", id.0),
@@ -1561,6 +1671,7 @@ impl Controller {
         // Previous, Next and Repeat again), and they stay on their own music when the room is
         // back.
         if room.view.phase == Phase::Lost {
+            room.owns_queue = false;
             room.view.following = false;
             return false;
         }
@@ -1598,7 +1709,9 @@ impl Controller {
             // Paused for themselves while the room plays: Play follows it again.
             Press::Toggle if !room.view.following && !wants_play && room_plays => {
                 log!("listen together: a guest's play: following the room again");
+                self.plays_asked += 1;
                 room.view.following = true;
+                self.together_order();
                 self.together_follow(true, true);
                 if !self.player.wants_play() {
                     self.input(Input::Toggle);
@@ -1614,10 +1727,8 @@ impl Controller {
                 false
             }
             Press::Other => {
-                log!("listen together: a guest picked other music: not following the room");
-                room.view.following = false;
-                self.together_show();
-                false
+                self.together_notice(TogetherNotice::RoomQueue);
+                true
             }
             Press::Next | Press::Previous | Press::Seek(_) => {
                 if room.view.settings.control != Control::Everyone {
@@ -1739,16 +1850,42 @@ impl Controller {
         self.together_show();
     }
 
+    /// The host has already ordered the songs. Applying local shuffle again would
+    /// change the next song, and repeat-one would preload the current one instead.
+    fn together_order(&mut self) {
+        let following = self.together.guest_in_room()
+            && self
+                .together
+                .room
+                .as_ref()
+                .is_some_and(|r| r.view.following);
+        let (shuffle, repeat) = if following {
+            self.together
+                .local_order
+                .get_or_insert((self.player.shuffle(), self.player.repeat()));
+            (false, RepeatMode::Off)
+        } else if !self.together.guest_in_room()
+            && let Some(local) = self.together.local_order.take()
+        {
+            local
+        } else {
+            return;
+        };
+        if self.player.shuffle() != shuffle {
+            self.input(Input::SetShuffle(shuffle));
+        }
+        if self.player.repeat() != repeat {
+            self.input(Input::SetRepeat(repeat));
+        }
+    }
+
     /// A guest's timing settings follow the room (speed, skip silence and crossfade off,
     /// no autoplay past the host's queue), and their filters skip none of its songs; back to
     /// their own after.
     fn together_timing(&mut self) {
-        let guest = self.together.is_guest();
-        self.audio.set_speed(if guest {
-            1.0
-        } else {
-            super::playback_speed(&self.settings)
-        });
+        self.together_order();
+        let guest = self.together.guest_in_room();
+        self.audio.set_speed(self.effective_speed());
         self.audio.set_skip_silences(if guest {
             super::skip_silences(featherplay_store::SkipSilence::Off)
         } else {
@@ -1760,10 +1897,18 @@ impl Controller {
         self.input(Input::SetFilters(self.player_filters()));
     }
 
+    pub(super) fn effective_speed(&self) -> f32 {
+        if self.together.guest_in_room() {
+            1.0
+        } else {
+            super::playback_speed(&self.settings)
+        }
+    }
+
     /// The playback preferences: the settings', with a guest's timing following the room.
     pub(super) fn playback_prefs(&self) -> featherplay_core::player::PlaybackPrefs {
         let mut p = super::prefs(&self.settings);
-        if self.together.is_guest() {
+        if self.together.guest_in_room() {
             p.list_end = featherplay_core::model::ListEnd::Stop;
             p.crossfade = None;
             p.speed_percent = 100;
@@ -2063,6 +2208,7 @@ mod tests {
         let t0 = Instant::now();
         let sent = Sent {
             track: Some(ID.into()),
+            covers: vec![None],
             playing: true,
             position: Duration::from_secs(10),
             up_next: vec![],
@@ -2089,6 +2235,11 @@ mod tests {
             ..later(15_000, 5)
         };
         assert!(host_should_send(Some(&sent), &next));
+        let art = Sent {
+            covers: vec![Some("https://i.ytimg.com/vi/x.jpg".into())],
+            ..later(15_000, 5)
+        };
+        assert!(host_should_send(Some(&sent), &art));
     }
 
     #[test]
@@ -2105,6 +2256,14 @@ mod tests {
         let s = song(ID, Some(200_000));
         let t = |id: &str, secs: u64| Track {
             duration: Some(Duration::from_secs(secs)),
+            like: featherplay_core::model::LikeStatus::Like,
+            library: Some(std::sync::Arc::new(
+                featherplay_core::model::LibraryToggle {
+                    saved: true,
+                    add: "add".into(),
+                    remove: "remove".into(),
+                },
+            )),
             ..track_of(&song(id, None))
         };
         let tried = vec![TrackId("ccccccccccc".into())];
@@ -2122,6 +2281,116 @@ mod tests {
         );
         let ids: Vec<&str> = got.iter().map(|t| t.id.0.as_str()).collect();
         assert_eq!(ids, ["bbbbbbbbbbb", "eeeeeeeeeee"]);
+        assert!(got.iter().all(|t| !t.has_account_data()));
+    }
+
+    #[test]
+    fn a_radio_shares_all_five_upcoming_covers() {
+        let tracks: Vec<_> = [
+            "IRIS OUT",
+            "Bling-Bang-Bang-Born",
+            "Wild Side -Anime Ver.-",
+            "AIZO",
+            "Bang Bang Bang",
+            "il vento d'oro",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, title)| Track {
+            title: title.into(),
+            thumbnail: Some(format!("https://lh3.googleusercontent.com/{i:072}=w120")),
+            ..track_of(&song(&format!("{i:011}"), Some(170_000)))
+        })
+        .collect();
+        let ClientMsg::State(state) = state_message(PlayState {
+            track: Some(room_track(&tracks[0], true)),
+            position_ms: 120_000,
+            playing: true,
+            up_next: tracks[1..].iter().map(|t| room_track(t, false)).collect(),
+        }) else {
+            panic!("a state");
+        };
+        assert_eq!(state.up_next.len(), UP_NEXT);
+        for (t, next) in tracks[1..].iter().zip(&state.up_next) {
+            assert_eq!(track_of(next).thumbnail, t.thumbnail);
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn optional_covers_never_cost_a_song(
+            title in "[a-z🎵]{1,100}",
+            sizes in proptest::collection::vec(1usize..360, UP_NEXT),
+        ) {
+            let mut state = PlayState {
+                track: Some(song(ID, Some(1))),
+                position_ms: 0,
+                playing: true,
+                up_next: (0..UP_NEXT).map(|i| RoomTrack {
+                    title: title.clone(),
+                    ..song(&format!("{i:011}"), Some(1))
+                }).collect(),
+            };
+            let before = state.up_next.clone();
+            for (next, size) in state.up_next.iter_mut().zip(sizes) {
+                next.thumbnail = Some(format!("https://lh3.googleusercontent.com/{}", "a".repeat(size)));
+            }
+            let msg = state_message(state);
+            proptest::prop_assert!(serde_json::to_string(&msg).unwrap().encode_utf16().count() <= MAX_STATE);
+            let ClientMsg::State(mut after) = msg else { panic!("a state") };
+            for t in &mut after.up_next {
+                t.thumbnail = None;
+            }
+            proptest::prop_assert_eq!(after.up_next, before);
+        }
+    }
+
+    #[test]
+    fn a_repeated_song_can_supply_missing_art_by_id() {
+        let mut state = follow(0, false, Instant::now()).state;
+        state.up_next = vec![song("bbbbbbbbbbb", None), song(ID, None)];
+        let art = Some("https://lh3.googleusercontent.com/album".to_string());
+        state.up_next[1].thumbnail = art.clone();
+        fill_covers(&mut state, None);
+        assert_eq!(state.track.as_ref().unwrap().thumbnail, art);
+        assert_eq!(state.up_next[0].thumbnail, None);
+
+        let previous = state.clone();
+        state.up_next.reverse();
+        state.track.as_mut().unwrap().thumbnail = None;
+        let fresh = Some("https://lh3.googleusercontent.com/new".to_string());
+        state.up_next[0].thumbnail = fresh.clone();
+        fill_covers(&mut state, Some(&previous));
+        assert_eq!(state.track.as_ref().unwrap().thumbnail, fresh);
+        assert_eq!(state.up_next[0].thumbnail, fresh);
+
+        state.up_next[0].thumbnail = None;
+        state.track = None;
+        fill_covers(&mut state, Some(&previous));
+        assert_eq!(state.up_next[0].thumbnail, art);
+        assert_eq!(state.up_next[1].thumbnail, None);
+    }
+
+    #[test]
+    fn an_oversized_current_track_still_reaches_the_room() {
+        let mut state = follow(0, true, Instant::now()).state;
+        let t = state.track.as_mut().unwrap();
+        t.title = "🎵".repeat(200);
+        t.album = Some(t.title.clone());
+        t.artists = vec!["🎵".repeat(100); 4];
+        t.thumbnail = Some(format!(
+            "https://lh3.googleusercontent.com/{}",
+            "a".repeat(360)
+        ));
+        let msg = state_message(state);
+        assert!(serde_json::to_string(&msg).unwrap().encode_utf16().count() <= MAX_STATE);
+        let ClientMsg::State(s) = msg else {
+            panic!("a state")
+        };
+        let t = s.track.unwrap();
+        assert_eq!(t.id, ID);
+        assert!(t.thumbnail.is_some());
+        assert_eq!(t.title, "🎵".repeat(200));
     }
 
     #[test]

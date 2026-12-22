@@ -53,18 +53,13 @@ pub(crate) enum Start {
 /// A head on its way that a load has claimed.
 pub(crate) struct Coming {
     answer: oneshot::Receiver<Taken>,
-    cache: HeadCache,
-    url: String,
 }
 
 impl Coming {
     /// The head's request once it has its answer, or the whole head if that came in just
     /// as it was claimed; `None` if it failed. Not to be awaited again once it's returned.
     pub async fn wait(&mut self) -> Option<Taken> {
-        match (&mut self.answer).await {
-            Ok(t) => Some(t),
-            Err(_) => self.cache.get(&self.url).map(Taken::Whole),
-        }
+        (&mut self.answer).await.ok()
     }
 }
 
@@ -74,7 +69,8 @@ type Claim = oneshot::Sender<Taken>;
 /// A head on its way.
 struct Pending {
     url: String,
-    claim: oneshot::Sender<Claim>,
+    claim: Option<oneshot::Sender<Claim>>,
+    keep: bool,
 }
 
 #[derive(Default)]
@@ -91,17 +87,27 @@ impl Heads {
             .map(|(_, h)| h.clone())
     }
 
-    fn has(&self, url: &str) -> bool {
-        self.pending.iter().any(|p| p.url == url) || self.done.iter().any(|(u, _)| u == url)
+    fn reserve(&mut self, url: &str) -> Option<oneshot::Receiver<Claim>> {
+        if self.pending.len() >= KEEP
+            || self.pending.iter().any(|p| p.url == url)
+            || self.done.iter().any(|(u, _)| u == url)
+        {
+            return None;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.pending.push(Pending {
+            url: url.to_owned(),
+            claim: Some(tx),
+            keep: true,
+        });
+        Some(rx)
     }
 
-    fn insert(&mut self, url: String, head: Arc<Head>) {
-        self.pending.retain(|p| p.url != url);
-        self.done.retain(|(u, _)| *u != url);
-        self.done.push_back((url, head));
-        while self.done.len() > KEEP {
-            self.done.pop_front();
-        }
+    fn finish(&mut self, url: &str) -> bool {
+        let Some(i) = self.pending.iter().position(|p| p.url == url) else {
+            return false;
+        };
+        self.pending.swap_remove(i).keep
     }
 }
 
@@ -113,10 +119,32 @@ impl HeadCache {
     /// Drops all cached stream heads (~2 MiB at most). In-flight prefetches stay in
     /// `pending` so any load claiming them still completes cleanly.
     pub fn clear(&self) {
-        self.0.lock_or_recover().done.clear();
+        let mut heads = self.0.lock_or_recover();
+        heads.done.clear();
+        // A slow response mustn't fill the cache again after a memory trim.
+        for p in &mut heads.pending {
+            p.keep = false;
+        }
+    }
+
+    fn publish(&self, url: String, head: Head, mut claim: oneshot::Receiver<Claim>) {
+        let head = Arc::new(head);
+        let mut heads = self.0.lock_or_recover();
+        if heads.finish(&url) {
+            heads.done.push_back((url, head.clone()));
+            if heads.done.len() > KEEP {
+                heads.done.pop_front();
+            }
+        }
+        drop(heads);
+        // A load that asked for it just as it came in.
+        if let Ok(tx) = claim.try_recv() {
+            let _ = tx.send(Taken::Whole(head));
+        }
     }
 
     /// The head of `url`, if it's in memory.
+    #[cfg(test)]
     pub fn get(&self, url: &str) -> Option<Arc<Head>> {
         self.0.lock_or_recover().get(url)
     }
@@ -124,24 +152,17 @@ impl HeadCache {
     /// The start of `url` without a request of its own: its head if it's in memory, or the
     /// head on its way, claimed (no other load gets it). `None` if there's neither.
     pub fn take(&self, url: &str) -> Option<Start> {
-        let pending = {
-            let mut heads = self.0.lock_or_recover();
-            if let Some(h) = heads.get(url) {
-                return Some(Start::Now(Taken::Whole(h)));
-            }
-            let i = heads.pending.iter().position(|p| p.url == url)?;
-            heads.pending.swap_remove(i)
-        };
-        let (tx, rx) = oneshot::channel();
-        if pending.claim.send(tx).is_err() {
-            // It came in whole just then, or it failed.
-            return self.get(url).map(|h| Start::Now(Taken::Whole(h)));
+        let mut heads = self.0.lock_or_recover();
+        if let Some(h) = heads.get(url) {
+            return Some(Start::Now(Taken::Whole(h)));
         }
-        Some(Start::Coming(Coming {
-            answer: rx,
-            cache: self.clone(),
-            url: url.to_owned(),
-        }))
+        // Keep the reservation through handover. This rules out a duplicate fetch,
+        // and a completed head can't pass its last check for a claim before we send.
+        let pending = heads.pending.iter_mut().find(|p| p.url == url)?;
+        let claim = pending.claim.take()?;
+        let (tx, answer) = oneshot::channel();
+        claim.send(tx).ok()?;
+        Some(Start::Coming(Coming { answer }))
     }
 }
 
@@ -156,33 +177,18 @@ pub(crate) fn prefetch(
     url: String,
     refused: impl FnOnce(String) + Send + 'static,
 ) {
-    let claim = {
-        let mut c = cache.0.lock_or_recover();
-        if c.has(&url) {
-            return;
-        }
-        let (tx, rx) = oneshot::channel();
-        c.pending.push(Pending {
-            url: url.clone(),
-            claim: tx,
-        });
-        rx
+    let Some(claim) = cache.0.lock_or_recover().reserve(&url) else {
+        return;
     };
     let (cache, client) = (cache.clone(), client.clone());
     crate::task::spawn_boxed(rt, async move {
         match fetch(&client, &url, claim).await {
-            Fetched::Whole(head, claim) => {
-                let head = Arc::new(head);
-                cache.0.lock_or_recover().insert(url, head.clone());
-                // A load that asked for it just as it came in.
-                if let Some(Ok(tx)) = claim.map(|mut c| c.try_recv()) {
-                    let _ = tx.send(Taken::Whole(head));
-                }
+            Fetched::Whole(head, claim) => cache.publish(url, head, claim),
+            Fetched::Taken => {
+                cache.0.lock_or_recover().finish(&url);
             }
-            // The load removed it from `pending`.
-            Fetched::Taken => {}
             Fetched::Missed(miss) => {
-                cache.0.lock_or_recover().pending.retain(|p| p.url != url);
+                cache.0.lock_or_recover().finish(&url);
                 if miss == Miss::Refused {
                     refused(url);
                 }
@@ -194,7 +200,7 @@ pub(crate) fn prefetch(
 /// How a head's fetch ended.
 enum Fetched {
     /// In memory now; with the claim, if no load has asked yet.
-    Whole(Head, Option<oneshot::Receiver<Claim>>),
+    Whole(Head, oneshot::Receiver<Claim>),
     /// A load took the request over.
     Taken,
     Missed(Miss),
@@ -209,8 +215,11 @@ enum Miss {
 }
 
 /// Fetches the head, handing its request over to a load that claims it on the way.
-async fn fetch(client: &reqwest::Client, url: &str, claim: oneshot::Receiver<Claim>) -> Fetched {
-    let mut claim = Some(claim);
+async fn fetch(
+    client: &reqwest::Client,
+    url: &str,
+    mut claim: oneshot::Receiver<Claim>,
+) -> Fetched {
     let r = get_range(client, url, 0, HEAD_BYTES).await.map_err(|e| {
         if e.starts_with("HTTP 403") {
             Miss::Refused
@@ -230,29 +239,24 @@ async fn fetch(client: &reqwest::Client, url: &str, claim: oneshot::Receiver<Cla
         return Fetched::Missed(Miss::Other);
     };
     let want = HEAD_BYTES.min(len) as usize;
+    if want == 0 {
+        return Fetched::Missed(Miss::Other);
+    }
     let mut read = BytesMut::with_capacity(want);
     loop {
-        let asked = async {
-            match claim.as_mut() {
-                Some(c) => c.await.ok(),
-                None => std::future::pending().await,
-            }
-        };
         tokio::select! {
             biased;
-            asked = asked => {
-                // A receiver is polled to its end once only.
-                claim = None;
-                if let Some(tx) = asked {
+            asked = &mut claim => {
+                if let Ok(tx) = asked {
                     let _ = tx.send(Taken::Partial { read: read.freeze(), rest: r, len });
-                    return Fetched::Taken;
                 }
-                // Nobody can ask any more (the cache is gone): fetch on.
+                return Fetched::Taken;
             }
             piece = r.chunk() => match piece {
-                Ok(Some(b)) => read.extend_from_slice(&b),
+                // A faulty 206 can send more than the range it promised.
+                Ok(Some(b)) if b.len() <= want - read.len() => read.extend_from_slice(&b),
                 Ok(None) => break,
-                Err(_) => return Fetched::Missed(Miss::Other),
+                Ok(Some(_)) | Err(_) => return Fetched::Missed(Miss::Other),
             },
         }
     }
@@ -264,5 +268,40 @@ async fn fetch(client: &reqwest::Client, url: &str, claim: oneshot::Receiver<Cla
         Fetched::Whole(head, claim)
     } else {
         Fetched::Missed(Miss::Other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_trim_keeps_the_claim_but_does_not_refill_or_duplicate_the_fetch() {
+        let cache = HeadCache::default();
+        let claim = cache.0.lock_or_recover().reserve("a").unwrap();
+        cache.clear();
+        let Some(Start::Coming(mut coming)) = cache.take("a") else {
+            panic!("the pending fetch should still be claimable")
+        };
+        assert!(cache.take("a").is_none());
+        assert!(cache.0.lock_or_recover().reserve("a").is_none());
+        let head = Head {
+            bytes: Bytes::from_static(b"abc"),
+            len: 3,
+        };
+        cache.publish("a".into(), head, claim);
+        assert!(cache.get("a").is_none());
+        assert!(matches!(coming.wait().await, Some(Taken::Whole(h)) if h.len == 3));
+    }
+
+    #[test]
+    fn prefetch_reservations_are_bounded_and_reusable() {
+        let mut heads = Heads::default();
+        for i in 0..KEEP {
+            assert!(heads.reserve(&i.to_string()).is_some());
+        }
+        assert!(heads.reserve("overflow").is_none());
+        assert!(heads.finish("0"));
+        assert!(heads.reserve("overflow").is_some());
     }
 }

@@ -1,0 +1,320 @@
+use featherplay_controller::stats::{Ask, Period, View};
+use featherplay_core::{tr, trn};
+use featherplay_platform::system::clock_format;
+use featherplay_store::stats::civil;
+use rune::{Cx, El, col, row};
+
+use super::format::{count, date, listened, plays, step_label, weekday, weekday_of};
+use super::{charts, enter, settings, tops};
+use crate::ui::{Theme, body, button, muted, scroll, section, title};
+use crate::{Page, State};
+
+pub(crate) fn view(s: &State, _cx: &mut Cx<State>, width: f32) -> El {
+    let t = &s.theme;
+    let mut page = scroll("stats")
+        .on_unmount(|s: &mut State, tx| {
+            if s.page != Page::Stats {
+                s.stats.invalidate();
+            }
+            tx.live_only();
+        })
+        .gap(20.)
+        .pb(32.)
+        .child(title(t, tr!("Stats"), 28.));
+    if !s.settings.keep_listening_stats {
+        return page.child(
+            button(t, "stats-settings", tr!("Settings"), false)
+                .self_start()
+                .on_press(|s: &mut State| s.navigate(Page::Settings)),
+        );
+    }
+    let Some(v) = &s.stats.data else {
+        return if s.stats.loading || s.stats.past.removing {
+            page.child(muted(t, tr!("Loading")).key("stats-loading"))
+        } else {
+            page.child(
+                button(t, "stats-retry", tr!("Try again"), false)
+                    .self_start()
+                    .on_press(|s: &mut State| enter(s)),
+            )
+        };
+    };
+    if v.nothing {
+        return page.child(section(t, tr!("Nothing played yet")))
+            .child(body(t, tr!("Your stats are made from what you play here and kept on this PC. Nothing is sent.")).max_lines(0).wrap_anywhere())
+            .child(button(t, "stats-home", tr!("Go to Home"), true).self_start()
+                .on_press(|s: &mut State| s.navigate(Page::Home)))
+            .child(settings::past_controls(s, true));
+    }
+    page = page.child(periods(s, v).key("stats-periods"));
+    if v.first.is_none() {
+        let line = if v.ask.back == 0 {
+            tr!("Nothing played yet in this period.")
+        } else {
+            tr!("Nothing played in this period.")
+        };
+        return page.child(body(t, line).label(line));
+    }
+    if v.ask.period == Period::Year && v.total.plays > 0 {
+        page = page.child(year(s, v, width).key("stats-year"));
+    }
+    page = page
+        .child(figures(t, v, width).key("stats-figures"))
+        .child(charts::time(t, v, width).key("stats-time"));
+    if !v.songs.is_empty() {
+        page = page.child(tops::songs(s, v, width).key("stats-songs"));
+    }
+    if !v.artists.is_empty() {
+        page = page.child(tops::tiles(s, &v.artists, true, width).key("stats-artists"));
+    }
+    if !v.albums.is_empty() {
+        page = page.child(tops::tiles(s, &v.albums, false, width).key("stats-albums"));
+    }
+    page = page
+        .child(charts::when(t, v, width).key("stats-when"))
+        .child(moments(s, v).key("stats-moments"));
+    if v.brought_in > 0 {
+        page = page.child(
+            muted(
+                t,
+                &trn!(
+                    "Includes {} listen brought in from ListenBrainz."
+                        | "Includes {} listens brought in from ListenBrainz." % v.brought_in,
+                    count(v.brought_in)
+                ),
+            )
+            .max_lines(0)
+            .wrap_anywhere(),
+        );
+    }
+    page
+}
+
+fn periods(s: &State, v: &View) -> El {
+    let t = &s.theme;
+    let mut group = row().flex_wrap().gap(8.).center_y();
+    let generation = s.stats.generation;
+    let pick = |key: &str, name: &str, ask: Ask, active: bool| {
+        button(t, key, name, active).on_press(move |s: &mut State| {
+            if s.page == Page::Stats && s.stats.generation == generation {
+                s.stats.ask = ask;
+                enter(s);
+            }
+        })
+    };
+    for (period, key, name) in [
+        (Period::Week, "stats-week", tr!("Week")),
+        (Period::Month, "stats-month", tr!("Month")),
+        (Period::Year, "stats-year", tr!("Year")),
+        (Period::All, "stats-all", tr!("All time")),
+    ] {
+        group = group.child(pick(
+            key,
+            name,
+            Ask { period, back: 0 },
+            period == v.ask.period,
+        ));
+    }
+    if v.ask.period != Period::All {
+        let mut step = row().gap(8.).flex_wrap().center_y();
+        if v.can_back {
+            step = step.child(pick(
+                "stats-earlier",
+                tr!("Earlier"),
+                Ask {
+                    back: v.ask.back.saturating_add(1),
+                    ..v.ask
+                },
+                false,
+            ));
+        }
+        step = step.child(body(t, &step_label(v)));
+        if v.can_forward() {
+            step = step.child(pick(
+                "stats-later",
+                tr!("Later"),
+                Ask {
+                    back: v.ask.back - 1,
+                    ..v.ask
+                },
+                false,
+            ));
+        }
+        group = group.child(step);
+    }
+    group
+}
+
+fn figures(t: &Theme, v: &View, width: f32) -> El {
+    let figures = [
+        (tr!("Listened"), listened(v.total.heard)),
+        (tr!("Plays"), count(v.total.plays)),
+        (tr!("Artists"), count(v.artists_played)),
+        (tr!("Songs new to you"), count(v.new_songs)),
+    ];
+    let n = if v.new_songs > 0 { 4 } else { 3 };
+    let columns = if width >= 176. * n as f32 {
+        n
+    } else if width >= 328. {
+        2
+    } else {
+        1
+    };
+    let mut group = row().flex_wrap().gap(12.);
+    for (label, value) in &figures[..n] {
+        let size = ((width + 12.) / columns as f32 - 12.).clamp(0., 240.);
+        group = group.child(
+            col()
+                .w(size.floor())
+                .gap(4.)
+                .role("group")
+                .label(format!("{label}: {value}"))
+                .child(
+                    title(t, value, if size >= 200. { 26. } else { 20. })
+                        .help_when_truncated(value),
+                )
+                .child(muted(t, label).max_lines(0).wrap_anywhere()),
+        );
+    }
+    group
+}
+
+fn moments(s: &State, v: &View) -> El {
+    let t = &s.theme;
+    let mut group = col().gap(14.).child(section(t, tr!("Moments")));
+    let moment = |label: &str, line: String, value: String| {
+        col()
+            .gap(2.)
+            .child(
+                row()
+                    .flex_wrap()
+                    .gap(10.)
+                    .justify_between()
+                    .child(title(t, label, 15.))
+                    .child(body(t, &value)),
+            )
+            .child(muted(t, &line).max_lines(0).wrap_anywhere())
+    };
+    if let Some((start, n)) = v.streak.filter(|s| s.1 >= 2) {
+        let end = start + i64::from(n) - 1;
+        let line = if end == v.today {
+            tr!("You've played something every day since {}.", date(start))
+        } else {
+            tr!("From {} to {}.", date(start), date(end))
+        };
+        group = group.child(moment(
+            tr!("Days in a row"),
+            line,
+            trn!("{} day" | "{} days" % n, count(n)),
+        ));
+    }
+    if let Some((day, heard)) = v.busiest {
+        group = group.child(moment(
+            tr!("Busiest day"),
+            format!("{} {}", weekday(weekday_of(day)), date(day)),
+            listened(heard),
+        ));
+    }
+    if v.new_songs > 0 {
+        group = group.child(moment(
+            tr!("New to you"),
+            tr!("Songs and artists you played for the first time.").into(),
+            format!(
+                "{} · {}",
+                trn!("{} song" | "{} songs" % v.new_songs, count(v.new_songs)),
+                trn!(
+                    "{} artist" | "{} artists" % v.new_artists,
+                    count(v.new_artists)
+                )
+            ),
+        ));
+    }
+    if let Some((r, at)) = &v.first {
+        let label = match v.ask.period {
+            Period::Week => tr!("First song of the week"),
+            Period::Month => tr!("First song of the month"),
+            Period::Year => tr!("First song of the year"),
+            Period::All => tr!("The first song kept"),
+        };
+        let clock = clock_format().time(at.rem_euclid(86_400) as u64 / 60);
+        let line = tr!("{}, {} at {}", r.title, date(at.div_euclid(86_400)), clock);
+        group = group.child(
+            row()
+                .gap(10.)
+                .center_y()
+                .child(s.image(r.thumb.as_deref(), 44.))
+                .child(moment(label, line, String::new()).grow(1.).min_w(0.)),
+        );
+    }
+    group
+}
+
+fn year(s: &State, v: &View, width: f32) -> El {
+    let t = &s.theme;
+    let mut summary = col()
+        .gap(4.)
+        .grow(1.)
+        .min_w(0.)
+        .child(section(t, &tr!("Your {}", civil(v.from).0)));
+    for line in year_lines(v) {
+        summary = summary.child(body(t, &line).max_lines(0).wrap_anywhere());
+    }
+    let mut block = row().gap(16.).center_y();
+    if width >= 480.
+        && let Some(song) = v.songs.first()
+    {
+        block = block.child(s.image(song.record.thumb.as_deref(), 112.));
+    }
+    block.child(summary)
+}
+
+fn year_lines(v: &View) -> Vec<String> {
+    let hours = v.total.heard / 3600;
+    let mut lines = vec![if hours > 0 {
+        tr!(
+            "You listened for {}.",
+            trn!("{} hour" | "{} hours" % hours, count(hours))
+        )
+    } else {
+        tr!(
+            "You listened for {}.",
+            tr!("{} min", v.total.heard.div_ceil(60))
+        )
+    }];
+    if let Some(a) = v.artists.first() {
+        lines.push(tr!(
+            "{} was with you most: {}.",
+            a.name,
+            plays(a.tally.plays)
+        ));
+    }
+    if let Some(s) = v.songs.first() {
+        lines.push(tr!(
+            "Your song of the year: {}, {}.",
+            s.record.title,
+            plays(s.tally.plays)
+        ));
+    }
+    if let Some((name, at)) = &v.first_new_artist {
+        lines.push(format!(
+            "{} {}",
+            trn!(
+                "You found {} artist new to you."
+                    | "You found {} artists new to you." % v.new_artists,
+                count(v.new_artists)
+            ),
+            tr!(
+                "The first was {}, on {}.",
+                name,
+                date(at.div_euclid(86_400))
+            )
+        ));
+    }
+    if let Some(first) = v
+        .first_day
+        .filter(|d| (v.from..v.to).contains(d) && *d > v.from)
+    {
+        lines.push(tr!("featherplay began keeping these on {}.", date(first)));
+    }
+    lines
+}

@@ -51,18 +51,22 @@ fn usable_follows_the_urls_client() {
     assert!(h.usable("https://r3.example/videoplayback?id=3"));
 }
 
-/// The first URL refused past its first byte puts its client on probation (still on) and
-/// raises the epoch, as its visitor is dropped; a second within the window turns it off.
+/// Either kind of refusal puts the client on probation. A midstream refusal also
+/// drops its visitor, so its epoch advances on the first failure as well.
 #[test]
-fn a_second_refusal_past_the_first_byte_turns_the_client_off() {
-    let h = Clients::load(None);
-    h.refused_midstream("VISIONOS");
-    assert_eq!(h.epoch(), 1);
-    assert!(h.on("VISIONOS") && h.on_probation("VISIONOS"));
-    h.refused_midstream("VISIONOS");
-    assert_eq!(h.epoch(), 2);
-    assert!(!h.on("VISIONOS"));
-    assert!(h.on("TVHTML5"), "another client stays on");
+fn a_second_url_refusal_turns_only_its_client_off() {
+    let check = |case: &str, refuse: fn(&Clients, &str), first_epoch: u64| {
+        let h = Clients::load(None);
+        refuse(&h, "VISIONOS");
+        assert!(h.on("VISIONOS") && h.on_probation("VISIONOS"), "{case}");
+        assert_eq!(h.epoch(), first_epoch, "{case}: first refusal");
+        refuse(&h, "VISIONOS");
+        assert_eq!(h.epoch(), first_epoch + 1, "{case}: second refusal");
+        assert!(!h.on("VISIONOS"), "{case}");
+        assert!(h.on("TVHTML5"), "{case}: another client stays on");
+    };
+    check("first byte", Clients::refused_at_start, 0);
+    check("midstream", Clients::refused_midstream, 1);
 }
 
 /// On probation, a check that plays ends it; a refused check turns the client off.
@@ -79,19 +83,6 @@ fn a_check_on_probation_ends_it_or_turns_the_client_off() {
     h.refused_midstream("TVHTML5");
     far(&h, "TVHTML5", Check::Refused);
     assert!(!h.on("TVHTML5"));
-}
-
-/// Refusals at the first byte keep the earlier rule: the first leaves the client on, its
-/// next URL checked; the second turns it off.
-#[test]
-fn a_second_refusal_at_the_first_byte_turns_the_client_off() {
-    let h = Clients::load(None);
-    h.refused_at_start("VISIONOS");
-    assert!(h.on("VISIONOS") && h.on_probation("VISIONOS"));
-    assert_eq!(h.epoch(), 0, "nothing went off");
-    h.refused_at_start("VISIONOS");
-    assert!(!h.on("VISIONOS"));
-    assert_eq!(h.epoch(), 1);
 }
 
 /// The URLs a dropped visitor got aren't usable any more; other visitors' are.

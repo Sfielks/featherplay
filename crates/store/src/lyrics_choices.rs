@@ -14,6 +14,7 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +138,9 @@ pub enum LyricsPick {
         synced: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plain: Option<String>,
+        /// The optional word timing, so a manual choice stays usable offline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lyricsfile: Option<Arc<str>>,
     },
 }
 

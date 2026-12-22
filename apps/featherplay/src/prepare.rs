@@ -1,297 +1,406 @@
-//! The song rows on screen, sent to the controller to resolve ahead of a click
-//! (`Action::Prepare`; the controller crate's `controller/streams.rs`): a playlist's, an
-//! album's or Liked songs' rows, search results, Home's song shelves, an artist's top songs,
-//! Related and Up next.
-//!
-//! The lists tell which rows show through `ShownRows` (`RowsShown`, ui/parts.slint), as they
-//! open and whenever that changes. Once nothing has changed for `SETTLE` (a list opened, a
-//! scroll ended), the rows go to the controller, the top of each list first, page lists
-//! before the side panel's. Another page sends at once what's left (the frame's side
-//! panel), so what the page showed stops; minimised or hidden in the tray, the window sends
-//! none until it shows again. The settle is one single-shot timer, restarted by a change:
-//! at rest nothing runs.
-//!
-//! The same rows tell the playing mark's clock (`Mark.rows`, ui/app.slint) whether the
-//! playing song's row is on screen, at once as it changes: off screen, the clock stops.
-//! History's rows tell only that: they aren't resolved ahead (`prepared`).
+//! Resolve a settled screen while playing, and hint a likely click after a
+//! short rest. Only the controller decides which streams to request and when.
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::ops::Range;
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::rc::Rc;
-use std::time::Duration;
+use featherplay_controller::catalog::Source;
+use featherplay_controller::controller::{Action, PREPARE_ROWS};
+use featherplay_core::model::{LikeStatus, Track, TrackId};
+use rune::{El, Tx, WakeKey};
 
-use featherplay_core::model::{Track, TrackId};
-use slint::{ComponentHandle, Model, ModelRc, Timer, TimerMode};
+use crate::{Page, State};
 
-use crate::app::Ctx;
-use crate::controller::Action;
-use crate::song_menu;
-use crate::ui::{
-    AlbumData, AppWindow, ArtistData, HistoryData, HomeData, LibraryData, Mark, NowPlayingData,
-    PageKind, PlaylistData, QueueData, SearchData, ShownRows, SongList, TrackRow,
-};
-
-/// How long the rows on screen stay the same before they're sent: a scroll has ended.
-const SETTLE: Duration = Duration::from_millis(300);
-/// The rows sent at most: the controller resolves no more for one screen.
-const ROWS: usize = crate::controller::PREPARE_ROWS;
-/// Rows past a list's last on screen that still count for the mark: those under the bar.
-const UNDER_BAR: usize = crate::pages::content::UNDER_BAR;
-
-/// A list's rows on screen: a list, its part (a Home shelf, a side panel), first, last.
-type Shown = (SongList, i32, i32, i32);
+const SETTLE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"prepRows"));
+const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"prepRest"));
 
 #[derive(Default)]
-struct State {
-    /// What each list shows, in the order sent (`rank`).
-    lists: BTreeMap<(u8, i32), Shown>,
-    hidden: bool,
-    /// The rows last sent.
+pub(crate) struct Prepare {
+    browse: Range<usize>,
+    songs: BTreeSet<(usize, usize)>,
+    upcoming: Range<usize>,
+    related: Range<usize>,
+    page_version: (u64, u64),
+    queue_version: u64,
+    sheet: bool,
+    changed: bool,
+    settle: Option<f64>,
+    suspended: bool,
     sent: Vec<TrackId>,
-    settle: Timer,
+    hover: Option<(Row, f64)>,
 }
 
-thread_local! {
-    static STATE: RefCell<State> = RefCell::default();
+#[derive(Clone, Copy)]
+pub(crate) enum List {
+    Browse,
+    Upcoming,
+    Related,
 }
 
-/// Page lists first, top to bottom, then the side panel's.
-fn rank(list: SongList) -> u8 {
-    match list {
-        SongList::Playlist => 0,
-        SongList::Album => 1,
-        SongList::Liked => 2,
-        SongList::Search => 3,
-        SongList::Artist => 4,
-        SongList::Home => 5,
-        SongList::History => 6,
-        SongList::Related => 7,
-        SongList::UpNext => 8,
+impl List {
+    /// Rune reports the actual viewport, independent of mounted overscan.
+    pub(crate) fn watch(self, list: El) -> El {
+        list.on_visible_rows(move |s: &mut State, range| {
+            self.shown(s, range);
+            false
+        })
+        .on_unmount(move |s: &mut State, tx| {
+            self.shown(s, 0..0);
+            tx.live_only();
+        })
     }
-}
 
-/// Whether `list`'s rows on screen are sent to be resolved ahead. History's only tell the
-/// playing mark: its day headings make the rows uneven, so it says more rows than show.
-fn prepared(list: SongList) -> bool {
-    list != SongList::History
-}
-
-/// The frame's side panel stays across pages; Now playing's goes with its page.
-fn outlives_pages(list: SongList, part: i32) -> bool {
-    matches!(list, SongList::Related | SongList::UpNext) && part == 0
-}
-
-/// Whether `list` is on page `page`, or on every page.
-fn is_on(list: SongList, part: i32, page: PageKind) -> bool {
-    outlives_pages(list, part)
-        || page
-            == match list {
-                SongList::Playlist => PageKind::Playlist,
-                SongList::Album => PageKind::Album,
-                SongList::Liked => PageKind::Library,
-                SongList::Search => PageKind::Search,
-                SongList::Artist => PageKind::Artist,
-                SongList::Home => PageKind::Home,
-                SongList::History => PageKind::History,
-                SongList::Related | SongList::UpNext => PageKind::NowPlaying,
-            }
-}
-
-pub fn init(ctx: &Rc<Ctx>) {
-    let Some(ui) = ctx.window() else { return };
-    let c = Rc::downgrade(ctx);
-    ui.global::<ShownRows>()
-        .on_shown(move |list, part, first, last| {
-            // A page on its way out may still say what it shows as it goes.
-            let Some(ctx) = c.upgrade() else { return };
-            let on = is_on(list, part, ctx.current_page().kind());
-            let last = if on { last } else { -1 };
-            // Up next and the long page lists ask for their covers, and let go of those far
-            // off, by the same rows.
-            if list == SongList::UpNext {
-                crate::queue_panel::rows_shown(&ctx, part, first, last);
-            } else {
-                crate::pages::content::rows_shown(&ctx, list, first, last);
-            }
-            shown(list, part, first, last);
-            marks(&ctx);
-        });
-}
-
-/// `list`'s part `part` shows rows `first` to `last` (none when `last < first`).
-fn shown(list: SongList, part: i32, first: i32, last: i32) {
-    STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let key = (rank(list), part);
-        let was = if last < first {
-            s.lists.remove(&key)
-        } else {
-            s.lists.insert(key, (list, part, first, last))
+    fn shown(self, s: &mut State, range: Range<usize>) {
+        let last = match self {
+            Self::Browse => &mut s.prepare.browse,
+            Self::Upcoming => &mut s.prepare.upcoming,
+            Self::Related => &mut s.prepare.related,
         };
-        // The same as before, nothing to send while hidden (`hidden` sends on showing), or a
-        // list not sent.
-        if was == s.lists.get(&key).copied() || s.hidden || !prepared(list) {
-            return;
+        if *last != range {
+            *last = range;
+            // Range callbacks have no Tx. Request one poll for the batch.
+            if !std::mem::replace(&mut s.prepare.changed, true) {
+                s.wake()();
+            }
         }
-        settle_then_send(&s);
-    });
-}
-
-/// `list` shows other songs in the rows it showed (Up next as the queue moves on, Related
-/// for another song): sent once it settles, as after a scroll, when it's on screen.
-pub fn rows_changed(list: SongList) {
-    STATE.with(|s| {
-        let s = s.borrow();
-        if !s.hidden && s.lists.values().any(|(l, ..)| *l == list) {
-            settle_then_send(&s);
-        }
-    });
-    if let Some(ctx) = Ctx::get() {
-        marks(&ctx);
     }
 }
 
-/// A list's songs are being replaced, the model handed to Slint after this: the mark's
-/// clock follows once it's in (a list showing the same rows says nothing of the new ones).
-pub fn marks_soon() {
-    Timer::single_shot(Duration::ZERO, || {
-        if let Some(ctx) = Ctx::get() {
-            marks(&ctx);
+/// Home clips columns horizontally inside a vertical shelf list.
+pub(crate) fn song(tile: El, shelf: usize, index: usize) -> El {
+    tile.on_visible(move |s: &mut State, visible, tx| {
+        tx.live_only();
+        let rows = &mut s.prepare.songs;
+        let changed = if visible {
+            rows.insert((shelf, index))
+        } else {
+            rows.remove(&(shelf, index))
+        };
+        if changed {
+            s.prepare.changed = true;
+            tx.request_poll();
         }
-    });
+    })
 }
 
-/// The rows marked playing may have moved (another song, a list's songs replaced): the
-/// mark's clock follows.
-pub fn marks(ctx: &Ctx) {
-    let Some(ui) = ctx.window() else { return };
-    let on = STATE.with(|s| {
-        s.borrow().lists.values().any(|&(list, part, first, last)| {
-            let (Ok(first), Ok(last), Some(rows)) = (
-                usize::try_from(first),
-                usize::try_from(last),
-                rows(&ui, list, part),
-            ) else {
-                return false;
-            };
-            // A Home shelf's songs all: its grid slides sideways to the next ones.
-            let (first, last) = match list {
-                SongList::Home => (0, rows.row_count()),
-                _ => (first, last + UNDER_BAR),
-            };
-            // A page list's rows aren't made for it (`ListRows`).
-            match rows
-                .as_any()
-                .downcast_ref::<crate::pages::list_rows::ListRows>()
-            {
-                Some(list) => (first..=last).any(|i| list.playing(i)),
-                None => (first..=last)
-                    .filter_map(|i| rows.row_data(i))
-                    .any(|r| r.playing),
+/// A pointer entry belongs to a particular visit and row order. A recycled
+/// slot must never hint its replacement under a stationary pointer.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Row {
+    Home(u64, usize, usize),
+    Song(crate::browse::rows::Song),
+    Previous(u64, usize),
+    Related(u64, usize),
+}
+
+impl Row {
+    pub(crate) fn watch(self, tile: El) -> El {
+        self.press(tile.on_hover_change(move |s: &mut State, inside, tx| {
+            tx.live_only();
+            if inside && !s.wheel.held() && !s.wheel.scrolling() && !suspended(s) {
+                let at = tx.clock() + 0.120;
+                s.prepare.hover = Some((self, at));
+                tx.wake_at_key(REST, at);
+            } else if s.prepare.hover.is_some_and(|(row, _)| row == self) {
+                s.prepare.hover = None;
+                tx.cancel_wake(REST);
+            }
+        }))
+    }
+
+    pub(crate) fn press(self, tile: El) -> El {
+        tile.on_pressing_change(move |s: &mut State, pressed, tx| {
+            tx.live_only();
+            if pressed && s.prepare.hover.is_some_and(|(row, _)| row == self) {
+                s.prepare.hover = None;
+                tx.cancel_wake(REST);
+                self.hint(s);
             }
         })
-    }) || (ctx.current_page().kind() == PageKind::Artist
-        && ui
-            .global::<ArtistData>()
-            .get_videos()
-            .iter()
-            .any(|r| r.playing));
-    let mark = ui.global::<Mark>();
-    if mark.get_rows() != on {
-        mark.set_rows(on);
     }
-}
 
-/// (Re)starts the wait for the lists to settle, then sends what they show.
-fn settle_then_send(s: &State) {
-    s.settle.start(TimerMode::SingleShot, SETTLE, || {
-        if let Some(ctx) = Ctx::get() {
-            send(&ctx);
+    fn hint(self, s: &mut State) {
+        if suspended(s)
+            || s.wheel.held()
+            || s.wheel.scrolling()
+            || crate::menus::visible(s)
+            || !current(s)
+        {
+            return;
         }
-    });
-}
-
-/// Another page shows: its lists say what they show once they're in; what the last page
-/// showed stops now.
-pub fn page_changed(ctx: &Ctx) {
-    STATE.with(|s| {
-        s.borrow_mut()
-            .lists
-            .retain(|_, &mut (list, part, ..)| outlives_pages(list, part));
-    });
-    send(ctx);
-    marks(ctx);
-}
-
-/// The window was minimised or hidden in the tray (`true`), or shows again (`memory`).
-pub fn hidden(ctx: &Ctx, hidden: bool) {
-    STATE.with(|s| s.borrow_mut().hidden = hidden);
-    send(ctx);
-}
-
-/// Sends the rows on screen, unless they're the ones sent last.
-fn send(ctx: &Ctx) {
-    let rows = match ctx.window() {
-        Some(ui) if !STATE.with(|s| s.borrow().hidden) => on_screen(&ui),
-        _ => Vec::new(),
-    };
-    let ids: Vec<TrackId> = rows.iter().map(|(id, _)| id.clone()).collect();
-    let same = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.settle.stop();
-        if s.sent == ids {
-            return true;
-        }
-        s.sent = ids;
-        false
-    });
-    if !same {
-        ctx.send(Action::Prepare(rows));
-    }
-}
-
-/// The rows the lists show, each once, at most `ROWS`, with their tracks when known.
-fn on_screen(ui: &AppWindow) -> Vec<(TrackId, Option<Track>)> {
-    let lists: Vec<Shown> = STATE.with(|s| s.borrow().lists.values().copied().collect());
-    let mut out: Vec<(TrackId, Option<Track>)> = Vec::new();
-    for (list, part, first, last) in lists.into_iter().filter(|&(l, ..)| prepared(l)) {
-        let Some(rows) = rows(ui, list, part) else {
-            continue;
-        };
-        let (Ok(first), Ok(last)) = (usize::try_from(first), usize::try_from(last)) else {
-            continue;
-        };
-        for row in (first..=last).filter_map(|i| rows.row_data(i)) {
-            if out.len() == ROWS {
-                return out;
+        let track = match self {
+            Self::Home(g, i, j)
+                if !s.queue_sheet_open()
+                    && s.home.prepare_generation() == g
+                    && !s.home.shelf_moving(i) =>
+            {
+                s.home_song(i, j).map(Cow::Borrowed)
             }
-            if row.id.is_empty() || out.iter().any(|(id, _)| id.0 == row.id.as_str()) {
+            Self::Song(pick) if !s.queue_sheet_open() => pick.track(s),
+            Self::Previous(r, i) => s.previous_song(r, i).map(Cow::Borrowed),
+            Self::Related(r, i) if r == s.queue.revision => {
+                s.panel_song(true, i).map(Cow::Borrowed)
+            }
+            _ => None,
+        };
+        if let Some(t) = track
+            && eligible(s, &t)
+            && !s
+                .current()
+                .is_some_and(|now| now.ids().any(|id| id == &t.id))
+        {
+            s.send(Action::Prefetch {
+                id: t.id.clone(),
+                track: Some(t.into_owned()),
+            });
+        }
+    }
+}
+
+fn eligible(s: &State, t: &Track) -> bool {
+    !t.id.0.is_empty()
+        && !t.ids().any(|id| s.refused.contains(id))
+        && s.filters.why(t).is_none()
+        && !(s.settings.skip_disliked && crate::menus::rating(s, t) == LikeStatus::Dislike)
+}
+
+fn suspended(s: &State) -> bool {
+    s.hidden || s.desktop.hidden || s.following() || crate::account::pending(s)
+}
+
+fn current(s: &State) -> bool {
+    let source = s.source();
+    !matches!(&*source, Source::Unreachable) && crate::menus::current(s, &source)
+}
+
+pub(crate) fn page_changed(s: &mut State) {
+    s.prepare.hover = None;
+    s.prepare.browse = 0..0;
+    if s.page != Page::Home {
+        s.prepare.songs.clear();
+    }
+    send(s);
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
+    let paused = suspended(s);
+    if paused || s.wheel.held() || s.wheel.scrolling() {
+        if s.prepare.hover.take().is_some() {
+            tx.cancel_wake(REST);
+        }
+    } else if let Some((row, at)) = s.prepare.hover
+        && tx.clock() >= at
+    {
+        s.prepare.hover = None;
+        row.hint(s);
+    }
+    let version = match s.page {
+        Page::Home => (s.home.prepare_generation(), 0),
+        _ => s.browse.prepare_version(),
+    };
+    let sheet = s.queue_sheet_open();
+    let p = &mut s.prepare;
+    // A sort or a skip can replace every song without moving the viewport.
+    let replaced = (p.page_version != version && (!p.browse.is_empty() || !p.songs.is_empty()))
+        || (p.queue_version != s.queue.revision
+            && (!p.upcoming.is_empty() || !p.related.is_empty()));
+    p.page_version = version;
+    p.queue_version = s.queue.revision;
+    let changed = std::mem::take(&mut p.changed) || replaced || p.sheet != sheet;
+    p.sheet = sheet;
+    if paused != p.suspended {
+        p.suspended = paused;
+        p.settle = None;
+        tx.cancel_wake(SETTLE);
+        send(s);
+    } else if !paused && changed {
+        let at = tx.clock() + 0.300;
+        p.settle = Some(at);
+        tx.wake_at_key(SETTLE, at);
+    } else if p.settle.is_some_and(|at| tx.clock() >= at) {
+        if s.wheel.scrolling() || s.home.rail_scrolling() {
+            let at = tx.clock() + 0.300;
+            p.settle = Some(at);
+            tx.wake_at_key(SETTLE, at);
+        } else {
+            p.settle = None;
+            send(s);
+        }
+    }
+}
+
+fn send(s: &mut State) {
+    let p = &s.prepare;
+    let mut rows = Vec::new();
+    if !suspended(s) && current(s) {
+        let page = p
+            .browse
+            .clone()
+            .filter_map(|slot| s.browse_visible_song(slot))
+            .chain(p.songs.iter().filter_map(|&(i, j)| s.home_song(i, j)))
+            .take_while(|_| !s.queue_sheet_open())
+            .chain(p.related.clone().filter_map(|i| s.panel_song(true, i)));
+        let queue = p.upcoming.clone().filter_map(|i| s.panel_song(false, i));
+        for (t, known) in page.map(|t| (t, false)).chain(queue.map(|t| (t, true))) {
+            if !eligible(s, t) || rows.iter().any(|(id, _)| *id == &t.id) {
                 continue;
             }
-            // Up next's rows are the queue's tracks: the controller has them, as they play.
-            let track = match list {
-                SongList::UpNext => None,
-                _ => song_menu::find(&row.id),
-            };
-            out.push((TrackId(row.id.to_string()), track));
+            rows.push((&t.id, (!known).then_some(t)));
+            if rows.len() == PREPARE_ROWS {
+                break;
+            }
         }
     }
-    out
+    if p.sent.iter().eq(rows.iter().map(|(id, _)| *id)) {
+        return;
+    }
+    // Copy metadata only once the screen changes. Up next already lives in
+    // the controller, including each video's preferred song version.
+    let ids = rows.iter().map(|(id, _)| (*id).clone()).collect();
+    let rows = rows
+        .into_iter()
+        .map(|(id, t)| (id.clone(), t.cloned()))
+        .collect();
+    if s.send(Action::Prepare(rows)) {
+        s.prepare.sent = ids;
+    }
 }
 
-fn rows(ui: &AppWindow, list: SongList, part: i32) -> Option<ModelRc<TrackRow>> {
-    Some(match list {
-        SongList::Playlist => ui.global::<PlaylistData>().get_tracks(),
-        SongList::Album => ui.global::<AlbumData>().get_tracks(),
-        SongList::Liked => ui.global::<LibraryData>().get_liked(),
-        SongList::Search => ui.global::<SearchData>().get_songs(),
-        SongList::Artist => ui.global::<ArtistData>().get_top_songs(),
-        SongList::Home => {
-            let shelf = usize::try_from(part).ok()?;
-            ui.global::<HomeData>().get_shelves().row_data(shelf)?.songs
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use super::*;
+    use featherplay_controller::controller::{TogetherPhase, UiEvent};
+    use rune::{Env, Runtime, WheelEvent, tooling::HeadlessScopeGuard};
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    fn settle(rt: &mut Runtime<State>) {
+        rt.frame(0.);
+        for _ in 0..8 {
+            rt.frame(0.1);
         }
-        SongList::History => ui.global::<HistoryData>().get_tracks(),
-        SongList::Related => ui.global::<NowPlayingData>().get_related(),
-        SongList::UpNext => ui.global::<QueueData>().get_upcoming(),
-    })
+        assert!(rt.panic_report().is_none());
+    }
+
+    fn screens(actions: &mut UnboundedReceiver<Action>) -> Vec<Vec<TrackId>> {
+        std::iter::from_fn(|| actions.try_recv().ok())
+            .filter_map(|a| match a {
+                Action::Prepare(rows) => Some(
+                    rows.into_iter()
+                        .map(|(id, track)| {
+                            if let Some(t) = track {
+                                assert_eq!(t.id, id);
+                            }
+                            id
+                        })
+                        .collect(),
+                ),
+                Action::TrimMemory => None,
+                other => panic!("unexpected action: {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn playlist_settles_after_scroll_clears_on_hide_and_leaves_on_navigation() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("long-playlist", true).unwrap();
+        let mut actions = s.transport.capture_actions();
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.frame(0.2);
+        assert!(actions.is_empty());
+        settle(&mut rt);
+        let top = screens(&mut actions);
+        assert_eq!(top.len(), 1);
+        assert!((2..=PREPARE_ROWS).contains(&top[0].len()));
+        for (i, id) in top[0].iter().enumerate() {
+            assert_eq!(id, &rt.state.browse_visible_song(i).unwrap().id);
+        }
+
+        rt.wheel_event(
+            WheelEvent::new(0., -480.)
+                .at(700., 500.)
+                .notch(true)
+                .ticks(Some(-8.)),
+        );
+        rt.frame(0.);
+        rt.frame(0.05);
+        rt.pointer_move(705., 500.);
+        rt.frame(0.);
+        rt.frame(0.12);
+        assert!(actions.is_empty());
+        rt.pointer_leave();
+        settle(&mut rt);
+        let start = rt.state.prepare.browse.start;
+        assert!(start > 0);
+        let after = screens(&mut actions);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0][0], rt.state.browse_visible_song(start).unwrap().id);
+
+        rt.state.desktop.hidden = true;
+        settle(&mut rt);
+        assert_eq!(screens(&mut actions), [Vec::<TrackId>::new()]);
+        rt.state.desktop.hidden = false;
+        rt.frame(0.);
+        assert_eq!(screens(&mut actions), after);
+        rt.state.navigate(Page::Settings);
+        assert_eq!(screens(&mut actions), [Vec::<TrackId>::new()]);
+        settle(&mut rt);
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn album_precedes_up_next_and_replacing_the_same_slots_refreshes_once() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("still-album", true).unwrap();
+        s.settings.queue_open = true;
+        let mut actions = s.transport.capture_actions();
+        let mut rt = crate::shell::app(s).headless_runtime((1440., 900.), Env::new(true, 1.));
+        settle(&mut rt);
+        let mut player = rt.state.player.clone().unwrap();
+        let first = &player.upcoming[0].id;
+        let Action::Prepare(rows) = actions.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(rows[0].1.as_ref(), rt.state.browse_visible_song(0));
+        assert!(
+            rows.iter()
+                .any(|(id, track)| id == first && track.is_none())
+        );
+        let mut upcoming = player.upcoming.to_vec();
+        upcoming.swap(0, 1);
+        let next = upcoming[0].id.clone();
+        player.upcoming = upcoming.into();
+        rt.update(|s, _| s.event(UiEvent::Player(player.clone())));
+        settle(&mut rt);
+        let sent = screens(&mut actions);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][1], next);
+    }
+
+    #[test]
+    fn a_guest_or_a_replaced_catalog_cannot_hint_a_liked_song() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("library", true).unwrap();
+        let actions = s.transport.capture_actions();
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find("browse-track-0-0").unwrap();
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.state
+            .event(UiEvent::Together(Some(crate::rooms::tests::room(
+                false,
+                TogetherPhase::Open,
+            ))));
+        settle(&mut rt);
+        assert!(rt.state.following() && actions.is_empty());
+        rt.state.transport.catalog.set(Source::Unreachable);
+        rt.state.event(UiEvent::Together(None));
+        rt.pointer_leave();
+        rt.frame(0.);
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        assert!(actions.is_empty());
+    }
 }

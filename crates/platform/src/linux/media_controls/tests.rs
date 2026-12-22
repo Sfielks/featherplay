@@ -42,6 +42,7 @@ fn an_update_signals_what_changed_and_a_jump_is_seeked() {
     let mut state = State::default();
     let first = apply(&mut state, song(0, true, 1.0), start);
     assert!(first.properties.contains(&"Metadata"));
+    assert!(first.properties.contains(&"CanSeek"));
     assert!(first.properties.contains(&"PlaybackStatus"));
     assert_eq!(first.seeked, None);
     // Where it was heading: no jump, nothing changed.
@@ -62,14 +63,48 @@ fn an_update_signals_what_changed_and_a_jump_is_seeked() {
     );
     assert_eq!(next.seeked, None);
     assert!(next.properties.contains(&"Metadata"));
+    assert!(!next.properties.contains(&"CanSeek"));
 }
 
 #[test]
-fn seek_goes_ahead_or_back() {
+fn both_seek_commands_obey_can_seek_and_ignore_stale_positions() {
+    let (tx, rx) = mpsc::channel();
+    let player = Player {
+        state: Arc::new(Mutex::new(State::default())),
+        events: Arc::new(Mutex::new(Box::new(move |e| tx.send(e).unwrap()))),
+    };
+    assert!(!player.can_seek());
+    player.seek(10_000_000);
+
+    let mut stream = song(0, true, 1.0);
+    stream.duration = None;
+    apply(&mut lock(&player.state), stream, Instant::now());
+    let stream_id = lock(&player.state).track_id();
+    assert!(!player.can_seek());
+    player.seek(-10_000_000);
+    player.set_position(stream_id.clone(), 42_000_000);
+    assert!(rx.try_recv().is_err());
+
+    let changed = apply(&mut lock(&player.state), song(0, true, 1.0), Instant::now());
+    assert!(changed.properties.contains(&"CanSeek"));
+    assert!(player.can_seek());
+    let track = lock(&player.state).track_id();
+    player.set_position(stream_id, 42_000_000);
+    player.set_position(track.clone(), -1);
+    player.set_position(track.clone(), 201_000_000);
+    player.seek(0);
+    assert!(rx.try_recv().is_err());
+
+    player.seek(10_000_000);
+    player.seek(-10_000_000);
+    player.set_position(track, 42_000_000);
     let ten = Duration::from_secs(10);
-    assert_eq!(seek_by(10_000_000), Some(MediaEvent::SeekForward(ten)));
-    assert_eq!(seek_by(-10_000_000), Some(MediaEvent::SeekBack(ten)));
-    assert_eq!(seek_by(0), None);
+    assert_eq!(rx.try_recv(), Ok(MediaEvent::SeekForward(ten)));
+    assert_eq!(rx.try_recv(), Ok(MediaEvent::SeekBack(ten)));
+    assert_eq!(
+        rx.try_recv(),
+        Ok(MediaEvent::SeekTo(Duration::from_secs(42)))
+    );
 }
 
 /// An uncached proxy on `iface`: each read asks the player, as `playerctl` does.

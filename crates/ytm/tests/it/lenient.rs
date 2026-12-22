@@ -6,40 +6,38 @@
 //! 23 are music videos, `Artists • 1.2M views • 2:36` with no album and no plays column.
 //! `search_albums.json` and `search_artists.json` are the same query's other filters.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use featherplay_core::model::{ArtistId, PlaylistId, TrackId, VideoType};
-use featherplay_ytm::{BrowseRef, convert};
+use featherplay_ytm::{Artist, BrowseRef, convert};
 use serde_json::{Value, json};
+
+use crate::convert::{fixture, fixture_json};
 
 const SEARCH_ROWS: &str = "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/1/musicShelfRenderer/contents";
 const ARTIST_SECTIONS: &str = "/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents";
 
-fn fixture(name: &str) -> String {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.json"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-/// Fixture `name` with `f` applied to the item at `pointer`.
-fn mangled(
+/// Keep the recording's ids before removing a required field from one row.
+fn without_field(
     name: &str,
-    pointer: &str,
-    f: impl FnOnce(&mut serde_json::Map<String, Value>),
-) -> String {
-    let mut v: Value = serde_json::from_str(&fixture(name)).expect("fixture json");
-    let item = v
-        .pointer_mut(pointer)
-        .and_then(Value::as_object_mut)
-        .unwrap_or_else(|| panic!("no item at {pointer}"));
-    f(item);
-    v.to_string()
+    rows: &str,
+    index: usize,
+    renderer: &str,
+    field: &str,
+) -> (String, Vec<String>) {
+    let mut page = fixture_json(name);
+    let ids = row_ids(&page, rows);
+    let row = &mut page.pointer_mut(rows).expect(rows)[index];
+    row[renderer]
+        .as_object_mut()
+        .expect(renderer)
+        .remove(field)
+        .expect(field);
+    (page.to_string(), ids)
 }
 
-/// The ids of the rows at `rows` in fixture `name`: each list row's video id or browse id.
-fn row_ids(name: &str, rows: &str) -> Vec<String> {
-    let v: Value = serde_json::from_str(&fixture(name)).expect("fixture json");
+/// Every row's video id or browse id in the recording.
+fn row_ids(v: &Value, rows: &str) -> Vec<String> {
     v.pointer(rows)
         .and_then(Value::as_array)
         .expect("rows")
@@ -59,15 +57,6 @@ fn row_ids(name: &str, rows: &str) -> Vec<String> {
         .collect()
 }
 
-/// A list row ytmapi-rs can't read, and nor can we: no columns at all.
-fn without_columns(r: &mut serde_json::Map<String, Value>) {
-    let row = r
-        .get_mut("musicResponsiveListItemRenderer")
-        .and_then(Value::as_object_mut)
-        .expect("a list row");
-    row.remove("flexColumns");
-}
-
 // ---------------------------------------------------------------------------
 // Search
 
@@ -75,9 +64,11 @@ fn without_columns(r: &mut serde_json::Map<String, Value>) {
 /// music video from its row, and still has ytmapi-rs read the songs around it.
 #[test]
 fn a_song_search_with_music_videos_keeps_every_row_in_order() {
-    let songs = convert::search_songs(&fixture("search_songs_videos")).expect("parse");
+    let raw = fixture("search_songs_videos");
+    let songs = convert::search_songs(&raw).expect("parse");
     let ids: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
-    assert_eq!(ids, row_ids("search_songs_videos", SEARCH_ROWS));
+    let page = serde_json::from_str(&raw).expect("search_songs_videos");
+    assert_eq!(ids, row_ids(&page, SEARCH_ROWS));
 
     let video = &songs[21];
     assert_eq!(video.id, TrackId("QXirCw8wwIA".into()));
@@ -107,66 +98,65 @@ fn a_song_search_with_music_videos_keeps_every_row_in_order() {
 #[test]
 fn rows_around_and_between_unreadable_ones_keep_their_places() {
     // Rows 4 and 5 unreadable by anyone, row 7 by ytmapi-rs only (no plays column).
-    let mut v: Value = serde_json::from_str(&fixture("search_songs")).expect("fixture json");
+    let mut v = fixture_json("search_songs");
+    let mut want = row_ids(&v, SEARCH_ROWS);
     let rows = v
         .pointer_mut(SEARCH_ROWS)
         .and_then(Value::as_array_mut)
         .expect("rows");
     for i in [4, 5] {
-        without_columns(rows[i].as_object_mut().expect("row"));
+        rows[i]["musicResponsiveListItemRenderer"]
+            .as_object_mut()
+            .unwrap()
+            .remove("flexColumns")
+            .expect("columns");
     }
     rows[7]["musicResponsiveListItemRenderer"]["flexColumns"]
         .as_array_mut()
         .expect("columns")
         .truncate(2);
     let songs = convert::search_songs(&v.to_string()).expect("parse");
-    let mut want = row_ids("search_songs", SEARCH_ROWS);
     want.drain(4..6);
     let ids: Vec<String> = songs.iter().map(|t| t.id.0.clone()).collect();
     assert_eq!(ids, want);
 }
 
+fn search_with_unreadable_row(name: &str, index: usize) -> (String, Vec<String>) {
+    let (raw, mut want) = without_field(
+        name,
+        SEARCH_ROWS,
+        index,
+        "musicResponsiveListItemRenderer",
+        "flexColumns",
+    );
+    want.remove(index);
+    (raw, want)
+}
+
 #[test]
 fn an_album_row_that_cant_be_read_is_left_out_and_the_rest_kept() {
-    let raw = mangled(
-        "search_albums",
-        &format!("{SEARCH_ROWS}/2"),
-        without_columns,
-    );
+    let (raw, want) = search_with_unreadable_row("search_albums", 2);
     let albums = convert::search_albums(&raw).expect("parse");
-    let mut want = row_ids("search_albums", SEARCH_ROWS);
-    want.remove(2);
     let ids: Vec<String> = albums.iter().map(|a| a.id.0.clone()).collect();
     assert_eq!(ids, want);
 }
 
 #[test]
 fn an_artist_row_that_cant_be_read_is_left_out_and_the_rest_kept() {
-    let raw = mangled(
-        "search_artists",
-        &format!("{SEARCH_ROWS}/1"),
-        without_columns,
-    );
+    let (raw, want) = search_with_unreadable_row("search_artists", 1);
     let artists = convert::search_artists(&raw).expect("parse");
-    let mut want = row_ids("search_artists", SEARCH_ROWS);
-    want.remove(1);
     let ids: Vec<String> = artists.iter().map(|a| a.id.0.clone()).collect();
     assert_eq!(ids, want);
 }
 
 #[test]
 fn a_playlist_row_that_cant_be_read_is_left_out_and_the_rest_kept() {
-    let raw = mangled(
-        "search_playlists",
-        &format!("{SEARCH_ROWS}/3"),
-        without_columns,
-    );
+    let (raw, want) = search_with_unreadable_row("search_playlists", 3);
     let playlists = convert::search_playlists(&raw).expect("parse");
-    let mut want: Vec<String> = row_ids("search_playlists", SEARCH_ROWS)
-        .into_iter()
-        .map(|id| convert::bare_playlist_id(&id).to_string())
+    let want: Vec<_> = want
+        .iter()
+        .map(|id| convert::bare_playlist_id(id))
         .collect();
-    want.remove(3);
     let ids: Vec<String> = playlists.iter().map(|p| p.id.0.clone()).collect();
     assert_eq!(ids, want);
 }
@@ -219,7 +209,8 @@ fn library_artist_pages() -> Vec<String> {
 
 #[test]
 fn library_artists_keep_the_rows_around_one_that_cant_be_read() {
-    let artists = convert::library_subscriptions(&library_artist_pages()).expect("parse");
+    let pages = library_artist_pages();
+    let artists = convert::library_subscriptions(&pages).expect("parse");
     let ids: Vec<&str> = artists.iter().map(|a| a.id.0.as_str()).collect();
     assert_eq!(
         ids,
@@ -229,12 +220,7 @@ fn library_artists_keep_the_rows_around_one_that_cant_be_read() {
             "UC0000000000000000000005"
         ]
     );
-}
-
-#[test]
-fn library_artists_page_on_past_a_row_that_cant_be_read() {
-    // The next page's token is read from the raw page, not from ytmapi-rs's parse of it.
-    let pages = library_artist_pages();
+    // The raw pages still supply the continuation even with unreadable rows.
     assert_eq!(
         convert::shelf_continuation(&pages[0]).as_deref(),
         Some("PAGE2")
@@ -248,24 +234,17 @@ fn library_artists_page_on_past_a_row_that_cant_be_read() {
 #[test]
 fn an_artist_top_song_ytmapi_cant_read_is_read_from_its_row() {
     // Without its menu, ytmapi-rs finds no like status; the row itself is fine.
-    let raw = mangled(
+    let rows = format!("{ARTIST_SECTIONS}/0/musicShelfRenderer/contents");
+    let (raw, want) = without_field(
         "artist",
-        &format!(
-            "{ARTIST_SECTIONS}/0/musicShelfRenderer/contents/1/musicResponsiveListItemRenderer"
-        ),
-        |r| {
-            r.remove("menu");
-        },
+        &rows,
+        1,
+        "musicResponsiveListItemRenderer",
+        "menu",
     );
     let artist = convert::artist(&raw).expect("parse");
-    let ids: Vec<String> = artist.top_songs.iter().map(|t| t.id.0.clone()).collect();
-    assert_eq!(
-        ids,
-        row_ids(
-            "artist",
-            &format!("{ARTIST_SECTIONS}/0/musicShelfRenderer/contents")
-        )
-    );
+    let ids: Vec<_> = artist.top_songs.iter().map(|t| t.id.0.as_str()).collect();
+    assert_eq!(ids, want);
     let song = &artist.top_songs[1];
     assert_eq!(song.id, TrackId("Rgrt_8mXrK8".into()));
     assert!(!song.title.is_empty());
@@ -280,15 +259,8 @@ fn an_artist_top_song_ytmapi_cant_read_is_read_from_its_row() {
 #[test]
 fn an_artist_album_that_cant_be_read_is_left_out_and_the_rest_kept() {
     let albums = format!("{ARTIST_SECTIONS}/1/musicCarouselShelfRenderer/contents");
-    let raw = mangled(
-        "artist",
-        &format!("{albums}/4/musicTwoRowItemRenderer"),
-        |r| {
-            r.remove("menu");
-        },
-    );
+    let (raw, mut want) = without_field("artist", &albums, 4, "musicTwoRowItemRenderer", "menu");
     let artist = convert::artist(&raw).expect("parse");
-    let mut want = row_ids("artist", &albums);
     want.remove(4);
     let ids: Vec<String> = artist.albums.iter().map(|a| a.id.0.clone()).collect();
     assert_eq!(ids, want);
@@ -296,8 +268,7 @@ fn an_artist_album_that_cant_be_read_is_left_out_and_the_rest_kept() {
 
 /// The ids of the cards of the artist fixture's carousel `section` (its place on the page):
 /// what each plays or opens.
-fn shelf_ids(section: usize) -> Vec<String> {
-    let v: Value = serde_json::from_str(&fixture("artist")).expect("fixture json");
+fn shelf_ids(v: &Value, section: usize) -> Vec<&str> {
     v.pointer(&format!(
         "{ARTIST_SECTIONS}/{section}/musicCarouselShelfRenderer/contents"
     ))
@@ -312,7 +283,6 @@ fn shelf_ids(section: usize) -> Vec<String> {
             .or_else(|| nav.pointer("/browseEndpoint/browseId"))
             .and_then(Value::as_str)
             .expect("card id")
-            .to_string()
     })
     .collect()
 }
@@ -321,16 +291,24 @@ fn shelf_ids(section: usize) -> Vec<String> {
 /// reads, and the shelves after it: each is read in full, in the page's order, and "From
 /// your library" (the account's own) is left out.
 #[test]
-fn an_artist_page_has_its_singles_videos_playlists_and_related_artists() {
-    let artist = convert::artist(&fixture("artist")).expect("parse");
-    let ids = |v: Vec<&str>| v.into_iter().map(str::to_string).collect::<Vec<_>>();
+fn an_artist_page_lists_each_shelf_and_where_it_continues() {
+    let raw = fixture("artist");
+    let artist = convert::artist(&raw).expect("parse");
+    let recording = serde_json::from_str(&raw).expect("artist recording");
+    let ids = |section| shelf_ids(&recording, section);
+    assert!(!artist.podcast);
+    // Songs and albums link to the page id. The header's Subscribe button names
+    // another channel in this recording.
+    let page = ArtistId("UCRr1xG_2WIDs18a6cIiCxeA".into());
+    assert_eq!(artist.summary.id, page);
+    assert_eq!(artist.albums[0].artists[0].id, Some(page));
     assert_eq!(
         artist
             .singles
             .iter()
             .map(|a| a.id.0.as_str())
             .collect::<Vec<_>>(),
-        shelf_ids(2)
+        ids(2)
     );
     let single = &artist.singles[0];
     assert_eq!(single.title, "GLBTM (Studio Outtakes)");
@@ -343,46 +321,46 @@ fn an_artist_page_has_its_singles_videos_playlists_and_related_artists() {
         .iter()
         .map(|v| v.track.id.0.as_str())
         .collect();
-    assert_eq!(ids(videos), shelf_ids(3));
+    assert_eq!(videos, ids(3));
     let video = &artist.videos[0];
     assert_eq!(video.track.video_type, VideoType::MusicVideo);
     assert_eq!(video.track.artists[0].name, "Daft Punk");
     assert_eq!(video.views.as_deref(), Some("907M views"));
     let live: Vec<&str> = artist.live.iter().map(|v| v.track.id.0.as_str()).collect();
-    assert_eq!(ids(live), shelf_ids(4));
+    assert_eq!(live, ids(4));
 
     // Playlist ids are bare: the cards' browse ids without `VL`.
-    let bare = |s: Vec<String>| -> Vec<String> {
-        s.into_iter()
-            .map(|id| id.trim_start_matches("VL").to_string())
-            .collect()
+    let bare = |section| {
+        ids(section)
+            .into_iter()
+            .map(|id| id.trim_start_matches("VL"))
+            .collect::<Vec<_>>()
     };
     let featured: Vec<&str> = artist.featured_on.iter().map(|p| p.id.0.as_str()).collect();
-    assert_eq!(ids(featured), bare(shelf_ids(6)));
+    assert_eq!(featured, bare(6));
     assert_eq!(artist.featured_on[0].title, "Presenting Daft Punk");
     let own: Vec<&str> = artist.playlists.iter().map(|p| p.id.0.as_str()).collect();
-    assert_eq!(ids(own), bare(shelf_ids(7)));
+    assert_eq!(own, bare(7));
     assert_eq!(artist.playlists[0].title, "Daft Punk Essentials");
     let related: Vec<&str> = artist.related.iter().map(|a| a.id.0.as_str()).collect();
-    assert_eq!(ids(related), shelf_ids(8));
+    assert_eq!(related, ids(8));
     assert_eq!(artist.related[0].name, "Gesaffelstein");
     // The albums are still ytmapi-rs's, and no release is listed twice.
     assert_eq!(
         artist
             .albums
             .iter()
-            .map(|a| a.id.0.clone())
+            .map(|a| a.id.0.as_str())
             .collect::<Vec<_>>(),
-        shelf_ids(1)
+        ids(1)
     );
+    assert_shelf_links(&artist);
 }
 
 /// Each shelf shows its first items; its header says where the rest are. Top songs and
 /// videos go on as playlists (bare ids), the albums and singles on the discography page
 /// with the params for each kind.
-#[test]
-fn an_artist_page_says_where_each_shelf_goes_on() {
-    let artist = convert::artist(&fixture("artist")).expect("parse");
+fn assert_shelf_links(artist: &Artist) {
     assert_eq!(artist.top_songs.len(), 5);
     assert_eq!(
         artist.songs_all,
@@ -411,8 +389,9 @@ fn an_artist_page_says_where_each_shelf_goes_on() {
 /// an artist with a few albums has it), each shelf is told by its shape: the same page.
 #[test]
 fn an_artist_page_in_another_language_reads_the_same() {
-    let english = convert::artist(&fixture("artist")).expect("english");
-    let mut v: Value = serde_json::from_str(&fixture("artist")).expect("fixture json");
+    let raw = fixture("artist");
+    let english = convert::artist(&raw).expect("english");
+    let mut v: Value = serde_json::from_str(&raw).expect("artist");
     let sections = v
         .pointer_mut(ARTIST_SECTIONS)
         .and_then(Value::as_array_mut)

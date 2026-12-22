@@ -10,38 +10,26 @@ use serde_json::Value;
 use crate::convert::fixture;
 
 /// How many of `tracks` carry tokens, and how many of those are saved.
-fn tokens(tracks: &[Track]) -> (usize, usize) {
-    let with: Vec<_> = tracks.iter().filter_map(|t| t.library.as_ref()).collect();
-    let saved = with.iter().filter(|l| l.saved).count();
-    assert!(
-        with.iter()
-            .all(|l| !l.add.is_empty() && !l.remove.is_empty() && l.add != l.remove),
-        "a toggle with a missing or doubled token"
-    );
-    (with.len(), saved)
-}
-
-#[test]
-fn song_rows_carry_their_library_tokens_wherever_they_are_read() {
-    let album = convert::album(&fixture("album"), &AlbumId("MPREb_x".into())).expect("album");
-    assert_eq!(tokens(&album.tracks).0, album.tracks.len());
-    let liked = convert::playlist_tracks(&[fixture("liked_songs")]).expect("liked");
-    assert_eq!(tokens(&liked), (15, 10));
-    let radio = convert::radio(&fixture("radio")).expect("radio");
-    assert_eq!(tokens(&radio).1, 1);
-    let search = convert::search_songs(&fixture("search_songs")).expect("search");
-    assert_eq!(tokens(&search), (20, 0));
-    // The history's rows have the older books glyph: not saved, with both tokens.
-    let history = convert::history(&fixture("history")).expect("history");
-    let days: Vec<Track> = history.into_iter().flat_map(|d| d.tracks).collect();
-    assert_eq!(tokens(&days), (29, 0));
-    let artist = convert::artist(&fixture("artist")).expect("artist");
-    assert_eq!(tokens(&artist.top_songs).0, artist.top_songs.len());
+#[track_caller]
+pub(crate) fn tokens<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> (usize, usize) {
+    let mut with = 0;
+    let mut saved = 0;
+    for toggle in tracks.into_iter().filter_map(|t| t.library.as_ref()) {
+        assert!(
+            !toggle.add.is_empty() && !toggle.remove.is_empty() && toggle.add != toggle.remove,
+            "a toggle with a missing or doubled token"
+        );
+        with += 1;
+        saved += usize::from(toggle.saved);
+    }
+    (with, saved)
 }
 
 #[test]
 fn a_saved_rows_click_sends_the_removal() {
     let liked = convert::playlist_tracks(&[fixture("liked_songs")]).expect("liked");
+    assert_eq!(liked.len(), 15);
+    assert_eq!(tokens(&liked), (15, 10));
     let saved = liked
         .iter()
         .find_map(|t| t.library.as_deref().filter(|l| l.saved))
@@ -58,6 +46,7 @@ fn a_saved_rows_click_sends_the_removal() {
 fn an_album_says_whether_its_saved_and_its_audio_playlist() {
     let raw = fixture("album");
     let album = convert::album(&raw, &AlbumId("MPREb_x".into())).expect("album");
+    assert_eq!(tokens(&album.tracks).0, album.tracks.len());
     assert_eq!(album.saved, Some(false));
     assert_eq!(
         album.playlist,
@@ -97,6 +86,7 @@ fn a_playlist_says_whether_its_saved_and_the_accounts_own_has_no_toggle() {
 fn an_artist_says_whether_its_subscribed_and_to_which_channel() {
     let raw = fixture("artist");
     let artist = convert::artist(&raw).expect("artist");
+    assert_eq!(tokens(&artist.top_songs).0, artist.top_songs.len());
     assert!(!artist.subscribed);
     assert_eq!(artist.subscribers.as_deref(), Some("7.2M subscribers"));
     assert_eq!(

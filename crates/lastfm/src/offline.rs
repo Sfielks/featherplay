@@ -41,10 +41,14 @@ pub struct OfflineQueue {
 impl OfflineQueue {
     /// Loads the queue from `path`. A missing or unreadable file gives an empty queue.
     pub fn load(path: &Path) -> Self {
-        let items = fs::read(path)
+        let mut items: Vec<PendingScrobble> = fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        if items.len() > MAX_QUEUED {
+            items.drain(..items.len() - MAX_QUEUED);
+            items.shrink_to_fit();
+        }
         Self { items }
     }
 
@@ -58,7 +62,8 @@ impl OfflineQueue {
     /// Drops scrobbles older than 14 days at `now` (Unix seconds), then removes and
     /// returns the oldest-queued ones, at most 50.
     pub fn take_batch(&mut self, now: i64) -> Vec<PendingScrobble> {
-        self.items.retain(|s| now - s.timestamp <= MAX_AGE_S);
+        self.items
+            .retain(|s| now.saturating_sub(s.timestamp) <= MAX_AGE_S);
         self.take_batch_any_age()
     }
 
@@ -71,7 +76,8 @@ impl OfflineQueue {
     /// `take_batch` without the taking: the batch stays queued (and saved) until its
     /// reply says it was taken (`remove`).
     pub fn peek_batch(&mut self, now: i64) -> Vec<PendingScrobble> {
-        self.items.retain(|s| now - s.timestamp <= MAX_AGE_S);
+        self.items
+            .retain(|s| now.saturating_sub(s.timestamp) <= MAX_AGE_S);
         self.peek_batch_any_age()
     }
 
@@ -99,16 +105,20 @@ impl OfflineQueue {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let json = serde_json::to_vec(&self.items).map_err(io::Error::other)?;
         let mut tmp_name = path.as_os_str().to_owned();
         tmp_name.push(".tmp");
         let tmp = Path::new(&tmp_name);
-        {
-            let mut file = fs::File::create(tmp)?;
-            file.write_all(&json)?;
+        let mut file = fs::File::create(tmp)?;
+        (|| {
+            let mut writer = io::BufWriter::with_capacity(64 * 1024, &mut file);
+            serde_json::to_writer(&mut writer, &self.items)?;
+            writer.flush()?;
+            drop(writer);
             file.sync_all()?;
-        }
-        fs::rename(tmp, path).inspect_err(|_| {
+            drop(file);
+            fs::rename(tmp, path)
+        })()
+        .inspect_err(|_| {
             let _ = fs::remove_file(tmp);
         })
     }

@@ -162,14 +162,6 @@ fn a_release_page_elsewhere_is_refused() {
 }
 
 #[test]
-fn the_issue_search_gives_the_open_issue() {
-    assert_eq!(
-        parse_issue(ISSUES).as_deref(),
-        Some("https://github.com/candygoogy/featherplay/issues/42")
-    );
-}
-
-#[test]
 fn an_empty_issue_search_gives_nothing() {
     assert_eq!(
         parse_issue("{\"total_count\": 0, \"incomplete_results\": false, \"items\": []}"),
@@ -206,6 +198,9 @@ fn a_title_that_only_holds_the_words_gives_nothing() {
 
 #[test]
 fn the_maintainers_issue_is_found_behind_a_users() {
+    let expected = Some("https://github.com/candygoogy/featherplay/issues/42");
+    assert_eq!(parse_issue(ISSUES).as_deref(), expected, "owner alone");
+
     let v: serde_json::Value = serde_json::from_str(ISSUES).unwrap();
     let mut user = v["items"][0].clone();
     user["author_association"] = "NONE".into();
@@ -213,7 +208,8 @@ fn the_maintainers_issue_is_found_behind_a_users() {
     let reply = serde_json::json!({ "total_count": 2, "items": [user, v["items"][0]] });
     assert_eq!(
         parse_issue(&reply.to_string()).as_deref(),
-        Some("https://github.com/candygoogy/featherplay/issues/42")
+        expected,
+        "owner second"
     );
 }
 
@@ -486,89 +482,46 @@ fn the_test_keys_sign_nothing_for_the_release_keys() {
     );
 }
 
+const SETUP_X64: &str = "featherplay-setup-0.2.0.exe";
+const SETUP_ARM64: &str = "featherplay-setup-0.2.0-arm64.exe";
+const IMAGE_X64: &str = "featherplay-x86_64.AppImage";
+const IMAGE_ARM64: &str = "featherplay-aarch64.AppImage";
+
 #[test]
 fn the_update_file_is_picked_by_os_and_architecture() {
-    let cases = [
-        (
-            "windows x64",
-            "windows",
-            "0.2.0",
-            "x86_64",
-            Some("featherplay-setup-0.2.0.exe"),
-        ),
-        (
-            "windows arm64",
-            "windows",
-            "0.2.0",
-            "aarch64",
-            Some("featherplay-setup-0.2.0-arm64.exe"),
-        ),
-        ("windows x86", "windows", "0.2.0", "x86", None),
-        (
-            "windows, only digits and dots",
-            "windows",
-            "../0.2.0",
-            "x86_64",
-            None,
-        ),
-        (
-            "linux x86_64",
-            "linux",
-            "0.2.0",
-            "x86_64",
-            Some("featherplay-x86_64.AppImage"),
-        ),
-        (
-            "linux aarch64",
-            "linux",
-            "0.2.0",
-            "aarch64",
-            Some("featherplay-aarch64.AppImage"),
-        ),
-        ("linux riscv64", "linux", "0.2.0", "riscv64", None),
-        (
-            "linux, only digits and dots",
-            "linux",
-            "0.2.0/..",
-            "x86_64",
-            None,
-        ),
-        ("macos", "macos", "0.2.0", "aarch64", None),
-    ];
-    for (label, os, version, arch, want) in cases {
-        assert_eq!(update_name(os, version, arch).as_deref(), want, "{label}");
+    for (os, version, arch, want) in [
+        ("windows", "0.2.0", "x86_64", Some(SETUP_X64)),
+        ("windows", "0.2.0", "aarch64", Some(SETUP_ARM64)),
+        ("windows", "0.2.0", "x86", None),
+        ("windows", "../0.2.0", "x86_64", None),
+        ("linux", "0.2.0", "x86_64", Some(IMAGE_X64)),
+        ("linux", "0.2.0", "aarch64", Some(IMAGE_ARM64)),
+        ("linux", "0.2.0", "riscv64", None),
+        ("linux", "0.2.0/..", "x86_64", None),
+        ("macos", "0.2.0", "aarch64", None),
+    ] {
+        assert_eq!(
+            update_name(os, version, arch).as_deref(),
+            want,
+            "{os} {version} {arch}"
+        );
     }
 }
+
+const DEB_X64: &str = "featherplay_0.11.0_amd64.deb";
+const DEB_ARM64: &str = "featherplay_0.11.0_arm64.deb";
+const RPM_X64: &str = "featherplay-0.11.0.x86_64.rpm";
+const RPM_ARM64: &str = "featherplay-0.11.0.aarch64.rpm";
 
 /// The packages' file names, as build-packages.sh makes them: Debian's architecture names
 /// in the .deb's, the kernel's in the .rpm's.
 #[test]
 fn a_package_is_named_for_its_format_and_architecture() {
     let cases = [
-        (
-            Package::Deb,
-            "0.11.0",
-            "x86_64",
-            Some("featherplay_0.11.0_amd64.deb"),
-        ),
-        (
-            Package::Deb,
-            "0.11.0",
-            "aarch64",
-            Some("featherplay_0.11.0_arm64.deb"),
-        ),
-        (
-            Package::Rpm,
-            "0.11.0",
-            "x86_64",
-            Some("featherplay-0.11.0.x86_64.rpm"),
-        ),
-        (
-            Package::Rpm,
-            "0.11.0",
-            "aarch64",
-            Some("featherplay-0.11.0.aarch64.rpm"),
-        ),
+        (Package::Deb, "0.11.0", "x86_64", Some(DEB_X64)),
+        (Package::Deb, "0.11.0", "aarch64", Some(DEB_ARM64)),
+        (Package::Rpm, "0.11.0", "x86_64", Some(RPM_X64)),
+        (Package::Rpm, "0.11.0", "aarch64", Some(RPM_ARM64)),
         (Package::Deb, "0.11.0", "riscv64", None),
         (Package::Rpm, "../0.11.0", "x86_64", None),
     ];
@@ -582,55 +535,31 @@ fn a_package_is_named_for_its_format_and_architecture() {
 /// copy, or a package's when the release has no such file, gets the release's page.
 #[test]
 fn get_it_leads_a_package_to_its_newer_package() {
-    let mut r = release("0.11.0");
-    r.assets = [
-        "featherplay-x86_64.AppImage",
-        "featherplay_0.11.0_amd64.deb",
-        "featherplay-0.11.0.x86_64.rpm",
-        "featherplay_0.11.0_arm64.deb",
-    ]
-    .iter()
-    .map(|n| Asset {
-        name: (*n).into(),
-        url: format!("{}v0.11.0/{n}", install::DOWNLOADS),
-    })
-    .collect();
+    let r = with_assets("0.11.0", &[IMAGE_X64, DEB_X64, RPM_X64, DEB_ARM64]);
     let page = r.url.clone();
     let file = |n: &str| format!("{}v0.11.0/{n}", install::DOWNLOADS);
     let cases = [
-        (
-            Kind::Package(Package::Deb),
-            "x86_64",
-            file("featherplay_0.11.0_amd64.deb"),
-        ),
-        (
-            Kind::Package(Package::Rpm),
-            "x86_64",
-            file("featherplay-0.11.0.x86_64.rpm"),
-        ),
-        (
-            Kind::Package(Package::Deb),
-            "aarch64",
-            file("featherplay_0.11.0_arm64.deb"),
-        ),
+        (Kind::Package(Package::Deb), "x86_64", file(DEB_X64)),
+        (Kind::Package(Package::Rpm), "x86_64", file(RPM_X64)),
+        (Kind::Package(Package::Deb), "aarch64", file(DEB_ARM64)),
         // No aarch64 .rpm in this release: its page.
         (Kind::Package(Package::Rpm), "aarch64", page.clone()),
         (Kind::Portable, "x86_64", page.clone()),
         (Kind::Installed, "x86_64", page.clone()),
-        (Kind::Scoop, "x86_64", page.clone()),
+        (Kind::Scoop, "x86_64", page),
     ];
     for (kind, arch, want) in cases {
         assert_eq!(r.get_url(kind, arch), want, "{kind:?} on {arch}");
     }
 }
 
-fn with_assets(names: &[&str]) -> Release {
-    let mut r = release("0.2.0");
+fn with_assets(version: &str, names: &[&str]) -> Release {
+    let mut r = release(version);
     r.assets = names
         .iter()
         .map(|n| Asset {
             name: (*n).into(),
-            url: format!("{}v0.2.0/{n}", install::DOWNLOADS),
+            url: format!("{}v{version}/{n}", install::DOWNLOADS),
         })
         .collect();
     r
@@ -641,112 +570,38 @@ fn with_assets(names: &[&str]) -> Release {
 /// it's still a plan, which the download then refuses (`fetch`).
 #[test]
 fn the_plan_takes_this_machines_setup_its_checksums_and_their_signature() {
-    let x64_only: &[&str] = &["featherplay-setup-0.2.0.exe", "SHA256SUMS.txt"];
-    let both_setups: &[&str] = &[
-        "featherplay-setup-0.2.0.exe",
-        "featherplay-setup-0.2.0-arm64.exe",
-        "SHA256SUMS.txt",
-    ];
-    let x86_64_image: &[&str] = &[
-        "featherplay-setup-0.2.0.exe",
-        "featherplay-x86_64.AppImage",
-        "featherplay-x86_64.tar.gz",
-        "SHA256SUMS.txt",
-    ];
-    let both_images: &[&str] = &[
-        "featherplay-x86_64.AppImage",
-        "featherplay-aarch64.AppImage",
-        "featherplay-aarch64.tar.gz",
-        "SHA256SUMS.txt",
-    ];
-    let signed: &[&str] = &[
-        "featherplay-setup-0.2.0.exe",
-        "SHA256SUMS.txt",
-        "SHA256SUMS.txt.minisig",
-    ];
-    let cases = [
+    let sums = "SHA256SUMS.txt";
+    let signature = "SHA256SUMS.txt.minisig";
+    let x64_only: &[&str] = &[SETUP_X64, sums];
+    let both_setups: &[&str] = &[SETUP_X64, SETUP_ARM64, sums];
+    let x86_64_image: &[&str] = &[SETUP_X64, IMAGE_X64, "featherplay-x86_64.tar.gz", sums];
+    let both_images: &[&str] = &[IMAGE_X64, IMAGE_ARM64, "featherplay-aarch64.tar.gz", sums];
+    let signed: &[&str] = &[SETUP_X64, sums, signature];
+    for (assets, os, arch, want) in [
+        (x64_only, "windows", "x86_64", Some((SETUP_X64, None))),
+        (x64_only, "windows", "aarch64", None),
+        (both_setups, "windows", "aarch64", Some((SETUP_ARM64, None))),
+        (x86_64_image, "linux", "x86_64", Some((IMAGE_X64, None))),
+        (x86_64_image, "linux", "aarch64", None),
+        (both_images, "linux", "aarch64", Some((IMAGE_ARM64, None))),
+        (both_images, "linux", "x86_64", Some((IMAGE_X64, None))),
+        (&[SETUP_X64], "windows", "x86_64", None),
         (
-            "windows x64, x64 only",
-            x64_only,
-            "windows",
-            "x86_64",
-            Some(("featherplay-setup-0.2.0.exe", None)),
-        ),
-        (
-            "windows arm64, x64 only",
-            x64_only,
-            "windows",
-            "aarch64",
-            None,
-        ),
-        (
-            "windows arm64, both",
-            both_setups,
-            "windows",
-            "aarch64",
-            Some(("featherplay-setup-0.2.0-arm64.exe", None)),
-        ),
-        (
-            "linux x86_64",
-            x86_64_image,
-            "linux",
-            "x86_64",
-            Some(("featherplay-x86_64.AppImage", None)),
-        ),
-        (
-            "linux aarch64, x86_64 only",
-            x86_64_image,
-            "linux",
-            "aarch64",
-            None,
-        ),
-        (
-            "linux aarch64, both",
-            both_images,
-            "linux",
-            "aarch64",
-            Some(("featherplay-aarch64.AppImage", None)),
-        ),
-        (
-            "linux x86_64, both",
-            both_images,
-            "linux",
-            "x86_64",
-            Some(("featherplay-x86_64.AppImage", None)),
-        ),
-        (
-            "no checksums",
-            &["featherplay-setup-0.2.0.exe"],
-            "windows",
-            "x86_64",
-            None,
-        ),
-        (
-            "signed",
             signed,
             "windows",
             "x86_64",
-            Some((
-                "featherplay-setup-0.2.0.exe",
-                Some("SHA256SUMS.txt.minisig"),
-            )),
+            Some((SETUP_X64, Some(signature))),
         ),
-        (
-            "unsigned",
-            &["featherplay-setup-0.2.0.exe", "SHA256SUMS.txt"],
-            "windows",
-            "x86_64",
-            Some(("featherplay-setup-0.2.0.exe", None)),
-        ),
-    ];
-    for (label, assets, os, arch, want) in cases {
-        let plan = install::plan(&with_assets(assets), os, arch);
-        if let Some(plan) = &plan {
-            assert_eq!(plan.sums.name, "SHA256SUMS.txt", "{label}");
-        }
-        let got = plan.map(|p| (p.setup.name, p.sig.map(|a| a.name)));
-        let want = want.map(|(setup, sig)| (setup.to_string(), sig.map(str::to_string)));
-        assert_eq!(got, want, "{label}");
+    ] {
+        let plan = install::plan(&with_assets("0.2.0", assets), os, arch);
+        let got = plan.as_ref().map(|plan| {
+            assert_eq!(plan.sums.name, sums, "{os} {arch} with {assets:?}");
+            (
+                plan.setup.name.as_str(),
+                plan.sig.as_ref().map(|a| a.name.as_str()),
+            )
+        });
+        assert_eq!(got, want, "{os} {arch} with {assets:?}");
     }
 }
 
@@ -844,17 +699,6 @@ fn a_checksum_mismatch_is_not_retried() {
 }
 
 #[test]
-fn a_release_not_newer_than_the_running_one_is_never_downloaded() {
-    let mut s = Stamp::default();
-    s.record(Ok(Some(release("0.2.0"))), now());
-    s.ready = Some(ready("0.2.0"));
-    for running in ["0.2.0", "0.3.0"] {
-        assert_eq!(s.to_fetch(running, now(), true), None, "{running}");
-        assert_eq!(s.pending(running), None, "{running}");
-    }
-}
-
-#[test]
 fn an_unverified_update_is_checked_again_a_day_later() {
     let mut s = Stamp::default();
     s.record(Ok(Some(release("0.2.0"))), now());
@@ -904,8 +748,11 @@ fn a_downloaded_setup_is_offered_until_it_is_installed() {
     s.record(Ok(Some(release("0.2.0"))), now());
     s.ready = Some(ready("0.2.0"));
     assert_eq!(s.pending("0.1.0"), Some(&ready("0.2.0")));
-    // Running 0.2.0: it's installed; nothing to offer.
-    assert_eq!(s.pending("0.2.0"), None);
+    // Already running this version or a newer one: no download or install offer.
+    for running in ["0.2.0", "0.3.0"] {
+        assert_eq!(s.to_fetch(running, now(), true), None, "{running}");
+        assert_eq!(s.pending(running), None, "{running}");
+    }
     // A newer release than the one downloaded: that setup isn't offered.
     s.record(Ok(Some(release("0.3.0"))), now() + 25 * HOUR);
     assert_eq!(s.pending("0.1.0"), None);
@@ -918,7 +765,7 @@ fn the_stamp_and_the_downloaded_setup_survive_a_restart() {
     assert_eq!(Stamp::load(&path), Stamp::default(), "none yet");
 
     let mut s = Stamp::default();
-    s.record(Ok(Some(with_assets(&["SHA256SUMS.txt"]))), now());
+    s.record(Ok(Some(with_assets("0.2.0", &["SHA256SUMS.txt"]))), now());
     s.announced("0.2.0");
     s.fetch_tried("0.2.0", now(), false);
     s.ready = Some(ready("0.2.0"));

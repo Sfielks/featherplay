@@ -1,0 +1,271 @@
+//! A Library visit owns its login's disk permit from request to delivery.
+//! Disk and catalog use the same typed lists and the same row conversion.
+use featherplay_controller::task;
+use featherplay_store::{LibraryCache, LibraryList};
+use featherplay_ytm::api::LibraryRead;
+use featherplay_ytm::{ApiError, HomeItem, Identity};
+use serde::{Serialize, de::DeserializeOwned};
+
+use super::{Content, Request, Rows, Source, State, Tab, Update, data};
+
+pub(super) struct Cache {
+    permit: LibraryCache,
+    key: String,
+    tab: Tab,
+    read: bool,
+}
+
+pub(super) fn reserve(s: &State, source: &Source, request: &Request) -> Option<Cache> {
+    let Request::Library(tab) = request else {
+        return None;
+    };
+    let permit = s.transport.catalog.library_cache(source)?;
+    let key = match source {
+        Source::Live(api) => api.identity().key(),
+        Source::Unreachable => {
+            Identity::from_key(s.settings.identity.as_deref().unwrap_or(""))?.key()
+        }
+        Source::SignedOut(_) | Source::Fixtures(_) => return None,
+    };
+    Some(Cache {
+        permit,
+        key,
+        tab: *tab,
+        read: s.browse.content.groups.is_empty(),
+    })
+}
+
+type Emit<'a> = &'a mut (dyn FnMut(Update) + Send);
+type Visit<'a> = Option<(Cache, Emit<'a>)>;
+
+impl Cache {
+    pub(super) async fn load(self, source: &Source, emit: Emit<'_>) -> Result<(), ApiError> {
+        let fresh = fetch(source, self.tab, Some((self, &mut *emit))).await?;
+        emit(Update::Loaded(fresh));
+        Ok(())
+    }
+}
+
+pub(super) async fn fetch(
+    source: &Source,
+    tab: Tab,
+    visit: Visit<'_>,
+) -> Result<Content, ApiError> {
+    use LibraryList as List;
+    match tab {
+        Tab::Playlists => {
+            list(
+                visit,
+                List::Playlists,
+                source.library_playlists(),
+                data::playlists,
+            )
+            .await
+        }
+        Tab::Albums => {
+            list(visit, List::Albums, source.library_albums(), |v| {
+                data::cards(v, HomeItem::Album)
+            })
+            .await
+        }
+        Tab::Artists => {
+            list(visit, List::Artists, source.library_artists(), |v| {
+                data::cards(v, HomeItem::Artist)
+            })
+            .await
+        }
+        Tab::Podcasts => {
+            list(
+                visit,
+                List::Podcasts,
+                source.library_podcasts(),
+                data::podcasts,
+            )
+            .await
+        }
+        Tab::Songs => list(visit, List::Songs, source.library_songs(), Rows::Tracks).await,
+        Tab::Liked => list(visit, List::Liked, source.liked_songs(), Rows::Tracks).await,
+    }
+}
+
+pub(super) struct Pending {
+    permit: LibraryCache,
+    save: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Content {
+    /// A preview can be older than Home's last live list while a save is queued.
+    pub(super) fn is_cached(&self) -> bool {
+        self.cache.as_ref().is_some_and(|p| p.save.is_none())
+    }
+
+    /// Called only after the UI checked the visit and the source. A login
+    /// replacement can revoke the permit even while both sources are offline.
+    pub(super) fn accept_cache(&mut self) -> bool {
+        let Some(pending) = self.cache.take() else {
+            return true;
+        };
+        if !pending.permit.active() {
+            return false;
+        }
+        if let Some(save) = pending.save {
+            task::write_in_order(save);
+        }
+        true
+    }
+}
+
+async fn list<T: Clone + DeserializeOwned + Serialize + Send + 'static>(
+    mut visit: Visit<'_>,
+    name: LibraryList,
+    fresh: impl Future<Output = Result<LibraryRead<Vec<T>>, ApiError>>,
+    rows: fn(Vec<T>) -> Rows,
+) -> Result<Content, ApiError> {
+    let result = if let Some((cache, emit)) = visit.as_mut().filter(|(c, _)| c.read) {
+        let disk = cache.permit.clone();
+        let key = cache.key.clone();
+        let cached = task::blocking(move || disk.load::<Vec<T>>(&key, name).map(rows));
+        tokio::pin!(fresh, cached);
+        let mut show = |cached| {
+            if let Ok(Some(rows)) = cached {
+                let mut data = Content::single(rows);
+                data.cache = Some(Pending {
+                    permit: cache.permit.clone(),
+                    save: None,
+                });
+                emit(Update::Loaded(data));
+            }
+        };
+        tokio::select! {
+            biased;
+            result = &mut fresh => {
+                // A fast offline failure still needs its saved list. Deliver it
+                // before a partial result so replace can keep the longer one.
+                let fallback = match &result {
+                    Ok(read) => !read.complete,
+                    Err(e) => !matches!(e, ApiError::AuthExpired | ApiError::SignInRequired),
+                };
+                if fallback {
+                    show(cached.await);
+                }
+                result
+            }
+            cached = &mut cached => {
+                show(cached);
+                fresh.await
+            }
+        }
+    } else {
+        fresh.await
+    }?;
+    // Clone only complete, persisted lists, before conversion, on this worker.
+    let pending = visit.filter(|_| result.complete).map(|(cache, _)| {
+        let raw = result.rows.clone();
+        Pending {
+            permit: cache.permit.clone(),
+            save: Some(Box::new(move || {
+                if let Err(e) = cache.permit.save(&cache.key, name, &raw) {
+                    log::warn!("saving Library {name:?}: {}", e.kind());
+                }
+            })),
+        }
+    });
+    Ok(Content {
+        partial: !result.complete,
+        cache: pending,
+        ..Content::single(rows(result.rows))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use featherplay_core::model::ArtistId;
+    use featherplay_ytm::ArtistSummary;
+    use proptest::{prop_assert, prop_assert_eq};
+
+    fn artist(name: &str) -> ArtistSummary {
+        ArtistSummary {
+            id: ArtistId(name.into()),
+            name: name.into(),
+            thumbnail: None,
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn partial_lists_only_extend_what_is_shown(old in 0..15usize, new in 0..15usize) {
+            let content = |n, label| {
+                Content::single(data::cards(vec![artist(label); n], HomeItem::Artist))
+            };
+            let mut shown = content(old, "cached");
+            let mut partial = content(new, "partial");
+            partial.partial = true;
+            shown.replace(partial);
+            let Rows::Cards(cards) = &shown.groups[0].rows else { panic!() };
+            prop_assert_eq!(cards.len(), old.max(new));
+            if old == new && old != 0 {
+                prop_assert_eq!(data::card_name(&cards[0]), "cached");
+            }
+            shown.replace(content(new, "complete"));
+            prop_assert_eq!(shown.groups[0].rows.len(), new);
+            prop_assert!(!shown.partial);
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[tokio::test]
+    async fn offline_visit_keeps_the_last_complete_list_until_its_login_is_revoked() {
+        use featherplay_store::Paths;
+        use std::{future::ready, time::Duration};
+
+        let home = std::path::PathBuf::from(std::env::var_os("FEATHERPLAY_HOME").unwrap());
+        assert!(home.is_absolute());
+        std::fs::create_dir_all(&home).unwrap();
+        let dir = tempfile::TempDir::new_in(home).unwrap();
+        let permit = LibraryCache::new(&Paths::from_home(dir.path()));
+        let visit = |read| Cache {
+            permit: permit.clone(),
+            tab: Tab::Artists,
+            key: "0/123".into(),
+            read,
+        };
+        let name = LibraryList::Artists;
+        permit.save("", name, &vec![artist("other")]).unwrap();
+        for complete in [true, false] {
+            let read = LibraryRead {
+                rows: vec![artist(if complete { "saved" } else { "partial" })],
+                complete,
+            };
+            let mut content = list(
+                Some((visit(false), &mut |_| panic!("already showing a list"))),
+                name,
+                ready(Ok(read)),
+                |v| data::cards(v, HomeItem::Artist),
+            )
+            .await
+            .unwrap();
+            assert!(!content.is_cached());
+            assert!(content.accept_cache());
+        }
+        assert!(task::writes_done(Duration::from_secs(10)).await);
+        let mut cached = None;
+        let result = visit(true)
+            .load(&Source::Unreachable, &mut |update| {
+                let Update::Loaded(data) = update else {
+                    panic!()
+                };
+                assert!(cached.replace(data).is_none());
+            })
+            .await;
+        assert!(matches!(result, Err(ApiError::Network(_))));
+        let mut data = cached.unwrap();
+        assert!(data.is_cached());
+        let Rows::Cards(cards) = &data.groups[0].rows else {
+            panic!()
+        };
+        assert_eq!(cards, &[HomeItem::Artist(artist("saved"))]);
+        permit.revoke();
+        assert!(!data.accept_cache());
+    }
+}

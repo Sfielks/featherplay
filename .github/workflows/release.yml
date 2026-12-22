@@ -1,13 +1,10 @@
 name: Release
 
 # On a `v*` tag: build featherplay.exe for x64 and for ARM64 with the release profile from
-# Cargo.toml (fat LTO, one codegen unit, strip, opt-level "z", the audio crates at 3) and the
-# `gpu` feature (the GPU renderer, Windows only), check
-# their size budget, package a per-user installer for each with Inno Setup, build the Linux
-# AppImage, .tar.gz, .deb and .rpm (experimental; x86_64, and aarch64 tested automatically
-# only), and
-# attach them all to a draft GitHub Release with their SHA256 checksums. Publishing the
-# draft stays a manual step.
+# Cargo.toml, check the size budget and package per-user installers with Inno Setup.
+# Build the Linux AppImage, .tar.gz, .deb and .rpm for x86_64 and aarch64 (automated
+# tests only for aarch64). Attach all files and their SHA256 checksums to a draft
+# GitHub Release. Publishing the draft stays a manual step.
 #
 # Dry run, from any branch: Actions > Release > Run workflow, or
 #   gh workflow run release.yml --ref <branch>
@@ -17,13 +14,14 @@ name: Release
 #
 # Jobs:
 #   test         the whole x64 suite, on windows-2025
+#   build-x64    the x64 exe and installer artwork on windows-2025 after test
 #   test-arm64   the `ci` profile, on windows-11-arm
 #   build-arm64  the ARM64 exe, built natively on windows-11-arm after test-arm64
 #   test-linux   the Linux suite, on ubuntu-24.04 and ubuntu-24.04-arm (the `ci` profile, as
 #                CI's `linux` job)
 #   build-linux  the AppImage, the .tar.gz, the .deb and the .rpm, on ubuntu-22.04 and
 #                ubuntu-22.04-arm after test-linux
-#   package      the x64 exe, both installers (Inno runs on x64 only), the checksums
+#   package      both installers (Inno runs on x64 only), the checksums
 #   publish      the draft release, from package's artifact (tags only)
 #
 # Release assets. The x64 names are the ones 0.1.0 shipped with: the site, the README, Scoop
@@ -75,9 +73,9 @@ env:
   # Each featherplay.exe must stay at 44 MB or less (raised from 40 MB on 2026-12-17 for
   # Listen together, Play on speakers, playlist tools, the visualizer and karaoke, keyboard
   # menus and accessibility: 0.11.0 is 42.4 MB; from 38 MB on 2026-12-02 for
-  # custom proxies, frosted glass, lyrics glow and depth, Card size, Skia 0.157 and headroom
-  # for ARM64 and translations; from 32 MB on 2026-11-27 for the GPU renderer, the `gpu`
-  # feature, 5.3 MB; from 31 MB on 2026-11-06 for the Opus decoder, from 30 MB on 2026-10-31).
+  # custom proxies, frosted glass, lyrics glow and depth, Card size, the renderer and headroom
+  # for ARM64 and translations; from 32 MB on 2026-11-27 for GPU rendering, 5.3 MB;
+  # from 31 MB on 2026-11-06 for the Opus decoder, from 30 MB on 2026-10-31).
   # The helpers (yt-dlp, Deno) are downloaded at run time and don't count.
   MAX_EXE_BYTES: "44000000"
   # The Linux binary (stripped; the same one in both Linux files) must stay at 40 MB or
@@ -86,8 +84,7 @@ env:
   # 31 MB on 2026-11-12, so no distro needs a particular OpenSSL), 33.1 MB with 0.4.0's
   # desktop lyrics, quick search, sleep timer and start with the system (raised from 33 MB
   # on 2026-11-13).
-  # Raised to 37 MB on 2026-12-03: 0.9.0's features took it to 34.8 MB, and Slint's runtime,
-  # renderer and text crates at opt-level 3 (Linux always draws with the processor) to 35.7 MB.
+  # Raised to 37 MB on 2026-12-03 after 0.9.0 reached 35.7 MB with rendering optimisations.
   # Raised to 40 MB on 2026-12-17: 0.11.0's features (Listen together, Play on speakers, the
   # Linux title bar, package updates, karaoke) took it from 35.9 MB to about 38.2 MB.
   MAX_LINUX_BIN_BYTES: "40000000"
@@ -103,16 +100,14 @@ env:
   ARM64_EXE: target/aarch64-pc-windows-msvc/release/featherplay.exe
 
 jobs:
-  # The whole test suite, the frame-cost, CPU-time and 4K memory ceilings included (CI's
-  # per-push run leaves out the 4K memory tests and runs the frame-cost tests only when
-  # UI-side paths change): a release is built only from a commit that passes all of it.
+  # Only the unprivileged test jobs restore CI's dependency caches. Use the
+  # corresponding CI job IDs as shared keys. All release builds start clean.
+  # Windows x64 includes the serial 4K checks.
   test:
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      RUSTFLAGS: --cfg ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,6 +119,12 @@ jobs:
           rustup toolchain install
           rustup show active-toolchain
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: check
+          cache-bin: "false"
+          save-if: "false"
+
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: nextest
@@ -133,7 +134,9 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run --workspace --locked
+          # The probe excludes the native startup and desktop modules. Test both configurations.
+          cargo nextest run -p featherplay --locked
+          cargo nextest run --workspace --features featherplay/probe --locked
           cargo test --workspace --doc --locked
 
   # The suite on ARM64, natively. The `ci` profile: everything but the frame-cost and
@@ -143,8 +146,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      RUSTFLAGS: --cfg ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,6 +165,12 @@ jobs:
             exit 1
           fi
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: arm64
+          cache-bin: "false"
+          save-if: "false"
+
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: nextest
@@ -173,11 +180,103 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run --workspace --locked --profile ci
+          cargo nextest run -p featherplay --locked --profile ci
+          cargo nextest run --workspace --features featherplay/probe --locked --profile ci
           cargo test --workspace --doc --locked
 
-  # The ARM64 exe, built on ARM64 (Skia's prebuilt aarch64-pc-windows-msvc binaries, the
-  # image's ARM64 MSVC tools). package puts it into the release beside the x64 one.
+  build-x64:
+    needs: test
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      missing: ${{ steps.keys.outputs.missing }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+
+      # A tag must match the crate version; a dry run takes the crate version as it is.
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          pkgid=$(cargo pkgid -p featherplay)
+          version=${pkgid##*[@#]}
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the crate version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Pass only missing key names to the release notes.
+      - name: Check the build keys
+        id: keys
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
+        run: |
+          missing=
+          for name in LASTFM_API_KEY LASTFM_API_SECRET DISCORD_CLIENT_ID; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::building without the secrets:$missing. Without the Last.fm pair, Last.fm needs the user's own API key; without DISCORD_CLIENT_ID, Discord status is unavailable."
+          fi
+          echo "missing=${missing# }" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        shell: bash
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
+        run: cargo build --release --locked -p featherplay
+
+      - name: Check the exe size
+        shell: bash
+        run: |
+          size=$(stat -c %s target/release/featherplay.exe)
+          echo "featherplay.exe: $size bytes (limit $MAX_EXE_BYTES)"
+          if [ "$size" -gt "$MAX_EXE_BYTES" ]; then
+            echo "::error::featherplay.exe is $size bytes, over the $MAX_EXE_BYTES byte budget"
+            exit 1
+          fi
+
+      # The Visual C++ runtime the installer ships beside the exe, from this image: no older
+      # than the toolset that just linked the exe (packaging/windows/build-installer.sh).
+      - name: Collect the Visual C++ runtime
+        shell: bash
+        run: |
+          crt=$(packaging/windows/find-vcredist.sh x64)
+          echo "Visual C++ runtime: $crt"
+          mkdir -p target/release/crt
+          cp "$crt"/*.dll target/release/crt/
+
+      # Both installers use build.rs's art. Preserve its path for either
+      # Cargo build-directory layout, without uploading the rest of target.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: featherplay-x64-exe
+          path: |
+            target/release/featherplay.exe
+            target/release/crt/
+            target/release/build/featherplay*/**/out/featherplay.ico
+            target/release/build/featherplay*/**/out/installer-*.png
+          if-no-files-found: error
+          retention-days: 7
+
+  # Build natively with the ARM64 MSVC tools. The package job collects both exes.
   build-arm64:
     needs: test-arm64
     runs-on: windows-11-arm
@@ -207,7 +306,7 @@ jobs:
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
           DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
-        run: cargo build --release --locked -p featherplay --features gpu
+        run: cargo build --release --locked -p featherplay
 
       - name: Check the exe size
         shell: bash
@@ -256,8 +355,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      RUSTFLAGS: --cfg ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -269,9 +366,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libasound2-dev libdbus-1-dev \
+            pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 libxcursor1 libxi6 \
             dbus fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
       # Native to the runner: fails if rustc's host isn't the machine's architecture.
@@ -286,6 +382,12 @@ jobs:
             exit 1
           fi
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux
+          cache-bin: "false"
+          save-if: "false"
+
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: nextest
@@ -295,9 +397,9 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
-          export FEATHERPLAY_PIXELS=unchecked
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          dbus-run-session -- cargo nextest run --workspace --locked --profile ci
+          dbus-run-session -- cargo nextest run -p featherplay --locked --profile ci
+          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --locked --profile ci
           dbus-run-session -- cargo test --workspace --doc --locked
 
   # The Linux files, made by packaging/linux/build-linux.sh on the oldest Ubuntu image GitHub
@@ -334,9 +436,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libasound2-dev libdbus-1-dev \
+            pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 libxcursor1 libxi6 \
             desktop-file-utils appstream patchelf rpm
           dpkg-deb --version | head -1
           rpmbuild --version
@@ -353,7 +454,7 @@ jobs:
             exit 1
           fi
 
-      # The same secrets as the Windows builds; package warns if they're missing.
+      # The same secrets as the Windows builds. build-x64 warns about missing keys.
       - name: Build
         shell: bash
         env:
@@ -381,10 +482,11 @@ jobs:
           retention-days: 7
 
   package:
-    needs: [test, build-arm64, build-linux]
-    # Pinned rather than windows-latest, so an image change can't move the build under us.
-    # (The image ships Inno Setup 6.7.1 too; we install 6.7.4, the version the installer was
-    # tested with, so the result doesn't depend on the image.)
+    needs: [build-x64, build-arm64, build-linux]
+    env:
+      VERSION: ${{ needs.build-x64.outputs.version }}
+      MISSING_KEYS: ${{ needs.build-x64.outputs.missing }}
+    # Install the tested Inno version regardless of which one ships on the image.
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -394,24 +496,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # Installs the toolchain and components named in rust-toolchain.toml.
+      # build-installer.sh still reads the crate version with cargo pkgid.
       - name: Rust toolchain
         shell: bash
         run: |
           rustup toolchain install
           rustup show active-toolchain
-
-      # A tag must match the crate version; a dry run takes the crate version as it is.
-      - name: Read the version
-        shell: bash
-        run: |
-          pkgid=$(cargo pkgid -p featherplay)
-          version=${pkgid##*[@#]}
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match the crate version $version"
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Install Inno Setup
         shell: pwsh
@@ -442,41 +532,10 @@ jobs:
           }
           "ISCC=$($iscc -replace '\\', '/')" >> $env:GITHUB_ENV
 
-      # Says whether the keys are there, never what they are. build-arm64 compiled in the
-      # same secrets.
-      - name: Check the build keys
-        shell: bash
-        env:
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
-        run: |
-          missing=
-          for name in LASTFM_API_KEY LASTFM_API_SECRET DISCORD_CLIENT_ID; do
-            if [ -z "${!name}" ]; then missing="$missing $name"; fi
-          done
-          if [ -n "$missing" ]; then
-            echo "::warning::building without the secrets:$missing. Without the Last.fm pair, Last.fm needs the user's own API key; without DISCORD_CLIENT_ID, Discord status is unavailable."
-          fi
-          echo "MISSING_KEYS=${missing# }" >> "$GITHUB_ENV"
-
-      - name: Build
-        shell: bash
-        env:
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-          DISCORD_CLIENT_ID: ${{ secrets.DISCORD_CLIENT_ID }}
-        run: cargo build --release --locked -p featherplay --features gpu
-
-      - name: Check the exe size
-        shell: bash
-        run: |
-          size=$(stat -c %s target/release/featherplay.exe)
-          echo "featherplay.exe: $size bytes (limit $MAX_EXE_BYTES)"
-          if [ "$size" -gt "$MAX_EXE_BYTES" ]; then
-            echo "::error::featherplay.exe is $size bytes, over the $MAX_EXE_BYTES byte budget"
-            exit 1
-          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: featherplay-x64-exe
+          path: target/release
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -511,8 +570,7 @@ jobs:
       - name: Build the installers
         shell: bash
         run: |
-          packaging/windows/build-installer.sh --skip-build
-          # The ARM64 runtime came with the ARM64 exe, from the image that built it.
+          VCREDIST_DIR=target/release/crt packaging/windows/build-installer.sh --skip-build
           VCREDIST_DIR="$(dirname "$ARM64_EXE")/crt" \
             packaging/windows/build-installer.sh --arch arm64 --skip-build
 

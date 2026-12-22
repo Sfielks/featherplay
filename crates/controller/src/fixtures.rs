@@ -233,6 +233,11 @@ impl Fixtures {
         Ok(out)
     }
 
+    /// The recorded channel's show card in a library grid with the two automatic feeds.
+    pub fn library_podcasts(&self) -> Result<Vec<PlaylistSummary>, ApiError> {
+        convert::library_podcasts(&[self.raw("library_podcasts")?])
+    }
+
     pub fn liked_songs(&self) -> Result<Vec<Track>, ApiError> {
         if let Some(d) = &self.demo {
             return Ok(d.liked_songs());
@@ -271,10 +276,18 @@ impl Fixtures {
         Ok(vec![self.artist()?.summary])
     }
 
-    /// "LM" opens the liked songs recording, anything else the playlist recording. The
+    /// "LM" opens the liked songs recording, podcast lists the recorded episodes. The
     /// library's own (`OWN_PLAYLIST`) has its songs' entries and is editable; songs
     /// `lengthened_by` added have no entry.
     pub fn playlist(&self, id: &PlaylistId) -> Result<Playlist, ApiError> {
+        if convert::podcast_playlist(&id.0) {
+            let name = if convert::account_playlist(&id.0) {
+                "podcast_show_vl"
+            } else {
+                "podcast_show"
+            };
+            return convert::playlist_first(&self.raw(name)?, id).map(|(page, _)| page);
+        }
         if let Some(d) = &self.demo {
             return Ok(d.playlist(id));
         }
@@ -321,7 +334,10 @@ impl Fixtures {
         &self,
         id: &PlaylistId,
     ) -> Result<(Playlist, Option<PlaylistRest>), ApiError> {
-        if self.demo.is_some() || !convert::bare_playlist_id(&id.0).starts_with("RD") {
+        if self.demo.is_some()
+            || convert::account_playlist(&id.0)
+            || !convert::bare_playlist_id(&id.0).starts_with("RD")
+        {
             return Ok((self.playlist(id)?, None));
         }
         let pages = self.pages("playlist_mix")?;

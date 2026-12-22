@@ -1,0 +1,938 @@
+//! Library, search results and catalog details. A request owns one immutable row
+//! order, except for pages appended to a playlist. Sorting changes only the view.
+mod ahead;
+mod cache;
+mod data;
+pub(crate) mod rows;
+#[cfg(test)]
+mod tests;
+mod view;
+
+use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
+use std::sync::Arc;
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::controller::{PlayingFrom, QueueAction};
+use featherplay_controller::place::Place;
+use featherplay_controller::playlist_edit::{Removed, remove_rows};
+use featherplay_controller::playlist_tools::{self, PlaylistSort, SortDirection};
+use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
+use featherplay_ytm::convert::{account_playlist, podcast_playlist};
+use featherplay_ytm::{ApiError, BrowseRef, HomeItem, Playlist, PlaylistPart, SearchFilter};
+use rune::TextEdit;
+use tokio::task::JoinHandle;
+
+use crate::{Page, State};
+pub(crate) use ahead::{poll, watch_card, watch_place};
+use data::{Content, Rows};
+pub(crate) use view::{can_find, collection_open, top_wash, view};
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Tab {
+    Playlists,
+    Albums,
+    Songs,
+    Podcasts,
+    #[default]
+    Liked,
+    Artists,
+}
+
+#[derive(Clone, PartialEq)]
+enum Detail {
+    Playlist(PlaylistId),
+    Album(AlbumId),
+    Artist(ArtistId),
+    Releases(Arc<Discography>),
+}
+
+// A selected service chip links to *deselecting* its kind. Keep the artist's
+// original links instead, so a change of sort cannot lose the selected shelf.
+#[derive(Clone, PartialEq)]
+struct Discography {
+    artist: String,
+    kinds: Vec<(&'static str, BrowseRef)>,
+    selected: usize,
+    sort: Option<BrowseRef>,
+}
+
+impl Discography {
+    fn title(&self) -> &'static str {
+        self.kinds[self.selected].0
+    }
+
+    fn target(&self) -> &BrowseRef {
+        self.sort.as_ref().unwrap_or(&self.kinds[self.selected].1)
+    }
+}
+
+enum Request {
+    Library(Tab),
+    Search(String, SearchFilter),
+    List(Detail),
+}
+
+#[derive(Default)]
+pub(crate) struct Browse {
+    ahead: ahead::Pages,
+    tab: Tab,
+    search: Option<(String, SearchFilter)>,
+    // Completed tabs of the current search only. Move rows back and forth
+    // rather than duplicating tracks or refetching on every chip press.
+    search_tabs: Vec<(SearchFilter, Content)>,
+    detail: Option<Detail>,
+    wash_opacity: std::cell::OnceCell<rune::Live<f32>>,
+    // Edits and in-place Library refreshes retire row handlers but keep the viewport.
+    pub(crate) visit: u64,
+    generation: u64,
+    task: Option<JoinHandle<()>>,
+    source: Option<Arc<Source>>,
+    content: Content,
+    error: Option<ApiError>,
+    order: Order,
+    // Older writes can fail while a newer removal is waiting for Undo.
+    removals: HashMap<u64, Removed<Track>>,
+    // A playlist may still be filling its queue after leaving the page.
+    playing: Option<Playing>,
+}
+
+struct Playing {
+    generation: u64,
+    play: u64,
+    mix: bool,
+    from: PlayingFrom,
+    background: Option<JoinHandle<()>>,
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        if let Some(task) = &self.background {
+            task.abort();
+        }
+    }
+}
+
+impl Drop for Browse {
+    fn drop(&mut self) {
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Order {
+    find: TextEdit,
+    sort: PlaylistSort,
+    sort_open: bool,
+    direction: SortDirection,
+    shown: Option<Vec<usize>>,
+    revision: u64,
+    gap: Option<Box<rows::Gap>>,
+}
+
+impl Order {
+    fn rebuild(&mut self, data: &Content) {
+        self.gap = None;
+        self.revision = self.revision.wrapping_add(1);
+        let query = self.find.text.trim();
+        self.shown = if playlist_tools::shows_own_order(query, self.sort, self.direction) {
+            None
+        } else {
+            data.groups
+                .first()
+                .map(|g| g.rows.visible(query, self.sort, self.direction))
+        };
+    }
+
+    fn index(&self, slot: usize) -> Option<usize> {
+        match &self.shown {
+            Some(indices) => indices.get(slot).copied(),
+            None => Some(slot),
+        }
+    }
+}
+
+impl Browse {
+    fn current(&self, pick: Pick) -> bool {
+        pick.generation == self.generation && pick.revision == self.order.revision
+    }
+
+    fn finish_visit(&mut self) {
+        self.finish_request();
+        self.visit = self.generation;
+        self.content = Content::default();
+    }
+
+    fn finish_request(&mut self) {
+        self.removals.clear();
+        self.wash_opacity.take();
+        self.order.gap = None;
+        self.order.sort_open = false;
+        if let Some(task) = self.task.take() {
+            if let Some(play) = &mut self.playing
+                && play.generation == self.generation
+            {
+                play.background = Some(task);
+            } else {
+                task.abort();
+            }
+        }
+        // Posted callbacks can already be in the UI queue when abort runs.
+        self.generation = self.generation.wrapping_add(1);
+        self.error = None;
+        self.source = None;
+    }
+
+    fn reorder(&mut self) {
+        self.order.rebuild(&self.content);
+    }
+
+    fn request(&self, page: Page) -> Option<Request> {
+        match page {
+            Page::Library => Some(Request::Library(self.tab)),
+            Page::Search => self
+                .search
+                .as_ref()
+                .map(|(q, f)| Request::Search(q.clone(), *f)),
+            Page::List => self.detail.clone().map(Request::List),
+            _ => None,
+        }
+    }
+}
+
+/// Store the route only. Even a reused page gets a new generation and source
+/// handle, so going Back cannot revive a stale handler or row selection.
+pub(crate) struct Visit {
+    pub page: Page,
+    route: Option<Request>,
+    explore: Option<crate::home::Tab>,
+}
+
+impl Visit {
+    pub(crate) fn is_playlist(&self, id: &PlaylistId) -> bool {
+        matches!(&self.route, Some(Request::List(d)) if d.is_playlist(id))
+    }
+
+    pub fn capture(s: &State) -> Self {
+        Self {
+            page: s.page,
+            route: s.browse.request(s.page),
+            explore: (s.page == Page::Explore).then(|| s.home.tab.clone()),
+        }
+    }
+
+    pub fn restore(self, b: &mut Browse) -> (Page, Option<crate::home::Tab>) {
+        b.ahead.revisiting = true;
+        match self.route {
+            Some(Request::List(detail)) => b.detail = Some(detail),
+            Some(Request::Library(tab)) => b.tab = tab,
+            Some(Request::Search(query, filter)) => b.search = Some((query, filter)),
+            None if self.page == Page::Search => b.search = None,
+            None => {}
+        }
+        (self.page, self.explore)
+    }
+}
+
+pub(crate) fn reset(s: &mut State) {
+    // Don't reuse a generation even across a sign-out followed by sign-in.
+    let generation = s.browse.generation.wrapping_add(1);
+    s.browse = Browse::default();
+    s.browse.generation = generation;
+    s.browse.visit = generation;
+}
+
+pub(crate) fn enter(s: &mut State, page: Page) {
+    s.browse.search_tabs.clear();
+    s.browse.order = Order::default();
+    start(s, page, false);
+}
+
+pub(crate) fn liked(s: &mut State) {
+    open(s, Detail::Playlist(PlaylistId("LM".into())));
+}
+
+pub(crate) fn library(s: &mut State) {
+    if s.page == Page::Library {
+        s.dismiss_overlays();
+        crate::search::page_changed(s);
+        select_library(s, Tab::Liked);
+    } else {
+        s.navigate_with(Page::Library, |b| b.tab = Tab::Liked);
+    }
+}
+
+fn select_library(s: &mut State, tab: Tab) {
+    if s.browse.tab == tab {
+        refresh(s);
+        return;
+    }
+    s.clear_forward();
+    s.browse.tab = tab;
+    s.browse.order.find = Default::default();
+    start(s, Page::Library, false);
+}
+
+pub(crate) fn showing_place(s: &State, place: &Place) -> bool {
+    if s.page != Page::List {
+        return false;
+    }
+    match (s.browse.detail.as_ref(), place) {
+        (Some(Detail::Playlist(a)), Place::Playlist(b)) => a == b,
+        (Some(Detail::Album(a)), Place::Album(b)) => a == b,
+        (Some(Detail::Artist(a)), Place::Artist(b)) => a == b,
+        _ => false,
+    }
+}
+
+pub(crate) fn showing_liked(s: &State) -> bool {
+    s.page == Page::List
+        && matches!(&s.browse.detail, Some(Detail::Playlist(id))
+        if featherplay_ytm::convert::bare_playlist_id(&id.0) == "LM")
+}
+
+pub(crate) fn refresh(s: &mut State) {
+    start(s, s.page, s.page == Page::Library);
+}
+
+#[cfg(any(feature = "perf-harness", feature = "probe"))]
+pub(crate) fn perf_ready(s: &State) -> Result<bool, String> {
+    let b = &s.browse;
+    if b.error.is_some() || b.content.partial {
+        return Err("Catalog page failed to load completely".into());
+    }
+    Ok(b.source.is_some() && b.task.is_none())
+}
+
+/// Script numbers are independent of the order of tabs in the window.
+#[cfg(all(feature = "perf-harness", not(feature = "probe")))]
+pub(crate) fn perf_library(s: &mut State, index: usize) -> bool {
+    s.browse.tab = match index {
+        0 => Tab::Liked,
+        1 => Tab::Songs,
+        2 => Tab::Playlists,
+        3 => Tab::Albums,
+        4 => Tab::Artists,
+        5 => Tab::Podcasts,
+        _ => return false,
+    };
+    if s.page == Page::Library {
+        enter(s, Page::Library);
+    } else {
+        s.navigate(Page::Library);
+    }
+    true
+}
+
+#[cfg(all(feature = "perf-harness", not(feature = "probe")))]
+pub(crate) fn perf_play(s: &mut State, slot: usize) -> Option<featherplay_core::model::TrackId> {
+    let b = &s.browse;
+    let (group, tracks) = b
+        .content
+        .groups
+        .iter()
+        .enumerate()
+        .find_map(|(i, g)| Some((i, g.rows.tracks()?)))?;
+    let index = b.order.index(slot)?;
+    let id = tracks.get(index)?.id.clone();
+    Pick {
+        generation: b.generation,
+        revision: b.order.revision,
+        group,
+        index,
+    }
+    .activate(s, Action::Play);
+    Some(id)
+}
+
+pub(crate) fn search(s: &mut State, query: String) {
+    search_filtered(s, query, SearchFilter::Songs);
+}
+
+pub(crate) fn query(s: &State) -> Option<&str> {
+    s.browse.search.as_ref().map(|(query, _)| query.as_str())
+}
+
+pub(crate) fn search_filtered(s: &mut State, query: String, filter: SearchFilter) {
+    let q = query.trim();
+    if q.is_empty() {
+        return;
+    }
+    if s.page == Page::Search && self::query(s) == Some(q) {
+        crate::search::page_changed(s);
+        select_filter(s, filter);
+    } else {
+        s.navigate_with(Page::Search, |b| b.search = Some((q.to_owned(), filter)));
+    }
+}
+
+fn select_filter(s: &mut State, filter: SearchFilter) {
+    let b = &mut s.browse;
+    let Some((_, current)) = &mut b.search else {
+        return;
+    };
+    if *current == filter {
+        return;
+    }
+    let previous = std::mem::replace(current, filter);
+    if let Some(source) = b
+        .source
+        .clone()
+        .filter(|src| s.transport.catalog.accepts_write(src))
+    {
+        if b.error.is_none() && !b.content.groups.is_empty() {
+            b.search_tabs
+                .push((previous, std::mem::take(&mut b.content)));
+        }
+        if let Some(index) = b.search_tabs.iter().position(|(tab, _)| *tab == filter) {
+            b.ahead.enter(None);
+            b.finish_visit();
+            b.source = Some(source);
+            b.content = b.search_tabs.swap_remove(index).1;
+            b.reorder();
+            return;
+        }
+    } else {
+        b.search_tabs.clear();
+    }
+    refresh(s);
+}
+
+impl State {
+    pub(crate) fn open_item(&mut self, item: HomeItem) {
+        let detail = match item {
+            HomeItem::Track(track) => {
+                self.pick_song(track, self.source());
+                return;
+            }
+            HomeItem::Artist(a) => Detail::Artist(a.id),
+            HomeItem::Album(a) => Detail::Album(a.id),
+            HomeItem::Playlist(p) => Detail::Playlist(p.id),
+        };
+        open(self, detail);
+    }
+}
+
+pub(crate) fn open_place(s: &mut State, place: Place) {
+    match place {
+        Place::Playlist(id) => open(s, Detail::Playlist(id)),
+        Place::Album(id) => open(s, Detail::Album(id)),
+        Place::Artist(id) => open(s, Detail::Artist(id)),
+        Place::History => s.navigate(Page::History),
+    }
+}
+
+fn open(s: &mut State, detail: Detail) {
+    // Reselecting a sidebar shortcut should close the drawer without
+    // restarting the read, scrolling to the top or changing either stack.
+    if s.page == Page::List && s.browse.detail.as_ref() == Some(&detail) {
+        s.dismiss_overlays();
+        crate::search::page_changed(s);
+        return;
+    }
+    s.navigate_with(Page::List, |b| b.detail = Some(detail));
+}
+
+/// Exercise the same append, sorting, and virtualization paths as service pages.
+#[cfg(feature = "probe")]
+pub(crate) fn repeat_fixture(s: &mut State) -> Result<(), String> {
+    let list = playlist(s)
+        .filter(|p| !p.tracks.is_empty())
+        .ok_or("Missing fixture tracks")?;
+    let tracks = list
+        .tracks
+        .iter()
+        .cycle()
+        .take(300usize.saturating_sub(list.tracks.len()))
+        .cloned()
+        .collect();
+    s.browse.content.append(tracks, vec![], vec![]);
+    s.browse.reorder();
+    Ok(())
+}
+
+pub(crate) fn playlist(s: &State) -> Option<&Playlist> {
+    let b = &s.browse;
+    if s.page != Page::List || b.task.is_some() || b.error.is_some() || b.content.partial {
+        return None;
+    }
+    let Rows::Playlist(p) = &b.content.groups.first()?.rows else {
+        return None;
+    };
+    let id = &p.summary.id.0;
+    (!account_playlist(id) && !podcast_playlist(id)).then_some(p)
+}
+
+pub(crate) fn custom_order(s: &State) -> bool {
+    playlist_order(s).is_none()
+}
+
+pub(crate) fn playlist_order(s: &State) -> Option<&[usize]> {
+    s.browse.order.shown.as_deref()
+}
+
+pub(crate) fn playlist_source(s: &State) -> Option<Arc<Source>> {
+    s.browse.source.clone()
+}
+
+impl Browse {
+    // Moving rows keeps the same visit and scroll position. Rebuild the
+    // displayed order so old row handlers can no longer address a changed slot.
+    pub(crate) fn edit_order<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Playlist) -> Option<T>,
+    ) -> Option<T> {
+        let Rows::Playlist(p) = &mut self.content.groups.first_mut()?.rows else {
+            return None;
+        };
+        let result = edit(p)?;
+        let id = p.summary.id.clone();
+        self.forget_playlist(&id);
+        self.reorder();
+        Some(result)
+    }
+
+    fn rows_changed(&mut self) {
+        let Rows::Playlist(p) = &self.content.groups[0].rows else {
+            return;
+        };
+        self.content.length = p.tracks.iter().filter_map(|t| t.duration).sum();
+        let id = p.summary.id.clone();
+        self.forget_playlist(&id);
+        // A removal can be acknowledged between pages of a fresh read.
+        // Retire old row actions by revision, keeping that read's generation
+        // so its remaining pages and End still arrive.
+        if self.task.is_none() {
+            self.generation = self.generation.wrapping_add(1);
+            self.source = self.source.as_deref().cloned().map(Arc::new);
+        }
+        self.reorder();
+    }
+
+    pub(crate) fn remove_picked(&mut self, id: u64, places: &[usize]) {
+        let Rows::Playlist(p) = &mut self.content.groups[0].rows else {
+            return;
+        };
+        if let Some(removed) =
+            remove_rows(&mut p.tracks, &mut p.entries, &mut p.added, places, |t| {
+                t.id.clone()
+            })
+        {
+            self.removals.insert(id, removed);
+            // The old display order still names the slots that just disappeared.
+            let slots = if let Some(shown) = &self.order.shown {
+                let picked: HashSet<_> = places.iter().copied().collect();
+                shown
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, i)| picked.contains(i).then_some(slot))
+                    .collect()
+            } else {
+                let mut slots = places.to_vec();
+                slots.sort_unstable();
+                slots.dedup();
+                slots
+            };
+            self.rows_changed();
+            self.order.gap = rows::Gap::new(slots, false);
+        }
+    }
+
+    pub(crate) fn forget_removal(&mut self, id: u64) {
+        self.removals.remove(&id);
+    }
+
+    // Restore in memory even if the connection that failed is still down.
+    // A different visit or missing anchors require a fresh read instead.
+    pub(crate) fn restore_removal(&mut self, id: u64) -> bool {
+        let Some(removed) = self.removals.remove(&id) else {
+            return false;
+        };
+        let Rows::Playlist(p) = &mut self.content.groups[0].rows else {
+            return false;
+        };
+        // Other edits or a new sort may have changed the slots since removal.
+        let restored: HashSet<_> = removed.items.iter().map(|r| r.entry.clone()).collect();
+        if !removed.put_back(&mut p.tracks, &mut p.entries, &mut p.added) {
+            return false;
+        }
+        self.rows_changed();
+        if let Rows::Playlist(p) = &self.content.groups[0].rows {
+            let count = self.order.shown.as_ref().map_or(p.entries.len(), Vec::len);
+            let slots = (0..count)
+                .filter(|&slot| {
+                    self.order
+                        .index(slot)
+                        .and_then(|i| p.entries[i].as_ref())
+                        .is_some_and(|id| restored.contains(id))
+                })
+                .collect();
+            self.order.gap = rows::Gap::new(slots, true);
+        }
+        true
+    }
+}
+
+pub(crate) fn drop_removed(s: &mut State, id: u64) {
+    let b = &mut s.browse;
+    // A different visit may already be showing this playlist when the
+    // controller acknowledges the removal.
+    if b.removals.contains_key(&id) {
+        return;
+    }
+    let Some(Rows::Playlist(p)) = b.content.groups.first_mut().map(|g| &mut g.rows) else {
+        return;
+    };
+    let before = p.tracks.len();
+    s.transport
+        .catalog
+        .drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
+    if p.tracks.len() != before {
+        b.rows_changed();
+    }
+}
+
+fn start(s: &mut State, page: Page, keep_library: bool) {
+    // Account replacement drops Browse. A pending session or a hidden
+    // window must not expose or retain a previous answer in the meantime.
+    let origin = s.source();
+    let reuse = !s.hidden
+        && !s.desktop.hidden
+        && !matches!(&*origin, Source::Unreachable)
+        && s.transport.catalog.accepts_write(&origin);
+    let b = &mut s.browse;
+    let keep = keep_library
+        && b.source
+            .as_ref()
+            .is_some_and(|src| s.transport.catalog.accepts_write(src));
+    if reuse {
+        b.leave_detail();
+    } else {
+        b.clear_pages();
+    }
+    if keep {
+        b.finish_request();
+    } else {
+        b.finish_visit();
+    }
+    let request = b.request(page);
+    let (shown, read) = b.ahead.enter(request.as_ref().filter(|_| reuse));
+    let Some(request) = request else {
+        return;
+    };
+    let generation = b.generation;
+    // The playlist editor uses Arc identity to scope row selections to this read.
+    let source = Arc::new((*origin).clone());
+    s.browse.source = Some(source.clone());
+    if let Some(mut data) = shown {
+        data.apply_ratings(&s.menus);
+        s.browse.content = data;
+        s.browse.reorder();
+        return;
+    }
+    let cache = cache::reserve(s, &source, &request);
+    let post = s.post();
+    s.browse.task = Some(s.transport.runtime.spawn(async move {
+        let mut emit = |update| {
+            let origin = source.clone();
+            post.send(move |s: &mut State| receive(s, generation, origin, update));
+        };
+        let result = match cache {
+            Some(cache) => cache.load(&source, &mut emit).await,
+            None => fetch(&source, request, read, &mut emit).await,
+        };
+        emit(Update::End(result));
+    }));
+}
+
+enum Update {
+    Loaded(Content),
+    Part(PlaylistPart),
+    End(Result<(), ApiError>),
+}
+
+type First = Result<(Update, Option<featherplay_ytm::PlaylistRest>), ApiError>;
+
+async fn first(source: &Source, request: Request) -> First {
+    if let Request::List(Detail::Playlist(id)) = request {
+        let (first, rest) = source.playlist_first(&id).await?;
+        Ok((Update::Part(PlaylistPart::First(Box::new(first))), rest))
+    } else {
+        Ok((Update::Loaded(data::load(source, request).await?), None))
+    }
+}
+
+async fn fetch(
+    source: &Source,
+    request: Request,
+    read: Option<ahead::Read>,
+    mut emit: impl FnMut(Update) + Send,
+) -> Result<(), ApiError> {
+    let (update, rest) = match read {
+        Some(mut read) => match (&mut read.task).await {
+            Err(_) | Ok(Err(ApiError::Network(_))) => first(source, request).await,
+            Ok(result) => result,
+        },
+        None => first(source, request).await,
+    }?;
+    emit(update);
+    if let Some(rest) = rest {
+        source
+            .playlist_rest(rest, |part| {
+                emit(Update::Part(part));
+                ControlFlow::Continue(())
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+fn receive(s: &mut State, generation: u64, origin: Arc<Source>, update: Update) {
+    let catalog = &s.transport.catalog;
+    let b = &mut s.browse;
+    let active = generation == b.generation && b.task.is_some();
+    let joined = b
+        .playing
+        .as_ref()
+        .is_some_and(|p| p.generation == generation);
+    if !active && !joined {
+        return;
+    }
+    let current = if matches!(&*origin, Source::Unreachable) {
+        matches!(catalog.source(), Source::Unreachable)
+    } else {
+        catalog.accepts_write(&origin)
+    };
+    if !current {
+        if active {
+            b.finish_visit();
+            b.error = Some(ApiError::AuthExpired);
+        }
+        if joined {
+            b.playing = None;
+        }
+        return;
+    }
+    match update {
+        Update::Loaded(mut data) if active => {
+            let cached = data.is_cached();
+            let complete = !data.partial;
+            if !data.accept_cache() {
+                return;
+            }
+            if s.page == Page::List {
+                data.apply_ratings(&s.menus);
+            }
+            b.content.replace(data);
+            if s.page == Page::Library
+                && complete
+                && (!cached || matches!(&*origin, Source::Unreachable))
+                && let Some(Rows::Cards(items)) = b.content.groups.first().map(|g| &g.rows)
+            {
+                use featherplay_store::LibraryList;
+                let list = match b.tab {
+                    Tab::Playlists => Some(LibraryList::Playlists),
+                    Tab::Albums => Some(LibraryList::Albums),
+                    Tab::Artists => Some(LibraryList::Artists),
+                    _ => None,
+                };
+                if let Some(list) = list {
+                    crate::home::library(&mut s.home, items, list);
+                }
+            }
+            b.reorder();
+        }
+        Update::Part(PlaylistPart::First(mut p)) if active => {
+            catalog.drop_removed(&p.summary.id, &mut p.tracks, &mut p.entries, &mut p.added);
+            s.menus.apply_confirmed_ratings(&mut p.tracks);
+            b.content = Content::playlist(p);
+            b.reorder();
+        }
+        Update::Part(PlaylistPart::More {
+            mut tracks,
+            mut entries,
+            mut added,
+        }) => {
+            let play = b
+                .playing
+                .as_ref()
+                .filter(|p| joined && p.play == catalog.play_id());
+            let id = if active {
+                b.content.list_id()
+            } else {
+                play.and_then(|p| match &p.from.page {
+                    Some(Place::Playlist(id)) => Some(id),
+                    _ => None,
+                })
+            };
+            let Some(id) = id else {
+                if joined {
+                    b.playing = None;
+                }
+                return;
+            };
+            catalog.drop_removed(id, &mut tracks, &mut entries, &mut added);
+            s.menus.apply_confirmed_ratings(&mut tracks);
+            let extend = play
+                .filter(|_| !tracks.is_empty())
+                .map(|p| QueueAction::Extend {
+                    tracks: tracks.clone(),
+                    mix: p.mix,
+                    from: p.from.clone(),
+                });
+            if active {
+                b.content.append(tracks, entries, added);
+                if b.order.shown.is_some() {
+                    b.reorder();
+                }
+            }
+            if let Some(edit) = extend {
+                s.edit_queue(edit, origin);
+            }
+        }
+        Update::End(result) => {
+            if joined {
+                b.playing = None;
+            }
+            if active {
+                b.task = None;
+                b.error = result.err();
+                if matches!(
+                    b.error,
+                    Some(ApiError::AuthExpired | ApiError::SignInRequired)
+                ) {
+                    b.content = Content::default();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Action {
+    Play,
+    Cover,
+    Menu,
+    Shuffle,
+}
+
+// A row identifies a specific occurrence even when the same video appears twice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pick {
+    generation: u64,
+    revision: u64,
+    group: usize,
+    index: usize,
+}
+
+impl Pick {
+    fn activate(self, s: &mut State, action: Action) {
+        let b = &s.browse;
+        if !b.current(self) {
+            return;
+        }
+        let Some(source) = b
+            .source
+            .clone()
+            .filter(|src| s.transport.catalog.accepts_write(src))
+        else {
+            return;
+        };
+        let Some(group) = b.content.groups.get(self.group) else {
+            return;
+        };
+        let Some(tracks) = group.rows.tracks() else {
+            if let Rows::Cards(items) = &group.rows
+                && let Some(item) = items.get(self.index)
+            {
+                let item = item.clone();
+                if matches!(action, Action::Cover) {
+                    crate::quick::play_item(s, &item);
+                } else if matches!(action, Action::Menu) {
+                    crate::menus::open_card(s, item, source);
+                } else {
+                    s.open_item(item);
+                }
+            }
+            return;
+        };
+        let Some(track) = tracks.get(self.index) else {
+            return;
+        };
+        match action {
+            Action::Menu => s.open_track_menu(track.clone(), source),
+            Action::Shuffle if b.content.podcast || s.page == Page::Search => {}
+            Action::Cover if rows::current(s, track) => {
+                s.send(featherplay_controller::controller::Action::Toggle);
+            }
+            Action::Play | Action::Cover if s.page == Page::Search => {
+                s.pick_song(track.clone(), source);
+            }
+            Action::Play | Action::Cover | Action::Shuffle => {
+                // Refuse before copying or shuffling the whole collection.
+                if s.following() {
+                    crate::rooms::blocked_pick(s);
+                    return;
+                }
+                let mix = matches!(action, Action::Shuffle);
+                let (mut queue, mut start) = match &b.order.shown {
+                    Some(order) => {
+                        let Some(i) = order.iter().position(|&id| id == self.index) else {
+                            return;
+                        };
+                        (order.iter().map(|&id| tracks[id].clone()).collect(), i)
+                    }
+                    None => (tracks.to_vec(), self.index),
+                };
+                if mix {
+                    crate::quick::shuffle(&mut queue);
+                    start = 0;
+                }
+                let from = match (&group.rows, s.page, b.detail.as_ref()) {
+                    (Rows::Playlist(p), _, _) => Some(PlayingFrom::on_page(
+                        &p.summary.title,
+                        Place::Playlist(p.summary.id.clone()),
+                    )),
+                    (_, Page::List, Some(Detail::Album(id))) => Some(PlayingFrom::on_page(
+                        &b.content.title,
+                        Place::Album(id.clone()),
+                    )),
+                    (_, Page::List, Some(Detail::Artist(id))) => Some(PlayingFrom::on_page(
+                        &b.content.title,
+                        Place::Artist(id.clone()),
+                    )),
+                    (_, Page::Library, _) if b.tab == Tab::Liked => Some(PlayingFrom::on_page(
+                        s.tr("Liked songs"),
+                        Place::Playlist(PlaylistId("LM".into())),
+                    )),
+                    _ => None,
+                };
+                if let Some(from) = from {
+                    let streaming = matches!(&group.rows, Rows::Playlist(_))
+                        && b.task.is_some()
+                        && custom_order(s);
+                    let edit = QueueAction::PlayFrom {
+                        tracks: queue,
+                        start,
+                        radio: false,
+                        from: from.clone(),
+                    };
+                    if s.edit_queue(edit, source) {
+                        s.browse.playing = streaming.then(|| Playing {
+                            generation: self.generation,
+                            play: s.transport.catalog.play_id(),
+                            mix,
+                            from,
+                            background: None,
+                        });
+                    }
+                } else {
+                    s.play_tracks(queue, start, source);
+                }
+            }
+        }
+    }
+}

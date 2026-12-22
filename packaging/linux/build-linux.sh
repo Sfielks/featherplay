@@ -196,7 +196,7 @@ cp -r "$stage/share" "$appdir/usr/"
 install -Dm 644 -t "$appdir/usr/share/doc/featherplay" LICENSE THIRD_PARTY.md
 install -m 755 "$bin" "$appdir/usr/bin/featherplay"
 
-# The libraries the binary loads for its window (xkbcommon-dl and x11-dl dlopen them) that
+# The keyboard and X11 libraries for the desktop window that
 # the AppImage excludelist leaves to the AppImage
 # (https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist), with the
 # ones they link that it leaves too, copied from this machine: the build image, so the
@@ -213,7 +213,7 @@ ldconfig=$(command -v ldconfig || echo /sbin/ldconfig)
 mkdir -p "$appdir/usr/lib"
 for so in "${bundled[@]}"; do
     path=$("$ldconfig" -p | awk -v so="$so" -v tag="$ld_tag" '$1 == so && index($0, tag) { print $NF; exit }')
-    [ -n "$path" ] || die "no $so here to bundle (its package is a dependency of the -dev packages)"
+    [ -n "$path" ] || die "no $so here to bundle (see the build-linux packages in release.yml)"
     lib=$appdir/usr/lib/$so
     install -m 644 "$(readlink -f "$path")" "$lib"
     for needed in $(readelf -d "$lib" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'); do

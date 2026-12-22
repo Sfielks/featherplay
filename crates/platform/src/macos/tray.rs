@@ -1,11 +1,9 @@
 //! The menu bar icon (an `NSStatusItem`, through tray-icon). The icon is the colour Tri-vane
 //! with the crimson ring round the play, which reads on a light menu bar and a dark one
-//! alike. A click is a `TrayEvent::Click` under the icon's middle, where the app drops its
-//! mini player, as Apple Music's and Control Center's players hang from theirs; a right click
-//! (or a Control-click) opens the menu (`menu`), whose choices come back as
+//! alike. A click sends a `TrayEvent::Click` with the point under the icon's middle.
+//! A right click (or a Control-click) opens the menu (`menu`), whose choices come back as
 //! `TrayEvent::Chose` through `Tray::menu_events`, which the app hands to the process's one
-//! muda handler (Slint's own menus share it). Resting on the icon shows the hover text
-//! (`set_tooltip`).
+//! muda handler. Resting on the icon shows the hover text (`set_tooltip`).
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -127,9 +125,8 @@ impl Tray {
         })
     }
 
-    /// The menu's choices, for the app to hand to the process's one muda menu-event handler:
-    /// muda keeps a single handler, and Slint's menus need it too, so the tray doesn't set its
-    /// own. Called with a chosen entry's id, it returns whether the id was the tray's.
+    /// The app passes menu IDs here from muda's process-wide event handler.
+    /// Returns whether the chosen entry belonged to the tray.
     pub fn menu_events(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
         let on_event = self.on_event.clone();
         move |id: &str| chose(id, &*on_event)

@@ -29,42 +29,75 @@ their sizes, which only exist once the release has built them.
 
 ## 2. Run the checks
 
+Set [`FEATHERPLAY_HOME`](CONTRIBUTING.md#running-a-development-copy) to a local,
+absolute path outside the checkout. Run both app configurations on Windows x64.
+The probe substitutes an offline controller setup for native startup.
+
 ```
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-RUSTFLAGS="--cfg ci" cargo nextest run --workspace
-RUSTFLAGS="--cfg ci" cargo test --workspace --doc
+cargo clippy --locked -p featherplay --features probe --all-targets -- -D warnings
+cargo clippy --locked -p featherplay --features perf-harness,update-test-server --all-targets -- -D warnings
+cargo nextest run --locked -p featherplay
+cargo nextest run --locked --workspace --features featherplay/probe
+cargo test --locked --workspace --doc
+bash apps/featherplay/po/update.sh --check
 ```
 
-Those are debug builds, where the frame-cost tests check repaint areas, frame counts,
-Home's next-page bump ratio and what art adds, and skip their absolute millisecond limits.
-Run the limits in an optimised build too, with nothing else running on the machine (about a
-minute once built):
+On Linux, run `scripts/linux-check.sh` and the [Linux tests](CONTRIBUTING.md#linux-tests)
+under a separate session bus. Use the `ci` profile for both nextest runs there.
+
+Run the optimised probe checks on an otherwise idle Windows x64 machine. Confirm
+nextest selected the tests in `probe::ceilings`. Investigate any failure before tagging.
 
 ```
-RUSTFLAGS="--cfg ci" cargo nextest run --release -p featherplay --profile ceilings
+cargo nextest run --release --locked -p featherplay --features probe --profile ceilings
 ```
 
-A limit that fails gets three tries by itself; one that still fails is a frame that got more
-expensive since the last release, so look into it before tagging.
+For UI or renderer changes, compare [offscreen snapshots](CONTRIBUTING.md#offscreen-snapshots)
+before and after in dark and light. Check the native release build separately on Windows
+and Linux. Exercise startup, playback, keyboard navigation, the tray, media controls,
+minimise and restore, and a clean quit. Measure the native player's idle and playing CPU
+and private memory against the [budgets](CONTRIBUTING.md#budgets). Record the platform,
+renderer, window size and any checks still outstanding. Headless frames can't verify
+desktop behaviour, GPU presentation or device output.
 
-`--cfg ci` leaves out the four tests that play through the real sound device (seeking,
-pausing and resuming, a device that is gone). No workflow can run them, so run them here,
-without the flag; one plays a quiet tone for a moment:
+Run the four tests that need a real audio device before tagging. They check seeking,
+pausing and resuming, and fallback when a device is missing. The workspace run skips
+them by default. One plays a quiet tone for a moment.
 
 ```
-cargo nextest run -p featherplay-audio --test it -E 'test(/^engine_local::/)'
+cargo nextest run -p featherplay-audio --test it --run-ignored only -E 'test(/^engine_local::/)'
 ```
 
-Commit as `chore: release X.Y.Z`, push `main`, and wait for CI to pass on that commit (its
-Windows `check` job runs the debug frame-cost tests too, since `Cargo.toml` and `Cargo.lock`
-changed). Its Linux rigs include `linux-rig-appimage.yml`'s `bare` job: the release AppImage on a bare
-Ubuntu 22.04 with no network, D-Bus or keyring, as the AppImage catalog tests it, which must
-show its window within 30 s. A red `bare` usually means the AppImage needs a library it
-doesn't carry (`bundled` in `packaging/linux/build-linux.sh`). Its `distros` jobs also
-install the `.deb` on Ubuntu and Debian and the `.rpm` on Fedora, start them and remove
-them (`scripts/rig/appimage/package.sh`); a red one there usually means a dependency's name
-(`build-packages.sh`) doesn't exist on that distribution.
+When build profiles, toolchains or test flags change, check the contributor builds in
+[CONTRIBUTING.md](CONTRIBUTING.md#building-with-limited-memory-or-disk-space) on Windows
+and Linux. Use fresh target directories. Compare peak memory across the build processes
+and disk use after a normal build, workspace test compilation and a return to the normal
+build. Repeat separately with `cargo build-light` and `cargo test-light --profile ci`.
+Keep the release profile and size limits intact.
+
+Commit as `chore: release X.Y.Z`, push `main`, and wait for CI to pass on that commit.
+The manifest and lock file changes trigger the Windows debug probe ceilings. Check all
+three Linux rigs in `.github/workflows/` as well.
+
+- `linux-rig.yml` drives native windows with `perf-harness`. Check the X11 and Wayland
+  runs, including MPRIS, X11 tray actions, second launch, notifications, the Wayland
+  app ID and clean shutdown. The separate glyph probe must pass with Noto and detect
+  missing glyphs with the DejaVu-only font configuration.
+- `linux-rig-sound.yml` records output from PipeWire and PulseAudio test sinks. Check
+  duration, silence, dropouts and underruns.
+- `linux-rig-appimage.yml` tests the release AppImage on bare Ubuntu 22.04 without
+  network, D-Bus or a keyring. A window must appear within 30 seconds. Check
+  `bundled` in `packaging/linux/build-linux.sh` for missing libraries. The distribution
+  jobs check first frame timing, SIGTERM and session saving. They install, start and
+  remove the Debian and Fedora packages where applicable. Check dependency names in
+  `build-packages.sh` if installation fails. The test AppImages use
+  `perf-harness,update-test-server` for playback and a signed local update. Verify
+  replacement and restart into the new version. Record skipped playback separately.
+
+Build the binaries for distribution with the default features. Keep `probe`,
+`perf-harness` and `update-test-server` out of every release asset.
 
 ## 3. Tag
 

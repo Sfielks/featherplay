@@ -2,16 +2,17 @@
 
 featherplay can answer two kinds of local requests, both off by default and both on this PC
 only: the local API, which follows Pear Desktop's API Server, and the endpoint Pear's Amuse
-plugin offers for the Amuse widget. Turn them on in Settings > Local API.
+plugin offers for the Amuse widget. Find both under **Settings > Local API**.
 
 ## Local API
 
 For stream overlays, Stream Deck plugins and scripts on your PC: what's playing, and the
-controls. Turn on **API server** in Settings > Local API. featherplay then listens on
-`http://127.0.0.1:26538`, the port of Pear Desktop's API Server (change it in Settings).
+controls. Turn on **API server**. featherplay then listens on `http://127.0.0.1:26538`,
+the port of Pear Desktop's API Server. Use **Port** to change it.
 
-Every request needs the token shown there. **Copy** puts it on the clipboard, kept out of the
-clipboard history. **Regenerate** replaces it and disconnects the apps using the old one.
+Every request needs a token. Choose **Copy token** (**Copy** in 0.11.1) to put it on the
+clipboard. In builds from source, choose **Regenerate token…** and confirm with
+**Regenerate** to replace it and disconnect apps using the old one.
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:26538/api/v1/song
@@ -53,7 +54,7 @@ helper on the PC that talks to the API for it.
 
 ## Amuse
 
-For 6K Labs' Amuse now-playing widget, turn on **Amuse** in Settings > Local API. featherplay
+For 6K Labs' Amuse now-playing widget, turn on **Amuse** under **Local API**. featherplay
 then answers on `http://127.0.0.1:9863` as Pear's Amuse plugin does: `GET /query` (or `/api`)
 returns the song.
 

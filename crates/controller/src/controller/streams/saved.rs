@@ -179,7 +179,7 @@ impl Streams {
         let refused = self
             .refused
             .iter()
-            .filter(|(_, at, _)| !too_old(*at, now))
+            .filter(|(_, at, _)| !expired(*at, now))
             .map(|(id, at, why)| SavedRefusal {
                 id: &id.0,
                 at: secs(*at),
@@ -238,7 +238,7 @@ impl Streams {
             else {
                 continue;
             };
-            if too_old(when, now) || self.refused.len() >= REFUSED_KEPT {
+            if expired(when, now) || self.refused.len() >= REFUSED_KEPT {
                 continue;
             }
             let id = TrackId(id);
@@ -255,10 +255,11 @@ impl Streams {
     }
 }
 
-/// Whether a refusal made at `at` is too old to restore at `now` (`REFUSED_KEPT_FOR`).
-fn too_old(at: SystemTime, now: SystemTime) -> bool {
+/// Do not carry refusals across a clock rollback or beyond their lifetime.
+fn expired(at: SystemTime, now: SystemTime) -> bool {
     now.duration_since(at)
-        .is_ok_and(|age| age >= REFUSED_KEPT_FOR)
+        .ok()
+        .is_none_or(|age| age >= REFUSED_KEPT_FOR)
 }
 
 /// Whether a stream URL plays one of YouTube's dubs: its `xtags` (`acont%3Ddubbed-auto%3A...`)
@@ -538,6 +539,12 @@ mod tests {
         s.restore(&text, now);
         assert!(s.get(&id("far")).is_none());
         assert_eq!(s.get(&id("gate")).map(|x| x.available_at), Some(None));
+
+        // A bad clock must not lock a song out until a future date.
+        let mut future = Streams::default();
+        future.refuse(&id("later"), now + HOURS, "unavailable");
+        s.restore(&future.saved(now + HOURS), now);
+        assert!(s.refused().is_empty());
     }
 
     /// Once a resolve shows another address, the last session's streams no longer answer,

@@ -10,9 +10,14 @@
 //! (`pipewire:NODE=<node>`, pipewire-alsa), so it plays alongside other programs and the
 //! glitch count stays ALSA's. cpal lists neither with arguments; the vendored copy opens
 //! them (vendor/cpal/VENDORED.md). With neither plugin it plays through cpal's PulseAudio
-//! host, which polls the server every 100 ms even while paused.
+//! host, whose playback latency worker sleeps while paused.
+
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::task::Poll;
+use std::time::Duration;
 
 use super::OutputDevice;
+use featherplay_core::sync::LockExt;
 
 /// The server's sinks as `(name, description)`: shown by the description (the name when it
 /// has none), kept by the name, which stays the same across restarts.
@@ -108,9 +113,57 @@ pub(super) fn sink_pcms<'a>(sink: &str, plugins: impl IntoIterator<Item = &'a st
 #[cfg(target_os = "linux")]
 pub(super) use os::{default_device, find_devices, output_devices};
 
+/// A menu refresh and the audio thread can ask for sinks at the same time. A stalled
+/// server mustn't leave another thread queued on the server lock after each timeout.
+/// The weak slot keeps neither a finished list nor a disconnected device alive.
+struct Scan<T> {
+    result: Mutex<Poll<Option<Arc<[T]>>>>,
+    done: Condvar,
+}
+
+impl<T: Send + Sync + 'static> Scan<T> {
+    fn start(
+        slot: &Mutex<Weak<Self>>,
+        list: impl FnOnce() -> Option<Vec<T>> + Send + 'static,
+    ) -> Option<Arc<Self>> {
+        let mut slot = slot.lock_or_recover();
+        if let Some(scan) = slot.upgrade()
+            && scan.result.lock_or_recover().is_pending()
+        {
+            return Some(scan);
+        }
+        let scan = Arc::new(Self {
+            result: Mutex::new(Poll::Pending),
+            done: Condvar::new(),
+        });
+        let worker = scan.clone();
+        std::thread::Builder::new()
+            .name("featherplay-sinks".into())
+            .spawn(move || {
+                let result = list().map(Arc::from);
+                *worker.result.lock_or_recover() = Poll::Ready(result);
+                worker.done.notify_all();
+            })
+            .ok()?;
+        *slot = Arc::downgrade(&scan);
+        Some(scan)
+    }
+
+    fn wait(&self, timeout: Duration) -> Option<Arc<[T]>> {
+        let (result, _) = self
+            .done
+            .wait_timeout_while(self.result.lock_or_recover(), timeout, |r| r.is_pending())
+            .unwrap_or_else(|e| e.into_inner());
+        match &*result {
+            Poll::Ready(list) => list.clone(),
+            Poll::Pending => None,
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod os {
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex, Weak};
     use std::time::Duration;
 
     use featherplay_core::sync::LockExt;
@@ -118,7 +171,7 @@ mod os {
     use rodio::cpal::{self, Device, DeviceId, Host, HostId};
 
     use super::super::OutputDevice;
-    use super::{alsa_outputs, server_outputs, sink_pcms};
+    use super::{Scan, alsa_outputs, server_outputs, sink_pcms};
 
     /// The connection to the sound server, kept once made: the pulseaudio crate's reader
     /// thread, and the socket it holds, last while the server runs, so a connection made for
@@ -128,11 +181,10 @@ mod os {
     /// How long the server has to list its sinks (cpal gives it as long to connect).
     const SERVER_TIMEOUT: Duration = Duration::from_secs(2);
 
-    /// The sound server's sinks, or `None` without a server (or one that doesn't answer in
-    /// time: the thread asking is left to it).
-    fn sinks() -> Option<Vec<Device>> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+    /// The sound server's sinks, or `None` without a server or a timely reply.
+    fn sinks() -> Option<Arc<[Device]>> {
+        static PENDING: Mutex<Weak<Scan<Device>>> = Mutex::new(Weak::new());
+        Scan::start(&PENDING, || {
             let mut server = SERVER.lock_or_recover();
             for _ in 0..2 {
                 if server.is_none() {
@@ -140,16 +192,14 @@ mod os {
                 }
                 let Some(host) = server.as_ref() else { break };
                 match host.output_devices() {
-                    Ok(list) => {
-                        let _ = tx.send(list.collect::<Vec<_>>());
-                        return;
-                    }
+                    Ok(list) => return Some(list.collect()),
                     // Gone or restarted: connect again, once.
                     Err(_) => *server = None,
                 }
             }
-        });
-        rx.recv_timeout(SERVER_TIMEOUT).ok()
+            None
+        })?
+        .wait(SERVER_TIMEOUT)
     }
 
     fn alsa() -> Option<Host> {
@@ -186,7 +236,8 @@ mod os {
             .and_then(|h| h.output_devices().ok())
             .map(Iterator::collect)
             .unwrap_or_default();
-        let sink = sinks().and_then(|s| s.into_iter().find(|d| id(d).as_deref() == Some(wanted)));
+        let sink =
+            sinks().and_then(|s| s.iter().find(|d| id(d).as_deref() == Some(wanted)).cloned());
         let Some(sink) = sink else {
             return listed
                 .into_iter()
@@ -215,6 +266,32 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_sink_scan_is_shared_and_the_next_refresh_can_recover() {
+        let slot = Mutex::new(Weak::new());
+        let (resume, wait) = std::sync::mpsc::channel();
+        let first = Scan::start(&slot, move || {
+            wait.recv().unwrap();
+            Some(vec!["speaker"])
+        })
+        .unwrap();
+        assert_eq!(first.wait(Duration::ZERO), None);
+        drop(first);
+        let again = Scan::start(&slot, || panic!("duplicate scan")).unwrap();
+        let other = Scan::start(&slot, || panic!("duplicate scan")).unwrap();
+        assert!(Arc::ptr_eq(&again, &other));
+        resume.send(()).unwrap();
+        let list = again.wait(Duration::from_secs(5)).unwrap();
+        assert_eq!(&*list, &["speaker"]);
+        assert!(Arc::ptr_eq(&list, &other.wait(Duration::ZERO).unwrap()));
+        // A new scan must see a changed device even while earlier readers hold their list.
+        let refreshed = Scan::start(&slot, || Some(vec!["headphones"])).unwrap();
+        assert_eq!(
+            &*refreshed.wait(Duration::from_secs(5)).unwrap(),
+            &["headphones"]
+        );
+    }
 
     fn ids(list: &[OutputDevice]) -> Vec<(&str, &str)> {
         list.iter()

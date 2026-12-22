@@ -48,6 +48,7 @@ pub type Listen = Arc<dyn Fn() -> mpsc::Receiver<Bytes> + Send + Sync>;
 
 /// The running stream. Dropping it stops the listener and ends its connections.
 pub struct StreamServer {
+    local: IpAddr,
     url: String,
     shared: Arc<Shared>,
     task: JoinHandle<()>,
@@ -57,7 +58,22 @@ impl StreamServer {
     /// Listens on the address of this PC that reaches `speaker`, on a free port, and serves
     /// the mix in `format` there. Must be called within a tokio runtime.
     pub fn start(speaker: IpAddr, format: Format, listen: Listen) -> io::Result<StreamServer> {
+        Self::bind(local_address_towards(speaker)?, format, listen)
+    }
+
+    /// Before resuming, check whether this PC still reaches the speaker from the
+    /// same address. A replacement needs a fresh SetAVTransportURI even if the old
+    /// connection still looks open. The route probe sends no packets.
+    pub fn refresh_route(&mut self, speaker: IpAddr) -> io::Result<bool> {
         let local = local_address_towards(speaker)?;
+        if self.local == local {
+            return Ok(false);
+        }
+        *self = Self::bind(local, self.format(), Arc::clone(&self.shared.listen))?;
+        Ok(true)
+    }
+
+    fn bind(local: IpAddr, format: Format, listen: Listen) -> io::Result<StreamServer> {
         let socket = StdListener::bind(SocketAddr::new(local, 0))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
@@ -76,7 +92,12 @@ impl StreamServer {
             stream_slots: Arc::new(Semaphore::new(MAX_STREAMS)),
         });
         let task = tokio::spawn(accept(listener, Arc::clone(&shared)));
-        Ok(StreamServer { url, shared, task })
+        Ok(StreamServer {
+            local,
+            url,
+            shared,
+            task,
+        })
     }
 
     /// The stream's URL, for the speaker.
@@ -460,6 +481,31 @@ mod tests {
             &swap_bytes(Bytes::from_static(&[1, 2, 3, 4]))[..],
             &[2, 1, 4, 3]
         );
+    }
+
+    #[tokio::test]
+    async fn resume_replaces_the_listener_only_when_the_route_changed() {
+        let speaker = IpAddr::from([127, 0, 0, 1]);
+        let listen: Listen = Arc::new(|| mpsc::channel(1).1);
+        let mut server = StreamServer::start(speaker, Format::Wav, listen.clone()).unwrap();
+        let url = server.url().to_owned();
+        server.shared.fetches.store(1, Ordering::Relaxed);
+        assert!(!server.refresh_route(speaker).unwrap());
+        assert_eq!(server.url(), url);
+        assert_eq!(server.fetches(), 1);
+
+        // Simulate the address we had before sleep. Only bind real loopback sockets.
+        server.local = [192, 0, 2, 1].into();
+        assert!(server.refresh_route(speaker).unwrap());
+        assert_ne!(server.url(), url);
+        assert_eq!(server.local, speaker);
+        assert_eq!(
+            server.fetches(),
+            0,
+            "the old fetch can't satisfy a new deadline"
+        );
+        assert_eq!(server.format(), Format::Wav);
+        assert!(Arc::ptr_eq(&server.shared.listen, &listen));
     }
 
     /// The server answers its path with the WAV header and the mix, and nothing else.

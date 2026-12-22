@@ -3,6 +3,7 @@
 
 mod atomic;
 pub mod desktop_lyrics;
+pub mod episodes;
 pub mod filters;
 pub mod library_cache;
 pub mod lyrics_choices;
@@ -14,7 +15,7 @@ pub mod silence_cache;
 pub mod stats;
 pub mod window_place;
 
-pub use atomic::write as write_atomic;
+pub use atomic::{read_cache, write as write_atomic};
 
 /// Where a JSON file stops parsing, without its contents, for the log.
 pub(crate) fn json_where(e: &serde_json::Error) -> String {
@@ -28,7 +29,7 @@ pub use paths::Paths;
 pub use secrets::{SecretKey, StoreError, delete_secret, get_secret, set_secret};
 pub use session::{
     SavedSession, load_client_version, load_session, save_client_version, save_session,
-    save_session_position,
+    save_session_position, save_session_with_owner,
 };
 pub use settings::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,

@@ -3,17 +3,18 @@
 //! settings' [`DiscordOptions`] ask.
 //!
 //! [`card`] builds what the profile shows without touching Discord, so it can be tested;
-//! [`Discord::set`] sends a card. The IPC calls are blocking pipe reads and writes, so the
-//! caller runs them on a thread of its own, never on the UI thread.
+//! [`Discord::set`] sends a card. The caller waits for Discord's reply on its own
+//! thread, never on the UI thread.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use discord_rich_presence::activity::{
     Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps,
 };
-use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use featherplay_core::tr;
 use featherplay_store::{DiscordOptions, DiscordStatusText, DiscordTime};
+use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::NowPlaying;
 
@@ -185,61 +186,175 @@ impl std::fmt::Display for SendError {
     }
 }
 
-/// A connection to the local Discord client.
+/// A connection to the local Discord client. Keep discord-rich-presence's activity
+/// format, but its blocking transport doesn't expose the socket to set a deadline.
+/// This runtime only drives the pipe on the existing presence thread.
 pub struct Discord {
-    client: DiscordIpcClient,
+    pipe: Pipe,
+    runtime: tokio::runtime::Runtime,
+    nonce: u64,
+}
+
+const IPC_WAIT: Duration = Duration::from_secs(3);
+
+#[cfg(windows)]
+type Pipe = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type Pipe = tokio::net::UnixStream;
+
+#[cfg(windows)]
+async fn open_pipe() -> Option<Pipe> {
+    let opts = tokio::net::windows::named_pipe::ClientOptions::new();
+    (0..10).find_map(|i| opts.open(format!(r"\\?\pipe\discord-ipc-{i}")).ok())
+}
+
+#[cfg(unix)]
+async fn open_pipe() -> Option<Pipe> {
+    // Match discord-rich-presence's desktop, Flatpak and Snap search order.
+    use std::{env, path::PathBuf};
+    for key in ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"] {
+        let Some(dir) = env::var_os(key).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let mut dir = PathBuf::from(dir);
+        if key == "XDG_RUNTIME_DIR" && env::var_os("SNAP").is_some() {
+            dir.pop();
+        }
+        for i in 0..10 {
+            let name = format!("discord-ipc-{i}");
+            for sub in [
+                "",
+                "app/com.discordapp.Discord",
+                "app/dev.vencord.Vesktop",
+                ".flatpak/com.discordapp.Discord/xdg-run",
+                ".flatpak/dev.vencord.Vesktop/xdg-run",
+                "snap.discord-canary",
+                "snap.discord",
+            ] {
+                if let Ok(pipe) = Pipe::connect(dir.join(sub).join(&name)).await {
+                    return Some(pipe);
+                }
+            }
+        }
+    }
+    None
 }
 
 impl Discord {
     /// `None` if Discord isn't running (no IPC pipe) or the handshake fails.
     pub fn connect(client_id: &str) -> Option<Discord> {
-        let mut client = DiscordIpcClient::new(client_id);
-        client.connect().ok()?;
-        Some(Discord { client })
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        let pipe = runtime.block_on(async {
+            let mut pipe = tokio::time::timeout(IPC_WAIT, open_pipe()).await.ok()??;
+            exchange(&mut pipe, json!({"v": 1, "client_id": client_id}), IPC_WAIT)
+                .await
+                .ok()?;
+            Some(pipe)
+        })?;
+        Some(Discord {
+            pipe,
+            runtime,
+            nonce: 0,
+        })
     }
 
-    /// Shows `card` as a Listening activity.
+    /// Shows the card as a Listening activity.
     pub fn set(&mut self, card: &Card) -> Result<(), SendError> {
-        self.client
-            .set_activity(activity(card))
-            .map_err(|e| SendError::Gone(e.to_string()))?;
-        self.reply()
+        self.send(Some(activity(card)))
     }
 
     /// Removes the activity.
     pub fn clear(&mut self) -> Result<(), SendError> {
-        self.client
-            .clear_activity()
-            .map_err(|e| SendError::Gone(e.to_string()))?;
-        self.reply()
+        self.send(None)
     }
 
-    /// Reads Discord's answer to the last command, so the pipe never fills up and a
-    /// refused activity is noticed. Read here rather than with the crate's `recv`, which
-    /// allocates whatever length the frame's header says: a frame over `MAX_FRAME` ends the
-    /// connection instead.
-    fn reply(&mut self) -> Result<(), SendError> {
-        let gone = |e: discord_rich_presence::error::Error| SendError::Gone(e.to_string());
-        let mut header = [0u8; 8];
-        self.client.read(&mut header).map_err(gone)?;
-        let len = frame_len(&header)
-            .ok_or_else(|| SendError::Gone(format!("a reply over {MAX_FRAME} bytes")))?;
-        let mut body = vec![0u8; len];
-        self.client.read(&mut body).map_err(gone)?;
-        let data: serde_json::Value = serde_json::from_slice(&body)
-            .map_err(|e| SendError::Gone(format!("a reply that isn't JSON: {e}")))?;
-        if data["evt"] == "ERROR" {
-            let msg = data["data"]["message"].as_str().unwrap_or("unknown error");
-            return Err(SendError::Refused(msg.to_string()));
-        }
-        Ok(())
+    fn send(&mut self, activity: Option<Activity<'_>>) -> Result<(), SendError> {
+        self.nonce += 1;
+        let request = json!({
+            "cmd": "SET_ACTIVITY",
+            "args": {"pid": std::process::id(), "activity": activity},
+            "nonce": self.nonce.to_string(),
+        });
+        self.runtime
+            .block_on(exchange(&mut self.pipe, request, IPC_WAIT))
     }
 }
 
-impl Drop for Discord {
-    fn drop(&mut self) {
-        let _ = self.client.close();
+impl From<std::io::Error> for SendError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Gone(e.to_string())
     }
+}
+
+async fn write_frame(
+    pipe: &mut (impl AsyncWrite + Unpin),
+    opcode: u32,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let mut header = [0; 8];
+    header[..4].copy_from_slice(&opcode.to_le_bytes());
+    header[4..].copy_from_slice(&(body.len() as u32).to_le_bytes());
+    pipe.write_all(&header).await?;
+    pipe.write_all(body).await
+}
+
+/// One deadline covers the whole exchange, including partial reads and pings.
+/// A late reply to an earlier song must never acknowledge the current one.
+async fn exchange(
+    pipe: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    request: Value,
+    wait: Duration,
+) -> Result<(), SendError> {
+    tokio::time::timeout(wait, async {
+        let nonce = request.get("nonce");
+        write_frame(
+            pipe,
+            u32::from(nonce.is_some()),
+            request.to_string().as_bytes(),
+        )
+        .await?;
+        loop {
+            let mut header = [0u8; 8];
+            pipe.read_exact(&mut header).await?;
+            let len = frame_len(&header)
+                .ok_or_else(|| SendError::Gone(format!("a reply over {MAX_FRAME} bytes")))?;
+            let mut body = vec![0u8; len];
+            pipe.read_exact(&mut body).await?;
+            match u32::from_le_bytes(header[..4].try_into().unwrap()) {
+                1 => {}
+                3 => {
+                    write_frame(pipe, 4, &body).await?;
+                    continue;
+                }
+                4 => continue,
+                _ => return Err(SendError::Gone("IPC closed or invalid opcode".into())),
+            }
+            let data: Value = serde_json::from_slice(&body)
+                .map_err(|_| SendError::Gone("invalid IPC JSON".into()))?;
+            if nonce.is_some() && data.get("nonce") != nonce {
+                continue;
+            }
+            if data["evt"] == "ERROR" {
+                // Error messages can echo the URL or client ID. Keep only the field or code.
+                let message = data["data"]["message"].as_str().unwrap_or_default();
+                if message.to_ascii_lowercase().contains("large_image") {
+                    return Err(SendError::Refused("large_image".into()));
+                }
+                let code = data["data"]["code"].as_i64().unwrap_or_default();
+                return Err(SendError::Refused(format!("code {code}")));
+            }
+            if nonce.is_none() && data["evt"] == "READY"
+                || nonce.is_some() && data["cmd"] == "SET_ACTIVITY" && data["evt"].is_null()
+            {
+                return Ok(());
+            }
+        }
+    })
+    .await
+    .map_err(|_| SendError::Gone("IPC timed out".into()))?
 }
 
 /// The longest reply frame read from Discord: its answers to an activity are a few KB.
@@ -322,7 +437,7 @@ pub fn art_url(url: &str) -> Option<String> {
 }
 
 /// Fallback thumbnail URL from a video ID when no usable cover URL was provided.
-fn fallback_art(track_id: Option<&str>) -> Option<String> {
+pub fn fallback_art(track_id: Option<&str>) -> Option<String> {
     const PREFIX: &str = "https://i.ytimg.com/vi/";
     const SUFFIX: &str = "/hqdefault.jpg";
     let id = track_id.filter(|id| {
@@ -337,7 +452,68 @@ fn fallback_art(track_id: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{MAX_FRAME, frame_len};
+    use super::*;
+
+    #[tokio::test]
+    async fn handshake_and_activity_accept_matching_replies_on_a_local_pipe() {
+        #[cfg(windows)]
+        let (mut client, mut peer) = {
+            use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+            let name = format!(r"\\?\pipe\featherplay-test-{}", std::process::id());
+            let peer = ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&name)
+                .unwrap();
+            let client = ClientOptions::new().open(&name).unwrap();
+            peer.connect().await.unwrap();
+            (client, peer)
+        };
+        #[cfg(unix)]
+        let (mut client, mut peer) = Pipe::pair().unwrap();
+        for (request, response) in [
+            (json!({"v":1, "client_id":"test"}), json!({"evt":"READY"})),
+            (
+                json!({"cmd":"SET_ACTIVITY", "nonce":"1"}),
+                json!({"cmd":"SET_ACTIVITY", "nonce":"1", "evt":null}),
+            ),
+        ] {
+            write_frame(&mut peer, 1, response.to_string().as_bytes())
+                .await
+                .unwrap();
+            exchange(&mut client, request, IPC_WAIT).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn ping_and_stale_ack_do_not_hide_a_cover_refusal() {
+        let (mut client, mut peer) = tokio::io::duplex(1024);
+        write_frame(&mut peer, 3, b"ping").await.unwrap();
+        write_frame(&mut peer, 1, br#"{"cmd":"SET_ACTIVITY","nonce":"1"}"#)
+            .await
+            .unwrap();
+        write_frame(&mut peer, 1, br#"{"cmd":"SET_ACTIVITY","nonce":"2","evt":"ERROR","data":{"message":"assets.large_image: rejected URL"}}"#).await.unwrap();
+        let request = json!({"cmd": "SET_ACTIVITY", "nonce": "2"});
+        let sent = request.to_string();
+        assert_eq!(
+            exchange(&mut client, request, IPC_WAIT).await,
+            Err(SendError::Refused("large_image".into()))
+        );
+        drop(client);
+        let mut bytes = vec![];
+        peer.read_to_end(&mut bytes).await.unwrap();
+        assert_eq!(&bytes[8..8 + sent.len()], sent.as_bytes());
+        assert_eq!(&bytes[8 + sent.len()..], b"\x04\0\0\0\x04\0\0\0ping");
+    }
+
+    #[tokio::test]
+    async fn a_partial_handshake_reply_cannot_block_the_worker_forever() {
+        let (mut client, mut peer) = tokio::io::duplex(1024);
+        peer.write_all(&[1, 0, 0, 0, 10, 0, 0, 0, b'{'])
+            .await
+            .unwrap();
+        let result = exchange(&mut client, json!({"v":1}), Duration::from_millis(10)).await;
+        assert_eq!(result, Err(SendError::Gone("IPC timed out".into())));
+    }
 
     #[test]
     fn a_reply_frame_longer_than_the_cap_is_refused() {

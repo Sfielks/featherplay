@@ -11,9 +11,10 @@
 //! A copy whose write failed (the file held by an antivirus or a sync tool) stays waiting:
 //! the next copy given starts a write again, and quit writes it.
 //!
-//! The session is copied and written whole (the queue: 2 MB for 5,000 tracks) only when the
+//! The session is written whole (the queue: 2 MB for 5,000 tracks) only when the
 //! queue changed since the last whole save (`Queue::revision`), after a failed write, and at
-//! quit. In plain playback the loop copies only the position (`SessionPosition`), and it
+//! quit. The writer shares the queue's immutable entries with the player until the next
+//! edit. In plain playback the loop copies only the position (`SessionPosition`), and it
 //! goes to the small file with the last whole save's random tag, so it's read over
 //! `session.json` only while that holds the same queue.
 
@@ -25,20 +26,29 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use featherplay_core::model::{Session, SessionPosition};
-use featherplay_core::player::Player;
+use featherplay_core::player::{EpisodeMarks, Player};
 use featherplay_core::sync::LockExt;
-use featherplay_store::{Paths, Settings, save_session, save_session_position};
+use featherplay_store::{Paths, Settings, save_session_position, save_session_with_owner};
+use featherplay_ytm::YtMusic;
+use sha2::{Digest, Sha256};
 
 /// One file written in the background, newest copy first (see the module docs).
 pub(super) struct Later<T>(Arc<Shared<T>>);
 
 pub(super) type SessionFile = Later<SessionCopy>;
 pub(super) type SettingsFile = Later<Settings>;
+/// A session which couldn't replace the stored login keeps its positions in memory.
+/// The sign-in task shares this gate with the controller and its quit path.
+#[derive(Clone)]
+pub(super) struct EpisodeFile {
+    saves: Later<EpisodeMarks>,
+    enabled: Arc<Mutex<bool>>,
+}
 
 /// A session to save: whole, or only its position while the queue is the one last saved
 /// whole. Each with the tag of that whole save.
 pub(super) enum SessionCopy {
-    Whole(Session, u64),
+    Whole(Session, u64, Option<[u8; 32]>),
     Position(SessionPosition, u64),
 }
 
@@ -66,12 +76,81 @@ impl SessionFile {
     pub fn session(paths: Paths) -> SessionFile {
         Later::new(paths, write_session, |older, newer| match (older, newer) {
             // A whole session still waiting takes the position of the same queue.
-            (SessionCopy::Whole(mut session, tag), SessionCopy::Position(p, of)) if of == tag => {
+            (SessionCopy::Whole(mut session, tag, owner), SessionCopy::Position(p, of))
+                if of == tag =>
+            {
                 session.set_position(p);
-                SessionCopy::Whole(session, tag)
+                SessionCopy::Whole(session, tag, owner)
             }
             (_, newer) => newer,
         })
+    }
+}
+
+impl EpisodeFile {
+    pub fn episodes(paths: Paths, persistent: bool) -> EpisodeFile {
+        let saves = Later::new(
+            paths,
+            |marks, paths| match featherplay_store::episodes::save(marks, paths) {
+                Ok(()) => true,
+                Err(e) => {
+                    log!("saving podcast positions failed: {}", e.kind());
+                    false
+                }
+            },
+            |_, newer| newer,
+        );
+        Self {
+            saves,
+            enabled: Arc::new(Mutex::new(persistent)),
+        }
+    }
+
+    pub fn restore(&self, player: &mut Player) {
+        if *self.enabled.lock_or_recover() {
+            player.restore_episode_marks(featherplay_store::episodes::load(&self.saves.0.paths));
+        }
+    }
+
+    /// Stop the previous session's writes before the credential changes. A queued
+    /// writer either finishes before the marker or finds its pending copy gone.
+    pub fn before_login(&self) -> io::Result<()> {
+        let mut enabled = self.enabled.lock_or_recover();
+        *enabled = false;
+        let file = &self.saves.0;
+        let _writing = file.writing.lock_or_recover();
+        file.waiting.lock_or_recover().take();
+        featherplay_store::episodes::invalidate(&file.paths)
+    }
+
+    /// Drop positions from previous logins before opening the gate for this one.
+    pub fn new_login(&self, kept: bool, player: &mut Player) {
+        let mut enabled = self.enabled.lock_or_recover();
+        player.forget_signed_in_episodes();
+        if kept && let Some(marks) = player.changed_episode_marks() {
+            // Flush immediately, retaining a failed write for the next save or quit.
+            let _ = self.saves.queue(marks);
+            self.saves.flush();
+        }
+        *enabled = kept;
+    }
+
+    pub fn save_later(&self, marks: EpisodeMarks) {
+        let enabled = self.enabled.lock_or_recover();
+        if *enabled {
+            self.saves.save_later(marks);
+        }
+    }
+
+    pub fn finish(&self, player: &mut Player) {
+        let enabled = self.enabled.lock_or_recover();
+        if *enabled {
+            if let Some(marks) = player.changed_episode_marks() {
+                self.saves.save_now(&marks);
+            } else {
+                self.saves.flush();
+            }
+        }
     }
 }
 
@@ -171,9 +250,32 @@ impl<T: Send + 'static> Later<T> {
     }
 }
 
+/// Only used in memory. The default identity and numbered slots can be reused
+/// by a different login, including one made from another home.
+struct RatingOwner {
+    login: u64,
+    identity: String,
+}
+
+impl RatingOwner {
+    /// Local equality check, different for every whole save. Neither the login
+    /// number nor the identity is written to the session.
+    fn marker(&self, tag: u64) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(b"featherplay/queue-ratings/v1");
+        hash.update(tag.to_le_bytes());
+        hash.update(self.login.to_le_bytes());
+        hash.update(self.identity.as_bytes());
+        hash.finalize().into()
+    }
+}
+
 /// What each session save copies (see the module docs).
 pub(super) struct SessionSaves {
     file: SessionFile,
+    /// A temporary login's ratings must never reach the stored account.
+    persistent: bool,
+    owner: Option<RatingOwner>,
     /// The queue revision (`Queue::revision`) of the last whole session given to write, or
     /// of the one restored, and its tag.
     saved: Option<(u64, u64)>,
@@ -182,23 +284,60 @@ pub(super) struct SessionSaves {
 }
 
 impl SessionSaves {
-    pub fn new(paths: Paths, restoring: Option<u64>) -> SessionSaves {
+    pub fn new(paths: Paths) -> SessionSaves {
         SessionSaves {
             file: SessionFile::session(paths),
+            persistent: true,
+            owner: None,
             saved: None,
-            restoring,
+            restoring: None,
         }
     }
 
-    /// The session read at startup was just restored: its queue is the one on disk.
+    pub fn set_login(&mut self, api: Option<&YtMusic>, persistent: bool) {
+        self.persistent = persistent;
+        self.set_owner(api);
+    }
+
+    pub fn persistent(&self) -> bool {
+        self.persistent
+    }
+
+    /// Switching identities does not make a temporary login persistent.
+    pub fn set_owner(&mut self, api: Option<&YtMusic>) {
+        self.owner = api
+            .filter(|api| self.persistent && api.signed_in())
+            .map(|api| RatingOwner {
+                login: api.session_number(),
+                identity: api.identity().key(),
+            });
+    }
+
+    /// Check ownership before sharing the loaded queue with the player. Keep
+    /// the latest position even if the ratings cannot be reused.
+    pub fn load(&mut self) -> Option<Session> {
+        let mut saved = featherplay_store::load_session(&self.file.0.paths)?;
+        let matches = self
+            .owner
+            .as_ref()
+            .zip(saved.queue_tag)
+            .is_some_and(|(owner, tag)| Some(owner.marker(tag)) == saved.rating_owner);
+        self.restoring = saved.queue_tag;
+        if !matches && featherplay_core::model::clear_account_data(&mut saved.session.queue) {
+            // The next save must replace the queue, not just its position.
+            self.restoring = None;
+        }
+        Some(saved.session)
+    }
+
+    /// Only a tagged restore can reuse the queue on disk for position-only saves.
     pub fn restored(&mut self, player: &Player) {
         if let Some(tag) = self.restoring.take() {
             self.saved = Some((player.queue().revision(), tag));
         }
     }
 
-    /// Saves the session in the background: this loop only copies it, the queue only when
-    /// it changed.
+    /// Saves in the background. Only a whole save keeps a handle on the queue.
     pub fn save_later(&mut self, player: &Player) {
         let copy = self.copy(player);
         self.file.save_later(copy);
@@ -225,7 +364,8 @@ impl SessionSaves {
         // Random, so no other queue's position (another run's) carries it.
         let tag = RandomState::new().hash_one(SystemTime::now());
         self.saved = Some((player.queue().revision(), tag));
-        SessionCopy::Whole(player.session(), tag)
+        let owner = self.owner.as_ref().map(|o| o.marker(tag));
+        SessionCopy::Whole(player.session(), tag, owner)
     }
 }
 
@@ -233,8 +373,10 @@ impl SessionSaves {
 /// hold an older queue's); a position to the small file alone.
 fn write_session(copy: &SessionCopy, paths: &Paths) -> bool {
     let result = match copy {
-        SessionCopy::Whole(session, tag) => save_session(session, *tag, paths)
-            .and_then(|()| save_session_position(&session.position(), *tag, paths)),
+        SessionCopy::Whole(session, tag, owner) => {
+            save_session_with_owner(session, *tag, *owner, paths)
+                .and_then(|()| save_session_position(&session.position(), *tag, paths))
+        }
         SessionCopy::Position(position, tag) => save_session_position(position, *tag, paths),
     };
     report(copy, &result);
@@ -243,7 +385,7 @@ fn write_session(copy: &SessionCopy, paths: &Paths) -> bool {
 
 fn report(copy: &SessionCopy, result: &io::Result<()>) {
     match (copy, result) {
-        (SessionCopy::Whole(session, _), Ok(())) => log!(
+        (SessionCopy::Whole(session, ..), Ok(())) => log!(
             "session saved: {} tracks, index {}, at {:.1}s",
             session.queue.len(),
             session.index,
@@ -265,7 +407,7 @@ mod tests {
     use featherplay_core::player::{Input, PlaybackPrefs, Player};
     use featherplay_store::{Paths, Settings, load_session, save_session};
 
-    use super::{Later, SessionCopy, SessionFile, SessionSaves, SettingsFile};
+    use super::{Later, RatingOwner, SessionCopy, SessionFile, SessionSaves, SettingsFile};
 
     /// A settings write refused once (the file held by another program) is written again
     /// with the next change, or at quit, rather than lost.
@@ -302,7 +444,7 @@ mod tests {
 
     fn session(position_ms: u64) -> SessionCopy {
         let session = Session {
-            queue: Vec::new(),
+            queue: Default::default(),
             continued: Vec::new(),
             index: 0,
             position_ms,
@@ -310,7 +452,7 @@ mod tests {
             shuffle: false,
             repeat: RepeatMode::Off,
         };
-        SessionCopy::Whole(session, 1)
+        SessionCopy::Whole(session, 1, None)
     }
 
     fn track(id: &str) -> Track {
@@ -353,6 +495,155 @@ mod tests {
         load_session(paths).map(|s| s.session.position_ms)
     }
 
+    fn episode() -> Input {
+        Input::PlayTracks {
+            tracks: vec![Track {
+                video_type: VideoType::Episode,
+                ..track("a")
+            }],
+            start: 0,
+            radio: false,
+        }
+    }
+
+    fn start_episode(p: &mut Player) {
+        use featherplay_core::player::StreamInfo;
+        use std::time::SystemTime;
+        p.handle(episode());
+        p.handle(Input::Resolved {
+            id: TrackId("a".into()),
+            result: Ok(StreamInfo {
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
+                duration: None,
+            }),
+        });
+        p.handle(Input::AudioStarted);
+    }
+
+    #[test]
+    fn episode_resume_unsaved_login_keeps_new_marks_in_memory_even_at_quit() {
+        let (_home, paths) = home("episode-unsaved");
+        let file = super::EpisodeFile::episodes(paths.clone(), true);
+        let mut p = player();
+        p.set_episode_owner(Some(""));
+        start_episode(&mut p);
+        p.handle(Input::SeekTo(Duration::from_secs(17)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        let old = p.changed_episode_marks().unwrap();
+        file.saves.save_now(&old);
+        let stale = file.saves.queue(old).unwrap();
+        file.before_login().unwrap();
+        file.new_login(false, &mut p);
+        stale();
+        p.set_episode_owner(Some(""));
+        start_episode(&mut p);
+        assert_eq!(p.position(), Duration::ZERO);
+        p.handle(Input::SeekTo(Duration::from_secs(31)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        file.save_later(p.changed_episode_marks().unwrap());
+        p.handle(Input::SeekTo(Duration::from_secs(47)));
+        p.handle(episode());
+        assert_eq!(p.position(), Duration::from_secs(47));
+        file.finish(&mut p);
+        assert_eq!(
+            featherplay_store::episodes::load(&paths),
+            Default::default()
+        );
+    }
+
+    #[test]
+    fn episode_completed_during_login_stays_finished_after_restart() {
+        let (_home, paths) = home("episode-login");
+        let file = super::EpisodeFile::episodes(paths.clone(), true);
+        let mut p = player();
+        p.set_episode_owner(Some(featherplay_core::player::SIGNED_OUT));
+        start_episode(&mut p);
+        p.handle(Input::SeekTo(Duration::from_secs(31)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        file.finish(&mut p);
+        assert_ne!(
+            featherplay_store::episodes::load(&paths),
+            Default::default()
+        );
+
+        file.before_login().unwrap();
+        p.handle(Input::AudioEnded);
+        file.save_later(p.changed_episode_marks().unwrap());
+        file.new_login(true, &mut p);
+        file.finish(&mut p);
+        assert_eq!(
+            featherplay_store::episodes::load(&paths),
+            Default::default()
+        );
+    }
+
+    #[test]
+    fn episode_resume_failed_clear_cannot_reveal_previous_login_after_restart() {
+        use featherplay_store::episodes;
+        let (_home, paths) = home("episode-clear");
+        let file = super::EpisodeFile::episodes(paths.clone(), true);
+        let mut p = player();
+        p.set_episode_owner(Some(""));
+        start_episode(&mut p);
+        p.handle(Input::SeekTo(Duration::from_secs(17)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        file.saves.save_now(&p.changed_episode_marks().unwrap());
+        assert_ne!(episodes::load(&paths), Default::default());
+        file.before_login().unwrap();
+        // Model a held file without relying on platform-specific locking.
+        let path = paths.config.join("episodes.json");
+        let held = paths.config.join("held");
+        fs::rename(&path, &held).unwrap();
+        fs::create_dir(&path).unwrap();
+        file.new_login(true, &mut p);
+        assert!(file.saves.failed());
+        fs::remove_dir(&path).unwrap();
+        fs::rename(held, path).unwrap();
+        assert_eq!(episodes::load(&paths), Default::default());
+
+        p.set_episode_owner(Some(""));
+        start_episode(&mut p);
+        p.handle(Input::SeekTo(Duration::from_secs(47)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        file.finish(&mut p);
+        let mut fresh = player();
+        fresh.restore_episode_marks(episodes::load(&paths));
+        fresh.set_episode_owner(Some(""));
+        fresh.handle(episode());
+        assert_eq!(fresh.position(), Duration::from_secs(47));
+    }
+
+    #[test]
+    fn episode_resume_flushes_the_latest_position_and_an_end_cannot_be_undone_by_an_old_write() {
+        use featherplay_store::episodes;
+        let (_home, paths) = home("episode");
+        let file = super::EpisodeFile::episodes(paths.clone(), true).saves;
+        let mut p = player();
+        p.set_episode_owner(Some("2"));
+        start_episode(&mut p);
+        p.handle(Input::SeekTo(Duration::from_secs(31)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        let waiting = file.queue(p.changed_episode_marks().unwrap()).unwrap();
+        p.handle(Input::SeekTo(Duration::from_secs(47)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        assert!(file.queue(p.changed_episode_marks().unwrap()).is_none());
+        file.flush();
+        let mut fresh = player();
+        fresh.restore_episode_marks(episodes::load(&paths));
+        fresh.set_episode_owner(Some("2"));
+        fresh.handle(episode());
+        assert_eq!(fresh.position(), Duration::from_secs(47));
+
+        p.handle(Input::SeekTo(Duration::from_secs(61)));
+        p.handle(Input::SetRepeat(RepeatMode::Off));
+        let stale = file.queue(p.changed_episode_marks().unwrap()).unwrap();
+        p.handle(Input::AudioEnded);
+        file.save_now(&p.changed_episode_marks().unwrap());
+        stale();
+        waiting();
+        assert_eq!(episodes::load(&paths), Default::default());
+    }
+
     /// Writes what `saves` copies from `player` now, on this thread.
     fn save(saves: &mut SessionSaves, player: &Player) {
         let copy = saves.copy(player);
@@ -385,6 +676,129 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn account_ratings_restart_only_for_the_same_login_and_identity() {
+        let (_home, paths) = home("rating-owner");
+        let account = |login, identity: &str| {
+            let mut saves = SessionSaves::new(paths.clone());
+            saves.owner = Some(RatingOwner {
+                login,
+                identity: identity.into(),
+            });
+            saves
+        };
+        let mut p = player();
+        let mut tracks = vec![track("now"), track("skip"), track("next")];
+        let neutral = tracks.clone();
+        tracks[0].like = LikeStatus::Like;
+        tracks[1].like = LikeStatus::Dislike;
+        p.handle(Input::Enqueue(tracks));
+        let mut first = account(101, "0/123");
+        save(&mut first, &p);
+        let on_disk = load_session(&paths).unwrap();
+        assert!(on_disk.rating_owner.is_some());
+        assert_eq!(on_disk.session, p.session());
+
+        let mut same = account(101, "0/123");
+        let mut restored = player();
+        restored.handle(Input::Restore(same.load().unwrap()));
+        same.restored(&restored);
+        restored.handle(Input::SeekTo(Duration::from_secs(17)));
+        save(&mut same, &restored);
+        assert_eq!(load_session(&paths).unwrap().queue_tag, on_disk.queue_tag);
+        assert_eq!(account(101, "0/123").load().unwrap(), restored.session());
+        restored.handle(Input::Next);
+        assert_eq!(restored.queue().current().unwrap().id.0, "next");
+
+        for mut other in [
+            account(101, "0/456"),
+            account(202, "0/123"),
+            SessionSaves::new(paths.clone()),
+        ] {
+            let loaded = other.load().unwrap();
+            assert_eq!(loaded.position_ms, 17_000);
+            assert_eq!(*loaded.queue, neutral);
+        }
+        first.save_now(&p);
+        assert_ne!(
+            load_session(&paths).unwrap().rating_owner,
+            on_disk.rating_owner
+        );
+        let path = paths.config.join("session.json");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["rating_owner"] = serde_json::json!([1, 2]);
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(*account(101, "0/123").load().unwrap().queue, neutral);
+    }
+
+    #[test]
+    fn account_ratings_cannot_follow_a_saved_queue_into_another_login() {
+        let (_home, paths) = home("account-ratings");
+        let mut current = track("now");
+        current.counterpart = Some(Box::new(Track {
+            video_type: VideoType::MusicVideo,
+            ..track("video")
+        }));
+        let mut expected = Session {
+            queue: vec![track("before"), current, track("next")].into(),
+            continued: vec![2],
+            index: 1,
+            position_ms: 5_000,
+            radio: false,
+            shuffle: false,
+            repeat: RepeatMode::Off,
+        };
+        let mut rated = expected.clone();
+        let queue = std::sync::Arc::make_mut(&mut rated.queue);
+        queue[0].like = LikeStatus::Dislike;
+        queue[1].counterpart.as_mut().unwrap().like = LikeStatus::Like;
+        queue[2].library = Some(std::sync::Arc::new(
+            featherplay_core::model::LibraryToggle {
+                saved: true,
+                add: "add".into(),
+                remove: "remove".into(),
+            },
+        ));
+
+        // A temporary login shares the queue right up to the write. Only the
+        // file loses ratings and library actions, including the other version's.
+        let mut temporary = player();
+        temporary.handle(Input::Restore(rated.clone()));
+        let mut private = SessionSaves::new(paths.clone());
+        let copy = private.copy(&temporary);
+        let SessionCopy::Whole(snapshot, _, None) = &copy else {
+            panic!("expected an unowned whole save");
+        };
+        assert!(std::sync::Arc::ptr_eq(
+            &snapshot.queue,
+            &temporary.session().queue
+        ));
+        private.file.queue(copy).unwrap()();
+        let disk = load_session(&paths).unwrap();
+        assert_eq!(disk.rating_owner, None);
+        assert_eq!(*disk.session.queue, *expected.queue);
+        assert_eq!(*temporary.session().queue, *rated.queue);
+
+        save_session(&rated, 7, &paths).unwrap();
+        expected.position_ms = 23_000;
+        featherplay_store::save_session_position(&expected.position(), 7, &paths).unwrap();
+
+        // A shared OS credential may have changed elsewhere while this home was closed.
+        let mut saves = SessionSaves::new(paths.clone());
+        saves.owner = Some(RatingOwner {
+            login: 101,
+            identity: String::new(),
+        });
+        let loaded = saves.load().unwrap();
+        assert_eq!(loaded, expected);
+        let mut player = player();
+        player.handle(Input::Restore(loaded));
+        saves.restored(&player);
+        save(&mut saves, &player);
+        assert_eq!(load_session(&paths).unwrap().session, expected);
+    }
+
     /// Playback over a restored queue writes only the position file, read back over
     /// `session.json`; a queue edit writes `session.json` again, and the playback after it
     /// the small file only.
@@ -392,7 +806,7 @@ mod tests {
     fn playback_writes_the_position_alone_and_a_queue_edit_the_whole_session() {
         let (root, paths) = home("position");
         let restored = Session {
-            queue: vec![track("a"), track("b")],
+            queue: vec![track("a"), track("b")].into(),
             continued: Vec::new(),
             index: 1,
             position_ms: 5_000,
@@ -403,10 +817,10 @@ mod tests {
         save_session(&restored, 7, &paths).unwrap();
         let whole = paths.config.join("session.json");
         let on_disk = fs::read(&whole).unwrap();
-        let loaded = load_session(&paths).unwrap();
+        let mut saves = SessionSaves::new(paths.clone());
+        let loaded = saves.load().unwrap();
         let mut player = player();
-        let mut saves = SessionSaves::new(paths.clone(), loaded.queue_tag);
-        player.handle(Input::Restore(loaded.session));
+        player.handle(Input::Restore(loaded));
         saves.restored(&player);
 
         player.handle(Input::SeekTo(Duration::from_secs(20)));
@@ -439,7 +853,7 @@ mod tests {
         let (root, paths) = home("quit-both");
         let mut player = player();
         player.handle(Input::Enqueue(vec![track("a"), track("b")]));
-        let mut saves = SessionSaves::new(paths.clone(), None);
+        let mut saves = SessionSaves::new(paths.clone());
         save(&mut saves, &player);
         player.handle(Input::SeekTo(Duration::from_secs(42)));
         let whole = paths.config.join("session.json");

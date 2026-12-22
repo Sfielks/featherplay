@@ -35,8 +35,8 @@ A Cargo workspace. The app is `apps/featherplay`; the rest are libraries it uses
 | `crates/listenbrainz` | The ListenBrainz client: `submit-listens` (now playing, single listens, the offline queue) and `validate-token`. |
 | `crates/integrations` | The services and the commands: global hotkeys (with the quick search's), SponsorBlock, Discord presence, the local API and Amuse endpoint, and `UiCommand` and `NowPlaying`, which turn the OS parts' events into commands and the playing song into what they show. |
 | `crates/platform` | Everything that talks to the operating system, behind plain functions and types: the tray, media controls (SMTC, MPRIS), taskbar buttons, notifications, the credential store, the browsers for the sign-in, windows, the single-instance guard, the entry that starts featherplay at sign-in, fonts, the clipboard, threads and memory. One module per OS (`windows`, `linux`, `macos`), picked at compile time; `supports()` says which features an OS lacks. |
-| `crates/controller` | Everything the app does without a window: the controller that ties the crates together, scrobbling, Discord presence, the data source the pages share (and its `--fixtures`), the log and Copy diagnostics, the update check. Its tests need no window: `cargo nextest run -p featherplay-controller`. |
-| `apps/featherplay` | The app: the Slint UI (`ui/`), the pages and the window, startup, and the offscreen snapshot mode. `apps/featherplay/ui/README.md` explains how the UI is laid out. |
+| `crates/controller` | Everything the app does without a window: the controller that ties the crates together, scrobbling, Discord presence, the data source the pages share (including demo fixtures), the log and Copy diagnostics, the update check. Its tests need no window: `cargo nextest run -p featherplay-controller`. |
+| `apps/featherplay` | Startup, the Rune UI and its tests. Start with `src/shell.rs` for layout, `src/state.rs` for events and `src/probe.rs` for [offscreen snapshots](#offscreen-snapshots). |
 
 `vendor/` holds patched third-party crates and stays out of fmt and clippy. `site/` is the
 website, and `packaging/` holds the installer script, the winget and Scoop manifests and
@@ -50,17 +50,60 @@ You need Windows 10 or 11 (or Linux, below) and Rust from [rustup](https://rustu
 the right one on the first build, and CI builds with the same one.
 
 ```
-cargo build -p featherplay
-cargo build --release -p featherplay --features gpu
+cargo build --locked -p featherplay
+cargo build --release --locked -p featherplay
 ```
 
-`--features gpu` (Windows only) adds the GPU renderer the published exe draws with
-(Settings › Window › Performance); without it everything draws in software, as the tests and
-the Linux build do.
+Both build the native player with GPU rendering and a CPU fallback. Cargo fetches Rune
+from the Git revision pinned in `apps/featherplay/Cargo.toml`. Keep the manifest and
+`Cargo.lock` together if you update the pin.
 
-Set `FEATHERPLAY_HOME` to a folder of your own while you work. Settings, cache and the
-helpers then go there instead of `%APPDATA%` and `%LOCALAPPDATA%`, and your installed
-featherplay is left alone.
+### Building with limited memory or disk space
+
+If you just want to run the player, use a [prebuilt release](https://github.com/candygoogy/featherplay/releases/latest).
+To build from source on Windows or Linux with less memory, run this from the repository root
+after installing the platform prerequisites below.
+
+```
+cargo build-light
+```
+
+This builds the native player in `target/debug` with one Cargo job, no incremental
+cache and no debug information. It keeps debug assertions. The first build can take longer,
+and editing a source file can mean recompiling the whole crate. Use the regular build for
+source line numbers and quicker UI edits. Both commands use the same target directory, so
+switching between them can leave two versions of some crates there.
+
+We measured two clean builds per platform on a development snapshot of the Rune
+port with Rust 1.100.0. Dependencies were already downloaded.
+
+| Platform | Elapsed per build | Combined peak resident memory | Target directory |
+| --- | ---: | ---: | ---: |
+| Windows x64 | 5 to 6 minutes | 2.32 to 2.33 GiB | 2.05 GiB |
+| Ubuntu x64 under WSL, on a Windows drive | About 15 minutes | 1.93 to 1.96 GiB | 2.01 GiB |
+
+We sampled all build processes together about every 150 ms. Shared pages can count
+twice and brief spikes can fall between samples. Times depend on the machine and
+filesystem. Allow extra space for downloads and memory for the OS and other apps.
+
+For tests, install [cargo-nextest](https://nexte.st/docs/installation/) and set
+`FEATHERPLAY_HOME` as described below. `cargo test-light --profile ci` builds the workspace
+with the offscreen probe, one build job and at most two tests running at once. On Linux,
+use the [isolated session bus](#linux-tests) too. Check native startup separately with
+`cargo nextest run -p featherplay`. Keep the compiler flags the same when switching
+between builds and tests so Cargo can reuse dependencies.
+
+If disk space is tight, first check where Cargo writes its output, including any
+`CARGO_TARGET_DIR` or `build.target-dir` override. With no builds running, you can optionally
+run `cargo clean --profile dev` to remove debug build output. In a shared target directory
+this can remove other projects' builds too. Skip cleanup if you need to keep them.
+
+### Running a development copy
+
+Set `FEATHERPLAY_HOME` to an **absolute local path** outside the checkout for every run
+and test. The native app keeps its settings, cache and helpers there. The OS credential
+store is still shared with your installed copy. Signing in or out can change its account.
+The probe requires this variable and creates a temporary directory inside it.
 
 `FEATHERPLAY_SIDECARS_DIR` names another folder for the helpers, yt-dlp and Deno, in every
 build, release builds included: featherplay uses them from there instead of `sidecars` in
@@ -69,9 +112,8 @@ packagers who provide their own helpers use it.
 
 The build keys are optional. Official builds compile in a Last.fm API key and secret and a
 Discord application ID from `LASTFM_API_KEY`, `LASTFM_API_SECRET` and `DISCORD_CLIENT_ID`.
-Without them everything builds and the tests pass; Last.fm then needs your own API key
-(Settings > Scrobbling > API settings), and Discord status needs your own **Custom app ID**
-(Settings > Discord).
+Local builds and offline tests need none of these. To use Last.fm or Discord without
+the build keys, supply your own Last.fm key or Discord application ID in Settings.
 
 The installer needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or later.
 `packaging/windows/build-installer.sh` builds the release exe and then
@@ -81,18 +123,22 @@ unless you set `ALLOW_NO_KEYS=1`; its header lists the other settings.
 ### Linux
 
 The Linux build is experimental, for x86_64 and aarch64. On Debian or Ubuntu, install the
-headers the native crates build against (the list CI's `linux` job in
-`.github/workflows/ci.yml` installs):
+build dependencies, desktop libraries and test fonts used by CI.
 
 ```
-sudo apt-get install pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-  libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-  libxi-dev libasound2-dev libdbus-1-dev
+sudo apt-get install pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+  libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 \
+  dbus fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 ```
 
-Then build with the same `cargo` commands. No OpenSSL is needed: the TLS is rustls, built
-into the binary. Without `FEATHERPLAY_HOME`, settings go in `~/.config/featherplay`, the
-cache in `~/.cache/featherplay` and the log in `~/.local/state/featherplay/logs`.
+Build with the same Cargo commands. Run the native player from an X11 or Wayland
+session. Rune can fall back to CPU rendering where Vulkan is unavailable. For an
+offscreen check, use the [probe](#offscreen-snapshots). TLS uses rustls. Without
+`FEATHERPLAY_HOME`, settings go in `~/.config/featherplay`, the cache in
+`~/.cache/featherplay` and the log in `~/.local/state/featherplay/logs`.
+
+`scripts/linux-check.sh` runs `cargo check` and clippy for `x86_64-unknown-linux-gnu`
+on Linux or in WSL. To build the AppImage, install `libxcursor1` and `libxi6` too.
 
 `packaging/linux/build-linux.sh` builds the release binary and packages it for the
 machine's architecture as `target/linux/featherplay-<arch>.AppImage`,
@@ -114,67 +160,75 @@ need the Xcode command line tools (`xcode-select --install`); then the same `car
 commands build it, with nothing else to install. Without `FEATHERPLAY_HOME`, settings go in
 `~/Library/Application Support/featherplay`, the cache in `~/Library/Caches/featherplay`
 and the log in `~/Library/Logs/featherplay`. There's no app bundle or release yet: run the
-binary from `target/`. `docs/macos.md` lists what macOS does its own way. Run the tests as on
-Linux, with `--profile ci` and `FEATHERPLAY_PIXELS=unchecked`, as CI's `macos` job does.
+binary from `target/`. `docs/macos.md` lists what macOS does its own way. Use
+`--profile ci` for both nextest commands below, as CI's `macos` job does.
 
 Without a Mac, run the **macOS look** workflow by hand (Actions › macOS look › Run workflow,
-or `gh workflow run macos-look.yml`). It draws the main pages with `--snapshot --fixtures`,
+or `gh workflow run macos-look.yml`). It uses the probe to draw the main pages in
 dark and light, at 1100, 1568 and 2560 px wide and once at Retina scale, starts the app for
 a few seconds and captures the runner's screen. The images and the app's log are the run's
 `macos-look` artifact (`gh run download <run> -n macos-look`). Its `debug` input opens a
 tmate shell on the runner when a step fails, open only to the SSH keys on your GitHub
-profile; CI's `macos` job keeps the window tests' images as `test-shots-macos`.
-
-`scripts/linux-check.sh` runs `cargo check` and clippy for `x86_64-unknown-linux-gnu`, on
-Linux or in WSL: a quick check before a push.
+profile.
 
 ## Tests
 
+Install [cargo-nextest](https://nexte.st) and set
+[`FEATHERPLAY_HOME`](#running-a-development-copy) first. Use these commands on Windows
+x64. On Linux, substitute the [session bus commands](#linux-tests) for the test runs.
+
 ```
-RUSTFLAGS="--cfg ci" cargo nextest run --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p featherplay --features gpu --all-targets -- -D warnings
 cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --locked -p featherplay --features probe --all-targets -- -D warnings
+cargo clippy --locked -p featherplay --features perf-harness,update-test-server --all-targets -- -D warnings
+cargo nextest run -p featherplay
+cargo nextest run --workspace --features featherplay/probe
+cargo test --workspace --doc
+bash apps/featherplay/po/update.sh --check
 ```
 
-CI runs the same checks, plus `cargo deny check bans licenses sources` against `deny.toml`.
+The first nextest run covers the app with native startup compiled in. The workspace run
+selects a different entry point for the app. It exercises Rune with demo data, a local
+audio fixture and null output. Keep both runs. The Linux desktop rigs use a third
+configuration, `perf-harness`, which drives a real window. Enabling `probe` excludes
+that harness.
+
+CI also checks `cargo deny check bans licenses sources` against `deny.toml`.
 The advisories (known vulnerabilities, unmaintained and yanked crates) change with the
 RustSec database, not with the code, so `.github/workflows/advisories.yml` checks them on
 the changes that touch a `Cargo.toml`, `Cargo.lock` or `deny.toml`, and every day, when a
-failure opens an issue instead of failing the run. On pushes and pull requests CI uses
-nextest's `ci` profile, which leaves out the slow frame-cost, CPU-time and 4K memory
-ceilings; when a push or pull request touches UI, rendering, Slint/Skia patches or
-dependencies (and on manual runs), the Windows `check` job also runs `--profile ceilings` on
-the app tests to catch repaint-area, frame-count, next-page-bump and art-cost regressions on
-that change. The weekly run's and `release.yml`'s x64 tests run everything (the 4K memory
-tests included); their ARM64 jobs use the `ci` profile too. A `linux` job runs clippy and
-the tests on Ubuntu, x86_64 and aarch64, and CI also runs the Linux rigs in `scripts/rig/`:
-the sound output, the app on a real X11 and Wayland desktop, and the AppImage in several
-distributions' containers and on a bare Ubuntu 22.04 with no network, D-Bus or keyring, as
-the AppImage catalog tests it.
+failure opens an issue instead of failing the run.
 
-All of those are debug builds: the frame-cost tests still check what they repaint, their
-frame counts, Home's next-page bump ratio and what art adds to a 4K scroll frame (Skia's
-work, compiled optimised), while their absolute millisecond limits hold in optimised builds
-only. The run that holds those limits is `cargo nextest run --release -p featherplay
---profile ceilings`, on an otherwise idle Windows machine; it is one of the release checks
-in `RELEASING.md`.
+On pushes and pull requests, CI uses the changed paths to decide whether to build the
+desktop app. Run both nextest commands above when testing the player locally.
 
-The tests need [cargo-nextest](https://nexte.st), because it runs each test in its own
-process: Slint allows one platform per process, and most app tests install the offscreen
-one, so plain `cargo test` fails them. `--cfg ci` skips the tests that open an audio device
-(`RELEASING.md` runs those by hand). Tests that write files isolate themselves in a fresh,
-empty folder of their own under `target/tmp` (cleaned up on pass; a failed app test's stays),
-so they neither skip when `FEATHERPLAY_HOME` is unset nor read settings from a home you ran
-the app in.
-
-Each crate's integration tests are one program: `apps/featherplay/tests/app/` and
-`crates/*/tests/it/`. Add a new test file as a module of that program. The timing tests
-(frame costs, CPU time, memory) run one at a time; `.config/nextest.toml` lists them. To run
-one test:
+The Windows x64 checks include two headless probes at 3840×2160 with 150 % scaling.
+They check that a paused view stops drawing and that a long queue mounts only nearby
+rows. The queue probe reports the UI thread's CPU time for two scroll sweeps, including
+the row checks. The optimised probes also enforce a 150 MiB private memory limit
+on the test process. Measure desktop presentation and GPU memory separately.
+Before release, run the probes on an idle Windows x64 machine
+(see [RELEASING.md](RELEASING.md)).
 
 ```
-cargo nextest run -p featherplay -E 'test(name)'
+cargo nextest run --release -p featherplay --features probe --profile ceilings
+```
+
+The four tests that open a real audio device are ignored by default. One plays a quiet
+tone. Run just those tests with
+
+```
+cargo nextest run -p featherplay-audio --test it --run-ignored only -E 'test(/^engine_local::/)'
+```
+
+Put app tests beside the code under `apps/featherplay/src/`. Each library's integration
+tests are one program under `crates/*/tests/it/`. Add a new file as a module of that
+program. Nextest runs each test in a separate process and isolates the timing tests
+listed in `.config/nextest.toml`. This example runs one probe test.
+
+```
+cargo nextest run -p featherplay --features probe -E 'test(play_daily_mix_and_replace_the_first_upcoming_row)'
 ```
 
 Code that reads outside input (a reply from a service, a lyrics file, a client's bytes) has
@@ -183,32 +237,27 @@ a dev-dependency of the crates that use it: any input gives a value or an error 
 panic, plus what the parser promises about a good one. A `proptest-regressions/*.txt` file
 holds the inputs that once failed, so they run first every time; commit it with the fix.
 
-The window tests share their helpers in `apps/featherplay/tests/app/support.rs`. Find and
-press things by their accessible label (`support::label`), not at coordinates copied from
-the `.slint` files, so a restyle doesn't break the test. `Scene::settle` waits for loads but
-moves no clock: on a frozen clock, a load that hangs on a timer (the lyrics lookup starts a
-second after it's asked for) needs `support::settle_in_frames`, and a `settle` that runs out
-its minute fails the test.
+For a window test, follow `apps/featherplay/src/probe/interactions.rs`. Find controls by
+role and translated label. Scope a repeated label to a stable key, such as `player-bar`.
+Advance frames while waiting for the controller and decoder, which use wall time.
+Fail with the page, focus and player state if the deadline expires.
 
-The same commands work on Linux. There, use nextest's `ci` profile (`--profile ci`), as CI
-does: the frame-cost and CPU-time ceilings were set on Windows, and the CPU-time ones count
-thread cycles, which only Windows reports. Run the tests under a session bus of their own,
-as a desktop has one, with the Noto fonts (`fonts-noto-core`, `fonts-noto-cjk`,
-`fonts-noto-color-emoji`) for the titles in other scripts:
+### Linux tests
+
+CI runs on Ubuntu x86_64 and aarch64. Install the [Linux packages](#linux) above and
+set `FEATHERPLAY_HOME`. On a developer desktop, use the supplied bus configuration so
+the tests can't activate your keyring, notification daemon or portal.
 
 ```
-dbus-run-session --config-file=scripts/test-session-bus.conf -- cargo nextest run --workspace --profile ci
+dbus-run-session --config-file=scripts/test-session-bus.conf -- cargo nextest run -p featherplay --profile ci
+dbus-run-session --config-file=scripts/test-session-bus.conf -- cargo nextest run --workspace --features featherplay/probe --profile ci
+dbus-run-session --config-file=scripts/test-session-bus.conf -- cargo test --workspace --doc
 ```
 
-That bus starts nothing, so the tests find what CI's runner has (no keyring, notification
-daemon or portal) on any desktop. With the stock bus (`dbus-run-session --`) on a desktop
-that runs GNOME Keyring, each call to the keyring waits 25 s for an answer that never comes,
-and one sign-in test takes over a minute. Linux has no Segoe UI Variable, so the pixel checks that measure text in the body
-font would fail: `FEATHERPLAY_PIXELS=unchecked` makes them save their images (to
-`FEATHERPLAY_TEST_SHOTS`) and skip those checks. The tests of Windows-only parts (the
-single-instance mutex, the registry's browser policies, the tray's mini player placement,
-case-insensitive install folders, the exclusive open of temp files, thread cycle counts) are
-left out of the Linux build or ignored there, with the reason.
+Set `FEATHERPLAY_TEST_SHOTS` to an output directory to keep the Linux glyph test's image.
+The desktop rig repeats that test with only DejaVu available and expects missing glyphs.
+The other Linux checks in `scripts/rig/` exercise sound output, X11, Wayland, the
+AppImage and distribution packages.
 
 ### Live tests
 
@@ -236,7 +285,7 @@ and in the Linux desktop rig (`scripts/rig/desktop/live.sh`). By hand:
 
 ```
 FEATHERPLAY_HOME=<a test home> cargo nextest run -p featherplay-platform --lib --run-ignored only --no-capture -E 'test(/^windows::webview::tests::live_/) | test(this_pc) | test(live_browser)'
-FEATHERPLAY_HOME=<a test home> cargo nextest run -p featherplay --lib --run-ignored only --no-capture -E 'test(live_browsers)'
+FEATHERPLAY_HOME=<a test home> cargo nextest run -p featherplay --run-ignored only --no-capture -E 'test(live_browsers)'
 ```
 
 On a PC whose policy turns a browser's DevTools off, point `FEATHERPLAY_PIPE_TEST_BROWSER` at
@@ -244,25 +293,28 @@ another Chromium-based exe; the browser tests start only that one.
 
 ### Offscreen snapshots
 
-To see a UI change without opening the window, render a page offscreen to a PNG:
+Set [`FEATHERPLAY_HOME`](#running-a-development-copy) and run from the repository root.
+Choose a PNG path in an existing scratch folder.
 
 ```
-./target/debug/featherplay --snapshot album --fixtures --theme dark --out <a scratch folder>/album-dark.png
+cargo run --locked -p featherplay --features probe -- --page home --size 1280x800 --settle --snap FILE.png
 ```
 
-`--fixtures` uses the recorded, scrubbed responses in `crates/ytm/tests/fixtures`;
-`FEATHERPLAY_FIXTURES=demo` uses the demo set the README's images come from. The pages are
-listed in `PAGES` in `apps/featherplay/src/snapshot/table.rs`, and the other flags (`--size`,
-`--queue`, `--drawer`, `--volume-popup`, `--hover`, `--press`, `--hold-loading`, ...) in the
-usage line of `apps/featherplay/src/main.rs`; `apps/featherplay/ui/README.md` explains them.
-The window lays out down to 480 px wide, so check a layout change at a narrow `--size` too
-(below 952 px Up next is a sheet, below 560 the sidebar a drawer). For a UI change, attach a
-before and after in dark and light to the pull request. A change to colours also gets a small
-theme matrix: `--palette catppuccin-latte` and `--palette nord` (a light and a dark theme)
-next to the Default in dark and light, on `home` and `settings-window-themes` (the Theme
-row's gallery open); one to the player bar also `--visualizer blocks` and `--visualizer
-line`. The offscreen renderer draws no blur, so Frosted glass under a theme needs a look
-in a real window drawn by the graphics card.
+The probe supplies the demo catalogue and uses the same views as the desktop app.
+See `apps/featherplay/src/probe.rs` for page names such as `album`, `queue`, `lyrics`,
+`settings` and `mini-player`. Use `--theme light` or `--theme dark`, and `--scale 2` for
+a high-density display. You can also request `--tree FILE.json` or `--trace FILE.jsonl`.
+For a comparison with an older still image, add `--reference` to reduce motion and
+turn off frosted glass. Use a page such as `--page still-lyrics` to freeze playback
+independently. Leave `--reference` off when testing animations or transparency.
+Run `cargo run --locked -p featherplay` to switch back to the native player. Both
+configurations write a binary named `featherplay`.
+
+For UI changes, attach before and after images in both themes. Compare 1100×760,
+1568×980 and 2560×1440. Check the minimum window size (860×600) too, especially
+with Up next open. For colour changes, check light and dark palettes on Home and in
+Settings. For player bar changes, check its visualizer settings. Verify window placement,
+tray interaction, system integration and GPU rendering in the native build.
 
 Recorded fixtures must be scrubbed before they're committed: no account name, email, channel
 ID or personal playlist titles.
@@ -291,13 +343,16 @@ CI in the middle of other work. Moving is its own small change, never part of a 
 
 featherplay exists to be light, so these limits hold for every change:
 
-- The release `featherplay.exe` (with the `gpu` feature) is at most 44 MB, and the Linux
-  binary at most 40 MB.
-  `release.yml` fails a release over either.
-- Paused, stopped, minimised or hidden, it uses at most 0.012 % of the machine's CPU, so
-  nothing may run a timer or an animation then (`apps/featherplay/tests/app/paused_idle.rs`).
-  Playing, at most 0.2 %.
-- Private memory while playing stays under 150 MB (`apps/featherplay/tests/app/memory.rs`).
+- The release workflow enforces 44 MB for `featherplay.exe` and 40 MB for the Linux
+  binary on both architectures.
+- Paused, stopped, minimised or hidden, the player should use at most 0.012 % of the
+  machine's CPU. Avoid timers or animations that keep an idle window awake.
+- While playing, the limits are 0.2 % CPU and 150 MiB of private memory. A minimised
+  player must stay within 80 MiB. The Windows x64 probe also checks these limits with
+  the 4K view open and while the hidden player advances through six tracks.
+
+Measure CPU and private memory in the native player. An offscreen run leaves out window
+presentation and real audio output.
 
 ## The website
 
@@ -344,8 +399,7 @@ side's alike, with nothing to register. To start one:
    your tool make it (Poedit: File > New from POT/PO File; GNU gettext: `msginit`).
 2. In its header, set `Language`, the `Plural-Forms` line for your language, and
    `X-Language-Name`, the language's name in itself, as Settings lists it
-   (`"X-Language-Name: Deutsch
-"`).
+   (`"X-Language-Name: Deutsch\n"`).
 3. Translate the strings. Keep the placeholders: `{}` takes the values in order, `{0}` and
    `{1}` by position (you may reorder them), and `{n}` is a plural's count. A `msgctxt` tells
    apart two meanings of the same English word. Leave product names as they are
@@ -358,24 +412,30 @@ language alone (`pt` finds `pt-BR`), but never in another script (`zh-TW` and `z
 don't take `zh-Hans`, nor `zh`, which is Simplified) or the other Portuguese standard
 (`pt-PT`, `pt-AO` and Portugal's other regions don't take `pt-BR` or `pt`, which is
 Brazilian), and English otherwise, or when English comes first.
-Once a language besides English is bundled, Settings > Window shows a Language row:
-"System (…)", naming the language that picks, English, and each language by its name. A pick
-applies on the spot. A string Rust already put on screen (a toast, the thumb buttons'
-tooltips) changes the next time it's shown.
+The Language row in Settings offers System, English and the bundled languages.
+A message already on screen may keep its old text until it appears again.
 
-To test it, build and run featherplay (see Building) with `FEATHERPLAY_LANGUAGE=<lang>`,
-which shows a bundled language (or `en`) for that run, whatever the setting and the system
-say; `FEATHERPLAY_LANGUAGE=qps-ploc` shows the test language in a debug build. `--snapshot`
-renders a page in it without a window:
-`featherplay.exe --snapshot settings --fixtures --theme dark --language <lang> --out settings.png`.
+For a single run, set `FEATHERPLAY_LANGUAGE` to a bundled language tag or `en`. In a
+debug build, `qps-ploc` selects the bracketed test language. For example, in Bash with
+`FEATHERPLAY_HOME` set, check the Settings page without opening a window.
+
+```
+FEATHERPLAY_LANGUAGE=qps-ploc cargo run --locked -p featherplay --features probe -- --page settings --size 1280x800 --settle --snap FILE.png
+```
 
 Then open a pull request with the `.po` file. Partial translations are fine: an untranslated
 string shows in English.
 
-When you add or change a string in the code, mark it (`@tr("…")` in `.slint`, `tr!("…")` or
-`trn!("…" | "…" % n)` in Rust) and run `apps/featherplay/po/update.sh`. It regenerates the
-template and the test language with `slint-tr-extractor`
-(`cargo install slint-tr-extractor --version 1.19.1`) and merges the languages with
-`msgmerge` when GNU gettext is installed; without it, update each `.po` from the template in
-your tool (Poedit: Translation > Update from POT File). The `translations` tests fail while
-the template is out of date, or while a string in `ui/` isn't marked.
+Use `s.tr("Play")` for a literal in a view, `tr!(…)` for interpolation and
+`trn!("…" | "…" % n)` for plurals. If a table passes a label indirectly to
+`s.tr(label)`, mark the literal where it's defined, for example `/* tr */ "Play"`.
+
+```
+bash apps/featherplay/po/update.sh
+bash apps/featherplay/po/update.sh --check
+```
+
+The first command extracts Rust strings with Perl, regenerates the template and test
+language, and merges each translation with GNU gettext's `msgmerge` when installed.
+Otherwise update each translation from the template in your translation tool.
+`--check` compares the two generated files with the sources without writing them.

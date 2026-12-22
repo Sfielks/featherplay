@@ -5,7 +5,7 @@
 #     code with no session bus says so (credentials.rs);
 #   - a notification to the stand-in server, the second replacing the first (notify.rs);
 #   - MPRIS read and driven over the bus (media_controls/tests.rs);
-#   - the browser sign-in's path with every browser installed (Chrome, Chromium, Firefox) on
+#   - the browser sign-in's path with every browser installed (Chrome, Chromium, Firefox, Edge) on
 #     Xvfb: the launch on a temporary profile, a local page's test cookies,
 #     navigator.webdriver false, the wait for the profile's lock, the cookies read from the
 #     profile on disk, the profile removed (common/browsers/live/linux.rs);
@@ -14,7 +14,7 @@
 #     and Deno downloaded from GitHub through a local proxy named by HTTPS_PROXY, checked
 #     against their pins and run (sidecars/tests.rs);
 #   - titles in other scripts draw no .notdef box with the Noto fonts, and do without them
-#     (tests/app/glyph_fallback.rs), so the count isn't vacuous.
+#     (the glyph_fallback probe), so the count isn't vacuous.
 #
 # No Google page and no account anywhere. Needs `session.sh start` first, Xvfb, a browser
 # the sign-in knows and cargo-nextest; builds the test programs if needed.
@@ -70,7 +70,7 @@ run mpris "${platform[@]}" -E 'test(live_mpris)'
 xvfb 98 "$out/xvfb.log"
 [ -n "$XVFB_PID" ] && pids+=("$XVFB_PID")
 browser=""
-for b in google-chrome google-chrome-stable chromium chromium-browser firefox firefox-esr; do
+for b in google-chrome google-chrome-stable chromium chromium-browser firefox firefox-esr microsoft-edge-stable microsoft-edge; do
   if command -v "$b" >/dev/null; then
     browser=$(command -v "$b")
     echo "browser: $browser: $("$b" --version 2>/dev/null)"
@@ -80,8 +80,9 @@ if [ -z "$browser" ]; then
   echo "::notice::live: no browser the sign-in knows on this $(uname -m) runner; browser sign-in not checked"
   echo "skipped: live: browser sign-in (no browser on $(uname -m))" >>"$OUT/summary.txt"
 else
-  # Every one found, one after another.
-  run browser-sign-in "${platform[@]}" -E 'test(live_browser)'
+  # Every one found, then two extra cold starts if Edge is installed. No retry
+  # on failure: a single missed navigation still fails the job.
+  FEATHERPLAY_TEST_REPEAT_EDGE=1 run browser-sign-in "${platform[@]}" -E 'test(live_browser)'
   left=$(find "$FEATHERPLAY_HOME" -maxdepth 3 -iname '*signin*' 2>/dev/null)
   if [ -z "$left" ]; then
     pass "live: no sign-in profile left in the test home"
@@ -119,7 +120,7 @@ fi
 # Titles in other scripts: with the Noto fonts, no .notdef box; with only DejaVu, boxes.
 export FEATHERPLAY_PIXELS=unchecked
 mkdir -p "$out/glyphs-noto"
-FEATHERPLAY_TEST_SHOTS="$out/glyphs-noto" run glyphs-noto -p featherplay --test app \
+FEATHERPLAY_TEST_SHOTS="$out/glyphs-noto" run glyphs-noto -p featherplay --features probe \
   -E 'test(glyph_fallback)'
 mkdir -p "$out/glyphs-dejavu-only" "$RIG/fontconfig-cache"
 cat >"$RIG/fonts-dejavu-only.conf" <<EOF
@@ -133,7 +134,7 @@ EOF
 say "glyphs without the Noto fonts"
 if (cd "$repo" && FONTCONFIG_FILE="$RIG/fonts-dejavu-only.conf" \
   FEATHERPLAY_TEST_SHOTS="$out/glyphs-dejavu-only" \
-  cargo nextest run --no-fail-fast --no-capture -p featherplay --test app -E 'test(glyph_fallback)') \
+  cargo nextest run --no-fail-fast --no-capture -p featherplay --features probe -E 'test(glyph_fallback)') \
   >"$out/glyphs-dejavu-only.log" 2>&1; then
   echo "::error::live: with only DejaVu the glyph test still passed: it can't see boxes"
   echo "FAIL: live: glyph test control" >>"$OUT/summary.txt"

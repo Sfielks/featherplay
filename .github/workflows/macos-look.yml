@@ -1,7 +1,7 @@
 name: macOS look
 
 # For maintainers without a Mac: builds featherplay on a macOS runner, draws the main pages
-# offscreen with `--snapshot --fixtures` (dark and light, at the house style's widths and once
+# offscreen with the probe (dark and light, at the house style's widths and once
 # at Retina scale), then starts the real app for a few seconds and captures the runner's
 # screen. Everything is uploaded as the run's `macos-look` artifact. Nothing here signs in.
 #
@@ -46,8 +46,8 @@ jobs:
         with:
           save-if: false
 
-      - name: Build
-        run: cargo build --release -p featherplay
+      - name: Build the offscreen probe
+        run: cargo build --release --locked -p featherplay --features probe
 
       - name: Pages
         shell: bash
@@ -59,21 +59,33 @@ jobs:
           pages="home now-playing now-playing-lyrics-full library album artist search settings
                  mini-player quick-search desktop-lyrics"
           failed=0
+          snapshot() {
+            local size=$1 destination=$2
+            shift 2
+            if ! "$exe" --page "$page" --theme "$theme" --size "$size" "$@" --settle --snap "$destination" ||
+               [ ! -s "$destination" ]; then
+              echo "::warning::Failed to render $destination"
+              failed=1
+            fi
+          }
           for page in $pages; do
             for theme in dark light; do
               for size in 1100x760 1568x980 2560x1440; do
-                "$exe" --snapshot "$page" --fixtures --theme "$theme" --size "$size" \
-                  --out "$out/$page-$theme-$size.png" || { echo "::warning::$page $theme $size failed"; failed=1; }
+                snapshot "$size" "$out/$page-$theme-$size.png"
               done
-              "$exe" --snapshot "$page" --fixtures --theme "$theme" --size 1280x800 --scale 2 \
-                --out "$out/$page-$theme-1280x800@2x.png" || { echo "::warning::$page $theme @2x failed"; failed=1; }
+              snapshot 1280x800 "$out/$page-$theme-1280x800@2x.png" --scale 2
             done
           done
           ls "$out" | wc -l
           exit $failed
 
-      - name: The app itself
+      - name: Build the native window
+        id: desktop
         if: ${{ !cancelled() }}
+        run: cargo build --release --locked -p featherplay
+
+      - name: The app itself
+        if: ${{ !cancelled() && steps.desktop.outcome == 'success' }}
         continue-on-error: true
         shell: bash
         run: |

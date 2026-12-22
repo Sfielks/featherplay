@@ -188,18 +188,18 @@ pub fn unregister(reg: &Registration) -> Result<(), String> {
     }
 }
 
-/// COM on this thread for the shell link calls, released on drop. A thread already in
-/// the other apartment keeps it (ShellLink works in either).
-struct Com(bool);
+/// COM on this thread for shell links and taskbar buttons. Both work in
+/// either apartment. The guard must drop on the thread that created it.
+pub(super) struct Com(bool, std::marker::PhantomData<*mut ()>);
 
 impl Com {
-    fn init() -> Result<Com, String> {
+    pub(super) fn init() -> Result<Com, String> {
         // SAFETY: paired with CoUninitialize in Drop when it succeeded.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if hr.is_ok() {
-            Ok(Com(true))
+            Ok(Com(true, std::marker::PhantomData))
         } else if hr == RPC_E_CHANGED_MODE {
-            Ok(Com(false))
+            Ok(Com(false, std::marker::PhantomData))
         } else {
             Err(format!("COM: {}", hr.message()))
         }

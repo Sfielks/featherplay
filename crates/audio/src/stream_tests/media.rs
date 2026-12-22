@@ -4,31 +4,26 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::{env, env_with_read_timeout, fixture, local, serve, src};
+use super::{Env, env, env_with_read_timeout, fixture, local, serve, src};
 use crate::decoder::Decoder;
 use crate::head;
 
 /// Decodes to the end; returns the seconds of audio.
 fn drain(dec: &mut Decoder) -> f64 {
     let per_s = dec.sample_rate().get() as f64 * dec.channels().get() as f64;
-    let mut n = 0u64;
-    while dec.next().is_some() {
-        n += 1;
-    }
-    n as f64 / per_s
+    dec.by_ref().count() as f64 / per_s
 }
 
-#[test]
-fn first_audio_long_before_the_download_ends() {
-    let data = fixture("tone-10s-frag.m4a");
+/// At 16 KiB/s the MP4 would take ~5 s to download and the WebM ~9 s.
+#[track_caller]
+pub(super) fn first_audio(env: &Env, name: &str, mime: &str) -> Decoder {
+    let data = fixture(name);
     let len = data.len() as u64;
-    // ~84 KB at 16 KB/s: the whole file takes ~5 s.
     let server = serve(data, 16 << 10, Duration::ZERO);
-    let env = env();
     let t = Instant::now();
     let (media, n, _) = env.open(&server.url);
     assert_eq!(n, len);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = Decoder::open(media, n, mime).expect("decoder");
     dec.next().expect("a first sample");
     let first = t.elapsed();
     let sent = server.log.sent.load(Ordering::SeqCst);
@@ -40,6 +35,13 @@ fn first_audio_long_before_the_download_ends() {
         sent < len / 3,
         "{sent} of {len} bytes sent before the first sample"
     );
+    dec
+}
+
+#[test]
+fn first_audio_long_before_the_download_ends() {
+    let env = env();
+    let mut dec = first_audio(&env, "tone-10s-frag.m4a", "audio/mp4");
     let secs = drain(&mut dec);
     assert!((secs - 10.0).abs() < 0.1, "{secs} s decoded");
 }
@@ -83,8 +85,7 @@ fn seek_back_and_past_the_end() {
     let data = fixture("tone-10s-frag.m4a");
     let server = serve(data, 1 << 20, Duration::ZERO);
     let env = env();
-    let (media, n, _) = env.open(&server.url);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = env.decoder(&server.url, "audio/mp4");
     dec.try_seek(Duration::from_secs(6)).expect("seek");
     dec.next().unwrap();
     dec.try_seek(Duration::from_millis(2250))
@@ -105,8 +106,7 @@ fn seek_back_and_past_the_end() {
 #[test]
 fn unfragmented_local_file_plays_and_seeks() {
     let env = env();
-    let (media, n, _) = env.open(&local("tone-10s.m4a").url);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = env.decoder(&local("tone-10s.m4a").url, "audio/mp4");
     dec.try_seek(Duration::from_secs(9)).expect("seek");
     let left = drain(&mut dec);
     assert!(
@@ -122,8 +122,7 @@ fn unfragmented_local_file_plays_and_seeks() {
 #[test]
 fn mono_aac_plays_as_mono_at_its_length() {
     let env = env();
-    let (media, n, _) = env.open(&local("tone-3s-mono.m4a").url);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = env.decoder(&local("tone-3s-mono.m4a").url, "audio/mp4");
     assert_eq!(dec.channels().get(), 1);
     assert_eq!(dec.sample_rate().get(), 44_100);
     let length = drain(&mut dec);
@@ -133,8 +132,7 @@ fn mono_aac_plays_as_mono_at_its_length() {
 #[test]
 fn a_fetched_head_starts_without_the_network() {
     let data = fixture("tone-10s-frag.m4a");
-    // Every request takes 2 s to answer.
-    let server = serve(data, 1 << 20, Duration::from_secs(2));
+    let server = serve(data, 1 << 20, Duration::ZERO);
     let env = env();
     head::prefetch(
         &env.heads,
@@ -149,17 +147,17 @@ fn a_fetched_head_starts_without_the_network() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let t = Instant::now();
-    let (media, n, _) = env.open(&server.url);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = env.decoder(&server.url, "audio/mp4");
     dec.next().expect("a first sample");
     let first = t.elapsed();
     assert!(
         first < Duration::from_millis(300),
         "first sample after {first:?}"
     );
-    // The whole fixture fits in the head; it plays to the end.
+    // The whole fixture fits in the head. No other request should be needed.
     let secs = drain(&mut dec);
     assert!((secs - 10.0).abs() < 0.1, "{secs} s decoded");
+    assert_eq!(*server.log.starts.lock().unwrap(), [0], "only the prefetch");
 }
 
 #[test]
@@ -168,8 +166,7 @@ fn a_server_that_ignores_range_still_plays() {
     let server = serve(data, 1 << 20, Duration::ZERO);
     server.log.whole.store(true, Ordering::SeqCst);
     let env = env();
-    let (media, n, _) = env.open(&server.url);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = env.decoder(&server.url, "audio/mp4");
     let secs = drain(&mut dec);
     assert!((secs - 10.0).abs() < 0.1, "{secs} s decoded");
 }
@@ -181,27 +178,27 @@ fn a_short_gate_is_waited_out() {
     // Refused twice, as a URL is just before its `available_at`.
     server.log.refuse.store(2, Ordering::SeqCst);
     let env = env();
-    let (media, n, _) = env.open(&server.url);
-    let mut dec = Decoder::open(media, n, "audio/mp4").expect("decoder");
+    let mut dec = env.decoder(&server.url, "audio/mp4");
     assert!(dec.next().is_some());
 }
 
-/// The embedded player's URLs have no ad gate: a 403 on their first request is final, so
-/// the app resolves again at once. Waiting 1.75 s first never helped (3 of 3, 2026-11-05).
+/// Neither client uses an ad gate. A 403 must reach the app on the first attempt.
 #[test]
 fn a_refused_url_without_an_ad_gate_fails_at_once() {
-    let server = serve(fixture("tone-10s-frag.m4a"), 1 << 20, Duration::ZERO);
-    server.log.refuse.store(2, Ordering::SeqCst);
     let env = env();
-    let url = format!("{}?c=WEB_EMBEDDED_PLAYER&n=x", server.url);
-    let opened = env.rt.block_on(crate::http::open(&env.client, &url, None));
-    let err = opened.expect_err("refused");
-    assert!(err.starts_with("HTTP 403"), "{err}");
-    assert_eq!(
-        server.log.refuse.load(Ordering::SeqCst),
-        1,
-        "one request, not tried again"
-    );
+    for query in ["c=WEB_EMBEDDED_PLAYER&n=x", "n=x&c=VISIONOS"] {
+        let server = serve(vec![42], 1 << 20, Duration::ZERO);
+        server.log.refuse.store(2, Ordering::SeqCst);
+        let url = format!("{}?{query}", server.url);
+        let opened = env.rt.block_on(crate::http::open(&env.client, &url, None));
+        let err = opened.expect_err("refused");
+        assert!(err.starts_with("HTTP 403"), "{query}: {err}");
+        assert_eq!(
+            server.log.refuse.load(Ordering::SeqCst),
+            1,
+            "{query} retried"
+        );
+    }
 }
 
 /// Read timeout for the stall tests: short, so they take seconds.
@@ -226,6 +223,27 @@ fn decode_with_short_timeout(
         let _ = tx.send((secs, error.lock().unwrap().take()));
     });
     rx.recv_timeout(limit)
+}
+
+#[test]
+fn repeated_empty_ranges_fail_after_the_normal_retry_budget() {
+    use std::io::Read;
+
+    let server = serve(vec![42], 1 << 20, Duration::ZERO);
+    let attempts = 1 + crate::http::RETRY_DELAYS.len();
+    // A buggy downloader would spin through the extra reply and get the real byte.
+    server
+        .log
+        .empty
+        .store(attempts as u32 + 1, Ordering::SeqCst);
+    let env = env();
+    let (mut media, _, error) = env.open(&server.url);
+    assert!(media.read_exact(&mut [0]).is_err());
+    assert_eq!(
+        error.lock().unwrap().as_deref(),
+        Some("empty stream response at byte 0")
+    );
+    assert_eq!(server.log.starts.lock().unwrap().len(), attempts);
 }
 
 #[test]
@@ -258,41 +276,96 @@ fn batches_hold_the_same_samples_as_reads_one_at_a_time() {
         ("tone-10s.webm", super::webm::WEBM),
     ] {
         let url = local(name).url;
-        let open = || {
-            let (media, n, _) = env.open(&url);
-            Decoder::open(media, n, mime).expect("decoder")
-        };
+        let open = || env.decoder(&url, mime);
         for seek in [None, Some(Duration::from_millis(3_300))] {
             let (mut one, mut batched) = (open(), open());
             if let Some(to) = seek {
                 one.try_seek(to).expect("seek");
                 batched.try_seek(to).expect("seek");
             }
-            let singly: Vec<u32> = one.by_ref().map(f32::to_bits).collect();
-            let mut all = Vec::new();
             let mut batch = Vec::new();
+            let mut count = 0;
             loop {
                 batch.clear();
                 let more = batched.fill(&mut batch, 4096);
-                all.extend(batch.iter().map(|s| s.to_bits()));
+                assert_eq!(more, batch.len() == 4096, "{name} from {seek:?}");
+                for &sample in &batch {
+                    assert_eq!(
+                        one.next().map(f32::to_bits),
+                        Some(sample.to_bits()),
+                        "{name} from {seek:?} at sample {count}"
+                    );
+                    count += 1;
+                }
                 if !more {
                     break;
                 }
             }
-            assert!(!singly.is_empty(), "{name}");
-            assert!(singly == all, "{name} from {seek:?}: the batches differ");
+            assert!(count > 0, "{name}");
+            assert_eq!(one.next(), None, "{name} from {seek:?} ended early");
         }
     }
+}
+
+#[test]
+fn a_stopped_decoder_drops_its_last_engine_sender() {
+    use crate::{
+        engine::{AudioRuntime, Msg},
+        voice,
+    };
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+
+    let env = env();
+    let start = |src| {
+        let (tx, rx) = channel();
+        let fetch = voice::Fetch {
+            rt: AudioRuntime::Borrowed(env.rt.handle().clone()),
+            client: env.client.clone(),
+            tmp_dir: env.tmp.clone(),
+            heads: env.heads.clone(),
+        };
+        let v = voice::spawn(1, src, fetch, voice::Controls::new().into(), tx, true, None);
+        (v, rx)
+    };
+    let limit = Duration::from_secs(5);
+    let (v, rx) = start(local("tone-10s.m4a"));
+    assert!(matches!(
+        rx.recv_timeout(limit),
+        Ok(Msg::Ready { voice: 1 })
+    ));
+    v.stop();
+    assert!(
+        matches!(rx.recv_timeout(limit), Err(RecvTimeoutError::Disconnected)),
+        "after Ready"
+    );
+
+    // The first HTTP request has connected but no headers have arrived.
+    // Stop should close the voice without waiting for any network timeout.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (v, rx) = start(src(&format!(
+        "http://{}/track.m4a",
+        listener.local_addr().unwrap()
+    )));
+    let (tx, accepted) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(listener.accept().unwrap());
+    });
+    let _peer = accepted.recv_timeout(limit).unwrap();
+    v.stop();
+    assert!(
+        matches!(rx.recv_timeout(limit), Err(RecvTimeoutError::Disconnected)),
+        "before headers"
+    );
 }
 
 /// A decoder thread that panics fails its voice as an error does, so the app moves on
 /// instead of waiting on a voice loading for good.
 #[test]
 fn a_panicking_decoder_fails_the_track() {
-    let server = serve(fixture("tone-10s-frag.m4a"), 1 << 20, Duration::ZERO);
     let engine = crate::AudioEngine::new_null(super::engine_tmp());
     let events = engine.events();
-    engine.load(src(&format!("{}#panic", server.url)), Duration::ZERO);
+    // The test panic fires before the decoder opens the stream.
+    engine.load(src("file:///track.m4a#panic"), Duration::ZERO);
     engine.play();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

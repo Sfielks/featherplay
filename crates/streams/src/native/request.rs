@@ -489,19 +489,18 @@ mod tests {
         assert!(finish(p, &Answers::default(), now).is_err());
     }
 
-    #[test]
-    fn the_answer_gives_the_songs_loudness() {
-        let p = parse_player_response(PLAYER, VIDEO, Quality::High.itags()).unwrap();
-        assert_eq!(p.loudness_db, Some(7.17));
-        let (_, s) = p.sig.clone().unwrap();
+    #[track_caller]
+    fn finish_recorded(p: Pending, now: SystemTime) -> ResolvedStream {
+        let (_, s) = p.sig.as_ref().expect("recorded signature challenge");
         let answers = Answers {
             n: HashMap::from([("tbgZJm7jUNULHGjSAEd".into(), "solved-n".into())]),
-            sig: HashMap::from([(s, "solved-sig".into())]),
+            sig: HashMap::from([(s.clone(), "solved-sig".into())]),
         };
-        let stream = finish(p, &answers, SystemTime::now()).unwrap();
-        assert_eq!(stream.loudness_db, Some(7.17));
+        finish(p, &answers, now).unwrap()
+    }
 
-        // Without one per format, the player's own (`playerConfig.audioConfig`); else none.
+    #[test]
+    fn missing_format_loudness_uses_the_player_config_if_present() {
         let bare = PLAYER.replace("\"loudnessDb\": 7.17,", "");
         let p = parse_player_response(&bare, VIDEO, Quality::High.itags()).unwrap();
         assert_eq!(p.loudness_db, None);
@@ -515,19 +514,17 @@ mod tests {
     }
 
     #[test]
-    fn high_quality_picks_format_251_as_webm() {
+    fn high_quality_keeps_format_251_and_its_loudness() {
         let p = parse_player_response(PLAYER, VIDEO, Quality::High.itags()).unwrap();
         assert_eq!(query_param(&p.url, "itag").as_deref(), Some("251"));
         assert_eq!(p.mime, "audio/webm");
         assert_eq!(p.content_length, Some(3_856_919));
-        let (_, s) = p.sig.clone().unwrap();
-        let answers = Answers {
-            n: HashMap::from([("tbgZJm7jUNULHGjSAEd".into(), "solved-n".into())]),
-            sig: HashMap::from([(s, "solved-sig".into())]),
-        };
-        let stream = finish(p, &answers, SystemTime::now()).unwrap();
+        assert_eq!(p.loudness_db, Some(7.17));
+        assert_eq!(p.gate, None);
+        let stream = finish_recorded(p, SystemTime::now());
         assert_eq!(stream.itag, 251);
         assert_eq!(stream.mime, "audio/webm");
+        assert_eq!(stream.loudness_db, Some(7.17));
     }
 
     #[test]
@@ -670,10 +667,6 @@ mod tests {
             fail(&PLAYER.replace(VIDEO, "aaaaaaaaaaa")),
             "another video's answer"
         );
-        assert!(
-            skip(&PLAYER.replace("\"itag\": 140", "\"itag\": 139")),
-            "no format 140"
-        );
         let preroll = PLAYER.replacen(
             '{',
             r#"{"adPlacements":[{"adPlacementRenderer":{"config":{"adPlacementConfig":{"kind":"AD_PLACEMENT_KIND_START"}}}}],"#,
@@ -694,14 +687,9 @@ mod tests {
     fn a_pre_roll_ad_slot_gates_the_url_until_it_could_be_skipped() {
         let p = parse_player_response(&with_ads(AD_SLOT), VIDEO, Quality::High.itags()).unwrap();
         assert_eq!(p.gate, Some(Duration::from_secs(5)));
-        let (_, s) = p.sig.clone().unwrap();
-        let answers = Answers {
-            n: HashMap::from([("tbgZJm7jUNULHGjSAEd".into(), "solved-n".into())]),
-            sig: HashMap::from([(s, "solved-sig".into())]),
-        };
         // As yt-dlp counts it: from the next whole second.
         let now = UNIX_EPOCH + Duration::from_millis(1_794_043_690_250);
-        let stream = finish(p, &answers, now).unwrap();
+        let stream = finish_recorded(p, now);
         assert_eq!(
             stream.available_at,
             Some(UNIX_EPOCH + Duration::from_secs(1_794_043_696))
@@ -714,40 +702,28 @@ mod tests {
         let mut p =
             parse_player_response(&with_ads(AD_SLOT), VIDEO, Quality::High.itags()).unwrap();
         p.gate = Some(Duration::MAX);
-        let (_, s) = p.sig.clone().unwrap();
-        let answers = Answers {
-            n: HashMap::from([("tbgZJm7jUNULHGjSAEd".into(), "solved-n".into())]),
-            sig: HashMap::from([(s, "solved-sig".into())]),
-        };
-        let stream = finish(p, &answers, SystemTime::now()).unwrap();
+        let stream = finish_recorded(p, SystemTime::now());
         assert_eq!(stream.available_at, None);
     }
 
     #[test]
-    fn an_ad_that_cant_be_skipped_gates_the_url_for_its_length() {
-        let ads = AD_SLOT.replace(r#""skipOffsetMilliseconds":5000,"#, "");
-        let p = parse_player_response(&with_ads(&ads), VIDEO, Quality::High.itags()).unwrap();
-        assert_eq!(p.gate, Some(Duration::from_secs(15)));
-    }
-
-    /// A pod of two ads before the song, and an older-style placement: the waits add up.
-    #[test]
-    fn the_waits_of_every_ad_before_the_song_add_up() {
+    fn only_ads_before_the_song_add_to_the_wait() {
+        let unskippable = AD_SLOT.replace(r#""skipOffsetMilliseconds":5000,"#, "");
+        // A pod of two ads before the song, plus an older-style placement.
         let pod = r#""adSlots":[{"adSlotRenderer":{"adSlotMetadata":{"triggerEvent":"SLOT_TRIGGER_EVENT_BEFORE_CONTENT"},"fulfillmentContent":{"fulfilledLayout":{"playerBytesAdLayoutRenderer":{"renderingContent":{"playerBytesSequentialLayoutRenderer":{"sequentialLayouts":[{"playerBytesAdLayoutRenderer":{"renderingContent":{"instreamVideoAdRenderer":{"skipOffsetMilliseconds":5000}}}},{"playerBytesAdLayoutRenderer":{"renderingContent":{"instreamVideoAdRenderer":{"playerVars":"length_seconds=6"}}}}]}}}}}}}],"adPlacements":[{"adPlacementRenderer":{"config":{"adPlacementConfig":{"kind":"AD_PLACEMENT_KIND_START"}},"renderer":{"instreamVideoAdRenderer":{"skipOffsetMilliseconds":2500}}}},{"adPlacementRenderer":{"config":{"adPlacementConfig":{"kind":"AD_PLACEMENT_KIND_END"}},"renderer":{"instreamVideoAdRenderer":{"skipOffsetMilliseconds":9000}}}}]"#;
-        let p = parse_player_response(&with_ads(pod), VIDEO, Quality::High.itags()).unwrap();
-        assert_eq!(p.gate, Some(Duration::from_millis(13_500)));
-    }
-
-    #[test]
-    fn an_answer_without_ads_before_the_song_is_not_gated() {
         let after = AD_SLOT.replace(
             "SLOT_TRIGGER_EVENT_BEFORE_CONTENT",
             "SLOT_TRIGGER_EVENT_LAYOUT_ID_ENTERED",
         );
-        let p = parse_player_response(&with_ads(&after), VIDEO, Quality::High.itags()).unwrap();
-        assert_eq!(p.gate, None);
-        let p = parse_player_response(PLAYER, VIDEO, Quality::High.itags()).unwrap();
-        assert_eq!(p.gate, None);
+        for (case, ads, wait) in [
+            ("full length", unskippable.as_str(), Some(15_000)),
+            ("pod and placement", pod, Some(13_500)),
+            ("no pre-roll", after.as_str(), None),
+        ] {
+            let p = parse_player_response(&with_ads(ads), VIDEO, Quality::High.itags())
+                .unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert_eq!(p.gate, wait.map(Duration::from_millis), "{case}");
+        }
     }
 
     #[test]

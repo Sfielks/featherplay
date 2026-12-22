@@ -19,8 +19,7 @@ accepted = [
   "MIT-0",
   "bzip2-1.0.6",
   "CDLA-Permissive-2.0",
-  # Slint ships no file for its licence; THIRD_PARTY.md links it (see notices.md).
-  "LicenseRef-Slint-Royalty-free-2.0",
+  "OFL-1.1",
 ]
 targets = [
   "x86_64-pc-windows-msvc",
@@ -59,11 +58,3 @@ license = "ISC AND (Apache-2.0 OR ISC)"
 path = "LICENSE"
 license = "ISC"
 checksum = "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"
-
-# Linux only: cargo-about doesn't recognise its LICENSE.txt (MIT, with the author's copyright).
-[wayland-protocols-plasma.clarify]
-license = "MIT"
-
-[[wayland-protocols-plasma.clarify.files]]
-path = "LICENSE.txt"
-checksum = "1cb6f4dee8c649f175736380495f0af0c753c87f22d50931692968bb24bf2161"

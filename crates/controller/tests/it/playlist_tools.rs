@@ -189,6 +189,64 @@ fn fixtures() -> Source {
     Source::Fixtures(Arc::new(Fixtures::load().expect("fixtures")))
 }
 
+#[tokio::test]
+async fn a_failed_radio_tells_the_listener_and_keeps_the_queue() {
+    let mut h = Harness::start("radio-failed", Source::Unreachable, None).await;
+    h.catalog.replace_queue();
+    let playing = h.catalog.play_id();
+    h.actions
+        .send(Action::Play {
+            tracks: vec![track("old", "Now")],
+            start: 0,
+            radio: false,
+        })
+        .unwrap();
+    h.actions
+        .send(Action::radio(&h.catalog, TrackId("new".into())))
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(3), async {
+        let mut current = None;
+        loop {
+            match h.events.recv().await.expect("events open") {
+                UiEvent::Player(s) => current = s.current.map(|t| t.id.0),
+                UiEvent::ToastError(message) => break (current, message),
+                _ => {}
+            }
+        }
+    })
+    .await;
+    let still_playing = h.catalog.play_id();
+    h.quit().await;
+    assert_eq!(
+        still_playing, playing,
+        "the playlist must keep receiving pages"
+    );
+    let (current, message) = result.expect("a failed radio must not fail silently");
+    assert_eq!(current.as_deref(), Some("old"));
+    assert!(message.contains("radio"), "{message}");
+}
+
+#[tokio::test]
+async fn starting_radio_retires_the_previous_playlists_stream() {
+    let mut h = Harness::start("radio-start", fixtures(), None).await;
+    h.catalog.replace_queue();
+    let playing = h.catalog.play_id();
+    let action = Action::radio(&h.catalog, TrackId("seed".into()));
+    assert_eq!(h.catalog.play_id(), playing, "radio is still pending");
+    h.actions.send(action).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(event) = h.events.recv().await {
+            if matches!(event, UiEvent::Player(s) if s.radio && s.current.is_some()) {
+                return h.catalog.play_id();
+            }
+        }
+        panic!("events closed before radio started");
+    })
+    .await;
+    h.quit().await;
+    assert_ne!(result.expect("radio starts"), playing);
+}
+
 fn pending(id: u64, count: usize) -> PlaylistEvent {
     PlaylistEvent::PendingRemoval(Some(PendingRemovalState {
         id,

@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -11,6 +11,72 @@ static WRITES: AtomicU64 = AtomicU64::new(0);
 /// a rename over the target. Creates the parent directory if needed. Two writes at once both
 /// succeed; which lands last is the callers' to order.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    stage(path, |file| file.write_all(bytes))?.commit()
+}
+
+/// A malformed cache file should cost at most its read budget, even if it
+/// grows between the length check and the read. Callers treat an error as a miss.
+pub fn read_cache(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let len = usize::try_from(file.metadata()?.len()).map_err(|_| io::ErrorKind::InvalidData)?;
+    if len > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len.saturating_add(1))
+        .map_err(io::Error::other)?;
+    file.take((limit as u64).saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
+/// Stage a list with bounded buffering. The caller can still withdraw a
+/// login's permission to publish while serialization or disk sync is running.
+pub(crate) fn stage_json<'a>(
+    path: &'a Path,
+    value: &impl serde::Serialize,
+    limit: Option<usize>,
+) -> io::Result<Staged<'a>> {
+    stage(path, |file| {
+        let mut writer = BufWriter::with_capacity(64 * 1024, file);
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+        if let Some(max) = limit
+            && writer.get_ref().metadata()?.len() > max as u64
+        {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        Ok(())
+    })
+}
+
+pub(crate) struct Staged<'a> {
+    path: &'a Path,
+    tmp: PathBuf,
+    committed: bool,
+}
+
+impl Staged<'_> {
+    pub fn commit(mut self) -> io::Result<()> {
+        fs::rename(&self.tmp, self.path)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+fn stage(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<Staged<'_>> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
@@ -18,25 +84,33 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    let mut tmp_name = name.to_os_string();
-    tmp_name.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
-    let tmp = dir.join(tmp_name);
-
-    let result = (|| {
-        let mut f = File::create(&tmp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result
+    let (staged, file) = loop {
+        let mut tmp_name = name.to_os_string();
+        tmp_name.push(format!(
+            ".{}-{}.tmp",
+            std::process::id(),
+            WRITES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let tmp = dir.join(tmp_name);
+        match File::create_new(&tmp) {
+            Ok(file) => {
+                break (
+                    Staged {
+                        path,
+                        tmp,
+                        committed: false,
+                    },
+                    file,
+                );
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let mut file = file;
+    write(&mut file)?;
+    file.sync_all()?;
+    Ok(staged)
 }
 
 /// Reads the file at `path` for a loader that falls back to defaults, with `parse`. `None`
@@ -47,7 +121,16 @@ pub fn read_or_set_aside<T>(
     path: &Path,
     parse: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Option<T> {
-    let why = match fs::read(path) {
+    parse_or_set_aside(path, fs::read(path), parse)
+}
+
+/// Keep the same recovery policy for files read through a size limit.
+pub(crate) fn parse_or_set_aside<T>(
+    path: &Path,
+    bytes: io::Result<Vec<u8>>,
+    parse: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Option<T> {
+    let why = match bytes {
         Ok(bytes) => match parse(&bytes) {
             Ok(value) => return Some(value),
             Err(why) => why,

@@ -8,10 +8,10 @@ use featherplay_store::{
     Accent, AccentColour, Backdrop, BarVisualizer, CardSize, CloseAction, ColourTheme,
     DesktopLyrics, DiscordOptions, Equalizer, Hotkeys, Loudness, LyricsSize, ReduceMotion,
     Renderer, SecretKey, Settings, SkipSilence, StreamingQuality, ThemeMode, WindowPlace,
-    delete_secret, get_secret, set_secret,
+    delete_secret, set_secret,
 };
 
-use super::start_presence;
+use super::{Service, start_presence};
 use crate::controller::{
     Controller, UiEvent, compressor, equalizer_bands, skip_silences, stream_quality,
 };
@@ -293,39 +293,16 @@ impl Change {
 impl Controller {
     pub(super) fn change(&mut self, change: Change) {
         log!("setting {}", describe(&change));
-        if let Change::Proxy(ref raw) = change {
-            let outcome = apply_proxy_change_with(
-                &mut self.settings,
-                raw,
-                || get_secret(SecretKey::ProxyAuth),
-                |auth| set_secret(SecretKey::ProxyAuth, auth).map_err(|e| e.to_string()),
-                || delete_secret(SecretKey::ProxyAuth).map_err(|e| e.to_string()),
-            );
-            if outcome.save_settings {
-                self.save_settings();
+        match &change {
+            Change::Proxy(raw) => {
+                let edit = apply_proxy_change(&mut self.settings, raw);
+                return self.proxy_changed(edit);
             }
-            if let Some(err) = outcome.toast_error {
-                (self.ui.events)(UiEvent::ToastError(err));
+            Change::ProxyAuth(auth) => {
+                let edit = apply_proxy_auth_change(&mut self.settings, auth.as_ref());
+                return self.proxy_changed(edit);
             }
-            if outcome.route_changed {
-                self.route_changed();
-            }
-            return;
-        }
-        if let Change::ProxyAuth(ref auth) = change {
-            let outcome = apply_proxy_auth_change_with(
-                &self.settings,
-                auth.as_ref(),
-                |creds| set_secret(SecretKey::ProxyAuth, creds).map_err(|e| e.to_string()),
-                || delete_secret(SecretKey::ProxyAuth).map_err(|e| e.to_string()),
-            );
-            if let Some(err) = outcome.toast_error {
-                (self.ui.events)(UiEvent::ToastError(err));
-            }
-            if outcome.route_changed {
-                self.route_changed();
-            }
-            return;
+            _ => {}
         }
         change.apply(&mut self.settings);
         self.save_settings();
@@ -344,14 +321,14 @@ impl Controller {
             Change::SkipExplicit(_) => self.apply_filters(),
             // From the next song's end; the decoders start finding where songs end.
             Change::Crossfade(n) => {
-                self.audio.set_crossfade(n > 0);
+                self.audio
+                    .set_crossfade(!self.together.guest_in_room() && n > 0);
                 self.input(Input::SetPrefs(self.playback_prefs()));
             }
             // Heard within ~30 ms. Scrobbling counts the song's time from the next tick;
             // the bar, Discord and the media card follow the new rate.
             Change::PlaybackSpeed(_) => {
-                self.audio
-                    .set_speed(crate::controller::playback_speed(&self.settings));
+                self.audio.set_speed(self.effective_speed());
                 self.input(Input::SetPrefs(self.playback_prefs()));
                 self.push_now_playing();
             }
@@ -372,7 +349,9 @@ impl Controller {
             // From the next silence the decoder reaches.
             // The bar's marks follow at once.
             Change::SkipSilence(m) => {
-                self.audio.set_skip_silences(skip_silences(m));
+                if !self.together.guest_in_room() {
+                    self.audio.set_skip_silences(skip_silences(m));
+                }
                 self.push_marks();
             }
             Change::Sponsorblock(false) => self.segments = None,
@@ -380,9 +359,12 @@ impl Controller {
             Change::KeepPlayingOnOutputDeviceChange(on) => {
                 self.audio.set_keep_playing_on_output_device_change(on)
             }
-            Change::Scrobbling(_) | Change::Scrobble(_) | Change::ListenBrainz(_) => {
-                self.restart_scrobbler()
+            Change::Scrobbling(_) => {
+                self.restart_scrobbler(Service::Lastfm);
+                self.restart_scrobbler(Service::ListenBrainz);
             }
+            Change::Scrobble(_) => self.restart_scrobbler(Service::Lastfm),
+            Change::ListenBrainz(_) => self.restart_scrobbler(Service::ListenBrainz),
             Change::AlternativeTitles(_) | Change::AlternativeArtists(_) => {
                 self.scrobblers.set_options(&self.settings)
             }
@@ -482,166 +464,127 @@ fn describe(c: &Change) -> String {
     }
 }
 
-/// Result of applying a proxy or proxy-credentials change.
-#[derive(Debug, PartialEq, Eq)]
-struct ProxyChangeOutcome {
-    save_settings: bool,
-    route_changed: bool,
-    toast_error: Option<&'static str>,
+/// Every edit selects its route immediately. Only the keyring operation can
+/// wait behind an unlock prompt. At most one more edit is kept while it waits.
+#[derive(Default)]
+pub(crate) struct ProxySaves {
+    worker: super::KeyringWork,
+    result: Option<tokio::sync::oneshot::Receiver<Result<bool, ()>>>,
 }
 
-fn apply_proxy_change_with(
-    settings: &mut Settings,
-    raw: &str,
-    get_auth: impl FnOnce() -> Option<String>,
-    set_auth: impl FnOnce(&str) -> Result<(), String>,
-    delete_auth: impl FnOnce() -> Result<(), String>,
-) -> ProxyChangeOutcome {
-    match featherplay_proxy::split_credentials(raw) {
-        Err(e) => {
-            log!("proxy: rejected invalid proxy setting: {e}");
-            ProxyChangeOutcome {
-                save_settings: false,
-                route_changed: false,
-                toast_error: None,
-            }
+impl ProxySaves {
+    pub(crate) fn pending(&self) -> bool {
+        self.result.is_some()
+    }
+
+    fn submit(&mut self, save: impl FnOnce() -> Result<bool, ()> + Send + 'static) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.result = Some(rx);
+        self.worker.submit(move || {
+            let _ = tx.send(save());
+        });
+    }
+
+    pub(crate) async fn finish(&mut self) -> Result<bool, ()> {
+        let rx = self.result.as_mut().expect("pending proxy save");
+        let result = rx.await.unwrap_or(Err(()));
+        self.result = None;
+        result
+    }
+}
+
+impl Controller {
+    fn proxy_changed(&mut self, edit: Option<ProxyEdit>) {
+        let Some(edit) = edit else { return };
+        if let ProxyEdit::Replace(url) = edit {
+            self.proxy_saves.submit(move || save_proxy(url.as_deref()));
         }
-        Ok(None) => {
-            featherplay_proxy::clear_custom();
-            settings.proxy = String::new();
-            if let Err(e) = delete_auth() {
-                log!("proxy: deleting credentials failed: {e}");
+        self.save_settings();
+        self.route_changed();
+    }
+
+    pub(crate) fn proxy_saved(&mut self, result: Result<bool, ()>) {
+        match result {
+            Ok(true) => {
+                self.settings.use_saved_proxy_auth = true;
+                self.save_settings();
             }
-            ProxyChangeOutcome {
-                save_settings: true,
-                route_changed: true,
-                toast_error: None,
-            }
-        }
-        Ok(Some((clean, Some(auth)))) => {
-            let toast_error = match set_auth(&auth) {
-                Ok(()) => None,
-                Err(e) => {
-                    log!("proxy: saving credentials failed: {e}");
-                    Some(tr!(
-                        "Proxy credentials couldn't be saved to the system credential store; they will only last for this run."
-                    ))
-                }
-            };
-            match featherplay_proxy::combine_credentials(&clean, Some(&auth))
-                .and_then(|combined| featherplay_proxy::set_custom(&combined))
-            {
-                Ok(_) => {
-                    // Never persist `user:pass@` in settings.toml.
-                    settings.proxy = clean;
-                    ProxyChangeOutcome {
-                        save_settings: true,
-                        route_changed: true,
-                        toast_error,
-                    }
-                }
-                Err(e) => {
-                    log!("proxy: rejected invalid proxy setting: {e}");
-                    ProxyChangeOutcome {
-                        save_settings: false,
-                        route_changed: false,
-                        toast_error,
-                    }
-                }
-            }
-        }
-        Ok(Some((clean, None))) => {
-            let auth = if featherplay_proxy::same_host(&settings.proxy, &clean) {
-                get_auth().filter(|a| !a.is_empty())
-            } else {
-                if let Err(e) = delete_auth() {
-                    log!("proxy: deleting credentials failed: {e}");
-                }
-                None
-            };
-            let applied = match featherplay_proxy::combine_credentials(&clean, auth.as_deref()) {
-                Ok(combined) => featherplay_proxy::set_custom(&combined),
-                Err(e) => {
-                    log!("proxy: stored credentials ignored ({e}); using proxy without auth");
-                    featherplay_proxy::set_custom(&clean)
-                }
-            };
-            match applied {
-                Ok(_) => {
-                    settings.proxy = clean;
-                    ProxyChangeOutcome {
-                        save_settings: true,
-                        route_changed: true,
-                        toast_error: None,
-                    }
-                }
-                Err(e) => {
-                    log!("proxy: rejected invalid proxy setting: {e}");
-                    ProxyChangeOutcome {
-                        save_settings: false,
-                        route_changed: false,
-                        toast_error: None,
-                    }
-                }
-            }
+            Ok(false) => {}
+            Err(()) => (self.ui.events)(UiEvent::ToastError(tr!(
+                "Proxy credentials couldn't be saved to the system credential store; they will only last for this run."
+            ))),
         }
     }
 }
 
-fn apply_proxy_auth_change_with(
-    settings: &Settings,
-    auth: Option<&ProxyAuth>,
-    set_auth: impl FnOnce(&str) -> Result<(), String>,
-    delete_auth: impl FnOnce() -> Result<(), String>,
-) -> ProxyChangeOutcome {
+enum ProxyEdit {
+    Preserve,
+    Replace(Option<String>),
+}
+
+fn apply_proxy_change(settings: &mut Settings, raw: &str) -> Option<ProxyEdit> {
+    let (clean, auth) = match featherplay_proxy::split_credentials(raw) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => (String::new(), None),
+        Err(e) => {
+            log!("proxy: rejected invalid proxy setting: {e}");
+            return None;
+        }
+    };
+    if auth.is_none() && featherplay_proxy::same_host(&settings.proxy, &clean) {
+        if let Err(e) = featherplay_proxy::set_custom_preserving_auth(&clean) {
+            log!("proxy: rejected invalid proxy setting: {e}");
+            return None;
+        }
+        settings.proxy = clean;
+        return Some(ProxyEdit::Preserve);
+    }
+    apply_proxy_and_auth(settings, clean, auth.as_deref())
+}
+
+fn apply_proxy_auth_change(settings: &mut Settings, auth: Option<&ProxyAuth>) -> Option<ProxyEdit> {
     let Ok(Some((clean, _))) = featherplay_proxy::split_credentials(&settings.proxy) else {
-        if auth.is_none()
-            && let Err(e) = delete_auth()
-        {
+        return auth.is_none().then(|| {
+            settings.use_saved_proxy_auth = false;
+            ProxyEdit::Replace(None)
+        });
+    };
+    apply_proxy_and_auth(settings, clean, auth.map(ProxyAuth::as_str))
+}
+
+fn apply_proxy_and_auth(
+    settings: &mut Settings,
+    clean: String,
+    auth: Option<&str>,
+) -> Option<ProxyEdit> {
+    let combined = featherplay_proxy::combine_credentials(&clean, auth)
+        .and_then(|url| featherplay_proxy::set_custom(&url).map(|_| url));
+    let combined = match combined {
+        Ok(url) => url,
+        Err(e) => {
+            log!("proxy: rejected invalid proxy setting: {e}");
+            return None;
+        }
+    };
+    // Persist the address without auth until the matching keyring write succeeds.
+    // The full URL belongs only in the keyring, so a failed settings write can't
+    // pair an old address with a different host's password either.
+    settings.proxy = clean;
+    settings.use_saved_proxy_auth = false;
+    Some(ProxyEdit::Replace(auth.map(|_| combined)))
+}
+
+fn save_proxy(url: Option<&str>) -> Result<bool, ()> {
+    if let Some(url) = url {
+        set_secret(SecretKey::ProxyAuth, url).map_err(|e| {
+            log!("proxy: saving credentials failed: {e}");
+        })?;
+        Ok(true)
+    } else {
+        if let Err(e) = delete_secret(SecretKey::ProxyAuth) {
             log!("proxy: deleting credentials failed: {e}");
         }
-        return ProxyChangeOutcome {
-            save_settings: false,
-            route_changed: false,
-            toast_error: None,
-        };
-    };
-    let toast_error = match auth {
-        Some(creds) => match set_auth(creds.as_str()) {
-            Ok(()) => None,
-            Err(e) => {
-                log!("proxy: saving credentials failed: {e}");
-                Some(tr!(
-                    "Proxy credentials couldn't be saved to the system credential store; they will only last for this run."
-                ))
-            }
-        },
-        None => {
-            if let Err(e) = delete_auth() {
-                log!("proxy: deleting credentials failed: {e}");
-            }
-            None
-        }
-    };
-    let applied = match featherplay_proxy::combine_credentials(&clean, auth.map(ProxyAuth::as_str))
-    {
-        Ok(combined) => featherplay_proxy::set_custom(&combined),
-        Err(e) => Err(e),
-    };
-    match applied {
-        Ok(_) => ProxyChangeOutcome {
-            save_settings: false,
-            route_changed: true,
-            toast_error,
-        },
-        Err(e) => {
-            log!("proxy: rejected invalid proxy credentials: {e}");
-            ProxyChangeOutcome {
-                save_settings: false,
-                route_changed: false,
-                toast_error,
-            }
-        }
+        Ok(false)
     }
 }
 
@@ -801,122 +744,136 @@ mod tests {
     }
 
     #[test]
-    fn proxy_change_stores_credentials_only_in_secret_store_never_settings() {
-        use std::cell::RefCell;
-
-        let _lock = crate::controller::startup::PROXY_TEST_LOCK
+    fn proxy_credentials_stay_with_their_host_when_either_save_fails() {
+        use crate::controller::startup::{PROXY_TEST_LOCK, apply_startup_proxy_with};
+        let _lock = PROXY_TEST_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                featherplay_proxy::clear_custom();
-            }
-        }
-        let _reset = Reset;
+        let original = Settings {
+            proxy: "http://first.example:8080".into(),
+            ..Settings::default()
+        };
+        let mut settings = original.clone();
+        let mut stored = "old:dummy".to_owned();
+        let restart = |settings: &mut Settings, saved: &str| {
+            apply_startup_proxy_with(
+                settings,
+                || Some(saved.to_owned()),
+                |_| unreachable!(),
+                |_| unreachable!(),
+            );
+        };
 
-        let mut settings = Settings::default();
-        let store = RefCell::new(None::<String>);
+        // Existing installations can still read bare userinfo from the keyring.
+        restart(&mut settings, &stored);
+        assert_eq!(featherplay_proxy::custom_username().as_deref(), Some("old"));
 
-        // 1. Pasting user:pass@ stores credentials in the secret store and strips settings.proxy.
-        let outcome = apply_proxy_change_with(
-            &mut settings,
-            "http://ada:s3cret@proxy.example:8080",
-            || store.borrow().clone(),
-            |a| {
-                *store.borrow_mut() = Some(a.to_string());
-                Ok(())
-            },
-            || {
-                *store.borrow_mut() = None;
-                Ok(())
-            },
-        );
-        assert_eq!(
-            outcome,
-            ProxyChangeOutcome {
-                save_settings: true,
-                route_changed: true,
-                toast_error: None,
-            }
-        );
-        assert_eq!(settings.proxy, "http://proxy.example:8080");
-        assert_eq!(store.borrow().as_deref(), Some("ada:s3cret"));
-        assert!(featherplay_proxy::custom().unwrap().has_auth());
-
-        // 2. Updating port on the same host preserves stored credentials.
-        let outcome = apply_proxy_change_with(
-            &mut settings,
-            "https://proxy.example:8443",
-            || store.borrow().clone(),
-            |_| panic!("should not overwrite secret"),
-            || panic!("should not delete secret on same host"),
-        );
-        assert!(outcome.save_settings && outcome.route_changed && outcome.toast_error.is_none());
-        assert_eq!(settings.proxy, "https://proxy.example:8443");
-        assert_eq!(store.borrow().as_deref(), Some("ada:s3cret"));
-        assert!(featherplay_proxy::custom().unwrap().has_auth());
-
-        // 3. Updating credentials via ProxyAuth updates the store without touching settings.proxy.
-        let new_auth = ProxyAuth::from_raw_pair("bob", "p:ss@1").unwrap();
-        let outcome = apply_proxy_auth_change_with(
-            &settings,
-            Some(&new_auth),
-            |a| {
-                *store.borrow_mut() = Some(a.to_string());
-                Ok(())
-            },
-            || panic!("should not delete secret"),
-        );
-        assert!(!outcome.save_settings && outcome.route_changed && outcome.toast_error.is_none());
-        assert_eq!(settings.proxy, "https://proxy.example:8443");
-        assert_eq!(store.borrow().as_deref(), Some("bob:p%3Ass%401"));
-        assert_eq!(featherplay_proxy::custom_username().as_deref(), Some("bob"));
-
-        // 4. Switching to a different host clears the old proxy's credentials.
-        let outcome = apply_proxy_change_with(
-            &mut settings,
-            "socks5://127.0.0.1:1080",
-            || store.borrow().clone(),
-            |_| panic!("should not store secret"),
-            || {
-                *store.borrow_mut() = None;
-                Ok(())
-            },
-        );
-        assert!(outcome.save_settings && outcome.route_changed && outcome.toast_error.is_none());
-        assert_eq!(settings.proxy, "socks5://127.0.0.1:1080");
-        assert_eq!(*store.borrow(), None);
+        // A locked keyring leaves the old value in place. Never use it on the new host.
+        assert!(matches!(
+            apply_proxy_change(&mut settings, "http://second.example:8080"),
+            Some(ProxyEdit::Replace(None))
+        ));
+        assert_eq!(settings.proxy, "http://second.example:8080");
+        restart(&mut settings, &stored);
         assert!(!featherplay_proxy::custom().unwrap().has_auth());
 
-        // 5. Store write failure surfaces a clear toast error and still never writes passwords to settings.
-        let outcome = apply_proxy_change_with(
-            &mut settings,
-            "http://ada:topsecret@proxy.example:8080",
-            || None,
-            |_| Err("no keyring running".into()),
-            || Ok(()),
-        );
-        assert!(outcome.save_settings && outcome.route_changed);
-        assert!(outcome.toast_error.is_some());
-        assert_eq!(settings.proxy, "http://proxy.example:8080");
-        assert!(!settings.proxy.contains("topsecret"));
+        // The inverse: a new secret reached the keyring before the address reached disk.
+        let Some(ProxyEdit::Replace(Some(new))) =
+            apply_proxy_change(&mut settings, "http://new:dummy@second.example:8080")
+        else {
+            panic!("missing keyring write")
+        };
+        stored = new;
+        assert_eq!(stored, "http://new:dummy@second.example:8080");
+        assert_eq!(settings.proxy, "http://second.example:8080");
+        assert!(!settings.use_saved_proxy_auth);
+        let mut reloaded = original;
+        restart(&mut reloaded, &stored);
+        assert!(!featherplay_proxy::custom().unwrap().has_auth());
 
-        // 6. Clearing proxy deletes stored credentials and clears active proxy.
-        *store.borrow_mut() = Some("ada:topsecret".into());
-        let outcome = apply_proxy_change_with(
+        settings.use_saved_proxy_auth = true;
+        restart(&mut settings, &stored);
+        assert_eq!(featherplay_proxy::custom_username().as_deref(), Some("new"));
+        assert!(matches!(
+            apply_proxy_change(&mut settings, "https://second.example:8443"),
+            Some(ProxyEdit::Preserve)
+        ));
+        assert!(settings.use_saved_proxy_auth);
+        assert_eq!(featherplay_proxy::custom_username().as_deref(), Some("new"));
+
+        // The replacement works in memory even if the save fails, including
+        // after another port change. The old password stays disabled on disk.
+        let auth = ProxyAuth::from_raw_pair("bob", "p:ss@1").unwrap();
+        let Some(ProxyEdit::Replace(Some(url))) =
+            apply_proxy_auth_change(&mut settings, Some(&auth))
+        else {
+            panic!("missing keyring update")
+        };
+        assert_eq!(url, "https://bob:p%3Ass%401@second.example:8443");
+        assert_eq!(settings.proxy, "https://second.example:8443");
+        assert!(matches!(
+            apply_proxy_change(&mut settings, "https://second.example:8444"),
+            Some(ProxyEdit::Preserve)
+        ));
+        assert_eq!(featherplay_proxy::custom_username().as_deref(), Some("bob"));
+        assert!(!settings.use_saved_proxy_auth);
+
+        settings.use_saved_proxy_auth = true;
+        assert!(matches!(
+            apply_proxy_auth_change(&mut settings, None),
+            Some(ProxyEdit::Replace(None))
+        ));
+        assert!(!settings.use_saved_proxy_auth);
+        apply_startup_proxy_with(
             &mut settings,
-            "",
-            || store.borrow().clone(),
-            |_| Ok(()),
-            || {
-                *store.borrow_mut() = None;
-                Ok(())
-            },
+            || panic!("removed password should not be read"),
+            |_| unreachable!(),
+            |_| unreachable!(),
         );
-        assert!(outcome.save_settings && outcome.route_changed && outcome.toast_error.is_none());
-        assert_eq!(settings.proxy, "");
-        assert_eq!(*store.borrow(), None);
+        assert!(!featherplay_proxy::custom().unwrap().has_auth());
+        assert!(matches!(
+            apply_proxy_change(&mut settings, ""),
+            Some(ProxyEdit::Replace(None))
+        ));
+        assert!(settings.proxy.is_empty());
         assert_eq!(featherplay_proxy::custom(), None);
+    }
+
+    #[tokio::test]
+    async fn a_delayed_proxy_save_cannot_reenable_cleared_credentials() {
+        let mut saves = ProxySaves::default();
+        let (unlock, locked) = std::sync::mpsc::channel();
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        saves.submit(move || {
+            started.send(()).unwrap();
+            locked.recv().unwrap();
+            Ok(true)
+        });
+        waiting.await.unwrap();
+        saves.submit(|| panic!("superseded password"));
+        saves.submit(|| Ok(false));
+        assert!(saves.pending());
+        unlock.send(()).unwrap();
+        assert_eq!(saves.finish().await, Ok(false));
+        assert!(!saves.pending());
+        saves.submit(|| Err(()));
+        assert_eq!(saves.finish().await, Err(()));
+
+        let (unlock, locked) = std::sync::mpsc::channel();
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        saves.submit(move || {
+            started.send(()).unwrap();
+            locked.recv().unwrap();
+            Ok(true)
+        });
+        waiting.await.unwrap();
+        let (cleared, done) = tokio::sync::oneshot::channel();
+        saves.submit(move || {
+            cleared.send(()).unwrap();
+            Ok(false)
+        });
+        drop(saves);
+        unlock.send(()).unwrap();
+        done.await.expect("Clear outlives the controller");
     }
 }

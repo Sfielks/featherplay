@@ -23,9 +23,9 @@ use std::time::{Duration, Instant};
 use featherplay_core::sync::LockExt;
 use rodio::{ChannelCount, SampleRate};
 
+use crate::download::Canceller;
 use crate::dsp::BusControls;
 use crate::glitches::Glitches;
-use crate::media::Cancel;
 use crate::silence::Silences;
 use crate::stretch::{MAX_SPEED, MIN_SPEED, Stretch};
 
@@ -213,7 +213,8 @@ pub(crate) struct VoiceShared {
     started: AtomicBool,
     ended: AtomicBool,
     starved: AtomicBool,
-    cancel: Mutex<Option<Cancel>>,
+    opening_stop: tokio::sync::Notify,
+    cancel: Mutex<Option<Canceller>>,
     /// The voice that follows this one with no gap (`AudioEngine::join_next`): its source
     /// goes on into it at the end. The engine sets it; the audio thread only tries the lock.
     next: Mutex<Option<Arc<VoiceShared>>>,
@@ -269,6 +270,7 @@ impl VoiceShared {
             started: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             starved: AtomicBool::new(false),
+            opening_stop: tokio::sync::Notify::new(),
             cancel: Mutex::new(None),
             next: Mutex::new(None),
             stretch: AtomicPtr::new(std::ptr::null_mut()),
@@ -334,10 +336,15 @@ impl VoiceShared {
     /// decoder blocked on the network), and the decoder thread exits, deleting the temp file.
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        if let Some(cancel) = self.cancel.lock_or_recover().as_ref() {
-            cancel();
+        // Synchronize with the decoder's last stop check before it sleeps. Unlike
+        // a refill, this notification won't be repeated if it misses the waiter.
+        *self.seek.lock_or_recover() = None;
+        self.cv.notify_one();
+        if let Some(cancel) = self.cancel.lock_or_recover().take() {
+            cancel.cancel();
+        } else {
+            self.opening_stop.notify_one();
         }
-        self.cv.notify_all();
     }
 
     /// Ramps the voice in or out over `over` (equal power), from where its gain is now.
@@ -411,6 +418,11 @@ impl VoiceShared {
         &self.stopped
     }
 
+    /// The ring's seek sequence, as seen by the mixer when it reports an end.
+    pub fn seek_seq(&self) -> u64 {
+        self.seek_seq.load(Ordering::Acquire)
+    }
+
     /// The audio source ran to the end and left the mixer (not cleared).
     pub fn has_ended(&self) -> bool {
         self.ended.load(Ordering::SeqCst)
@@ -419,6 +431,12 @@ impl VoiceShared {
     /// The audio source ran to the end and left the mixer; clears the flag.
     pub fn take_ended(&self) -> bool {
         self.ended.swap(false, Ordering::SeqCst)
+    }
+
+    /// The mixer left this voice for a preload that was replaced before the
+    /// engine saw the join. A later seek must attach a fresh source.
+    pub fn mark_ended(&self) {
+        self.ended.store(true, Ordering::SeqCst);
     }
 
     /// The voice to go on into at the end with no gap, or `None` to end there.

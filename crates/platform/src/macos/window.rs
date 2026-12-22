@@ -1,13 +1,12 @@
-//! Window operations on a window's `Handle` (its AppKit `NSView` here). The screens and the
-//! menu bar come from AppKit (`NSScreen`), so the mini player drops from the menu bar icon as
-//! it rises from the tray on Windows: the menu bar is a taskbar at the top (`taskbar`), and
-//! `work_area_at` is the screen less the menu bar and the Dock (`visibleFrame`).
+//! Window operations on a window's `Handle` (its AppKit `NSView` here). AppKit's `NSScreen`
+//! supplies the screen bounds. `taskbar` treats the menu bar as a taskbar at the top and
+//! `work_area_at` excludes the menu bar and the Dock (`visibleFrame`).
 //! `bring_forward` activates the app and makes the window key, since a click on a menu bar
 //! icon doesn't activate the app that owns it. The rest are stubs still: the watches are
 //! made but never fire, and the title bar keeps the system's look
 //! (`supports(Feature::TitleBarColour)` is false).
 //!
-//! Screen coordinates here are the ones winit and tray-icon use: physical pixels (points
+//! Screen coordinates here match tray-icon's physical pixels (points
 //! times the screen's backing scale), from the top-left corner of the primary screen. AppKit
 //! counts points up from the primary screen's bottom-left corner.
 
@@ -165,7 +164,7 @@ pub fn bring_forward(h: Handle) {
         reason = "activate() needs macOS 14; this works on 11 and later"
     )]
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
-    // SAFETY: `h` holds the NSView winit made for a live window of ours, on its thread.
+    // SAFETY: `h` holds the NSView for a live window of ours, on its thread.
     let view: &NSView = unsafe { &*(h.0 as *const NSView) };
     if let Some(window) = view.window() {
         window.makeKeyAndOrderFront(None);
@@ -187,7 +186,7 @@ pub fn foreground() -> Option<Foreground> {
 
 /// A watch on presses anywhere on screen, which never fires here: there's no taskbar of the
 /// app's to press, and a press on another window takes the focus from the mini player, which
-/// closes it (winit's `Focused(false)`).
+/// closes it.
 pub struct PressWatch {
     _none: (),
 }
@@ -282,8 +281,7 @@ fn inside((x, y): (i32, i32), (l, t, r, b): ScreenRect) -> bool {
     x >= l && x < r && y >= t && y < b
 }
 
-/// Not needed here: a window made maximised (winit's attribute) is mapped so by the window
-/// manager or compositor, without showing first.
+/// The window manager handles the initial maximised state.
 pub fn maximise_quietly(_h: Handle, _normal: Option<ScreenRect>) -> Result<(u32, u32), String> {
     Err("made maximised by its attributes on macOS".into())
 }
@@ -312,7 +310,7 @@ pub fn restored_bounds(_h: Handle) -> Option<Restored> {
     None
 }
 
-/// Nothing to do: winit sets whether the window lets clicks through.
+/// Click-through requires no change to the window's opacity on macOS.
 pub fn layered_opaque(_h: Handle) -> Result<(), String> {
     Ok(())
 }

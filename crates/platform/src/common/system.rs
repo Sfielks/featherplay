@@ -13,6 +13,87 @@ pub struct LocalTime {
     pub millis: u16,
 }
 
+/// The system's short clock, independent of the language chosen in the player.
+/// Only for times of day. Positions and elapsed times always count from zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockFormat {
+    H12,
+    H24,
+}
+
+impl ClockFormat {
+    /// Minutes from midnight. A range ending at 24:00 wraps to midnight.
+    pub fn time(self, minutes: u64) -> String {
+        let hour = minutes / 60 % 24;
+        let minute = minutes % 60;
+        match self {
+            Self::H24 => format!("{hour:02}:{minute:02}"),
+            Self::H12 => {
+                let (hour, period) = twelve(hour);
+                format!("{hour}:{minute:02} {period}")
+            }
+        }
+    }
+
+    /// Compact ticks for the hour chart. Keep midnight and noon distinct.
+    pub fn tick(self, hour: u64) -> String {
+        match self {
+            Self::H24 => format!("{hour:02}"),
+            Self::H12 => {
+                let (hour, period) = twelve(hour);
+                format!("{hour}{period}")
+            }
+        }
+    }
+}
+
+fn twelve(hour: u64) -> (u64, &'static str) {
+    (
+        if hour.is_multiple_of(12) {
+            12
+        } else {
+            hour % 12
+        },
+        if hour < 12 { "AM" } else { "PM" },
+    )
+}
+
+/// Windows short time and macOS date patterns quote literal text with apostrophes.
+/// Only the preferred pattern before a semicolon counts.
+#[cfg(any(windows, target_os = "macos", test))]
+pub(crate) fn clock_pattern(pattern: &str) -> ClockFormat {
+    let mut quoted = false;
+    for ch in pattern.chars() {
+        match ch {
+            '\'' => quoted = !quoted,
+            _ if quoted => {}
+            'h' | 'K' => return ClockFormat::H12,
+            'H' | 'k' | ';' => break,
+            _ => {}
+        }
+    }
+    ClockFormat::H24
+}
+
+/// The locale's strftime pattern can use a composite time (%r), a blank-padded
+/// hour (%l), or alternative locale digits (%OI).
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn posix_clock_pattern(pattern: &[u8]) -> ClockFormat {
+    let mut iter = pattern.iter().copied();
+    while let Some(c) = iter.next() {
+        if c != b'%' {
+            continue;
+        }
+        let field = iter.find(|c| !matches!(*c, b'0'..=b'9' | b'-' | b'_' | b'E' | b'O'));
+        match field {
+            Some(b'I' | b'l' | b'r') => return ClockFormat::H12,
+            Some(b'H' | b'k' | b'R' | b'T') => break,
+            _ => {}
+        }
+    }
+    ClockFormat::H24
+}
+
 /// The user's languages as the Linux desktop sets them, most preferred first, as BCP 47 tags
 /// (`pt-BR`), read with `var` from the environment the way gettext reads it: the messages'
 /// locale is the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that's set; when it's `C` or
@@ -80,6 +161,42 @@ pub fn tag_from_posix(name: &str) -> Option<String> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn short_clock_reads_the_hour_field_and_ignores_literals() {
+        use ClockFormat::{H12, H24};
+        assert_eq!(clock_pattern("'hour' HH:mm;h:mm tt"), H24);
+        assert_eq!(clock_pattern("tt h:mm"), H12);
+        assert_eq!(clock_pattern("a K:mm"), H12);
+        assert_eq!(clock_pattern(""), H24);
+        assert_eq!(posix_clock_pattern(b"%%I %H:%M:%S"), H24);
+        assert_eq!(posix_clock_pattern(b"%r"), H12);
+        assert_eq!(posix_clock_pattern(b"%p %OI:%M"), H12);
+        assert_eq!(posix_clock_pattern(b"%-l:%M"), H12);
+    }
+
+    #[test]
+    fn both_clocks_round_trip_every_minute_including_midnight_and_noon() {
+        use ClockFormat::{H12, H24};
+        assert_eq!(H12.tick(0), "12AM");
+        assert_eq!(H12.tick(12), "12PM");
+        assert_eq!(H24.tick(0), "00");
+        for t in 0..=24 * 60 {
+            let time = H12.time(t);
+            let (hm, period) = time.split_once(' ').unwrap();
+            let (h, m) = hm.split_once(':').unwrap();
+            let h = h.parse::<u64>().unwrap();
+            assert!((1..=12).contains(&h));
+            let hour = h % 12
+                + match period {
+                    "AM" => 0,
+                    "PM" => 12,
+                    _ => panic!("{time}"),
+                };
+            assert_eq!(format!("{hour:02}:{m}"), H24.time(t));
+            assert_eq!(hour * 60 + m.parse::<u64>().unwrap(), t % 1440);
+        }
+    }
 
     fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         |name| {

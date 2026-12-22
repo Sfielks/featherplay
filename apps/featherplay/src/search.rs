@@ -1,0 +1,438 @@
+//! Header search. Rune owns composition and selection. The controller paces
+//! suggestions, and only the active catalog may supply or consume their rows.
+
+pub(crate) mod query;
+mod view;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use featherplay_controller::catalog::Source;
+use featherplay_controller::link::{self, Link};
+use featherplay_controller::place::Place;
+use featherplay_controller::suggest::{INTERVAL, Next, PAUSE, Pick, Suggester, pick_of};
+use featherplay_ytm::{QuerySuggestion, SearchSuggestions};
+use rune::{TextEdit, Tx};
+use tokio::task::JoinHandle;
+
+use crate::{Page, State, browse, preferences};
+use query::{Query, classify};
+pub(crate) use view::{field, overlay, search_box};
+
+#[derive(Default)]
+pub(crate) struct Search {
+    edit: TextEdit,
+    source: Option<Arc<Source>>,
+    // Only submitted queries in this session. Never persist them or record links.
+    recent: Vec<String>,
+    suggester: Suggester,
+    shown_for: String,
+    shown: SearchSuggestions,
+    settings: Vec<String>,
+    selected: Option<usize>,
+    opening: bool,
+    revision: u64,
+    generation: u64,
+    timer: Option<JoinHandle<()>>,
+    request: Option<JoinHandle<()>>,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl Search {
+    fn new_session(&mut self) {
+        // Neither old row presses nor queued replies may match the new account.
+        let generation = self.generation.wrapping_add(1);
+        let revision = self.revision.wrapping_add(1);
+        *self = Self::default();
+        self.generation = generation;
+        self.revision = revision;
+    }
+
+    fn count(&self) -> usize {
+        self.shown.queries.len() + self.shown.results.len() + self.settings.len()
+    }
+
+    fn cancel(&mut self) {
+        // A completed task can already have a callback waiting on the UI thread.
+        self.generation = self.generation.wrapping_add(1);
+        for task in [self.timer.take(), self.request.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+    }
+
+    fn show(&mut self, shown: SearchSuggestions, settings: Vec<String>) {
+        let was_empty = self.count() == 0;
+        self.revision = self.revision.wrapping_add(1);
+        self.selected = None;
+        if shown.queries.is_empty() && shown.results.is_empty() && settings.is_empty() {
+            self.shown_for.clear();
+        } else {
+            self.edit.text.trim().clone_into(&mut self.shown_for);
+        }
+        self.shown = shown;
+        self.settings = settings;
+        self.opening = (self.opening || was_empty) && self.count() > 0;
+    }
+
+    fn remember(&mut self, query: &str) {
+        self.recent.retain(|q| !q.eq_ignore_ascii_case(query));
+        self.recent.insert(0, query.to_owned());
+        self.recent.truncate(5);
+    }
+
+    fn history(&mut self) {
+        let queries = self
+            .recent
+            .iter()
+            .map(|text| QuerySuggestion {
+                text: text.clone(),
+                typed: 0,
+                history: true,
+            })
+            .collect();
+        self.show(
+            SearchSuggestions {
+                queries,
+                results: Vec::new(),
+            },
+            Vec::new(),
+        );
+    }
+
+    // The unhighlighted field itself is a stop in both directions.
+    fn step(&mut self, down: bool) {
+        let count = self.count();
+        self.selected = match self.selected {
+            None if down => (count > 0).then_some(0),
+            None => count.checked_sub(1),
+            Some(i) if down => (i + 1 < count).then_some(i + 1),
+            Some(i) => i.checked_sub(1),
+        };
+    }
+}
+
+// Catalog replies arrive on a wake. Rune mounts those changes instantly
+// unless requested here. Subsequent answers replace rows in the open card.
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
+    if std::mem::take(&mut s.search.opening)
+        && s.search.edit.focused
+        && !s.wheel.reduced.get()
+        && current(s)
+    {
+        tx.animated();
+    }
+}
+
+pub(crate) fn focus(s: &mut State, tx: &mut Tx) {
+    s.sidebar.open = false;
+    s.hide_compact_queue();
+    if s.page.is_stage() {
+        s.back();
+    }
+    // Both the window shortcut and a forwarded quick search can return
+    // from Now playing to Settings, whose header owns a different field.
+    if s.page == Page::Settings {
+        preferences::select_query(s);
+        tx.focus("preferences-search", false);
+        return;
+    }
+    s.search.selected = None;
+    let edit = &mut s.search.edit;
+    edit.set_selection(0, edit.text.len());
+    tx.focus("search", false);
+}
+
+pub(crate) fn reset(s: &mut State) {
+    s.search.new_session();
+}
+
+/// Back restores the submitted query. A different page releases the draft.
+pub(crate) fn page_changed(s: &mut State) {
+    dismiss(s);
+    s.search.edit = match s.page {
+        Page::Search => TextEdit::new(browse::query(s).unwrap_or_default()),
+        _ => TextEdit::default(),
+    };
+}
+
+pub(crate) fn dismiss(s: &mut State) -> bool {
+    let search = &mut s.search;
+    let open = search.count() > 0;
+    search.cancel();
+    search.suggester.close();
+    search.show(SearchSuggestions::default(), Vec::new());
+    open
+}
+
+fn current(s: &State) -> bool {
+    s.search
+        .source
+        .as_ref()
+        .is_some_and(|src| crate::menus::current(s, src))
+}
+
+fn bind(s: &mut State) -> bool {
+    if s.search.source.is_none() {
+        s.search.source = Some(s.source());
+    }
+    if current(s) {
+        return true;
+    }
+    reset(s);
+    false
+}
+
+fn edited(s: &mut State) {
+    s.search.selected = None;
+    let text = s.search.edit.text.trim();
+    if text.is_empty() {
+        dismiss(s);
+        if current(s) {
+            s.search.history();
+        }
+        return;
+    }
+    if s.search.edit.is_composing() || classify(text) != Query::Music {
+        dismiss(s);
+        return;
+    }
+    if !bind(s) {
+        return;
+    }
+    let prefix = &s.search.shown_for;
+    if s.search.count() > 0 && (prefix.is_empty() || !s.search.edit.text.trim().starts_with(prefix))
+    {
+        s.search.show(SearchSuggestions::default(), Vec::new());
+    }
+    let next = s.search.suggester.edited(&s.search.edit.text);
+    act(s, next);
+}
+
+fn schedule(s: &mut State, delay: Duration) {
+    s.search.cancel();
+    let generation = s.search.generation;
+    let post = s.post();
+    s.search.timer = Some(s.transport.runtime.spawn(async move {
+        tokio::time::sleep(delay).await;
+        post.send(move |s: &mut State| {
+            if generation == s.search.generation && current(s) {
+                let next = s.search.suggester.due();
+                act(s, next);
+            }
+        });
+    }));
+}
+
+#[cfg(not(feature = "probe"))]
+pub(crate) fn tray_changed(s: &mut State) {
+    if !s.search.shown_for.is_empty() {
+        let settings = preferences::suggestions(s, &s.search.shown_for);
+        if settings != s.search.settings {
+            let search = &mut s.search;
+            search.settings = settings;
+            search.revision = search.revision.wrapping_add(1);
+            search.selected = None;
+            if search.count() == 0 {
+                search.shown_for.clear();
+            }
+        }
+    }
+}
+
+fn show(s: &mut State, music: SearchSuggestions) {
+    let settings = preferences::suggestions(s, &s.search.edit.text);
+    s.search.show(music, settings);
+}
+
+fn act(s: &mut State, next: Next) {
+    match next {
+        Next::Wait => {}
+        Next::Hide => {
+            dismiss(s);
+        }
+        Next::Pause => schedule(s, PAUSE),
+        Next::Show(rows) => show(s, rows),
+        Next::Fetch { ask, query } => {
+            let Some(source) = s.search.source.clone() else {
+                return;
+            };
+            schedule(s, INTERVAL);
+            let generation = s.search.generation;
+            let post = s.post();
+            s.search.request = Some(s.transport.runtime.spawn(async move {
+                let result = source.search_suggestions(&query).await;
+                post.send(move |s: &mut State| {
+                    if generation != s.search.generation || !current(s) {
+                        return;
+                    }
+                    if let Ok(rows) = result {
+                        if let Some(rows) = s.search.suggester.answered(ask, &query, rows) {
+                            show(s, rows);
+                        }
+                    } else if query == s.search.edit.text.trim() {
+                        // Local settings remain searchable offline. Never cache a failure.
+                        show(s, SearchSuggestions::default());
+                    }
+                });
+            }));
+        }
+    }
+}
+
+fn submit(s: &mut State, tx: &mut Tx) {
+    if !bind(s) {
+        return;
+    }
+    if let Some(index) = s.search.selected {
+        pick(s, index, tx);
+    } else {
+        let query = s.search.edit.text.trim().to_owned();
+        if !query.is_empty() {
+            tx.blur();
+            search(s, query);
+        }
+    }
+}
+
+fn pick(s: &mut State, index: usize, tx: &mut Tx) {
+    if !current(s) {
+        return;
+    }
+    let rows = &s.search.shown;
+    if let Some(pick) = pick_of(rows, index) {
+        tx.blur();
+        match pick {
+            Pick::Search(query) => search(s, query),
+            Pick::Open(place) => {
+                dismiss(s);
+                s.search.edit.clear();
+                browse::open_place(s, place);
+            }
+            Pick::Play(track) => {
+                dismiss(s);
+                if let Some(source) = s.search.source.clone() {
+                    s.pick_song(*track, source);
+                }
+            }
+        }
+    } else if let Some(title) = s
+        .search
+        .settings
+        .get(index - rows.queries.len() - rows.results.len())
+        .cloned()
+    {
+        dismiss(s);
+        tx.blur();
+        s.search.edit.clear();
+        s.navigate(Page::Settings);
+        preferences::search(s, title);
+    }
+}
+
+#[cfg(all(feature = "perf-harness", not(feature = "probe")))]
+pub(crate) fn perf_search(s: &mut State, query: String) {
+    if bind(s) {
+        search(s, query.trim().to_owned());
+    }
+}
+
+pub(crate) fn search(s: &mut State, query: String) {
+    if query.is_empty() {
+        return;
+    }
+    dismiss(s);
+    s.search.edit.clear();
+    match classify(&query) {
+        Query::Destination(Link::Album(id)) => browse::open_place(s, Place::Album(id)),
+        Query::Destination(Link::Artist(id)) => browse::open_place(s, Place::Artist(id)),
+        Query::Destination(Link::Playlist(id)) => browse::open_place(s, Place::Playlist(id)),
+        Query::Invite => s.navigate(Page::Room),
+        Query::Unsupported => s.notice(s.tr("Couldn't open the link.")),
+        kind => {
+            let query = if let Query::Destination(Link::Track(id)) = kind {
+                link::track_link(&id)
+            } else {
+                s.search.remember(&query);
+                query
+            };
+            browse::search(s, query);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrows_cycle_through_recent_queries_and_the_unmodified_field() {
+        let mut search = Search::default();
+        for q in ["one", "two", "three", "four", "five", "six", "TWO"] {
+            search.remember(q);
+        }
+        search.history();
+        assert_eq!(search.recent, ["TWO", "six", "five", "four", "three"]);
+        search.step(false);
+        assert_eq!(search.selected, Some(4));
+        search.step(true);
+        assert_eq!(search.selected, None);
+        search.step(true);
+        assert_eq!(search.selected, Some(0));
+        assert_eq!(pick_of(&search.shown, 0), Some(Pick::Search("TWO".into())));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn a_suggested_upload_plays_without_starting_radio() {
+        let mut s = crate::probe::start("home", true).unwrap();
+        let source = s.source();
+        let Source::Fixtures(set) = source.as_ref() else {
+            unreachable!()
+        };
+        let mut track = set.radio().unwrap().remove(0);
+        track.video_type = featherplay_core::model::VideoType::UserVideo;
+        assert!(!s.play_radio(&track, source.clone()));
+        let before = s.transport.catalog.play_id();
+        assert!(bind(&mut s));
+        s.search
+            .shown
+            .results
+            .push(featherplay_ytm::SuggestedResult {
+                item: featherplay_ytm::HomeItem::Track(track),
+                subtitle: String::new(),
+            });
+        pick(&mut s, 0, &mut Tx::default());
+        assert_ne!(
+            before,
+            s.transport.catalog.play_id(),
+            "the upload was ignored"
+        );
+    }
+
+    #[test]
+    fn account_switch_forgets_the_edit_cache_history_and_outstanding_work() {
+        let mut search = Search::default();
+        search.remember("artist");
+        search.history();
+        search.edit = TextEdit::new("art");
+        let Next::Fetch { ask, query } = search.suggester.edited("art") else {
+            unreachable!()
+        };
+        search.suggester.answered(ask, &query, search.shown.clone());
+        let (generation, revision) = (search.generation, search.revision);
+        search.new_session();
+        assert_ne!(generation, search.generation);
+        assert_ne!(revision, search.revision);
+        assert!(search.edit.text.is_empty() && search.recent.is_empty());
+        assert_eq!(search.count(), 0);
+        assert!(matches!(search.suggester.edited("art"), Next::Fetch { .. }));
+    }
+}

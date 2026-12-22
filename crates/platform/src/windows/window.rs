@@ -1,14 +1,7 @@
-//! Window operations on a window's `Handle` (its HWND here): a title bar in the app's
-//! colours, an opaque surface that's repainted whole when Windows drops it (or painted one
-//! colour until a new GPU surface's first frame), a system backdrop under it (and Windows'
-//! Transparency effects setting), the window icon,
-//! minimising it and bringing it forward, and watching its theme, displays, size, presses and
-//! taskbar button; Windows' animation setting. For the tray's mini player: the work area and
-//! scale of the screen under a point, where the taskbar is, the popup's border, whether a press is what brought it
-//! to the front, which window is in front, and presses anywhere on screen. For the sign-in
-//! window: where a window's client area is, and a window frame's size. For the main window's
-//! place between runs: the monitors, and its restored bounds. The main window's own title bar
-//! is `title_bar`'s.
+//! Window operations on a `Handle` (an HWND). The appearance helpers manage caption colours,
+//! system backdrops, icons and repainting. Window placement uses monitor work areas, display
+//! scale, frame measurements and restored bounds. Watches report changes in theme, displays,
+//! size and input. The caption subclass lives in `title_bar`.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -52,12 +45,6 @@ mod cover;
 mod title_bar;
 pub use cover::{CoverWatch, watch_cover};
 pub use title_bar::{CaptionState, caption_button, contrast, own_title_bar, set_own_title_bar};
-
-thread_local! {
-    /// The icon handles `set_icon` made that a window may still hold; each is destroyed
-    /// once WM_SETICON hands it back as replaced.
-    static MADE: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
-}
 
 /// A window, as the window functions take it: here its HWND. Made from the windowing
 /// library's raw handle (`from_raw`); its `Debug` prints the HWND in hex.
@@ -119,10 +106,8 @@ pub fn dark_mode(h: Handle, dark: bool) -> Result<(), String> {
     )
 }
 
-/// Makes DWM ignore the client area's alpha. Slint asks winit for a transparent window,
-/// which on Windows turns on blur-behind with an empty region: every pixel the renderer
-/// hasn't painted (alpha 0) then shows the windows behind. The app is opaque throughout, or
-/// lets only a system backdrop through (`backdrop`).
+/// Disables DWM blur-behind so transparent pixels in the client area don't reveal
+/// other windows. A system backdrop is configured separately (`backdrop`).
 pub fn opaque(h: Handle) -> Result<(), String> {
     let off = DWM_BLURBEHIND {
         dwFlags: DWM_BB_ENABLE,
@@ -169,8 +154,8 @@ pub fn backdrop(h: Handle, backdrop: Option<Backdrop>) -> Result<(), String> {
     };
     let hwnd = h.hwnd();
     // Extend from the bottom by the client height and track `WM_SIZE` (`glass_proc`), keeping
-    // the top margin at 0 so DWM never draws ghost caption buttons (`WS_SYSMENU`, which winit
-    // keeps even on undecorated popups) into the client area.
+    // the top margin at 0 so DWM never draws ghost caption buttons into the client area
+    // on windows with `WS_SYSMENU`.
     // SAFETY: a live HWND of this thread; `glass_proc` keeps no data.
     let followed = unsafe {
         if backdrop.is_some() {
@@ -285,11 +270,9 @@ pub fn transparency_effects() -> bool {
     res.is_err() || value != 0
 }
 
-/// Keeps a window that winit has just made click-through visible and opaque. Winit makes a
-/// window let clicks through (`set_cursor_hittest(false)`) with the extended styles
-/// WS_EX_TRANSPARENT and WS_EX_LAYERED; a layered window shows nothing until it's given its
-/// opacity, which winit never does. Call it after each such change: dropping WS_EX_LAYERED
-/// forgets the opacity.
+/// Keeps a click-through window with WS_EX_TRANSPARENT and WS_EX_LAYERED visible and
+/// opaque. Set opacity each time WS_EX_LAYERED is added because removing the style
+/// discards the previous opacity.
 pub fn layered_opaque(h: Handle) -> Result<(), String> {
     // SAFETY: a handle-only call; a stale or non-layered window makes it fail.
     unsafe { SetLayeredWindowAttributes(h.hwnd(), COLORREF(0), 255, LWA_ALPHA) }
@@ -333,13 +316,11 @@ struct Paints {
     wheel: Box<dyn Fn(i16)>,
 }
 
-/// Calls `invalidated` when Windows asks for a repaint of its own (restored from minimized,
-/// a display change): a WM_PAINT with an update region. The renderer's own redraws carry
-/// none (winit requests them with RDW_INTERNALPAINT). It runs before winit draws in that
-/// same WM_PAINT, so a repaint of everything asked for there makes that frame whole.
+/// Calls `invalidated` before the window handles a WM_PAINT with an update region, such
+/// as a repaint after a restore or display change. Internal paints can have no region.
 ///
-/// Each WM_PAINT's drawing (winit's, inside the window procedure) runs inside
-/// `around_paint(whole, paint)`, which should call `paint` once: a measurement can time it.
+/// Each WM_PAINT runs inside `around_paint(whole, paint)`, which should call `paint` once
+/// and can time the window procedure.
 /// `whole` is whether that paint had an update region. `wheel` gets each WM_MOUSEWHEEL's
 /// delta, in 120ths of a notch.
 pub fn repaint_when_invalidated(
@@ -419,10 +400,62 @@ fn colorref(c: Rgb) -> COLORREF {
     COLORREF(u32::from(c.red) | u32::from(c.green) << 8 | u32::from(c.blue) << 16)
 }
 
+const ICON_SUBCLASS: usize = 0xfea7_0015;
+
+thread_local! {
+    // Only the non-shared handles created by set_icon on this thread.
+    static WINDOW_ICONS: RefCell<Vec<(HWND, HICON)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn release_icons(hwnd: HWND, replaced: Option<HICON>, mut destroy: impl FnMut(HICON)) {
+    WINDOW_ICONS.with_borrow_mut(|icons| {
+        icons.retain(|&(owner, icon)| {
+            if owner == hwnd && replaced.is_none_or(|old| old == icon) {
+                destroy(icon);
+                false
+            } else {
+                true
+            }
+        });
+    });
+}
+
+fn destroy_icon(icon: HICON) {
+    // SAFETY: release_icons selected an owned, non-shared icon after
+    // replacement or final window destruction.
+    let _ = unsafe { DestroyIcon(icon) };
+}
+
+unsafe extern "system" fn icon_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        // SAFETY: the window is going. Remove this callback before forwarding.
+        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(icon_proc), id) };
+    }
+    // SAFETY: the arguments this subclass was called with.
+    let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if msg == WM_NCDESTROY {
+        release_icons(hwnd, None, destroy_icon);
+    }
+    result
+}
+
 /// Sets the title bar (small) and taskbar (big) icons, sized for `scale`, from the PNG
 /// entries of `ico` (an `.ico` file's bytes). Call it again with the other drawing when the
-/// taskbar's theme changes (`when_colours_change`).
+/// taskbar's theme changes (`when_displays_change`).
 pub fn set_icon(h: Handle, scale: f32, ico: &[u8]) -> Result<(), String> {
+    let hwnd = h.hwnd();
+    // SAFETY: install cleanup before publishing either icon, even if an
+    // update later fails halfway. The same callback and ID update one slot.
+    if !unsafe { SetWindowSubclass(hwnd, Some(icon_proc), ICON_SUBCLASS, 0) }.as_bool() {
+        return Err("SetWindowSubclass for window icons failed".into());
+    }
     for (which, base) in [(ICON_SMALL, 16.0), (ICON_BIG, 32.0)] {
         let px = (base * scale).round() as i32;
         let png = ico_entry(ico, px as u32).ok_or("no icon entry")?;
@@ -430,27 +463,22 @@ pub fn set_icon(h: Handle, scale: f32, ico: &[u8]) -> Result<(), String> {
         let icon =
             unsafe { CreateIconFromResourceEx(png, true, 0x0003_0000, px, px, LR_DEFAULTCOLOR) }
                 .map_err(|e| e.message())?;
+        // SendMessage can re-enter the window procedure. Record ownership
+        // first and hold no borrow across the call.
+        WINDOW_ICONS.with_borrow_mut(|icons| icons.push((hwnd, icon)));
         // SAFETY: a live HWND; WM_SETICON takes the icon handle as LPARAM and returns the
         // one it replaces.
         let old = unsafe {
             SendMessageW(
-                h.hwnd(),
+                hwnd,
                 WM_SETICON,
                 Some(WPARAM(which as usize)),
                 Some(LPARAM(icon.0 as isize)),
             )
         };
-        MADE.with(|m| {
-            let mut m = m.borrow_mut();
-            m.push(icon.0 as isize);
-            if old.0 != 0
-                && let Some(i) = m.iter().position(|&o| o == old.0)
-            {
-                m.swap_remove(i);
-                // SAFETY: an icon made here, which no window holds any more.
-                let _ = unsafe { DestroyIcon(HICON(old.0 as *mut c_void)) };
-            }
-        });
+        if old.0 != 0 {
+            release_icons(hwnd, Some(HICON(old.0 as *mut c_void)), destroy_icon);
+        }
     }
     Ok(())
 }
@@ -466,10 +494,8 @@ struct Colours {
 
 /// Calls `changed` when Windows' light/dark settings change (a WM_SETTINGCHANGE for
 /// "ImmersiveColorSet"), before the window handles it, so the window icon can follow the
-/// taskbar's theme; and `handled` after the window has handled any WM_SETTINGCHANGE. winit
-/// puts Windows' own dark or light mode back on the window at each one (with no theme asked
-/// of it), which picks the caption buttons' and a system backdrop's variant: `handled` sets
-/// the app's again.
+/// taskbar's theme. Calls `handled` after any WM_SETTINGCHANGE so the app can reapply
+/// its own theme to caption buttons and system backdrops.
 pub fn when_colours_change(
     h: Handle,
     changed: impl Fn() + 'static,
@@ -711,10 +737,8 @@ unsafe fn is_colour_set(lparam: LPARAM) -> bool {
     unsafe { name.as_wide() == want.as_wide() }
 }
 
-/// Restores the window if it's minimized and brings it to the front. The restore goes the
-/// way the title bar's and taskbar's do (WM_SYSCOMMAND), so winit's own minimised state
-/// follows and Windows plays its restore animation where it plays one; a window minimised
-/// from maximised comes back maximised.
+/// Restores a minimised window and brings it to the front. WM_SYSCOMMAND preserves the
+/// normal restore animation and returns a previously maximised window to that state.
 pub fn bring_forward(h: Handle) {
     // SAFETY: handle-only calls; a stale handle makes them fail, nothing is dereferenced.
     unsafe {
@@ -730,8 +754,7 @@ pub fn bring_forward(h: Handle) {
     }
 }
 
-/// Minimises the window as its title bar button does (WM_SYSCOMMAND, so winit's state
-/// follows), with Windows' minimise animation where it plays one.
+/// Minimises the window through WM_SYSCOMMAND, preserving the normal minimise animation.
 pub fn minimise(h: Handle) {
     // SAFETY: a handle-only message; a stale handle makes it fail.
     unsafe {
@@ -896,9 +919,8 @@ pub fn client_origin(h: Handle) -> Option<(i32, i32)> {
 
 /// The frame Windows draws round a titled, resizable window's client area at `scale` (the
 /// borders, invisible ones included, and the title bar): left, top, right, bottom, in
-/// physical pixels; none where Windows can't say. The style is the one winit gives a window
-/// with decorations that can be resized (the sign-in window); a fixed-size one has a thinner
-/// frame.
+/// physical pixels. Returns None if the size is unavailable. A fixed-size window has
+/// a thinner frame.
 pub fn frame_insets(scale: f32) -> ScreenRect {
     let mut r = RECT::default();
     let dpi = (scale * 96.0).round() as u32;
@@ -1108,9 +1130,8 @@ pub fn maximise_quietly(h: Handle, normal: Option<ScreenRect>) -> Result<(u32, u
     .map_err(|e| e.message())?;
     let after = client_size(hwnd);
     if after == before {
-        // Made at its maximised bounds, its client area kept its size, and Windows sends no
-        // WM_SIZE for that: winit learns from one that the window is maximised, and without
-        // it would drop WS_MAXIMIZE at its next change of the window's styles.
+        // Windows sends no WM_SIZE when the client area already has its maximised size.
+        // Tell the window procedure that the maximised state still changed.
         let size = (after.0 & 0xffff) | (after.1 & 0xffff) << 16;
         // SAFETY: a window of this thread; WM_SIZE carries no pointers.
         unsafe {
@@ -1190,12 +1211,9 @@ pub fn fill(h: Handle, colour: Option<Rgb>) -> Result<(), String> {
 /// The subclass that keeps the window's bitmap through an erase (`keep_bitmap_when_erased`).
 const ERASE_SUBCLASS: usize = 0xfea7_0013;
 
-/// While `keep()` says so, a WM_ERASEBKGND leaves the window's own bitmap as it is: what `fill`
-/// put there stays until the GPU surface's first frame covers it. Slint's winit
-/// backend clears it to black on an erase for a surface that may present with alpha, which a
-/// restore's first paint after the GPU surface went did, so the window showed black until that
-/// frame. `keep` says no where the frames are see-through (a system backdrop) and the bitmap
-/// must stay transparent black under them.
+/// While `keep()` is true, suppress WM_ERASEBKGND so the bitmap painted by `fill` stays
+/// visible until the first frame after a restore. For a translucent surface over a system
+/// backdrop, return false so the underlying bitmap can be cleared to transparent black.
 pub fn keep_bitmap_when_erased(h: Handle, keep: impl Fn() -> bool + 'static) -> Result<(), String> {
     let keep: Box<dyn Fn() -> bool> = Box::new(keep);
     // SAFETY: a live HWND on this thread; `erase_proc` reads its data as the box and frees it
@@ -1351,6 +1369,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn window_icons_release_only_owned_handles_across_recreation() {
+        // Synthetic handles stay inside the ownership table and never reach Win32.
+        let window = HWND(std::ptr::without_provenance_mut(1));
+        let other = HWND(std::ptr::without_provenance_mut(2));
+        let icon = |id| HICON(std::ptr::without_provenance_mut(id));
+        let mut released = Vec::new();
+        WINDOW_ICONS.with_borrow_mut(|icons| icons.push((other, icon(3))));
+        for id in [10, 20, 30] {
+            WINDOW_ICONS.with_borrow_mut(|icons| {
+                icons.extend([(window, icon(id)), (window, icon(id + 1))]);
+            });
+            // Leave stock icons and handles owned by a different HWND alone.
+            for old in [icon(4), icon(3)] {
+                release_icons(window, Some(old), |i| released.push(i));
+            }
+            assert!(released.is_empty());
+            // A scale change replaces the small icon before the window closes.
+            WINDOW_ICONS.with_borrow_mut(|icons| icons.push((window, icon(id + 2))));
+            release_icons(window, Some(icon(id)), |i| released.push(i));
+            assert_eq!(released, [icon(id)]);
+            release_icons(window, None, |i| released.push(i));
+            release_icons(window, None, |i| released.push(i));
+            assert_eq!(released, [icon(id), icon(id + 1), icon(id + 2)]);
+            released.clear();
+        }
+        release_icons(other, None, |i| released.push(i));
+        assert_eq!(released, [icon(3)]);
+        WINDOW_ICONS.with_borrow(|icons| assert!(icons.is_empty()));
+    }
+
+    #[test]
     fn a_backdrop_extends_the_frame_from_the_bottom_never_the_caption_band() {
         let none = Margins {
             left: 0,
@@ -1458,8 +1507,7 @@ mod tests {
         thread_local! {
             static SEEN: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
         }
-        // winit's procedure, which puts Windows' own dark or light mode back at each one.
-        unsafe extern "system" fn winit(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe extern "system" fn window_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             if msg == WM_SETTINGCHANGE {
                 SEEN.with_borrow_mut(|s| s.push("window"));
             }
@@ -1467,7 +1515,7 @@ mod tests {
             unsafe { DefWindowProcW(h, msg, w, l) }
         }
         let class = WNDCLASSW {
-            lpfnWndProc: Some(winit),
+            lpfnWndProc: Some(window_proc),
             lpszClassName: w!("featherplay-colours-test"),
             ..Default::default()
         };

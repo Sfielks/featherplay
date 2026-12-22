@@ -119,9 +119,8 @@ for f in installer-small installer-panel installer-small-light installer-panel-l
     [ -f "$art/$f.png" ] || die "no $art/$f.png; rebuild the release exe"
 done
 
-# The Visual C++ runtime the exe links (Skia is C++): MSVCP140.dll, VCRUNTIME140.dll and
-# VCRUNTIME140_1.dll. A clean Windows doesn't have it, and without it the exe doesn't start
-# (STATUS_DLL_NOT_FOUND), so the installer puts it beside the exe (app-local). It must be no
+# Install the Visual C++ runtime beside the exe (app-local) for Windows installations
+# without the redistributable. The runtime must be no
 # older than the toolset that linked the exe: VCREDIST_DIR=<its Microsoft.VC14x.CRT folder>
 # names the one from the machine that built it (release.yml does for the ARM64 exe), else
 # find-vcredist.sh takes this machine's newest.
@@ -132,7 +131,7 @@ fi
 # Absolute: ISCC reads a relative source path from the .iss's folder, not from here.
 crt=$(cd "$crt" 2>/dev/null && pwd) || die "no folder '${VCREDIST_DIR:-$crt}' for the Visual C++ runtime"
 # Every runtime DLL the exe imports is shipped: the .iss lists them by name, so a new one (a
-# toolset or Skia update) would install fine and fail on a PC without the redistributable.
+# toolset or dependency update) would install fine and fail on a PC without the redistributable.
 shipped="msvcp140.dll vcruntime140.dll"
 [ -f "$crt/vcruntime140_1.dll" ] && shipped="$shipped vcruntime140_1.dll"
 for f in $shipped; do

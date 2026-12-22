@@ -153,7 +153,7 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
                     own
                 },
                 album: Some(album_ref.clone()),
-                duration: row_duration(r),
+                duration: row_duration(r, video_type),
                 video_type,
                 thumbnail: summary.thumbnail.clone(),
                 like: row_like(r),
@@ -268,36 +268,24 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         })
         .collect();
     let top_songs = merge_skipped("artist top songs", top_songs, song_rows, playlist_row);
-    let releases_of =
-        |r: Option<ytmapi_rs::parse::GetArtistAlbums>, single: bool| -> Vec<(AlbumSummary, bool)> {
-            r.map(|r| r.results)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a: AlbumResult| {
-                    let explicit = a.explicit == Explicit::IsExplicit;
-                    (
-                        AlbumSummary {
-                            id: AlbumId(a.album_id.get_raw().to_string()),
-                            title: a.title,
-                            artists: vec![me.clone()],
-                            year: non_empty(a.year),
-                            thumbnail: best(&a.thumbnails),
-                            single,
-                        },
-                        explicit,
-                    )
-                })
-                .collect()
-        };
-    let mut explicit_albums: std::collections::HashSet<AlbumId> = std::collections::HashSet::new();
+    let mut explicit_albums = std::collections::HashSet::new();
     let mut take_releases = |r: Option<ytmapi_rs::parse::GetArtistAlbums>, single: bool| {
-        releases_of(r, single)
+        r.map(|r| r.results)
+            .unwrap_or_default()
             .into_iter()
-            .map(|(a, exp)| {
-                if exp {
-                    explicit_albums.insert(a.id.clone());
+            .map(|a: AlbumResult| {
+                let id = AlbumId(a.album_id.get_raw().to_string());
+                if a.explicit == Explicit::IsExplicit {
+                    explicit_albums.insert(id.clone());
                 }
-                a
+                AlbumSummary {
+                    id,
+                    title: a.title,
+                    artists: vec![me.clone()],
+                    year: non_empty(a.year),
+                    thumbnail: best(&a.thumbnails),
+                    single,
+                }
             })
             .collect()
     };
@@ -322,30 +310,16 @@ pub fn artist(raw: &str) -> Result<Artist, ApiError> {
         no_subscribe: false,
     };
     shelves_into(&mut artist, shelves, &me, &mut explicit_albums);
-    artist.albums = prefer_explicit(
-        artist
-            .albums
-            .into_iter()
-            .map(|a| {
-                let exp = explicit_albums.contains(&a.id);
-                (a, exp)
-            })
-            .collect(),
-        album_bucket,
-        same_album_edition,
-    );
-    artist.singles = prefer_explicit(
-        artist
-            .singles
-            .into_iter()
-            .map(|a| {
-                let exp = explicit_albums.contains(&a.id);
-                (a, exp)
-            })
-            .collect(),
-        album_bucket,
-        same_album_edition,
-    );
+    // A badge on a later card can also identify an earlier release by id.
+    let order = |releases: Vec<AlbumSummary>| {
+        let tagged = releases.into_iter().map(|a| {
+            let explicit = explicit_albums.contains(&a.id);
+            (a, explicit)
+        });
+        prefer_explicit(tagged.collect(), album_bucket, same_album_edition)
+    };
+    artist.albums = order(artist.albums);
+    artist.singles = order(artist.singles);
     Ok(artist)
 }
 
@@ -373,17 +347,12 @@ fn shelves_into(
         for (item, views, explicit) in items {
             let video = |track| ArtistVideo { track, views };
             match (shelf, item) {
-                (Shelf::Albums, HomeItem::Album(a)) if !typed_albums => {
+                (Shelf::Albums, HomeItem::Album(_)) if typed_albums => {}
+                (Shelf::Albums | Shelf::Singles, HomeItem::Album(a)) => {
                     if explicit {
                         explicit_albums.insert(a.id.clone());
                     }
-                    release(artist, a, me, false);
-                }
-                (Shelf::Singles, HomeItem::Album(a)) => {
-                    if explicit {
-                        explicit_albums.insert(a.id.clone());
-                    }
-                    release(artist, a, me, true);
+                    release(artist, a, me, shelf == Shelf::Singles);
                 }
                 (Shelf::Videos, HomeItem::Track(t)) => artist.videos.push(video(t)),
                 (Shelf::Live, HomeItem::Track(t)) => artist.live.push(video(t)),
@@ -445,7 +414,7 @@ fn channel(v: &Value, h: &Value) -> Result<Artist, ApiError> {
             name,
             thumbnail,
         },
-        podcast: !top_songs.is_empty(),
+        podcast: top_songs.iter().any(|t| t.video_type == VideoType::Episode),
         top_songs,
         albums: Vec::new(),
         singles: Vec::new(),

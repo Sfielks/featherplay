@@ -19,8 +19,7 @@ use rodio::buffer::SamplesBuffer;
 use rodio::source::UniformSourceIterator;
 
 use super::webm::WEBM;
-use super::{engine_tmp, env, fixture, local, serve, src, wait_event};
-use crate::decoder::Decoder;
+use super::{Env, engine_tmp, env, fixture, local, serve, src, wait_event};
 use crate::{AudioEngine, AudioEvent, SkipSilence, StreamSource};
 
 /// The output's rate (the null output's).
@@ -80,16 +79,28 @@ const STEPS: usize = 20;
 /// the best whole frame, a cycle and more either side.
 fn align(left: &[f32], rate: f64, t0: f64, from: usize, to: usize) -> (f64, f32) {
     let start = (t0 * rate).round() as usize;
-    let best_at = |o: usize, frac: f64, best: &mut (f64, f32)| {
+    // Each fractional phase has the same reference window at every candidate offset.
+    let mut phases = Vec::with_capacity(STEPS);
+    for step in 0..STEPS {
+        let frac = step as f64 / STEPS as f64;
+        let mut wave = Vec::with_capacity(WINDOW);
+        let mut energy = 0.0f32;
+        for i in 0..WINDOW {
+            let w = sweep(t0 + (i as f64 - frac) / rate);
+            wave.push(w);
+            energy += w * w;
+        }
+        phases.push((frac, wave, energy));
+    }
+    let best_at = |o: usize, step: usize, best: &mut (f64, f32)| {
+        let (frac, wave, energy) = &phases[step];
         let Some(got) = left.get(o + start..o + start + WINDOW) else {
             return false;
         };
-        let (mut dot, mut e, mut energy) = (0.0f32, 0.0f32, 0.0f32);
+        let (mut dot, mut e) = (0.0f32, 0.0f32);
         for (i, g) in got.iter().enumerate() {
-            let w = sweep(t0 + (i as f64 - frac) / rate);
-            dot += g * w;
+            dot += g * wave[i];
             e += g * g;
-            energy += w * w;
         }
         let r = dot / (energy * e).sqrt().max(f32::MIN_POSITIVE);
         if r > best.1 {
@@ -99,15 +110,16 @@ fn align(left: &[f32], rate: f64, t0: f64, from: usize, to: usize) -> (f64, f32)
     };
     let mut coarse = (from as f64, f32::MIN);
     for o in from..to {
-        if !best_at(o, 0.0, &mut coarse) {
+        if !best_at(o, 0, &mut coarse) {
             break;
         }
     }
     let around = coarse.0 as usize;
     let mut best = coarse;
     for o in around.saturating_sub(80).max(from)..(around + 80).min(to) {
-        for step in 0..STEPS {
-            best_at(o, step as f64 / STEPS as f64, &mut best);
+        // The coarse pass already covered step zero.
+        for step in 1..STEPS {
+            best_at(o, step, &mut best);
         }
     }
     best
@@ -207,6 +219,10 @@ fn play(a: StreamSource, from: Duration, b: StreamSource, how: Handover) -> Vec<
         Handover::Join => {
             engine.join_next(Some(&b.url));
             assert_eq!(end(&events, Duration::from_secs(10)), AudioEvent::Joined);
+            assert!(engine.joined_as_requested());
+            // A queue edit can rearm a different track before Joined is read.
+            engine.join_next(Some("file:///other.m4a"));
+            assert!(!engine.joined_as_requested());
         }
     }
     wait_event(&events, Duration::from_secs(3), AudioEvent::Started);
@@ -216,18 +232,15 @@ fn play(a: StreamSource, from: Duration, b: StreamSource, how: Handover) -> Vec<
 
 /// Decodes `src` to its end: the frames it gave, and where the source's time 0 (for the
 /// second half, the cut) falls in them, in frames: 0 when the codec's delay is dropped.
-fn decode(src: &StreamSource, fmt: Format, second: bool) -> (usize, usize) {
-    let env = env();
-    let (media, n, _) = env.open(&src.url);
-    let mut dec = Decoder::open(media, n, &src.mime).expect("decoder");
+fn decode(env: &Env, src: &StreamSource, fmt: Format, second: bool) -> (usize, usize) {
+    let dec = env.decoder(&src.url, &src.mime);
     let channels = usize::from(dec.channels().get());
-    let all: Vec<f32> = dec.by_ref().collect();
     let rate = f64::from(fmt.rate());
     // The second half is the source from the cut on: the first half's place goes in front
     // of it, so `align` finds the source's time 0 at 0.
     let pad = if second { (CUT * rate) as usize } else { 0 };
     let mut left = vec![0.0; pad];
-    left.extend(all.iter().step_by(channels));
+    left.extend(dec.step_by(channels));
     let t0 = if second { CUT + 0.01 } else { 0.01 };
     let (o, fit) = align(&left, rate, t0, 0, 4000);
     assert!(
@@ -239,11 +252,12 @@ fn decode(src: &StreamSource, fmt: Format, second: bool) -> (usize, usize) {
 
 #[test]
 fn gapless_halves_decode_to_the_source_with_no_delay_or_padding() {
+    let env = env();
     for fmt in [Format::Aac, Format::Opus] {
         let (a, b) = fmt.pair();
         let half = (CUT * f64::from(fmt.rate())) as usize;
-        let (na, lead_a) = decode(&a, fmt, false);
-        let (nb, lead_b) = decode(&b, fmt, true);
+        let (na, lead_a) = decode(&env, &a, fmt, false);
+        let (nb, lead_b) = decode(&env, &b, fmt, true);
         assert_eq!((na, nb), (half, half), "{fmt:?}: frames decoded");
         assert_eq!(
             (lead_a, lead_b),
@@ -364,8 +378,7 @@ fn real_pair() -> Option<(StreamSource, StreamSource)> {
 /// The frames `src` decodes to, and its rate.
 fn frames(src: &StreamSource) -> (usize, u32) {
     let env = env();
-    let (media, n, _) = env.open(&src.url);
-    let mut dec = Decoder::open(media, n, &src.mime).expect("decoder");
+    let mut dec = env.decoder(&src.url, &src.mime);
     let (ch, rate) = (dec.channels().get(), dec.sample_rate().get());
     (dec.by_ref().count() / usize::from(ch), rate)
 }

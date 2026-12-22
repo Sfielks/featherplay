@@ -292,7 +292,11 @@ struct Sender {
     service: Service,
     /// Unique in the process.
     id: u64,
-    client: Client,
+    client: Option<Client>,
+    /// Until the keyring answers, these belong only to this request. A failed
+    /// unlock or a different login must not inherit them from the offline file.
+    waiting: Vec<PendingScrobble>,
+    waiting_now: Option<Box<PendingScrobble>>,
     /// The scrobbles waiting, a batch on its way included: it leaves the queue only when
     /// its reply says it was taken, so the file has it until then.
     queue: OfflineQueue,
@@ -308,30 +312,30 @@ struct Sender {
 }
 
 impl Sender {
-    fn new(service: Service, client: Client, path: PathBuf, reply: Reply) -> Sender {
-        let queue = OfflineQueue::load(&path);
-        log!(
-            "{} on, {} scrobbles queued offline",
-            service.name(),
-            queue.len()
-        );
+    fn new(service: Service, path: PathBuf, reply: Reply, previous: Option<Self>) -> Sender {
+        let (queue, flushing) = match previous {
+            Some(sender) => (sender.queue, sender.flushing),
+            None => (OfflineQueue::load(&path), None),
+        };
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Sender {
             service,
             id: NEXT.fetch_add(1, AtomicOrdering::Relaxed),
-            client,
+            client: None,
+            waiting: Vec::new(),
+            waiting_now: None,
             queue,
             path,
-            flushing: None,
+            flushing,
             refused: false,
             signed_out: false,
             reply,
         }
     }
 
-    /// Nothing is sent: the key is refused, or the session or token is no longer valid.
+    /// Wait for credentials, a replacement key or a valid session before sending.
     fn stopped(&self) -> bool {
-        self.refused || self.signed_out
+        self.client.is_none() || self.refused || self.signed_out
     }
 
     /// A failure is only logged, except a refused API key or an ended session, which stop
@@ -341,7 +345,7 @@ impl Sender {
             return;
         }
         let (client, reply, service, name, sender) = (
-            self.client.clone(),
+            self.client.clone().expect("only a connected sender sends"),
             self.reply.clone(),
             self.service,
             self.service.name(),
@@ -366,7 +370,12 @@ impl Sender {
 
     /// Sends `s`, or queues it while nothing is sent.
     fn scrobble(&mut self, s: PendingScrobble) {
-        if self.stopped() {
+        if self.client.is_none() {
+            if self.waiting.len() == featherplay_lastfm::MAX_QUEUED {
+                self.waiting.remove(0);
+            }
+            self.waiting.push(s);
+        } else if self.stopped() {
             self.queue.push(s);
             self.save();
         } else {
@@ -475,7 +484,7 @@ impl Sender {
 
     fn send(&self, batch: Vec<PendingScrobble>, flush: bool) {
         let (client, reply, service, sender) = (
-            self.client.clone(),
+            self.client.clone().expect("only a connected sender sends"),
             self.reply.clone(),
             self.service,
             self.id,
@@ -504,6 +513,8 @@ impl Sender {
 pub(crate) struct Scrobblers {
     lastfm: Option<Sender>,
     listenbrainz: Option<Sender>,
+    /// At most one outstanding offline batch per disconnected service.
+    draining: Vec<Sender>,
     meta: Option<MetaOptions>,
     other_media: bool,
     /// The current track's alternates, kept from when it started for its scrobble.
@@ -523,17 +534,11 @@ impl Scrobblers {
             ..Scrobblers::default()
         };
         s.set_options(settings);
-        if !settings.scrobbling {
-            log!("scrobbling off in the settings");
-            return s;
+        for service in [Service::Lastfm, Service::ListenBrainz] {
+            if let Some(id) = s.begin(service, settings, paths, reply.clone()) {
+                s.finish(service, id, service.connect());
+            }
         }
-        if let Some((sender, keys)) = lastfm_sender(settings, paths, reply.clone()) {
-            let fp = fingerprint(&keys.key);
-            s.lastfm = Some(sender);
-            s.lastfm_key = Some((fp.clone(), keys.source));
-            s.mark_sender(&fp);
-        }
-        s.listenbrainz = listenbrainz_sender(settings, paths, reply);
         s
     }
 
@@ -546,19 +551,88 @@ impl Scrobblers {
         self.other_media = settings.scrobble_other_media;
     }
 
-    /// Keeps the current track's alternates from the scrobblers these replace, and which
-    /// queued batches are still on their way: their replies settle the new queues (loaded
-    /// with those batches still in them), and no copy is sent meanwhile.
-    pub fn carry_over(&mut self, old: &mut Scrobblers) {
-        self.current = old.current.take();
-        for (new, old) in [
-            (&mut self.lastfm, &old.lastfm),
-            (&mut self.listenbrainz, &old.listenbrainz),
-        ] {
-            if let (Some(new), Some(old)) = (new, old) {
-                new.flushing = old.flushing;
+    /// Load credentials only for the service that changed. The sender and its
+    /// queue stay on this loop while the operating system unlocks the keyring.
+    pub fn begin(
+        &mut self,
+        service: Service,
+        settings: &Settings,
+        paths: &Paths,
+        reply: Reply,
+    ) -> Option<u64> {
+        let (slot, enabled, file) = match service {
+            Service::Lastfm => {
+                self.lastfm_key = None;
+                (
+                    &mut self.lastfm,
+                    settings.lastfm_enabled,
+                    "scrobble-queue.json",
+                )
             }
+            Service::ListenBrainz => (
+                &mut self.listenbrainz,
+                settings.listenbrainz_enabled,
+                "listenbrainz-queue.json",
+            ),
+        };
+        if !settings.scrobbling || !enabled {
+            Self::disconnect(slot, &mut self.draining);
+            return None;
         }
+        let previous = slot.take().or_else(|| {
+            let i = self.draining.iter().position(|s| s.service == service)?;
+            Some(self.draining.swap_remove(i))
+        });
+        let sender = Sender::new(service, paths.config.join(file), reply, previous);
+        let id = sender.id;
+        *slot = Some(sender);
+        Some(id)
+    }
+
+    fn disconnect(slot: &mut Option<Sender>, draining: &mut Vec<Sender>) {
+        if let Some(mut sender) = slot.take().filter(|s| s.flushing.is_some()) {
+            // Keep the queue and its acknowledgement, never the credentials
+            // or the listens waiting on a different login.
+            sender.client = None;
+            sender.waiting_now = None;
+            sender.waiting = Vec::new();
+            draining.push(sender);
+        }
+    }
+
+    /// Ignore an unlock that belongs to a replaced or disconnected sender.
+    pub fn finish(&mut self, service: Service, id: u64, connection: Option<Connection>) -> bool {
+        let slot = match service {
+            Service::Lastfm => &mut self.lastfm,
+            Service::ListenBrainz => &mut self.listenbrainz,
+        };
+        let Some(sender) = slot.as_mut().filter(|s| s.id == id) else {
+            return false;
+        };
+        let Some(connection) = connection else {
+            Self::disconnect(slot, &mut self.draining);
+            return false;
+        };
+        log!(
+            "{} on, {} scrobbles queued offline",
+            service.name(),
+            sender.queue.len()
+        );
+        sender.client = Some(connection.client);
+        if let Some((fp, source)) = connection.key {
+            sender.refused = self.refused.has(&fp);
+            self.lastfm_key = Some((fp, source));
+        }
+        if let Some(now) = sender.waiting_now.take() {
+            sender.now_playing(*now);
+        }
+        if !sender.waiting.is_empty() {
+            for listen in sender.waiting.drain(..) {
+                sender.queue.push(listen);
+            }
+            sender.save();
+        }
+        true
     }
 
     pub fn is_on(&self) -> bool {
@@ -574,12 +648,16 @@ impl Scrobblers {
     pub fn now_playing(&mut self, track: &Track, alt: Alternates) {
         let s = self.pending(track, &alt, 0);
         self.current = Some((track.id.clone(), alt));
-        if !eligible(track.video_type, self.other_media) {
-            return;
-        }
-        let Some(s) = s else { return };
-        for sender in self.senders() {
-            sender.now_playing(s.clone());
+        let s = s.filter(|_| eligible(track.video_type, self.other_media));
+        for sender in [&mut self.lastfm, &mut self.listenbrainz]
+            .into_iter()
+            .flatten()
+        {
+            if sender.client.is_none() {
+                sender.waiting_now = s.clone().map(Box::new);
+            } else if let Some(s) = &s {
+                sender.now_playing(s.clone());
+            }
         }
     }
 
@@ -615,6 +693,16 @@ impl Scrobblers {
         }
     }
 
+    pub fn flush_service(&mut self, service: Service) {
+        let sender = match service {
+            Service::Lastfm => &mut self.lastfm,
+            Service::ListenBrainz => &mut self.listenbrainz,
+        };
+        if let Some(sender) = sender {
+            sender.flush();
+        }
+    }
+
     /// A request's outcome; `Some` when it's the first to say Last.fm refused the key, or
     /// that a service ended the session.
     pub fn sent(&mut self, sent: Sent) -> Option<News> {
@@ -623,7 +711,18 @@ impl Scrobblers {
             Service::Lastfm => self.lastfm.as_mut(),
             Service::ListenBrainz => self.listenbrainz.as_mut(),
         };
-        match sender.and_then(|s| s.sent(sent))? {
+        let Some(sender) = sender else {
+            if sent.flush
+                && let Some(i) = self
+                    .draining
+                    .iter()
+                    .position(|s| s.service == service && s.flushing == Some(sent.sender))
+            {
+                let _ = self.draining.swap_remove(i).sent(sent);
+            }
+            return None;
+        };
+        match sender.sent(sent)? {
             Fate::SignedOut => Some(News::SignedOut(service)),
             _ => {
                 let (fp, source) = self.lastfm_key.clone()?;
@@ -747,11 +846,21 @@ impl Scrobblers {
     }
 }
 
-fn lastfm_sender(settings: &Settings, paths: &Paths, reply: Reply) -> Option<(Sender, LastfmKeys)> {
-    if !settings.lastfm_enabled {
-        log!("Last.fm off: disabled in the settings");
-        return None;
+pub(crate) struct Connection {
+    client: Client,
+    key: Option<(String, KeySource)>,
+}
+
+impl Service {
+    pub fn connect(self) -> Option<Connection> {
+        match self {
+            Self::Lastfm => lastfm_connection(),
+            Self::ListenBrainz => listenbrainz_connection(),
+        }
     }
+}
+
+fn lastfm_connection() -> Option<Connection> {
     let Some(keys) = lastfm_keys() else {
         log!("Last.fm off: no API key (this build has none, and none was entered)");
         return None;
@@ -767,20 +876,13 @@ fn lastfm_sender(settings: &Settings, paths: &Paths, reply: Reply) -> Option<(Se
             return None;
         }
     };
-    let sender = Sender::new(
-        Service::Lastfm,
-        Client::Lastfm(Arc::new(client)),
-        paths.config.join("scrobble-queue.json"),
-        reply,
-    );
-    Some((sender, keys))
+    Some(Connection {
+        client: Client::Lastfm(Arc::new(client)),
+        key: Some((fingerprint(&keys.key), keys.source)),
+    })
 }
 
-fn listenbrainz_sender(settings: &Settings, paths: &Paths, reply: Reply) -> Option<Sender> {
-    if !settings.listenbrainz_enabled {
-        log!("ListenBrainz off: disabled in the settings");
-        return None;
-    }
+fn listenbrainz_connection() -> Option<Connection> {
     let Some(token) = get_secret(SecretKey::ListenbrainzToken).filter(|t| !t.trim().is_empty())
     else {
         log!("ListenBrainz off: no user token");
@@ -793,12 +895,10 @@ fn listenbrainz_sender(settings: &Settings, paths: &Paths, reply: Reply) -> Opti
             return None;
         }
     };
-    Some(Sender::new(
-        Service::ListenBrainz,
-        Client::ListenBrainz(Arc::new(client)),
-        paths.config.join("listenbrainz-queue.json"),
-        reply,
-    ))
+    Some(Connection {
+        client: Client::ListenBrainz(Arc::new(client)),
+        key: None,
+    })
 }
 
 /// UTC Unix seconds.
@@ -898,12 +998,14 @@ mod tests {
             ..Scrobblers::default()
         };
         s.set_options(&Settings::default());
-        s.lastfm = Some(Sender::new(
+        let mut sender = Sender::new(
             Service::Lastfm,
-            Client::Lastfm(Arc::new(client)),
             paths.config.join("scrobble-queue.json"),
             reply,
-        ));
+            None,
+        );
+        sender.client = Some(Client::Lastfm(Arc::new(client)));
+        s.lastfm = Some(sender);
         let fp = fingerprint(key);
         s.lastfm_key = Some((fp.clone(), source));
         s.mark_sender(&fp);
@@ -1066,14 +1168,116 @@ mod tests {
             .unwrap();
         assert_eq!(queued(&paths), 3, "on disk until its reply");
 
-        let (mut new, new_rx) = connected(&paths, "k", KeySource::User, &url);
-        new.carry_over(&mut old);
-        new.flush();
-        assert_eq!(new.sent(sent), None);
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let (mut ready, new_rx) = connected(&paths, "k", KeySource::User, &url);
+        let fresh = ready.lastfm.take().unwrap();
+        let settings = Settings {
+            lastfm_enabled: true,
+            ..Settings::default()
+        };
+        let start = |s: &mut Scrobblers| {
+            s.begin(Service::Lastfm, &settings, &paths, fresh.reply.clone())
+                .unwrap()
+        };
+        let stale = start(&mut old);
+        old.scrobble(&track(7), SystemTime::now());
+        old.now_playing(&track(8), Alternates::default());
+        assert_eq!(queued(&paths), 3, "new listens wait for credentials");
+        let current = start(&mut old);
+        assert!(!old.finish(Service::Lastfm, stale, None));
+        old.flush();
+        assert_eq!(old.sent(sent), None);
+        assert_eq!(queued(&paths), 0);
+        let connection = Connection {
+            client: fresh.client.unwrap(),
+            key: ready.lastfm_key,
+        };
+        assert!(old.finish(Service::Lastfm, current, Some(connection)));
+        old.flush();
+        assert!(old.lastfm.as_ref().unwrap().flushing.is_none());
         assert!(new_rx.try_recv().is_err(), "sent again");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(queued(&paths), 0);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn disabling_or_failing_to_unlock_still_settles_an_in_flight_batch() {
+        let home = crate::test_home("lastfm-toggle-flush");
+        let paths = Paths::from_home(&home);
+        for reenable in [false, true] {
+            let (mut services, _) = connected(&paths, "k", KeySource::User, "http://localhost/");
+            let sender = services.lastfm.as_mut().unwrap();
+            let reply = sender.reply.clone();
+            let item = pending(1);
+            sender.queue.push(item.clone());
+            sender.save();
+            sender.flushing = Some(sender.id);
+            let sent = Sent {
+                service: Service::Lastfm,
+                sender: sender.id,
+                batch: vec![item],
+                result: Ok(()),
+                flush: true,
+            };
+            let change = |s: &mut Scrobblers, enabled| {
+                let settings = Settings {
+                    lastfm_enabled: enabled,
+                    ..Settings::default()
+                };
+                s.begin(Service::Lastfm, &settings, &paths, reply.clone())
+            };
+            assert!(change(&mut services, false).is_none());
+            assert!(!services.is_on());
+            services.scrobble(&track(9), SystemTime::now());
+            if reenable {
+                let id = change(&mut services, true).unwrap();
+                assert!(!services.finish(Service::Lastfm, id, None));
+                change(&mut services, true).unwrap();
+                assert_eq!(
+                    services.lastfm.as_ref().unwrap().flushing,
+                    Some(sent.sender)
+                );
+            }
+            assert_eq!(services.sent(sent), None);
+            assert!(services.draining.is_empty());
+            assert_eq!(queued(&paths), 0);
+        }
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn only_a_matching_unlock_can_release_listens() {
+        let home = crate::test_home("lastfm-unlock");
+        let paths = Paths::from_home(&home);
+        let (mut services, _) = connected(&paths, "k", KeySource::User, "http://localhost/");
+        let ready = services.lastfm.take().unwrap();
+        let settings = Settings {
+            lastfm_enabled: true,
+            ..Settings::default()
+        };
+        let begin = |services: &mut Scrobblers| {
+            let id = services
+                .begin(Service::Lastfm, &settings, &paths, ready.reply.clone())
+                .unwrap();
+            services.now_playing(&track(1), Alternates::default());
+            services.scrobble(&track(1), SystemTime::now());
+            assert!(services.lastfm.as_ref().unwrap().waiting_now.is_some());
+            assert_eq!(queued(&paths), 0);
+            id
+        };
+        let failed = begin(&mut services);
+        assert!(!services.finish(Service::Lastfm, failed, None));
+        let current = begin(&mut services);
+        // A refused key releases the listen to the queue without a live call.
+        let fp = fingerprint("k");
+        services.refused.keys.push(fp.clone());
+        let connection = Connection {
+            client: ready.client.unwrap(),
+            key: Some((fp, KeySource::User)),
+        };
+        assert!(services.finish(Service::Lastfm, current, Some(connection)));
+        assert!(services.lastfm.as_ref().unwrap().waiting_now.is_none());
+        assert_eq!(queued(&paths), 1);
         let _ = std::fs::remove_dir_all(home);
     }
 

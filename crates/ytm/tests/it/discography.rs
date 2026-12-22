@@ -2,19 +2,13 @@
 //! sees them, recorded 2026-11-26, scrubbed to its `contents` and `header`, without
 //! tracking tokens), and the reload tokens of its chips and sort orders.
 
-use std::path::PathBuf;
-
 use featherplay_ytm::{BrowseRef, convert};
 use proptest::prelude::*;
 use serde_json::Value;
 
-const DISCOGRAPHY: &str = "MPADUCRr1xG_2WIDs18a6cIiCxeA";
+use crate::convert::{fixture, fixture_json};
 
-fn fixture(name: &str) -> String {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.json"));
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
+const DISCOGRAPHY: &str = "MPADUCRr1xG_2WIDs18a6cIiCxeA";
 
 fn page(params: &str) -> BrowseRef {
     BrowseRef {
@@ -70,12 +64,13 @@ fn a_discography_lists_its_releases_chips_and_sort_orders() {
 /// sit, and the kind is the card's own word.
 #[test]
 fn a_discography_in_another_language_reads_the_same() {
-    let english = convert::artist_releases(&fixture("artist_releases")).expect("english");
-    let raw = fixture("artist_releases")
+    let raw = fixture("artist_releases");
+    let english = convert::artist_releases(&raw).expect("english");
+    let translated = raw
         .replace("\"Albums\"", "\"Alben\"")
         .replace("\"Default\"", "\"Standard\"")
         .replace("\"text\":\"Album\"", "\"text\":\"Albumi\"");
-    let other = convert::artist_releases(&raw).expect("other language");
+    let other = convert::artist_releases(&translated).expect("other language");
     assert_eq!(other.items.len(), english.items.len());
     assert_eq!(other.items[0].kind.as_deref(), Some("Albumi"));
     assert_eq!(other.chips[0].title, "Alben");
@@ -86,7 +81,7 @@ fn a_discography_in_another_language_reads_the_same() {
 /// An artist with a few albums has no "More": the albums are there, with nowhere to go on.
 #[test]
 fn an_albums_shelf_without_more_goes_nowhere() {
-    let mut v: Value = serde_json::from_str(&fixture("artist")).expect("fixture json");
+    let mut v = fixture_json("artist");
     let header = v
         .pointer_mut("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/1/musicCarouselShelfRenderer/header/musicCarouselShelfBasicHeaderRenderer")
         .and_then(Value::as_object_mut)
@@ -107,7 +102,7 @@ fn an_albums_shelf_without_more_goes_nowhere() {
 /// A grid continuation page has releases only.
 #[test]
 fn a_discography_continuation_has_its_releases() {
-    let first: Value = serde_json::from_str(&fixture("artist_releases")).expect("json");
+    let first = fixture_json("artist_releases");
     let items = first
         .pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/gridRenderer/items")
         .expect("items")

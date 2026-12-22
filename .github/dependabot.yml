@@ -20,15 +20,8 @@ updates:
       prefix: build
       include: scope
     groups:
-      # Slint's crates (slint, slint-build, i-slint-core, i-slint-renderer-skia) must move
-      # together. vendor/i-slint-renderer-skia is a patched copy of one of them: a Slint
-      # update has to refresh that copy in the same pull request (see its VENDORED.md), or
-      # the patch stops applying and the exe grows by the wgpu code it removes.
-      slint:
-        patterns: ["slint", "slint-*", "i-slint-*"]
       cargo-minor-patch:
         patterns: ["*"]
-        exclude-patterns: ["slint", "slint-*", "i-slint-*"]
         update-types: [minor, patch]
 
   # Every action is pinned to a commit SHA with its version in a comment; Dependabot updates

@@ -57,12 +57,8 @@ pub(crate) fn spawn(
             featherplay_platform::thread::raise_priority();
             // A panic in the decoder (a malformed stream the demuxer didn't expect) fails
             // the voice as an error would, instead of leaving it loading for good.
-            let panicked = PanicGuard {
-                voice: &v,
-                tx: tx.clone(),
-            };
+            let _guard = PanicGuard { voice: &v, tx: &tx };
             let result = decode(&v, &src, &fetch, &controls, &tx);
-            std::mem::forget(panicked);
             if let Err(e) = result {
                 v.failed.store(true, Ordering::Relaxed);
                 let _ = tx.send(Msg::VoiceError {
@@ -81,15 +77,17 @@ pub(crate) fn spawn(
     shared
 }
 
-/// Dropped only while a decoder thread unwinds (`start` forgets it otherwise): marks the
-/// voice failed and tells the engine.
+/// Report an unwind without keeping an engine sender alive after the thread exits.
 struct PanicGuard<'a> {
     voice: &'a VoiceShared,
-    tx: Sender<Msg>,
+    tx: &'a Sender<Msg>,
 }
 
 impl Drop for PanicGuard<'_> {
     fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
         self.voice.failed.store(true, Ordering::Relaxed);
         let _ = self.tx.send(Msg::VoiceError {
             voice: self.voice.id,
@@ -122,20 +120,22 @@ fn decode(
         // Fails only if the engine thread is gone.
         let _ = refused_tx.send(Msg::Refused { voice, at_byte });
     });
+    // A skip can arrive while a cold connection, head claim or retry is pending,
+    // before there is a Download to cancel. Drop that request immediately.
+    let opened = rt.handle().block_on(async {
+        tokio::select! {
+            biased;
+            () = v.opening_stop.notified() => None,
+            result = Media::open(src, client, tmp_dir, heads, error.clone(), Some(on_refused)) => Some(result),
+        }
+    });
+    let Some(opened) = opened else { return Ok(()) };
     let Opened {
         media,
         len,
         cancel,
         at_hand,
-    } = Media::open(
-        src,
-        rt.handle(),
-        client,
-        tmp_dir,
-        heads,
-        error.clone(),
-        Some(on_refused),
-    )?;
+    } = opened?;
     let _ = v.stages.opened.set((Instant::now(), at_hand));
     // For the tail scan, while crossfade is on; done once the stream is known not to have
     // one (no length) or after one try with the whole file there.

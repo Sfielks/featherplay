@@ -51,6 +51,18 @@ fn place_of(browser: &Browser, pc: &FakePc) -> (Sandbox, Option<PathBuf>) {
 }
 
 #[test]
+fn the_singleton_socket_limit_counts_bytes_in_the_temporary_path() {
+    assert!(socket_fits(Path::new("/run/user/1000")));
+    assert!(!socket_fits(Path::new(
+        "/home/ada/.cache/featherplay-dev-quality-edge/desktop.test/session/temp"
+    )));
+    assert!(!socket_fits(Path::new(&format!(
+        "/run/{}",
+        "音".repeat(22)
+    ))));
+}
+
+#[test]
 fn every_browser_has_a_place() {
     for browser in ALL {
         assert!(place(browser).is_some(), "{}", browser.id);

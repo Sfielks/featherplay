@@ -328,9 +328,29 @@ impl Trimmer {
     }
 }
 
+/// Whether any sample in `samples` reaches `THRESHOLD`.
+///
+/// Matches the peak-fold test (`0.0.max(s.abs()) < THRESHOLD`): `NaN` never counts as
+/// sound, while `±inf` and `±THRESHOLD` do. Fixed 16-sample chunks let LLVM vectorise
+/// the quiet path without NaN-preserving `max` fixups while still stopping early on
+/// loud audio.
+fn has_sound(samples: &[Sample]) -> bool {
+    let (chunks, tail) = samples.as_chunks::<16>();
+    for chunk in chunks {
+        let mut hit = false;
+        for &s in chunk {
+            hit |= s.abs() >= THRESHOLD;
+        }
+        if hit {
+            return true;
+        }
+    }
+    tail.iter().any(|s| s.abs() >= THRESHOLD)
+}
+
 /// A block whose peak is under `THRESHOLD`.
 fn is_silent(block: &[Sample]) -> bool {
-    block.iter().fold(0.0, |m: Sample, s| m.max(s.abs())) < THRESHOLD
+    !has_sound(block)
 }
 
 /// Where a track is silent, from a scan of all of it (`Scan`): its runs of silent blocks,
@@ -450,9 +470,9 @@ pub(crate) struct Scan {
     rate: u32,
     /// Samples per block.
     block_len: usize,
-    /// Samples of the block being read, and its peak so far.
+    /// Samples of the block being read, and whether any has reached `THRESHOLD`.
     filled: usize,
-    peak: Sample,
+    loud: bool,
     /// Frames read in whole blocks.
     pos: u64,
     /// Where the silent run under way began.
@@ -468,7 +488,7 @@ impl Scan {
             rate: rate.get(),
             block_len: Sizes::new(rate).block as usize * channels,
             filled: 0,
-            peak: 0.0,
+            loud: false,
             pos: 0,
             run: None,
             runs: Vec::new(),
@@ -479,9 +499,9 @@ impl Scan {
         let mut rest = samples;
         while !rest.is_empty() {
             let take = (self.block_len - self.filled).min(rest.len());
-            self.peak = rest[..take]
-                .iter()
-                .fold(self.peak, |m: Sample, s| m.max(s.abs()));
+            if !self.loud && has_sound(&rest[..take]) {
+                self.loud = true;
+            }
             self.filled += take;
             rest = &rest[take..];
             if self.filled == self.block_len {
@@ -505,14 +525,14 @@ impl Scan {
     }
 
     fn end_block(&mut self) {
-        if self.peak < THRESHOLD {
+        if !self.loud {
             self.run.get_or_insert(self.pos);
         } else if let Some(start) = self.run.take() {
             self.runs.push((start, self.pos - start));
         }
         self.pos += (self.filled / self.channels) as u64;
         self.filled = 0;
-        self.peak = 0.0;
+        self.loud = false;
     }
 }
 
@@ -851,6 +871,156 @@ mod tests {
             [secs(0.0, 1.0), secs(2.5, 5.0), secs(6.5, 8.0)]
         );
         assert!(found.spans(SkipSilence::Off).is_empty());
+    }
+
+    #[test]
+    fn has_sound_matches_peak_fold_on_boundaries_and_special_floats() {
+        let peak_silent =
+            |b: &[Sample]| b.iter().fold(0.0, |m: Sample, s| m.max(s.abs())) < THRESHOLD;
+        let specials = [
+            0.0,
+            -0.0,
+            Sample::from_bits(1),
+            -Sample::from_bits(1),
+            THRESHOLD.next_down(),
+            -THRESHOLD.next_down(),
+            THRESHOLD,
+            -THRESHOLD,
+            THRESHOLD.next_up(),
+            -THRESHOLD.next_up(),
+            Sample::INFINITY,
+            Sample::NEG_INFINITY,
+            Sample::NAN,
+            -Sample::NAN,
+            Sample::from_bits(0x7fc0_0001),
+            Sample::from_bits(0x7f80_0001),
+        ];
+        assert!(is_silent(&[]));
+        assert!(is_silent(&[Sample::NAN; 35]));
+        for len in 1..=35 {
+            for bg in [0.0, Sample::NAN, THRESHOLD.next_down()] {
+                for &sp in &specials {
+                    for pos in 0..len {
+                        let mut block = vec![bg; len];
+                        block[pos] = sp;
+                        assert_eq!(
+                            is_silent(&block),
+                            peak_silent(&block),
+                            "len={len} bg={bg:?} sp={sp:?} pos={pos}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scan_matches_reference_across_partial_feeds_and_rates() {
+        fn reference_scan(samples: &[Sample], channels: usize, rate: u32) -> Silences {
+            let block_len = Sizes::new(SampleRate::new(rate).unwrap()).block as usize * channels;
+            let mut pos = 0_u64;
+            let mut run = None;
+            let mut runs = Vec::new();
+            for block in samples.chunks(block_len) {
+                let silent = block.iter().fold(0.0, |m: Sample, s| m.max(s.abs())) < THRESHOLD;
+                if silent {
+                    run.get_or_insert(pos);
+                } else if let Some(start) = run.take() {
+                    runs.push((start, pos - start));
+                }
+                pos += (block.len() / channels) as u64;
+            }
+            if let Some(start) = run {
+                runs.push((start, pos - start));
+            }
+            Silences {
+                rate,
+                frames: pos,
+                runs,
+            }
+        }
+
+        let specials = [
+            0.0,
+            -0.0,
+            THRESHOLD.next_down(),
+            -THRESHOLD.next_down(),
+            THRESHOLD,
+            -THRESHOLD,
+            Sample::INFINITY,
+            Sample::NEG_INFINITY,
+            Sample::NAN,
+            -Sample::NAN,
+        ];
+        for (ch, rate) in [(1_u16, 22_050_u32), (2, 44_100), (2, 48_000), (6, 48_000)] {
+            let ch_usize = usize::from(ch);
+            let frames = (rate as usize * 3) + 17; // ends mid-block
+            let mut seed = 0x5eed_u64 ^ u64::from(rate) ^ (u64::from(ch) << 20);
+            let mut next_u32 = || {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (seed >> 32) as u32
+            };
+            let mut input = vec![0.0_f32; frames * ch_usize];
+            // Build alternating silent, loud, near-threshold and special-float regions.
+            let block_len = Sizes::new(SampleRate::new(rate).unwrap()).block as usize * ch_usize;
+            for (b, block) in input.chunks_mut(block_len).enumerate() {
+                match b % 7 {
+                    0 | 1 => {} // pure silence
+                    2 => {
+                        for s in block.iter_mut() {
+                            *s = THRESHOLD.next_down();
+                        }
+                    }
+                    3 => {
+                        // Single loud sample near the end, preceded by NaNs.
+                        if let Some(first) = block.first_mut() {
+                            *first = Sample::NAN;
+                        }
+                        if let Some(last) = block.last_mut() {
+                            *last = -THRESHOLD;
+                        }
+                    }
+                    4 => {
+                        for s in block.iter_mut() {
+                            *s = Sample::NAN;
+                        }
+                    }
+                    _ => {
+                        for s in block.iter_mut() {
+                            let v = (next_u32() >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                            *s = v * 0.4;
+                        }
+                    }
+                }
+            }
+            // Sprinkle special floats across boundaries.
+            for _ in 0..64 {
+                let idx = (next_u32() as usize) % input.len();
+                input[idx] = specials[(next_u32() as usize) % specials.len()];
+            }
+
+            let want = reference_scan(&input, ch_usize, rate);
+
+            // Feed with repeated small partial chunks, empty chunks, and random chunk sizes.
+            for fixed in [Some(1), Some(17), Some(160), Some(1920), None] {
+                let mut scan = Scan::new(
+                    ChannelCount::new(ch).unwrap(),
+                    SampleRate::new(rate).unwrap(),
+                );
+                scan.feed(&[]);
+                let mut at = 0;
+                while at < input.len() {
+                    let n = match fixed {
+                        Some(k) => k,
+                        None => (next_u32() as usize) % (block_len * 2 + 1),
+                    };
+                    let end = (at + n).min(input.len());
+                    scan.feed(&input[at..end]);
+                    at = end;
+                }
+                assert_eq!(scan.finish(), want, "ch={ch} rate={rate} fixed={fixed:?}");
+            }
+        }
     }
 
     /// The decoder thread's cost in `Everywhere`: 60 s of 48 kHz stereo noise with a 3 s

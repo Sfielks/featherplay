@@ -159,7 +159,7 @@ pub fn set_own_title_bar(h: Handle, on: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The message `set_own_title_bar` sends the subclass (registered: winit uses `WM_APP`'s).
+/// Register the subclass message for `set_own_title_bar` to avoid collisions with `WM_APP` IDs.
 fn switch_message() -> Option<u32> {
     static MSG: OnceLock<u32> = OnceLock::new();
     // SAFETY: a NUL-terminated static name.
@@ -480,8 +480,8 @@ fn window_menu(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
-/// The window is in full screen: winit's borderless full screen takes the caption and the
-/// frame from its style. Windows' own procedure is right for it then: the client area is the
+/// Borderless full screen removes the caption and frame from the window style.
+/// Windows' own procedure is right for it then: the client area is the
 /// whole window, with no gap kept for an auto-hidden taskbar if it was maximised, and nothing
 /// in it drags, resizes or is a window button.
 fn full_screen(hwnd: HWND) -> bool {
@@ -661,8 +661,7 @@ mod tests {
             |_| {},
         )
         .expect("subclass");
-        // The style winit gives a maximised window going borderless full screen: no caption
-        // and no frame, still maximised.
+        // A maximised window enters borderless full screen without losing its maximised state.
         // SAFETY: a live window of this thread; the frame is worked out again after it.
         unsafe {
             let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;

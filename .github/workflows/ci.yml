@@ -5,22 +5,27 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Once a week, the full suite (see the Test step).
+  # The weekly run and manual dispatch include Windows ARM64 and all app tests.
   schedule:
     - cron: "0 4 * * 1"
 
 permissions:
   contents: read
 
+# Only a newer revision of the same PR covers the old diff. Each push
+# classifies just its own commits. Keep those, scheduled and manual runs independent.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
-  # Runners have no audio output device: `--cfg ci` ignores the engine tests that open one
-  # (crates/audio/tests/it/engine_local.rs). Set for every step so they share one build cache.
-  RUSTFLAGS: --cfg ci
+  # The probe workspace run also exercises these feature-independent unit tests.
+  # Keep both configurations complete on manual and weekly runs.
+  NATIVE_TESTS: >-
+    ${{ (github.event_name == 'push' || github.event_name == 'pull_request')
+        && 'not test(/^(queue|playlists|controls::sliders|mini::view|stats::format)::tests::/)'
+        || 'all()' }}
   # The build keys (LASTFM_API_KEY, LASTFM_API_SECRET, DISCORD_CLIENT_ID) are read with
   # `option_env!`, so CI builds and tests without them: Last.fm falls back to the user's own
   # key, Discord status shows as unavailable. Only release.yml compiles them in.
@@ -48,12 +53,64 @@ jobs:
   # contributors can't see: comments state their rules themselves. The pattern is written with
   # character classes so this file doesn't match it.
   paths:
+    outputs:
+      desktop: ${{ steps.scope.outputs.desktop }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      # Site runs its own build, unit, budget and browser tests on site/**.
+      # Only a pure site or documentation diff can skip desktop work. CHANGELOG.md
+      # and THIRD_PARTY.md are packaging inputs. Compare both sides of renames.
+      - name: Classify changes
+        id: scope
+        shell: python
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import os
+          import subprocess
+
+          def scope():
+              event = os.environ["GITHUB_EVENT_NAME"]
+              base = os.environ.get("BASE")
+              if event not in {"pull_request", "push"} or not base or base == "0" * 40:
+                  return "desktop"
+
+              # Check both the tested merge and the PR's own diff from its merge base.
+              ranges = [base + "..HEAD"]
+              if event == "pull_request":
+                  head = os.environ.get("PR_HEAD")
+                  if not head:
+                      return "desktop"
+                  ranges.append(base + "..." + head)
+              paths = set()
+              for revision in ranges:
+                  diff = subprocess.run(
+                      ["git", "diff", "--no-renames", "--name-only", "-z",
+                       "--ignore-submodules=none", revision, "--"],
+                      stdout=subprocess.PIPE,
+                  )
+                  if diff.returncode or not diff.stdout.endswith(b"\0"):
+                      return "desktop"
+                  paths.update(diff.stdout[:-1].split(b"\0"))
+
+              docs = {b"README.md", b"ARCHITECTURE.md", b"CONTRIBUTING.md", b"RELEASING.md", b"SECURITY.md"}
+              if all(p in docs or (p.startswith(b"docs/") and p.endswith(b".md")) for p in paths):
+                  return "docs"
+              if all(p.startswith(b"site/") for p in paths):
+                  return "site"
+              return "desktop"
+
+          kind = scope()
+          print(f"CI scope is {kind}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("desktop=" + ("true" if kind == "desktop" else "false"), file=out)
 
       - name: No local paths or plan references
         shell: bash
@@ -63,74 +120,26 @@ jobs:
             exit 1
           fi
 
+  # Keep all required job names, including both Linux matrix entries, on
+  # lightweight runs. A job-level if would run before matrix expansion.
   check:
-    runs-on: windows-latest
+    needs: paths
+    runs-on: ${{ needs.paths.outputs.desktop == 'false' && 'ubuntu-latest' || 'windows-latest' }}
     timeout-minutes: 60
     steps:
-      # Full history so `UI paths` can diff against the push or pull-request base without a
-      # later fetch (persist-credentials is false).
+      - name: Desktop unchanged
+        if: needs.paths.outputs.desktop == 'false'
+        shell: bash
+        run: echo "Only the site or documentation changed."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.paths.outputs.desktop != 'false'
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      # On pushes and pull requests, check whether this change touches UI, rendering, Slint/Skia
-      # patches or dependency files so the debug-held frame-cost tests run on the change that
-      # could move them, without adding ~5 min to non-UI pushes. Manual runs always run them;
-      # the weekly schedule already runs the whole default profile in Test.
-      - name: UI paths
-        id: ui_paths
-        if: github.event_name != 'schedule'
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = workflow_dispatch ]; then
-            echo "Manual run: running the frame-cost tests."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$EVENT_NAME" = pull_request ]; then
-            base="$PR_BASE"
-            diff_range="${base}...HEAD"
-          else
-            base="$PUSH_BEFORE"
-            diff_range="${base}..HEAD"
-          fi
-
-          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "Base commit '$base' is unavailable; running the frame-cost tests."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if ! changed=$(git -c core.quotepath=off diff --no-renames --name-only "$diff_range"); then
-            echo "Could not diff '$diff_range'; running the frame-cost tests."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          matched=$(
-            printf '%s\n' "$changed" \
-              | grep -E '^(apps/featherplay/(ui/|src/|build\.rs$|Cargo\.toml$)|apps/featherplay/tests/app/(first_frames|home_scroll_bump|lyrics_frames|scroll_frames|lyrics_arrive|lyrics_button|skeleton_frames|content_fade|menu_frames|support)\.rs$|vendor/i-slint-(renderer-skia|backend-winit)/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.config/nextest\.toml$|\.github/workflows/ci\.yml$)' \
-              | grep -Ev '\.(md|txt)$' \
-              || true
-          )
-          if [ -n "$matched" ]; then
-            echo "UI-side paths changed; running the frame-cost tests:"
-            echo "$matched"
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No UI-side paths changed; skipping the frame-cost tests."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
 
       # Installs the toolchain and components named in rust-toolchain.toml.
       - name: Rust toolchain
+        if: needs.paths.outputs.desktop != 'false'
         shell: bash
         run: |
           rustup toolchain install
@@ -140,57 +149,48 @@ jobs:
       # Only main's runs save the build cache: pull requests restore main's, and saving their
       # own (several GB a run) would push main's out of the repository's cache space.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.paths.outputs.desktop != 'false'
         with:
+          cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Format
+        if: needs.paths.outputs.desktop != 'false'
         run: cargo fmt --all --check
 
       - name: Clippy
+        if: needs.paths.outputs.desktop != 'false'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Clippy (GPU)
-        run: cargo clippy -p featherplay --features gpu --all-targets -- -D warnings
+      # The default app includes the GPU renderer and the CPU fallback. The probe
+      # and desktop harness use separate entry points and need their own checks.
+      - name: Clippy (offscreen probe)
+        if: needs.paths.outputs.desktop != 'false'
+        run: cargo clippy --locked -p featherplay --features probe --all-targets -- -D warnings
 
-      # Each crate's integration tests are one program, and the app's tests each install a Slint
-      # platform (one per process), so they run under nextest: one process per test, the timing
-      # tests alone (.config/nextest.toml).
+      - name: Clippy (desktop harness)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: cargo clippy --locked -p featherplay --features perf-harness,update-test-server --all-targets -- -D warnings
+
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        if: needs.paths.outputs.desktop != 'false'
         with:
           tool: nextest
 
       - name: Test
+        if: needs.paths.outputs.desktop != 'false'
         shell: bash
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          # Pushes and pull requests leave out the frame-cost, CPU-time and 4K memory ceilings
-          # here (the `ci` profile in .config/nextest.toml); the step below runs the frame-cost
-          # checks when UI-side paths changed. The weekly run and release.yml run everything.
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then profile=default; else profile=ci; fi
-          cargo nextest run --workspace --profile "$profile"
-          # nextest does not run doc tests.
+          # The default workspace profile runs the serial 4K checks here too.
+          cargo nextest run -p featherplay -E "$NATIVE_TESTS"
+          cargo nextest run --workspace --features featherplay/probe
           cargo test --workspace --doc
 
-      # Debug-held frame-cost checks (repaint area, frame counts, Home's next-page bump ratio
-      # and what art adds to a 4K scroll frame; ~5 min on a 2-core runner): reuses the app test
-      # binary Test just built. Release-only millisecond ceilings are #[ignore]d in debug.
-      - name: Frame-cost tests
-        if: github.event_name != 'schedule' && steps.ui_paths.outputs.run == 'true'
-        shell: bash
-        run: |
-          export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
-          mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run -p featherplay --test app --profile ceilings
-
-  # Linux: clippy and the tests, as the `check` job runs them on Windows, on the offscreen
-  # platform (no display). Two differences, both in the Test step: the `ci` profile always
-  # (the frame-cost, CPU-time and memory ceilings were set on Windows), and pixel checks that
-  # depend on the body font only save their images (an artifact). One run per architecture,
-  # each native: x86_64, and aarch64 on GitHub's ARM64 runner (the same Ubuntu packages, from
-  # its ports mirror; skia-bindings has prebuilt aarch64 libraries too). aarch64 is tested
-  # here and in release.yml only, never by hand.
+  # Both Linux architectures run the headless tests. Windows x64 runs the 4K probes.
   linux:
+    needs: paths
     strategy:
       fail-fast: false
       matrix:
@@ -198,27 +198,31 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
+      - name: Desktop unchanged
+        if: needs.paths.outputs.desktop == 'false'
+        shell: bash
+        run: echo "Only the site or documentation changed."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.paths.outputs.desktop != 'false'
         with:
           persist-credentials: false
 
-      # The headers the native crates build against: fontconfig and freetype (fonts),
-      # xkbcommon, Wayland and X11 (winit), ALSA (cpal), D-Bus (no OpenSSL: rustls), and clang
-      # for the bindings. skia-bindings downloads its prebuilt library. For the tests: a
-      # session bus (dbus-run-session), and the Noto fonts, so the titles in other scripts
-      # and the emoji find a fallback font (`glyph_fallback`).
+      # Rune loads the keyboard and display libraries at runtime. Tests also
+      # need a session bus and Noto fonts for the glyph fallback checks.
       - name: System packages
+        if: needs.paths.outputs.desktop != 'false'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config clang libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev \
-            libxi-dev libasound2-dev libdbus-1-dev \
+            pkg-config clang libfontconfig1-dev libfreetype-dev libasound2-dev libdbus-1-dev \
+            libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libxcb1 libx11-6 \
             dbus fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
 
       # Installs the toolchain and components named in rust-toolchain.toml, native to the
       # runner: fails if rustc's host isn't the machine's architecture.
       - name: Rust toolchain
+        if: needs.paths.outputs.desktop != 'false'
         shell: bash
         run: |
           rustup toolchain install
@@ -231,33 +235,34 @@ jobs:
           fi
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.paths.outputs.desktop != 'false'
         with:
+          cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
+        if: needs.paths.outputs.desktop != 'false'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
+        if: needs.paths.outputs.desktop != 'false'
         with:
           tool: nextest
 
-      # FEATHERPLAY_PIXELS=unchecked: the app tests whose pixel checks measure text in the body
-      # font (Segoe UI Variable, which Linux lacks) render, save the image to
-      # FEATHERPLAY_TEST_SHOTS and skip those checks; Windows ignores it
-      # (apps/featherplay/tests/app/support.rs). The tests get their own session bus, as a
-      # desktop has one.
+      # Save the probe images and run the tests on their own session bus.
       - name: Test
+        if: needs.paths.outputs.desktop != 'false'
         shell: bash
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
-          export FEATHERPLAY_PIXELS=unchecked
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          dbus-run-session -- cargo nextest run --workspace --profile ci
+          dbus-run-session -- cargo nextest run -p featherplay --profile ci -E "$NATIVE_TESTS"
+          dbus-run-session -- cargo nextest run --workspace --features featherplay/probe --profile ci
           dbus-run-session -- cargo test --workspace --doc
 
       - name: Test images
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.paths.outputs.desktop != 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-shots-${{ matrix.runner }}
@@ -267,8 +272,7 @@ jobs:
 
   # The ARM64 build, natively on windows-11-arm: weekly and when run by hand, so an ARM64
   # break shows before a release (release.yml tests ARM64 too). Not on every push, where it
-  # would be a second full build. The `ci` profile: the frame-cost and CPU-time ceilings were
-  # set on x64 machines.
+  # would be a second full build. Windows x64 runs the serial 4K probes.
   arm64:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: windows-11-arm
@@ -293,6 +297,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
@@ -307,16 +312,14 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run --workspace --profile ci
+          cargo nextest run -p featherplay --profile ci
+          cargo nextest run --workspace --features featherplay/probe --profile ci
           cargo test --workspace --doc
 
-  # The experimental macOS build (docs/macos.md), on Apple silicon: clippy and the whole suite,
-  # the window tests in apps/featherplay/tests/app/ included, on every push and pull request,
-  # as nobody who reviews it has a Mac. As on Linux: the `ci` profile (the frame-cost and
-  # CPU-time ceilings were set on Windows) and FEATHERPLAY_PIXELS=unchecked (no Segoe UI
-  # Variable). The runner's login keychain is unlocked, so the credential tests reach it;
-  # skia-bindings downloads its prebuilt library, so nothing beyond Xcode's tools is needed.
+  # Run the experimental macOS build and probe tests natively on Apple silicon.
   macos:
+    needs: paths
+    if: needs.paths.outputs.desktop != 'false'
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -339,6 +342,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          cache-bin: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Clippy
@@ -353,10 +357,12 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           export FEATHERPLAY_TEST_SHOTS="$RUNNER_TEMP/test-shots"
-          export FEATHERPLAY_PIXELS=unchecked
           mkdir -p "$FEATHERPLAY_HOME" "$FEATHERPLAY_TEST_SHOTS"
-          # The job is new: every test runs and every failure is listed, while it settles.
-          cargo nextest run --workspace --profile ci --no-fail-fast
+          cargo run --locked -p featherplay --features probe -- --page home --size 1100x760 \
+            --theme dark --settle --snap "$FEATHERPLAY_TEST_SHOTS/home.png"
+          test -s "$FEATHERPLAY_TEST_SHOTS/home.png"
+          cargo nextest run -p featherplay --profile ci --no-fail-fast -E "$NATIVE_TESTS"
+          cargo nextest run --workspace --features featherplay/probe --profile ci --no-fail-fast
           cargo test --workspace --doc
 
       - name: Test images
@@ -368,11 +374,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  # The Linux test rigs (phase 6 of 0.3.0), each in its own workflow file, run with every CI
-  # run. Their reports and recordings are the runs' artifacts.
+  # Run all three Linux rigs for every desktop change.
   rig-sound:
+    needs: paths
+    if: needs.paths.outputs.desktop != 'false'
     uses: ./.github/workflows/linux-rig-sound.yml
   rig-desktop:
+    needs: paths
+    if: needs.paths.outputs.desktop != 'false'
     uses: ./.github/workflows/linux-rig.yml
   rig-appimage:
+    needs: paths
+    if: needs.paths.outputs.desktop != 'false'
     uses: ./.github/workflows/linux-rig-appimage.yml

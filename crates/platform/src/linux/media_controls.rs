@@ -57,6 +57,11 @@ impl State {
         self.shown.as_ref().is_some_and(|s| s.playing)
     }
 
+    /// MPRIS ignores both seek methods when CanSeek is false.
+    fn seek_length(&self) -> Option<Duration> {
+        self.shown.as_ref()?.duration
+    }
+
     /// Where the song is now: the last position, moved on at the speed while playing, and
     /// never past the end.
     fn position(&self, now: Instant) -> Duration {
@@ -230,7 +235,9 @@ impl Player {
     }
 
     fn seek(&self, offset: i64) {
-        if let Some(event) = seek_by(offset) {
+        if self.can_seek()
+            && let Some(event) = seek_by(offset)
+        {
             send(&self.events, event);
         }
     }
@@ -238,14 +245,13 @@ impl Player {
     fn set_position(&self, track_id: ObjectPath<'_>, position: i64) {
         let event = {
             let state = lock(&self.state);
-            let length = state.shown.as_ref().and_then(|s| s.duration);
-            let fits = u64::try_from(position)
+            let Some(length) = state.seek_length() else {
+                return;
+            };
+            u64::try_from(position)
                 .ok()
                 .map(Duration::from_micros)
-                .filter(|p| length.is_none_or(|l| *p <= l));
-            // A request for a track that's no longer the current one is dropped, as the
-            // spec asks.
-            fits.filter(|_| state.shown.is_some() && track_id == state.track_id())
+                .filter(|p| *p <= length && track_id == state.track_id())
         };
         if let Some(at) = event {
             send(&self.events, MediaEvent::SeekTo(at));
@@ -320,10 +326,7 @@ impl Player {
 
     #[zbus(property)]
     fn can_seek(&self) -> bool {
-        lock(&self.state)
-            .shown
-            .as_ref()
-            .is_some_and(|s| s.duration.is_some())
+        lock(&self.state).seek_length().is_some()
     }
 
     #[zbus(property(emits_changed_signal = "const"))]
@@ -370,7 +373,10 @@ fn apply(state: &mut State, np: MediaState, now: Instant) -> Changes {
     }
     if !same_track {
         state.track += 1;
-        changes.properties.extend(["Metadata", "CanSeek"]);
+        changes.properties.push("Metadata");
+    }
+    if state.seek_length().is_some() != np.duration.is_some() {
+        changes.properties.push("CanSeek");
     }
     if status_changed {
         changes.properties.push("PlaybackStatus");
@@ -482,7 +488,7 @@ fn value(state: &State, name: &str) -> Value<'static> {
         "Metadata" => Value::from(state.metadata()),
         "PlaybackStatus" => Value::from(state.status()),
         "Rate" => Value::from(state.rate()),
-        "CanSeek" => Value::from(state.shown.as_ref().is_some_and(|s| s.duration.is_some())),
+        "CanSeek" => Value::from(state.seek_length().is_some()),
         // CanPlay and CanPause, once there's a track.
         _ => Value::from(state.shown.is_some()),
     }

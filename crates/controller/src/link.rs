@@ -181,24 +181,13 @@ mod tests {
             "https://www.youtube.com/shorts/UjiL0RxrDAI?feature=share",
             "https://m.youtube.com/shorts/UjiL0RxrDAI/",
             "  https://youtu.be/UjiL0RxrDAI  ",
+            // A watch link plays the track even if it also names a playlist.
+            "https://music.youtube.com/watch?v=UjiL0RxrDAI&list=RDAMVMUjiL0RxrDAI",
+            "https://www.youtube.com/watch?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&v=UjiL0RxrDAI&index=3",
         ];
         for link in links {
             assert_eq!(parse(link), track(ID), "{link}");
         }
-    }
-
-    #[test]
-    fn a_watch_link_with_a_list_plays_the_track() {
-        assert_eq!(
-            parse("https://music.youtube.com/watch?v=UjiL0RxrDAI&list=RDAMVMUjiL0RxrDAI"),
-            track(ID)
-        );
-        assert_eq!(
-            parse(
-                "https://www.youtube.com/watch?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG&v=UjiL0RxrDAI&index=3"
-            ),
-            track(ID)
-        );
     }
 
     #[test]

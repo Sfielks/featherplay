@@ -6,7 +6,7 @@ name: Windows live
 # (windows/browsers.rs); and the browser sign-in with the runner's Edge and Chrome, started
 # plainly on a local page that sets test cookies, then headless with the pipe, and asked to
 # quit by closing their windows (crates/platform/src/common/browsers/live.rs,
-# apps/featherplay/src/pages/sign_in/browser/tests.rs). No Google page and no account: every
+# the app's account/browser/tests.rs). No Google page and no account: every
 # browser gets a temporary profile under the test home and deletes it. The Linux rig runs the
 # same browser checks there (scripts/rig/desktop/live.sh).
 #
@@ -26,9 +26,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # As in ci.yml: the engine tests that open an audio device are left out, and the build cache
-  # is the same kind.
-  RUSTFLAGS: --cfg ci
 
 jobs:
   live:
@@ -70,7 +67,7 @@ jobs:
         run: |
           export FEATHERPLAY_HOME="$RUNNER_TEMP/featherplay-home"
           mkdir -p "$FEATHERPLAY_HOME"
-          cargo nextest run -p featherplay --lib --locked --run-ignored only \
+          cargo nextest run -p featherplay --locked --run-ignored only \
             --no-fail-fast --no-capture -E 'test(live_browsers)'
           left=$(find "$FEATHERPLAY_HOME" -maxdepth 3 \( -iname '*signin*' -o -iname 'test-webview2-*' \))
           if [ -n "$left" ]; then

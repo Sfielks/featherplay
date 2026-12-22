@@ -735,6 +735,20 @@ fn default_device_change_error(flow: Option<Audio::EDataFlow>) -> Error {
     }
 }
 
+// featherplay patch: some shared-mode outputs signal every period even after
+// Stop. A stopped output needs only commands and the optional device monitor.
+// Keep the original handle indices for the dispatcher below.
+fn wait_for_stream_signal(ctx: &RunContext) -> Result<usize, Error> {
+    if ctx.stream.playing || !matches!(ctx.stream.client_flow, AudioClientFlow::Render { .. }) {
+        return wait_for_handle_signal(&ctx.handles);
+    }
+    if let Some(&device) = ctx.handles.get(2) {
+        let index = wait_for_handle_signal(&[ctx.handles[0], device])?;
+        return Ok(if index == 1 { 2 } else { index });
+    }
+    wait_for_handle_signal(&ctx.handles[..1])
+}
+
 fn process_commands_and_await_signal(
     run_context: &mut RunContext,
     error_callback: &ErrorCallbackArc,
@@ -758,8 +772,7 @@ fn process_commands_and_await_signal(
         }
     }
 
-    // Wait for any of the handles to be signalled.
-    let handle_idx = match wait_for_handle_signal(&run_context.handles) {
+    let handle_idx = match wait_for_stream_signal(run_context) {
         Ok(idx) => idx,
         Err(err) => {
             emit_error(error_callback, err);

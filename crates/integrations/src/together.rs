@@ -156,7 +156,7 @@ pub struct PlayState {
     pub position_ms: u64,
     #[serde(default)]
     pub playing: bool,
-    /// The host's next songs (`UP_NEXT` at most, without covers): a guest queues them, so
+    /// The host's next songs (`UP_NEXT` at most, covers when they fit): a guest queues them, so
     /// the next song starts on time and stays their queue when the room ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub up_next: Vec<RoomTrack>,
@@ -227,13 +227,18 @@ pub const MAX_LENGTH_MS: u64 = 24 * 3600 * 1000;
 /// A cover from YouTube's image hosts (`ytimg.com`, `googleusercontent.com` or a subdomain),
 /// as an https link: the relay's rule, so no host or relay points a guest's app elsewhere.
 pub fn is_cover(url: &str) -> bool {
-    let Some((host, _)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else {
+    let Some((host, path)) = url.strip_prefix("https://").and_then(|r| r.split_once('/')) else {
         return false;
     };
-    let plain = host
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-');
-    plain
+    url.len() <= 400
+        && !path.is_empty()
+        && path.bytes().all(|b| b.is_ascii_graphic())
+        && host.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
         && ["ytimg.com", "googleusercontent.com"].iter().any(|d| {
             host == *d
                 || host
@@ -736,6 +741,9 @@ mod tests {
             "https://.ytimg.com/x",
             "http://i.ytimg.com/x.jpg",
             "https://i.ytimg.com",
+            "https://i.ytimg.com/",
+            "https://i.ytimg.com/x\ny",
+            "https://i..ytimg.com/x",
         ] {
             assert!(!is_cover(bad), "{bad}");
         }
@@ -744,6 +752,10 @@ mod tests {
             panic!("a state");
         };
         assert_eq!(s.play.track.unwrap().thumbnail, None);
+        assert!(!is_cover(&format!(
+            "https://i.ytimg.com/{}",
+            "a".repeat(400)
+        )));
     }
 
     #[test]

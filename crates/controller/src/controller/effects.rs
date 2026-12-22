@@ -117,6 +117,7 @@ impl Controller {
                 self.scrobblers.now_playing(&t, alt);
                 self.play_started();
                 self.hint_queue();
+                (self.ui.events)(UiEvent::TrackStarted(Box::new(t)));
             }
             Effect::Scrobble(t, started) => {
                 log!("scrobble {}: {}", t.id.0, t.title);
@@ -180,6 +181,7 @@ impl Controller {
     /// playlist when one has it or is on its way (a cold click on a music video looks it up
     /// at once: the same request), else asked for.
     pub(super) fn fetch_continuation(&mut self, last: TrackId) -> Option<Input> {
+        let request = self.song_versions.begin_continuation();
         if let Some(tracks) = self.song_versions.radio(&last, Instant::now()) {
             log!(
                 "radio continuation after {}: the song version lookup's, {} tracks",
@@ -198,10 +200,11 @@ impl Controller {
         log!("fetch radio continuation after {}", last.0);
         // Signed out too: the radio is the catalogue's.
         let source = self.ui.catalog.source();
+        let epoch = self.song_versions.rating_epoch;
         let tx = self.tx.clone();
         crate::task::spawn_detached(async move {
             let result = source.radio(&last).await;
-            let _ = tx.send(Msg::Continuation(last, result));
+            let _ = tx.send(Msg::Continuation(last, request, epoch, result));
         });
         None
     }

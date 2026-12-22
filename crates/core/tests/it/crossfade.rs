@@ -95,10 +95,10 @@ fn playing_with(prefs: PlaybackPrefs, queue: Vec<Track>, length: Duration) -> Pl
     p
 }
 
-/// "a", "b" and "c", from three albums, crossfading over `fade`.
-fn playing(fade: u64) -> Player {
+/// "a", "b" and "c", from three albums.
+fn three_albums(prefs: PlaybackPrefs) -> Player {
     playing_with(
-        prefs(Some(secs(fade)), false),
+        prefs,
         vec![
             track("a", Some("x")),
             track("b", Some("y")),
@@ -106,6 +106,14 @@ fn playing(fade: u64) -> Player {
         ],
         secs(200),
     )
+}
+
+fn playing(fade: u64) -> Player {
+    three_albums(prefs(Some(secs(fade)), false))
+}
+
+fn fading_on_skip() -> Player {
+    three_albums(prefs(Some(secs(5)), true))
 }
 
 fn crossfade(s: &str, fade: Duration) -> Effect {
@@ -256,16 +264,6 @@ fn the_end_of_a_song_fades_into_the_next_one() {
         // The sound never stops, so the player shows playing throughout.
         assert_eq!(p.status(), &Status::Playing, "{case}");
     }
-}
-
-#[test]
-fn the_next_song_starts_as_usual_once_it_is_heard() {
-    let mut p = playing(5);
-    run(&mut p, tick(secs(195)));
-    let fx = run(&mut p, Input::AudioStarted);
-    assert!(fx.contains(&Effect::TrackStarted(track("b", Some("y")))));
-    // And "c" is resolved ahead, for the next fade.
-    assert!(fx.contains(&Effect::Resolve(id("c"))));
 }
 
 /// The window holds a crossfade's new song back until the crossing (the app's `turn`); the
@@ -427,32 +425,9 @@ fn paused_near_the_end_nothing_fades() {
 /// crossfade off; by default Previous and a click cut too.
 #[test]
 fn a_skip_cuts_unless_it_fades() {
-    let cases = [
-        ("by default", playing(5), false),
-        ("fade on skip, paused", fading_on_skip(), true),
-        (
-            "fade on skip, crossfade off",
-            playing_with(
-                prefs(None, true),
-                vec![track("a", Some("x")), track("b", Some("y"))],
-                secs(200),
-            ),
-            false,
-        ),
-    ];
-    for (case, mut p, paused) in cases {
-        if paused {
-            run(&mut p, Input::Toggle);
-        }
-        assert_eq!(
-            run(&mut p, Input::Next),
-            [Effect::Pause, load("b"), Effect::Play],
-            "{case}"
-        );
-    }
-
+    let cut = [Effect::Pause, load("b"), Effect::Play];
     let mut p = playing(5);
-    run(&mut p, Input::Next);
+    assert_eq!(run(&mut p, Input::Next), cut, "by default");
     run(&mut p, Input::AudioStarted);
     assert_eq!(
         run(&mut p, Input::Previous),
@@ -463,35 +438,28 @@ fn a_skip_cuts_unless_it_fades() {
         run(&mut p, Input::SkipTo(1)),
         [Effect::Pause, Effect::Resolve(id("c"))]
     );
-}
 
-/// "a", "b" and "c" crossfading over 5 s, with "Fade on skip" on.
-fn fading_on_skip() -> Player {
-    playing_with(
-        prefs(Some(secs(5)), true),
-        vec![
-            track("a", Some("x")),
-            track("b", Some("y")),
-            track("c", Some("z")),
-        ],
+    let mut p = fading_on_skip();
+    run(&mut p, Input::Toggle);
+    assert_eq!(run(&mut p, Input::Next), cut, "fade on skip, paused");
+
+    let mut p = playing_with(
+        prefs(None, true),
+        vec![track("a", Some("x")), track("b", Some("y"))],
         secs(200),
-    )
+    );
+    assert_eq!(run(&mut p, Input::Next), cut, "fade on skip, crossfade off");
 }
 
 #[test]
-fn fade_on_skip_fades_next_over_two_seconds_at_most() {
+fn fade_on_skip_fades_next_and_previous_over_two_seconds_at_most() {
     let mut p = fading_on_skip();
     assert_eq!(
         run(&mut p, Input::Next),
         [Effect::FadeOut(secs(2)), crossfade("b", secs(2))]
     );
     assert_eq!(p.status(), &Status::Playing);
-}
 
-#[test]
-fn fade_on_skip_fades_back_to_the_previous_song() {
-    let mut p = fading_on_skip();
-    run(&mut p, Input::Next);
     run(&mut p, Input::AudioStarted);
     assert_eq!(
         run(&mut p, Input::Previous),
@@ -546,10 +514,16 @@ fn a_stop_after_a_faded_skip_leaves_no_fade_for_the_next_play() {
 }
 
 #[test]
-fn previous_during_a_crossfade_goes_back_to_the_old_song() {
+fn a_crossfade_starts_the_next_song_and_previous_returns_to_the_old_one() {
     let mut p = playing(5);
     run(&mut p, tick(secs(195)));
-    run(&mut p, Input::AudioStarted);
+    let fx = run(&mut p, Input::AudioStarted);
+    assert!(
+        fx.contains(&Effect::TrackStarted(track("b", Some("y")))),
+        "{fx:?}"
+    );
+    assert!(fx.contains(&Effect::Resolve(id("c"))), "{fx:?}");
+
     run(&mut p, tick(secs(1)));
     assert_eq!(
         run(&mut p, Input::Previous),

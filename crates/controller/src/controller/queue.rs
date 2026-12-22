@@ -25,12 +25,13 @@ pub enum QueueAction {
     PlayNextUpcoming(usize),
     Clear,
     PlayNext(Track),
+    Replay(Track),
     /// A whole list after the current track, in order (the sidebar menu's Play next).
     PlayNextAll(Vec<Track>),
     Enqueue(Vec<Track>),
     /// The quick search's Play next: `tracks` right after the current track, or right after
     /// `after` (what the same box set to play next before) while that's still to come, so
-    /// several picks play in the order they were made (`play_after_inputs`).
+    /// several picks play in the order they were made.
     PlayAfter {
         tracks: Vec<Track>,
         after: Option<TrackId>,
@@ -58,6 +59,20 @@ pub enum QueueAction {
     /// Now playing's side panel shown or hidden (the bar's Up next button there): kept in the
     /// settings for the next run.
     SidePanelOpen(bool),
+}
+
+impl QueueAction {
+    /// Only edits relative to an existing row depend on the displayed queue.
+    pub(super) fn applies_to(&self, displayed: &SharedTracks, current: &SharedTracks) -> bool {
+        match self {
+            Self::Move { .. }
+            | Self::Remove(_)
+            | Self::PlayNextUpcoming(_)
+            | Self::Clear
+            | Self::SkipTo(_) => displayed == current,
+            _ => true,
+        }
+    }
 }
 
 /// Where a queue came from: what the Up next panel and Now playing's header call it, and
@@ -109,35 +124,16 @@ pub fn queue_edit(action: Action) -> Option<QueueAction> {
 pub fn add_input(edit: QueueAction) -> Option<Input> {
     match edit {
         QueueAction::PlayNext(t) => Some(Input::PlayNext(t)),
-        QueueAction::PlayNextAll(tracks) => Some(Input::PlayNextAll(tracks)),
+        QueueAction::PlayNextAll(tracks) => Some(Input::PlayNextAll {
+            tracks,
+            after: None,
+        }),
+        QueueAction::PlayAfter { tracks, after } if !tracks.is_empty() => {
+            Some(Input::PlayNextAll { tracks, after })
+        }
         QueueAction::Enqueue(tracks) => Some(Input::Enqueue(tracks)),
         _ => None,
     }
-}
-
-/// What puts `tracks` next in `queue`: right after the current track, then, when `after`
-/// is still to come (by its id or its song version's), each moved to just after it, in
-/// their order. Nothing for no tracks.
-pub fn play_after_inputs(queue: &Queue, tracks: Vec<Track>, after: Option<&TrackId>) -> Vec<Input> {
-    let count = tracks.len();
-    if count == 0 {
-        return Vec::new();
-    }
-    let at = after.and_then(|id| {
-        queue.upcoming().iter().position(|t| {
-            t.id == *id || t.counterpart.as_deref().is_some_and(|song| song.id == *id)
-        })
-    });
-    let mut inputs = vec![Input::PlayNextAll(tracks)];
-    // Once in, the tracks are upcoming 0..count and `after` is at `at + count`: each first
-    // one moved to `at + count` lands right after it, behind the ones moved before.
-    if let Some(at) = at {
-        inputs.extend((0..count).map(|_| Input::MoveUpcoming {
-            from: 0,
-            to: at + count,
-        }));
-    }
-    inputs
 }
 
 /// `input` with the ratings the user made this session on the tracks it brings. A page keeps
@@ -149,11 +145,11 @@ pub fn with_likes(mut input: Input, likes: &HashMap<TrackId, LikeStatus>) -> Inp
     }
     let tracks: &mut [Track] = match &mut input {
         Input::PlayTracks { tracks, .. }
-        | Input::PlayNextAll(tracks)
+        | Input::PlayNextAll { tracks, .. }
         | Input::Enqueue(tracks)
         | Input::ExtendList { tracks, .. }
         | Input::ContinuationLoaded(_, tracks) => tracks,
-        Input::PlayNext(track) => std::slice::from_mut(track),
+        Input::PlayNext(track) | Input::Replay(track) => std::slice::from_mut(track),
         _ => &mut [],
     };
     for t in tracks {
@@ -191,7 +187,7 @@ pub(super) fn shown_upcoming(
 ) -> SharedTracks {
     let upcoming = all.get(from..).unwrap_or(&[]);
     let liked_since = |t: &Track| likes.get(&t.id).is_some_and(|&like| like != t.like);
-    if !upcoming.is_empty() && !upcoming.iter().any(liked_since) {
+    if !upcoming.is_empty() && (likes.is_empty() || !upcoming.iter().any(liked_since)) {
         return SharedTracks::of(all, from);
     }
     let shows = |shown: &[Track]| {
@@ -287,6 +283,7 @@ impl Controller {
             QueueAction::Clear => self.input(Input::ClearUpcoming),
             edit @ (QueueAction::PlayNext(_)
             | QueueAction::PlayNextAll(_)
+            | QueueAction::PlayAfter { .. }
             | QueueAction::Enqueue(_)) => {
                 if self.player.queue().current().is_none() {
                     self.playing_from = PlayingFrom::default();
@@ -295,13 +292,7 @@ impl Controller {
                     self.input(input);
                 }
             }
-            QueueAction::PlayAfter { tracks, after } => {
-                if self.player.queue().current().is_none() {
-                    self.playing_from = PlayingFrom::default();
-                }
-                let inputs = play_after_inputs(self.player.queue(), tracks, after.as_ref());
-                self.inputs(inputs);
-            }
+            QueueAction::Replay(track) => self.input(Input::Replay(track)),
             QueueAction::SkipTo(i) => self.input(Input::SkipTo(i)),
             QueueAction::PlayFrom {
                 tracks,
@@ -388,6 +379,55 @@ mod tests {
             explicit: false,
             library: None,
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn undo_after_account_change_keeps_queue_and_pending_selection() {
+        use std::time::Duration;
+
+        use crate::catalog::Source;
+        use crate::controller::{Action, tests::offline};
+        use crate::fixtures::{FixtureSet, Fixtures};
+        use featherplay_core::player::Input;
+        use featherplay_store::Paths;
+
+        let home = crate::test_home("undo-origin");
+        let mut c = offline(Paths::from_home(&home)).await;
+        let login =
+            || Source::Fixtures(Arc::new(Fixtures::load_set(FixtureSet::Recorded).unwrap()));
+        c.ui.catalog.set(login());
+        let mut skipped = track("skipped");
+        skipped.like = LikeStatus::Like;
+        let undo = Action::BackTo {
+            track: skipped,
+            at: Duration::from_secs(3),
+            source: Arc::new(c.ui.catalog.source()),
+        };
+
+        // The account changes ahead of Undo in the channel. The skipped song is
+        // no longer in the queue, so replay would insert the old account's copy.
+        c.ui.catalog.set(login());
+        c.player
+            .handle(Input::Enqueue(vec![track("current"), track("next")]));
+        let request = c.ui.catalog.request_play();
+        let asked = c.plays_asked;
+        c.action(undo);
+        assert_eq!(c.player.queue().current(), Some(&track("current")));
+        assert_eq!(c.player.queue().upcoming(), &[track("next")]);
+        assert_eq!(c.player.position(), Duration::ZERO);
+        assert!(c.ui.catalog.still_wanted(request));
+        assert_eq!(c.plays_asked, asked);
+
+        c.action(Action::BackTo {
+            track: track("recent"),
+            at: Duration::from_secs(3),
+            source: Arc::new(c.ui.catalog.source()),
+        });
+        assert_eq!(c.player.queue().current(), Some(&track("recent")));
+        assert_eq!(c.player.queue().upcoming(), &[track("next")]);
+        assert_eq!(c.player.position(), Duration::from_secs(3));
+        assert_eq!(c.plays_asked, asked + 1);
     }
 
     /// Up next shares the queue's own entries while they're as the window shows them; a like

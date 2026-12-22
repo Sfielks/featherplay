@@ -196,27 +196,30 @@ async fn song_refusals_and_resolves_aside_leave_visionos_on() {
     }
 }
 
+const VISIONOS_REFUSAL: &str =
+    r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"This video is not available"}}"#;
+
+/// The embed always refuses this song. The other client's answer varies.
+fn refusing_embed(visionos: &'static str) -> (String, test_server::Log) {
+    let embed = r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Video unavailable"}}"#;
+    test_server::serve(
+        move |method, path, body| match (method, path.split('?').next().unwrap()) {
+            ("POST", "/youtubei/v1/player") if body.contains(r#""VISIONOS""#) => {
+                (200, visionos.to_string())
+            }
+            ("POST", "/youtubei/v1/player") => (200, embed.to_string()),
+            _ => (404, String::new()),
+        },
+    )
+}
+
 /// YouTube's refusal of a song since 2026-11-11: visionOS says it isn't available and the
 /// embed that it's unavailable, which ends the native step as `NotAvailable`. The embed
 /// alone saying so (a song visionOS didn't refuse, or with visionOS off) stays a `Skip`, for
 /// yt-dlp's default clients to decide.
 #[tokio::test]
 async fn both_clients_refusing_a_song_is_not_available() {
-    let refused =
-        r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"This video is not available"}}"#;
-    let embed = r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Video unavailable"}}"#;
-    let route = |visionos: &'static str| {
-        test_server::serve(move |method, path, body| {
-            match (method, path.split('?').next().unwrap()) {
-                ("POST", "/youtubei/v1/player") if body.contains(r#""VISIONOS""#) => {
-                    (200, visionos.to_string())
-                }
-                ("POST", "/youtubei/v1/player") => (200, embed.to_string()),
-                _ => (404, String::new()),
-            }
-        })
-    };
-    let (base, log) = route(refused);
+    let (base, log) = refusing_embed(VISIONOS_REFUSAL);
     let (r, _dir) = seeded_with_visionos("not-available", &base);
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert_eq!(
@@ -225,7 +228,7 @@ async fn both_clients_refusing_a_song_is_not_available() {
     );
     assert_eq!(log.lock().unwrap().len(), 2, "visionOS, then the embed");
 
-    let (base, _) = route(refused);
+    let (base, _) = refusing_embed(VISIONOS_REFUSAL);
     let (r, _dir) = seeded("not-available-embed", &base);
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert_eq!(e, NativeError::Skip("UNPLAYABLE: Video unavailable".into()));
@@ -1115,7 +1118,7 @@ async fn live_once(
 
 /// The live check of the clients (2026-12-14): visionOS, then the TV clients with visionOS
 /// left out (the Samsung one featherplay asks, and the spare). Run by hand, signed out:
-/// `FEATHERPLAY_HOME=... RUSTFLAGS="--cfg ci" cargo nextest run -p featherplay-streams
+/// `FEATHERPLAY_HOME=... cargo nextest run -p featherplay-streams
 /// live_clients --run-ignored only --no-capture`.
 #[tokio::test]
 #[ignore = "live: a few YouTube requests"]
@@ -1319,30 +1322,16 @@ async fn repeated_player_install_failures_back_off_without_blocking_visionos() {
 /// at once; a bot check from visionOS isn't hidden by the embed's answer after it.
 #[tokio::test]
 async fn the_answer_without_a_stream_follows_what_the_clients_said() {
-    let refused =
-        r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"This video is not available"}}"#;
     let age = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm your age"}}"#;
     let bot = r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}"#;
-    let embed = r#"{"playabilityStatus":{"status":"UNPLAYABLE","reason":"Video unavailable"}}"#;
-    let route = |visionos: &'static str| {
-        test_server::serve(move |method, path, body| {
-            match (method, path.split('?').next().unwrap()) {
-                ("POST", "/youtubei/v1/player") if body.contains(r#""VISIONOS""#) => {
-                    (200, visionos.to_string())
-                }
-                ("POST", "/youtubei/v1/player") => (200, embed.to_string()),
-                _ => (404, String::new()),
-            }
-        })
-    };
 
-    let (base, _) = route(refused);
+    let (base, _) = refusing_embed(VISIONOS_REFUSAL);
     let (r, _dir) = seeded_with_visionos("visionos-alone", &base);
     r.clients().set_off(EMBEDDED, Duration::from_secs(60));
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert!(matches!(e, NativeError::Skip(_)), "{e:?}");
 
-    let (base, log) = route(age);
+    let (base, log) = refusing_embed(age);
     let (r, _dir) = seeded_with_visionos("visionos-age", &base);
     for asked in 1..=crate::health::FAILURES as usize + 1 {
         let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
@@ -1354,7 +1343,7 @@ async fn the_answer_without_a_stream_follows_what_the_clients_said() {
         );
     }
 
-    let (base, log) = route(bot);
+    let (base, log) = refusing_embed(bot);
     let (r, _dir) = seeded_with_visionos("visionos-bot", &base);
     let e = r.resolve(VIDEO, Quality::High).await.unwrap_err();
     assert!(crate::chain::bot_check(&e).is_some(), "{e:?}");

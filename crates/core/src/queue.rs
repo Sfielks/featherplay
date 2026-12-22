@@ -5,7 +5,7 @@
 //! queued, including tracks added while shuffle was on.
 
 use std::collections::{HashMap, HashSet};
-use std::ops::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut, Range};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -25,9 +25,8 @@ static REVISIONS: AtomicU64 = AtomicU64::new(0);
 /// A queue's entries. Every mutable access gives them a new revision, so no change to them
 /// can go unseen (a spurious one only costs the session a whole save).
 ///
-/// Shared with the window's copy of what's up next (`Queue::shared`), so a long queue is held
-/// once, not twice: a change copies them first while that copy still holds them
-/// (`Arc::make_mut`), as the window's copy was made again on each change before.
+/// The window's Up next and the session writer share these entries (`Queue::shared`).
+/// Only a change with a snapshot still in use needs to copy them (`Arc::make_mut`).
 #[derive(Clone, Debug, Default)]
 struct Tracks {
     list: Arc<Vec<Track>>,
@@ -40,9 +39,27 @@ impl Tracks {
     }
 
     /// `list` in place of the entries, without copying the old ones first.
-    fn set(&mut self, list: Vec<Track>) {
+    fn set(&mut self, list: Arc<Vec<Track>>) {
         self.bump();
-        self.list = Arc::new(list);
+        self.list = list;
+    }
+
+    /// Move the tail only once. If a reader holds the old entries, copy them straight
+    /// into their final positions with room for the new ones.
+    fn insert_many(&mut self, at: usize, tracks: Vec<Track>) {
+        if self.list.is_empty() {
+            self.set(tracks.into());
+        } else if let Some(list) = Arc::get_mut(&mut self.list) {
+            list.splice(at..at, tracks);
+            self.bump();
+        } else {
+            let (head, tail) = self.list.split_at(at);
+            let mut list = Vec::with_capacity(self.list.len() + tracks.len());
+            list.extend_from_slice(head);
+            list.extend(tracks);
+            list.extend_from_slice(tail);
+            self.set(list.into());
+        }
     }
 
     /// Keeps the first `len` entries, copying only those when the rest are shared.
@@ -52,7 +69,13 @@ impl Tracks {
         }
         self.bump();
         match Arc::get_mut(&mut self.list) {
-            Some(list) => list.truncate(len),
+            Some(list) => {
+                list.truncate(len);
+                // Clearing a long playlist can leave only the current track.
+                if len < list.capacity() / 2 {
+                    list.shrink_to_fit();
+                }
+            }
             None => self.list = Arc::new(self.list[..len].to_vec()),
         }
     }
@@ -91,6 +114,9 @@ pub struct Queue {
     /// One key per entry of `tracks`, so duplicate tracks stay distinguishable.
     keys: Vec<u64>,
     next_key: u64,
+    /// Quick Search can pick a song already in the queue, or the same song twice.
+    /// Follow the last inserted occurrence, even if it then moves or disappears.
+    last_pick: Option<u64>,
     index: usize,
     radio: bool,
     shuffle: bool,
@@ -117,6 +143,12 @@ impl Queue {
     /// Replaces the whole queue and makes `tracks[start]` current (clamped to the last track).
     /// If shuffle is on, the new upcoming tracks are shuffled.
     pub fn replace(&mut self, tracks: Vec<Track>, start: usize, radio: bool) {
+        self.replace_shared(tracks.into(), start, radio);
+    }
+
+    /// A restored session already owns the same kind of snapshot the window uses.
+    pub(crate) fn replace_shared(&mut self, tracks: Arc<Vec<Track>>, start: usize, radio: bool) {
+        self.last_pick = None;
         self.keys = (0..tracks.len()).map(|_| self.new_key()).collect();
         self.index = start.min(tracks.len().saturating_sub(1));
         self.tracks.set(tracks);
@@ -162,44 +194,32 @@ impl Queue {
 
     /// The next `n` tracks `advance_past(skip)` would move to, one after another, without
     /// moving: at most one lap round the queue. Repeat One gives the current track.
-    pub fn peek_ahead_past(&self, n: usize, skip: impl Fn(&Track) -> bool) -> Vec<&Track> {
-        let mut out = Vec::with_capacity(n);
-        let mut seen = HashSet::new();
-        let mut at = self.index;
-        while out.len() < n
-            && let Some(next) = self.next_index_from(at, &skip)
-            && seen.insert(next)
-        {
-            out.push(&self.tracks[next]);
-            at = next;
-        }
-        out
+    pub fn peek_ahead_past(
+        &self,
+        n: usize,
+        skip: impl Fn(&Track) -> bool,
+    ) -> impl Iterator<Item = &Track> {
+        self.next_indices(skip).take(n).map(|i| &self.tracks[i])
     }
 
     /// The index of the next track `skip` doesn't pick, at most one lap round the queue.
     fn next_index(&self, skip: impl Fn(&Track) -> bool) -> Option<usize> {
-        self.next_index_from(self.index, skip)
+        self.next_indices(skip).next()
     }
 
-    /// `next_index` as if the track at `from` were current.
-    fn next_index_from(&self, from: usize, skip: impl Fn(&Track) -> bool) -> Option<usize> {
-        if self.repeat == RepeatMode::One {
-            return (from < self.tracks.len()).then_some(from);
-        }
-        let mut at = from;
-        for _ in 0..self.tracks.len() {
-            at = if at + 1 < self.tracks.len() {
-                at + 1
-            } else if self.wraps() {
-                0
-            } else {
-                return None;
-            };
-            if !skip(&self.tracks[at]) {
-                return Some(at);
-            }
-        }
-        None
+    /// Two disjoint ranges give at most one lap, even when every entry is skipped.
+    fn next_indices(&self, skip: impl Fn(&Track) -> bool) -> impl Iterator<Item = usize> {
+        let one = self.repeat == RepeatMode::One;
+        let after = (self.index + 1).min(self.tracks.len());
+        let first = if one {
+            self.index..after
+        } else {
+            after..self.tracks.len()
+        };
+        let wrap = if self.wraps() { after } else { 0 };
+        first
+            .chain(0..wrap)
+            .filter(move |&i| one || !skip(&self.tracks[i]))
     }
 
     /// Whether the end of the queue goes back to its first track.
@@ -222,32 +242,45 @@ impl Queue {
 
     /// Inserts `track` right after the current one. On an empty queue it becomes current.
     pub fn play_next(&mut self, track: Track) {
-        let at = if self.tracks.is_empty() {
+        let at = (self.index + 1).min(self.tracks.len());
+        let queued_at = if at == 0 {
             0
         } else {
-            self.index + 1
+            self.queued_after_current()
         };
-        let key = self.insert(at, track);
-        if self.shuffle {
-            let current = self.keys.get(self.index).copied();
-            match self.original.iter().position(|&k| Some(k) == current) {
-                Some(pos) if at > 0 => self.original.insert(pos + 1, key),
-                _ => self.original.push(key),
-            }
-        }
+        self.insert_many(at, vec![track], queued_at);
     }
 
-    /// Inserts `tracks` right after the current one, in their order (a whole playlist's Play
-    /// next). On an empty queue the first one becomes current.
-    pub fn play_next_all(&mut self, tracks: Vec<Track>) {
-        if self.tracks.is_empty() {
-            self.enqueue(tracks);
+    /// Play next in one edit, after the previous pick if it's still ahead. Only the
+    /// final order should reach preload planning, the window and the session writer.
+    pub fn play_next_all(&mut self, tracks: Vec<Track>, after: Option<&TrackId>) {
+        if tracks.is_empty() {
             return;
         }
-        // Each goes right after the current track, so the last one goes in first.
-        for track in tracks.into_iter().rev() {
-            self.play_next(track);
+        if self.tracks.is_empty() {
+            self.enqueue(tracks);
+            self.last_pick = self.keys.last().copied();
+            return;
         }
+        let offset = after
+            .and_then(|id| {
+                if let Some(key) = self.last_pick {
+                    // A removed or already played pick must not match another copy.
+                    let offset = self.keys[self.index + 1..].iter().position(|&k| k == key)?;
+                    if self.upcoming()[offset].ids().any(|i| i == id) {
+                        return Some(offset);
+                    }
+                }
+                self.upcoming()
+                    .iter()
+                    .position(|t| t.ids().any(|i| i == id))
+            })
+            .map_or(0, |i| i + 1);
+        // As with Play next followed by a move, the move affects only play order.
+        // Turning shuffle off still puts this batch just after the current entry.
+        let inserted =
+            self.insert_many(self.index + 1 + offset, tracks, self.queued_after_current());
+        self.last_pick = inserted.last();
     }
 
     /// Adds `tracks` to the end of the normal queue, before any autoplay continuation.
@@ -263,13 +296,8 @@ impl Queue {
         let queued_at = first_autoplay
             .and_then(|first| self.original.iter().position(|&k| k == first))
             .unwrap_or(self.original.len());
-        for (offset, track) in tracks.into_iter().enumerate() {
-            let key = self.insert(at + offset, track);
-            self.added.insert(key);
-            if self.shuffle {
-                self.original.insert(queued_at + offset, key);
-            }
-        }
+        let keys = self.insert_many(at, tracks, queued_at);
+        self.added.extend(keys);
     }
 
     /// More of the list that's playing, arrived after it started (a long playlist's later
@@ -282,6 +310,15 @@ impl Queue {
         if self.list_cleared {
             return;
         }
+        if let Some(seed) = mix_seed {
+            self.rng = seed ^ GOLDEN;
+        }
+        if self.rng == 0 {
+            self.rng = GOLDEN;
+        }
+        if tracks.is_empty() {
+            return;
+        }
         let after_list = |k: &u64| self.continued.contains(k) || self.added.contains(k);
         let base = (self.index + 1).min(self.tracks.len());
         let list_end = base
@@ -289,51 +326,55 @@ impl Queue {
                 .iter()
                 .position(after_list)
                 .unwrap_or(self.tracks.len() - base);
-        if let Some(seed) = mix_seed {
-            self.rng = seed ^ GOLDEN;
+        if mix_seed.is_none() && !self.shuffle {
+            self.insert_many(list_end, tracks, 0);
+            return;
         }
-        if self.rng == 0 {
-            self.rng = GOLDEN;
-        }
-        let mix = mix_seed.is_some() || self.shuffle;
         // In queued order they go where the list's own tracks end, too.
-        let mut queued_at = self
+        let queued_at = self
             .original
             .iter()
             .position(after_list)
             .unwrap_or(self.original.len());
-        // Where the list's own tracks end, as each one goes in.
-        for (end, track) in (list_end..).zip(tracks) {
-            let at = if mix {
-                base + (self.next_random() % (end - base + 1) as u64) as usize
-            } else {
-                end
-            };
-            let key = self.insert(at, track);
-            if self.shuffle {
-                self.original.insert(queued_at, key);
-                queued_at += 1;
-            }
+        let old = list_end - base;
+        if tracks.len() == 1 {
+            let at = (Self::next_random(&mut self.rng) % (old + 1) as u64) as usize;
+            self.insert_many(base + at, tracks, queued_at);
+            return;
         }
+        // Draw the same positions as inserting one song at a time, shifting only indices.
+        // The existing songs stay in relative order, and the autoplay tail moves once.
+        let len = old + tracks.len();
+        let mut order = Vec::with_capacity(len);
+        order.extend(0..old);
+        for end in old..len {
+            let at = (Self::next_random(&mut self.rng) % (end + 1) as u64) as usize;
+            order.insert(at, end);
+        }
+        self.insert_many(list_end, tracks, queued_at);
+        self.reorder(base, order);
     }
 
     /// Moves an upcoming track. Indices are into `upcoming()`; out-of-range is ignored.
     pub fn move_item(&mut self, from: usize, to: usize) {
         let len = self.upcoming().len();
-        if from >= len || to >= len {
+        if from >= len || to >= len || from == to {
             return;
         }
-        let promote = self
-            .autoplay_start()
-            .is_some_and(|at| from >= at && to < at);
         let base = self.index + 1;
-        let track = self.tracks.remove(base + from);
-        let key = self.keys.remove(base + from);
-        if promote {
-            self.continued.remove(&key);
+        if from < to {
+            self.tracks[base + from..=base + to].rotate_left(1);
+            self.keys[base + from..=base + to].rotate_left(1);
+        } else {
+            if self
+                .autoplay_start()
+                .is_some_and(|at| from >= at && to < at)
+            {
+                self.continued.remove(&self.keys[base + from]);
+            }
+            self.tracks[base + to..=base + from].rotate_right(1);
+            self.keys[base + to..=base + from].rotate_right(1);
         }
-        self.tracks.insert(base + to, track);
-        self.keys.insert(base + to, key);
     }
 
     /// Play next on an upcoming track: it moves right after the current one (`from` is into
@@ -354,14 +395,17 @@ impl Queue {
         self.continued.remove(&key);
         if self.shuffle {
             self.original.retain(|&k| k != key);
-            let current = self.keys[self.index];
-            let at = self
-                .original
-                .iter()
-                .position(|&k| k == current)
-                .map_or(self.original.len(), |pos| pos + 1);
-            self.original.insert(at, key);
+            self.original.insert(self.queued_after_current(), key);
         }
+    }
+
+    /// Where Play next goes when shuffle is turned off.
+    fn queued_after_current(&self) -> usize {
+        let current = self.keys[self.index];
+        self.original
+            .iter()
+            .position(|&k| k == current)
+            .map_or(self.original.len(), |pos| pos + 1)
     }
 
     /// Removes an upcoming track. The index is into `upcoming()`; out-of-range is ignored.
@@ -398,7 +442,7 @@ impl Queue {
         } else if self.shuffle {
             self.shuffle = false;
             self.restore_upcoming_order();
-            self.original.clear();
+            self.original = Vec::new();
         }
     }
 
@@ -459,15 +503,29 @@ impl Queue {
         true
     }
 
-    /// Fills in what the entries of `t`'s id lack from `t`, the same song as the catalog
-    /// gives it: the cover, the album, the length, and the artists when the entry's name
-    /// none of their pages (a Listen together room's Up next sends the id, the title and two
-    /// artist names). Returns whether any entry changed.
-    pub fn fill_details(&mut self, t: &Track) -> bool {
+    /// Forget the previous account's ratings and library actions in history, now playing and Up next.
+    pub(crate) fn clear_account_data(&mut self) -> bool {
+        if !crate::model::clear_account_data(&mut self.tracks.list) {
+            return false;
+        }
+        self.tracks.bump();
+        true
+    }
+
+    /// Refreshes the cover for this recording and fills missing album, duration and
+    /// artist links from the host or catalog. Returns whether any entry changed.
+    /// Only the host can replace an existing cover. A late solo lookup can
+    /// arrive after Catch up, a pause, or even leaving the room.
+    pub(crate) fn fill_details(&mut self, t: &Track, from_host: bool) -> bool {
+        let cover = |e: &Track| {
+            t.thumbnail.is_some()
+                && (from_host || e.thumbnail.is_none())
+                && e.thumbnail != t.thumbnail
+        };
         let bare_artists = |e: &Track| e.artists.iter().all(|a| a.id.is_none());
         let lacks = |e: &Track| {
             e.id == t.id
-                && ((e.thumbnail.is_none() && t.thumbnail.is_some())
+                && (cover(e)
                     || (e.album.is_none() && t.album.is_some())
                     || (e.duration.is_none() && t.duration.is_some())
                     || (bare_artists(e) && !bare_artists(t)))
@@ -476,7 +534,7 @@ impl Queue {
             return false;
         }
         for e in self.tracks.iter_mut().filter(|e| lacks(e)) {
-            if e.thumbnail.is_none() {
+            if cover(e) {
                 e.thumbnail.clone_from(&t.thumbnail);
             }
             if e.album.is_none() {
@@ -495,14 +553,15 @@ impl Queue {
     /// The current entry, if it's the music video `video` without a song version yet,
     /// becomes `song` (`Track::into_song_version`). Returns whether it changed.
     pub fn set_current_song_version(&mut self, video: &TrackId, song: &Track) -> bool {
-        match self.tracks.get_mut(self.index) {
-            Some(t) if song.video_type == VideoType::Song && lacks_song_version(t, video) => {
-                t.counterpart = Some(Box::new(song.clone()));
-                swap_version(t);
-                true
-            }
-            _ => false,
+        if song.video_type != VideoType::Song
+            || !self.current().is_some_and(|t| lacks_song_version(t, video))
+        {
+            return false;
         }
+        let t = &mut self.tracks[self.index];
+        t.counterpart = Some(Box::new(song.clone()));
+        t.swap_version();
+        true
     }
 
     /// The upcoming entries of the music video `video` that know no song version become
@@ -516,7 +575,7 @@ impl Queue {
         for t in self.tracks[base..].iter_mut().filter(|t| changes(t)) {
             t.counterpart = Some(Box::new(song.clone()));
             if t.song_version().is_some() {
-                swap_version(t);
+                t.swap_version();
             }
         }
         true
@@ -538,7 +597,7 @@ impl Queue {
             return false;
         }
         for t in self.tracks[base..].iter_mut().filter(|t| swaps(t)) {
-            swap_version(t);
+            t.swap_version();
         }
         true
     }
@@ -555,6 +614,9 @@ impl Queue {
     /// The index into `upcoming()` of the first track a radio continuation appended, where
     /// the Up next panel shows its "Autoplay" divider.
     pub fn autoplay_start(&self) -> Option<usize> {
+        if self.continued.is_empty() {
+            return None;
+        }
         let base = (self.index + 1).min(self.keys.len());
         self.keys[base..]
             .iter()
@@ -570,6 +632,9 @@ impl Queue {
 
     /// The queue positions added by autoplay, for saving with a session.
     pub fn continuation_indices(&self) -> Vec<usize> {
+        if self.continued.is_empty() {
+            return Vec::new();
+        }
         self.keys
             .iter()
             .enumerate()
@@ -581,8 +646,12 @@ impl Queue {
     /// with its queue. They are written in the same file as that queue, so they match it;
     /// positions past its end (a hand-edited file) are ignored.
     pub fn restore_continuation_indices(&mut self, indices: &[usize]) {
+        let before = self.continued.len();
         self.continued
             .extend(indices.iter().filter_map(|&i| self.keys.get(i).copied()));
+        if before != self.continued.len() {
+            self.tracks.bump();
+        }
     }
 
     /// Whether this queue continues with radio tracks: a radio always does, a list only
@@ -599,43 +668,56 @@ impl Queue {
 
     /// Drops the upcoming tracks a continuation appended. Returns whether any were.
     pub fn drop_upcoming_continuation(&mut self) -> bool {
-        let base = (self.index + 1).min(self.tracks.len());
-        let before = self.tracks.len();
-        let mut at = base;
-        while at < self.tracks.len() {
-            if self.continued.contains(&self.keys[at]) {
-                self.tracks.remove(at);
-                self.keys.remove(at);
-            } else {
-                at += 1;
+        let Some(first) = self.autoplay_start() else {
+            return false;
+        };
+        // Keep picks moved below the divider in their play order. Usually the whole
+        // tail is autoplay, so keep_first can skip copying it out of a shared queue.
+        let mut keep = self.index + 1 + first;
+        for from in keep + 1..self.keys.len() {
+            if !self.continued.contains(&self.keys[from]) {
+                self.tracks.swap(keep, from);
+                self.keys.swap(keep, from);
+                keep += 1;
             }
         }
-        self.tracks.len() != before
+        self.tracks.keep_first(keep);
+        self.keys.truncate(keep);
+        true
     }
 
     /// Appends radio continuation tracks, skipping ids already in the queue (history
     /// included) and repeats within `tracks`. A music video and its song version count as
     /// one recording.
     pub fn append_continuation(&mut self, tracks: Vec<Track>) {
-        // The queue's ids borrowed; only the new tracks' are copied.
-        let queued: HashSet<&TrackId> = self.tracks.iter().flat_map(Track::ids).collect();
-        let mut added: HashSet<TrackId> = HashSet::new();
-        let fresh: Vec<Track> = tracks
-            .into_iter()
-            .filter(|track| {
-                let new = track
-                    .ids()
-                    .all(|id| !queued.contains(id) && !added.contains(id));
-                if new {
-                    added.extend(track.ids().cloned());
-                }
-                new
-            })
-            .collect();
-        for track in fresh {
-            let key = self.push(track);
-            self.continued.insert(key);
+        // A radio page is small even after hours of listening. Index just its IDs,
+        // then rule out recordings in the queue without indexing the whole history.
+        let mut available = HashSet::<&TrackId>::with_capacity(tracks.len());
+        available.extend(tracks.iter().flat_map(Track::ids));
+        for id in self.tracks.iter().flat_map(Track::ids) {
+            if available.is_empty() {
+                return;
+            }
+            available.remove(id);
         }
+        // Decide before moving tracks so the set can borrow their IDs.
+        let mut keep = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            let new = track.ids().all(|id| available.contains(id));
+            if new {
+                for id in track.ids() {
+                    available.remove(id);
+                }
+            }
+            keep.push(new);
+        }
+        let fresh = tracks
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(t, new)| new.then_some(t))
+            .collect();
+        let keys = self.insert_many(self.tracks.len(), fresh, self.original.len());
+        self.continued.extend(keys);
     }
 
     fn new_key(&mut self) -> u64 {
@@ -644,59 +726,88 @@ impl Queue {
         key
     }
 
-    fn insert(&mut self, at: usize, track: Track) -> u64 {
-        let key = self.new_key();
-        self.tracks.insert(at, track);
-        self.keys.insert(at, key);
-        key
-    }
-
-    fn push(&mut self, track: Track) -> u64 {
-        let key = self.insert(self.tracks.len(), track);
-        if self.shuffle {
-            self.original.push(key);
+    /// Insert the same run of fresh entry keys in play order and, during shuffle,
+    /// queued order. An empty batch leaves the shared snapshot and revision intact.
+    fn insert_many(&mut self, at: usize, tracks: Vec<Track>, queued_at: usize) -> Range<u64> {
+        let keys = self.next_key..self.next_key + tracks.len() as u64;
+        if tracks.is_empty() {
+            return keys;
         }
-        key
+        self.next_key = keys.end;
+        self.tracks.insert_many(at, tracks);
+        self.keys.splice(at..at, keys.clone());
+        if self.shuffle {
+            self.original.splice(queued_at..queued_at, keys.clone());
+        }
+        keys
     }
 
     /// Seeded Fisher–Yates over the upcoming tracks.
     fn shuffle_upcoming(&mut self) {
+        if self.upcoming().len() < 2 {
+            return;
+        }
         let base = self.index + 1;
-        let len = self.tracks.len().saturating_sub(base);
-        for i in (1..len).rev() {
-            let j = (self.next_random() % (i as u64 + 1)) as usize;
-            self.tracks.swap(base + i, base + j);
+        // Take one mutable slice so the whole shuffle needs only one revision.
+        let tracks = &mut self.tracks[base..];
+        for i in (1..tracks.len()).rev() {
+            let j = (Self::next_random(&mut self.rng) % (i as u64 + 1)) as usize;
+            tracks.swap(i, j);
             self.keys.swap(base + i, base + j);
         }
     }
 
     /// xorshift64.
-    fn next_random(&mut self) -> u64 {
-        let mut x = self.rng;
+    fn next_random(state: &mut u64) -> u64 {
+        let mut x = *state;
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        self.rng = x;
+        *state = x;
         x
     }
 
+    /// Walk the queued order once, looking up only entries still to come.
     fn restore_upcoming_order(&mut self) {
-        let rank: HashMap<u64, usize> = self
-            .original
+        if self.upcoming().len() < 2 {
+            return;
+        }
+        let base = self.index + 1;
+        let positions: HashMap<u64, usize> = self.keys[base..]
             .iter()
             .enumerate()
             .map(|(pos, &key)| (key, pos))
             .collect();
-        let base = (self.index + 1).min(self.tracks.len());
-        let mut rest: Vec<(u64, Track)> = self
-            .keys
-            .drain(base..)
-            .zip(self.tracks.drain(base..))
-            .collect();
-        rest.sort_by_key(|(key, _)| rank.get(key).copied().unwrap_or(usize::MAX));
-        for (key, track) in rest {
-            self.keys.push(key);
-            self.tracks.push(track);
+        let mut order = Vec::with_capacity(positions.len());
+        order.extend(
+            self.original
+                .iter()
+                .filter_map(|key| positions.get(key).copied()),
+        );
+        drop(positions);
+        debug_assert_eq!(order.len(), self.upcoming().len());
+        self.reorder(base, order);
+    }
+
+    /// Apply a permutation of the entries starting at `base`. Each slot names the old
+    /// position to take from. Follow each cycle, marking visited slots as in place.
+    fn reorder(&mut self, base: usize, mut order: Vec<usize>) {
+        let Some(first) = order.iter().enumerate().position(|(i, &from)| i != from) else {
+            return;
+        };
+        let tracks = &mut self.tracks[base..base + order.len()];
+        let keys = &mut self.keys[base..base + order.len()];
+        for start in first..order.len() {
+            let mut to = start;
+            loop {
+                let from = std::mem::replace(&mut order[to], to);
+                if from == start {
+                    break;
+                }
+                tracks.swap(to, from);
+                keys.swap(to, from);
+                to = from;
+            }
         }
     }
 }
@@ -704,14 +815,4 @@ impl Queue {
 /// Whether `t` is the music video `video` and knows no song version yet.
 fn lacks_song_version(t: &Track, video: &TrackId) -> bool {
     t.id == *video && t.video_type == VideoType::MusicVideo && t.counterpart.is_none()
-}
-
-/// `t` as its counterpart, with `t` as that one's counterpart, in place: what
-/// `Track::into_song_version` and `into_video_version` make of it once they've checked it
-/// has the version, without copying it.
-fn swap_version(t: &mut Track) {
-    if let Some(mut other) = t.counterpart.take() {
-        std::mem::swap(t, &mut *other);
-        t.counterpart = Some(other);
-    }
 }

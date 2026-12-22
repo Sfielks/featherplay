@@ -5,12 +5,12 @@ itself on Ubuntu 22.04 and 24.04, Debian stable, the latest Fedora and Arch (x86
 aarch64 build on Ubuntu 22.04 and 24.04, Debian and Fedora; they also install, start and
 remove the `.deb` on Ubuntu and Debian and the `.rpm` on Fedora. Few people have used it on a real
 desktop yet, so reports help, good or bad
-([open an issue](https://github.com/candygoogy/featherplay/issues)). It's the same app as on
-Windows, except that there's no sign-in window (you sign in in your browser and close it
-when you're done) and no taskbar buttons, the session goes in your keyring, media keys work
-through MPRIS, and the body text is in Inter. The processor draws the window, so the looks
-that need Windows' graphics card (Mica, frosted glass, and the lyrics' glow and depth) aren't
-there. Under Wayland there are no global hotkeys, no quick search shortcut and no desktop
+([open an issue](https://github.com/candygoogy/featherplay/issues)).
+
+Sign in through your browser and close it when you're done. Your session goes in your
+keyring. Media keys work through MPRIS. Windows taskbar buttons and Mica are unavailable.
+The Rune window can use the graphics card or the processor. **Settings > Window > Draw with**
+shows which one is active. Wayland also limits global hotkeys, quick search and desktop
 lyrics (see [Known limits](#known-limits)).
 
 **The AppImage.** Download `featherplay-x86_64.AppImage` (or `featherplay-aarch64.AppImage`)
@@ -101,41 +101,30 @@ uses the Mozilla roots it carries.
 ## Known limits
 
 - **No tray on stock GNOME**, which shows no tray icons without an extension. Closing the
-  window quits, a mini player button (`Ctrl+M`) shows in the player bar instead, and **Start
-  in the tray** is **Start minimised** there.
-- **No global hotkeys on Wayland**, which doesn't let an app take keys for the whole desktop;
-  the setting is hidden there. Media keys still work through MPRIS. Quick search's row says
-  it isn't available and gives the command `featherplay --quick-search`: add it as a shortcut
-  in your desktop's keyboard settings, and it opens the box in the running featherplay.
-- **No desktop lyrics on Wayland**, which leaves where windows sit and what stays on top to
-  the desktop; Settings says so. In an X11 session they work.
-- **The mini player on Wayland** opens as an ordinary window, where the desktop puts it.
+  window quits. With **Start in the tray** enabled, featherplay starts minimised at login.
+  Press `Ctrl+M` to toggle the mini player.
+- **No global hotkeys on Wayland.** Media keys still work through MPRIS. To open quick search,
+  add `featherplay --quick-search` as a shortcut in your desktop's keyboard settings.
+- **No desktop lyrics on Wayland.** The desktop controls window placement and which windows
+  stay on top. Desktop lyrics are available in an X11 session.
+- **The mini player on Wayland** uses an overlay if the desktop supports layer-shell.
+  Otherwise it can open as an ordinary window, where the desktop puts it.
 - **Boxes instead of text** when the system has no font for a script or for emoji: install
   the fonts above.
 - **Proxies** come from **Settings > Playback > Proxy** (`http://`, `https://`, `socks4://`,
   `socks4a://`, `socks5://`, `socks5h://`), else `HTTPS_PROXY` or `ALL_PROXY`, not the
   desktop's proxy settings.
-- **In WSL**, set `WINIT_X11_SCALE_FACTOR` to Windows' display scale (`2` for 200 %).
-- **The title bar** is featherplay's own by default: the row at the top moves the window
-  (double-click maximises, right-click opens the desktop's window menu on Wayland and on GNOME
-  under X11), the window's edges and corners resize it, and the window buttons are at the
-  right, whatever side your desktop puts its own on. The window has square corners and no
-  shadow of its own. Settings > Window > Title bar > System brings the desktop's frame back.
-  An X11 window manager that frames every window anyway keeps its own, and featherplay draws
-  no second set of buttons.
+- **In WSL with X11**, if the window looks too small, set `WINIT_X11_SCALE_FACTOR` to
+  Windows' display scale (`2` for 200 %).
 
-**Light or dark.** Appearance (Settings > Window) starts at **System** on Linux, which follows
-your desktop's style through the freedesktop portal (`org.freedesktop.appearance
-color-scheme`), changing with it. A desktop with no portal, or one that states no preference,
-gets the light look; pick Dark or Light to choose for yourself.
+**Light or dark.** On first launch, **Settings > Window** starts at **System** and
+follows your desktop's colour scheme. Choose **Dark** or **Light** to set it yourself.
 
-**Not yet checked on a real desktop**, only in automatic tests or in WSL: the tray on KDE and
-on GNOME with the AppIndicator extension; notifications; media keys and the desktop's media
-widgets (MPRIS); global hotkeys, quick search and desktop lyrics on X11; starting at login;
-the own title bar on GNOME and KDE (under WSL, Slint always runs on X11, and WSLg's window
-manager frames every window, so there featherplay keeps the desktop's frame); scaling on GNOME
-under Wayland; signing in with the desktop's own browser; the AppImage updating itself; the
-app-menu entry and its icon in GNOME's and KDE's launchers. If you try one, say how it went.
+**Reports from real desktops are welcome.** On GNOME and KDE, tell us how the tray
+(with the AppIndicator extension on GNOME), window decorations, scaling and app launcher
+work. We'd also like to hear about notifications, media keys and widgets (MPRIS), login
+startup, browser sign-in and AppImage updates. On X11, try global hotkeys, quick search
+and desktop lyrics.
 
 ## How light, on Linux
 

@@ -8,8 +8,7 @@ homepage.workspace = true
 description = "featherplay's logic without a window: the controller and what it runs on"
 publish = false
 
-# No Slint, winit or `windows` here (ARCHITECTURE.md, "Phase 3"): the OS is reached through
-# `featherplay-platform`, the window through the app.
+# The controller reaches the OS through `featherplay-platform` and the window through the app.
 [features]
 # `FEATHERPLAY_COOKIES_FILE` (a plaintext cookie header) is read by debug builds only.
 # This turns it on in a release build too (the app's feature of the same name).

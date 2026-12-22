@@ -12,10 +12,7 @@ pub mod autostart;
 pub mod browsers;
 pub mod clipboard;
 pub mod credentials;
-pub mod display;
-pub mod files;
 pub mod fonts;
-pub mod heap;
 pub mod identity;
 pub mod installer;
 pub mod instance;
@@ -24,14 +21,8 @@ pub mod memory;
 pub mod notify;
 pub mod open;
 pub mod process;
-pub mod proxy;
 pub mod session_end;
 pub mod system;
-pub mod taskbar;
 pub mod thread;
 pub mod tray;
 pub mod window;
-
-// Only the performance harness needs these.
-#[cfg(feature = "perf")]
-pub mod perf;

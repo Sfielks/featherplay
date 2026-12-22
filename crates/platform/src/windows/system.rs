@@ -25,6 +25,7 @@ struct SystemTime {
 // Declared here rather than turning on another `windows` feature.
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn GetLocaleInfoEx(locale: *const u16, kind: u32, data: *mut u16, len: i32) -> i32;
     fn GetLocalTime(time: *mut SystemTime);
     fn GetUserPreferredUILanguages(
         flags: u32,
@@ -66,6 +67,27 @@ pub fn languages() -> Vec<String> {
         .filter(|name| !name.is_empty())
         .map(String::from_utf16_lossy)
         .collect()
+}
+
+/// Ask for the short-time preference, including regional overrides. A user's
+/// short and long clock formats need not use the same hour cycle.
+pub fn clock_format() -> ClockFormat {
+    const LOCALE_SSHORTTIME: u32 = 0x79;
+    let mut buffer = [0u16; 128];
+    // SAFETY: null selects the user's locale. The writable buffer holds the
+    // stated number of UTF-16 code units, including the terminating NUL.
+    let len = unsafe {
+        GetLocaleInfoEx(
+            std::ptr::null(),
+            LOCALE_SSHORTTIME,
+            buffer.as_mut_ptr(),
+            buffer.len() as i32,
+        )
+    };
+    if len <= 1 {
+        return ClockFormat::H24;
+    }
+    clock_pattern(&String::from_utf16_lossy(&buffer[..len as usize - 1]))
 }
 
 /// The local wall-clock time now, to the millisecond.

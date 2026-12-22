@@ -9,7 +9,7 @@ use featherplay_core::sync::LockExt;
 use tokio::runtime::Handle;
 
 use crate::StreamSource;
-use crate::download::{Download, DownloadView, First, OnRefused};
+use crate::download::{Canceller, Download, DownloadView, First, OnRefused};
 use crate::head::{Coming, HeadCache, Start, Taken};
 use crate::http::ErrorSlot;
 
@@ -54,13 +54,10 @@ pub(crate) struct Media {
     len: u64,
 }
 
-/// Cancels the background download, which also wakes a reader blocked on missing data.
-pub(crate) type Cancel = Box<dyn Fn() + Send + Sync>;
-
 pub(crate) struct Opened {
     pub media: Media,
     pub len: u64,
-    pub cancel: Option<Cancel>,
+    pub cancel: Option<Canceller>,
     /// The start came without a request of its own: a local file, or a head.
     pub at_hand: bool,
 }
@@ -69,12 +66,11 @@ impl Media {
     /// Opens `src`. For HTTP this returns once the first chunk's headers arrived, at once
     /// when `heads` holds the start of the file, or with the request of the head on its way
     /// there once that has its answer (`head_or_own`). The download carries on in the
-    /// background on `rt`, into a temp file in
+    /// background on the current runtime, into a temp file in
     /// `tmp_dir`. Failures, now or later, are recorded in `error`; a later request the
     /// server refuses is also told to `on_refused` as it happens.
-    pub fn open(
+    pub async fn open(
         src: &StreamSource,
-        rt: &Handle,
         client: &reqwest::Client,
         tmp_dir: &Path,
         heads: &HeadCache,
@@ -103,11 +99,11 @@ impl Media {
         std::fs::create_dir_all(tmp_dir).map_err(|e| format!("{}: {e}", tmp_dir.display()))?;
         let (first, len, at_hand) = match heads.take(&src.url) {
             Some(Start::Now(t)) => from_head(t),
-            Some(Start::Coming(c)) => rt.block_on(head_or_own(c, client, src))?,
-            None => rt.block_on(own(client, src))?,
+            Some(Start::Coming(c)) => head_or_own(c, client, src).await?,
+            None => own(client, src).await?,
         };
         let dl = Download::start(
-            rt,
+            &Handle::current(),
             client.clone(),
             src.url.clone(),
             len,
@@ -117,8 +113,7 @@ impl Media {
             on_refused,
         )
         .map_err(|e| format!("temp file in {}: {e}", tmp_dir.display()))?;
-        let canceller = dl.canceller();
-        let cancel: Cancel = Box::new(move || canceller.cancel());
+        let cancel = dl.canceller();
         Ok(Opened {
             media: Media::new(Inner::Http(dl), error, len),
             len,
@@ -298,14 +293,20 @@ mod tests {
 
     #[test]
     fn file_urls() {
-        assert_eq!(
-            file_url_path("file:///D:/a%20b/t.m4a"),
-            Some(PathBuf::from("D:/a b/t.m4a"))
-        );
-        assert_eq!(
-            file_url_path("file://D:/t.m4a"),
-            Some(PathBuf::from("D:/t.m4a"))
-        );
-        assert_eq!(file_url_path("https://x/y"), None);
+        for (url, path) in [
+            ("file:///D:/a%20b/t.m4a", Some("D:/a b/t.m4a")),
+            ("file://D:/t.m4a", Some("D:/t.m4a")),
+            (
+                "file://localhost/home/%C3%A9%25.webm",
+                Some("/home/é%.webm"),
+            ),
+            ("https://x/y", None),
+            ("file:///a%", None),
+            ("file:///a%2", None),
+            ("file:///a%zz", None),
+            ("file:///a%ff", None),
+        ] {
+            assert_eq!(file_url_path(url), path.map(PathBuf::from), "{url}");
+        }
     }
 }

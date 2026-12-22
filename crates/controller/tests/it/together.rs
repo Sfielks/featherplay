@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use featherplay_controller::catalog::{Catalog, Source};
 use featherplay_controller::controller::{
-    Action, Controller, PlayerState, TogetherAction, TogetherNotice, TogetherPhase, TogetherView,
-    UiEvent, UiLink,
+    AccountAction, Action, Change, Controller, PlayerState, PlayingFrom, QueueAction,
+    TogetherAction, TogetherNotice, TogetherPhase, TogetherView, UiEvent, UiLink,
 };
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId, VideoType};
 use featherplay_integrations::together::socket::relay_side;
@@ -369,8 +369,9 @@ async fn session(
 
 /// One featherplay: a controller on its own thread, and what it told the window.
 struct Side {
+    catalog: Catalog,
     actions: mpsc::UnboundedSender<Action>,
-    _commands: mpsc::UnboundedSender<featherplay_integrations::UiCommand>,
+    commands: mpsc::UnboundedSender<featherplay_integrations::UiCommand>,
     states: Arc<Mutex<Vec<(Instant, PlayerState)>>>,
     views: Arc<Mutex<Vec<Option<TogetherView>>>>,
     notices: Arc<Mutex<Vec<TogetherNotice>>>,
@@ -412,7 +413,7 @@ impl Side {
             actions: actions_rx,
             commands: commands_rx,
             controls,
-            catalog,
+            catalog: catalog.clone(),
             events: Box::new(move |ev| match ev {
                 UiEvent::Player(state) => s.lock().unwrap().push((Instant::now(), *state)),
                 UiEvent::Together(view) => v.lock().unwrap().push(view.map(|b| *b)),
@@ -434,8 +435,9 @@ impl Side {
             .spawn(move || rt.block_on(controller.run()))
             .expect("spawn controller thread");
         let side = Self {
+            catalog,
             actions,
-            _commands: commands,
+            commands,
             states,
             views,
             notices,
@@ -448,6 +450,23 @@ impl Side {
 
     fn send(&self, action: Action) {
         self.actions.send(action).expect("the controller runs");
+    }
+
+    fn play(&self, tracks: Vec<Track>) {
+        self.send(Action::Play {
+            tracks,
+            start: 0,
+            radio: false,
+        });
+    }
+
+    async fn open_room(&self) {
+        self.send(Action::Together(TogetherAction::Start));
+        wait_until("the host's room open", || {
+            self.view()
+                .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
+        })
+        .await;
     }
 
     /// The player as last told, its position where it is now (the window counts it on
@@ -533,34 +552,13 @@ fn in_step(host: &Side, guest: &Side) -> bool {
 /// with the guest playing on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guest_follows_the_host_through_a_room() {
-    let data = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../audio/tests/fixtures/tone-10s-frag.m4a"),
-    )
-    .expect("the tone fixture");
-    let len = data.len() as u64;
-    let server = StreamServer::start(data, true, None);
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let host = Side::start(
-        "Ana",
-        &relay.url,
-        Arc::new(FakeResolver::new(server.base.clone(), len)),
-    )
-    .await;
-    let guest = Side::start(
-        "Bo",
-        &relay.url,
-        Arc::new(FakeResolver::new(server.base.clone(), len)),
-    )
-    .await;
+    let host = Side::start("Ana", &relay.url, resolver()).await;
+    let guest = Side::start("Bo", &relay.url, resolver()).await;
 
     // Start, then join: a code is only looked up until the confirm's Join.
-    host.send(Action::Together(TogetherAction::Start));
-    wait_until("the host's room open", || {
-        host.view()
-            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
-    })
-    .await;
+    host.open_room().await;
     guest.send(Action::Together(TogetherAction::Look(format!(
         "https://featherplay.candygoogy.dev/join/{CODE}"
     ))));
@@ -576,6 +574,8 @@ async fn a_guest_follows_the_host_through_a_room() {
     };
     assert_eq!((peek.host.as_deref(), peek.members), (Some("Ana"), 1));
     assert!(guest.view().is_none(), "looking a code up never joins");
+    guest.send(Action::SetShuffle(true));
+    guest.send(Action::SetRepeat(RepeatMode::One));
     guest.send(Action::Together(TogetherAction::Join(peek.code)));
     wait_until("the guest in the room", || {
         guest
@@ -590,11 +590,9 @@ async fn a_guest_follows_the_host_through_a_room() {
     .await;
 
     // The host plays: the guest plays the same song, the host's next songs queued.
-    host.send(Action::Play {
-        tracks: vec![song(1), song(2), song(3)],
-        start: 0,
-        radio: false,
-    });
+    let mut second = song(2);
+    second.thumbnail = Some("https://lh3.googleusercontent.com/album=w120".into());
+    host.play(vec![song(1), second.clone(), song(3)]);
     wait_until("the guest playing the host's song", || {
         guest.playing_id().as_deref() == Some("songAAAA001")
     })
@@ -607,6 +605,35 @@ async fn a_guest_follows_the_host_through_a_room() {
         .map(|t| t.id.0.clone())
         .collect();
     assert_eq!(upcoming, ["songAAAA002", "songAAAA003"]);
+    assert!(!guest.state().unwrap().shuffle);
+    assert_eq!(guest.state().unwrap().repeat, RepeatMode::Off);
+    assert_eq!(
+        guest.state().unwrap().upcoming[0].thumbnail,
+        second.thumbnail
+    );
+
+    // A pick in search or Up next can't silently detach the guest from the room.
+    guest.play(vec![song(4)]);
+    guest.send(Action::Queue(QueueAction::SkipTo(1)));
+    guest.send(Action::Queue(QueueAction::PlayFrom {
+        tracks: vec![song(5)],
+        start: 0,
+        radio: false,
+        from: PlayingFrom::named("Playlist"),
+    }));
+    // The host-only Next is processed after all three picks on the same channel.
+    guest.send(Action::Next);
+    wait_until("the guest's Next refused", || {
+        times_heard(&guest, &TogetherNotice::HostControls) == 1
+    })
+    .await;
+    assert!(
+        guest.view().unwrap().following,
+        "lost the host after a local pick"
+    );
+    assert_eq!(times_heard(&guest, &TogetherNotice::RoomQueue), 3);
+    assert_eq!(guest.playing_id().as_deref(), Some("songAAAA001"));
+    assert_eq!(guest.state().unwrap().upcoming.len(), 2);
 
     // The host skips: the guest moves on with it.
     host.send(Action::Next);
@@ -642,6 +669,12 @@ async fn a_guest_follows_the_host_through_a_room() {
             && guest.view().is_some_and(|v| !v.following)
     })
     .await;
+    guest.send(Action::radio(&guest.catalog, song(4).id));
+    wait_until("radio refused during the guest's own pause", || {
+        times_heard(&guest, &TogetherNotice::RoomQueue) == 4
+    })
+    .await;
+    assert!(!guest.view().unwrap().following && !guest.state().unwrap().playing);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(host.state().unwrap().playing, "the host plays on");
     guest.send(Action::Together(TogetherAction::CatchUp));
@@ -683,6 +716,8 @@ async fn a_guest_follows_the_host_through_a_room() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     let s = guest.state().unwrap();
     assert!(s.playing, "the guest plays on");
+    assert!(s.shuffle);
+    assert_eq!(s.repeat, RepeatMode::One);
     assert!(s.current.is_some_and(|t| t.id.0.starts_with("songAAAA")));
 
     host.quit().await;
@@ -694,27 +729,23 @@ async fn a_guest_follows_the_host_through_a_room() {
 /// still plays. Nothing is reported to the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guest_hears_the_hosts_songs_by_an_artist_they_blocked() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
+    let (host, guest) = room_of_two(&relay, resolver, Some(QUICK)).await;
     let blocked = featherplay_core::model::ArtistRef {
         id: None,
         name: "Blocked Band".into(),
     };
     guest.send(Action::BlockArtist(blocked.clone(), true));
+    guest.send(Action::Account(AccountAction::Set(Change::PlaybackSpeed(
+        150,
+    ))));
     let by_blocked = |n| {
         let mut t = song(n);
         t.artists = vec![blocked.clone()];
         t
     };
-    host.send(Action::Play {
-        tracks: vec![by_blocked(1), by_blocked(2)],
-        start: 0,
-        radio: false,
-    });
+    host.play(vec![by_blocked(1), by_blocked(2)]);
     wait_until("the guest playing the host's song", || {
         in_step(&host, &guest)
     })
@@ -725,34 +756,43 @@ async fn a_guest_hears_the_hosts_songs_by_an_artist_they_blocked() {
     })
     .await;
     let view = guest.view().unwrap();
+    assert_eq!(guest.state().unwrap().speed, 1.0);
     assert_eq!(view.sitting_out, None);
     assert!(
         host.view().unwrap().cant_hear.is_empty(),
         "nothing reported"
     );
+
+    // Once the room is lost the guest's own filters must work again.
+    relay.go_down();
+    wait_until("the room lost", || {
+        phase(&guest) == Some(TogetherPhase::Lost)
+    })
+    .await;
+    guest.play(vec![song(3), by_blocked(4), song(5)]);
+    wait_until("own music", || {
+        guest.playing_id().as_deref() == Some("songAAAA003")
+    })
+    .await;
+    guest.send(Action::Next);
+    wait_until("skipped the blocked artist", || {
+        guest.playing_id().as_deref() == Some("songAAAA005")
+    })
+    .await;
+    assert_eq!(guest.state().unwrap().speed, 1.5);
     host.quit().await;
     guest.quit().await;
 }
 
-/// A host and a guest in one room on `relay`, the guest following.
-async fn room_of_two(relay: &FakeRelay, resolver: impl Fn() -> Arc<FakeResolver>) -> (Side, Side) {
-    room_of_two_with(relay, resolver, None).await
-}
-
-/// As `room_of_two`, a lost connection tried quickly for `reconnect` on both sides.
-async fn room_of_two_with(
+/// A host and a guest in one room, optionally trying a lost connection quickly on both sides.
+async fn room_of_two(
     relay: &FakeRelay,
     resolver: impl Fn() -> Arc<FakeResolver>,
     reconnect: Option<Duration>,
 ) -> (Side, Side) {
     let host = Side::start_with("Ed", &relay.url, resolver(), reconnect).await;
     let guest = Side::start_with("Fa", &relay.url, resolver(), reconnect).await;
-    host.send(Action::Together(TogetherAction::Start));
-    wait_until("the host's room open", || {
-        host.view()
-            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
-    })
-    .await;
+    host.open_room().await;
     guest.send(Action::Together(TogetherAction::Join(CODE.into())));
     wait_until("the guest in the room", || {
         guest
@@ -763,31 +803,29 @@ async fn room_of_two_with(
     (host, guest)
 }
 
-fn tone() -> (StreamServer, u64) {
+/// Keep the server alive for the test and give each controller its own resolver.
+fn tone() -> (StreamServer, impl Fn() -> Arc<FakeResolver>) {
     let data = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../audio/tests/fixtures/tone-10s-frag.m4a"),
     )
     .expect("the tone fixture");
     let len = data.len() as u64;
-    (StreamServer::start(data, true, None), len)
+    let server = StreamServer::start(data, true, None);
+    let base = server.base.clone();
+    (server, move || {
+        Arc::new(FakeResolver::new(base.clone(), len))
+    })
 }
 
 /// The host pauses right after a seek, within the gap between its sends: no tick runs while
 /// paused, and the pause still reaches the room when the gap ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hosts_pause_right_after_a_seek_reaches_the_room() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
-    host.send(Action::Play {
-        tracks: vec![song(1)],
-        start: 0,
-        radio: false,
-    });
+    let (host, guest) = room_of_two(&relay, resolver, None).await;
+    host.play(vec![song(1)]);
     wait_until("the guest playing with the host", || in_step(&host, &guest)).await;
     host.send(Action::SeekTo(Duration::from_secs(1)));
     host.send(Action::Toggle);
@@ -803,21 +841,66 @@ async fn a_hosts_pause_right_after_a_seek_reaches_the_room() {
     guest.quit().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn late_host_covers_reach_the_guests_queue_and_discord_card() {
+    let (_server, resolver) = tone();
+    let relay = FakeRelay::start().await;
+    let (host, guest) = room_of_two(&relay, resolver, None).await;
+    let image = || {
+        let state = guest.state()?;
+        let np = featherplay_controller::controller::now_playing(
+            state.current.as_ref()?,
+            state.playing,
+            state.position,
+        );
+        featherplay_integrations::discord::card(
+            &np,
+            std::time::SystemTime::now(),
+            &Default::default(),
+        )
+        .image
+    };
+    host.play(vec![song(1), song(2)]);
+    wait_until("the guest playing with the host", || in_step(&host, &guest)).await;
+    assert_eq!(
+        image().as_deref(),
+        Some("https://i.ytimg.com/vi/songAAAA001/hqdefault.jpg")
+    );
+
+    // Both IDs stay put. The guest needs an update even without a new song or queue order.
+    let mut first = song(1);
+    first.thumbnail = Some("https://lh3.googleusercontent.com/first=w120".into());
+    let mut second = song(2);
+    second.thumbnail = Some("https://lh3.googleusercontent.com/second=w120".into());
+    host.play(vec![first.clone(), second.clone()]);
+    wait_until("the guest's current and upcoming covers", || {
+        guest.state().is_some_and(|s| {
+            s.current.is_some_and(|t| t.thumbnail == first.thumbnail)
+                && s.upcoming
+                    .first()
+                    .is_some_and(|t| t.thumbnail == second.thumbnail)
+        })
+    })
+    .await;
+    assert_eq!(image(), first.thumbnail);
+    host.send(Action::Next);
+    wait_until("the guest playing the second song", || {
+        guest.playing_id() == Some(second.id.0.clone())
+    })
+    .await;
+    assert_eq!(image(), second.thumbnail);
+    host.quit().await;
+    guest.quit().await;
+}
+
 /// The host edits Up next twice while paused: the guest's second requeue waits for the load
 /// gap, and runs when it ends though no tick runs while paused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_paused_guest_takes_the_hosts_last_up_next_after_the_load_gap() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
-    host.send(Action::Play {
-        tracks: vec![song(1)],
-        start: 0,
-        radio: false,
-    });
+    let (host, guest) = room_of_two(&relay, resolver, None).await;
+    host.play(vec![song(1)]);
     wait_until("the guest playing with the host", || in_step(&host, &guest)).await;
     host.send(Action::Toggle);
     wait_until("the guest paused with the host", || {
@@ -850,25 +933,16 @@ async fn a_paused_guest_takes_the_hosts_last_up_next_after_the_load_gap() {
 /// a seek in a paused room doesn't leave "Catching up" on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_paused_room_leaves_no_state_behind() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
-    host.send(Action::Play {
-        tracks: vec![song(1), song(2)],
-        start: 0,
-        radio: false,
-    });
+    let (host, guest) = room_of_two(&relay, resolver, None).await;
+    host.play(vec![song(1), song(2)]);
     wait_until("the guest playing with the host", || {
         in_step(&host, &guest) && guest.state().is_some_and(|s| s.upcoming.len() == 1)
     })
     .await;
 
-    host.send(Action::Queue(
-        featherplay_controller::controller::QueueAction::Clear,
-    ));
+    host.send(Action::Queue(QueueAction::Clear));
     wait_until("the guest's Up next cleared with the host's", || {
         guest.state().is_some_and(|s| s.upcoming.is_empty())
     })
@@ -922,17 +996,8 @@ async fn paused_room_of_two(
 ) -> (Side, Side) {
     let host = Side::start("Ed", &relay.url, resolver()).await;
     let guest = Side::start("Fa", &relay.url, resolver()).await;
-    host.send(Action::Together(TogetherAction::Start));
-    wait_until("the host's room open", || {
-        host.view()
-            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
-    })
-    .await;
-    host.send(Action::Play {
-        tracks: vec![song(1)],
-        start: 0,
-        radio: false,
-    });
+    host.open_room().await;
+    host.play(vec![song(1)]);
     wait_until("the host playing", || {
         host.state().is_some_and(|s| s.audible)
     })
@@ -961,12 +1026,9 @@ async fn paused_room_of_two(
 /// heard the host's next songs.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_play_in_a_paused_room_keeps_them_with_the_host() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = paused_room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
+    let (host, guest) = paused_room_of_two(&relay, resolver).await;
     // Coming into the paused room, the guest is told the host paused it.
     wait_until("the guest told the host paused", || {
         guest
@@ -986,11 +1048,17 @@ async fn a_guests_play_in_a_paused_room_keeps_them_with_the_host() {
     assert!(!guest.state().unwrap().playing, "paused with the room");
     assert!(guest.view().unwrap().following, "still following the host");
 
-    host.send(Action::Play {
-        tracks: vec![song(2), song(3)],
-        start: 0,
-        radio: false,
-    });
+    guest
+        .commands
+        .send(featherplay_integrations::UiCommand::Play)
+        .unwrap();
+    wait_until("media Play respects the paused room", || {
+        times_heard(&guest, &TogetherNotice::HostControls) == 2
+    })
+    .await;
+    assert!(!guest.state().unwrap().playing);
+
+    host.play(vec![song(2), song(3)]);
     wait_until("the guest playing the host's next song with it", || {
         guest.playing_id().as_deref() == Some("songAAAA002") && in_step(&host, &guest)
     })
@@ -1003,12 +1071,9 @@ async fn a_guests_play_in_a_paused_room_keeps_them_with_the_host() {
 /// everyone: the host's featherplay plays, and the guest follows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = paused_room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
+    let (host, guest) = paused_room_of_two(&relay, resolver).await;
     host.send(Action::Together(TogetherAction::Settings(RoomSettings {
         control: featherplay_integrations::together::Control::Everyone,
         skip_unplayable: false,
@@ -1021,6 +1086,13 @@ async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
     })
     .await;
 
+    guest.send(Action::Queue(QueueAction::Clear));
+    guest.send(Action::PlayNext(song(7)));
+    wait_until("shared transport does not grant queue edits", || {
+        times_heard(&guest, &TogetherNotice::RoomQueue) == 2
+    })
+    .await;
+    assert!(guest.state().unwrap().upcoming.is_empty());
     guest.send(Action::Toggle);
     wait_until(
         "the host playing at the guest's press, the guest with it",
@@ -1036,17 +1108,11 @@ async fn a_guests_play_in_a_paused_room_everyone_controls_plays_the_room() {
 /// stands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_earlier_lookups_late_answer_is_dropped() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let resolver = || Arc::new(FakeResolver::new(server.base.clone(), len));
     let host = Side::start("Gi", &relay.url, resolver()).await;
     let guest = Side::start("Ha", &relay.url, resolver()).await;
-    host.send(Action::Together(TogetherAction::Start));
-    wait_until("the host's room open", || {
-        host.view()
-            .is_some_and(|v| v.phase == TogetherPhase::Open && v.host)
-    })
-    .await;
+    host.open_room().await;
     guest.send(Action::Together(TogetherAction::Look(SLOW_CODE.into())));
     guest.send(Action::Together(TogetherAction::Look(CODE.into())));
     wait_until("the latest lookup's answer", || {
@@ -1086,19 +1152,10 @@ fn times_heard(side: &Side, notice: &TogetherNotice) -> usize {
 /// so, the guest's music playing on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_room_the_relay_lost_is_tried_until_it_says_the_room_is_gone() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two_with(
-        &relay,
-        || Arc::new(FakeResolver::new(server.base.clone(), len)),
-        Some(QUICK),
-    )
-    .await;
-    host.send(Action::Play {
-        tracks: vec![song(1), song(2), song(3)],
-        start: 0,
-        radio: false,
-    });
+    let (host, guest) = room_of_two(&relay, resolver, Some(QUICK)).await;
+    host.play(vec![song(1), song(2), song(3)]);
     wait_until("the guest with the host", || in_step(&host, &guest)).await;
 
     relay.go_down();
@@ -1133,24 +1190,23 @@ async fn a_room_the_relay_lost_is_tried_until_it_says_the_room_is_gone() {
 /// while the room was lost stays paused, and Catch up follows the host again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_room_back_on_the_relay_is_rejoined_without_pulling_a_paused_guest_along() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two_with(
-        &relay,
-        || Arc::new(FakeResolver::new(server.base.clone(), len)),
-        Some(QUICK),
-    )
-    .await;
-    host.send(Action::Play {
-        tracks: vec![song(1), song(2), song(3)],
-        start: 0,
-        radio: false,
-    });
+    let (host, guest) = room_of_two(&relay, resolver, Some(QUICK)).await;
+    host.play(vec![song(1), song(2), song(3)]);
     wait_until("the guest with the host", || in_step(&host, &guest)).await;
 
     relay.go_down();
     wait_until("the guest in a lost room", || {
         phase(&guest) == Some(TogetherPhase::Lost)
+    })
+    .await;
+    // Same song, different queue. Catch up must discard the personal next song.
+    guest.play(vec![song(1), song(8)]);
+    wait_until("the guest's personal queue", || {
+        guest
+            .state()
+            .is_some_and(|s| s.playing && s.upcoming.first().is_some_and(|t| t.id == song(8).id))
     })
     .await;
     guest.send(Action::Toggle);
@@ -1173,6 +1229,7 @@ async fn a_lost_room_back_on_the_relay_is_rejoined_without_pulling_a_paused_gues
 
     guest.send(Action::Together(TogetherAction::CatchUp));
     wait_until("the guest caught up", || in_step(&host, &guest)).await;
+    assert_eq!(guest.state().unwrap().upcoming[0].id, song(2).id);
     host.quit().await;
     guest.quit().await;
 }
@@ -1181,12 +1238,9 @@ async fn a_lost_room_back_on_the_relay_is_rejoined_without_pulling_a_paused_gues
 /// hears it leave at once, so the guest's room ends rather than waiting for the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_host_quitting_while_it_cant_reach_its_room_ends_it_at_once() {
-    let (server, len) = tone();
+    let (_server, resolver) = tone();
     let relay = FakeRelay::start().await;
-    let (host, guest) = room_of_two(&relay, || {
-        Arc::new(FakeResolver::new(server.base.clone(), len))
-    })
-    .await;
+    let (host, guest) = room_of_two(&relay, resolver, None).await;
     relay.refuse_host(true);
     relay.drop_host();
     wait_until("the guest waiting for the host", || {

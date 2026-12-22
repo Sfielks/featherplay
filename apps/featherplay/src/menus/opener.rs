@@ -1,0 +1,21 @@
+//! A button opens below its focus target. Rune gives secondary presses a
+//! window position, including Menu and Shift+F10 on a focused row.
+
+use crate::State;
+use rune::{PointerPress, Tx};
+
+pub(crate) fn button(action: impl Fn(&mut State) + 'static) -> impl Fn(&mut State, &mut Tx) {
+    move |s, tx| {
+        action(s);
+        super::anchor(s, tx);
+    }
+}
+
+pub(crate) fn secondary(
+    action: impl Fn(&mut State) + 'static,
+) -> impl Fn(&mut State, PointerPress, &mut Tx) {
+    move |s, at, tx| {
+        action(s);
+        super::anchor_at(s, tx, at);
+    }
+}

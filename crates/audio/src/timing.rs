@@ -179,16 +179,16 @@ fn decode(
     let t = Instant::now();
     let Opened {
         media, len, cancel, ..
-    } = Media::open(
-        &source(s),
-        rt.handle(),
-        &client,
-        tmp,
-        heads,
-        ErrorSlot::default(),
-        None,
-    )
-    .expect("open");
+    } = rt
+        .block_on(Media::open(
+            &source(s),
+            &client,
+            tmp,
+            heads,
+            ErrorSlot::default(),
+            None,
+        ))
+        .expect("open");
     let open = t.elapsed().as_secs_f64();
     let mut dec = Decoder::open(media, len, &s.mime).expect("decoder");
     let probe = t.elapsed().as_secs_f64();
@@ -203,7 +203,7 @@ fn decode(
     let five = t.elapsed().as_secs_f64();
     drop(dec);
     if let Some(c) = cancel {
-        c();
+        c.cancel();
     }
     (open, probe, first, five)
 }

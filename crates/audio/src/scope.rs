@@ -83,6 +83,11 @@ struct FftState {
     window: Vec<f32>,
     buf: Vec<Complex32>,
     scratch: Vec<Complex32>,
+    // Reuse the transform and the band levels between output callbacks.
+    rate: Option<u32>,
+    target: Vec<f32>,
+    #[cfg(test)]
+    transforms: usize,
 }
 
 impl FftState {
@@ -100,6 +105,10 @@ impl FftState {
             window,
             buf: vec![Complex32::default(); FFT],
             scratch,
+            rate: None,
+            target: Vec::with_capacity(128),
+            #[cfg(test)]
+            transforms: 0,
         }
     }
 }
@@ -122,6 +131,8 @@ pub struct Scope {
     /// means the output stopped.
     seen: usize,
     moved: Option<Instant>,
+    /// Length and tap start for the samples from `seen`. Line and Bars use different lengths.
+    sampled: Option<(usize, usize)>,
     levels: Vec<f32>,
     peaks: Vec<f32>,
     held: Vec<f32>,
@@ -171,6 +182,7 @@ impl Scope {
             samples: vec![0.0; FFT],
             seen: WRITTEN.load(Ordering::Relaxed),
             moved: None,
+            sampled: None,
             levels: Vec::new(),
             peaks: Vec::new(),
             held: Vec::new(),
@@ -192,6 +204,7 @@ impl Scope {
         let n = n.min(FFT);
         let written = WRITTEN.load(Ordering::Acquire);
         if written != self.seen {
+            self.sampled = None;
             self.seen = written;
             self.moved = Some(now);
         }
@@ -200,11 +213,20 @@ impl Scope {
             .is_some_and(|t| now.saturating_duration_since(t) < STOPPED);
         let out = &mut self.samples[..n];
         if !fresh {
+            self.sampled = None;
             out.fill(0.0);
             return false;
         }
+        let enabled_at = ENABLED_AT.load(Ordering::Relaxed);
+        if self.sampled == Some((n, enabled_at)) {
+            return true;
+        }
+        self.sampled = Some((n, enabled_at));
+        if let Some(state) = &mut self.fft {
+            state.rate = None;
+        }
         // Only what was written since the tap came on: the rest of the ring is older.
-        let since = written.wrapping_sub(ENABLED_AT.load(Ordering::Relaxed));
+        let since = written.wrapping_sub(enabled_at);
         let old = n.saturating_sub(since);
         out[..old].fill(0.0);
         let start = written.wrapping_sub(n);
@@ -218,24 +240,40 @@ impl Scope {
     /// latest spectrum, spaced by pitch, low to high (`levels`, `peaks`, `bass`). True while any
     /// bar or cap shows.
     pub fn spectrum(&mut self, bands: usize, elapsed: f32) -> bool {
+        self.spectrum_at(bands, elapsed, Instant::now())
+    }
+
+    fn spectrum_at(&mut self, bands: usize, elapsed: f32, now: Instant) -> bool {
         let bands = bands.min(128);
         self.levels.resize(bands, 0.0);
         self.peaks.resize(bands, 0.0);
         self.held.resize(bands, 0.0);
         self.speed.resize(bands, 0.0);
-        let mut target = [0.0f32; 128];
-        let target = &mut target[..bands];
-        if self.read(FFT) {
+        let target = if self.read_at(FFT, now) && self.samples.iter().any(|&v| v != 0.0) {
             let state = self.fft.get_or_insert_with(FftState::new);
-            for ((c, &s), &w) in state.buf.iter_mut().zip(&self.samples).zip(&state.window) {
-                *c = Complex32::new(s * w, 0.0);
+            if state.rate.is_none() {
+                for ((c, &s), &w) in state.buf.iter_mut().zip(&self.samples).zip(&state.window) {
+                    *c = Complex32::new(s * w, 0.0);
+                }
+                state
+                    .fft
+                    .process_with_scratch(&mut state.buf, &mut state.scratch);
+                #[cfg(test)]
+                {
+                    state.transforms += 1;
+                }
             }
-            state
-                .fft
-                .process_with_scratch(&mut state.buf, &mut state.scratch);
-            let rate = RATE.load(Ordering::Relaxed).max(8_000) as f32;
-            bands_from(&state.buf[..FFT / 2], rate, target);
-        }
+            let rate = RATE.load(Ordering::Relaxed).max(8_000);
+            if state.rate != Some(rate) || state.target.len() != bands {
+                state.rate = Some(rate);
+                state.target.resize(bands, 0.0);
+                bands_from(&state.buf[..FFT / 2], rate as f32, &mut state.target);
+            }
+            &state.target[..]
+        } else {
+            &[0.0; 128][..bands]
+        };
+        // Even a duplicate or silent frame advances falling bars and peak caps.
         step(
             target,
             elapsed.clamp(0.0, 0.25),
@@ -659,6 +697,38 @@ mod tests {
         // Nothing for longer: the output stopped.
         assert!(!scope.read_at(FFT, t0 + STOPPED + Duration::from_millis(1)));
         assert!(scope.samples.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn spectrum_only_transforms_new_audio_but_keeps_animating() {
+        set_scope(true);
+        let mut scope = Scope::new();
+        let now = Instant::now();
+        let frame = Duration::from_millis(33);
+        let tick = |scope: &mut Scope, n, bands| {
+            scope.spectrum_at(bands, frame.as_secs_f32(), now + frame * n)
+        };
+        feed(&[0.0; FFT], 1, 1.0, 48_000);
+        assert!(!tick(&mut scope, 0, 24));
+        assert!(scope.fft.is_none());
+        let tone: Vec<_> = (0..FFT).map(|i| (i as f32 * 0.13).sin()).collect();
+        feed(&tone, 1, 1.0, 48_000);
+        assert!(tick(&mut scope, 1, 24));
+        let bars = scope.levels().to_vec();
+        assert!(tick(&mut scope, 2, 24));
+        assert_eq!(scope.levels(), bars);
+        assert!(tick(&mut scope, 3, 64));
+        assert_eq!(scope.fft.as_ref().unwrap().transforms, 1);
+        assert_eq!(scope.fft.as_ref().unwrap().target.len(), 64);
+        let peak = |s: &Scope| s.levels().iter().copied().fold(0.0, f32::max);
+        let before = peak(&scope);
+        set_scope(false);
+        set_scope(true);
+        assert!(tick(&mut scope, 4, 64));
+        assert!(peak(&scope) < before);
+        feed(&tone, 1, 1.0, 44_100);
+        assert!(tick(&mut scope, 5, 64));
+        assert_eq!(scope.fft.as_ref().unwrap().transforms, 2);
     }
 
     #[test]

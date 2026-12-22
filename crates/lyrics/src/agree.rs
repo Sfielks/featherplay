@@ -44,50 +44,65 @@ pub fn agrees(lines: &[Line], reference: &[Line]) -> bool {
 /// How many of `reference`'s lines with words have them mostly in `lines` at about the same
 /// time, and how many have words.
 fn found(lines: &[Line], reference: &[Line]) -> (usize, usize) {
-    let mine: Vec<(Duration, Duration, String)> = spans(lines, true)
-        .into_iter()
-        .map(|(s, e, w)| (s, e, w.concat()))
-        .collect();
-    let theirs: Vec<_> = spans(reference, false)
-        .into_iter()
-        .map(|(s, e, w)| {
-            let telling: Vec<String> = w.into_iter().filter(|w| telling(w)).collect();
-            (s, e, telling)
+    // Chronological lines have nondecreasing ends too, even with blank lines
+    // and shared timestamps. Preserve the full scan for unordered input.
+    let sorted = lines.is_sorted_by_key(|l| l.start) && reference.is_sorted_by_key(|l| l.start);
+    let mine: Vec<_> = spans(lines)
+        .map(|(start, end, text)| {
+            // Include backing vocals, joining words directly without a String per word.
+            let joined: String = text
+                .chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect();
+            (start, end, joined)
         })
-        .filter(|(_, _, w)| !w.is_empty())
+        .filter(|(_, _, text)| !text.is_empty())
         .collect();
-    // The other lyrics' text near a reference line, one buffer for all of them.
+    let (mut first, mut last) = (0, 0);
     let mut near = String::new();
-    let found = theirs
-        .iter()
-        .filter(|(start, end, words)| {
-            let (from, to) = (start.saturating_sub(DRIFT), *end + DRIFT);
-            near.clear();
-            for (_, _, text) in mine.iter().filter(|(s, e, _)| *s <= to && *e >= from) {
-                near.push_str(text);
-            }
-            let hits = words.iter().filter(|w| sung_in(w, &near)).count();
-            2 * hits >= words.len()
-        })
-        .count();
-    (found, theirs.len())
-}
-
-/// Each line with words: when it starts, when the next line starts, and its words (`brackets`:
-/// with what's in brackets).
-fn spans(lines: &[Line], brackets: bool) -> Vec<(Duration, Duration, Vec<String>)> {
-    let mut out = Vec::with_capacity(lines.len());
-    for (i, line) in lines.iter().enumerate() {
-        let w = words(&line.text, brackets);
-        if w.is_empty() {
+    let (mut found, mut of) = (0, 0);
+    for (start, end, text) in spans(reference) {
+        let mut words = words(text);
+        words.retain(|w| telling(w));
+        if words.is_empty() {
             continue;
         }
-        let end = lines
-            .get(i + 1)
-            .map_or(line.start + LAST_LINE, |next| next.start.max(line.start));
-        out.push((line.start, end, w));
+        of += 1;
+        let (from, to) = (start.saturating_sub(DRIFT), end.saturating_add(DRIFT));
+        let nearby = if sorted {
+            while first < mine.len() && mine[first].1 < from {
+                first += 1;
+            }
+            last = last.max(first);
+            while last < mine.len() && mine[last].0 <= to {
+                last += 1;
+            }
+            &mine[first..last]
+        } else {
+            &mine[..]
+        };
+        near.clear();
+        for (s, e, text) in nearby {
+            if *s <= to && *e >= from {
+                near.push_str(text);
+            }
+        }
+        let hits = words.iter().filter(|w| sung_in(w, &near)).count();
+        found += usize::from(2 * hits >= words.len());
     }
-    out
+    (found, of)
+}
+
+/// Each line lasts until the next timestamp, including an instrumental gap.
+fn spans(lines: &[Line]) -> impl Iterator<Item = (Duration, Duration, &str)> {
+    lines.iter().enumerate().map(|(i, line)| {
+        let end = lines.get(i + 1).map_or_else(
+            || line.start.saturating_add(LAST_LINE),
+            |next| next.start.max(line.start),
+        );
+        (line.start, end, line.text.as_str())
+    })
 }
 
 /// A character of a script written without spaces (Chinese, Japanese), or Hangul: each one a
@@ -116,15 +131,15 @@ fn sung_in(word: &str, text: &str) -> bool {
 }
 
 /// A line's words, lower case, without punctuation, and without what's in brackets (ad-libs,
-/// notes) unless `brackets`.
-fn words(text: &str, brackets: bool) -> Vec<String> {
+/// notes).
+fn words(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut word = String::new();
     let mut depth = 0u32;
     for c in text.chars() {
         match c {
-            '(' | '[' | '（' if !brackets => depth += 1,
-            ')' | ']' | '）' if !brackets => depth = depth.saturating_sub(1),
+            '(' | '[' | '（' => depth += 1,
+            ')' | ']' | '）' => depth = depth.saturating_sub(1),
             _ if depth > 0 => {}
             // An apostrophe joins a word: "it's", "livin'".
             '\'' | '’' => {}
@@ -267,12 +282,11 @@ mod tests {
     #[test]
     fn words_should_drop_brackets_and_punctuation_and_split_scripts_without_spaces() {
         assert_eq!(
-            words("Livin' (livin') that LIFE!", false),
+            words("Livin' (livin') that LIFE!"),
             ["livin", "that", "life"]
         );
-        assert_eq!(words("Livin' (livin')", true), ["livin", "livin"]);
-        assert_eq!(words("夜に駆ける", false), ["夜", "に", "駆", "け", "る"]);
-        assert_eq!(words("[Chorus]", false), Vec::<String>::new());
+        assert_eq!(words("夜に駆ける"), ["夜", "に", "駆", "け", "る"]);
+        assert_eq!(words("[Chorus]"), Vec::<String>::new());
     }
 
     proptest! {
@@ -282,6 +296,7 @@ mod tests {
             lines in prop::collection::vec((0u64..300_000, ".{0,40}"), 0..60)
         ) {
             let mut lines: Vec<Line> = lines.iter().map(|(ms, t)| line(*ms, t)).collect();
+            prop_assert!(agrees(&lines, &lines));
             lines.sort_by_key(|l| l.start);
             prop_assert!(agrees(&lines, &lines));
         }

@@ -1,17 +1,14 @@
 //! The search suggestions under the top bar's field (`convert::search_suggestions`), from
 //! the recorded, scrubbed reply for "daft pu" and from small hand-made replies.
 
-use std::path::PathBuf;
-
 use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, TrackId, VideoType};
 use featherplay_ytm::{HomeItem, QuerySuggestion, SearchSuggestions, convert};
 use serde_json::{Value, json};
 
+use crate::convert::fixture;
+
 fn recorded() -> SearchSuggestions {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/search_suggestions.json");
-    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    convert::search_suggestions(&raw).expect("parse")
+    convert::search_suggestions(&fixture("search_suggestions")).expect("parse")
 }
 
 /// A reply with `queries` as the first section and `results` as the second.

@@ -5,6 +5,33 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use crate::common::system::*;
 
+/// Use LC_TIME (with LC_ALL and LANG fallbacks), independently of the player's
+/// language. The locale is private so no other thread's formatting changes.
+pub fn clock_format() -> ClockFormat {
+    static CLOCK: std::sync::OnceLock<ClockFormat> = std::sync::OnceLock::new();
+    *CLOCK.get_or_init(|| {
+        // SAFETY: the empty locale name asks libc for the environment's locale.
+        // A null base creates a fresh locale, owned here until freelocale.
+        let locale =
+            unsafe { libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut()) };
+        if locale.is_null() {
+            return ClockFormat::H24;
+        }
+        // SAFETY: T_FMT gives a NUL-terminated pattern valid for the lifetime
+        // of the unmodified locale. No borrowed data escapes the call.
+        unsafe {
+            let pattern = libc::nl_langinfo_l(libc::T_FMT, locale);
+            let format = if pattern.is_null() {
+                ClockFormat::H24
+            } else {
+                posix_clock_pattern(std::ffi::CStr::from_ptr(pattern).to_bytes())
+            };
+            libc::freelocale(locale);
+            format
+        }
+    })
+}
+
 /// The wall-clock time now, to the millisecond, in the system's time zone (`TZ`, else
 /// `/etc/localtime`); UTC if the C library can't say.
 pub fn local_time() -> LocalTime {

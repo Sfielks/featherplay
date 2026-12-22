@@ -386,6 +386,28 @@ mod tests {
     }
 
     #[test]
+    fn stereo_eq_matches_two_independent_channels_across_callbacks() {
+        let equalizer = |channels| {
+            let mut eq = eq::Equalizer::new(channels, RATE);
+            eq.set(Some([6.0, -3.0, 2.0, 4.0, 5.0]));
+            eq
+        };
+        let mut stereo = equalizer(2);
+        let mut mono = [equalizer(1), equalizer(1)];
+        for block in signal(500, 0.8).chunks_mut(2 * 129) {
+            let reference = block.to_vec();
+            stereo.process(block);
+            for (ch, filter) in mono.iter_mut().enumerate() {
+                let mut lane: Vec<_> = reference.iter().skip(ch).step_by(2).copied().collect();
+                filter.process(&mut lane);
+                for (i, sample) in lane.into_iter().enumerate() {
+                    assert_eq!(block[i * 2 + ch], sample, "channel {ch}, frame {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_long_silence_after_a_loud_burst_leaves_no_subnormal_in_the_filters() {
         let mut chain = Chain::new(2, RATE);
         chain.set(Some([12.0, -12.0, 6.0, -6.0, 12.0]), Compressor::Strong);

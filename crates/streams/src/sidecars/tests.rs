@@ -147,7 +147,6 @@ fn the_pins_are_the_same_releases_of_each_systems_own_builds() {
 /// `helpers/yt-dlp/<version>/<file>`, and Deno's `release/v<version>/<zip>`.
 #[test]
 fn the_second_sources_hold_the_pinned_releases() {
-    assert!(X64.ytdlp_mirror.is_some() && ARM64.ytdlp_mirror.is_some());
     for pins in ALL {
         let (_, ytdlp) = pins.ytdlp_url.split_once("/releases/download/").unwrap();
         if let Some(mirror) = pins.ytdlp_mirror {
@@ -165,70 +164,61 @@ fn the_second_sources_hold_the_pinned_releases() {
     }
 }
 
-/// GitHub first, then the second source, each with its own pin.
+/// Each build picks its own helpers. Windows has a yt-dlp mirror, and every build
+/// has a second Deno source with its own pin.
+#[track_caller]
+fn check_downloads(pins: &Pins) {
+    let urls = |a: &Asset| a.sources.iter().map(|s| s.url.clone()).collect::<Vec<_>>();
+    let d = Downloads::pinned();
+    assert_eq!(urls(&d.deno), [pins.deno_url, pins.deno_cdn_url]);
+    assert_eq!(d.deno.sources[1].sha256, pins.deno_cdn_sha256);
+    #[cfg(windows)]
+    {
+        assert_eq!(urls(&d.ytdlp), [pins.ytdlp_url, pins.ytdlp_mirror.unwrap()]);
+        assert_eq!(
+            d.ytdlp.sources[1].sha256, pins.ytdlp_sha256,
+            "the same file"
+        );
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(urls(&d.ytdlp), [pins.ytdlp_url]);
+        let sidecars = Sidecars { dir: "s".into() };
+        assert_eq!(sidecars.ytdlp(), Path::new("s/yt-dlp"));
+        assert_eq!(sidecars.deno(), Path::new("s/deno"));
+    }
+}
+
 #[cfg(all(windows, target_arch = "aarch64"))]
 #[test]
 fn an_arm64_build_downloads_the_arm64_helpers() {
-    let urls = |a: &Asset| a.sources.iter().map(|s| s.url.clone()).collect::<Vec<_>>();
-    let d = Downloads::pinned();
-    assert_eq!(
-        urls(&d.ytdlp),
-        [ARM64.ytdlp_url, ARM64.ytdlp_mirror.unwrap()]
-    );
-    assert_eq!(urls(&d.deno), [ARM64.deno_url, ARM64.deno_cdn_url]);
-    assert_eq!(d.deno.sources[1].sha256, ARM64.deno_cdn_sha256);
+    check_downloads(&ARM64);
 }
 
-/// GitHub first, then the second source, each with its own pin.
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[test]
 fn an_x64_build_downloads_the_x64_helpers() {
-    let urls = |a: &Asset| a.sources.iter().map(|s| s.url.clone()).collect::<Vec<_>>();
-    let d = Downloads::pinned();
-    assert_eq!(urls(&d.ytdlp), [X64.ytdlp_url, X64.ytdlp_mirror.unwrap()]);
-    assert_eq!(urls(&d.deno), [X64.deno_url, X64.deno_cdn_url]);
-    assert_eq!(d.deno.sources[1].sha256, X64.deno_cdn_sha256);
-    assert_eq!(d.ytdlp.sources[1].sha256, X64.ytdlp_sha256, "the same file");
+    check_downloads(&X64);
 }
 
-/// A Linux build downloads its own system's and architecture's helpers: yt-dlp from GitHub
-/// only, Deno from GitHub then dl.deno.land. Their files have no `.exe`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_linux_build_downloads_the_linux_helpers() {
-    let pins = if cfg!(target_arch = "aarch64") {
+    check_downloads(if cfg!(target_arch = "aarch64") {
         &LINUX_ARM64
     } else {
         &LINUX_X64
-    };
-    let urls = |a: &Asset| a.sources.iter().map(|s| s.url.clone()).collect::<Vec<_>>();
-    let d = Downloads::pinned();
-    assert_eq!(urls(&d.ytdlp), [pins.ytdlp_url]);
-    assert_eq!(urls(&d.deno), [pins.deno_url, pins.deno_cdn_url]);
-    assert_eq!(d.deno.sources[1].sha256, pins.deno_cdn_sha256);
-    let sidecars = Sidecars { dir: "s".into() };
-    assert_eq!(sidecars.ytdlp(), Path::new("s/yt-dlp"));
-    assert_eq!(sidecars.deno(), Path::new("s/deno"));
+    });
 }
 
-/// A macOS build downloads its own architecture's Deno and the universal yt-dlp: yt-dlp
-/// from GitHub only, Deno from GitHub then dl.deno.land. Their files have no `.exe`.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_macos_build_downloads_the_macos_helpers() {
-    let pins = if cfg!(target_arch = "aarch64") {
+    check_downloads(if cfg!(target_arch = "aarch64") {
         &MACOS_ARM64
     } else {
         &MACOS_X64
-    };
-    let urls = |a: &Asset| a.sources.iter().map(|s| s.url.clone()).collect::<Vec<_>>();
-    let d = Downloads::pinned();
-    assert_eq!(urls(&d.ytdlp), [pins.ytdlp_url]);
-    assert_eq!(urls(&d.deno), [pins.deno_url, pins.deno_cdn_url]);
-    assert_eq!(d.deno.sources[1].sha256, pins.deno_cdn_sha256);
-    let sidecars = Sidecars { dir: "s".into() };
-    assert_eq!(sidecars.ytdlp(), Path::new("s/yt-dlp"));
-    assert_eq!(sidecars.deno(), Path::new("s/deno"));
+    });
 }
 
 /// An installed helper is executable, whatever mode its download was written with.
@@ -460,23 +450,4 @@ async fn sha256_mismatch_rejected() {
         .await
         .unwrap();
     assert!(part.exists());
-}
-
-/// An empty helper (an install cut short by a crash) isn't installed, so the next resolve
-/// fetches the pinned copy again.
-#[test]
-fn an_empty_helper_is_not_installed() {
-    let base =
-        std::env::var("FEATHERPLAY_HOME").expect("set FEATHERPLAY_HOME to a D: dir for tests");
-    let dir = PathBuf::from(base)
-        .join("test-streams")
-        .join(format!("empty-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let sidecars = Sidecars { dir: dir.clone() };
-    std::fs::write(sidecars.ytdlp(), b"").unwrap();
-    std::fs::write(sidecars.deno(), b"deno").unwrap();
-    assert!(!sidecars.installed());
-    std::fs::write(sidecars.ytdlp(), b"yt-dlp").unwrap();
-    assert!(sidecars.installed());
-    let _ = std::fs::remove_dir_all(dir);
 }

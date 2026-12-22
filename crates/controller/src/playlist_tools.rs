@@ -1,8 +1,7 @@
-//! Finding, sorting and picking a playlist's loaded rows, as the page shows them. No Slint
-//! or I/O: the page keeps its rows (and which are picked) and asks `visible_order` which
-//! rows show, in what order; a click goes through `clicked`, the same picking drag-reorder
-//! uses, and `repick` carries the picks over when the order changes. Removal and the other
-//! bulk actions are controller `Action`s (`PlaylistAction`, `QueueAction`).
+//! Finding, sorting and selecting a playlist's loaded rows. The page keeps the rows and
+//! selection. `visible_order` tells it which rows to show and in what order. `clicked` handles
+//! selection and `repick` carries it over when the order changes. Removal and the other bulk
+//! actions are controller `Action`s (`PlaylistAction`, `QueueAction`).
 
 use std::cmp::Ordering;
 

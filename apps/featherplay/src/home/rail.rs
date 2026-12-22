@@ -1,0 +1,533 @@
+//! Shelf travel is measured in columns, so changing the tile width keeps the
+//! same content in view. Only the live translation changes during a glide.
+
+use std::time::Duration;
+
+use rune::{Easing, El, Live, Tx, WakeKey, WheelEvent, row};
+
+use crate::State;
+use crate::ui::{Icon, hit, motion};
+
+const EPS: f32 = 0.001;
+const PAGE: Easing = Easing::cubic(0.77, 0., 0.175, 1.);
+const REST: WakeKey = WakeKey::new(u64::from_be_bytes(*b"railrest"));
+
+#[derive(Clone, Copy)]
+pub(super) struct Rail {
+    pub index: usize,
+    pub generation: u64,
+    pub columns: usize,
+    pub per_page: usize,
+    pub step: f32,
+}
+
+enum Travel {
+    Page { from: f32, start: f64 },
+    Wheel(crate::wheel::Glide),
+}
+
+pub(super) struct Position {
+    at: f32,
+    goal: f32,
+    step: f32,
+    glide: Option<Travel>,
+    shift: Live<[f32; 2]>,
+}
+
+impl Position {
+    pub(super) fn moving(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    fn new(step: f32) -> Self {
+        Self {
+            at: 0.,
+            goal: 0.,
+            step,
+            glide: None,
+            shift: Live::new([0., 0.]),
+        }
+    }
+
+    fn place(&mut self, at: f32) {
+        self.at = at;
+        self.shift.set([-at * self.step, 0.]);
+    }
+
+    fn tick(&mut self, now: f64, snap: bool) -> bool {
+        let Some(g) = &mut self.glide else {
+            return false;
+        };
+        if !snap {
+            match g {
+                Travel::Page { from, start } if now < *start + 0.28 => {
+                    let k = PAGE.eval(((now - *start) / 0.28).max(0.) as f32);
+                    let at = *from + (self.goal - *from) * k;
+                    self.place(at);
+                    return false;
+                }
+                Travel::Wheel(curve) => {
+                    let (delta, done) = curve.advance(now);
+                    if !done {
+                        self.place(self.at + delta as f32);
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.glide = None;
+        self.place(self.goal);
+        true
+    }
+}
+
+pub(crate) fn poll_rail(s: &mut State, tx: &mut Tx) -> bool {
+    let away = s.hidden || s.page != s.home.tab.page();
+    if let Some(deadline) = s.home.rail_rest {
+        if away || !s.wheel.held() {
+            s.home.rail_rest = None;
+            tx.cancel_wake(REST);
+        } else if deadline <= tx.clock() {
+            s.home.rail_rest = None;
+            s.wheel.rested();
+        } else {
+            tx.wake_at_key(REST, deadline);
+        }
+    }
+    let snap = away || s.wheel.reduced.get();
+    let mut dirty = false;
+    let interrupted = s.wheel.interrupted(tx);
+    for pos in s.home.offsets.get_mut().values_mut() {
+        if interrupted && matches!(pos.glide, Some(Travel::Wheel(_))) {
+            pos.glide = None;
+            pos.goal = pos.at;
+            dirty = true;
+        }
+        dirty |= pos.tick(tx.clock(), snap);
+        if pos.glide.is_some() {
+            tx.wake_after(Duration::ZERO);
+        }
+    }
+    // Drop the outgoing columns and enable keyboard targets at rest.
+    dirty
+}
+
+fn same_column(a: f32, b: f32) -> bool {
+    let interior = |at: f32| at.fract() > EPS && at.fract() < 1. - EPS;
+    a.floor() == b.floor() && interior(a) && interior(b)
+}
+
+enum Move {
+    Page(bool),
+    Wheel(f32),
+}
+
+// The native latch lasts 100 ms. Keep sending turns to the same shelf
+// for the full glide, including over a list or the player bar.
+fn active_rail(s: &mut State) -> Option<Rail> {
+    let rail = s.home.wheel_rail?;
+    if rail.generation != s.home.generation || s.page != s.home.tab.page() {
+        return None;
+    }
+    let position = s.home.offsets.get_mut().get(&rail.index)?;
+    matches!(position.glide, Some(Travel::Wheel(_))).then_some(rail)
+}
+
+pub(crate) fn continue_wheel(s: &mut State, e: WheelEvent, tx: &mut Tx) -> bool {
+    active_rail(s).is_some_and(|rail| rail.wheel(s, false, e, tx))
+}
+
+impl Rail {
+    fn last(self) -> f32 {
+        self.columns.saturating_sub(self.per_page) as f32
+    }
+
+    fn goal(self, previous: f32, action: &Move) -> f32 {
+        let page = self.per_page as f32;
+        let goal = match action {
+            Move::Page(true) => (previous + EPS).floor() + page,
+            Move::Page(false) => (previous - EPS).ceil() - page,
+            Move::Wheel(dx) => previous - dx / self.step,
+        };
+        goal.clamp(0., self.last())
+    }
+
+    fn slide(self, s: &mut State, action: Move, duration: f64, now: f64, tx: &mut Tx) {
+        if self.generation != s.home.generation || s.page != s.home.tab.page() {
+            return;
+        }
+        let duration = if s.wheel.reduced.get() { 0. } else { duration };
+        if matches!(action, Move::Wheel(_)) {
+            s.home.rail_rest = Some(now + duration + 0.060);
+        }
+        let offsets = s.home.offsets.get_mut();
+        let previous = offsets.get(&self.index).map_or(0., |p| p.goal);
+        let goal = self.goal(previous, &action);
+        if goal == previous {
+            tx.live_only();
+            tx.request_poll();
+            return;
+        }
+        let pos = offsets
+            .entry(self.index)
+            .or_insert_with(|| Position::new(self.step));
+        pos.goal = goal;
+        if duration == 0. || goal == pos.at {
+            // Inside a column, successive touchpad deltas change neither
+            // keyboard targets, arrow state nor the set of mounted cards.
+            if pos.glide.is_none() && same_column(previous, goal) {
+                tx.live_only();
+                tx.request_poll();
+            }
+            pos.glide = None;
+            pos.place(goal);
+        } else {
+            pos.glide = Some(match action {
+                Move::Page(_) => Travel::Page {
+                    from: pos.at,
+                    start: now,
+                },
+                Move::Wheel(_) => {
+                    // Carry the current velocity only between wheel steps.
+                    // Taking over a page slide starts at its displayed edge.
+                    let (mut curve, from) = match pos.glide.take() {
+                        Some(Travel::Wheel(curve)) => (curve, previous),
+                        _ => (crate::wheel::Glide::default(), pos.at),
+                    };
+                    curve.turn(f64::from(goal - from), now, duration);
+                    Travel::Wheel(curve)
+                }
+            });
+        }
+    }
+
+    fn autoscroll(self, s: &mut State, dx: f32) -> (bool, bool) {
+        if self.generation != s.home.generation || s.page != s.home.tab.page() {
+            return (false, false);
+        }
+        let pos = s
+            .home
+            .offsets
+            .get_mut()
+            .entry(self.index)
+            .or_insert_with(|| Position::new(self.step));
+        let next = self.goal(pos.at, &Move::Wheel(-dx));
+        let needs_layout = pos.glide.take().is_some() || !same_column(pos.at, next);
+        let moved = next != pos.at;
+        pos.goal = next;
+        pos.place(next);
+        (moved, moved && needs_layout)
+    }
+
+    fn wheel(self, s: &mut State, outside: bool, e: WheelEvent, tx: &mut Tx) -> bool {
+        // A trackpad can send a zero-delta end marker. Leave the last step's
+        // hover deadline armed until an actual vertical move takes over.
+        if e.cancelled || e.mods.ctrl || e.mods.cmd || (e.dx == 0. && e.dy == 0.) {
+            return false;
+        }
+        if !e.mods.shift && e.dx.abs() <= e.dy.abs() {
+            if s.home.rail_rest.take().is_some() {
+                tx.cancel_wake(REST);
+            }
+            tx.release_wheel_owner();
+            return false;
+        }
+        let rail = match active_rail(s) {
+            Some(moving) => moving,
+            None if outside => {
+                tx.release_wheel_owner();
+                return false;
+            }
+            None => self,
+        };
+        if s.wheel.interrupted(tx) {
+            tx.request_poll();
+            tx.live_only();
+            return true;
+        }
+        let dx = if e.dx != 0. { e.dx } else { e.dy };
+        if !dx.is_finite() || dx == 0. {
+            return false;
+        }
+        let now = e.time.unwrap_or_else(|| tx.clock());
+        // Shift reroutes the host delta to X but keeps its vertical tick count.
+        let ticks = e
+            .ticks_x
+            .filter(|&t| t != 0.)
+            .or(e.ticks.filter(|&t| t != 0.));
+        let (distance, duration) = s
+            .wheel
+            .step(dx, ticks, e, now)
+            .unwrap_or((-f64::from(dx), 0.));
+        s.home.wheel_rail = Some(rail);
+        rail.slide(s, Move::Wheel(-distance as f32), duration, now, tx);
+        true
+    }
+
+    fn arrow(self, s: &State, forward: bool, enabled: bool) -> El {
+        let (id, label, icon) = if forward {
+            ("next", "Scroll right", Icon::Forward)
+        } else {
+            ("prev", "Scroll left", Icon::Back)
+        };
+        let t = &s.theme;
+        let face = row()
+            .size(32., 32.)
+            .radius(16.)
+            .center()
+            .fill(t.hover)
+            .child(icon.element(18., t.text));
+        let button = hit(t, &format!("shelf-{id}-{}", self.index), &s.tr(label))
+            .size(40., 40.)
+            .center()
+            .radius(20.)
+            .disabled(!enabled)
+            .focusable(enabled)
+            .child(face.opacity(if enabled { 1. } else { 0.45 }))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                self.slide(s, Move::Page(forward), 0.28, tx.clock(), tx)
+            });
+        motion::press(button, 0.96)
+    }
+
+    /// Keep a clipped preview at either end clickable, but only whole columns
+    /// in the keyboard order. Mount the path to the destination on input.
+    pub(super) fn view(
+        self,
+        s: &State,
+        width: f32,
+        bleed: f32,
+        height: f32,
+        heading: El,
+        column: impl Fn(usize, bool) -> El,
+    ) -> El {
+        let last = self.last();
+        let mut strip = row().h(height).w(self.step * self.columns as f32);
+        let mut at = 0.;
+        let mut goal = 0.;
+        let mut moving = false;
+        if let Some(pos) = s.home.offsets.borrow_mut().get_mut(&self.index) {
+            if pos.step != self.step || pos.goal > last || pos.at > last {
+                pos.step = self.step;
+                pos.goal = pos.goal.min(last);
+                pos.glide = None;
+                pos.place(pos.goal);
+            }
+            at = pos.at;
+            goal = pos.goal;
+            moving = pos.glide.is_some();
+            strip = strip.live_offset(&pos.shift);
+        }
+        let visible = ((width + bleed) / self.step).ceil() as usize + 1;
+        let start = at.min(goal).floor() as usize;
+        let end = (at.max(goal).ceil() as usize + visible).min(self.columns);
+        for i in start..end {
+            let whole = !moving
+                && i as f32 >= at - EPS
+                && (i + 1) as f32 <= at + self.per_page as f32 + EPS;
+            strip = strip.child(column(i, whole).absolute(i as f32 * self.step, 0.));
+        }
+        let mut block = rune::col()
+            .key(format!("home-rail-{}", self.index))
+            .w(width + bleed)
+            .child(heading)
+            .child(row().size(width + bleed, height).clip_soft(0.).child(strip));
+        if last > 0. {
+            let arrows = row()
+                .key("shelf-arrows")
+                .absolute(width - 76., -4.)
+                .group_opacity(0., 1.)
+                .child(self.arrow(s, false, goal > EPS))
+                .child(self.arrow(s, true, goal < last - EPS));
+            // Descendants inherit the nearest group. Hold the shelf itself
+            // as well as its cards, keeping keyboard focus on the arrows.
+            if !s.theme.hover_held {
+                block = block.hover_group();
+            }
+            block = crate::wheel::bounded(block.child(arrows), move |s, outside, e, tx| {
+                self.wheel(s, outside, e, tx)
+            });
+            block = crate::wheel::anchor::rail(block, move |s, dx| self.autoscroll(s, dx));
+        }
+        block
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fractional_pages_step_to_whole_columns_and_stop_at_the_last_full_page() {
+        let rail = Rail {
+            index: 0,
+            generation: 1,
+            columns: 13,
+            per_page: 4,
+            step: 188.,
+        };
+        assert_eq!(rail.goal(0., &Move::Wheel(-47.)), 0.25);
+        assert_eq!(rail.goal(0.25, &Move::Page(true)), 4.);
+        assert_eq!(rail.goal(4.25, &Move::Page(false)), 1.);
+        assert_eq!(rail.goal(8., &Move::Page(true)), 9.);
+        assert_eq!(rail.goal(9., &Move::Wheel(-120.)), 9.);
+        assert_eq!(rail.goal(0.25, &Move::Wheel(120.)), 0.);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn home_wheel_and_arrows_move_the_cards_without_taking_vertical_scroll() {
+        use rune::{Env, Mods, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut state = crate::probe::start("home", true).unwrap();
+        let mut shelf = state.home.feed.shelves[0].clone();
+        let playlist = state
+            .home
+            .feed
+            .shelves
+            .iter()
+            .flat_map(|s| &s.items)
+            .find(|it| matches!(it, featherplay_ytm::HomeItem::Playlist(_)))
+            .unwrap();
+        shelf.items = vec![playlist.clone(); 17];
+        state.home.feed.shelves = vec![shelf; 6];
+        state.home.feed.more = None;
+        let mut rt = crate::shell::app(state).headless_runtime((980., 900.), Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find("home-card-0-0").unwrap();
+        let first = |rt: &rune::Runtime<State>| rt.find("home-card-0-0").unwrap().0;
+        let focusable = |rt: &rune::Runtime<State>, key: &str| {
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(key) && e.focusable)
+        };
+        assert!(focusable(&rt, "home-card-0-0"));
+        assert!(!focusable(&rt, "home-card-0-4"));
+        assert!(!focusable(&rt, "home-play-0-4"));
+        rt.pointer_move(x, y);
+        rt.wheel_event(
+            WheelEvent::new(-60., 0.)
+                .at(x, y)
+                .mods(Mods::SHIFT)
+                .notch(true)
+                .ticks(Some(-1.))
+                .ticks_x(Some(0.)),
+        );
+        rt.frame(0.09);
+        let halfway = x - first(&rt);
+        assert!((halfway - 45.).abs() < 0.01, "{halfway}");
+        rt.frame(0.1);
+        assert!((x - first(&rt) - 60.).abs() < 0.1);
+        assert!(!focusable(&rt, "home-card-0-0"));
+        assert!(focusable(&rt, "home-card-0-1"));
+        rt.wheel_event(WheelEvent::new(-7.5, 0.).at(x, y).ticks_x(Some(-0.125)));
+        rt.frame(0.03);
+        assert!(
+            (x - first(&rt) - 65.625).abs() < 0.01,
+            "offset={}",
+            x - first(&rt)
+        );
+        rt.frame(0.04);
+        rt.wheel_event(WheelEvent::new(-7., 2.).at(x, y).precise(true));
+        rt.frame(0.);
+        assert!((x - first(&rt) - 74.5).abs() < 0.1);
+        assert_eq!(rt.scroll_offset_f64("home-feed").unwrap().1, 0.);
+        rt.wheel_event(
+            WheelEvent::new(0., -60.)
+                .at(x, y)
+                .notch(true)
+                .ticks(Some(-1.)),
+        );
+        rt.frame(0.2);
+        assert!(rt.scroll_offset_f64("home-feed").unwrap().1 > 0.);
+        assert!((x - first(&rt) - 74.5).abs() < 0.1);
+
+        // A primary press stops physical-wheel motion even off the shelf.
+        rt.frame(0.5);
+        rt.wheel_event(
+            WheelEvent::new(-60., 0.)
+                .at(x, y)
+                .ticks_x(Some(-1.))
+                .notch(true),
+        );
+        for _ in 0..3 {
+            rt.frame(0.015);
+        }
+        let frozen = first(&rt);
+        assert!((x - frozen - 100.75).abs() < 0.1);
+        rt.pointer_down(1., 1.);
+        rt.frame(0.);
+        rt.pointer_up(1., 1.);
+        rt.frame(0.2);
+        assert_eq!(first(&rt), frozen);
+
+        // The pointer can cross into another shelf after Rune's 100 ms
+        // lock expires but before the original 180 ms wheel glide lands.
+        // Another turn over the player bar still belongs to the first shelf.
+        let (x2, y2) = rt.find("home-card-1-0").unwrap();
+        for (px, py) in [(x, y), (x2, y2), (400., 850.)] {
+            rt.pointer_move(px, py);
+            rt.frame(0.);
+            rt.wheel_event(
+                WheelEvent::new(-60., 0.)
+                    .at(px, py)
+                    .ticks_x(Some(-1.))
+                    .notch(true),
+            );
+            rt.frame(0.);
+            rt.frame(0.12);
+        }
+        rt.frame(0.1);
+        assert_eq!(rt.find("home-card-1-0").unwrap().0, x2);
+        // Return to the column used for the paging check.
+        rt.pointer_move(x, y);
+        rt.frame(0.);
+        rt.wheel_event(
+            WheelEvent::new(180., 0.)
+                .at(x, y)
+                .ticks_x(Some(3.))
+                .notch(true),
+        );
+        rt.frame(0.2);
+        assert!((first(&rt) - frozen).abs() < 0.1);
+
+        // Four whole cards fit. Click again while the first page is in flight.
+        rt.click("shelf-next-0");
+        rt.frame(0.14);
+        let incoming = rt.find("home-card-0-4").unwrap().0;
+        assert!(incoming > x && incoming < x + 3. * 188.);
+        let (next_x, next_y) = rt.find("shelf-next-0").unwrap();
+        rt.pointer_down(next_x, next_y);
+        rt.pointer_up(next_x, next_y);
+        rt.frame(0.);
+        assert!((rt.find("home-card-0-4").unwrap().0 - incoming).abs() < 0.1);
+        rt.frame(0.29);
+        assert!((rt.find("home-card-0-8").unwrap().0 - x).abs() < 0.1);
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click("shelf-prev-0");
+        rt.frame(0.);
+        assert!((rt.find("home-card-0-4").unwrap().0 - x).abs() < 0.1);
+        assert!(focusable(&rt, "home-card-0-4"));
+        // With no glide, moving to another shelf within the native wheel
+        // timeout must give that shelf the very next turn.
+        for (px, py) in [(x, y), (x2, y2)] {
+            rt.pointer_move(px, py);
+            rt.frame(0.);
+            rt.wheel_event(
+                WheelEvent::new(-60., 0.)
+                    .at(px, py)
+                    .ticks_x(Some(-1.))
+                    .notch(true),
+            );
+            rt.frame(0.02);
+        }
+        assert!((rt.find("home-card-1-0").unwrap().0 - (x2 - 60.)).abs() < 0.1);
+        assert!((rt.find("home-card-0-4").unwrap().0 - (x - 60.)).abs() < 0.1);
+        rt.click("home-card-0-5");
+        rt.frame(0.);
+        assert_eq!(rt.state.page, crate::Page::List);
+        assert!(rt.panic_report().is_none());
+    }
+}

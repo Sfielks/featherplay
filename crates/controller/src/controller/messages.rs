@@ -2,16 +2,18 @@
 //! radio, ratings, audio events, sign-in and the rest.
 
 use featherplay_audio::AudioEvent;
-use featherplay_core::model::{LikeStatus, PlaylistId, Track, TrackId};
-use featherplay_core::player::Input;
+use featherplay_core::model::{PlaylistId, Track, TrackId};
+use featherplay_core::player::{Effect, Input};
+use featherplay_core::tr;
 use featherplay_integrations::sponsorblock::Segment;
 use featherplay_streams::{ResolveError, ResolvedStream};
-use featherplay_ytm::{ApiError, PlaylistRemove, YtMusic};
+use featherplay_ytm::{ApiError, YtMusic};
 
 use super::{
     Controller, UiEvent, account, client, no_sound_output, notice, playing_from,
     sound_output_failed, source, stream_info, streams,
 };
+use crate::catalog::Source;
 use crate::scrobbler::{News, Sent};
 use crate::updates;
 
@@ -37,7 +39,7 @@ pub(super) enum Msg {
     Resolved(TrackId, u64, Result<ResolvedStream, ResolveError>),
     /// Ask again for the stream of the song the player waits on, after a resolve found no
     /// way to YouTube (`Streams::network_retry`).
-    RetryResolve(TrackId),
+    RetryResolve(TrackId, u64),
     /// These tracks' streams were dropped among the player's effects (`check_health_later`,
     /// `loaded`): the player hears of it here.
     StreamsDropped(Vec<TrackId>),
@@ -46,23 +48,23 @@ pub(super) enum Msg {
     HelpersWait(TrackId),
     /// This song's resolve ahead got a URL with ads before the song and waits them out.
     GateWait(TrackId),
-    Continuation(TrackId, Result<Vec<Track>, ApiError>),
-    Audio(AudioEvent),
+    Continuation(TrackId, u64, u64, Result<Vec<Track>, ApiError>),
+    Audio(u64, AudioEvent),
     Scrobbled(Sent),
     Segments(TrackId, Result<Vec<Segment>, String>),
-    /// A radio's answer, with `Controller::plays_asked` when it was asked for.
-    Radio(TrackId, u64, Result<Vec<Track>, ApiError>),
+    /// A radio's answer, with the controller and UI selections that started it.
+    Radio(TrackId, u64, u64, Result<Vec<Track>, ApiError>),
     /// A music video's watch playlist, asked for its song version (`song_versions.rs`).
-    SongVersion(TrackId, Result<Vec<Track>, ApiError>),
+    SongVersion(TrackId, u64, Result<Vec<Track>, ApiError>),
     /// The catalog's details of a song a Listen together room sent bare (`together_fill`).
     TogetherFilled(TrackId, Result<Option<Track>, ApiError>),
-    Rated(TrackId, LikeStatus, Result<(), ApiError>),
+    Rated(Box<super::ratings::Rating>, Result<(), ApiError>),
     /// Sign-in, sign-out and Last.fm results.
     Account(account::AccountMsg),
     /// The Discord worker's connection changed.
     Discord(crate::presence::Status),
     /// A reconnect with the stored session; `None`: there's no stored session any more.
-    Reconnected(Option<Result<YtMusic, ApiError>>),
+    Reconnected(Option<(Result<YtMusic, ApiError>, bool)>),
     /// The sign-in behind a resumed start (`YtMusic::refresh`): the fresh client version.
     Refreshed(Result<Option<String>, ApiError>),
     /// The link for the "may need an update" toast, and a newer release if one is out.
@@ -79,9 +81,9 @@ pub(super) enum Msg {
         std::io::Result<featherplay_integrations::local_api::Amuse>,
     ),
     /// A playlist removal write finished (`playlist_tools.rs`).
-    PlaylistRemoved(u64, PlaylistId, Vec<PlaylistRemove>, Result<(), ApiError>),
+    PlaylistRemoved(super::playlist_tools::HeldRemoval, Result<(), ApiError>),
     /// Saving the play queue as a playlist finished (`playlist_tools.rs`).
-    QueueSaved(String, usize, Result<PlaylistId, ApiError>),
+    QueueSaved(Box<Source>, String, usize, Result<PlaylistId, ApiError>),
 }
 
 impl Controller {
@@ -89,7 +91,7 @@ impl Controller {
         if let Msg::Resolved(id, resolve, result) = &msg {
             // The resolve may have turned a client off: what it issued goes first.
             self.check_health();
-            if self.stale_answer(id, *resolve, result) {
+            if self.streams.stale_answer(id, *resolve, result) {
                 return;
             }
         }
@@ -136,7 +138,7 @@ impl Controller {
                 self.deferred(id);
                 return;
             }
-            Msg::Resolved(id, _, result) => {
+            Msg::Resolved(id, resolve, result) => {
                 if let Ok(stream) = &result
                     && self.answered_late(&id, stream)
                 {
@@ -177,6 +179,12 @@ impl Controller {
                 let took = took.as_secs_f64();
                 // A slot for the next hint.
                 self.start_hints();
+                if self.settings.prefer_song_versions
+                    && self.song_versions.defers_stream(&self.player, &id)
+                {
+                    // The lookup will choose the song or take the cached video.
+                    return;
+                }
                 match result {
                     Ok(stream) => {
                         crate::diagnostics::stream_region(&stream.url);
@@ -219,7 +227,7 @@ impl Controller {
                     }
                     Err(ResolveError::Network(why))
                         if streams::waits_to_play(&self.player, &id)
-                            && let Some(after) = self.streams.network_retry(&id) =>
+                            && let Some(after) = self.streams.network_retry(&id, resolve) =>
                     {
                         // The song is likely fine: it stays, and is asked for again.
                         log!(
@@ -230,7 +238,7 @@ impl Controller {
                         let tx = self.tx.clone();
                         crate::task::spawn_detached(async move {
                             tokio::time::sleep(after).await;
-                            let _ = tx.send(Msg::RetryResolve(id));
+                            let _ = tx.send(Msg::RetryResolve(id, resolve));
                         });
                         return;
                     }
@@ -247,15 +255,19 @@ impl Controller {
                     }
                 }
             }
-            Msg::Continuation(last, result) => match result {
-                Ok(tracks) => {
+            Msg::Continuation(_, request, _, _) if request != self.song_versions.continuation => {
+                return;
+            }
+            Msg::Continuation(last, _, epoch, result) => match result {
+                Ok(mut tracks) => {
+                    self.song_versions.check_ratings(epoch, &mut tracks);
                     log!("continuation after {}: {} tracks", last.0, tracks.len());
                     self.learn_song_versions(&tracks);
                     Input::ContinuationLoaded(last, tracks)
                 }
                 Err(e) => {
                     log!("continuation after {} failed: {e}", last.0);
-                    if e == ApiError::AuthExpired {
+                    if epoch == self.song_versions.rating_epoch && e == ApiError::AuthExpired {
                         self.input(Input::AuthExpired);
                     }
                     // Clears the request; the player won't ask again for the same track.
@@ -263,6 +275,12 @@ impl Controller {
                 }
             },
             Msg::Segments(id, result) => {
+                // A lookup can finish after the user disabled skips or changed tracks.
+                if !self.settings.sponsorblock
+                    || self.player.queue().current().map(|t| &t.id) != Some(&id)
+                {
+                    return;
+                }
                 match result {
                     Ok(segments) => {
                         let list: Vec<String> = segments
@@ -277,8 +295,7 @@ impl Controller {
                             segments.len(),
                             list.join(", ")
                         );
-                        let current = self.player.queue().current().map(|t| &t.id);
-                        if current == Some(&id) && !segments.is_empty() {
+                        if !segments.is_empty() {
                             self.segments = Some((id, segments));
                         }
                     }
@@ -303,17 +320,18 @@ impl Controller {
                 self.amuse_started(start, result);
                 return;
             }
-            Msg::PlaylistRemoved(id, playlist, items, result) => {
-                self.playlist_removed(id, playlist, items, result);
+            Msg::PlaylistRemoved(held, result) => {
+                self.playlist_removed(held, result);
                 return;
             }
-            Msg::QueueSaved(title, count, result) => {
-                self.queue_saved(title, count, result);
+            Msg::QueueSaved(source, title, count, result) => {
+                if self.ui.catalog.accepts_write(&source) {
+                    self.queue_saved(title, count, result);
+                }
                 return;
             }
-            Msg::RetryResolve(id) => {
-                // Unless the player moved on meanwhile.
-                if streams::waits_to_play(&self.player, &id)
+            Msg::RetryResolve(id, resolve) => {
+                if self.streams.retry_due(&self.player, &id, resolve)
                     && let Some(input) = self.resolve(id)
                 {
                     self.input(input);
@@ -331,7 +349,10 @@ impl Controller {
                 }
                 return;
             }
-            Msg::SongVersion(video, result) => {
+            Msg::SongVersion(video, epoch, mut result) => {
+                if let Ok(tracks) = &mut result {
+                    self.song_versions.check_ratings(epoch, tracks);
+                }
                 self.song_version_found(video, result);
                 return;
             }
@@ -347,12 +368,18 @@ impl Controller {
                 }
                 return;
             }
-            Msg::Radio(seed, asked, _) if asked != self.plays_asked => {
-                // Something else was played meanwhile: it stays.
-                log!("radio for {}: answered after a later play, dropped", seed.0);
+            Msg::Radio(seed, asked, request, ref result)
+                if asked != self.plays_asked
+                    || !self.ui.catalog.accept_radio(
+                        request,
+                        matches!(result, Ok(tracks) if !tracks.is_empty()),
+                    ) =>
+            {
+                // A later selection, another account or the room took over.
+                log!("radio for {}: stale answer, dropped", seed.0);
                 return;
             }
-            Msg::Radio(seed, _, result) => match result {
+            Msg::Radio(seed, _, _, result) => match result {
                 Ok(tracks) if !tracks.is_empty() => {
                     self.learn_song_versions(&tracks);
                     let start = tracks.iter().position(|t| t.id == seed).unwrap_or(0);
@@ -366,6 +393,7 @@ impl Controller {
                 }
                 Ok(_) => {
                     log!("radio for {} is empty", seed.0);
+                    (self.ui.events)(UiEvent::ToastError(tr!("Couldn't start the radio.")));
                     return;
                 }
                 Err(e) => {
@@ -373,31 +401,51 @@ impl Controller {
                     if e == ApiError::AuthExpired {
                         Input::AuthExpired
                     } else {
+                        (self.ui.events)(UiEvent::ToastError(tr!("Couldn't start the radio.")));
                         return;
                     }
                 }
             },
-            Msg::Rated(id, status, result) => {
-                match result {
-                    Ok(()) => {
-                        // The queue's copy too, so a disliked track is passed over when it
-                        // comes round, and the rating is saved with the session.
-                        self.input(Input::SetLike(id.clone(), status));
-                        self.record_like(id, status);
+            Msg::Rated(rating, result) => {
+                let current =
+                    self.ratings.current(&rating) && self.ui.catalog.accepts_write(&rating.source);
+                let expired = result == Err(ApiError::AuthExpired);
+                if current && expired {
+                    self.ratings.expired();
+                }
+                for next in self.ratings.finished(&rating, current && result.is_ok()) {
+                    self.send_rating(next);
+                }
+                if !current {
+                    return;
+                }
+                let (id, status) = (rating.id, rating.status);
+                if let Err(e) = &result {
+                    log!("rate {} failed: {e}", id.0);
+                } else {
+                    self.input(Input::SetLike(id.clone(), status));
+                    self.record_like(id.clone(), status);
+                }
+                let result = result.map(|()| status);
+                (self.ui.events)(if rating.album {
+                    UiEvent::AlbumRating {
+                        id,
+                        result,
+                        finished: self.ratings.album_finished(),
                     }
-                    Err(e) => {
-                        log!("rate {} failed: {e}", id.0);
-                        if e == ApiError::AuthExpired {
-                            self.input(Input::AuthExpired);
-                        }
-                    }
+                } else {
+                    UiEvent::RatingResult(id, result.ok())
+                });
+                if expired {
+                    self.input(Input::AuthExpired);
                 }
                 // Also on failure: the bar flipped at once and goes back.
                 self.shown_state = None;
                 self.push_state();
                 return;
             }
-            Msg::Audio(ev) => match ev {
+            Msg::Audio(seq, ev) if !self.audio.accepts_event(seq, &ev) => return,
+            Msg::Audio(_, ev) => match ev {
                 AudioEvent::Started => {
                     self.update_daily();
                     self.retry_helpers();
@@ -408,8 +456,15 @@ impl Controller {
                     Input::AudioEnded
                 }
                 AudioEvent::Joined => {
-                    log!("track ended, the next joined on with no gap");
-                    Input::AudioJoined
+                    if self.audio.joined_as_requested() {
+                        log!("track ended, the next joined on with no gap");
+                        Input::AudioJoined
+                    } else {
+                        // The engine joined a track removed or moved before
+                        // delivery. Stop it and load what the queue wants now.
+                        self.effect(Effect::Pause);
+                        Input::AudioEnded
+                    }
                 }
                 AudioEvent::Buffering(on) => {
                     log!("buffering {}", if on { "started" } else { "ended" });

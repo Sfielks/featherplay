@@ -7,63 +7,65 @@ because most people meet it there; the README also has a short version of
 The questions people ask before installing are answered on
 [the website](https://featherplay.candygoogy.dev/#questions).
 
+The steps below use the settings in [builds from source](../README.md#build-from-source).
+For 0.11.1, see [Troubleshooting for that version](https://github.com/candygoogy/featherplay/blob/v0.11.1/docs/troubleshooting.md).
+
 ## Playback stopped working
 
 Update featherplay first. If the latest version fails too,
 [open an issue](https://github.com/candygoogy/featherplay/issues) with the text from
-**Copy diagnostics**.
+**Settings > About > Copy diagnostics**.
 
 ## Many songs "can't play", but they play in a browser or in Pear
 
-featherplay dims them, skips them, and may say "Songs can't play: DNS reroutes YouTube." The
-usual cause is a DNS service or filter that routes YouTube through its own servers in another
+The usual cause is a DNS service or filter that routes YouTube through its own servers in another
 country, as NextDNS's YouTube option and some smart-DNS services do. YouTube then applies
 that country's licensing and answers "This video is not available". A browser or Pear can
 still play them, because they talk to `music.youtube.com`, which such rules tend to leave
 alone.
 
-To check, choose **Copy diagnostics** on the About page: the `DNS:` line says `normal`, or
+To check, choose **Settings > About > Copy diagnostics**. The `DNS:` line says `normal`, or
 names the addresses outside Google's own ranges that YouTube's servers resolve to, and
 `YouTube's region:` is the country YouTube sees you in (often `unknown`). To fix it, either:
 
 - turn that option off in your DNS service, then flush the DNS cache (`ipconfig /flushdns`
   on Windows, `resolvectl flush-caches` with systemd-resolved; a router can keep old answers
   for a while), or
-- turn on **Look up YouTube directly** in Settings > Playback, or choose **Look up
-  directly** on the notice. featherplay then asks Google's or Cloudflare's DNS over HTTPS for
-  YouTube's servers only, falls back to your system's answer at once if that fails, and does
+- turn on **Look up YouTube directly** in Settings > Playback. featherplay then asks
+  Google's or Cloudflare's DNS over HTTPS for YouTube's servers only, falls back to
+  your system's answer if that fails, and does
   nothing behind a proxy. Songs that need the yt-dlp helper still go by the system's DNS.
 
 ## Signing in doesn't work
 
-- **"Not available on this PC" for a browser (Windows):** a policy on your PC turns off the
-  connection featherplay uses (`RemoteDebuggingAllowed`). **Why?** explains, and another
-  browser that works is offered instead.
-- **On Linux, "Chrome didn't let featherplay in"** (or another Chromium-based browser): it
-  kept the cookies locked with your desktop's keyring, which featherplay never asks for,
+- **A browser is unavailable on Windows.** A policy on your PC can turn off the connection
+  featherplay uses (`RemoteDebuggingAllowed`). Choose another browser under **Use your
+  browser** or select **Paste from any browser**.
+- **"This browser blocked sign-in" on Linux.** Chrome or another Chromium-based browser
+  may have kept the cookies locked with your desktop's keyring, which featherplay never asks for,
   though it starts the browser with `--password-store=basic` to keep them out of it. A
   wrapper or a policy may override that. Try Firefox, or **Paste from any browser**.
 - **Nothing happens once you've signed in in a browser:** close the browser window
   featherplay opened. featherplay reads the session only once that browser has closed.
-- **On Linux, "Signed in for this run only":** no keyring is running to keep the session, so
-  featherplay holds it in memory until it quits and never writes it to a file. Start GNOME
-  Keyring, KWallet or another Secret Service, then sign in again.
+- **"Your sign-in works for this run only" on Linux.** featherplay couldn't save the session
+  in your keyring. It holds the session in memory until it quits. Check that GNOME Keyring,
+  KWallet or another Secret Service is running, then sign in again.
 
 ## Boxes instead of text, or a tiny window (Linux)
 
-Boxes mean the system has no font for a script or for emoji; featherplay's log names the
-packages it missed, and [What it needs](linux.md#what-it-needs) lists the Noto fonts to install. In
-WSL the window opens tiny because WSL doesn't pass on Windows' display scale: set
-`WINIT_X11_SCALE_FACTOR` to that scale, for example `WINIT_X11_SCALE_FACTOR=2` for 200 %.
+Boxes mean the system has no font for a script or for emoji. [What it needs](linux.md#what-it-needs)
+lists the Noto fonts to install. For a small window in WSL with X11, see
+[Known limits](linux.md#known-limits). To enlarge text and controls, use
+**Settings > Window > Zoom**.
 Under WSLg the first song can also stay silent for several seconds, which is WSLg's sound.
 
 ## How do I report a bug?
 
 [Open an issue](https://github.com/candygoogy/featherplay/issues) with what you did, what you
-expected and what happened, and the version from the About page (Settings > Account > About
-featherplay). **Copy diagnostics**, on
-the About page, copies the versions, which services are on, the DNS check and the last
-playback errors as plain text. featherplay also keeps a log, with a `crash-….txt` file for
+expected and what happened, and the version from **Settings > About**.
+**Copy diagnostics** on that page copies the versions, which services are on, the DNS
+check and the last playback errors as plain text. featherplay also keeps a log, with a
+`crash-….txt` file for
 each crash (folders under [Privacy](privacy.md#where-it-keeps-things)); **Open log folder** opens it. Cookies, tokens
 and keys are masked in both, and neither names your account.
 

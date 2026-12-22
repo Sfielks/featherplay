@@ -1,0 +1,452 @@
+//! Persist the main window's normal bounds, even when it closes maximised.
+//! Rune coalesces native placement events. A single replaceable wake saves the
+//! last one after dragging stops, without querying the desktop on idle frames.
+
+use std::time::{Duration, Instant};
+
+use featherplay_controller::controller::{AccountAction, Action, Change};
+use featherplay_controller::window_place::{self as rules, Frame};
+use featherplay_platform::window::{self, Monitor};
+use featherplay_store::{Settings, WindowPlace};
+use rune::{App, Tx, WakeKey, WindowPlacement};
+
+use crate::State;
+
+const SAVE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"place-ui"));
+const SETTLE: Duration = Duration::from_millis(600);
+
+#[derive(Default)]
+pub(crate) struct Placement {
+    pending: Option<(WindowPlace, Instant)>,
+}
+
+impl Placement {
+    fn latest(&self) -> Option<WindowPlace> {
+        self.pending.map(|(place, _)| place)
+    }
+
+    fn record(&mut self, next: WindowPlace, saved: Option<WindowPlace>, now: Instant) -> bool {
+        if self.latest().or(saved) == Some(next) {
+            return false;
+        }
+        self.pending = (saved != Some(next)).then_some((next, now + SETTLE));
+        true
+    }
+}
+
+pub(crate) fn configure(mut app: App<State>, settings: &Settings) -> App<State> {
+    if cfg!(feature = "probe") {
+        return app;
+    }
+    app = app.on_placement(|s, sample, tx| {
+        changed(s, sample, true, tx);
+        false
+    });
+    app = app.on_window_event(|s, event, tx| {
+        #[cfg(target_os = "linux")]
+        if wayland_event(s, event, tx) {
+            return true;
+        }
+        crate::wheel::anchor::event(s, event, tx)
+    });
+    let Some(saved) = settings.main_window else {
+        return app;
+    };
+    #[cfg(target_os = "macos")]
+    let saved = WindowPlace {
+        scale: 1.,
+        monitor: None,
+        ..saved
+    };
+    let (min, _) = app.window_options.size_limits(app.spec.min_size);
+    let (l, t, r, b) = window::frame_insets(1.0);
+    let frame = (f64::from(l), f64::from(t), f64::from(r), f64::from(b));
+    let Some(open) = opening(
+        saved,
+        &monitors(),
+        (f64::from(min.0), f64::from(min.1)),
+        frame,
+    ) else {
+        return app;
+    };
+    app.spec.size = open.logical;
+    if let Some(position) = open.position {
+        app.window_placement(WindowPlacement {
+            position,
+            content_size: open.pixels,
+            scale: open.scale,
+            maximized: saved.maximised,
+            ..Default::default()
+        })
+    } else {
+        // Wayland negotiates logical size with the compositor. Don't invent
+        // a top-left corner for it, or for desktops with no known displays.
+        app.maximized(saved.maximised)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn monitors() -> Vec<Monitor> {
+    window::monitors()
+}
+
+// AppKit has a single logical desktop. Physical rectangles from screens with
+// different backing scales can overlap, so run the opening rules in points.
+#[cfg(target_os = "macos")]
+fn monitors() -> Vec<Monitor> {
+    let mut monitors = window::monitors();
+    for m in &mut monitors {
+        let point = |n: i32| (f64::from(n) / f64::from(m.scale)).round() as i32;
+        let rect = |(l, t, r, b)| (point(l), point(t), point(r), point(b));
+        m.rect = rect(m.rect);
+        m.work = rect(m.work);
+        m.scale = 1.;
+    }
+    monitors
+}
+
+// Rune sets process DPI awareness later, when creating the event loop. Read
+// physical monitor rectangles now under the same per-monitor thread context.
+#[cfg(windows)]
+fn monitors() -> Vec<Monitor> {
+    use windows::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    // SAFETY: this is a predefined context. Only this thread is affected.
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let monitors = window::monitors();
+    if !previous.0.is_null() {
+        // SAFETY: restore the context returned above on the same thread.
+        unsafe { SetThreadDpiAwarenessContext(previous) };
+    }
+    monitors
+}
+
+struct Opening {
+    position: Option<(i32, i32)>,
+    logical: (f32, f32),
+    pixels: (u32, u32),
+    scale: f64,
+}
+
+fn opening(
+    mut saved: WindowPlace,
+    monitors: &[Monitor],
+    min: (f64, f64),
+    frame: Frame,
+) -> Option<Opening> {
+    // A corrupt but finite settings value must not overflow desktop rectangle
+    // arithmetic or become an enormous Wayland surface without a work area.
+    if !saved.usable() || saved.width > 65535. || saved.height > 65535. {
+        return None;
+    }
+    saved.position = saved.position.filter(|xy| {
+        xy.iter()
+            .all(|v| (v * saved.scale).abs() <= f64::from(i32::MAX / 2))
+    });
+    let open = rules::opening(&saved, monitors, min, frame)?;
+    let scale = f64::from(rules::opening_scale(Some(&saved), monitors, min, frame).unwrap_or(1.));
+    // XWayland may have no platform monitor list. Rune validates this
+    // position on X11 and ignores it on Wayland, retaining the logical size.
+    let position = open.position.or_else(|| {
+        saved.position.map(|[x, y]| {
+            (
+                (x * saved.scale).round() as i32,
+                (y * saved.scale).round() as i32,
+            )
+        })
+    });
+    let pixels = |n: f64| (n * scale).round() as u32;
+    Some(Opening {
+        position,
+        logical: (open.size.0 as f32, open.size.1 as f32),
+        pixels: if monitors.is_empty() {
+            (0, 0)
+        } else {
+            (pixels(open.size.0), pixels(open.size.1))
+        },
+        scale,
+    })
+}
+
+fn place(
+    sample: WindowPlacement,
+    positioned: bool,
+    previous: Option<WindowPlace>,
+) -> Option<WindowPlace> {
+    if sample.minimized || sample.full_screen || !sample.scale.is_finite() || sample.scale <= 0. {
+        return None;
+    }
+    let (position, size) = if sample.maximized {
+        // Windows supplies the normal frame, including after a monitor move.
+        // Other desktops keep the last normal sample, even during debounce.
+        let Some(restore) = sample.restore else {
+            let mut normal = previous.filter(WindowPlace::usable).unwrap_or(WindowPlace {
+                width: 1280.,
+                height: 800.,
+                scale: sample.scale,
+                position: None,
+                monitor: None,
+                maximised: false,
+            });
+            normal.maximised = true;
+            return Some(normal);
+        };
+        restore
+    } else {
+        #[cfg(windows)]
+        let sample = normal_frame(sample);
+        (sample.position, sample.content_size)
+    };
+    if size.0 == 0 || size.1 == 0 {
+        return None;
+    }
+    let mut place = rules::place_of(
+        positioned.then_some(position),
+        size,
+        sample.scale as f32,
+        sample.maximized,
+        &[],
+    );
+    if positioned {
+        place.monitor = sample.display.map(|((x, y), (w, h))| {
+            [
+                x,
+                y,
+                x.saturating_add_unsigned(w),
+                y.saturating_add_unsigned(h),
+            ]
+        });
+    }
+    place.usable().then_some(place)
+}
+
+/// Rune creates a decorated window, then the Windows subclass extends its
+/// client area over the caption, keeping the outer bounds. Store the size
+/// before that extension so reopening doesn't grow the window every time.
+/// Use the actual top edge in the sample, even if Settings has since changed.
+/// Maximised restore bounds already use the native frame metrics.
+#[cfg(windows)]
+fn normal_frame(mut sample: WindowPlacement) -> WindowPlacement {
+    if sample.content_position.1 == sample.position.1 {
+        let top = window::frame_insets(sample.scale as f32).1;
+        sample.content_size.1 = sample.content_size.1.saturating_sub(top.max(0) as u32);
+    }
+    sample
+}
+
+fn changed(s: &mut State, sample: WindowPlacement, positioned: bool, tx: &mut Tx) {
+    let previous = s.placement.latest().or(s.settings.main_window);
+    let Some(next) = place(sample, positioned, previous) else {
+        return;
+    };
+    if !s
+        .placement
+        .record(next, s.settings.main_window, Instant::now())
+    {
+        return;
+    }
+    if s.placement.pending.is_some() {
+        tx.wake_after_key(SAVE, SETTLE);
+    } else {
+        tx.cancel_wake(SAVE);
+    }
+}
+
+// Wayland hides window coordinates, so Rune never delivers on_placement.
+// Check the actual backend (automatic startup can fall back to X11). The
+// Wayland window reads the compositor's cached configure state locally.
+#[cfg(target_os = "linux")]
+fn wayland_sample(s: &State) -> Option<WindowPlacement> {
+    use rune::raw_window_handle::RawWindowHandle;
+    let handle = s.desktop.window.as_ref()?;
+    if !handle
+        .with_raw_handle(|h| matches!(h.as_raw(), RawWindowHandle::Wayland(_)))
+        .ok()?
+    {
+        return None;
+    }
+    let native = handle.native_window()?;
+    let size = native.inner_size();
+    Some(WindowPlacement {
+        content_size: (size.width, size.height),
+        scale: native.scale_factor(),
+        maximized: native.is_maximized(),
+        full_screen: native.fullscreen().is_some(),
+        ..Default::default()
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_event(s: &mut State, event: &rune::WindowEvent, tx: &mut Tx) -> bool {
+    use rune::WindowEvent;
+    if matches!(
+        event,
+        WindowEvent::Resized { .. }
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::ScreenChanged
+            | WindowEvent::Focused(true)
+    ) && let Some(sample) = wayland_sample(s)
+    {
+        changed(s, sample, false, tx);
+    }
+    false
+}
+
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    if let Some((next, due)) = s.placement.pending {
+        let remaining = due.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            save(s, next);
+        } else {
+            // Rune can wake slightly early. Replace the same key so there is
+            // still only one timer, even if playback also wakes the window.
+            tx.wake_after_key(SAVE, remaining);
+        }
+    }
+    #[cfg(windows)]
+    return crate::chrome::sync(s);
+    #[cfg(not(windows))]
+    false
+}
+
+pub(crate) fn flush(s: &mut State) {
+    // A close can precede the next idle turn. If Rune already released the
+    // native window, keep the last event instead.
+    let previous = s.placement.latest().or(s.settings.main_window);
+    let latest = s
+        .desktop
+        .window
+        .as_ref()
+        .and_then(rune::WindowHandle::placement)
+        .and_then(|sample| place(sample, true, previous));
+    #[cfg(target_os = "linux")]
+    let latest =
+        latest.or_else(|| wayland_sample(s).and_then(|sample| place(sample, false, previous)));
+    if let Some(next) = latest.or(s.placement.latest()) {
+        save(s, next);
+    }
+}
+
+fn save(s: &mut State, next: WindowPlace) {
+    s.placement.pending = None;
+    let change = Change::MainWindow(next);
+    if Some(next) != s.settings.main_window && s.send(Action::Account(AccountAction::Set(change))) {
+        s.settings.main_window = Some(next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn normal() -> WindowPlacement {
+        WindowPlacement {
+            position: (-1800, 60),
+            content_size: (1500, 960),
+            scale: 1.5,
+            display: Some(((-1920, 0), (1920, 1080))),
+            ..Default::default()
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn both_captions_save_the_same_outer_frame_at_fractional_dpi() {
+        let mut sample = normal();
+        let (left, top, _, _) = window::frame_insets(sample.scale as f32);
+        assert!(top > 0);
+        sample.content_position = (sample.position.0 + left, sample.position.1 + top);
+        let system = place(sample, true, None).unwrap();
+        assert_eq!(system.height, 640.);
+        sample.content_position.1 = sample.position.1;
+        sample.content_size.1 += top as u32;
+        assert_eq!(place(sample, true, None), Some(system));
+        sample.maximized = true;
+        sample.restore = Some((sample.position, normal().content_size));
+        assert_eq!(place(sample, true, None).unwrap().height, system.height);
+    }
+
+    #[test]
+    fn dragging_replaces_the_deadline_and_returning_to_origin_cancels_it() {
+        let mut state = Placement::default();
+        let start = Instant::now();
+        let saved = place(normal(), true, None).unwrap();
+        let mut next = WindowPlace {
+            width: 1200.,
+            ..saved
+        };
+        assert!(state.record(next, Some(saved), start));
+        let later = start + Duration::from_millis(100);
+        assert!(!state.record(next, Some(saved), later));
+        assert_eq!(state.pending, Some((next, start + SETTLE)));
+        next.width = 1250.;
+        assert!(state.record(next, Some(saved), later));
+        assert_eq!(state.pending, Some((next, later + SETTLE)));
+        assert!(state.record(saved, Some(saved), later));
+        assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn negative_origin_keeps_logical_size_after_a_dpi_change() {
+        let saved = place(normal(), true, None).unwrap();
+        assert_eq!(saved.monitor, Some([-1920, 0, 0, 1080]));
+        let monitor = Monitor {
+            rect: (-1920, 0, 0, 1080),
+            work: (-1920, 0, 0, 1040),
+            scale: 1.25,
+            primary: true,
+        };
+        let open = opening(saved, &[monitor], (860., 600.), Frame::default()).unwrap();
+        assert_eq!(open.position, Some((-1800, 60)));
+        assert_eq!(open.pixels, (1250, 800));
+        let primary = Monitor {
+            rect: (0, 0, 1920, 1080),
+            work: (0, 0, 1920, 1040),
+            scale: 1.,
+            primary: true,
+        };
+        let unplugged = opening(saved, &[primary], (860., 600.), Frame::default()).unwrap();
+        assert_eq!(unplugged.position, Some((460, 200)));
+    }
+
+    #[test]
+    fn maximising_uses_restore_bounds_or_keeps_the_pending_normal_size() {
+        let saved = place(normal(), true, None).unwrap();
+        let mut max = WindowPlacement {
+            maximized: true,
+            content_size: (1920, 1040),
+            ..normal()
+        };
+        let expected = WindowPlace {
+            maximised: true,
+            ..saved
+        };
+        assert_eq!(place(max, true, Some(saved)), Some(expected));
+        max.restore = Some((normal().position, normal().content_size));
+        assert_eq!(place(max, true, None), Some(expected));
+        max.minimized = true;
+        assert!(place(max, true, None).is_none());
+    }
+
+    #[test]
+    fn wayland_keeps_only_logical_size_and_maximisation() {
+        let saved = place(normal(), false, None).unwrap();
+        assert_eq!((saved.position, saved.monitor), (None, None));
+        let open = opening(saved, &[], (860., 600.), Frame::default()).unwrap();
+        assert_eq!(open.position, None);
+        assert_eq!(open.logical, (1000., 640.));
+        assert!(
+            place(
+                WindowPlacement {
+                    full_screen: true,
+                    ..normal()
+                },
+                false,
+                Some(saved)
+            )
+            .is_none()
+        );
+    }
+}

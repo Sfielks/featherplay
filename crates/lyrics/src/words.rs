@@ -9,6 +9,10 @@ use roxmltree::{Document, Node};
 
 use crate::lrc;
 
+pub(crate) const MAX_LYRICSFILE: usize = 512 * 1024;
+mod lyricsfile;
+pub use lyricsfile::parse_lyricsfile;
+
 /// How deep the TTML is followed into nested spans.
 const MAX_DEPTH: usize = 16;
 /// How long a piece lasts when nothing says (the last one of a line with no end time).

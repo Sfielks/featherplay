@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use super::webm::WEBM;
 use super::{engine_tmp, env, local, wait_event};
-use crate::decoder::Decoder;
 use crate::{AudioEngine, AudioEvent, StreamSource};
 
 fn overs(ext: &str) -> StreamSource {
@@ -51,9 +50,7 @@ fn the_decoders_keep_samples_over_full_scale() {
     let env = env();
     for ext in ["webm", "m4a"] {
         let src = overs(ext);
-        let (media, n, _) = env.open(&src.url);
-        let mut dec = Decoder::open(media, n, &src.mime).expect("decoder");
-        let all: Vec<f32> = dec.by_ref().collect();
+        let all: Vec<_> = env.decoder(&src.url, &src.mime).collect();
         assert!(peak(&all) > 1.1, "{ext}: peak {}", peak(&all));
         assert!(longest_flat_top(&all, 0.9) < 3, "{ext}: clipped");
     }

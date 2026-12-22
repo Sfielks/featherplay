@@ -260,10 +260,11 @@ where
     }
     let stream = stream(device, config, format, source, bus, on_error, clock, g)
         .map_err(|e| format!("audio device: {e}"))?;
+    let name = device_name(device);
     // A stream in another format than a track's resamples it, so the log says which.
     log::info!(
         "audio: output {} opened: {format}, {} Hz, {channels} channels, buffer {buffer:?}",
-        device_name(device).as_deref().unwrap_or("(unnamed)"),
+        name.as_deref().unwrap_or("(unnamed)"),
         rate.get()
     );
     Ok(Output {
@@ -273,7 +274,7 @@ where
         dead: false,
         since: Instant::now(),
         glitches: controls.glitches.clone(),
-        device: device_name(device),
+        device: name,
     })
 }
 

@@ -20,6 +20,10 @@ use {
 /// Then the page closes its window, as the user closes the sign-in's. Serves until the test
 /// ends. Its receiver hears each time the page has been sent, so a test can tell a browser
 /// slow to start from one that doesn't close.
+#[allow(
+    clippy::print_stderr,
+    reason = "the live check reports navigation milestones"
+)]
 fn cookie_page() -> (String, mpsc::Receiver<()>) {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/signin", server.local_addr().unwrap());
@@ -30,11 +34,24 @@ fn cookie_page() -> (String, mpsc::Receiver<()>) {
         // for 90 s on a GitHub runner (2026-11-23).
         for stream in server.incoming() {
             let Ok(mut stream) = stream else { continue };
+            eprintln!("cookie page: accepted a connection");
             let sent = sent.clone();
             std::thread::spawn(move || {
-                let mut request = [0u8; 4096];
-                let n = stream.read(&mut request).unwrap_or(0);
-                let page = request[..n].starts_with(b"GET /signin ");
+                // A TCP read can stop halfway through even the request line.
+                let mut request = [0u8; 16384];
+                let mut n = 0;
+                while !request[..n].ends_with(b"\r\n\r\n") {
+                    let Ok(count @ 1..) = stream.read(&mut request[n..]) else {
+                        return;
+                    };
+                    n += count;
+                }
+                if !request[..n].starts_with(b"GET /signin ") {
+                    let _ =
+                        stream.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                eprintln!("cookie page: received GET /signin");
                 let body = "<!doctype html><title>featherplay test page</title>\
                             <p>Test cookies set.<script>document.cookie = 'webdriver=' + \
                             navigator.webdriver + '; max-age=3600'; \
@@ -46,13 +63,46 @@ fn cookie_page() -> (String, mpsc::Receiver<()>) {
                      Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                if stream.write_all(reply.as_bytes()).is_ok() && page {
+                if stream.write_all(reply.as_bytes()).is_ok() {
                     let _ = sent.send(());
+                } else {
+                    eprintln!("cookie page: failed to send the response");
                 }
             });
         }
     });
     (url, served)
+}
+
+#[test]
+fn a_preconnect_and_a_split_request_still_serve_the_sign_in_page() {
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let (page, served) = cookie_page();
+    let addr = page
+        .strip_prefix("http://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap();
+    let _ahead = TcpStream::connect(addr).unwrap();
+    let mut tab = TcpStream::connect(addr).unwrap();
+    tab.write_all(b"GET /sig").unwrap();
+    tab.set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let err = tab
+        .read(&mut [0])
+        .expect_err("replied before the request was complete");
+    assert!(matches!(
+        err.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    ));
+    tab.write_all(b"nin HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .unwrap();
+    served
+        .recv_timeout(Duration::from_secs(2))
+        .expect("page wasn't served");
 }
 
 /// The replies on the pipe, split at their NUL bytes and parsed, on a thread of their own.

@@ -27,6 +27,7 @@ mod notice;
 mod playlist_tools;
 mod plays;
 mod queue;
+mod ratings;
 mod reconnect;
 mod resolver;
 mod session_file;
@@ -65,8 +66,8 @@ pub use playlist_tools::{
     queue_track_ids,
 };
 pub use queue::{
-    PlayingFrom, QueueAction, QueueInfo, add_input, back_to_inputs, play_after_inputs,
-    playing_from, queue_edit, queue_info, with_likes,
+    PlayingFrom, QueueAction, QueueInfo, add_input, back_to_inputs, playing_from, queue_edit,
+    queue_info, with_likes,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -142,7 +143,8 @@ pub struct Controller {
     /// Likes changed this session. The queue takes them (`Input::SetLike`), and so do the
     /// tracks that come into it later (`with_likes`).
     likes: HashMap<TrackId, LikeStatus>,
-    /// Incremented whenever `likes` changes (`record_like`, `clear_likes`).
+    ratings: ratings::Ratings,
+    /// Incremented whenever `likes` changes (`record_like`, `clear_ratings`).
     likes_rev: u64,
     /// Where the queue came from, for the Up next panel and Now playing's header.
     playing_from: PlayingFrom,
@@ -173,8 +175,7 @@ pub struct Controller {
     shown_marks: Option<Vec<Mark>>,
     /// The refused songs' toast has said the network's DNS is why (`refused_toast`).
     network_told: bool,
-    /// Raised by each play that replaces the queue (`Action::PlayTracks`, `Action::Radio`): a
-    /// radio's answer from before a later one is dropped (`Msg::Radio`).
+    /// Invalidates pending radio replies when a new selection, account or room takes over.
     plays_asked: u64,
     /// The sleep timer (`sleep.rs`).
     sleep: sleep::SleepTimer,
@@ -182,8 +183,10 @@ pub struct Controller {
     playlist_removals: playlist_tools::PendingRemovals,
     /// Writes the session off this loop (`session_file.rs`).
     session_file: session_file::SessionSaves,
+    episode_file: session_file::EpisodeFile,
     /// Writes the settings off this loop (`session_file.rs`).
     settings_file: session_file::SettingsFile,
+    proxy_saves: account::ProxySaves,
     /// The play record (`plays.rs`).
     play_log: plays::PlayLog,
     /// Listen together's room (`together.rs`).
@@ -196,6 +199,12 @@ pub struct Controller {
 type Boxed<T> = Pin<Box<dyn Future<Output = T>>>;
 
 impl Controller {
+    /// Read the effective preferences after startup, before handing the
+    /// controller to its event loop. Changes still go through account actions.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
     /// Loads the settings (unless already loaded: then their proxy is applied too, with
     /// `apply_startup_proxy`) and the session; `run` then plays. Both are
     /// boxed here so the loop's code is compiled once, in this crate: a future is compiled in
@@ -245,6 +254,7 @@ impl Controller {
         self.audio.set_crossfade(self.settings.crossfade > 0);
         self.audio.set_speed(playback_speed(&self.settings));
         self.restore_streams();
+        self.episode_file.restore(&mut self.player);
         self.restore_filters();
         if self.scrobblers.untold() {
             self.refusal_notice();
@@ -330,12 +340,13 @@ impl Controller {
                 _ = tick.tick(), if ticking => {
                     let position = self.tick();
                     // A guest's skips come as the host's position jumping.
-                    if !self.together.is_guest() {
+                    if !self.together.guest_in_room() {
                         self.skip_segment(position);
                     }
                     self.together_tick();
                 }
                 _ = flush.tick(), if flushing => self.scrobblers.flush(),
+                result = self.proxy_saves.finish(), if self.proxy_saves.pending() => self.proxy_saved(result),
                 _ = tokio::time::sleep_until(reconnect_at), if reconnect_due.is_some() => {
                     self.reconnect();
                 }
@@ -355,19 +366,7 @@ impl Controller {
                     // `None`: every sender is gone, so the UI has shut down.
                     let cmd = cmd.unwrap_or(UiCommand::Quit);
                     log!("ui command {cmd:?}");
-                    let press = match cmd {
-                        UiCommand::PlayPause => Some(together::Press::Toggle),
-                        UiCommand::Next => Some(together::Press::Next),
-                        UiCommand::Previous => Some(together::Press::Previous),
-                        _ => None,
-                    };
-                    if press.is_some_and(|p| self.together_press(p)) {
-                        continue;
-                    }
                     match cmd {
-                        UiCommand::PlayPause => self.input(Input::Toggle),
-                        UiCommand::Next => self.input(Input::Next),
-                        UiCommand::Previous => self.input(Input::Previous),
                         UiCommand::Show => (self.ui.events)(UiEvent::ShowWindow),
                         UiCommand::Quit => break,
                         other => self.api_command(other),
@@ -383,15 +382,27 @@ impl Controller {
             }
             self.sleep_check();
         }
+        self.quit().await;
+    }
+
+    async fn quit(&mut self) {
         // Quitting leaves the room (a host's ends): the relay's word is waited for below.
         self.together_leave(true);
         let left_by = Instant::now() + together::LEAVE_WAIT;
         self.audio.pause();
+        self.finish_ratings(left_by).await;
         self.speakers_quit().await;
         if let Some(listen) = self.player.leave() {
             self.listened(listen, true);
         }
         self.persist_now();
+        self.episode_file.finish(&mut self.player);
+        if self.proxy_saves.pending() {
+            match tokio::time::timeout(QUIT_WRITES, self.proxy_saves.finish()).await {
+                Ok(result) => self.proxy_saved(result),
+                Err(_) => log!("quit: proxy credentials still pending, leaving saved auth off"),
+            }
+        }
         self.settings_file.flush();
         self.save_streams(true);
         // The saves still queued on the saves' thread (filters, plays, silences): the
@@ -421,11 +432,31 @@ impl Controller {
             Action::Next => Some(together::Press::Next),
             Action::Previous => Some(together::Press::Previous),
             Action::SeekTo(to) => Some(together::Press::Seek(*to)),
-            Action::Play { .. } | Action::Radio(_) => Some(together::Press::Other),
+            Action::Queue(QueueAction::PanelOpen(_) | QueueAction::SidePanelOpen(_)) => None,
+            // A background page from a list started before joining is not a new pick.
+            Action::Queue(QueueAction::Extend { .. }) => {
+                if self.together.guest_in_room() {
+                    return;
+                }
+                None
+            }
+            // Stale Undo must not reach the room or cancel a pending selection.
+            Action::BackTo { source, .. } if !self.ui.catalog.accepts_write(source) => return,
+            Action::Play { .. }
+            | Action::Radio { .. }
+            | Action::BackTo { .. }
+            | Action::Queue(_)
+            | Action::PlayNext(_)
+            | Action::AddToQueue(_)
+            | Action::SetShuffle(_)
+            | Action::SetRepeat(_) => Some(together::Press::Other),
             _ => None,
         };
         if press.is_some_and(|p| self.together_press(p)) {
             return;
+        }
+        if action.selects_playback() {
+            self.plays_asked += 1;
         }
         match action {
             Action::Toggle => self.input(Input::Toggle),
@@ -437,7 +468,9 @@ impl Controller {
                 radio,
             } => {
                 log!("play {} tracks from {start}", tracks.len());
-                self.plays_asked += 1;
+                // Search and Home ask for song radio on a single pick.
+                let radio = radio
+                    && !matches!(tracks.as_slice(), [t] if t.video_type == featherplay_core::model::VideoType::Episode);
                 self.playing_from = playing_from(&tracks, start, radio);
                 self.input(Input::PlayTracks {
                     tracks,
@@ -445,43 +478,56 @@ impl Controller {
                     radio,
                 });
             }
-            Action::Radio(seed) => {
+            Action::Radio {
+                seed,
+                request,
+                origin,
+            } => {
+                if !self.ui.catalog.still_wanted(request) || !self.ui.catalog.accepts_write(&origin)
+                {
+                    return;
+                }
                 log!("fetch radio for {}", seed.0);
-                // The catalog's source: the account's, or signed out the visitor's.
-                let source = self.ui.catalog.source();
                 let tx = self.tx.clone();
-                self.plays_asked += 1;
                 let asked = self.plays_asked;
                 crate::task::spawn_detached(async move {
-                    let result = source.radio(&seed).await;
-                    let _ = tx.send(Msg::Radio(seed, asked, result));
+                    let result = origin.radio(&seed).await;
+                    let _ = tx.send(Msg::Radio(seed, asked, request, result));
                 });
             }
             Action::SeekTo(to) => self.input(Input::SeekTo(to)),
-            Action::BackTo { track, at } => {
+            Action::BackTo { track, at, .. } => {
                 let inputs = back_to_inputs(self.player.queue(), &track, at);
                 self.inputs(inputs);
             }
             Action::SetVolume { value, save } => self.set_volume(value, save),
+            Action::RateFrom(id, status, source) => {
+                if source.signed_in()
+                    && self.ui.catalog.accepts_write(&source)
+                    && let Some(rating) = self.ratings.song(source, id, status)
+                {
+                    self.send_rating(rating);
+                }
+            }
             Action::Rate(id, status) => {
                 let Some(api) = self.api.clone() else {
                     log!("rate: signed out");
+                    (self.ui.events)(UiEvent::RatingResult(id, None));
+                    self.shown_state = None;
                     self.push_state();
                     return;
                 };
                 log!("rate {} {status:?}", id.0);
-                let tx = self.tx.clone();
-                crate::task::spawn_detached(async move {
-                    let result = api.rate(&id, status).await;
-                    let _ = tx.send(Msg::Rated(id, status, result));
-                });
+                let source = std::sync::Arc::new(crate::catalog::Source::Live(api));
+                self.action(Action::RateFrom(id, status, source));
             }
             Action::BlockArtist(artist, on) => self.block_artist(artist, on),
-            Action::Rated(id, status) => {
-                self.input(Input::SetLike(id.clone(), status));
-                self.record_like(id, status);
-                self.shown_state = None;
-                self.push_state();
+            Action::RateAlbum(ids, status, source) => {
+                if source.signed_in() && self.ui.catalog.accepts_write(&source) {
+                    for rating in self.ratings.album(source, ids, status) {
+                        self.send_rating(rating);
+                    }
+                }
             }
             // The song menu's Play next and Add to queue are the Up next panel's edits.
             Action::PlayNext(_) | Action::AddToQueue(_) => {
@@ -504,6 +550,13 @@ impl Controller {
             }
             Action::SetShuffle(on) => self.input(Input::SetShuffle(on)),
             Action::SetRepeat(mode) => self.input(Input::SetRepeat(mode)),
+            Action::QueueFrom(edit, source, upcoming) => {
+                if self.ui.catalog.accepts_write(&source)
+                    && edit.applies_to(&upcoming, &self.shown_upcoming)
+                {
+                    self.action(Action::Queue(edit));
+                }
+            }
             Action::Queue(a) => self.queue_action(a),
             Action::Account(a) => self.account_action(a),
             Action::Reconnect => self.reconnect(),
@@ -520,7 +573,12 @@ impl Controller {
             Action::Prepare(rows) => self.prepare(rows),
             Action::WakeOutput => self.audio.wake(),
             Action::Sleep(a) => self.sleep_action(a),
-            Action::Playlist(a) => self.playlist_action(a),
+            Action::Playlist(a) => self.playlist_action(a, None),
+            Action::PlaylistFrom(a, source) => {
+                if self.ui.catalog.accepts_write(&source) {
+                    self.playlist_action(a, Some(source));
+                }
+            }
             Action::Speakers(a) => self.speaker_action(a),
             Action::PastListens(go) => self.past_listens(go),
             Action::TrimMemory => {
@@ -562,27 +620,34 @@ impl Controller {
         }
     }
 
-    /// The local API's controls, which the media card and tray don't send.
+    /// Media keys, tray and local API controls go through the window's room policy too.
     fn api_command(&mut self, cmd: UiCommand) {
+        if matches!(cmd, UiCommand::Next | UiCommand::Previous) {
+            // External controls bypass Ctx::send and can arrive while a card is loading.
+            self.ui.catalog.request_play();
+        }
         let position = self.player.position();
         let length = self.player.queue().current().and_then(|t| t.duration);
         match cmd {
-            UiCommand::Play if !self.player.wants_play() => self.input(Input::Toggle),
-            UiCommand::Pause if self.player.wants_play() => self.input(Input::Toggle),
+            UiCommand::PlayPause => self.action(Action::Toggle),
+            UiCommand::Next => self.action(Action::Next),
+            UiCommand::Previous => self.action(Action::Previous),
+            UiCommand::Play if !self.player.wants_play() => self.action(Action::Toggle),
+            UiCommand::Pause if self.player.wants_play() => self.action(Action::Toggle),
             UiCommand::SeekTo(to) => {
-                self.input(Input::SeekTo(length.map_or(to, |end| to.min(end))))
+                self.action(Action::SeekTo(length.map_or(to, |end| to.min(end))))
             }
             UiCommand::SeekBack(by) => {
-                self.input(Input::SeekTo(local_api::skip(position, length, by, false)))
+                self.action(Action::SeekTo(local_api::skip(position, length, by, false)))
             }
             UiCommand::SeekForward(by) => {
-                self.input(Input::SeekTo(local_api::skip(position, length, by, true)))
+                self.action(Action::SeekTo(local_api::skip(position, length, by, true)))
             }
             UiCommand::SetVolume(v) => self.set_volume(f32::from(v.min(100)) / 100.0, true),
-            UiCommand::ToggleShuffle => self.input(Input::SetShuffle(!self.player.shuffle())),
+            UiCommand::ToggleShuffle => self.action(Action::SetShuffle(!self.player.shuffle())),
             UiCommand::CycleRepeat(n) => {
                 let mode = local_api::cycle_repeat(self.player.repeat(), n);
-                self.input(Input::SetRepeat(mode));
+                self.action(Action::SetRepeat(mode));
             }
             // Play while playing, pause while paused, and the commands `run` handles.
             _ => {}
@@ -646,6 +711,26 @@ impl Controller {
         head.position
     }
 
+    fn sync_episode_owner(&mut self) {
+        if self.together.in_room() {
+            self.player.set_episode_owner(None);
+        } else if self.unreachable.is_some() || self.resumed {
+            // A cached sign-in still being checked isn't a visitor.
+            self.player.wait_for_episode_login();
+        } else if let Some(api) = &self.api {
+            let owner = if api.identity().is_default() {
+                // A malformed saved identity falls back to this session's own.
+                Some("")
+            } else {
+                self.settings.identity.as_deref()
+            };
+            self.player.set_episode_owner(owner);
+        } else {
+            self.player
+                .set_episode_owner(Some(featherplay_core::player::SIGNED_OUT));
+        }
+    }
+
     /// `first`, then the inputs its effects give, in order. The queue is only allocated when
     /// an effect gives one: a tick (4 a second while playing) usually gives none.
     fn feed(&mut self, first: Input) {
@@ -658,7 +743,15 @@ impl Controller {
                 input
             };
             let restore = matches!(input, Input::Restore(_));
+            if matches!(input, Input::AuthExpired) {
+                self.player.set_episode_owner(None);
+            } else {
+                self.sync_episode_owner();
+            }
             let effects = self.player.handle(with_likes(input, &self.likes));
+            if let Some(marks) = self.player.changed_episode_marks() {
+                self.episode_file.save_later(marks);
+            }
             if restore {
                 self.session_file.restored(&self.player);
             }
@@ -721,8 +814,11 @@ impl Controller {
     /// a song played or resolved ahead then needs no resolve (nor its ads' wait).
     fn restore_streams(&mut self) {
         let path = self.paths.cache.join(streams::SAVED_STREAMS);
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            self.streams.restore(&text, SystemTime::now());
+        // At most 200 stream URLs and 300 short refusal messages.
+        if let Ok(bytes) = featherplay_store::read_cache(&path, 8 * 1024 * 1024)
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            self.streams.restore(text, SystemTime::now());
         }
         self.restore_refused();
     }
@@ -738,8 +834,7 @@ impl Controller {
         self.settings_file.save_now(&self.settings);
     }
 
-    /// Saves the session in the background: this loop only copies it, and its queue only
-    /// when that changed (`SessionSaves`).
+    /// Saves the session in the background, sharing the entries of a changed queue.
     fn persist(&mut self) {
         if self.player.queue().current().is_some() {
             self.session_file.save_later(&self.player);
@@ -779,11 +874,15 @@ impl Controller {
         // pause. Sent again when the sound starts: Discord's timer runs on from the last
         // update.
         let np = NowPlaying {
-            speed: playback_speed(&self.settings),
+            speed: self.effective_speed(),
             ..now_playing(track, self.player.wants_play(), self.player.position())
         };
         let audible = matches!(self.player.status(), Status::Playing);
-        if self.shown.as_ref() != Some(&(np.clone(), audible)) {
+        if self
+            .shown
+            .as_ref()
+            .is_none_or(|(last, heard)| last != &np || *heard != audible)
+        {
             if let Some(presence) = &self.presence {
                 presence.show(&np);
             }
@@ -798,12 +897,22 @@ impl Controller {
         }
     }
 
-    /// Clears session ratings (on account switch) and bumps `likes_rev`.
-    pub(super) fn clear_likes(&mut self) {
+    /// A window account reset also closes its pending song and album feedback.
+    fn end_rating_session(&mut self) {
+        for rating in self.ratings.account_changed() {
+            self.send_rating(rating);
+        }
+    }
+
+    /// Drop the previous account's overrides before publishing the corrected queue.
+    fn clear_ratings(&mut self) {
+        self.end_rating_session();
         if !self.likes.is_empty() {
             self.likes.clear();
             self.likes_rev += 1;
         }
+        self.song_versions.clear_ratings();
+        self.feed(Input::ClearQueueAccountData);
     }
 
     /// Sends the whole player state to the window when it changed. The window derives the
@@ -847,7 +956,7 @@ impl Controller {
                 .slider()
                 .unwrap_or_else(|| self.slider_volume()),
             queue: self.queue_info(),
-            speed: playback_speed(&self.settings),
+            speed: self.effective_speed(),
             crossfade: self
                 .crossfade
                 .as_ref()
@@ -1037,11 +1146,73 @@ mod tests {
 
     use super::*;
 
+    #[cfg(feature = "test-support")]
+    pub(super) async fn offline(paths: Paths) -> Controller {
+        struct Offline;
+        impl TestResolver for Offline {
+            fn resolve(&self, _: &TrackId) -> ResolveFuture<'_> {
+                Box::pin(std::future::pending())
+            }
+            fn refused(&self, _: &TrackId, _: &str, _: u64) {}
+            fn usable(&self, _: &str) -> bool {
+                true
+            }
+            fn health_epoch(&self) -> u64 {
+                0
+            }
+        }
+
+        let (tx, commands) = mpsc::unbounded_channel();
+        let ui = UiLink {
+            commands,
+            controls: tx.downgrade(),
+            actions: mpsc::unbounded_channel().1,
+            events: Box::new(|_| {}),
+            catalog: crate::catalog::Catalog::new(tokio::runtime::Handle::current()).unwrap(),
+        };
+        let settings = Settings {
+            scrobbling: false,
+            autoplay: false,
+            ..Settings::default()
+        };
+        Controller::start_with_test_resolver(paths, ui, settings, std::sync::Arc::new(Offline))
+            .await
+            .unwrap()
+    }
+
+    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn disabling_sponsorblock_ignores_an_in_flight_reply() {
+        let home = crate::test_home("late-segments");
+        let mut c = offline(Paths::from_home(&home)).await;
+        let mut video = track("video");
+        video.video_type = VideoType::MusicVideo;
+        c.player.handle(Input::Enqueue(vec![video]));
+        c.settings.sponsorblock = true;
+        let reply = || {
+            Msg::Segments(
+                id("video"),
+                Ok(vec![Segment {
+                    start: Duration::ZERO,
+                    end: Duration::from_secs(8),
+                }]),
+            )
+        };
+        c.message(reply());
+        assert!(c.segments.is_some());
+        c.action(Action::Account(AccountAction::Set(Change::Sponsorblock(
+            false,
+        ))));
+        assert!(c.segments.is_none());
+        c.message(reply());
+        assert!(c.segments.is_none(), "late reply restored disabled skips");
+    }
+
     fn id(s: &str) -> TrackId {
         TrackId(s.into())
     }
 
-    fn track(s: &str) -> Track {
+    pub(super) fn track(s: &str) -> Track {
         Track {
             id: id(s),
             title: format!("Title {s}"),
@@ -1055,6 +1226,15 @@ mod tests {
             explicit: false,
             library: None,
         }
+    }
+
+    #[test]
+    fn transport_supersedes_radio_but_adding_a_song_does_not() {
+        assert!(Action::Next.selects_playback());
+        assert!(Action::Previous.selects_playback());
+        assert!(Action::Queue(QueueAction::SkipTo(0)).selects_playback());
+        assert!(!Action::PlayNext(track("x")).selects_playback());
+        assert!(!Action::AddToQueue(track("x")).selects_playback());
     }
 
     #[test]

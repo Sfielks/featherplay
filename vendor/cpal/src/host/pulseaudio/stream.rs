@@ -1,8 +1,5 @@
 use std::{
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Condvar, Mutex,
-    },
+    sync::{atomic::Ordering, Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -22,41 +19,13 @@ use crate::{
     OutputCallbackInfo, OutputStreamTimestamp, SampleFormat, StreamInstant,
 };
 
-const LATENCY_MAX_INTERVAL: Duration = Duration::from_millis(100);
-
-// Coordinates the latency polling thread
-struct LatencyHandle {
-    // Cancellation on drop
-    cancel: Arc<AtomicBool>,
-    // Event-driven early wakeup from callbacks and play/pause
-    update: Arc<(Mutex<bool>, Condvar)>,
-}
-
-impl LatencyHandle {
-    fn new() -> Self {
-        Self {
-            cancel: Arc::new(AtomicBool::new(false)),
-            update: Arc::new((Mutex::new(false), Condvar::new())),
-        }
-    }
-
-    // Trigger an early poll
-    fn notify(&self) {
-        let (lock, cvar) = &*self.update;
-        *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
-        cvar.notify_one();
-    }
-
-    // Signal cancellation and wake the thread immediately
-    fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-        self.notify();
-    }
-}
+// featherplay patch: share the wake logic and sleep through paused playback.
+mod latency;
+use latency::{LatencyHandle, LATENCY_MAX_INTERVAL};
 
 enum StreamInner {
-    Playback(pulseaudio::PlaybackStream, Instant, LatencyHandle),
-    Record(pulseaudio::RecordStream, Instant, LatencyHandle),
+    Playback(pulseaudio::PlaybackStream, Instant, Arc<LatencyHandle>),
+    Record(pulseaudio::RecordStream, Instant, Arc<LatencyHandle>),
 }
 
 pub struct Stream {
@@ -100,7 +69,7 @@ impl StreamTrait for Stream {
         match &self.inner {
             StreamInner::Playback(stream, _, handle) => {
                 block_on(stream.uncork()).map_err(Error::from)?;
-                handle.notify();
+                handle.set_paused(false);
             }
             StreamInner::Record(stream, _, handle) => {
                 block_on(stream.uncork()).map_err(Error::from)?;
@@ -118,9 +87,8 @@ impl StreamTrait for Stream {
         };
         res.map_err(Error::from)?;
         match &self.inner {
-            StreamInner::Playback(_, _, handle) | StreamInner::Record(_, _, handle) => {
-                handle.notify()
-            }
+            StreamInner::Playback(_, _, handle) => handle.set_paused(true),
+            StreamInner::Record(_, _, handle) => handle.notify(),
         }
         Ok(())
     }
@@ -187,8 +155,8 @@ impl Stream {
             0u8
         };
 
-        let handle = LatencyHandle::new();
-        let update_callback = handle.update.clone();
+        let handle = LatencyHandle::new(params.flags.start_corked);
+        let update_callback = handle.clone();
 
         // Wrap the write callback to match the pulseaudio signature.
         let callback = move |buf: &mut [u8]| {
@@ -231,9 +199,7 @@ impl Stream {
             data_callback(&mut data, &OutputCallbackInfo { timestamp });
 
             // Notify the latency thread that audio was written, so it updates timing info.
-            let (lock, cvar) = &*update_callback;
-            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
-            cvar.notify_one();
+            update_callback.notify();
 
             // We always consider the full buffer filled, because cpal's
             // user-facing API doesn't allow short writes.
@@ -251,7 +217,7 @@ impl Stream {
         // when the stream is stopped by the user.
         let stream_clone = stream.clone();
         let error_callback_clone = error_callback.clone();
-        let cancel_driver = handle.cancel.clone();
+        let cancel_driver = handle.clone();
 
         // The latch is released just before the `Stream` is returned so the driver and latency
         // threads cannot fire any callbacks before the caller has the handle.
@@ -264,14 +230,13 @@ impl Stream {
                 // A server playback error is expected when the client
                 // closes their stream. No need to report it back to
                 // the client.
-                if !cancel_driver.load(Ordering::Relaxed) {
+                if !cancel_driver.cancelled() {
                     emit_error(&error_callback_clone, Error::from(e));
                 }
             }
         });
 
-        let cancel_thread = handle.cancel.clone();
-        let update_thread = handle.update.clone();
+        let update_thread = handle.clone();
         let stream_clone = stream.clone();
         let latency_clone = current_latency_micros.clone();
         let poll_clone = last_poll_micros.clone();
@@ -279,11 +244,7 @@ impl Stream {
         let waiter_latency = latch.waiter();
         let latency_handle = std::thread::spawn(move || {
             waiter_latency.wait();
-            loop {
-                if cancel_thread.load(Ordering::Relaxed) {
-                    break;
-                }
-
+            while update_thread.wait_for_poll() {
                 let timing_info = match block_on(stream_clone.timing_info()) {
                     Ok(timing_info) => timing_info,
                     Err(e) => {
@@ -303,14 +264,6 @@ impl Stream {
                     timing_info.write_offset,
                     timing_info.read_offset,
                 );
-
-                // Wait until woken by a write/play/pause/drop event or until LATENCY_MAX_INTERVAL.
-                let (lock, cvar) = &*update_thread;
-                let Ok(guard) = lock.lock() else { break };
-                let (mut guard, _) = cvar
-                    .wait_timeout_while(guard, LATENCY_MAX_INTERVAL, |notified| !*notified)
-                    .unwrap_or_else(|e| e.into_inner());
-                *guard = false;
             }
         });
 
@@ -351,8 +304,8 @@ impl Stream {
             )
         })?;
 
-        let handle = LatencyHandle::new();
-        let update_callback = handle.update.clone();
+        let handle = LatencyHandle::new(false);
+        let update_callback = handle.clone();
 
         let callback = move |buf: &[u8]| {
             let elapsed = Instant::now().saturating_duration_since(start);
@@ -393,17 +346,14 @@ impl Stream {
             data_callback(&data, &InputCallbackInfo { timestamp });
 
             // Notify the latency thread that audio was read, so it updates timing info.
-            let (lock, cvar) = &*update_callback;
-            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
-            cvar.notify_one();
+            update_callback.notify();
         };
 
         let stream =
             block_on(client.create_record_stream(params, callback)).map_err(Error::from)?;
 
         // Spawn a thread to monitor the stream's latency in a loop.
-        let cancel_thread = handle.cancel.clone();
-        let update_thread = handle.update.clone();
+        let update_thread = handle.clone();
         let stream_clone = stream.clone();
         let latency_clone = current_latency_micros.clone();
         let poll_clone = last_poll_micros.clone();
@@ -415,11 +365,7 @@ impl Stream {
 
         let latency_handle = std::thread::spawn(move || {
             waiter_latency.wait();
-            loop {
-                if cancel_thread.load(Ordering::Relaxed) {
-                    break;
-                }
-
+            while update_thread.wait_for_poll() {
                 let timing_info = match block_on(stream_clone.timing_info()) {
                     Ok(timing_info) => timing_info,
                     Err(e) => {
@@ -439,14 +385,6 @@ impl Stream {
                     timing_info.write_offset,
                     timing_info.read_offset,
                 );
-
-                // Wait until woken by a read/play/pause/drop event or until LATENCY_MAX_INTERVAL.
-                let (lock, cvar) = &*update_thread;
-                let Ok(guard) = lock.lock() else { break };
-                let (mut guard, _) = cvar
-                    .wait_timeout_while(guard, LATENCY_MAX_INTERVAL, |notified| !*notified)
-                    .unwrap_or_else(|e| e.into_inner());
-                *guard = false;
             }
         });
 

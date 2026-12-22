@@ -37,12 +37,12 @@ pub use home::{home, home_continuation, home_feed, home_more};
 pub use lyrics::{lyrics, lyrics_browse_id, timed_lyrics};
 pub use playlists::{
     PageRows, PlaylistPaging, PlaylistRest, edit_outcome, grid_continuation, library_albums,
-    library_playlists, library_songs, library_subscriptions, playlist_first, playlist_saved,
-    playlist_summary, playlist_tracks, shelf_continuation,
+    library_playlists, library_podcasts, library_songs, library_subscriptions, playlist_first,
+    playlist_saved, playlist_summary, playlist_tracks, shelf_continuation,
 };
 pub(crate) use playlists::{
-    first_page, library_albums_page, library_playlists_page, library_songs_page,
-    library_subscriptions_page,
+    first_page, library_albums_page, library_playlists_page, library_podcasts_page,
+    library_songs_page, library_subscriptions_page,
 };
 pub use radio::{radio, seed_track};
 pub use search::{
@@ -94,24 +94,36 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
     (parts <= 3).then(|| Duration::from_secs(secs))
 }
 
-/// A length in words, as a podcast episode gives it (`"1 hr 12 min"`, `"45 min"`,
-/// `"30 sec"`): the requests ask in English. `None` for anything else.
+/// A whole episode length in descending units, including compact text like "1時間12分".
+/// Leave unfamiliar labels and partial lengths ("12 min left") unknown.
 pub fn parse_spoken_duration(s: &str) -> Option<Duration> {
-    let mut words = s.split_whitespace();
+    let mut rest = s.trim();
     let mut secs: u64 = 0;
-    let mut any = false;
-    while let Some(n) = words.next() {
-        let n: u64 = n.parse().ok()?;
-        let unit = match words.next()? {
-            "hr" | "hrs" | "hour" | "hours" => 3600,
-            "min" | "mins" | "minute" | "minutes" => 60,
-            "sec" | "secs" | "second" | "seconds" => 1,
+    let mut previous = u64::MAX;
+    loop {
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let n: u64 = rest[..digits].parse().ok()?;
+        rest = rest[digits..].trim_start();
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let unit = match &rest[..end] {
+            "h" | "hr" | "hrs" | "hour" | "hours" | "hora" | "horas" | "Std." | "時間" => 3600,
+            "min" | "min." | "mins" | "minute" | "minutes" | "minuto" | "minutos" | "Min."
+            | "分" => 60,
+            "sec" | "secs" | "second" | "seconds" | "segundo" | "segundos" | "Sek." | "秒" => 1,
             _ => return None,
         };
+        if unit >= previous {
+            return None;
+        }
         secs = secs.checked_add(n.checked_mul(unit)?)?;
-        any = true;
+        previous = unit;
+        rest = rest[end..].trim_start();
+        if rest.is_empty() {
+            return Some(Duration::from_secs(secs));
+        }
     }
-    any.then(|| Duration::from_secs(secs))
 }
 
 /// `MUSIC_VIDEO_TYPE_ATV` and friends, with or without the prefix.
@@ -174,6 +186,17 @@ pub fn browse_playlist_id(id: &str) -> String {
 
 /// A podcast show's page: `MPSP` + its playlist's id (`PL…`).
 const SHOW: &str = "MPSP";
+
+/// These automatic lists belong to the current identity, even when opened by a link.
+pub fn account_playlist(id: &str) -> bool {
+    matches!(bare_playlist_id(id), "LM" | "RDPN" | "SE")
+}
+
+/// A show or one of the account's episode lists. Neither is a seed for music radio.
+pub fn podcast_playlist(id: &str) -> bool {
+    let id = bare_playlist_id(id);
+    matches!(id, "RDPN" | "SE") || id.starts_with(SHOW) && id.len() > SHOW.len()
+}
 
 /// The show page of the playlist `id` (`MPSP` + its bare id), when its first page `raw` is a
 /// podcast's: no header (its `VL` page leaves it out) and episodes for rows. Only read once

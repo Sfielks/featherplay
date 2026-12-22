@@ -14,9 +14,7 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject,
 };
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Shell::{
     DefSubclassProc, ITaskbarList3, RemoveWindowSubclass, THB_FLAGS, THB_ICON, THB_TOOLTIP,
@@ -31,6 +29,7 @@ use windows::core::w;
 pub use crate::common::taskbar::*;
 
 use super::icons::{self, Glyph};
+use super::identity::Com;
 use crate::window::{self, Handle};
 
 const ID_PREVIOUS: u32 = 1001;
@@ -55,6 +54,18 @@ struct State {
     added: Cell<bool>,
     playing: Cell<bool>,
     icons: [HICON; 4],
+    // Drop the ITaskbarList3 reference before balancing CoInitializeEx.
+    _com: Com,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        for icon in self.icons {
+            // SAFETY: make_icons created these non-shared handles. The subclass
+            // was removed before this drop or failed to install in the first place.
+            let _ = unsafe { DestroyIcon(icon) };
+        }
+    }
 }
 
 impl TaskbarButtons {
@@ -66,11 +77,7 @@ impl TaskbarButtons {
         on_click: impl Fn(ThumbButton) + 'static,
     ) -> Result<Self, String> {
         let hwnd = window.hwnd();
-        // S_FALSE or RPC_E_CHANGED_MODE when winit already set up COM on this thread;
-        // either way the thread has an apartment, which is all ITaskbarList3 needs.
-        // SAFETY: the reserved argument is None, as the API requires. The apartment is never
-        // uninitialised, so COM objects made on this thread stay usable for its whole life.
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let com = Com::init()?;
         // SAFETY: `w!` gives a static, NUL-terminated UTF-16 string.
         let created_msg = unsafe { RegisterWindowMessageW(w!("TaskbarButtonCreated")) };
         if created_msg == 0 {
@@ -91,6 +98,7 @@ impl TaskbarButtons {
             added: Cell::new(false),
             playing: Cell::new(false),
             icons,
+            _com: com,
         };
         // SAFETY: `subclass_proc` reads its `dwRefData` as `State`, a Box that stays valid
         // until `drop`, which removes the subclass before it frees the Box. SetWindowSubclass
@@ -130,10 +138,7 @@ impl Drop for TaskbarButtons {
         unsafe {
             // Fails harmlessly if WM_NCDESTROY already removed it.
             let _ = RemoveWindowSubclass(self.hwnd, Some(subclass_proc), SUBCLASS_ID);
-            let state = Box::from_raw(self.state);
-            for icon in state.icons {
-                let _ = DestroyIcon(icon);
-            }
+            drop(Box::from_raw(self.state));
         }
     }
 }

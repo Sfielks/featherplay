@@ -1,0 +1,295 @@
+use super::*;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, tooling::HeadlessScopeGuard};
+
+fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
+    let event = key.into();
+    rt.key(event.clone());
+    rt.key_up(event);
+    rt.frame(0.);
+}
+
+#[test]
+fn card_menu_opens_on_home_and_queues_the_selected_playlist() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("home", true).unwrap();
+    let mut rt = crate::shell::app(state).headless_runtime((1440., 1440.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("home-card-0-0", true));
+    rt.frame(0.);
+    press(&mut rt, Key::ContextMenu);
+    assert_eq!(rt.presented_focus_key(), Some("card-play"));
+    press(&mut rt, Key::End);
+    assert_eq!(rt.presented_focus_key(), Some("menu-copy"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.presented_focus_key(), Some("home-card-0-0"));
+
+    let (x, y) = rt.find("home-play-0-0").unwrap();
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(0.);
+    assert!(rt.find("card-shuffle").is_some());
+    assert!(rt.find("card-next").is_some());
+    assert!(rt.find("card-pin").is_some());
+    let mut actions = rt.state.transport.capture_actions();
+    rt.click("card-enqueue");
+    crate::probe::wait(&mut rt.state, |_| Ok(!actions.is_empty())).unwrap();
+    rt.state.transport.restore_actions();
+    let Ok(Action::QueueFrom(QueueAction::Enqueue(rows), source, _)) = actions.try_recv() else {
+        panic!("expected Add to queue");
+    };
+    assert_eq!(rows.len(), 6);
+    assert!(Arc::ptr_eq(&source, &rt.state.source()));
+    assert_eq!(rt.state.page, Page::Home);
+    assert!(!visible(&rt.state));
+}
+
+#[test]
+fn card_menu_on_a_library_row_and_search_grid_preserves_the_primary_action() {
+    let _scope = HeadlessScopeGuard::enter();
+    for (page, tab, name, link) in [
+        ("library", "library-albums", "The Wake", "card-artist"),
+        ("search", "search-artists", "Scott Buckley", "card-block"),
+    ] {
+        let mut state = crate::probe::start(page, true).unwrap();
+        state.settings.library_list_view = true;
+        let mut rt = crate::shell::app(state).headless_runtime((1200., 860.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click(tab);
+        crate::probe::wait(&mut rt.state, browse::perf_ready).unwrap();
+        rt.update(|_, _| {});
+        rt.frame(0.);
+        // A virtual row gets its key from the data source. The sidebar
+        // may show a button with the same label as the mounted card.
+        rt.focus_by_role_in("page-content", "button", name);
+        rt.frame(0.);
+        let key = rt.presented_focus_key().unwrap().to_owned();
+        press(
+            &mut rt,
+            KeyEvent {
+                key: Key::Function(10),
+                mods: Mods::SHIFT,
+            },
+        );
+        assert!(popup_open(&rt.state), "{page} menu missing");
+        assert!(rt.find(link).is_some(), "{page} action missing");
+        assert_eq!(rt.presented("actions-panel").unwrap().0[2], 288.);
+        rt.click("card-pin");
+        assert!(!visible(&rt.state));
+        assert_eq!(rt.presented_focus_key(), Some(key.as_str()));
+        press(&mut rt, Key::ContextMenu);
+        assert!(rt.find_by_role("button", "Unpin").is_ok());
+        press(&mut rt, Key::Escape);
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.page, Page::List);
+    }
+}
+
+#[test]
+fn card_menu_keeps_private_feeds_private_and_drops_playback_for_guests() {
+    use featherplay_controller::controller::TogetherPhase;
+    use featherplay_ytm::HomeItem;
+
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("home", true).unwrap();
+    let mut list = state
+        .transport
+        .catalog
+        .fixtures()
+        .unwrap()
+        .library_playlists()
+        .unwrap()
+        .remove(0);
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    let mut open_list = |rt: &mut Runtime<State>, id: &str| {
+        list.id.0 = id.into();
+        rt.update(|s, _| {
+            let origin = s.source();
+            open_card(s, HomeItem::Playlist(list.clone()), origin);
+        });
+        rt.frame(0.);
+        assert!(rt.find("menu-copy").is_none());
+    };
+    open_list(&mut rt, "VLLM");
+    assert!(rt.find("card-shuffle").is_some());
+    assert!(rt.find("card-next").is_none() && rt.find("card-pin").is_none());
+    rt.update(|s, _| {
+        s.event(UiEvent::Together(Some(crate::rooms::tests::room(
+            false,
+            TogetherPhase::Open,
+        ))))
+    });
+    rt.frame(0.);
+    assert!(!visible(&rt.state));
+    for id in ["SE", "VLRDPN"] {
+        open_list(&mut rt, id);
+        assert!(rt.find("card-pin").is_some());
+        for playback in ["card-play", "card-shuffle", "card-next", "card-enqueue"] {
+            assert!(rt.find(playback).is_none());
+        }
+        press(&mut rt, Key::Escape);
+    }
+}
+
+#[test]
+fn song_menu_wraps_restores_focus_and_only_picks_the_selected_action() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("now-playing", true).unwrap();
+    let track = state.current().unwrap().id.clone();
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("now-menu", true));
+    rt.frame(0.);
+    let mut actions = rt.state.transport.capture_actions();
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("song-next"));
+    let [x, y, w, h] = rt.presented("actions-panel").unwrap().0;
+    assert_eq!(x, rt.presented("now-menu").unwrap().0[0]);
+    assert_eq!(w, 256.);
+    assert!(
+        y >= crate::chrome::HEIGHT && y + h <= 760. - 98.,
+        "{y} + {h}"
+    );
+    for (key, focus) in [
+        (Key::Up, "menu-copy"),
+        (Key::Down, "song-next"),
+        (Key::End, "menu-copy"),
+        (Key::Home, "song-next"),
+        (Key::Tab, "song-enqueue"),
+    ] {
+        press(&mut rt, key);
+        assert_eq!(rt.presented_focus_key(), Some(focus));
+    }
+    press(
+        &mut rt,
+        KeyEvent {
+            key: Key::Tab,
+            mods: Mods::SHIFT,
+        },
+    );
+    assert_eq!(rt.presented_focus_key(), Some("song-next"));
+    rt.click("song-add");
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("destination-new"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.presented_focus_key(), Some("song-add"));
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("song-radio"));
+    press(&mut rt, Key::Escape);
+    assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+    rt.click("now-menu");
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.presented_focus_key(), Some("song-next"));
+    press(&mut rt, Key::Down);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.presented_focus_key(), Some("now-menu"));
+    assert!(!visible(&rt.state));
+    rt.state.transport.restore_actions();
+    let mut sent = std::iter::from_fn(|| actions.try_recv().ok())
+        .filter(|action| !matches!(action, Action::Prepare(_) | Action::Prefetch { .. }));
+    assert!(
+        matches!(sent.next(), Some(Action::QueueFrom(QueueAction::Enqueue(rows), _, _))
+        if rows.len() == 1 && rows[0].id == track)
+    );
+    assert!(sent.next().is_none());
+}
+
+#[test]
+fn album_row_menu_keys_restore_focus_without_playing_the_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("album", true).unwrap();
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.frame(0.);
+    let row = "browse-row-0-0";
+    for _ in 0..64 {
+        press(&mut rt, Key::Tab);
+        if matches!(
+            rt.presented_focus_key(),
+            Some("browse-row-0-0" | "browse-track-0-0")
+        ) {
+            break;
+        }
+    }
+    assert_eq!(rt.presented_focus_key(), Some(row));
+    let mut actions = rt.state.transport.capture_actions();
+    for key in [
+        Key::Enter.into(),
+        KeyEvent {
+            key: Key::Down,
+            mods: Mods::ALT,
+        },
+    ] {
+        press(&mut rt, key);
+        assert!(song_open(&rt.state));
+        assert_eq!(rt.presented_focus_key(), Some("song-next"));
+        press(&mut rt, Key::Escape);
+        assert_eq!(rt.presented_focus_key(), Some(row));
+    }
+    rt.state.transport.restore_actions();
+    while let Ok(action) = actions.try_recv() {
+        assert!(
+            !matches!(
+                action,
+                Action::Toggle | Action::Play { .. } | Action::Queue(_)
+            ),
+            "{action:?}"
+        );
+    }
+}
+
+#[test]
+fn outside_wheel_dismisses_the_menu_without_turning_the_volume() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("now-playing", true).unwrap();
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), Env::new(true, 1.));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.);
+    rt.click("now-menu");
+    rt.frame(0.2);
+    assert!(song_open(&rt.state));
+    let before = rt.state.player.as_ref().unwrap().volume;
+    let (x, y) = rt.find("seek").unwrap();
+    let wheel = || rune::WheelEvent::new(0., -60.).at(x, y).ticks(Some(-1.));
+    rt.wheel_event(wheel());
+    rt.frame(0.3);
+    assert!(!visible(&rt.state));
+    assert_eq!(rt.state.player.as_ref().unwrap().volume, before);
+    rt.wheel_event(wheel());
+    rt.frame(0.3);
+    assert!(rt.state.player.as_ref().unwrap().volume < before);
+}
+
+#[test]
+fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("queue", true).unwrap();
+    let upcoming = state.player.as_ref().unwrap().upcoming.clone();
+    let current = state.current().unwrap().id.clone();
+    let mut rt = crate::shell::app(state).headless_runtime((1100., 600.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|_, tx| tx.focus("upcoming-1", true));
+    rt.frame(0.);
+    press(&mut rt, Key::ContextMenu);
+    rt.frame(0.2);
+    assert_eq!(rt.presented_focus_key(), Some("song-next"));
+    let [_, y, _, h] = rt.presented("actions-panel").unwrap().0;
+    assert!(y >= crate::chrome::HEIGHT && y + h <= 502., "{y} + {h}");
+    press(&mut rt, Key::End);
+    rt.frame(0.3);
+    assert!(rt.presented("menu-copy").unwrap().0[3] >= 30.);
+    let row = rt.state.menus.song.as_ref().unwrap().0.clone();
+    assert_eq!(row.id, upcoming[1].id);
+    let album = row.album.as_ref().unwrap().id.clone();
+    rt.click("song-album");
+    assert!(browse::showing_place(&rt.state, &Place::Album(album)));
+    rt.update(|s, _| s.open_track_menu(row, s.source()));
+    rt.frame(0.);
+    assert!(rt.find("song-album").is_none());
+    assert!(rt.find("song-add").is_some());
+    assert_eq!(rt.state.current().unwrap().id, current);
+    assert_eq!(rt.state.player.as_ref().unwrap().upcoming, upcoming);
+}

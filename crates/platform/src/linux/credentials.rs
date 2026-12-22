@@ -6,7 +6,7 @@
 //! this user can read them, as on Windows.
 //!
 //! The service is reached once, on first use, and the answer kept for the run: with no
-//! session bus, or no Secret Service on it, [`store`] is an error that says so, every secret
+//! session bus, or no answer from the Secret Service on it, [`store`] is an error that says so, every secret
 //! is refused, and the app keeps a sign-in for this run only (in memory: nothing is ever
 //! written to a plain file). [`available`] is that answer, and
 //! `supports(Feature::SecretStorage)` reads it.
@@ -16,7 +16,8 @@
 
 mod stale;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::Duration;
 
 use keyring_core::{CredentialStore, Error};
 use zbus_secret_service_keyring_store::Store;
@@ -29,19 +30,38 @@ pub const MODIFIERS: &[(&str, &str)] = &[];
 /// on every OS.
 pub const MAX_SECRET_BYTES: usize = 2560;
 
+/// The store opens its own D-Bus connection without our session bus's method timeout.
+/// Only bound the initial session negotiation. Looking up an item or writing one can
+/// legitimately wait for the user to unlock the collection.
+fn connect<T: Send + 'static>(
+    timeout: Duration,
+    open: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("featherplay-keyring-open".into())
+        .spawn(move || {
+            let _ = tx.send(open().map_err(|e| no_service(&e)));
+        })
+        .map_err(|e| format!("couldn't start Secret Service connection: {e}"))?;
+    // A late answer is dropped. Only the caller can install the store, and the OnceLock
+    // below limits even a permanently silent service to one worker for the whole run.
+    rx.recv_timeout(timeout).map_err(|e| match e {
+        mpsc::RecvTimeoutError::Timeout => "Secret Service didn't answer in time".to_owned(),
+        mpsc::RecvTimeoutError::Disconnected => "Secret Service connection interrupted".to_owned(),
+    })?
+}
+
 /// The Secret Service, reached on first use; or why it couldn't be.
 fn opened() -> &'static Result<Arc<CredentialStore>, String> {
     static STORE: OnceLock<Result<Arc<CredentialStore>, String>> = OnceLock::new();
-    STORE.get_or_init(|| match Store::new() {
-        Ok(store) => Ok(Arc::new(stale::Store::new(
+    STORE.get_or_init(|| {
+        let store =
+            connect(Duration::from_secs(5), Store::new).inspect_err(|why| log::warn!("{why}"))?;
+        Ok(Arc::new(stale::Store::new(
             store,
             Arc::new(stale::ServiceCreate::default()),
-        ))),
-        Err(e) => {
-            let why = no_service(&e);
-            log::warn!("{why}");
-            Err(why)
-        }
+        )))
     })
 }
 
@@ -71,6 +91,31 @@ mod tests {
     use std::collections::HashMap;
 
     use keyring_core::Entry;
+
+    #[test]
+    fn a_silent_service_cannot_block_startup_or_install_a_late_answer() {
+        let (resume, wait) = mpsc::channel();
+        let (store, dropped) = mpsc::channel::<()>();
+        let result = connect(Duration::ZERO, move || {
+            wait.recv().unwrap();
+            Ok(store)
+        });
+        assert!(result.unwrap_err().contains("didn't answer"));
+        resume.send(()).unwrap();
+        assert_eq!(
+            dropped.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn opening_the_service_does_not_wait_for_an_unlock() {
+        // The connection succeeds. Its first operation still needs a user response.
+        let (unlock, locked) = mpsc::channel();
+        let store = connect(Duration::from_secs(5), move || Ok(locked)).unwrap();
+        unlock.send("ready").unwrap();
+        assert_eq!(store.recv().unwrap(), "ready");
+    }
 
     /// A dummy entry through the real Secret Service: stored, read back, deleted. The
     /// service and user are this test's own, so nothing of the app's is touched.

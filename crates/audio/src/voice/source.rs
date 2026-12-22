@@ -502,6 +502,7 @@ impl RingSource {
         let _ = self.tx.send(Msg::Joined {
             from,
             to: self.voice.id,
+            seek_seq: seq,
         });
         true
     }
@@ -528,7 +529,10 @@ impl RingSource {
             return None; // it has, and attached a new source
         }
         if first && !v.failed.load(Ordering::Relaxed) {
-            let _ = self.tx.send(Msg::Ended { voice: v.id });
+            let _ = self.tx.send(Msg::Ended {
+                voice: v.id,
+                seek_seq: seq,
+            });
         }
         None
     }

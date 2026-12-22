@@ -5,6 +5,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use crate::common::system::*;
 
+/// Foundation expands the preferred-hour template using the current user's
+/// locale and the 24-hour time override from System Settings.
+pub fn clock_format() -> ClockFormat {
+    use objc2_foundation::{NSDateFormatter, NSLocale, ns_string};
+    NSDateFormatter::dateFormatFromTemplate_options_locale(
+        ns_string!("j"),
+        0,
+        Some(&NSLocale::currentLocale()),
+    )
+    .map_or(ClockFormat::H24, |format| {
+        clock_pattern(&format.to_string())
+    })
+}
+
 /// The wall-clock time now, to the millisecond, in the system's time zone; UTC if the C library can't say.
 pub fn local_time() -> LocalTime {
     let since = SystemTime::now()

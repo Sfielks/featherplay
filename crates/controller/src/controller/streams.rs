@@ -39,7 +39,7 @@ use std::time::{Duration, Instant, SystemTime};
 use featherplay_audio::StreamSource;
 use featherplay_core::failure::getting_ready;
 use featherplay_core::model::TrackId;
-use featherplay_core::player::{Input, Player, Status};
+use featherplay_core::player::{Input, Player};
 use featherplay_streams::{Ahead, ResolveError, ResolvedStream};
 use tokio::sync::Notify;
 use tokio::task::AbortHandle;
@@ -139,10 +139,17 @@ struct Running {
     epoch: u64,
 }
 
+struct NetworkRetry {
+    id: TrackId,
+    /// Only the timer for the most recent failure may resume the resolve.
+    resolve: u64,
+    tries: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Streams {
     /// The song asked again after `ResolveError::Network`, and how many times so far.
-    network_retry: Option<(TrackId, usize)>,
+    network_retry: Option<NetworkRetry>,
     /// Oldest first, one per id.
     cache: VecDeque<(TrackId, ResolvedStream)>,
     running: Vec<Running>,
@@ -295,12 +302,37 @@ impl Streams {
         self.running.iter().find(|r| r.id == *id).map(|r| r.resolve)
     }
 
+    /// Only a resolve the player has taken over survives stopping hints on pause.
+    pub(super) fn requested_by_player(&self, id: &TrackId) -> bool {
+        self.running.iter().any(|r| r.id == *id && r.hint.is_none())
+    }
+
     /// Whose answer resolve number `resolve` of `id` gave is.
     pub fn answer(&self, id: &TrackId, resolve: u64) -> Answer {
         match self.running.iter().find(|r| r.id == *id) {
             Some(r) if r.resolve == resolve => Answer::Running,
             Some(_) => Answer::Superseded,
             None => Answer::Untracked,
+        }
+    }
+
+    /// A stopped hint can answer even after its replacement finished. Neither its
+    /// stream nor its failure belongs in the cache. Only fixtures use number zero.
+    pub(super) fn stale_answer(
+        &self,
+        id: &TrackId,
+        resolve: u64,
+        result: &Result<ResolvedStream, ResolveError>,
+    ) -> bool {
+        match self.answer(id, resolve) {
+            Answer::Running => false,
+            Answer::Untracked if resolve == 0 => {
+                result.as_ref().is_ok_and(|s| !self.usable(&s.url))
+            }
+            Answer::Superseded | Answer::Untracked => {
+                log!("resolve {}: stopped or superseded, answer dropped", id.0);
+                true
+            }
         }
     }
 
@@ -607,22 +639,40 @@ fn server(url: &str) -> Option<&str> {
 impl Streams {
     /// The pause before asking again for `id`, whose resolve found no way to YouTube, or
     /// `None` once `NETWORK_RETRIES` ran out (the next try starts over).
-    pub(super) fn network_retry(&mut self, id: &TrackId) -> Option<Duration> {
+    pub(super) fn network_retry(&mut self, id: &TrackId, resolve: u64) -> Option<Duration> {
         let tries = match &self.network_retry {
-            Some((t, n)) if t == id => *n,
+            Some(retry) if retry.id == *id => retry.tries,
             _ => 0,
         };
         let Some(after) = NETWORK_RETRIES.get(tries) else {
             self.network_retry = None;
             return None;
         };
-        self.network_retry = Some((id.clone(), tries + 1));
+        self.network_retry = Some(NetworkRetry {
+            id: id.clone(),
+            resolve,
+            tries: tries + 1,
+        });
         Some(*after)
+    }
+
+    /// A pause keeps the pending resolve. Play will wait for its answer, even
+    /// when the timer fired while paused. A newer attempt owns its own timer.
+    /// An intervening hint still needs `want` to take it over before it can stop.
+    pub(super) fn retry_due(&self, player: &Player, id: &TrackId, resolve: u64) -> bool {
+        self.network_retry
+            .as_ref()
+            .is_some_and(|retry| retry.id == *id && retry.resolve == resolve)
+            && player.resolving() == Some(id)
     }
 
     /// `id` resolved: its next network failure starts the pauses over.
     pub(super) fn network_ok(&mut self, id: &TrackId) {
-        if self.network_retry.as_ref().is_some_and(|(t, _)| t == id) {
+        if self
+            .network_retry
+            .as_ref()
+            .is_some_and(|retry| retry.id == *id)
+        {
             self.network_retry = None;
         }
     }
@@ -631,12 +681,7 @@ impl Streams {
 /// Whether the player waits for the stream of `id` to play it: a click on the current
 /// track, not the next one's preload nor a load while paused.
 pub(super) fn waits_to_play(player: &Player, id: &TrackId) -> bool {
-    player.wants_play()
-        && *player.status() == Status::Loading
-        && player
-            .queue()
-            .current()
-            .is_some_and(|t| player.play_id(t) == *id)
+    player.wants_play() && player.resolving() == Some(id)
 }
 
 impl Controller {
@@ -815,34 +860,6 @@ impl Controller {
     pub(super) fn streams_dropped(&mut self, gone: Vec<TrackId>) {
         self.input(Input::StreamsDropped(gone));
         self.hint_queue_again();
-    }
-
-    /// Whether the answer of resolve number `resolve` of `id` is left unread: one of a
-    /// resolve stopped before another of the same track started (that one answers), or an
-    /// untracked one from a client turned off (nobody waits for it, and it mustn't be kept).
-    pub(super) fn stale_answer(
-        &self,
-        id: &TrackId,
-        resolve: u64,
-        result: &Result<ResolvedStream, ResolveError>,
-    ) -> bool {
-        match self.streams.answer(id, resolve) {
-            Answer::Running => false,
-            Answer::Superseded => {
-                log!("resolve {}: an older answer, a later resolve runs", id.0);
-                true
-            }
-            Answer::Untracked => {
-                let unusable = result.as_ref().is_ok_and(|s| !self.streams.usable(&s.url));
-                if unusable {
-                    log!(
-                        "resolve {}: stopped, and its client was turned off since: dropped",
-                        id.0
-                    );
-                }
-                unusable
-            }
-        }
     }
 
     /// `id`'s resolve answered `stream` from a client turned off since it started (a
@@ -1074,31 +1091,11 @@ mod tests {
     pub(super) const HOURS: Duration = Duration::from_secs(5 * 3600);
 
     #[test]
-    fn a_resolved_stream_answers_the_player() {
-        let mut s = Streams::default();
-        let now = SystemTime::now();
-        assert_eq!(s.want(&id("a"), now), Want::Start);
-        assert_eq!(s.want(&id("a"), now), Want::Running, "no second resolve");
-        s.done(&id("a"), Some(&stream(HOURS)), &[]);
-        assert!(matches!(s.want(&id("a"), now), Want::Cached(_)));
-    }
-
-    #[test]
     fn a_stream_near_expiry_is_resolved_again() {
         let mut s = Streams::default();
         let now = SystemTime::now();
         s.want(&id("a"), now);
         s.done(&id("a"), Some(&stream(Duration::from_secs(60))), &[]);
-        assert_eq!(s.want(&id("a"), now), Want::Start);
-    }
-
-    #[test]
-    fn a_refused_stream_is_forgotten() {
-        let mut s = Streams::default();
-        let now = SystemTime::now();
-        s.want(&id("a"), now);
-        s.done(&id("a"), Some(&stream(HOURS)), &[]);
-        assert_eq!(s.forget_url(&stream(HOURS).url), Some(id("a")));
         assert_eq!(s.want(&id("a"), now), Want::Start);
     }
 
@@ -1119,30 +1116,63 @@ mod tests {
         assert_eq!(s.want(&id("a"), now), Want::Start);
     }
 
-    /// A refused preload names its URL only: the stream with that URL goes, and its id is
-    /// what gets resolved again.
     #[test]
     fn a_network_failure_is_asked_again_after_longer_pauses_then_given_up() {
         let mut s = Streams::default();
         let a = id("a");
-        let pauses: Vec<_> = std::iter::from_fn(|| s.network_retry(&a)).collect();
+        let pauses: Vec<_> = (1..).map_while(|n| s.network_retry(&a, n)).collect();
         assert_eq!(pauses, NETWORK_RETRIES);
         // Given up: the next try (a Play) starts over, as does another song.
-        assert_eq!(s.network_retry(&a), Some(NETWORK_RETRIES[0]));
-        assert_eq!(s.network_retry(&id("b")), Some(NETWORK_RETRIES[0]));
+        assert_eq!(s.network_retry(&a, 5), Some(NETWORK_RETRIES[0]));
+        assert_eq!(s.network_retry(&id("b"), 6), Some(NETWORK_RETRIES[0]));
         s.network_ok(&id("b"));
-        assert_eq!(s.network_retry(&id("b")), Some(NETWORK_RETRIES[0]));
+        assert_eq!(s.network_retry(&id("b"), 7), Some(NETWORK_RETRIES[0]));
     }
 
+    #[test]
+    fn only_the_current_network_timer_retries_even_while_paused() {
+        let mut s = Streams::default();
+        let mut player = clicked();
+        let a = id("a");
+        s.network_retry(&a, 1);
+        player.handle(Input::Next);
+        assert!(!s.retry_due(&player, &a, 1));
+        player.handle(Input::Previous);
+        s.network_retry(&a, 2);
+        assert!(!s.retry_due(&player, &a, 1));
+        player.handle(Input::Toggle);
+        assert!(!player.wants_play());
+        s.hint(&a, SystemTime::now());
+        s.start_hints();
+        assert!(s.retry_due(&player, &a, 2));
+        assert_eq!(s.want(&a, SystemTime::now()), Want::Running);
+        s.done(&a, Some(&stream(HOURS)), &[]);
+        s.network_ok(&a);
+        assert!(!s.retry_due(&player, &a, 2));
+        let fx = player.handle(Input::Resolved {
+            id: a,
+            result: Ok(StreamInfo {
+                expires_at: SystemTime::now() + HOURS,
+                duration: None,
+            }),
+        });
+        assert!(!fx.contains(&Effect::Play));
+        assert!(player.handle(Input::Toggle).contains(&Effect::Play));
+    }
+
+    /// A refused preload names its URL only. The matching stream goes and its id is
+    /// resolved again.
     #[test]
     fn a_stream_is_forgotten_by_its_url() {
         let mut s = Streams::default();
         let now = SystemTime::now();
-        let mut a = stream(HOURS);
-        a.url = "https://example.invalid/a".into();
-        s.want(&id("a"), now);
+        let a = stream(HOURS);
+        assert_eq!(s.want(&id("a"), now), Want::Start);
+        assert_eq!(s.want(&id("a"), now), Want::Running, "no second resolve");
         s.done(&id("a"), Some(&a), &[]);
+        assert!(matches!(s.want(&id("a"), now), Want::Cached(_)));
         assert_eq!(s.forget_url("https://example.invalid/b"), None);
+        assert!(matches!(s.want(&id("a"), now), Want::Cached(_)));
         assert_eq!(s.forget_url(&a.url), Some(id("a")));
         assert_eq!(s.want(&id("a"), now), Want::Start);
     }
@@ -1230,6 +1260,13 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(s.answer(&id("a"), first), Answer::Superseded);
         assert_eq!(s.answer(&id("a"), second), Answer::Running);
+        let ok = Ok(stream(HOURS));
+        assert!(!s.stale_answer(&id("a"), second, &ok));
+        s.done(&id("a"), ok.as_ref().ok(), &[]);
+        assert!(s.stale_answer(&id("a"), first, &ok));
+        let late = Err(ResolveError::Unavailable("Video unavailable".into()));
+        assert!(s.stale_answer(&id("a"), first, &late));
+        assert!(!s.stale_answer(&id("a"), 0, &ok));
     }
 
     /// A refusal is the track's whose stream it is: one of a track left since isn't the

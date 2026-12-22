@@ -1,0 +1,1327 @@
+//! Home shortcuts come from the current identity's library and counted plays.
+//! A play changes the order on the next visit, never under the pointer.
+use std::sync::Arc;
+
+use featherplay_controller::{
+    catalog::Source,
+    controller::{Action, Change},
+    place::Place,
+    task,
+};
+use featherplay_core::model::{AlbumId, ArtistId, PlaylistId, Track};
+use featherplay_core::{text::plain, trn};
+use featherplay_store::{LibraryCache, LibraryList};
+use featherplay_ytm::convert::{account_playlist, bare_playlist_id, podcast_playlist};
+use featherplay_ytm::{AlbumSummary, ArtistSummary, HomeItem, PlaylistSummary};
+use rune::{Align, Color, El, FocusGroupAxis, Key, Side, col, el, row};
+use serde::{Deserialize, Serialize};
+
+use super::{Home, Tab, shelves};
+use crate::ui::{Icon, hit, line, motion, target, title};
+use crate::{Page, State, browse, quick};
+
+const MAX_PLAYED: usize = 30;
+const MAX_TILES: usize = 24;
+
+// Keep the existing per-identity played.json and pinned.json representation.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+enum Kind {
+    #[default]
+    Playlist,
+    Album,
+    Artist,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Entry {
+    kind: Kind,
+    id: String,
+    title: String,
+    #[serde(default)]
+    subtitle: String,
+    #[serde(default)]
+    count: Option<u32>,
+    #[serde(default)]
+    single: bool,
+    #[serde(default)]
+    thumbnail: Option<String>,
+}
+
+impl Entry {
+    fn place(&self) -> Place {
+        match self.kind {
+            Kind::Playlist => Place::Playlist(PlaylistId(self.id.clone())),
+            Kind::Album => Place::Album(AlbumId(self.id.clone())),
+            Kind::Artist => Place::Artist(ArtistId(self.id.clone())),
+        }
+    }
+
+    fn tag(kind: Kind) -> &'static str {
+        match kind {
+            Kind::Playlist => "playlist",
+            Kind::Album => "album",
+            Kind::Artist => "artist",
+        }
+    }
+
+    fn is(&self, key: &str) -> bool {
+        key.split_once(':') == Some((Self::tag(self.kind), self.id.as_str()))
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.id == other.id
+    }
+
+    fn valid(&self) -> bool {
+        !self.id.trim().is_empty()
+            && !self.title.trim().is_empty()
+            && !(self.kind == Kind::Playlist && bare_playlist_id(&self.id) == "LM")
+    }
+
+    fn card(item: &HomeItem) -> Option<Self> {
+        let (kind, id, title, thumbnail) = match item {
+            HomeItem::Playlist(p) => (
+                Kind::Playlist,
+                bare_playlist_id(&p.id.0),
+                &p.title,
+                &p.thumbnail,
+            ),
+            HomeItem::Album(a) => (Kind::Album, a.id.0.as_str(), &a.title, &a.thumbnail),
+            HomeItem::Artist(a) => (Kind::Artist, a.id.0.as_str(), &a.name, &a.thumbnail),
+            HomeItem::Track(_) => return None,
+        };
+        Some(Self {
+            kind,
+            id: id.into(),
+            title: title.clone(),
+            thumbnail: thumbnail.clone(),
+            subtitle: String::new(),
+            count: match item {
+                HomeItem::Playlist(p) => p.count,
+                _ => None,
+            },
+            single: false,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Record {
+    played: Vec<Entry>,
+    hidden: Vec<String>,
+}
+
+impl Record {
+    fn load(cache: &LibraryCache, key: &str) -> Self {
+        Self {
+            played: cache.load(key, LibraryList::Played).unwrap_or_default(),
+            hidden: cache.load(key, LibraryList::Hidden).unwrap_or_default(),
+        }
+    }
+
+    fn note(&mut self, entry: Entry) {
+        self.hidden.retain(|key| !entry.is(key));
+        self.played.retain(|old| !entry.same(old));
+        self.played.insert(0, entry);
+        self.played.truncate(MAX_PLAYED);
+    }
+}
+
+#[derive(Default)]
+struct Stored {
+    record: Record,
+    pinned: Vec<Entry>,
+    library: [Vec<Entry>; 3],
+}
+
+impl Stored {
+    fn load(cache: &LibraryCache, key: &str) -> Self {
+        let playlists: Vec<PlaylistSummary> =
+            cache.load(key, LibraryList::Playlists).unwrap_or_default();
+        let albums: Vec<AlbumSummary> = cache.load(key, LibraryList::Albums).unwrap_or_default();
+        let artists: Vec<ArtistSummary> = cache.load(key, LibraryList::Artists).unwrap_or_default();
+        fn cards(items: impl Iterator<Item = HomeItem>) -> Vec<Entry> {
+            items.filter_map(|item| Entry::card(&item)).collect()
+        }
+        Self {
+            record: Record::load(cache, key),
+            pinned: cache.load(key, LibraryList::Pinned).unwrap_or_default(),
+            library: [
+                cards(playlists.into_iter().map(HomeItem::Playlist)),
+                cards(albums.into_iter().map(HomeItem::Album)),
+                cards(artists.into_iter().map(HomeItem::Artist)),
+            ],
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Shortcuts {
+    sidebar: Kind,
+    sidebar_menu: Option<(Place, Option<usize>, rune::PointerPress)>,
+    // Only the current account's library response grants menu actions.
+    // Neither pins, played entries nor the disk cache establish ownership.
+    playlist_owners: std::collections::HashMap<String, bool>,
+    sidebar_fetching: [bool; 3],
+    sidebar_rows: [Vec<SidebarRow>; 3],
+    queue: Option<Place>,
+    loading: bool,
+    loaded: bool,
+    stored: Stored,
+    refreshed: [bool; 3],
+    learned: Record,
+    shown: Vec<Entry>,
+    tiles: Vec<(Entry, bool)>,
+    popup: Option<Popup>,
+    demo_pins: Vec<String>,
+}
+
+pub(crate) fn queue_started(home: &mut Home, place: Option<Place>) {
+    home.shortcuts.queue = place;
+}
+
+/// Reuse successful Library reads. Home never fetches a second copy.
+pub(crate) fn library(home: &mut Home, items: &[HomeItem], list: LibraryList) {
+    let slot = match list {
+        LibraryList::Playlists => 0,
+        LibraryList::Albums => 1,
+        LibraryList::Artists => 2,
+        _ => return,
+    };
+    home.shortcuts.refreshed[slot] = true;
+    if list == LibraryList::Playlists {
+        let owners = &mut home.shortcuts.playlist_owners;
+        owners.clear();
+        for item in items {
+            if let HomeItem::Playlist(p) = item
+                && !account_playlist(&p.id.0)
+                && !podcast_playlist(&p.id.0)
+            {
+                // The visible list keeps the first occurrence across pages.
+                owners
+                    .entry(bare_playlist_id(&p.id.0).to_owned())
+                    .or_insert(p.owned);
+            }
+        }
+    }
+    home.shortcuts.stored.library[slot] = items.iter().filter_map(Entry::card).collect();
+    home.shortcuts.order_sidebar(slot);
+}
+
+pub(super) fn storage(s: &State, source: &Source) -> Option<(LibraryCache, String)> {
+    let Source::Live(api) = source else {
+        return None;
+    };
+    Some((
+        s.transport.catalog.library_cache(source)?,
+        api.identity().key(),
+    ))
+}
+
+pub(crate) fn played(s: &mut State, place: Place, label: String, track: &Track) {
+    let source = s.source();
+    // A sign-in or identity switch can leave the old queue playing. Only learn
+    // from a place deliberately selected since the last account reset.
+    if !s.signed_in
+        || !s.settings.shortcut_suggestions
+        || s.home.shortcuts.queue.as_ref() != Some(&place)
+        || !s.transport.catalog.accepts_write(&source)
+    {
+        return;
+    }
+    let (kind, id) = match place {
+        Place::Playlist(id) => (Kind::Playlist, bare_playlist_id(&id.0).to_string()),
+        Place::Album(id) => (Kind::Album, id.0),
+        Place::Artist(id) => (Kind::Artist, id.0),
+        Place::History => return,
+    };
+    let mut entry = Entry {
+        kind,
+        id,
+        title: label,
+        subtitle: String::new(),
+        count: None,
+        single: false,
+        thumbnail: None,
+    };
+    if !entry.valid() {
+        return;
+    }
+    if kind == Kind::Album {
+        entry.subtitle = shelves::artists(&track.artists);
+        entry.thumbnail.clone_from(&track.thumbnail);
+    }
+    let shortcuts = &mut s.home.shortcuts;
+    if let Some(known) = shortcuts
+        .stored
+        .pinned
+        .iter()
+        .chain(shortcuts.stored.library.iter().flatten())
+        .find(|e| e.same(&entry))
+    {
+        entry.thumbnail = known.thumbnail.clone().or(entry.thumbnail);
+    }
+    shortcuts.learned.note(entry.clone());
+    if let Some((cache, key)) = storage(s, &source) {
+        // A play can precede Home's first cache read. Merge it with the saved
+        // record in the same ordered job as the write, using this login's permit.
+        task::write_in_order(move || {
+            let mut record = Record::load(&cache, &key);
+            let hidden = record.hidden.len();
+            record.note(entry);
+            if let Err(e) = cache.save(&key, LibraryList::Played, &record.played) {
+                log::warn!("saving Home suggestions: {}", e.kind());
+            } else if hidden != record.hidden.len()
+                && let Err(e) = cache.save(&key, LibraryList::Hidden, &record.hidden)
+            {
+                log::warn!("saving hidden Home suggestions: {}", e.kind());
+            }
+        });
+    }
+}
+
+impl Shortcuts {
+    fn rebuild(&mut self, pins: &[String], suggest: bool) {
+        let mut tiles = Vec::new();
+        let mut push = |entry: &Entry, pinned| {
+            if entry.valid() && !tiles.iter().any(|(e, _)| entry.same(e)) {
+                tiles.push((entry.clone(), pinned));
+            }
+            tiles.len() == MAX_TILES - 1 // Liked songs is always first.
+        };
+        let library = self.stored.library.iter().flatten();
+        let played = self.shown.iter().chain(&self.stored.record.played);
+        for key in pins {
+            if let Some(entry) = self
+                .stored
+                .pinned
+                .iter()
+                .chain(library.clone())
+                .chain(played.clone())
+                .find(|e| e.is(key))
+                && push(entry, true)
+            {
+                self.tiles = tiles;
+                return;
+            }
+        }
+        if suggest {
+            for entry in played.chain(library) {
+                if self.stored.record.hidden.iter().any(|key| entry.is(key))
+                    && !self.shown.iter().any(|e| entry.same(e))
+                {
+                    continue;
+                }
+                if push(entry, false) {
+                    break;
+                }
+            }
+        }
+        self.tiles = tiles;
+    }
+}
+
+fn refresh(s: &mut State) {
+    let pins = storage(s, &s.source()).and_then(|(_, key)| s.settings.pins.get(&key));
+    let pins = pins
+        .cloned()
+        .unwrap_or_else(|| s.home.shortcuts.demo_pins.clone());
+    s.home
+        .shortcuts
+        .rebuild(&pins, s.settings.shortcut_suggestions);
+    for slot in 0..3 {
+        s.home.shortcuts.order_sidebar(slot);
+    }
+}
+
+pub(super) fn visit(s: &mut State) {
+    let source = s.source();
+    if !s.signed_in || !s.transport.catalog.accepts_write(&source) {
+        return;
+    }
+    sidebar::ensure(s);
+    let shortcuts = &mut s.home.shortcuts;
+    shortcuts.popup = None;
+    shortcuts.sidebar_menu = None;
+    shortcuts.shown.clone_from(&shortcuts.learned.played);
+    if !shortcuts.loaded
+        && !shortcuts.loading
+        && let Some((cache, key)) = storage(s, &source)
+    {
+        s.home.shortcuts.loading = true;
+        let post = s.post();
+        task::blocking_detached(&s.transport.runtime, move || {
+            let mut stored = Stored::load(&cache, &key);
+            post.send(move |s| {
+                if Arc::ptr_eq(&s.source(), &source)
+                    && cache.active()
+                    && s.transport.catalog.accepts_write(&source)
+                {
+                    let shortcuts = &mut s.home.shortcuts;
+                    for (i, fresh) in shortcuts.refreshed.iter().enumerate() {
+                        if *fresh {
+                            stored.library[i] = std::mem::take(&mut shortcuts.stored.library[i]);
+                        }
+                    }
+                    shortcuts.stored = stored;
+                    shortcuts.loaded = true;
+                    shortcuts.loading = false;
+                    refresh(s);
+                }
+            });
+        });
+    }
+    refresh(s);
+}
+
+pub(super) fn visible(s: &State) -> bool {
+    s.settings.shortcuts && s.signed_in && s.transport.catalog.accepts_write(&s.source())
+}
+
+enum SidebarRow {
+    Shortcut(usize),
+    Library(usize),
+}
+
+impl Shortcuts {
+    // Keep only indices. Refresh these when the underlying lists change so
+    // scrolling the sidebar never scans or copies the catalog.
+    fn order_sidebar(&mut self, slot: usize) {
+        let rows = &mut self.sidebar_rows[slot];
+        rows.clear();
+        let mut seen = std::collections::HashSet::new();
+        for (i, (entry, pinned)) in self.tiles.iter().enumerate() {
+            if entry.kind as usize == slot
+                && (*pinned
+                    || self
+                        .shown
+                        .iter()
+                        .chain(&self.stored.record.played)
+                        .any(|e| e.same(entry)))
+                && seen.insert(&entry.id)
+            {
+                rows.push(SidebarRow::Shortcut(i));
+            }
+        }
+        for (i, entry) in self.stored.library[slot].iter().enumerate() {
+            if entry.valid() && seen.insert(&entry.id) {
+                rows.push(SidebarRow::Library(i));
+            }
+        }
+    }
+
+    fn sidebar_entry(&self, kind: Kind, i: usize) -> Option<(&Entry, bool)> {
+        let slot = kind as usize;
+        match *self.sidebar_rows[slot].get(i)? {
+            SidebarRow::Shortcut(j) => self.tiles.get(j).map(|(entry, pin)| (entry, *pin)),
+            SidebarRow::Library(j) => self.stored.library[slot].get(j).map(|entry| (entry, false)),
+        }
+    }
+}
+
+fn same_login(s: &State, source: &Arc<Source>) -> bool {
+    s.signed_in && Arc::ptr_eq(&s.source(), source) && s.transport.catalog.accepts_write(source)
+}
+
+mod sidebar;
+#[cfg(all(test, feature = "probe"))]
+use sidebar::sidebar_key;
+pub(crate) use sidebar::{liked_menu, playlist_changed, sidebar};
+
+enum Popup {
+    More,
+    Actions(Place, Option<rune::PointerPress>),
+}
+
+fn close_popup(s: &mut State) {
+    s.home.shortcuts.popup = None;
+}
+
+fn active(s: &State, source: &Arc<Source>) -> bool {
+    s.page == Page::Home
+        && s.home.tab == Tab::Feed
+        && s.settings.shortcuts
+        && same_login(s, source)
+        && !crate::account::pending(s)
+}
+
+pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
+    if !visible(s) {
+        return None;
+    }
+    let sc = &s.home.shortcuts;
+    let (size, gap, min) = if beside {
+        (104., 16., 272.)
+    } else {
+        (64., 12., 240.)
+    };
+    let len = sc.tiles.len() + 1;
+    let fit = (((width + gap) / (min + gap)) as usize).max(1);
+    let rows = if beside || len > fit { 2 } else { 1 };
+    let over = len > fit * rows;
+    let tiles = len.min(fit * rows);
+    let mut cols = if beside { tiles.div_ceil(rows) } else { fit };
+    let hint = !over && !sc.tiles.iter().any(|(_, pinned)| *pinned);
+    if beside && hint && cols < fit && tiles == 2 * cols {
+        cols += 1;
+    }
+    let hint = hint && tiles < rows * cols;
+    let cell = ((width + gap) / cols as f32 - gap)
+        .floor()
+        .min(if beside { 560. } else { width });
+    let shown = tiles - usize::from(over);
+    let mut grid = col()
+        .key("home-shortcuts")
+        .w(width)
+        .gap(gap)
+        .role("list")
+        .label(s.tr("Shortcuts"));
+    let entries = tiles + usize::from(hint);
+    for first in (0..entries).step_by(cols) {
+        let mut line = row().gap(gap);
+        for i in first..(first + cols).min(entries) {
+            line = line.child(if i < shown {
+                tile(s, i, cell, size)
+            } else if over {
+                more(s, shown, cell, size)
+            } else {
+                let span = if beside { cols - tiles % cols } else { 1 };
+                hint_tile(s, span as f32 * (cell + gap) - gap, size)
+            });
+        }
+        grid = grid.child(line);
+    }
+    if let Some(popup) = &sc.popup {
+        let menu = match popup {
+            Popup::More if over => Some(more_menu(s, shown, cell)),
+            Popup::Actions(place, at) => (0..len)
+                .find(|&i| place_at(s, i).as_ref() == Some(place))
+                .map(|i| actions_menu(s, i, place, i >= shown, at.as_ref())),
+            _ => None,
+        };
+        if let Some(menu) = menu {
+            grid = grid.portal("home-popup", menu);
+        }
+    }
+    Some(grid)
+}
+
+fn place_at(s: &State, i: usize) -> Option<Place> {
+    if i == 0 {
+        Some(Place::Playlist(PlaylistId("LM".into())))
+    } else {
+        Some(s.home.shortcuts.tiles.get(i - 1)?.0.place())
+    }
+}
+
+fn details(s: &State, i: usize) -> (String, String, bool) {
+    if i == 0 {
+        return (s.tr("Liked songs"), s.tr("Everything you liked"), false);
+    }
+    let (entry, pin) = &s.home.shortcuts.tiles[i - 1];
+    let kind = s.tr(match entry.kind {
+        Kind::Artist => "Artist",
+        Kind::Album if entry.single => "Single",
+        Kind::Album => "Album",
+        Kind::Playlist => "Playlist",
+    });
+    let subtitle = if let Some(count) = entry.count {
+        format!("{kind} · {}", trn!("{n} song" | "{n} songs" % count))
+    } else if entry.subtitle.is_empty() {
+        kind
+    } else {
+        format!("{kind} · {}", plain(&entry.subtitle))
+    };
+    (plain(&entry.title).into_owned(), subtitle, *pin)
+}
+
+fn caption(s: &State, name: &str, subtitle: &str, pin: bool, size: f32) -> El {
+    let t = &s.theme;
+    let mut detail = row().h(17.).gap(4.).center_y();
+    if pin {
+        detail = detail.child(
+            Icon::Pin
+                .element(13., t.dim)
+                .role("image")
+                .label(s.tr("Pinned")),
+        );
+    }
+    col()
+        .grow(1.)
+        .min_w(0.)
+        .child(
+            row().h(22.).center_y().child(
+                title(t, name, if size >= 104. { 16. } else { 14. })
+                    .shrink()
+                    .help_when_truncated(name),
+            ),
+        )
+        .child(
+            detail.child(
+                line(subtitle, 12., 400., t.dim)
+                    .shrink()
+                    .help_when_truncated(subtitle),
+            ),
+        )
+}
+
+fn hint_tile(s: &State, width: f32, size: f32) -> El {
+    let t = &s.theme;
+    row()
+        .size(width, size)
+        .center_y()
+        .radius(10.)
+        .border(1.5, t.border)
+        .pr(12.)
+        .child(row().w(56.).center().child(Icon::Pin.element(22., t.dim)))
+        .child(caption(
+            s,
+            &s.tr("Pin what you play most"),
+            &s.tr("Right-click a playlist, album or artist"),
+            false,
+            64.,
+        ))
+}
+
+pub(crate) fn liked_art(s: &State, size: f32) -> El {
+    artwork(s, 0, size, 0.)
+}
+
+fn artwork(s: &State, i: usize, size: f32, radius: f32) -> El {
+    let t = &s.theme;
+    if i == 0 {
+        let tile = row().size(size, size).center();
+        let (base, ink) = if t.high_contrast {
+            (tile.fill(t.solid), t.on_solid)
+        } else {
+            (
+                tile.linear_gradient(
+                    135f32.to_radians(),
+                    [
+                        (0., Color::srgb(if t.dark { 0xff3b55 } else { 0xcc1036 })),
+                        (1., Color::srgb(0x7a0e20)),
+                    ],
+                ),
+                Color::WHITE,
+            )
+        };
+        return base.child(Icon::Unlike.element((size * 0.31).round(), ink));
+    }
+    let entry = &s.home.shortcuts.tiles[i - 1].0;
+    let radius = if entry.kind == Kind::Artist {
+        size / 2.
+    } else {
+        radius
+    };
+    s.image(entry.thumbnail.as_deref(), size)
+        .radius(radius)
+        .border(1., t.overlay(0.078, 0.102))
+}
+
+fn ground(s: &State, key: &str, name: &str, cell: f32, size: f32, open: bool) -> El {
+    let t = &s.theme;
+    let response = motion::fade(motion::HOVER);
+    let item = target(t, key, name)
+        .size(cell, size)
+        .radius(10.)
+        .clip_rounded(10.)
+        .fill(t.raised)
+        .gap((size * 0.15 + 2.).round())
+        .pr(16.)
+        .press(t.overlay(0.065, 0.065))
+        .hover_motion(response, response)
+        .press_motion(response, response);
+    if t.hover_held {
+        item
+    } else {
+        let wash = el()
+            .key("shortcut-highlight")
+            .absolute(0., 0.)
+            .size(cell, size);
+        let tint = t.overlay(0.08, 0.08);
+        item.hover_group_pointer().child(if open {
+            wash.fill(tint)
+        } else {
+            wash.group_fill(tint)
+        })
+    }
+}
+
+fn play(s: &mut State, place: Place, shuffle: bool) {
+    close_popup(s);
+    quick::play_place(s, place, shuffle);
+}
+
+fn open_item(s: &mut State, i: usize, place: Place) {
+    close_popup(s);
+    if i == 0 {
+        browse::liked(s);
+    } else {
+        browse::open_place(s, place);
+    }
+}
+
+fn context(s: &State, base: El, i: usize, place: &Place) -> El {
+    let place = place.clone();
+    let source = s.source();
+    let open = move |s: &mut State, at| {
+        if active(s, &source)
+            && (i > 0 || !s.following())
+            && place_at(s, i).as_ref() == Some(&place)
+        {
+            s.home.shortcuts.dismiss_sidebar_menu();
+            s.home.shortcuts.popup = Some(Popup::Actions(place.clone(), at));
+        }
+    };
+    base.on_secondary_press({
+        let open = open.clone();
+        move |s: &mut State, at, _| open(s, Some(at))
+    })
+    .on_key(move |s: &mut State, e, _| {
+        if e.key == Key::ContextMenu || (e.mods.shift && e.key == Key::Function(10)) {
+            open(s, None);
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn tile(s: &State, i: usize, cell: f32, size: f32) -> El {
+    let Some(place) = place_at(s, i) else {
+        return el();
+    };
+    let key = format!("home-shortcut-{i}");
+    let (name, subtitle, pinned) = details(s, i);
+    let t = &s.theme;
+    let is_menu = matches!(&s.home.shortcuts.popup,Some(Popup::Actions(p,_)) if p==&place);
+    let mut base = ground(s, &key, &name, cell, size, is_menu);
+    let current = s
+        .player
+        .as_ref()
+        .is_some_and(|p| p.queue.playing_from.page.as_ref() == Some(&place));
+    let pause = current && s.player.as_ref().is_some_and(|p| p.playing);
+    let label = if pause {
+        s.tr("Pause {}").replace("{}", &name)
+    } else if i == 0 && !current {
+        s.tr("Shuffle Liked songs")
+    } else {
+        s.tr("Play {}").replace("{}", &name)
+    };
+    let inset = if matches!(place, Place::Artist(_)) {
+        (size / 8.).round()
+    } else {
+        0.
+    };
+    let d = size - 2. * inset;
+    let mut art = row().size(size, size).center().child(artwork(s, i, d, 0.));
+    if current {
+        let (diam, at) = if size >= 104. { (24., 6.) } else { (20., 4.) };
+        art = art.child(
+            row()
+                .absolute(at, size - at - diam)
+                .size(diam, diam)
+                .radius(diam / 2.)
+                .center()
+                .fill(Color::BLACK.alpha(0.65))
+                .group_opacity(1., 0.)
+                .child(Icon::NowPlaying.element(diam - 6., Color::WHITE)),
+        );
+    }
+    if current || !s.following() {
+        let icon = if pause {
+            Icon::Pause
+        } else if i == 0 && !current {
+            Icon::Shuffle
+        } else {
+            Icon::Play
+        };
+        let source = s.source();
+        let button = target(t, &format!("home-shortcut-play-{i}"), &label)
+            .absolute(0., 0.)
+            .size(size, size)
+            .center()
+            .press_group()
+            .child(
+                row()
+                    .size(d, d)
+                    .radius(if inset > 0. { d / 2. } else { 0. })
+                    .center()
+                    .fill(Color::BLACK.alpha(0.65))
+                    .group_press()
+                    .press_fill(Color::BLACK.alpha(0.88))
+                    .group_opacity(0., 1.)
+                    .child(icon.element((size * 0.25 + 4.).round(), Color::WHITE)),
+            );
+        let item = place.clone();
+        art = art.child(context(s, button, i, &item).on_press(move |s: &mut State| {
+            if active(s, &source) && place_at(s, i).as_ref() == Some(&item) {
+                if s.player
+                    .as_ref()
+                    .is_some_and(|p| p.queue.playing_from.page.as_ref() == Some(&item))
+                {
+                    s.send(Action::Toggle);
+                } else {
+                    play(s, item.clone(), i == 0);
+                }
+            }
+        }));
+    }
+    base = base
+        .child(art)
+        .child(caption(s, &name, &subtitle, pinned, size));
+    let source = s.source();
+    let tile = crate::browse::watch_place(s, context(s, base, i, &place), &place);
+    tile.on_press(move |s: &mut State| {
+        if active(s, &source) && place_at(s, i).as_ref() == Some(&place) {
+            open_item(s, i, place.clone());
+        }
+    })
+}
+
+const MORE: &str = "home-shortcuts-more";
+
+fn more(s: &State, first: usize, cell: f32, size: f32) -> El {
+    let sc = &s.home.shortcuts;
+    let hidden = &sc.tiles[first - 1..];
+    let label = s.tr("{} more").replace("{}", &hidden.len().to_string());
+    let names = hidden
+        .iter()
+        .take(3)
+        .map(|(e, _)| plain(&e.title))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let open = matches!(sc.popup, Some(Popup::More));
+    let (d, step, radius) = if size >= 104. {
+        (56., 12., 6.)
+    } else {
+        (36., 8., 4.)
+    };
+    let last = hidden.len().min(3) - 1;
+    let m = (size - d - step * last as f32) / 2.;
+    let mut stack = el().size(size, size);
+    for j in (0..=last).rev() {
+        let radius = if hidden[j].0.kind == Kind::Artist {
+            d / 2.
+        } else {
+            radius
+        };
+        stack = stack.child(
+            row()
+                .absolute(m + step * j as f32 - 2., m + step * (last - j) as f32 - 2.)
+                .size(d + 4., d + 4.)
+                .center()
+                .radius(radius + 2.)
+                .fill(s.theme.raised)
+                .child(artwork(s, first + j, d, radius)),
+        );
+    }
+    let source = s.source();
+    ground(s, MORE, &label, cell, size, open)
+        .child(stack)
+        .child(caption(s, &label, &names, false, size))
+        .child(if open { Icon::Up } else { Icon::Down }.element(16., s.theme.dim))
+        .on_press(move |s: &mut State| {
+            if active(s, &source) {
+                s.home.shortcuts.dismiss_sidebar_menu();
+                s.home.shortcuts.popup = Some(Popup::More);
+            }
+        })
+}
+
+fn panel(s: &State, key: &str, anchor: &str, width: f32) -> El {
+    let t = &s.theme;
+    let panel = crate::ui::transient_popup(close_popup)
+        .key(key)
+        .w(width)
+        .padding(6.)
+        .fill(t.raised)
+        .radius(12.)
+        .border(1., t.border)
+        .anchored_fit(anchor, Side::Bottom, Align::End, 8.)
+        .focus_return(anchor)
+        .hit()
+        .role("menu")
+        .focus_group()
+        .focus_group_axis(FocusGroupAxis::Vertical)
+        .focus_group_wrap(true);
+    crate::frosted::Surface::Popover.apply(s, panel)
+}
+
+fn more_menu(s: &State, first: usize, cell: f32) -> El {
+    let len = s.home.shortcuts.tiles.len() + 1;
+    let height = ((len - first) as f32 * 56.).min(358.);
+    let mut list = crate::ui::plain_scroll("home-shortcut-overflow").h(height);
+    for i in first..len {
+        let Some(place) = place_at(s, i) else {
+            continue;
+        };
+        let source = s.source();
+        let (name, subtitle, pinned) = details(s, i);
+        let item = hit(&s.theme, &format!("home-shortcut-{i}"), &name)
+            .h(56.)
+            .gap(12.)
+            .px(8.)
+            .child(artwork(s, i, 40., 4.))
+            .child(caption(s, &name, &subtitle, pinned, 40.));
+        list = list.child(context(s, item, i, &place).on_press(move |s: &mut State| {
+            if active(s, &source) && place_at(s, i).as_ref() == Some(&place) {
+                open_item(s, i, place.clone());
+            }
+        }));
+    }
+    panel(s, "home-more-menu", MORE, cell)
+        .h(height + 12.)
+        .child(list)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Command {
+    Play,
+    Shuffle,
+    Pin,
+    Unpin,
+    Earlier,
+    Later,
+    Hide,
+    Playlist(sidebar::Pick),
+}
+
+fn actions_menu(
+    s: &State,
+    i: usize,
+    place: &Place,
+    overflow: bool,
+    at: Option<&rune::PointerPress>,
+) -> El {
+    use Command::*;
+    use sidebar::Pick;
+    let anchor = if overflow {
+        MORE.to_owned()
+    } else {
+        format!("home-shortcut-{i}")
+    };
+    let mut menu = panel(s, "home-shortcut-actions", &anchor, 248.);
+    if let Some(at) = at {
+        menu = menu.anchored_rect_fit([at.x, at.y, 0., 0.], Side::Bottom, Align::Start, 0.);
+    }
+    let sc = &s.home.shortcuts;
+    let mut items = Vec::new();
+    if !s.following() {
+        items.extend([
+            (Play, "Play", Icon::Play),
+            (Shuffle, "Shuffle", Icon::Shuffle),
+        ]);
+    }
+    if i > 0 {
+        if let Place::Playlist(id) = place {
+            if !s.following() {
+                if !podcast_playlist(&id.0) {
+                    items.push((Playlist(Pick::Radio), "Start radio", Icon::Radio));
+                }
+                items.push((Playlist(Pick::Next), "Play next", Icon::Next));
+                items.push((Playlist(Pick::Enqueue), "Add to queue", Icon::Queue));
+            }
+            if !account_playlist(&id.0) {
+                items.push((Playlist(Pick::Copy), "Copy link", Icon::Open));
+            }
+        }
+        if sc.tiles[i - 1].1 {
+            items.push((Unpin, "Unpin", Icon::Pin));
+            if i > 1 {
+                items.push((Earlier, "Move left", Icon::Back));
+            }
+            if sc.tiles.get(i).is_some_and(|(_, pin)| *pin) {
+                items.push((Later, "Move right", Icon::Forward));
+            }
+        } else {
+            items.extend([
+                (Pin, "Pin", Icon::Pin),
+                (Hide, "Remove from Shortcuts", Icon::Close),
+            ]);
+        }
+    }
+    for (command, label, icon) in items {
+        let name = s.tr(label);
+        let source = s.source();
+        let place = place.clone();
+        menu = menu.child(
+            hit(&s.theme, &format!("home-shortcut-action-{label}"), &name)
+                .role("menuitem")
+                .h(36.)
+                .px(8.)
+                .gap(12.)
+                .child(icon.element(20., s.theme.text))
+                .child(
+                    line(&name, 14., 400., s.theme.text)
+                        .shrink()
+                        .help_when_truncated(&name),
+                )
+                .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+                    if !active(s, &source)
+                        || place_at(s, i).as_ref() != Some(&place)
+                        || !matches!(&s.home.shortcuts.popup,Some(Popup::Actions(p,_)) if p==&place)
+                    {
+                        return;
+                    }
+                    close_popup(s);
+                    match command {
+                        Play | Shuffle => play(s, place.clone(), command == Shuffle),
+                        _ => {
+                            if let Some((entry, _)) = s.home.shortcuts.tiles.get(i - 1) {
+                                let entry = entry.clone();
+                                if let Playlist(pick) = command {
+                                    sidebar::playlist_action(s, tx, &entry, pick);
+                                } else {
+                                    change(s, entry, command);
+                                }
+                            }
+                        }
+                    }
+                }),
+        );
+    }
+    menu
+}
+
+fn pinned(s: &State, kind: Kind, id: &str) -> Option<bool> {
+    let source = s.source();
+    let pins = if matches!(&*source, Source::Fixtures(_)) {
+        &s.home.shortcuts.demo_pins
+    } else {
+        let (cache, identity) = storage(s, &source)?;
+        if !cache.active() || !s.home.shortcuts.loaded {
+            return None;
+        }
+        let Some(pins) = s.settings.pins.get(&identity) else {
+            return Some(false);
+        };
+        pins
+    };
+    Some(pins.contains(&format!("{}:{id}", Entry::tag(kind))))
+}
+
+fn album_pinned(s: &State, id: &AlbumId) -> Option<bool> {
+    pinned(s, Kind::Album, &id.0)
+}
+
+pub(crate) fn card_pinned(s: &State, item: &HomeItem) -> Option<bool> {
+    let entry = Entry::card(item)?;
+    if !s.signed_in || !entry.valid() {
+        return None;
+    }
+    pinned(s, entry.kind, &entry.id)
+}
+
+pub(crate) fn pin_card(s: &mut State, item: &HomeItem, on: bool) {
+    if let Some(entry) = Entry::card(item) {
+        change(s, entry, if on { Command::Pin } else { Command::Unpin });
+    }
+}
+
+pub(crate) fn album_pin(s: &State, album: &crate::album_actions::Album<'_>) -> El {
+    let pinned = album_pinned(s, album.id);
+    let label = if pinned == Some(true) {
+        s.tr("Unpin")
+    } else {
+        s.tr("Pin")
+    };
+    let source = album.source.clone();
+    crate::menus::choice(s, "album-pin", &label)
+        .disabled(pinned.is_none())
+        .on_press(move |s: &mut State| {
+            let Some(album) = s.browse.album() else {
+                return;
+            };
+            if !Arc::ptr_eq(album.source, &source)
+                || !crate::menus::current(s, &source)
+                || pinned != album_pinned(s, album.id)
+            {
+                return;
+            }
+            let Some(pinned) = pinned else { return };
+            let entry = Entry {
+                kind: Kind::Album,
+                id: album.id.0.clone(),
+                title: album.title.to_owned(),
+                thumbnail: album.cover.map(str::to_owned),
+                subtitle: String::new(),
+                single: false,
+                count: None,
+            };
+            crate::menus::close(s);
+            change(s, entry, if pinned { Command::Unpin } else { Command::Pin });
+        })
+}
+
+fn change(s: &mut State, entry: Entry, command: Command) {
+    use Command::*;
+    let source = s.source();
+    if !same_login(s, &source) || crate::account::pending(s) || !entry.valid() {
+        return;
+    }
+    let backing = storage(s, &source);
+    let mut pins = if let Some((cache, identity)) = &backing {
+        if !cache.active() || !s.home.shortcuts.loaded {
+            return;
+        }
+        s.settings.pins.get(identity).cloned().unwrap_or_default()
+    } else if matches!(&*source, Source::Fixtures(_)) {
+        s.home.shortcuts.demo_pins.clone()
+    } else {
+        return;
+    };
+    let key = format!("{}:{}", Entry::tag(entry.kind), entry.id);
+    let index = pins.iter().position(|p| p == &key);
+    match (command, index) {
+        (Pin, None) => pins.insert(0, key.clone()),
+        (Unpin, Some(i)) => {
+            pins.remove(i);
+        }
+        (Earlier, Some(i)) if i > 0 => pins.swap(i, i - 1),
+        (Later, Some(i)) if i + 1 < pins.len() => pins.swap(i, i + 1),
+        (Hide, None) => {}
+        _ => return,
+    }
+    if let Some((_, identity)) = &backing {
+        if command != Hide && !crate::preferences::save(s, Change::Pins(identity.clone(), pins)) {
+            return;
+        }
+    } else {
+        s.home.shortcuts.demo_pins = pins;
+    }
+    let sc = &mut s.home.shortcuts;
+    if matches!(command, Pin | Unpin) {
+        sc.stored.pinned.retain(|p| !entry.same(p));
+        if command == Pin {
+            sc.stored.pinned.push(entry.clone());
+        }
+    }
+    if matches!(command, Pin | Hide) {
+        sc.stored.record.hidden.retain(|h| h != &key);
+        if command == Hide {
+            sc.shown.retain(|e| !entry.same(e));
+            sc.learned.played.retain(|e| !entry.same(e));
+            sc.stored.record.hidden.insert(0, key.clone());
+            sc.stored.record.hidden.truncate(200);
+        }
+    }
+    if let Some((cache, identity)) = backing
+        && matches!(command, Pin | Unpin | Hide)
+    {
+        let pinned = sc.stored.pinned.clone();
+        task::write_in_order(move || {
+            if command != Hide
+                && let Err(e) = cache.save(&identity, LibraryList::Pinned, &pinned)
+            {
+                log::warn!("saving Home pins: {}", e.kind());
+            }
+            if command != Unpin {
+                // A counted play may have cleared an earlier removal while
+                // this menu was open. Merge with the current ordered record.
+                let mut hidden: Vec<String> = cache
+                    .load(&identity, LibraryList::Hidden)
+                    .unwrap_or_default();
+                hidden.retain(|h| h != &key);
+                if command == Hide {
+                    hidden.insert(0, key);
+                    hidden.truncate(200);
+                }
+                if let Err(e) = cache.save(&identity, LibraryList::Hidden, &hidden) {
+                    log::warn!("saving hidden Home suggestions: {}", e.kind());
+                }
+            }
+        });
+    }
+    refresh(s);
+    if matches!(command, Pin | Unpin) {
+        let message = if command == Pin {
+            s.tr("Pinned {}")
+        } else {
+            s.tr("Unpinned {}")
+        };
+        s.notice(message.replace("{}", &format!("“{}”", plain(&entry.title))));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn album(id: u8) -> Entry {
+        Entry {
+            kind: Kind::Album,
+            id: id.to_string(),
+            title: format!("Album {id}"),
+            subtitle: String::new(),
+            count: None,
+            single: false,
+            thumbnail: None,
+        }
+    }
+
+    #[test]
+    fn pins_survive_disabling_suggestions_and_replays_restore_hidden_entries() {
+        let mut shortcuts = Shortcuts::default();
+        let home = &mut shortcuts.stored;
+        home.pinned = serde_json::from_str(
+            r#"[{"kind":"Playlist","id":"LM","title":"Likes"},{"kind":"Album","id":"2","title":"Pin"}]"#
+        ).unwrap();
+        home.record.played = vec![album(1), album(2)];
+        home.record.hidden = vec!["album:1".into()];
+        home.library[1] = vec![album(1), album(3)];
+        let pins = ["playlist:LM".into(), "album:2".into()];
+        shortcuts.rebuild(&pins, false);
+        assert_eq!(shortcuts.tiles.len(), 1);
+        assert!(shortcuts.tiles[0].1);
+        assert_eq!(shortcuts.tiles[0].0.title, "Pin");
+        shortcuts.rebuild(&pins, true);
+        assert_eq!(shortcuts.tiles.len(), 2);
+        assert_eq!(shortcuts.tiles[1].0.id, "3");
+        shortcuts.stored.record.note(album(1));
+        shortcuts.rebuild(&pins, true);
+        assert_eq!(shortcuts.tiles.len(), 3);
+        assert_eq!(shortcuts.tiles[1].0.id, "1");
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn tiles_follow_first_occurrence_in_pin_play_and_library_order(
+            pins in proptest::collection::vec(0u8..40, 0..15),
+            plays in proptest::collection::vec(0u8..40, 0..50),
+        ) {
+            let mut shortcuts = Shortcuts::default();
+            shortcuts.stored.library[1] = (0..40).map(album).collect();
+            for id in &plays {
+                shortcuts.stored.record.note(album(*id));
+            }
+            let keys = pins.iter().map(|id|format!("album:{id}")).collect::<Vec<_>>();
+            shortcuts.rebuild(&keys,true);
+            let mut seen = std::collections::HashSet::new();
+            let expected = pins.iter().copied().chain(plays.iter().rev().copied()).chain(0..40)
+                .filter(|id|seen.insert(*id)).take(MAX_TILES-1)
+                .map(|id|(id.to_string(),pins.contains(&id))).collect::<Vec<_>>();
+            let actual = shortcuts.tiles.into_iter().map(|(e,pin)|(e.id,pin)).collect::<Vec<_>>();
+            proptest::prop_assert_eq!(actual,expected);
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn overflow_keyboard_menu_pins_and_reorders_the_selected_shortcut() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        s.home.shortcuts.stored.library[1] = (1..=8).map(album).collect();
+        refresh(&mut s);
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("home-play-pick").is_some());
+        assert!(rt.find("home-pick").is_some());
+        assert!(rt.find("home-shortcut-5").is_none());
+        let (x, y) = rt.find("player-bar").unwrap();
+        rt.click(MORE);
+        rt.wheel(x, y, -60.);
+        rt.frame(0.);
+        assert!(rt.state.home.shortcuts.popup.is_none());
+        rt.click(MORE);
+        rt.frame(0.);
+        let name = details(&rt.state, 5).0;
+        rt.focus_by_role_in("home-more-menu", "button", &name);
+        rt.key(Key::ContextMenu.into());
+        rt.key_up(Key::ContextMenu.into());
+        rt.frame(0.);
+        rt.click("home-shortcut-action-Pin");
+        assert_eq!(details(&rt.state, 1).0, name);
+        assert!(details(&rt.state, 1).2);
+        let other = rt.state.home.shortcuts.tiles[1].0.clone();
+        change(&mut rt.state, other, Command::Pin);
+        assert_eq!(details(&rt.state, 2).0, name);
+        let pinned = rt.state.home.shortcuts.tiles[1].0.clone();
+        change(&mut rt.state, pinned, Command::Earlier);
+        assert_eq!(details(&rt.state, 1).0, name);
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn sidebar_switches_lists_without_leaving_home_and_rejects_an_old_login() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home-returning", true).unwrap();
+        let albums = s
+            .transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .library_albums()
+            .unwrap()
+            .into_iter()
+            .map(HomeItem::Album)
+            .collect::<Vec<_>>();
+        library(&mut s.home, &albums, LibraryList::Albums);
+        let source = s.source();
+        s.settings.shortcuts = false;
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        assert!(rt.find("sidebar-create").is_some());
+        rt.click("sidebar-artists");
+        assert!(rt.state.home.shortcuts.sidebar == Kind::Artist);
+        assert!(rt.find("sidebar-create").is_none());
+        rt.click("sidebar-albums");
+        assert_eq!(rt.state.page, Page::Home);
+        assert!(rt.state.home.shortcuts.sidebar == Kind::Album);
+        rt.click(&sidebar_key(Kind::Album, 0));
+        assert_eq!(rt.state.page, Page::List);
+        rt.state.transport.catalog.set(Source::Unreachable);
+        assert!(!same_login(&rt.state, &source));
+    }
+
+    #[cfg(feature = "probe")]
+    #[test]
+    fn counted_plays_wait_for_home_and_a_new_identity_ignores_the_previous_queue() {
+        use rune::{Env, tooling::HeadlessScopeGuard};
+        let _scope = HeadlessScopeGuard::enter();
+        let mut s = crate::probe::start("home", true).unwrap();
+        let track = s
+            .transport
+            .catalog
+            .fixtures()
+            .unwrap()
+            .radio()
+            .unwrap()
+            .remove(0);
+        let place = album(4).place();
+        queue_started(&mut s.home, Some(place.clone()));
+        s.settings.shortcut_suggestions = false;
+        played(&mut s, place.clone(), "Off".into(), &track);
+        assert!(s.home.shortcuts.learned.played.is_empty());
+        s.settings.shortcut_suggestions = true;
+        played(&mut s, place.clone(), "Played".into(), &track);
+        assert!(
+            !s.home
+                .shortcuts
+                .tiles
+                .iter()
+                .any(|(e, _)| e.place() == place)
+        );
+        visit(&mut s);
+        assert_eq!(s.home.shortcuts.tiles[0].0.title, "Played");
+        crate::home::reset(&mut s);
+        played(&mut s, place.clone(), "Past account".into(), &track);
+        visit(&mut s);
+        assert!(
+            !s.home
+                .shortcuts
+                .tiles
+                .iter()
+                .any(|(e, _)| e.place() == place)
+        );
+        s.settings.shortcuts = false;
+        assert!(row_view(&s, 900., false).is_none());
+        s.settings.shortcuts = true;
+        let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("home-shortcut-0");
+        assert!(browse::showing_liked(&rt.state));
+    }
+}

@@ -27,6 +27,8 @@ struct Log {
     /// Start offsets of the `Range` requests, in order.
     starts: Mutex<Vec<u64>>,
     sent: AtomicU64,
+    /// Replies which advertise a nonempty range but send a complete empty body.
+    empty: AtomicU32,
     /// Requests left to refuse with a 403 (the ad gate).
     refuse: AtomicU32,
     /// Refuse with a 403 every request from this byte on (0: none), as for a URL served
@@ -48,6 +50,31 @@ struct Server {
 /// Serves `data` with `Range` support at `rate` bytes/s on average (`answer`), after `delay`
 /// per request.
 fn serve(data: Vec<u8>, rate: u64, delay: Duration) -> Server {
+    serve_with(data, Delivery::Throttled { rate, delay })
+}
+
+/// The download tests need small, separately flushed writes, with an optional gap.
+pub(super) fn serve_chunks(
+    data: Vec<u8>,
+    size: usize,
+    pause_after: Option<(usize, Duration)>,
+) -> String {
+    serve_with(data, Delivery::Chunks { size, pause_after }).url
+}
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Throttled {
+        rate: u64,
+        delay: Duration,
+    },
+    Chunks {
+        size: usize,
+        pause_after: Option<(usize, Duration)>,
+    },
+}
+
+fn serve_with(data: Vec<u8>, delivery: Delivery) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/track.m4a", listener.local_addr().unwrap());
     let log = Arc::new(Log::default());
@@ -57,13 +84,13 @@ fn serve(data: Vec<u8>, rate: u64, delay: Duration) -> Server {
         for conn in listener.incoming() {
             let Ok(conn) = conn else { return };
             let (data, log) = (data.clone(), l.clone());
-            std::thread::spawn(move || answer(conn, &data, &log, rate, delay));
+            std::thread::spawn(move || answer(conn, &data, &log, delivery));
         }
     });
     Server { url, log }
 }
 
-fn answer(conn: TcpStream, data: &[u8], log: &Log, rate: u64, delay: Duration) {
+fn answer(conn: TcpStream, data: &[u8], log: &Log, delivery: Delivery) {
     let mut reader = BufReader::new(conn.try_clone().unwrap());
     let mut range = None;
     loop {
@@ -83,7 +110,9 @@ fn answer(conn: TcpStream, data: &[u8], log: &Log, rate: u64, delay: Duration) {
         }
     }
     let mut conn = conn;
-    std::thread::sleep(delay);
+    if let Delivery::Throttled { delay, .. } = delivery {
+        std::thread::sleep(delay);
+    }
     let from = log.refuse_from.load(Ordering::SeqCst);
     let past = from > 0 && range.is_some_and(|(a, _)| a >= from);
     if past
@@ -102,6 +131,18 @@ fn answer(conn: TcpStream, data: &[u8], log: &Log, rate: u64, delay: Duration) {
         _ => (0, data.len() as u64 - 1),
     };
     log.starts.lock().unwrap().push(a);
+    if log
+        .empty
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+        .is_ok()
+    {
+        let _ = write!(
+            conn,
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {a}-{b}/{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            data.len()
+        );
+        return;
+    }
     let head = if whole {
         format!(
             "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\n\
@@ -119,6 +160,28 @@ fn answer(conn: TcpStream, data: &[u8], log: &Log, rate: u64, delay: Duration) {
     if conn.write_all(head.as_bytes()).is_err() {
         return;
     }
+    let rate = match delivery {
+        Delivery::Throttled { rate, .. } => rate,
+        Delivery::Chunks {
+            size,
+            mut pause_after,
+        } => {
+            let mut sent = 0;
+            for chunk in data[a as usize..=b as usize].chunks(size) {
+                if conn.write_all(chunk).is_err() || conn.flush().is_err() {
+                    return;
+                }
+                sent += chunk.len();
+                if let Some((at, delay)) = pause_after
+                    && sent >= at
+                {
+                    pause_after = None;
+                    std::thread::sleep(delay);
+                }
+            }
+            return;
+        }
+    };
     let stall = log
         .stall
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -165,14 +228,17 @@ fn env() -> Env {
     env_with_read_timeout(crate::http::READ_TIMEOUT)
 }
 
-fn env_with_read_timeout(read_timeout: Duration) -> Env {
-    let rt = tokio::runtime::Builder::new_multi_thread()
+pub(super) fn one_worker_rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
-        .unwrap();
+        .unwrap()
+}
+
+fn env_with_read_timeout(read_timeout: Duration) -> Env {
     Env {
-        rt,
+        rt: one_worker_rt(),
         client: crate::http::stream_client(read_timeout).unwrap(),
         tmp: PathBuf::from(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -184,25 +250,25 @@ fn env_with_read_timeout(read_timeout: Duration) -> Env {
 
 impl Env {
     fn open(&self, url: &str) -> (Media, u64, ErrorSlot) {
-        let src = StreamSource {
-            url: url.into(),
-            mime: "audio/mp4".into(),
-            content_length: None,
-            duration: None,
-            loudness_db: None,
-        };
         let error = ErrorSlot::default();
-        let Opened { media, len, .. } = Media::open(
-            &src,
-            self.rt.handle(),
-            &self.client,
-            &self.tmp,
-            &self.heads,
-            error.clone(),
-            None,
-        )
-        .expect("open");
+        let Opened { media, len, .. } = self
+            .rt
+            .block_on(Media::open(
+                &src(url),
+                &self.client,
+                &self.tmp,
+                &self.heads,
+                error.clone(),
+                None,
+            ))
+            .expect("open");
         (media, len, error)
+    }
+
+    #[track_caller]
+    fn decoder(&self, url: &str, mime: &str) -> crate::decoder::Decoder {
+        let (media, len, _) = self.open(url);
+        crate::decoder::Decoder::open(media, len, mime).expect("decoder")
     }
 }
 
@@ -232,9 +298,8 @@ fn src(url: &str) -> StreamSource {
     }
 }
 
-/// Waits for `want`; panics on an error event or after `timeout`. The panic lists the events
-/// that did come, in order and with their time since the call, so a failure shows where
-/// playback stopped (e.g. `Buffering(false)` late: the stream was slow, not stuck).
+/// Waits for `want` and panics on an error, an unexpected refusal or a timeout.
+/// The panic lists earlier events with their arrival times to show where playback stopped.
 fn wait_event(
     rx: &std::sync::mpsc::Receiver<crate::AudioEvent>,
     timeout: Duration,
@@ -250,10 +315,10 @@ fn wait_event(
             Ok(crate::AudioEvent::Error(e)) => {
                 panic!("engine error: {e}; before it:{}", or_none(&seen))
             }
+            Ok(ev) if ev == want => return t.elapsed(),
             Ok(crate::AudioEvent::Refused { at_byte, .. }) => {
                 panic!("refused at byte {at_byte}; before it:{}", or_none(&seen))
             }
-            Ok(ev) if ev == want => return t.elapsed(),
             Ok(ev) => {
                 let at = t.elapsed().as_secs_f64();
                 let _ = match ev {
@@ -278,7 +343,7 @@ fn or_none(seen: &str) -> &str {
 }
 
 /// A local fixture as a `file://` stream.
-fn local(name: &str) -> StreamSource {
+pub(crate) fn local(name: &str) -> StreamSource {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name);

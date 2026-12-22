@@ -117,7 +117,8 @@ export function clampPosition(v: unknown, length?: number | null): number | null
 
 /** A cover from YouTube's image hosts or their subdomains, as an https link. */
 export function isCover(url: string): boolean {
-  return /^https:\/\/([a-z0-9-]+\.)*(ytimg\.com|googleusercontent\.com)\//.test(url);
+  return url.length <= 400 && /^[\x21-\x7e]+$/.test(url) &&
+    /^https:\/\/([a-z0-9-]+\.)*(ytimg\.com|googleusercontent\.com)\/./.test(url);
 }
 
 /**
@@ -145,7 +146,7 @@ export function str(v: unknown, max: number): string | null {
 }
 
 /** A track as the protocol has it, or null; long text cut, unknown fields dropped. */
-export function track(v: unknown, covers: boolean): Record<string, unknown> | null {
+export function track(v: unknown): Record<string, unknown> | null {
   if (typeof v !== "object" || v === null) return null;
   const t = v as Record<string, unknown>;
   const title = str(t.title, 200);
@@ -162,9 +163,8 @@ export function track(v: unknown, covers: boolean): Record<string, unknown> | nu
   const duration = count(t.duration_ms);
   if (duration !== null && duration <= MAX_LENGTH_MS) out.duration_ms = duration;
   // Covers come from YouTube's image hosts only, as https links.
-  const thumbnail = covers ? str(t.thumbnail, 400) : null;
-  if (thumbnail && isCover(thumbnail)) {
-    out.thumbnail = thumbnail;
+  if (typeof t.thumbnail === "string" && isCover(t.thumbnail)) {
+    out.thumbnail = t.thumbnail;
   }
   return out;
 }
@@ -184,12 +184,12 @@ export function activeAt(state: Record<string, unknown> | null, stateAt: number)
 
 /** The host's state as the protocol has it, or null. */
 export function playState(msg: Record<string, unknown>): Record<string, unknown> | null {
-  const t = msg.track === null || msg.track === undefined ? null : track(msg.track, true);
+  const t = msg.track === null || msg.track === undefined ? null : track(msg.track);
   if (msg.track && !t) return null;
   const upNext = Array.isArray(msg.up_next)
     ? msg.up_next
         .slice(0, UP_NEXT)
-        .map((u) => track(u, false))
+        .map(track)
         .filter((u) => u !== null)
     : [];
   return {

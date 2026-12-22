@@ -58,7 +58,12 @@ fn offline_drops_old_and_batches_50() {
     std::fs::remove_dir_all(&dir.0).unwrap();
     assert_eq!(queue.len(), 120);
 
+    // A damaged saved timestamp must expire without overflowing the age check.
+    queue.push(pending(120, i64::MIN));
+    let peeked = queue.peek_batch(now);
+    queue.push(pending(121, i64::MIN));
     let first = queue.take_batch(now);
+    assert_eq!(first, peeked);
     assert_eq!(first.len(), 50);
 
     let mut returned = first;

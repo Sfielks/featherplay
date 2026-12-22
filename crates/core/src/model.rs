@@ -95,6 +95,24 @@ impl LibraryToggle {
 }
 
 impl Track {
+    pub fn has_account_data(&self) -> bool {
+        self.like != LikeStatus::Indifferent
+            || self.library.is_some()
+            || self
+                .counterpart
+                .as_deref()
+                .is_some_and(Track::has_account_data)
+    }
+
+    /// Ratings and library actions belong to one account, including on alternate versions.
+    pub fn clear_account_data(&mut self) {
+        self.like = LikeStatus::Indifferent;
+        self.library = None;
+        if let Some(other) = &mut self.counterpart {
+            other.clear_account_data();
+        }
+    }
+
     /// A music video's song version, when it has one.
     pub fn song_version(&self) -> Option<&Track> {
         self.counterpart
@@ -114,27 +132,27 @@ impl Track {
     /// counterpart: the bar, the media card, the lyrics and the scrobble then name the
     /// song that plays. Anything else stays as it is.
     pub fn into_song_version(mut self) -> Track {
-        if self.song_version().is_none() {
-            return self;
+        if self.song_version().is_some() {
+            self.swap_version();
         }
-        let Some(mut song) = self.counterpart.take() else {
-            return self;
-        };
-        song.counterpart = Some(Box::new(self));
-        *song
+        self
     }
 
     /// The other way round: a song version becomes the music video it plays for again,
     /// with the song as its counterpart. Anything else stays as it is.
     pub fn into_video_version(mut self) -> Track {
-        if self.video_version().is_none() {
-            return self;
+        if self.video_version().is_some() {
+            self.swap_version();
         }
-        let Some(mut video) = self.counterpart.take() else {
-            return self;
-        };
-        video.counterpart = Some(Box::new(self));
-        *video
+        self
+    }
+
+    /// Use the counterpart's existing box to hold this version in its place.
+    pub(crate) fn swap_version(&mut self) {
+        if let Some(mut other) = self.counterpart.take() {
+            std::mem::swap(self, &mut *other);
+            self.counterpart = Some(other);
+        }
     }
 
     /// The title as it's shown and scrobbled: a video's without its video tags
@@ -147,6 +165,17 @@ impl Track {
     pub fn ids(&self) -> impl Iterator<Item = &TrackId> {
         std::iter::once(&self.id).chain(self.counterpart.as_deref().map(|c| &c.id))
     }
+}
+
+/// Clear a queue or session in one edit. Keep a shared snapshot when nothing changed.
+pub fn clear_account_data(tracks: &mut Arc<Vec<Track>>) -> bool {
+    if !tracks.iter().any(Track::has_account_data) {
+        return false;
+    }
+    for track in Arc::make_mut(tracks) {
+        track.clear_account_data();
+    }
+    true
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,7 +202,8 @@ pub enum ListEnd {
 /// Persisted by the store crate, restored by `Player`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
-    pub queue: Vec<Track>,
+    /// An immutable snapshot shared with the player and Up next. The file still holds an array.
+    pub queue: Arc<Vec<Track>>,
     /// Queue positions added by autoplay, so the divider survives a restart. Left out of
     /// the file when there are none, which reads as none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

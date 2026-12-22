@@ -3,10 +3,9 @@
 //! `ffmpeg -f lavfi -i sine=frequency=440:sample_rate=48000:duration=10 -ac 2 -c:a libopus
 //! -b:a 96k -f webm -cluster_time_limit 1000 -cues_to_front 1 tone-10s.webm`.
 
-use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::{Env, env, fixture, serve};
+use super::{env, fixture, serve};
 use crate::decoder::Decoder;
 
 pub(super) const WEBM: &str = "audio/webm; codecs=\"opus\"";
@@ -18,14 +17,11 @@ const OPUS_FRAME: i64 = 960;
 /// 10 ms at 48 kHz.
 const TEN_MS: i64 = 480;
 
-fn open_webm(env: &Env, url: &str) -> Decoder {
-    let (media, n, _) = env.open(url);
-    Decoder::open(media, n, WEBM).expect("decoder")
-}
-
-/// Decodes to the end; returns the interleaved samples.
-fn samples(dec: &mut Decoder) -> Vec<f32> {
-    dec.by_ref().collect()
+/// Decode to the end, saving just the first 100 ms for comparison after a seek.
+fn length_and_start(dec: &mut Decoder) -> (usize, Vec<f32>) {
+    let start: Vec<_> = dec.by_ref().take(9600).collect();
+    assert_eq!(start.len(), 9600);
+    (start.len() + dec.by_ref().count(), start)
 }
 
 /// Decodes to the end; returns the frames (samples per channel).
@@ -36,55 +32,34 @@ fn frames(dec: &mut Decoder) -> i64 {
 
 #[test]
 fn webm_first_audio_long_before_the_download_ends() {
-    let data = fixture("tone-10s.webm");
-    let len = data.len() as u64;
-    // ~150 KB at 16 KB/s: the whole file takes ~9 s.
-    let server = serve(data, 16 << 10, Duration::ZERO);
     let env = env();
-    let t = Instant::now();
-    let (media, n, _) = env.open(&server.url);
-    let mut dec = Decoder::open(media, n, WEBM).expect("decoder");
-    dec.next().expect("a first sample");
-    let first = t.elapsed();
-    let sent = server.log.sent.load(Ordering::SeqCst);
-    assert!(
-        first < Duration::from_millis(1500),
-        "first sample after {first:?}"
-    );
-    assert!(
-        sent < len / 3,
-        "{sent} of {len} bytes sent before the first sample"
-    );
+    let mut dec = super::media::first_audio(&env, "tone-10s.webm", WEBM);
     assert_eq!((dec.channels().get(), dec.sample_rate().get()), (2, 48_000));
     // Half a second plays from the first `Cluster`.
     assert_eq!(dec.by_ref().take(48_000).count(), 48_000);
 }
 
 #[test]
-fn webm_decodes_every_frame_without_the_pre_skip() {
+fn webm_tone_has_the_right_frame_count_and_pitch() {
     let server = serve(fixture("tone-10s.webm"), 1 << 20, Duration::ZERO);
     let env = env();
-    let mut dec = open_webm(&env, &server.url);
-    let n = frames(&mut dec);
+    let mut dec = env.decoder(&server.url, WEBM);
+    assert_eq!(dec.channels().get(), 2);
+    let (mut n, mut rising, mut previous) = (0i64, 0, 0.0);
+    while let Some(left) = dec.next() {
+        dec.next().expect("whole stereo frame");
+        if previous < 0.0 && left >= 0.0 {
+            rising += 1;
+        }
+        previous = left;
+        n += 1;
+    }
     // With the pre-skip left in, it's one Opus frame too many.
     assert!(
         (n - WEBM_FRAMES).abs() < OPUS_FRAME,
         "{n} frames decoded, ffmpeg gives {WEBM_FRAMES}"
     );
-}
-
-#[test]
-fn webm_tone_has_the_right_pitch() {
-    let server = serve(fixture("tone-10s.webm"), 1 << 20, Duration::ZERO);
-    let env = env();
-    let mut dec = open_webm(&env, &server.url);
-    let all = samples(&mut dec);
-    let left: Vec<f32> = all.iter().step_by(2).copied().collect();
-    let rising = left
-        .windows(2)
-        .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
-        .count();
-    let hz = rising as f64 / (left.len() as f64 / 48_000.0);
+    let hz = rising as f64 / (n as f64 / 48_000.0);
     assert!((hz - 440.0).abs() < 2.0, "{hz} Hz");
 }
 
@@ -92,9 +67,9 @@ fn webm_tone_has_the_right_pitch() {
 fn webm_seek_lands_on_the_target_and_back_to_the_start() {
     let server = serve(fixture("tone-10s.webm"), 1 << 20, Duration::ZERO);
     let env = env();
-    let mut dec = open_webm(&env, &server.url);
-    let whole = samples(&mut dec);
-    let total = whole.len() as i64 / 2;
+    let mut dec = env.decoder(&server.url, WEBM);
+    let (length, start) = length_and_start(&mut dec);
+    let total = length as i64 / 2;
     dec.try_seek(Duration::from_secs(5)).expect("seek");
     let left = frames(&mut dec);
     let landed = total - left;
@@ -103,23 +78,16 @@ fn webm_seek_lands_on_the_target_and_back_to_the_start() {
         "landed at frame {landed} for 5 s (240000)"
     );
     dec.try_seek(Duration::ZERO).expect("seek to the start");
-    let again = samples(&mut dec);
-    assert_eq!(
-        again.len(),
-        whole.len(),
-        "a different length from the start"
-    );
-    assert!(
-        again[..9600] == whole[..9600],
-        "the start plays differently"
-    );
+    let (again, restarted) = length_and_start(&mut dec);
+    assert_eq!(again, length, "a different length from the start");
+    assert!(restarted == start, "the start plays differently");
 }
 
 #[test]
 fn webm_seeks_twice_before_reading_and_past_the_end() {
     let server = serve(fixture("tone-10s.webm"), 1 << 20, Duration::ZERO);
     let env = env();
-    let mut dec = open_webm(&env, &server.url);
+    let mut dec = env.decoder(&server.url, WEBM);
     let total = frames(&mut dec);
     // A drag across the seek bar: the second seek wins.
     dec.try_seek(Duration::from_secs(8)).expect("seek");

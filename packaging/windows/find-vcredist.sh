@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Prints the folder of the newest redistributable Visual C++ runtime for an architecture
 # (the build tools' VC/Redist/MSVC/<version>/<arch>/Microsoft.VC14x.CRT), over every Visual
-# Studio and Build Tools install vswhere knows. The exe links that runtime (MSVCP140.dll,
-# VCRUNTIME140.dll and VCRUNTIME140_1.dll, through Skia), and the installer ships it beside
-# the exe: take it from the machine that built the exe, so it's no older than the toolset
+# Studio and Build Tools install vswhere knows. The installer ships that runtime beside
+# the exe. Take it from the machine that built the exe, so it's no older than the toolset
 # the exe was linked with (release.yml's build-arm64 does that for the ARM64 exe).
 #
 # Usage: packaging/windows/find-vcredist.sh x64|arm64

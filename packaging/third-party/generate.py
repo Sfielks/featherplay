@@ -30,13 +30,6 @@ TARGETS = {
     "aarch64-unknown-linux-gnu": "Linux aarch64",
 }
 
-# Release features per target: Windows release builds enable the GPU renderer (`--features gpu`),
-# which links wgpu, naga and gpu-allocator; Linux builds stay software-only.
-TARGET_FEATURES = {
-    "x86_64-pc-windows-msvc": ["featherplay/gpu"],
-    "aarch64-pc-windows-msvc": ["featherplay/gpu"],
-}
-
 
 def about(target):
     """cargo-about's JSON for one target, by way of target/third-party/ (on Windows it won't
@@ -46,16 +39,14 @@ def about(target):
     cmd = [
         "cargo", "about", "generate", "--offline", "--locked", "--workspace",
         "-c", str(HERE / "about.toml"), "--format", "json", "--target", target,
+        "-o", str(out),
     ]
-    features = TARGET_FEATURES.get(target)
-    if features:
-        cmd += ["--features", " ".join(features)]
-    cmd += ["-o", str(out)]
     run = subprocess.run(
         cmd,
-        cwd=ROOT, check=True, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+        cwd=ROOT, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
     )
     sys.stderr.write(run.stderr)
+    run.check_returncode()
     # A clarification whose file changed (a new version of the crate) is only a warning to
     # cargo-about, which then falls back to generic texts.
     if "clarification for crate" in run.stderr:
@@ -103,7 +94,7 @@ def merge(runs):
 def render(header, crates, texts):
     out = [header.rstrip("\n"), ""]
     out += ["## Font licences", ""]
-    for name, folder in (("Manrope", "manrope"), ("Inter (Linux build only)", "inter")):
+    for name, folder in (("Manrope", "manrope"), ("Inter", "inter")):
         text = (FONTS / folder / "OFL.txt").read_text(encoding="utf-8")
         out += [f"### {name}", "", "```", text.strip("\n").replace("\r\n", "\n"), "```", ""]
     out += [
@@ -122,7 +113,7 @@ def render(header, crates, texts):
     for name, text, used_by in texts:
         users = ", ".join(f"{n} {v}" for n, v in sorted(used_by, key=crate_key))
         out += [f"### {name}", "", f"Used by: {users}", "", "```", text, "```", ""]
-    return "\n".join(out)
+    return "\n".join(line.rstrip() for block in out for line in block.split("\n"))
 
 
 def main():
