@@ -112,6 +112,7 @@ pub(crate) struct State {
     pub position_ms: u64,
     pub settings: Settings,
     pub frosted: Cell<bool>,
+    pub front: crate::frosted::Front,
     pub(crate) renderer: crate::renderer::RendererSwitch,
     pub transport: Transport,
     pub signed_in: bool,
@@ -169,7 +170,7 @@ pub(crate) struct State {
     pub toast: Option<(String, u64)>,
     notices: u64,
     /// The frame clock at the latest poll.
-    clock: f64,
+    pub clock: f64,
     pub waker: Arc<OnceLock<Wake>>,
     pub system_dark: bool,
     pub system_contrast: Option<rune::SystemContrast>,
@@ -229,6 +230,7 @@ impl State {
             quit: false,
             compact_queue: Cell::new(None),
             frosted: Cell::new(false),
+            front: Default::default(),
             renderer: Default::default(),
             confirm_close: false,
             remember_close: true,
@@ -1111,6 +1113,7 @@ impl State {
         const CROSSING: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"crossing"));
         const CLOCK: rune::WakeKey = rune::WakeKey::new(u64::from_be_bytes(*b"bar-time"));
         dirty |= self.poll_notice(tx);
+        dirty |= crate::frosted::poll(self, tx);
         // Resolve the cover deadline before choosing the field and the
         // accent, including on a wake with no new controller event.
         dirty |= controls::poll_cover(self, tx);

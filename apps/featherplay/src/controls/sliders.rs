@@ -26,6 +26,7 @@ fn slider(t: &Theme, key: &str, label: String, width: f32, height: f32) -> El {
 
 fn tip(s: &State, t: &Theme, text: &str, width: f32) -> El {
     let panel = el()
+        .key("tip")
         .size(width, 24.)
         .center()
         .radius(6.)

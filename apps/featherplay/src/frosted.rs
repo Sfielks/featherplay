@@ -1,15 +1,30 @@
-//! Menus, dialogs and notes blur what is behind them. The player bar never
-//! does: its ground is solid, so a page that leaves cannot show through it.
+//! Menus, dialogs and notes blur what is behind them, one of them at a time:
+//! `one` leaves the blur to the surface in front and makes the others solid.
+//! The player bar never blurs: its ground is solid, so a page that leaves
+//! cannot show through it.
 //! Floating windows need a material supplied by the desktop instead,
 //! confirmed separately for each window.
+use std::cell::{Cell, RefCell};
+
 use featherplay_store::Renderer;
 #[cfg(not(feature = "probe"))]
 use rune::WindowBackdrop;
-use rune::{Color, Cx, El, RenderTier};
+use rune::{Color, Cx, El, RenderTier, WakeKey};
 
 use crate::{State, ui::Theme};
 
 const SIGMA: f32 = 22.;
+/// The longest a surface takes to fade out, with its blur.
+const LEAVING: f64 = 0.25;
+const FREE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"blurfree"));
+
+/// Which surface has the blur, from one view to the next.
+#[derive(Default)]
+pub(crate) struct Front {
+    key: RefCell<Option<String>>,
+    /// Nobody has it until then: the last one is still fading out with it.
+    free: Cell<Option<f64>>,
+}
 
 fn available<S: 'static>(cx: &Cx<S>, t: &Theme) -> bool {
     !t.high_contrast
@@ -57,6 +72,100 @@ impl Surface {
             .backdrop_blur(SIGMA)
             .fill(tint)
             .border(1., t.overlay(0.141, 0.122))
+    }
+}
+
+/// Leave the blur to the surface in front. The others keep their colour and
+/// become solid, whatever they are and wherever they were built.
+pub(crate) fn one(s: &State, mut root: El) -> El {
+    if !s.frosted.get() {
+        s.front.key.take();
+        s.front.free.set(None);
+        return root;
+    }
+    // Where each is drawn, which for a portal is where its layer lies.
+    let mut shown: Vec<(usize, usize, String)> = Vec::new();
+    let (mut away, mut layers) = (Vec::new(), Vec::new());
+    let mut n = 0;
+    each(&mut root, None, &mut |el, portal| {
+        n += 1;
+        let cold = el.cold.get().and_then(|c| c.portal.as_deref());
+        if let Some(layer) = cold.and_then(|p| p.overlay_target.as_ref()) {
+            layers.push((layer.name().to_owned(), n));
+        }
+        if blurs(el) && el.vis.opacity > 0. {
+            let key = el.key_ref().unwrap_or_default().to_owned();
+            if let Some(layer) = portal {
+                away.push((shown.len(), layer.to_owned()));
+            }
+            shown.push((n, n, key));
+        }
+    });
+    for (i, layer) in away {
+        shown[i].0 = layers
+            .iter()
+            .rfind(|(name, _)| *name == layer)
+            .map_or(usize::MAX, |(_, at)| *at);
+    }
+    let front = shown.iter().max();
+    let key = front.map(|(_, _, key)| key.clone());
+    let last = s.front.key.replace(key.clone());
+    if key.is_none() {
+        s.front.free.set(None);
+    } else if last != key && last.is_some_and(|last| shown.iter().all(|(_, _, k)| *k != last)) {
+        s.front.free.set(Some(s.clock + LEAVING));
+        s.wake()();
+    }
+    // With nothing to see, a tip on its way out may keep what it has.
+    let Some(&(_, front, _)) = front else {
+        return root;
+    };
+    let kept = s.front.free.get().is_none().then_some(front);
+    n = 0;
+    each(&mut root, None, &mut |el, _| {
+        n += 1;
+        if blurs(el) && Some(n) != kept {
+            let solid = std::mem::replace(el, rune::el()).backdrop_blur(0.);
+            let fill = solid.vis.fill.alpha(1.);
+            *el = solid.fill(fill);
+        }
+    });
+    root
+}
+
+/// Give the blur on once the last surface has gone.
+pub(crate) fn poll(s: &State, tx: &mut rune::Tx) -> bool {
+    match s.front.free.get() {
+        Some(at) if at > s.clock => {
+            tx.wake_at_key(FREE, at);
+            false
+        }
+        at => {
+            tx.cancel_wake(FREE);
+            s.front.free.set(None);
+            at.is_some()
+        }
+    }
+}
+
+fn blurs(el: &El) -> bool {
+    let extra = el.vis.cold.rare_extra_get();
+    extra.is_some_and(|e| e.backdrop_blur > 0.)
+}
+
+/// Every element in the order it is written, with the layer it is drawn in if
+/// that is not its parent's.
+fn each(el: &mut El, layer: Option<&str>, visit: &mut impl FnMut(&mut El, Option<&str>)) {
+    visit(el, layer);
+    for child in &mut el.children {
+        each(child, layer, visit);
+    }
+    let cold = el.cold.get().and_then(|c| c.portal.as_deref());
+    if cold.is_some_and(|p| !p.portals.is_empty()) {
+        for portal in &mut el.cold_mut().portal_mut().portals {
+            let layer = portal.target.name().to_owned();
+            each(&mut portal.content, Some(&layer), visit);
+        }
     }
 }
 
@@ -225,4 +334,114 @@ fn live_glass_tracks_render_tier_and_user_preferences_with_a_dialog_open() {
     check(&mut rt, true);
     rt.set_render_tier(Some(RenderTier::SoftwareCpu));
     check(&mut rt, false);
+}
+
+#[cfg(all(test, feature = "probe"))]
+mod tests {
+    use rune::{Env, Key, RendererKind, Runtime, tooling::HeadlessScopeGuard};
+
+    use super::*;
+
+    const DT: f64 = 1. / 60.;
+
+    fn window(page: &str, size: (f32, f32)) -> Runtime<State> {
+        let mut state = crate::probe::start(page, true).unwrap();
+        state.settings.frosted_glass = true;
+        let mut rt = crate::shell::app(state).headless_runtime(size, Env::new(true, 1.));
+        rt.set_renderer_kind(RendererKind::Gpu);
+        rt.set_render_tier(Some(RenderTier::HardwareGpu));
+        rt.frame(0.);
+        rt.frame(1.);
+        rt
+    }
+
+    /// What is drawn with a blur, copies on their way out included.
+    fn blurred(rt: &Runtime<State>) -> Vec<String> {
+        rt.elements()
+            .iter()
+            .filter(|e| e.backdrop_blur > 0. && e.opacity * e.layer_opacity > 0.)
+            .map(|e| e.key.as_deref().unwrap_or(&e.path).to_owned())
+            .collect()
+    }
+
+    /// A quarter of a second, one frame at a time, to where it comes to rest.
+    fn play(rt: &mut Runtime<State>, what: &str) -> Vec<String> {
+        for frame in 0..24 {
+            rt.frame(DT);
+            let found = blurred(rt);
+            assert!(found.len() < 2, "{what}, frame {frame}: {found:?}");
+        }
+        blurred(rt)
+    }
+
+    fn press(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+
+    fn escape(rt: &mut Runtime<State>) {
+        rt.key(Key::Escape.into());
+        rt.key_up(Key::Escape.into());
+    }
+
+    #[test]
+    fn a_menu_takes_the_blur_from_a_note_and_gives_it_back() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-now-playing", (1280., 800.));
+        rt.update(|s, _| s.notice("Saved"));
+        assert_eq!(play(&mut rt, "note"), ["notice"]);
+        press(&mut rt, "now-menu");
+        assert_eq!(play(&mut rt, "menu over note"), ["actions-panel"]);
+        escape(&mut rt);
+        assert_eq!(play(&mut rt, "menu gone"), ["notice"]);
+    }
+
+    #[test]
+    fn a_dialog_takes_it_from_the_picked_songs() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("playlist", (1280., 800.));
+        press(&mut rt, "playlist-pick-0");
+        assert_eq!(play(&mut rt, "picked"), ["playlist-selection"]);
+        rt.update(|s, _| s.confirm_close = true);
+        assert_eq!(play(&mut rt, "dialog over picked"), ["confirm-quit"]);
+        escape(&mut rt);
+        assert_eq!(play(&mut rt, "dialog gone"), ["playlist-selection"]);
+    }
+
+    #[test]
+    fn a_sheet_a_drawer_and_a_tip_share_one_blur() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("still-home", (900., 700.));
+        rt.update(|s, _| s.toggle_queue());
+        assert_eq!(play(&mut rt, "sheet"), ["queue-panel"]);
+        let (x, y) = rt.find("seek").unwrap();
+        rt.pointer_move(x, y);
+        assert_eq!(play(&mut rt, "tip over sheet"), ["tip"]);
+        rt.pointer_move(x, 4.);
+        assert_eq!(play(&mut rt, "tip gone"), ["queue-panel"]);
+
+        let mut rt = window("still-home", (700., 700.));
+        rt.update(|s, _| s.notice("Saved"));
+        press(&mut rt, "sidebar");
+        assert_eq!(play(&mut rt, "drawer under note").len(), 1);
+        rt.update(|s, _| s.dismiss_notice());
+        assert_eq!(play(&mut rt, "note gone").len(), 1);
+    }
+
+    /// A menu that is mounted elsewhere than where it is written.
+    #[test]
+    fn a_menu_in_the_popup_layer_counts_as_well() {
+        let _scope = HeadlessScopeGuard::enter();
+        let mut rt = window("home", (1280., 800.));
+        rt.update(|s, _| s.notice("Saved"));
+        let (x, y) = rt.find("liked-songs").unwrap();
+        rt.pointer_move(x, y);
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        assert_eq!(play(&mut rt, "sidebar menu"), ["sidebar-menu"]);
+        escape(&mut rt);
+        assert_eq!(play(&mut rt, "sidebar menu gone"), ["notice"]);
+    }
 }
