@@ -67,8 +67,12 @@ pub(super) fn view(s: &State, p: &Places, at: [f32; 2], still: bool) -> Option<E
     let inks = inks(s, true);
     let follow = Follow::new(&s.controls.followers, s.controls.moves(), |m| m.volume);
     let line = width - FIGURES;
-    let cover =
-        |drawn: El| follow.leftward(width, [FIGURES, 0., line, height], |[_, ink]| ink, drawn);
+    // It is drawn in the slider, which stands in its place itself.
+    let cover = |drawn: El| {
+        let place = [FIGURES, 0., line, height];
+        let drawn = follow.leftward(width, place, |[_, ink]| ink, drawn);
+        drawn.absolute(0., 0.)
+    };
     let slider = sliders::volume(s, inks, line, SLIDER, Some(&cover), still);
     let figure =
         row()

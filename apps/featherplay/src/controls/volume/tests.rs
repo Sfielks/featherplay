@@ -171,6 +171,13 @@ fn the_line_moves_without_a_new_view() {
     let half = rt.state.controls.volume_popup.opening().at()[0];
     assert!(half > 0.1 && half < 0.99, "{half}");
     assert_eq!(rt.presented(SLIDER).unwrap().0, line);
+    // Nothing of it is drawn on the button.
+    let end = |[x, _, width, _]: [f32; 4]| x + width;
+    let drawn = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.path.contains(SLIDER));
+    assert!(drawn.map(|e| end(e.rect)).all(|x| x <= end(line) + 0.5));
     rt.key(rune::Key::Escape.into());
     rt.frame(0.);
     assert_eq!(views(&mut rt, 3), 0);
