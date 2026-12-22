@@ -307,7 +307,9 @@ fn reopen(name: &str, frames: usize) {
 #[test]
 #[ignore = "passes, but only because the old page is cut at once"]
 fn reopening_lyrics_early_hides_settings_behind_the_bar() {
-    reopen("reopen-early", 2);
+    // For three frames Back is still drawn low, under the leaving sidebar,
+    // which takes the presses there.
+    reopen("reopen-early", 4);
 }
 
 #[test]
