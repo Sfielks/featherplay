@@ -1,14 +1,184 @@
 //! Rendering at 3840 × 2160, 150% scaling. Headless Rune builds the real
 //! paint instances but has no swapchain to report presented pixel damage.
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use featherplay_controller::controller::QueueAction;
+use featherplay_controller::{
+    catalog::Source,
+    controller::{PlayerState, QueueAction, QueueInfo, UiEvent, playing_from},
+};
 use featherplay_platform::{memory, thread};
-use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+use featherplay_store::{ReduceMotion, Renderer};
+use rune::{Env, RenderTier, RendererKind, Runtime, tooling::HeadlessScopeGuard};
 
 use crate::{State, art, queue::ROW, shell};
 
+mod artwork;
+mod at_rest;
+mod backdrop_blur;
+mod covered_library;
+mod playback;
+mod transitions;
+
 const STEP: f64 = 1. / 60.;
+
+const POPUPS: &[(&str, &super::switches::Popup)] = &[
+    ("sort_menu", &super::switches::sort_menu::POPUP),
+    ("play_on", &super::switches::play_on::POPUP),
+    ("more_shortcuts", &super::switches::more_shortcuts::POPUP),
+    ("shortcut_menu", &super::switches::shortcut_menu::POPUP),
+    ("sidebar_menu", &super::switches::sidebar_menu::POPUP),
+    ("immersive_menu", &super::switches::immersive_menu::POPUP),
+    ("album_dialog", &super::switches::album_dialog::POPUP),
+    ("song_menu", &super::switches::song_menu::POPUP),
+    (
+        "song_menu_button",
+        &super::switches::song_menu_button::POPUP,
+    ),
+    ("notice", &super::switches::notice::POPUP),
+    ("selection_bar", &super::switches::selection_bar::POPUP),
+];
+
+fn counting_window(state: State, size: (f32, f32), dark: bool, scale: f32) -> Runtime<State> {
+    let mut rt = shell::app(state).headless_runtime(size, Env::new(dark, scale));
+    rt.check_live_only(false);
+    rt.set_paint_keep_copies(true);
+    rt.frame(0.);
+    settle(&mut rt);
+    rt
+}
+
+fn frosted_window(mut state: State, size: (f32, f32), dark: bool) -> Runtime<State> {
+    state.settings.frosted_glass = true;
+    state.settings.renderer = Renderer::Gpu;
+    state.settings.reduce_motion = ReduceMotion::Off;
+    if let Some(p) = state.player.as_mut() {
+        p.playing = false;
+    }
+    let mut rt = shell::app(state).headless_runtime(size, Env::new(dark, 1.));
+    rt.check_live_only(false);
+    rt.set_paint_keep_copies(true);
+    rt.set_renderer_kind(RendererKind::Gpu);
+    rt.set_render_tier(Some(RenderTier::HardwareGpu));
+    rt.frame(0.);
+    settle(&mut rt);
+    assert!(rt.state.frosted.get(), "frosted glass did not activate");
+    rt
+}
+
+fn backdrop_blurs(rt: &Runtime<State>) -> usize {
+    rt.instances()
+        .iter()
+        .filter(|inst| {
+            rune::render::Kind::from_f32(inst.params[1]) == Some(rune::render::Kind::BackdropBlur)
+        })
+        .count()
+}
+
+fn attach_demo_track(s: &mut State, start_ms: u64) {
+    let Source::Fixtures(fixtures) = s.transport.catalog.source() else {
+        panic!("no offline catalog");
+    };
+    let tracks = fixtures.radio().unwrap();
+    let (track, upcoming) = tracks.split_first().unwrap();
+    let mut first = track.clone();
+    first.duration = Some(Duration::from_secs(240));
+    let mut all = Vec::with_capacity(tracks.len());
+    all.push(first.clone());
+    all.extend_from_slice(upcoming);
+    s.event(UiEvent::Player(Box::new(PlayerState {
+        current: Some(first),
+        upcoming: upcoming.to_vec().into(),
+        playing: false,
+        audible: false,
+        loading: false,
+        position: Duration::from_millis(start_ms),
+        shuffle: false,
+        repeat: Default::default(),
+        radio: true,
+        volume: 0.7,
+        queue: QueueInfo {
+            playing_from: playing_from(&all, 0, true),
+            autoplay_at: None,
+        },
+        speed: 1.,
+        crossfade: None,
+    })));
+}
+
+fn start_playing(rt: &mut Runtime<State>, start_ms: u64) -> Instant {
+    let mut p = rt.state.player.clone().expect("missing player state");
+    p.playing = true;
+    p.audible = true;
+    p.loading = false;
+    p.position = Duration::from_millis(start_ms);
+    if let Some(track) = p.current.as_mut() {
+        track.duration = Some(Duration::from_secs(240));
+    }
+    rt.state.event(UiEvent::Player(p));
+    let started = Instant::now();
+    rt.frame(0.);
+    for _ in 0..30 {
+        set_song_ms(rt, started, start_ms);
+        rt.frame(STEP);
+    }
+    // Re-anchor at start_ms after settling the initial play-button morph.
+    let mut p = rt.state.player.clone().unwrap();
+    p.position = Duration::from_millis(start_ms);
+    rt.state.event(UiEvent::Player(p));
+    let started = Instant::now();
+    rt.frame(0.);
+    started
+}
+
+fn set_song_ms(rt: &mut Runtime<State>, started: Instant, target_ms: u64) {
+    let target_ms = target_ms.max(rt.state.position_ms);
+    if let Some(p) = rt.state.player.as_mut() {
+        p.position = Duration::from_millis(target_ms).saturating_sub(started.elapsed());
+    }
+}
+
+struct SubtreeStats {
+    pub nodes: usize,
+    pub artwork_count: usize,
+    pub artwork_bytes: usize,
+}
+
+fn subtree_stats(rt: &Runtime<State>, root_key: Option<&str>) -> SubtreeStats {
+    let nodes = &rt.core().tree.nodes;
+    let root = root_key.and_then(|key| nodes.iter().position(|n| n.key.as_deref() == Some(key)));
+    if root_key.is_some() && root.is_none() {
+        return SubtreeStats {
+            nodes: 0,
+            artwork_count: 0,
+            artwork_bytes: 0,
+        };
+    }
+    let mut count = 0;
+    let mut seen = HashSet::new();
+    let mut artwork_bytes = 0;
+    for (i, node) in nodes.iter().enumerate() {
+        let in_subtree = match root {
+            Some(r) => std::iter::successors(Some(i), |&j| nodes[j].parent()).any(|j| j == r),
+            None => true,
+        };
+        if !in_subtree {
+            continue;
+        }
+        count += 1;
+        if let Some(pixels) = node.vis.pixels.as_ref() {
+            let (w, h) = pixels.size();
+            if w > 0 && h > 0 && seen.insert(pixels.signature()) {
+                artwork_bytes += w as usize * h as usize * 4;
+            }
+        }
+    }
+    SubtreeStats {
+        nodes: count,
+        artwork_count: seen.len(),
+        artwork_bytes,
+    }
+}
 
 pub(super) fn window(state: State) -> Runtime<State> {
     let mut rt = shell::app(state).headless_runtime((2560., 1440.), Env::new(true, 1.5));
