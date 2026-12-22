@@ -24,7 +24,8 @@ fn tokens(tracks: &[Track]) -> (usize, usize) {
 #[test]
 fn song_rows_carry_their_library_tokens_wherever_they_are_read() {
     let album = convert::album(&fixture("album"), &AlbumId("MPREb_x".into())).expect("album");
-    assert_eq!(tokens(&album.tracks).0, album.tracks.len());
+    let tracks = album.into_tracks();
+    assert_eq!(tokens(&tracks).0, tracks.len());
     let liked = convert::playlist_tracks(&[fixture("liked_songs")]).expect("liked");
     assert_eq!(tokens(&liked), (15, 10));
     let radio = convert::radio(&fixture("radio")).expect("radio");

@@ -929,7 +929,7 @@ fn tracks_of(ctx: &Rc<Ctx>, place: Place) {
     ctx.load(
         move |source| async move {
             match place {
-                Place::Album(id) => source.album(&id).await.map(|a| a.tracks),
+                Place::Album(id) => source.album(&id).await.map(|a| a.into_tracks()),
                 Place::Playlist(id) => source.playlist(&id).await.map(|p| p.tracks),
                 Place::Artist(id) => source.artist(&id).await.map(|a| a.top_songs),
             }

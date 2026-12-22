@@ -796,7 +796,7 @@ pub fn play_album(ctx: &Rc<Ctx>, id: AlbumId) {
         |ctx, _, result| match result {
             Ok(album) => {
                 crate::sidebar::opened(ctx, crate::sidebar::album_entry(&album.summary));
-                play_tracks(ctx, album.tracks)
+                play_tracks(ctx, album.into_tracks())
             }
             Err(e) => log!("play album: {e}"),
         },

@@ -284,3 +284,67 @@ fn cancel_in_the_confirmation_sends_nothing() {
         "a toast spoke of a job: {said}"
     );
 }
+
+#[test]
+fn album_popularity_is_published_in_track_order() {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+
+    scene.ctx.navigate(featherplay::router::Page::Album {
+        id: featherplay_core::model::AlbumId("MPREb_dMHztPsrDgN".into()),
+    });
+
+    scene.settle();
+    let data = scene.ui.global::<AlbumData>();
+    let tracks = data.get_tracks();
+    let popularity = data.get_popularity();
+
+    assert_eq!(popularity.row_count(), tracks.row_count());
+    assert_eq!(
+        data.get_has_popularity(),
+        popularity.iter().any(|row| row.available)
+    );
+
+    assert!(data.get_has_popularity());
+
+    let expected = [
+        "4.6M", "2.4M", "20M", "47M", "3.1M", "3.3M", "300M", "6.4M", "3.3M", "2.1M", "2.4M",
+        "503K", "9.8M", "1.8M", "3.7M", "1.1M",
+    ];
+
+    assert_eq!(popularity.row_count(), expected.len());
+
+    for (row, text) in popularity.iter().zip(expected) {
+        assert!(row.available);
+        assert_eq!(row.text.as_str(), text);
+        assert!(row.level.is_finite());
+        assert!((0.0..=1.0).contains(&row.level));
+    }
+
+    assert_eq!(popularity.row_data(6).expect("popularity row").level, 1.0);
+}
+
+#[test]
+fn playing_an_album_track_preserves_popularity() {
+    let scene = album();
+    let data = scene.ui.global::<AlbumData>();
+
+    let before: Vec<_> = data.get_popularity().iter().collect();
+
+    assert!(data.get_has_popularity());
+    assert!(!before.is_empty());
+
+    scene.play_track(false, 1).expect("play");
+    scene.settle();
+
+    let after: Vec<_> = data.get_popularity().iter().collect();
+
+    assert!(data.get_has_popularity());
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.len(), data.get_tracks().row_count());
+
+    for (actual, expected) in after.iter().zip(&before) {
+        assert_eq!(actual.available, expected.available);
+        assert_eq!(actual.text, expected.text);
+        assert_eq!(actual.level, expected.level);
+    }
+}

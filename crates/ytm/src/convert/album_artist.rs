@@ -22,8 +22,8 @@ use super::{
     log_left_out, merge_skipped, non_empty, process_lenient_value, video_type,
 };
 use crate::{
-    Album, AlbumSummary, ApiError, Artist, ArtistSummary, ArtistVideo, BrowseRef, HomeItem,
-    HomeShelf,
+    Album, AlbumSummary, AlbumTrack, ApiError, Artist, ArtistSummary, ArtistVideo, BrowseRef,
+    HomeItem, HomeShelf,
 };
 
 const ALBUM_HEADER: &str = "/contents/twoColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer";
@@ -146,22 +146,30 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
                         })
                 })
                 .collect();
-            Some(Track {
-                artists: if own.is_empty() {
-                    summary.artists.clone()
-                } else {
-                    own
+
+            Some(AlbumTrack {
+                track: Track {
+                    artists: if own.is_empty() {
+                        summary.artists.clone()
+                    } else {
+                        own
+                    },
+                    album: Some(album_ref.clone()),
+                    duration: row_duration(r),
+                    video_type,
+                    thumbnail: summary.thumbnail.clone(),
+                    like: row_like(r),
+                    counterpart: None,
+                    explicit: has_explicit_badge(r, "badges"),
+                    library: row_library(r),
+                    title,
+                    id: TrackId(tid.to_string()),
                 },
-                album: Some(album_ref.clone()),
-                duration: row_duration(r),
-                video_type,
-                thumbnail: summary.thumbnail.clone(),
-                like: row_like(r),
-                counterpart: None,
-                explicit: has_explicit_badge(r, "badges"),
-                library: row_library(r),
-                title,
-                id: TrackId(tid.to_string()),
+                play_count: runs_of(flex_column(r, 2))
+                    .first()
+                    .and_then(|run| run.get("text"))
+                    .and_then(Value::as_str)
+                    .and_then(parse_play_count),
             })
         })
         .collect();
@@ -172,6 +180,50 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
         saved: save.as_ref().map(|(saved, _)| *saved),
         playlist: save.map(|(_, id)| id).or_else(|| audio_playlist(h)),
     })
+}
+/// Parse the play count reported on an album row.
+fn parse_play_count(text: &str) -> Option<u64> {
+    let text = text.trim();
+
+    if text == "1 play" {
+        return Some(1);
+    }
+
+    let count = text.strip_suffix(" plays")?;
+
+    let (number, multiplier) = if let Some(n) = count.strip_suffix('K') {
+        (n, 1_000u64)
+    } else if let Some(n) = count.strip_suffix('M') {
+        (n, 1_000_000u64)
+    } else if let Some(n) = count.strip_suffix('B') {
+        (n, 1_000_000_000u64)
+    } else {
+        (count, 1u64)
+    };
+
+    let (whole, fraction) = match number.split_once('.') {
+        Some((whole, fraction)) => {
+            if multiplier == 1
+                || fraction.len() != 1
+                || !fraction.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+
+            (whole, fraction.parse::<u64>().ok()?)
+        }
+        None => (number, 0),
+    };
+
+    if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+
+    let whole = whole.parse::<u64>().ok()?;
+
+    whole
+        .checked_mul(multiplier)?
+        .checked_add(fraction.checked_mul(multiplier / 10)?)
 }
 
 /// The album's audio playlist from its header's play button, for a page without the save
@@ -702,4 +754,81 @@ fn discography_kind(params: &str) -> Option<u8> {
         .windows(4)
         .find(|w| w[0] == 0x7a && w[2] == 0x08)
         .map(|w| w[3])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_play_count;
+
+    #[test]
+    fn album_play_counts_accept_supported_formats() {
+        for (text, expected) in [
+            ("76 plays", 76),
+            ("222 plays", 222),
+            ("1 play", 1),
+            ("0 plays", 0),
+            ("503K plays", 503_000),
+            ("2.8K plays", 2_800),
+            ("4.6M plays", 4_600_000),
+            ("300M plays", 300_000_000),
+            ("1.2B plays", 1_200_000_000),
+            ("2.8B plays", 2_800_000_000),
+            ("1B plays", 1_000_000_000),
+            ("0.0M plays", 0),
+            ("  76 plays  ", 76),
+        ] {
+            assert_eq!(parse_play_count(text), Some(expected), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn album_play_counts_reject_unsupported_formats() {
+        for text in [
+            "",
+            " ",
+            "plays",
+            " plays",
+            "K plays",
+            "-100 plays",
+            "+100 plays",
+            "2 play",
+            "4,6M plays",
+            "1,234 plays",
+            "1 234 plays",
+            "1.25M plays",
+            "1.5 plays",
+            ".5M plays",
+            "1.M plays",
+            "1.2.3M plays",
+            "4.6m plays",
+            "4.6 M plays",
+            "76  plays",
+            "76\u{00a0}plays",
+            "\u{0661} plays",
+            "4.6M",
+            "4.6M plays extra",
+            "4,6 mi reprodu\u{00e7}\u{00f5}es",
+            "300M views",
+            "1.2M subscribers",
+            "76 likes",
+            "3:45",
+            "Homework",
+        ] {
+            assert_eq!(parse_play_count(text), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn album_play_counts_handle_u64_boundaries() {
+        for (text, expected) in [
+            ("18446744073709551615 plays", Some(u64::MAX)),
+            ("18446744073709551616 plays", None),
+            ("18446744073709551K plays", Some(u64::MAX - 615)),
+            ("18446744073709552K plays", None),
+            ("18446744073709551.6K plays", Some(u64::MAX - 15)),
+            ("18446744073709551.7K plays", None),
+        ] {
+            assert_eq!(parse_play_count(text), expected, "{text:?}");
+        }
+    }
 }

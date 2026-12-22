@@ -95,7 +95,8 @@ fn album_tracks_inherit_album_ref() {
         id: id.clone(),
         title: "Homework".into(),
     };
-    for t in &album.tracks {
+    for entry in &album.tracks {
+        let t = &entry.track;
         assert_eq!(t.album.as_ref(), Some(&want), "{}", t.id.0);
         assert_eq!(t.artists, album.summary.artists, "{}", t.id.0);
         assert_eq!(t.thumbnail, album.summary.thumbnail, "{}", t.id.0);
@@ -105,8 +106,257 @@ fn album_tracks_inherit_album_ref() {
         album
             .tracks
             .iter()
-            .any(|t| t.id == TrackId("H9gERrxL78U".into()))
+            .any(|entry| entry.track.id == TrackId("H9gERrxL78U".into()))
     );
+}
+
+#[test]
+fn album_tracks_keep_their_reported_play_counts() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let album = convert::album(&fixture("album"), &id).expect("parse");
+
+    let expected = [
+        4_600_000,
+        2_400_000,
+        20_000_000,
+        47_000_000,
+        3_100_000,
+        3_300_000,
+        300_000_000,
+        6_400_000,
+        3_300_000,
+        2_100_000,
+        2_400_000,
+        503_000,
+        9_800_000,
+        1_800_000,
+        3_700_000,
+        1_100_000,
+    ];
+
+    assert_eq!(album.tracks.len(), expected.len());
+
+    for (entry, expected) in album.tracks.iter().zip(expected) {
+        assert_eq!(
+            entry.play_count,
+            Some(expected),
+            "{} ({})",
+            entry.track.title,
+            entry.track.id.0
+        );
+    }
+}
+#[test]
+fn album_tracks_are_kept_with_missing_or_invalid_play_counts() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let raw = fixture("album");
+    let plain = convert::album(&raw, &id).expect("parse");
+
+    for (column, expected) in [
+        (None, None),
+        (Some(json!({"runs": []})), None),
+        (Some(json!({"runs": [{}]})), None),
+        (Some(json!({"runs": [{"text": ""}]})), None),
+        (Some(json!({"runs": [{"text": "Homework"}]})), None),
+        (Some(json!({"runs": [{"text": "3:45"}]})), None),
+        (Some(json!({"runs": [{"text": "4,6M plays"}]})), None),
+        (
+            Some(json!({"runs": [{"text": "18446744073709551616 plays"}]})),
+            None,
+        ),
+        (Some(json!({"runs": [{"text": "0 plays"}]})), Some(0)),
+    ] {
+        let mut v: Value = serde_json::from_str(&raw).expect("json");
+        let columns = v
+            .pointer_mut(
+                "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents/3/musicResponsiveListItemRenderer/flexColumns",
+            )
+            .and_then(Value::as_array_mut)
+            .expect("flex columns");
+
+        match column {
+            Some(text) => {
+                columns[2]["musicResponsiveListItemFlexColumnRenderer"]["text"] = text;
+            }
+            None => columns.truncate(2),
+        }
+
+        let album = convert::album(&v.to_string(), &id).expect("parse");
+
+        let mut want = plain.clone();
+        want.tracks[3].play_count = expected;
+
+        assert_eq!(album, want);
+    }
+}
+#[test]
+fn album_play_counts_follow_track_occurrences() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let raw = fixture("album");
+    let plain = convert::album(&raw, &id).expect("parse");
+
+    let mut v: Value = serde_json::from_str(&raw).expect("json");
+    let rows = v
+        .pointer_mut(
+            "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents",
+        )
+        .and_then(Value::as_array_mut)
+        .expect("album rows");
+
+    let mut duplicate = rows[0].clone();
+
+    rows[0]["musicResponsiveListItemRenderer"]["flexColumns"][2]["musicResponsiveListItemFlexColumnRenderer"]
+        ["text"]["runs"][0]["text"] = json!("100 plays");
+
+    duplicate["musicResponsiveListItemRenderer"]["flexColumns"][2]["musicResponsiveListItemFlexColumnRenderer"]
+        ["text"]["runs"][0]["text"] = json!("200 plays");
+
+    rows.insert(2, duplicate);
+
+    let album = convert::album(&v.to_string(), &id).expect("parse");
+
+    let mut want = plain;
+    let mut duplicate = want.tracks[0].clone();
+
+    want.tracks[0].play_count = Some(100);
+    duplicate.play_count = Some(200);
+    want.tracks.insert(2, duplicate);
+
+    assert_eq!(album.tracks.len(), 17);
+    assert_eq!(album.tracks[0].track.id, album.tracks[2].track.id);
+    assert_eq!(album, want);
+}
+#[test]
+fn album_play_counts_use_only_the_first_run() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let raw = fixture("album");
+    let plain = convert::album(&raw, &id).expect("parse");
+
+    for (first, second, expected) in [
+        ("100 plays", "200 plays", Some(100)),
+        ("Homework", "200 plays", None),
+        ("", "200 plays", None),
+        ("4.6M", " plays", None),
+        ("0 plays", "200 plays", Some(0)),
+    ] {
+        let mut v: Value = serde_json::from_str(&raw).expect("json");
+
+        let text = v
+            .pointer_mut(
+                "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents/3/musicResponsiveListItemRenderer/flexColumns/2/musicResponsiveListItemFlexColumnRenderer/text",
+            )
+            .expect("play count text");
+
+        *text = json!({
+            "runs": [
+                {"text": first},
+                {"text": second}
+            ]
+        });
+
+        let album = convert::album(&v.to_string(), &id).expect("parse");
+
+        let mut want = plain.clone();
+        want.tracks[3].play_count = expected;
+
+        assert_eq!(album, want, "{first:?}, {second:?}");
+    }
+}
+#[test]
+fn album_play_counts_stay_aligned_after_skipping_a_row() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let raw = fixture("album");
+    let plain = convert::album(&raw, &id).expect("parse");
+
+    let mut v: Value = serde_json::from_str(&raw).expect("json");
+    let columns = v
+        .pointer_mut(
+            "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents/1/musicResponsiveListItemRenderer/flexColumns",
+        )
+        .and_then(Value::as_array_mut)
+        .expect("flex columns");
+
+    columns[0]["musicResponsiveListItemFlexColumnRenderer"]["text"] = json!({"runs": []});
+
+    let album = convert::album(&v.to_string(), &id).expect("parse");
+
+    let mut want = plain;
+    want.tracks.remove(1);
+
+    assert_eq!(album.tracks.len(), 15);
+    assert_eq!(album, want);
+}
+
+#[test]
+fn album_into_tracks_preserves_order_and_duplicates() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let mut album = convert::album(&fixture("album"), &id).expect("parse");
+
+    let mut duplicate = album.tracks[0].clone();
+    album.tracks[0].play_count = Some(100);
+    duplicate.play_count = Some(200);
+    album.tracks.insert(2, duplicate);
+
+    let expected: Vec<_> = album
+        .tracks
+        .iter()
+        .map(|entry| entry.track.clone())
+        .collect();
+
+    let tracks = album.into_tracks();
+
+    assert_eq!(tracks.len(), 17);
+    assert_eq!(tracks[0].id, tracks[2].id);
+    assert_eq!(tracks, expected);
+}
+
+#[test]
+fn an_empty_album_into_tracks_is_empty() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let mut album = convert::album(&fixture("album"), &id).expect("parse");
+    album.tracks.clear();
+
+    assert!(album.into_tracks().is_empty());
+}
+
+#[test]
+fn album_tracks_survive_a_serde_round_trip() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let mut album = convert::album(&fixture("album"), &id).expect("parse");
+
+    album.tracks[0].play_count = Some(100);
+    album.tracks[1].play_count = Some(0);
+    album.tracks[2].play_count = None;
+
+    let value = serde_json::to_value(&album).expect("serialize");
+
+    assert!(value["tracks"][0]["track"].is_object());
+    assert_eq!(value["tracks"][0]["play_count"], json!(100));
+    assert_eq!(value["tracks"][1]["play_count"], json!(0));
+    assert_eq!(value["tracks"][2]["play_count"], Value::Null);
+
+    let restored: featherplay_ytm::Album = serde_json::from_value(value).expect("deserialize");
+
+    assert_eq!(restored, album);
+}
+
+#[test]
+fn an_album_track_without_a_play_count_defaults_to_none() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let album = convert::album(&fixture("album"), &id).expect("parse");
+    let mut entry = album.tracks[0].clone();
+    entry.play_count = None;
+
+    let mut value = serde_json::to_value(&entry).expect("serialize");
+    value
+        .as_object_mut()
+        .expect("album track object")
+        .remove("play_count");
+
+    let restored: featherplay_ytm::AlbumTrack = serde_json::from_value(value).expect("deserialize");
+
+    assert_eq!(restored.play_count, None);
+    assert_eq!(restored, entry);
 }
 
 #[test]
@@ -1050,6 +1300,30 @@ fn untimed_mobile_lyrics_are_not_timed_lyrics() {
 }
 
 const ALBUM_ROWS: &str = "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents";
+#[test]
+fn an_album_row_without_duration_keeps_its_play_count() {
+    let id = AlbumId("MPREb_dMHztPsrDgN".into());
+    let raw = fixture("album");
+    let plain = convert::album(&raw, &id).expect("parse");
+
+    let mut v: Value = serde_json::from_str(&raw).expect("json");
+    let row = v
+        .pointer_mut(
+            "/contents/twoColumnBrowseResultsRenderer/secondaryContents/sectionListRenderer/contents/0/musicShelfRenderer/contents/3/musicResponsiveListItemRenderer",
+        )
+        .and_then(Value::as_object_mut)
+        .expect("album row");
+
+    row.remove("fixedColumns");
+
+    let album = convert::album(&v.to_string(), &id).expect("parse");
+
+    let mut want = plain;
+    want.tracks[3].track.duration = None;
+
+    assert_eq!(want.tracks[3].play_count, Some(47_000_000));
+    assert_eq!(album, want);
+}
 
 /// An album row without a duration column (or a plays column) is kept without a length;
 /// the album's other rows are unchanged.
@@ -1068,8 +1342,9 @@ fn an_album_row_without_a_duration_is_kept_without_one() {
     let album = convert::album(&v.to_string(), &id).expect("parse");
     assert_eq!(album.summary, plain.summary);
     assert_eq!(album.tracks.len(), plain.tracks.len());
-    assert_eq!(album.tracks[3].id, plain.tracks[3].id);
-    assert_eq!(album.tracks[3].duration, None);
+    assert_eq!(album.tracks[3].track.id, plain.tracks[3].track.id);
+    assert_eq!(album.tracks[3].track.duration, None);
+    assert_eq!(album.tracks[3].play_count, None);
     assert_eq!(album.tracks[4], plain.tracks[4]);
 }
 

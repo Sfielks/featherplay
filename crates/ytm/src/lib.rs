@@ -102,10 +102,18 @@ pub struct PlaylistSummary {
     pub owned: bool,
 }
 
+/// A track on an album page and its reported play count, when available.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AlbumTrack {
+    pub track: Track,
+    #[serde(default)]
+    pub play_count: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Album {
     pub summary: AlbumSummary,
-    pub tracks: Vec<Track>,
+    pub tracks: Vec<AlbumTrack>,
     /// In the account's library, as the header's save toggle says; `None` where the page has
     /// no toggle (signed out).
     #[serde(default)]
@@ -114,6 +122,13 @@ pub struct Album {
     /// Music's own Share gives. `None` when the page doesn't name it.
     #[serde(default)]
     pub playlist: Option<PlaylistId>,
+}
+
+impl Album {
+    /// Consume the album and return its tracks in album order.
+    pub fn into_tracks(self) -> Vec<Track> {
+        self.tracks.into_iter().map(|entry| entry.track).collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

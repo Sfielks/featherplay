@@ -93,19 +93,20 @@ impl Answer {
             Answer::Playlist(Ok((p, None))) => Answer::Playlist(Ok((p.clone(), None))),
             _ => return None,
         };
-        let tracks = match &mut again {
-            Answer::Album(Ok(a)) => &mut a.tracks,
-            Answer::Artist(Ok(a)) => &mut a.top_songs,
-            Answer::Playlist(Ok((p, _))) => &mut p.tracks,
+        match &mut again {
+            Answer::Album(Ok(a)) => {
+                with_likes(a.tracks.iter_mut().map(|entry| &mut entry.track));
+            }
+            Answer::Artist(Ok(a)) => with_likes(&mut a.top_songs),
+            Answer::Playlist(Ok((p, _))) => with_likes(&mut p.tracks),
             _ => return None,
-        };
-        with_likes(tracks);
+        }
         Some(again)
     }
 }
 
 /// The ratings made since `tracks` were read, as the song menu remembers them.
-fn with_likes(tracks: &mut [Track]) {
+fn with_likes<'a>(tracks: impl IntoIterator<Item = &'a mut Track>) {
     for t in tracks {
         if let Some(like) = song_menu::like_of(&t.id) {
             t.like = like;
@@ -451,6 +452,9 @@ pub fn clear() {
 mod tests {
     use std::cell::Cell;
 
+    use featherplay_controller::fixtures::{FixtureSet, Fixtures};
+    use featherplay_core::model::LikeStatus;
+
     use super::*;
 
     /// A request that's in flight until `landed` is set.
@@ -472,6 +476,97 @@ mod tests {
 
     fn album(id: &str) -> Key {
         Key::Album(AlbumId(id.into()))
+    }
+
+    #[test]
+    fn an_album_shown_again_keeps_its_play_counts() {
+        let fixtures = Fixtures::load_set(FixtureSet::Recorded).expect("fixtures");
+        let id = AlbumId("MPREb_dMHztPsrDgN".into());
+        let mut album = fixtures.album(&id).expect("album");
+
+        album.tracks[0].track.like = LikeStatus::Indifferent;
+        album.tracks[0].play_count = Some(100);
+        album.tracks[1].play_count = None;
+        album.tracks[2].play_count = Some(0);
+
+        let mut duplicate = album.tracks[0].clone();
+        duplicate.play_count = Some(200);
+        album.tracks.insert(2, duplicate);
+
+        let track = &album.tracks[0].track;
+        song_menu::remember(std::slice::from_ref(track));
+        song_menu::remember_rating(&track.id, LikeStatus::Like);
+
+        assert_eq!(song_menu::like_of(&track.id), Some(LikeStatus::Like));
+
+        let original = album.clone();
+        let answer = Answer::Album(Ok(album));
+
+        let mut expected = original.clone();
+        expected.tracks[0].track.like = LikeStatus::Like;
+        expected.tracks[2].track.like = LikeStatus::Like;
+
+        let restored = answer
+            .again()
+            .expect("cached answer")
+            .album()
+            .expect("album answer")
+            .expect("album");
+
+        assert_eq!(restored, expected);
+
+        let Answer::Album(Ok(cached)) = answer else {
+            panic!("expected cached album");
+        };
+        assert_eq!(cached, original);
+    }
+
+    #[test]
+    fn an_artist_shown_again_keeps_its_updated_likes() {
+        let fixtures = Fixtures::load_set(FixtureSet::Recorded).expect("fixtures");
+        let mut artist = fixtures.artist().expect("artist");
+
+        let track = &mut artist.top_songs[0];
+        track.like = LikeStatus::Indifferent;
+
+        song_menu::remember(std::slice::from_ref(track));
+        song_menu::remember_rating(&track.id, LikeStatus::Like);
+
+        let answer = Answer::Artist(Ok(artist));
+
+        let restored = answer
+            .again()
+            .expect("cached answer")
+            .artist()
+            .expect("artist answer")
+            .expect("artist");
+
+        assert_eq!(restored.top_songs[0].like, LikeStatus::Like);
+    }
+
+    #[test]
+    fn a_playlist_shown_again_keeps_its_updated_likes() {
+        let fixtures = Fixtures::load_set(FixtureSet::Recorded).expect("fixtures");
+        let id = PlaylistId("PLcached".into());
+        let mut playlist = fixtures.playlist(&id).expect("playlist");
+
+        let track = &mut playlist.tracks[0];
+        track.like = LikeStatus::Indifferent;
+
+        song_menu::remember(std::slice::from_ref(track));
+        song_menu::remember_rating(&track.id, LikeStatus::Like);
+
+        let answer = Answer::Playlist(Ok((playlist, None)));
+
+        let (restored, rest) = answer
+            .again()
+            .expect("cached answer")
+            .playlist()
+            .expect("playlist answer")
+            .expect("playlist");
+
+        assert_eq!(restored.tracks[0].like, LikeStatus::Like);
+        assert!(rest.is_none());
     }
 
     #[test]

@@ -268,3 +268,55 @@ fn back_shows_the_likes_made_since_and_reads_a_playlist_changed_since_again() {
     scene.settle();
     assert_eq!(f.reads("playlist") - playlists, 1);
 }
+
+#[test]
+fn album_popularity_is_cleared_and_restored_on_navigation() {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    scene.settle();
+
+    let f = fixtures(&scene);
+    let before = f.reads("album");
+
+    scene.ctx.navigate(Page::Album {
+        id: AlbumId("MPREb_dMHztPsrDgN".into()),
+    });
+    scene.settle();
+
+    let data = scene.ui.global::<AlbumData>();
+
+    let expected: Vec<_> = data.get_popularity().iter().collect();
+
+    assert!(data.get_has_popularity());
+    assert_eq!(expected.len(), 16);
+
+    scene.ctx.navigate(Page::Album {
+        id: AlbumId("MPREb_other".into()),
+    });
+
+    assert!(!data.get_has_popularity());
+    assert_eq!(data.get_popularity().row_count(), 0);
+    assert_eq!(data.get_tracks().row_count(), 0);
+
+    scene.settle();
+
+    let reads = f.reads("album");
+
+    scene.ctx.back();
+    scene.settle();
+
+    assert_eq!(data.get_id(), "MPREb_dMHztPsrDgN");
+    assert!(data.get_has_popularity());
+
+    let restored: Vec<_> = data.get_popularity().iter().collect();
+
+    assert_eq!(restored.len(), expected.len());
+
+    for (actual, expected) in restored.iter().zip(&expected) {
+        assert_eq!(actual.available, expected.available);
+        assert_eq!(actual.text, expected.text);
+        assert_eq!(actual.level, expected.level);
+    }
+
+    assert_eq!(reads - before, 2);
+    assert_eq!(f.reads("album"), reads);
+}

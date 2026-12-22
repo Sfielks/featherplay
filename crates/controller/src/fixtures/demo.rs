@@ -18,8 +18,8 @@ use featherplay_core::model::{
 };
 use featherplay_lyrics::lrc::Line;
 use featherplay_ytm::{
-    AccountIdentity, AccountInfo, Album, AlbumSummary, ApiError, Artist, ArtistSummary, EntryId,
-    HistoryDay, HomeFeed, HomeItem, HomeShelf, Identity, Playlist, PlaylistSummary,
+    AccountIdentity, AccountInfo, Album, AlbumSummary, AlbumTrack, ApiError, Artist, ArtistSummary,
+    EntryId, HistoryDay, HomeFeed, HomeItem, HomeShelf, Identity, Playlist, PlaylistSummary,
     QuerySuggestion, SearchFilter, SearchResults, SearchSuggestions, SuggestedResult,
 };
 use serde::Deserialize;
@@ -374,7 +374,10 @@ impl Demo {
                 .unwrap_or(&self.data.tracks[0]);
         Album {
             summary: Self::release_of(t),
-            tracks: vec![self.track_of(t)],
+            tracks: vec![AlbumTrack {
+                track: self.track_of(t),
+                play_count: None,
+            }],
             saved: Some(false),
             playlist: None,
         }
@@ -697,12 +700,17 @@ mod tests {
         let page = f.album(&album.id).expect("album page");
         assert_eq!(page.summary.year.as_deref(), Some("2012"));
         assert!(!page.summary.single);
-        assert_eq!(page.tracks[0].title, "Invisible Light");
-
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.tracks[0].track.title, "Invisible Light");
+        assert_eq!(page.tracks[0].play_count, None);
         let single = f.track(&id("origami")).expect("read").expect("track");
         let single = single.album.expect("single");
         assert_eq!(single.title, "Origami");
-        assert!(f.album(&single.id).expect("single page").summary.single);
+        let page = f.album(&single.id).expect("single page");
+        assert!(page.summary.single);
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.tracks[0].track.title, "Origami");
+        assert_eq!(page.tracks[0].play_count, None);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 // Album page: a tall header (large cover, the title in the display face, the
-// artist, a meta line, Play, Shuffle, Save to library and a ⋯ for the album menu,
-// album_menu.slint), then the
-// numbered track list without a plays column; an artist column only on compilations. Data
-// comes from `src/pages/album.rs`.
+// artist, a meta line, Play, Shuffle, Save to library and an album menu),
+// then the numbered track list with optional play counts and relative
+// popularity; an artist column only on compilations. Data comes from
+// `src/pages/album.rs`.
 //
 // The list is a ListView; the header rides in its first row so it scrolls away with it.
 import { ListView } from "../list_view.slint";
@@ -12,6 +12,12 @@ import { Nav } from "../nav.slint";
 import { SongMenu } from "../song_menu.slint";
 import { AlbumMenu } from "../album_menu.slint";
 import { CollectionHeader, SkeletonCollection, HeaderSizes, HeaderTitle, ErrorState, EmptyState, FadeIn, TopScrim } from "content.slint";
+
+export struct AlbumPopularityRow {
+    available: bool,
+    text: string,
+    level: float,
+}
 
 export global AlbumData {
     in property <bool> loading;
@@ -31,6 +37,9 @@ export global AlbumData {
     // Tracks by several artists: shows the artist column.
     in property <bool> compilation;
     in property <[TrackRow]> tracks;
+    // Public play counts, in the same order as tracks.
+    in property <[AlbumPopularityRow]> popularity;
+    in property <bool> has-popularity;
     // Save to library is offered (the album has a playlist to save by), and it's saved.
     in property <bool> can-save;
     in property <bool> saved;
@@ -130,6 +139,13 @@ export component AlbumPage inherits Rectangle {
                     height: Theme.track-row-h;
                     track: t;
                     compilation: AlbumData.compilation;
+                    has-popularity: AlbumData.has-popularity;
+                    popularity-available: i < AlbumData.popularity.length
+                        ? AlbumData.popularity[i].available : false;
+                    popularity-text: i < AlbumData.popularity.length
+                        ? AlbumData.popularity[i].text : "";
+                    popularity-level: i < AlbumData.popularity.length
+                        ? AlbumData.popularity[i].level : 0.0;
                     double-clicked => { AlbumData.play(i); }
                     like-clicked => { AlbumData.like(i); }
                     menu-clicked => {

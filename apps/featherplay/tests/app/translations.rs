@@ -6,7 +6,7 @@
 
 use featherplay::language;
 use featherplay::snapshot::Scene;
-use featherplay::ui::{Player, SettingsData, Toast};
+use featherplay::ui::{AlbumData, Player, SettingsData, Toast};
 use slint::{ComponentHandle, Model};
 
 use crate::support::label;
@@ -114,4 +114,75 @@ fn the_variable_shows_the_test_language_at_start_up() {
         (shows(&scene, "[Settings]"), shows(&scene, "Settings")),
         (true, false)
     );
+}
+
+#[test]
+#[cfg_attr(not(debug_assertions), ignore)]
+fn changing_language_updates_album_popularity_texts() {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    language::apply("en");
+    scene.open("album").expect("album");
+    scene.settle();
+
+    let data = scene.ui.global::<AlbumData>();
+    let before: Vec<_> = data.get_popularity().iter().collect();
+
+    assert!(data.get_has_popularity());
+    assert!(before.iter().any(|row| row.text.as_str() == "4.6M"));
+
+    language::apply(language::PSEUDO);
+    scene.settle();
+
+    let translated: Vec<_> = data.get_popularity().iter().collect();
+
+    assert_eq!(translated.len(), before.len());
+
+    for (actual, expected) in translated.iter().zip(&before) {
+        assert_eq!(actual.text.as_str(), format!("[{}]", expected.text));
+    }
+
+    language::apply("en");
+    scene.settle();
+
+    let restored: Vec<_> = data.get_popularity().iter().collect();
+
+    assert_eq!(restored.len(), before.len());
+
+    for (actual, expected) in restored.iter().zip(&before) {
+        assert_eq!(actual.text, expected.text);
+    }
+}
+
+#[test]
+#[cfg_attr(not(debug_assertions), ignore)]
+fn changing_language_preserves_album_popularity_levels() {
+    let scene = Scene::new(1280, 800, true, false).expect("scene");
+    language::apply("en");
+    scene.open("album").expect("album");
+    scene.settle();
+
+    let data = scene.ui.global::<AlbumData>();
+    let before: Vec<_> = data.get_popularity().iter().collect();
+    let ids: Vec<_> = data.get_tracks().iter().map(|row| row.id).collect();
+
+    assert!(data.get_has_popularity());
+    assert!(!before.is_empty());
+    assert_eq!(before.len(), ids.len());
+
+    for code in [language::PSEUDO, "en"] {
+        language::apply(code);
+        scene.settle();
+
+        let after: Vec<_> = data.get_popularity().iter().collect();
+        let current_ids: Vec<_> = data.get_tracks().iter().map(|row| row.id).collect();
+
+        assert!(data.get_has_popularity());
+        assert_eq!(current_ids, ids);
+        assert_eq!(after.len(), before.len());
+
+        for (actual, expected) in after.iter().zip(&before) {
+            assert_eq!(actual.available, expected.available);
+            assert_eq!(actual.level, expected.level);
+        }
+    }
 }

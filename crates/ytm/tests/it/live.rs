@@ -162,6 +162,7 @@ async fn live_like_then_revert() {
         album
             .tracks
             .iter()
+            .map(|entry| &entry.track)
             .find(|t| t.id.0 == RATE_TRACK)
             .map(|t| t.like)
             .expect("test track on the album")
@@ -1029,12 +1030,14 @@ async fn live_library_writes_then_revert() {
     let target = album
         .tracks
         .iter()
+        .map(|entry| &entry.track)
         .find(|t| t.library.as_ref().is_some_and(|l| !l.saved))
         .map(|t| t.id.clone())
         .expect("a song on the album that isn't saved");
     let song = |a: &featherplay_ytm::Album| {
         a.tracks
             .iter()
+            .map(|entry| &entry.track)
             .find(|t| t.id == target)
             .and_then(|t| t.library.clone())
             .expect("the song's library tokens")

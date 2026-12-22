@@ -137,11 +137,61 @@ export component SongRow inherits Rectangle {
     }
 }
 
-// Numbered track row (album, playlist): number, title, artist (compilations only), like and
-// menu on hover, duration.
+// Public play count and its relative popularity within an album.
+component AlbumPopularity inherits Rectangle {
+    in property <bool> available;
+    in property <bool> show-bar;
+    in property <string> count-text;
+    in property <float> level;
+    in property <float> alpha: 1.0;
+
+    accessible-role: none;
+
+    label := Body {
+        accessible-role: none;
+        visible: root.available;
+        x: 4px;
+        width: max(0px, root.width - 8px);
+        height: self.preferred-height;
+        y: root.show-bar
+            ? (root.height - self.height - 8px) / 2
+            : (root.height - self.height) / 2;
+        text: root.count-text;
+        font-size: Theme.t-meta;
+        color: Theme.text2.transparentize(1 - root.alpha);
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    if root.available && root.show-bar: Rectangle {
+        x: 4px;
+        y: label.y + label.height + 4px;
+        width: max(0px, root.width - 8px);
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.tonal-hover.transparentize(1 - root.alpha);
+        clip: true;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * min(1.0, max(0.0, root.level));
+            height: parent.height;
+            border-radius: 2px;
+            background: Theme.text2.transparentize(1 - root.alpha);
+        }
+    }
+}
+
+// Numbered album track row: number, title, artist (compilations only),
+// optional play count and popularity, like and menu on hover, duration.
 export component TrackListRow inherits Rectangle {
     in property <TrackRow> track;
     in property <bool> compilation: false;
+    in property <bool> has-popularity: false;
+    in property <bool> popularity-available: false;
+    in property <string> popularity-text;
+    in property <float> popularity-level;
     callback clicked();
     callback double-clicked();
     callback like-clicked();
@@ -163,7 +213,12 @@ export component TrackListRow inherits Rectangle {
     property <string> why-text: root.refused ? @tr("YouTube won't play this song in featherplay right now") : root.filtered;
     property <float> alpha: root.refused || root.filtered != "" ? 0.45 : 1.0;
     property <bool> why-shown: root.why-text != "" && root.hovered;
-    property <length> title-room: root.width - 64px - root.right-w - root.artist-w;
+    property <length> content-room: root.width - 64px - root.right-w - root.artist-w;
+    property <length> popularity-w: !root.has-popularity ? 0px
+        : root.content-room >= 280px ? 100px
+        : root.content-room >= 248px ? 68px
+        : 0px;
+    property <length> title-room: root.content-room - root.popularity-w;
     // Album rows have no cover: 48 px.
     height: Theme.track-row-h;
     border-radius: Theme.r-m;
@@ -184,7 +239,11 @@ export component TrackListRow inherits Rectangle {
     background: root.track.playing ? Theme.playing-row : transparent;
     accessible-role: list-item;
     accessible-label: root.track.title;
-    accessible-description: root.why-text;
+    accessible-description: root.popularity-available
+        ? (root.why-text == ""
+            ? @tr("{} plays", root.popularity-text)
+            : root.why-text + ". " + @tr("{} plays", root.popularity-text))
+        : root.why-text;
     Rectangle {
         border-radius: parent.border-radius;
         background: Theme.state(ta.pressed || cell.pressed, root.hovered);
@@ -306,13 +365,26 @@ export component TrackListRow inherits Rectangle {
     }
     Body {
         visible: root.compilation;
-        x: parent.width - root.right-w + 8px - root.artist-w;
+        x: parent.width - root.right-w + 8px - root.artist-w - root.popularity-w;
         width: root.artist-w - (root.narrow ? 12px : 24px);
         height: parent.height;
         text: root.track.artist;
         color: Theme.text2.transparentize(1 - root.alpha);
         vertical-alignment: center;
     }
+
+    if root.popularity-w > 0px: AlbumPopularity {
+        x: parent.width - root.right-w - root.popularity-w;
+        y: 0px;
+        width: root.popularity-w;
+        height: parent.height;
+        available: root.popularity-available;
+        show-bar: root.popularity-w == 100px;
+        count-text: root.popularity-text;
+        level: root.popularity-level;
+        alpha: root.alpha;
+    }
+
     Body {
         x: parent.width - 92px;
         width: 44px;

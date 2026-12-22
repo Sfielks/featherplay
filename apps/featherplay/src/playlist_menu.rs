@@ -258,7 +258,7 @@ pub fn tracks_of(
         move |source| async move {
             match kind {
                 Kind::Playlist => source.playlist(&PlaylistId(id)).await.map(|p| p.tracks),
-                Kind::Album => source.album(&AlbumId(id)).await.map(|a| a.tracks),
+                Kind::Album => source.album(&AlbumId(id)).await.map(|a| a.into_tracks()),
                 Kind::Artist => source.artist(&ArtistId(id)).await.map(|a| a.top_songs),
             }
         },
