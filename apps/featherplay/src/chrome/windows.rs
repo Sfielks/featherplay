@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use featherplay_platform::window::{self, CaptionButton, CaptionState, TitleBar};
-use rune::{Color, Cx, El, Icon, icon, row};
+use rune::{Color, Cx, El, FillRule, Icon, Shape, canvas_with, icon, row};
 
 use super::HEIGHT;
 use crate::State;
@@ -206,12 +206,76 @@ macro_rules! glyph {
 }
 
 static MINIMISE: Icon = glyph!("minimise", "M0 5.5 H10");
-static MAXIMISE: Icon = glyph!("maximise", "M0.5 0.5 H9.5 V9.5 H0.5 Z");
-static RESTORE: Icon = glyph!(
-    "restore",
-    "M2.5 0.5 H9.5 V7.5 H7.5 M0.5 2.5 H7.5 V9.5 H0.5 Z"
-);
 static CLOSE: Icon = glyph!("close", "M0.2 0.2 L9.8 9.8 M9.8 0.2 L0.2 9.8");
+
+/// Maximise and Restore as Windows 11 draws them (E922 and E923 of Segoe
+/// Fluent Icons), with every line on whole pixels at any scale. `size` is the
+/// box they are centred in.
+fn window_glyph(maximised: bool, size: f32, ink: Color) -> El {
+    canvas_with(move |_, scale| {
+        let path = window_path(maximised, size, scale);
+        Shape::new().fill_svg_with(&path, FillRule::EvenOdd, ink)
+    })
+    .size(size, size)
+}
+
+fn window_path(maximised: bool, size: f32, scale: f32) -> String {
+    // In device pixels, and back to points where they are written.
+    let side = (10. * scale).round();
+    let line = scale.round().max(1.);
+    let corner = 1.5 * scale;
+    let from = ((size * scale - side) * 0.5).round();
+    let at = |v: f32| (from + v) / scale;
+    let square = |x: f32, y: f32, side: f32, r: f32| {
+        let (left, top, right, low) = (at(x), at(y), at(x + side), at(y + side));
+        let r = r.max(0.) / scale;
+        format!(
+            "M{} {top}H{}A{r} {r} 0 0 1 {right} {}V{}A{r} {r} 0 0 1 {} {low}\
+             H{}A{r} {r} 0 0 1 {left} {}V{}A{r} {r} 0 0 1 {} {top}Z",
+            left + r,
+            right - r,
+            top + r,
+            low - r,
+            right - r,
+            left + r,
+            low - r,
+            top + r,
+            left + r,
+        )
+    };
+    let outline = |x: f32, y: f32, side: f32| {
+        square(x, y, side, corner) + &square(x + line, y + line, side - 2. * line, corner - line)
+    };
+    if !maximised {
+        return outline(0., 0., side);
+    }
+    // The window behind looks out by this much. Its far corner is rounder,
+    // and its two ends follow the corners that the one in front hides.
+    let out = (2. * scale).round();
+    let far = 3. * scale;
+    let end = out + corner - (corner * corner - (corner - line).powi(2)).max(0.).sqrt();
+    let behind = format!(
+        "M{} {}A{r} {r} 0 0 1 {} {}H{}A{f} {f} 0 0 1 {} {}V{}\
+         A{r} {r} 0 0 1 {} {}V{}A{i} {i} 0 0 0 {} {}Z",
+        at(end),
+        at(line),
+        at(out + corner),
+        at(0.),
+        at(side - far),
+        at(side),
+        at(far),
+        at(side - out - corner),
+        at(side - line),
+        at(side - end),
+        at(far),
+        at(side - far),
+        at(line),
+        r = corner / scale,
+        f = far / scale,
+        i = (far - line) / scale,
+    );
+    outline(0., out, side - out) + &behind
+}
 
 pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
     if inset(s) == 0. || cx.is_full_screen() {
@@ -230,7 +294,7 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
         hover: None,
         pressed: None,
     });
-    let button = |action, id: &str, name: String, glyph: &'static Icon| {
+    let button = |action, id: &str, name: String| {
         let theme = &s.theme;
         let over = state.hover == Some(action);
         let down = over && state.pressed == Some(action);
@@ -256,6 +320,11 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
             };
             (theme.text.alpha(alpha), fg)
         };
+        let glyph = match action {
+            CaptionButton::Minimise => icon(&MINIMISE, 10.).color(fg),
+            CaptionButton::Maximise => window_glyph(state.maximised, 16., fg),
+            CaptionButton::Close => icon(&CLOSE, 10.).color(fg),
+        };
         row()
             .key(id)
             .role("button")
@@ -264,7 +333,7 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
             .size(BUTTON, HEIGHT)
             .center()
             .fill(bg)
-            .child(icon(glyph, 10.).color(fg))
+            .child(glyph)
             // Mouse presses are non-client messages. Screen readers should
             // issue the same system command, including the normal close flow.
             .on_press(move |s: &mut State| {
@@ -277,10 +346,10 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
                 }
             })
     };
-    let (label, glyph) = if state.maximised {
-        (s.tr("Restore"), &RESTORE)
+    let label = if state.maximised {
+        s.tr("Restore")
     } else {
-        (s.tr("Maximise"), &MAXIMISE)
+        s.tr("Maximise")
     };
     Some(
         row()
@@ -291,20 +360,9 @@ pub(crate) fn buttons(s: &State, cx: &Cx<State>) -> Option<El> {
                 CaptionButton::Minimise,
                 "caption-minimise",
                 s.tr("Minimise"),
-                &MINIMISE,
             ))
-            .child(button(
-                CaptionButton::Maximise,
-                "caption-maximise",
-                label,
-                glyph,
-            ))
-            .child(button(
-                CaptionButton::Close,
-                "caption-close",
-                s.tr("Close"),
-                &CLOSE,
-            )),
+            .child(button(CaptionButton::Maximise, "caption-maximise", label))
+            .child(button(CaptionButton::Close, "caption-close", s.tr("Close"))),
     )
 }
 
