@@ -6,14 +6,12 @@ use std::time::Duration;
 
 use rune::{Color, Cx, El, Tx, col, el};
 
-use crate::ui::motion::{DRAWER, EASE_OUT, Slide};
+use crate::ui::motion;
 use crate::{State, chrome, controls, lyrics, queue};
 
 const INSET: f32 = 10.;
 const BAR_CLEAR: f32 = 98.;
 const SHEET_TOP: f32 = 72.;
-const OPEN: f64 = 0.240;
-const CLOSE: f64 = 0.192;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Layout {
@@ -26,17 +24,17 @@ struct Layout {
 
 #[derive(Default, Clone, Copy)]
 struct Slides {
-    stage: Slide,
-    lyrics: Slide,
-    side: Slide,
-    card: Slide,
-    sheet: Slide,
-    shade: Slide,
-    arrival: Slide,
+    stage: motion::Motion,
+    lyrics: motion::Motion,
+    side: motion::Motion,
+    card: motion::Motion,
+    sheet: motion::Motion,
+    shade: motion::Motion,
+    arrival: motion::Motion,
 }
 
 impl Slides {
-    fn update(&mut self, s: &State, layout: Layout, now: f64, snap: bool) {
+    fn update(&mut self, s: &State, layout: Layout, tick: motion::Tick, snap: bool) {
         let stage = s.page.is_stage() && !layout.immersive;
         let beside = !layout.compact && !layout.immersive;
         let card = beside && s.settings.nowplaying_side_open;
@@ -44,41 +42,41 @@ impl Slides {
         let side = beside && s.settings.queue_open && (!stage || twin);
         let sheet = layout.compact && !layout.immersive && s.queue_visible();
         let snap = snap || layout.immersive || s.hidden;
-        let entering = stage && !self.stage.open;
-        let full = lyrics::showing(s);
-        if snap || layout.reduced || entering {
-            self.lyrics.snap(full);
-        } else if stage {
-            self.lyrics
-                .tick(full, now, 0.300, rune::Easing::cubic(0.77, 0., 0.175, 1.));
-        }
+        let entering = stage && !self.stage.open();
+        let gone = self.stage.value() == 0.;
+        let travel = !snap && !layout.reduced;
+        // The words keep to their own way while the stage closes, so opening it
+        // again finds them where they were.
+        let full = if stage {
+            lyrics::showing(s)
+        } else {
+            self.lyrics.open()
+        };
+        self.lyrics
+            .follow(full, tick, travel && !(entering && gone));
         for (slide, open) in [
             (&mut self.stage, stage),
             (&mut self.side, side),
             (&mut self.card, card),
             (&mut self.sheet, sheet),
         ] {
-            if snap || layout.reduced {
-                slide.snap(open);
-            } else {
-                slide.tick(open, now, if open { OPEN } else { CLOSE }, DRAWER);
+            slide.follow(open, tick, travel);
+        }
+        if !stage && self.stage.value() == 0. {
+            self.lyrics.jump(false);
+        }
+        // Reduce Motion keeps the scrim's fade in.
+        self.shade
+            .follow(sheet, tick, !snap && (sheet || !layout.reduced));
+        // A newly mounted card follows the cover. A card already on screen
+        // starts in place, including a reversal before it leaves.
+        if snap || twin || !card || (!stage && self.stage.value() <= 0.12) {
+            self.arrival.jump(true);
+        } else {
+            if entering && (layout.reduced || gone) {
+                self.arrival.jump(false);
             }
-        }
-        if !stage && self.stage.value == 0. {
-            self.lyrics.snap(false);
-        }
-        self.shade.scrim(sheet, now, layout.reduced, snap);
-        // A newly mounted card follows the cover by 40 ms. A card already
-        // on screen starts in place, including a reversal before it leaves.
-        if snap || twin || !card || (!stage && self.stage.value <= 0.12) {
-            self.arrival.snap(true);
-        } else if entering && (layout.reduced || self.stage.value == 0.) {
-            self.arrival.snap(false);
-            self.arrival.start = now + 0.04;
-            self.arrival.open = true;
-        } else if now >= self.arrival.start {
-            self.arrival
-                .tick(true, now, if layout.reduced { 0.12 } else { 0.2 }, EASE_OUT);
+            self.arrival.step(true, tick);
         }
     }
 
@@ -101,13 +99,13 @@ pub(crate) struct Motion {
 
 impl Motion {
     pub(crate) fn holds_lyrics(&self) -> bool {
-        self.slides.get().lyrics.value > 0.
+        self.slides.get().lyrics.value() > 0.
     }
 
     pub(crate) fn close_sheet(&self) {
         let mut slides = self.slides.get();
-        slides.sheet.snap(false);
-        slides.shade.snap(false);
+        slides.sheet.jump(false);
+        slides.shade.jump(false);
         self.slides.set(slides);
     }
 
@@ -118,7 +116,7 @@ impl Motion {
 
 pub(crate) fn layout_width(s: &State, width: f32) -> (f32, f32) {
     let panel = s.stage.layout.get().map_or(0., |layout| layout.card);
-    let settled = if s.stage.slides.get().card.open {
+    let settled = if s.stage.slides.get().card.open() {
         width - panel
     } else {
         width
@@ -136,8 +134,8 @@ pub(crate) fn cover(s: &State, width: f32, available: f32) -> (f32, f32) {
         .min(width - 48.);
     let open = available.min(440.).min(width - panel - 48.);
     (
-        if card.open { open } else { closed },
-        closed + (open - closed) * card.value,
+        if card.open() { open } else { closed },
+        closed + (open - closed) * card.value(),
     )
 }
 
@@ -147,10 +145,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let mut slides = s.stage.slides.get();
     let was_moving = slides.moving();
-    let held = slides.lyrics.value > 0.;
-    slides.update(s, layout, tx.clock(), false);
+    let held = slides.lyrics.value() > 0.;
+    slides.update(s, layout, (&*tx).into(), false);
     s.stage.slides.set(slides);
-    if held && slides.lyrics.value == 0. {
+    if held && slides.lyrics.value() == 0. {
         lyrics::sync(s);
     }
     if slides.moving() {
@@ -191,7 +189,7 @@ impl Frame {
         if s.stage.layout.replace(Some(layout)) != Some(layout) {
             // First paint, resize across a breakpoint or changed accessibility
             // setting. The new layout has no old edge to glide from.
-            slides.update(s, layout, 0., true);
+            slides.update(s, layout, motion::Tick::NONE, true);
             s.stage.slides.set(slides);
         }
         // Keyboard focus is resolved against the tree built by the input
@@ -201,10 +199,10 @@ impl Frame {
             push: if open {
                 0.
             } else {
-                layout.panel * slides.side.value
+                layout.panel * slides.side.value()
             },
             open,
-            k: slides.stage.value,
+            k: slides.stage.value(),
             layout,
             slides,
             own_bar: !s.settings.system_title_bar,
@@ -228,7 +226,7 @@ impl Frame {
             ((self.k - 0.12) / 0.88).max(0.)
         };
         if self.open || leaving {
-            let end = w - self.layout.card * self.slides.card.value;
+            let end = w - self.layout.card * self.slides.card.value();
             let mut field = col()
                 .key("now-field")
                 .absolute(0., 0.)
@@ -276,7 +274,7 @@ impl Frame {
                             cx,
                             end,
                             h - BAR_CLEAR - (if self.own_bar { 64. } else { 72. }) - 24.,
-                            self.slides.lyrics.value,
+                            self.slides.lyrics.value(),
                         )),
                 )
                 .child(el().h(BAR_CLEAR))
@@ -305,37 +303,39 @@ impl Frame {
         if self.layout.compact {
             return self.sheet(s, cx, root);
         }
-        let twin =
-            self.slides.card.open && self.slides.side.open && self.layout.panel == self.layout.card;
+        let twin = self.slides.card.open()
+            && self.slides.side.open()
+            && self.layout.panel == self.layout.card;
         let side = self.slides.side;
         let card = self.slides.card;
-        let show_card = !twin && (self.open || leaving) && (card.open || card.moving());
+        let show_card = !twin && (self.open || leaving) && (card.open() || card.moving());
         if show_card {
-            let arrival = self.slides.arrival.value;
+            // It sets off about 40 ms behind the cover.
+            let arrival = ((self.slides.arrival.value() - 0.2) / 0.8).max(0.);
             let offset = if self.layout.reduced {
                 0.
             } else {
                 24. * (1. - arrival)
             };
-            let x = w - self.layout.card * card.value + offset;
+            let x = w - self.layout.card * card.value() + offset;
             let mut panel = self
                 .panel(s, cx, x, self.layout.card, 1.)
                 .layer_opacity(opacity * arrival);
-            if leaving && (side.open || side.moving()) {
+            if leaving && (side.open() || side.moving()) {
                 panel = panel.key("departing-card");
             }
-            if !self.open || !card.open {
+            if !self.open || !card.open() {
                 panel = panel.inert();
             }
             root = root.child(panel);
         }
-        if (side.open || side.moving()) && (self.k < 1. || twin || !self.open) {
-            let x = w - self.layout.panel * side.value;
+        if (side.open() || side.moving()) && (self.k < 1. || twin || !self.open) {
+            let x = w - self.layout.panel * side.value();
             let mut panel = self.panel(s, cx, x, self.layout.panel, if twin { self.k } else { 0. });
             if show_card && self.open {
                 panel = panel.key("departing-panel");
             }
-            if !side.open {
+            if !side.open() {
                 panel = panel.inert();
             }
             root = root.child(panel);
@@ -411,7 +411,7 @@ impl Frame {
                     .fill(t.overlay(ink, ink)),
             );
         }
-        if k == 1. && self.slides.card.value == 1. {
+        if k == 1. && self.slides.card.value() == 1. {
             panel = panel.shadow(
                 8.,
                 28.,
@@ -427,14 +427,14 @@ impl Frame {
 
     fn sheet(&self, s: &State, cx: &mut Cx<State>, root: El) -> El {
         let sheet = self.slides.sheet;
-        if !sheet.open && !sheet.moving() {
+        if !sheet.open() && !sheet.moving() {
             return root;
         }
         let (w, h) = cx.window_size();
         let bar_top = h - BAR_CLEAR;
         let width = (w - 2. * INSET).min(640.);
         let height = bar_top - SHEET_TOP - 8.;
-        let y = bar_top - (height + 8.) * sheet.value;
+        let y = bar_top - (height + 8.) * sheet.value();
         let mut overlay = col()
             .key("queue-overlay")
             .absolute(0., 0.)
@@ -444,7 +444,7 @@ impl Frame {
         overlay = overlay.child(
             el().absolute(0., 0.)
                 .size(w, bar_top)
-                .fill(Color::srgb(0).alpha(shade * self.slides.shade.value))
+                .fill(Color::srgb(0).alpha(shade * self.slides.shade.value()))
                 .hit()
                 .on_press(State::toggle_queue)
                 .on_wheel(|_: &mut State, _, _| true),
@@ -460,26 +460,16 @@ impl Frame {
             .role("group")
             .child(queue::view(s, cx, width, true).h(height - 12.));
         overlay = overlay.child(crate::frosted::Surface::Sheet.apply(s, panel));
-        root.child(if sheet.open { overlay } else { overlay.inert() })
+        root.child(if sheet.open() {
+            overlay
+        } else {
+            overlay.inert()
+        })
     }
 }
 
-#[cfg(test)]
-#[test]
-fn drawer_reverses_from_its_last_frame() {
-    let mut slide = Slide::default();
-    slide.tick(true, 0., OPEN, DRAWER);
-    slide.tick(true, 0.04, OPEN, DRAWER);
-    let before = slide.value;
-    assert!(before > 0. && before < 1.);
-    slide.tick(false, 0.05, CLOSE, DRAWER);
-    assert_eq!(before, slide.value);
-    slide.tick(false, 0.08, CLOSE, DRAWER);
-    assert!(slide.value > 0. && slide.value < before);
-    slide.tick(false, 0.05 + CLOSE, CLOSE, DRAWER);
-    assert!(!slide.moving());
-    assert_eq!(slide.value, 0.);
-}
+#[cfg(all(test, feature = "probe"))]
+mod tests;
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
@@ -503,7 +493,7 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
         }
         let mut moved = 0;
         let mut resized = 0;
-        for i in 1..=64 {
+        for i in 1..=120 {
             rt.frame(1. / 240.);
             let row = rt.presented("upcoming-0").unwrap().0;
             if previous[0] != row[0] || previous[1] != row[1] {
@@ -529,7 +519,7 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
                 assert!(stage.scale > 0.96 && stage.scale < 1.);
                 assert!(stage.layer_opacity > 0. && stage.layer_opacity < 1.);
             }
-            if !entering && i >= 22 {
+            if !entering && i >= 50 {
                 assert!(rt.find("now-stage").is_none());
             }
         }

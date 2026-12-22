@@ -260,7 +260,15 @@ turns that off once per window, with `motion::still` in `apps/featherplay/src/ui
 To animate something, give it one of the named transitions in that file or add one, and
 wrap the element after its children are in place. `probe::switches` goes between every
 pair of main views and opens the menus, dialogs and notes. It fails when an old view
-stays in the tree, or when an element could move without a name.
+stays in the tree, or when an element could move without a name. `ui/motion/checks.rs`
+fails when a native window's view does not end in `motion::still`.
+
+When the layout has to follow a movement, keep a `motion::Motion` in the state, step it
+from `poll` and ask for the next frame while it is moving. It can turn round at any moment,
+and a slow first frame delays it instead of using it up. `stage/tests.rs` shows how to
+step one in a test. The first frame of a movement counts for at most 1/60 s, so draw one
+before you jump ahead. Take the time from `tx.clock()`, never from `Instant::now()`,
+unless it belongs to the sound or the network.
 
 ### Linux tests
 

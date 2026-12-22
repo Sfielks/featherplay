@@ -461,6 +461,15 @@ mod tests {
         let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
         rt.frame(0.);
         rt.frame(0.25);
+        // Let the page rise into place and its covers arrive. One that lands
+        // between press and release can still cost the click.
+        rt.frame(0.5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::art::perf_ready(&rt.state) {
+            assert!(std::time::Instant::now() < deadline, "missing covers");
+            std::thread::park_timeout(std::time::Duration::from_millis(2));
+            rt.frame(0.);
+        }
         rt.click("album-tools");
         assert!(rt.find("menu-copy").is_some());
         rt.click("album-pin");

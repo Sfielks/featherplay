@@ -203,21 +203,28 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
         "album overlaps player at {album_y}"
     );
     rt.click("queue");
-    rt.frame(0.24);
+    // The first frame of a movement counts as a short one.
+    rt.frame(0.02);
+    rt.frame(0.5);
     assert!(rt.find("queue-panel").is_some());
     assert!(rt.find("library").is_none(), "sidebar over the song");
     press(&mut rt, Key::Escape);
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     assert!(rt.find("queue-panel").is_none());
     assert_eq!(rt.state.page, Page::NowPlaying);
     rt.click("queue");
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     rt.click("close-queue");
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     rt.click("back");
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     rt.click("queue");
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     assert!(rt.find("queue-panel").is_some());
     rt.click("bar-current");
     rt.frame(0.01);
@@ -226,9 +233,11 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
         rt.find("queue-overlay").is_none(),
         "previous page still covers the song"
     );
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     rt.click("back");
-    rt.frame(0.24);
+    rt.frame(0.02);
+    rt.frame(0.5);
     rt.click("library");
     assert!(rt.find("queue-panel").is_none());
     assert_eq!(rt.state.page, Page::Library);
@@ -375,7 +384,7 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
     shortcut(&mut rt, 'b');
     assert!(rt.state.settings.sidebar_collapsed);
     rt.frame(0.01);
-    assert_eq!(edge(&rt), full, "let the labels begin fading before moving");
+    assert!(full - edge(&rt) < 4., "the edge jumped off");
     rt.frame(0.1);
     let mid = edge(&rt);
     assert!((56. ..full).contains(&mid), "fold in progress at {mid}");
@@ -391,13 +400,13 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
         "reversal jumped from {mid} to {}",
         edge(&rt)
     );
-    for _ in 0..24 {
+    for _ in 0..32 {
         rt.frame(1. / 60.);
     }
     assert_eq!(edge(&rt), full);
     let initial = rt.presented("search").unwrap().0;
     shortcut(&mut rt, 'b');
-    for _ in 0..20 {
+    for _ in 0..32 {
         rt.frame(1. / 60.);
         let field = rt.presented("search").unwrap().0;
         assert_eq!(field[2], initial[2], "manual fold changed the search width");
@@ -416,16 +425,34 @@ fn the_sidebar_folds_in_place_but_a_forced_rail_opens_a_temporary_drawer() {
         "footer {settings_y}, {account_y}, bar {player_y}"
     );
     shortcut(&mut rt, 'b');
-    for _ in 0..24 {
+    for _ in 0..32 {
         rt.frame(1. / 60.);
     }
     assert!(rt.state.sidebar.open);
     assert!(!rt.state.settings.sidebar_collapsed);
     assert_eq!(edge(&rt), full);
+    // By keyboard it travels in both directions, and all the way.
+    let slide = |rt: &mut Runtime<State>| -> Vec<_> {
+        (0..32)
+            .map(|_| {
+                rt.frame(1. / 60.);
+                rt.presented("library").unwrap().0[2]
+            })
+            .collect()
+    };
     press(&mut rt, Key::Escape);
-    for _ in 0..24 {
-        rt.frame(1. / 60.);
+    let out = slide(&mut rt);
+    shortcut(&mut rt, 'b');
+    let back = slide(&mut rt);
+    for (way, opening) in [(&out, false), (&back, true)] {
+        let steps = way.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(steps > 10, "the drawer snapped: {way:?}");
+        assert!(way.is_sorted_by(|a, b| if opening { a <= b } else { a >= b }));
     }
+    assert_eq!(out.last(), Some(&56.));
+    assert_eq!(back.last(), Some(&full));
+    press(&mut rt, Key::Escape);
+    slide(&mut rt);
     assert!(!rt.state.sidebar.open);
     assert_eq!(edge(&rt), 56.);
     rt.set_system_reduced_motion(true);

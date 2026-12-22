@@ -14,8 +14,9 @@ const RELEASE: Spring = Spring::new(0.32, 0.2);
 
 /// Rune fades whatever a commit adds or removes and springs whatever it moves,
 /// unless an ancestor says otherwise. Every window's view ends here, so nothing
-/// it holds does either, popups included. The transitions below are the only
-/// exceptions, and `probe::switches` fails on an element outside both.
+/// it holds does either, popups included, and `checks` fails on a window that
+/// forgets. The transitions below are the only exceptions, and
+/// `probe::switches` fails on an element outside both.
 pub(crate) fn still(root: El) -> El {
     root.instant_changes().transition(Transition::none())
 }
@@ -201,60 +202,120 @@ impl Palette {
     }
 }
 
-/// One reversible animation on the window clock. Shared by the sidebar,
-/// Now playing, the queue and their dismissible overlays.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Slide {
-    pub start: f64,
-    from: f32,
-    pub value: f32,
-    pub open: bool,
+/// The app's one spring: critically damped, 20 per second.
+const SPRING: Spring = Spring::from_omega_zeta(20., 1.);
+/// When a movement ends, whatever is left of it. From rest that is 0.07 %.
+const REST: f64 = 0.485;
+/// The share of the way that no longer shows.
+const NEAR: f32 = 0.0006;
+/// The most the first frame of a movement may take of it.
+const FIRST: f64 = 1. / 60.;
+
+/// What the frame clock reads, and which frame it is read for. One frame can
+/// poll more than once.
+#[derive(Clone, Copy)]
+pub(crate) struct Tick {
+    pub now: f64,
+    pub frame: u64,
 }
 
-impl Slide {
-    pub fn snap(&mut self, open: bool) {
-        self.open = open;
-        self.value = f32::from(open);
-        self.from = self.value;
-    }
+impl Tick {
+    /// For the view, which has no clock and may only jump.
+    pub const NONE: Self = Self { now: 0., frame: 0 };
+}
 
-    /// Scrims fade on their own clock. Reduce Motion retains the short fade in.
-    pub fn scrim(&mut self, open: bool, now: f64, reduced: bool, snap: bool) {
-        if snap || (reduced && !open) {
-            self.snap(open);
-        } else {
-            let duration = if reduced {
-                0.12
-            } else if open {
-                0.18
-            } else {
-                0.14
-            };
-            self.tick(open, now, duration, EASE_OUT);
+impl From<&rune::Tx> for Tick {
+    fn from(tx: &rune::Tx) -> Self {
+        Self {
+            now: tx.clock(),
+            frame: tx.frame_id(),
         }
     }
+}
 
-    pub fn tick(&mut self, open: bool, now: f64, duration: f64, easing: Easing) {
-        self.delayed(open, now, 0., duration, easing);
+/// One movement between 0 and 1, on the window's frame clock.
+///
+/// Rune's own tracks can only drive a property of an element. The stage and the
+/// sidebar lay out from the value, so it lives in the state and is stepped from
+/// `poll`, on Rune's spring and by the rule its window host has for tracks: a
+/// frame that is late because of what it started delays that start, and a
+/// movement already on its way keeps time.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Motion {
+    value: f32,
+    speed: f32,
+    target: f32,
+    /// Time spent on the way to this target.
+    spent: f64,
+    /// The clock at the last step.
+    last: f64,
+    /// The frame that set off, then the one after it.
+    first: [u64; 2],
+}
+
+impl Motion {
+    pub fn value(self) -> f32 {
+        self.value
     }
 
-    pub fn delayed(&mut self, open: bool, now: f64, delay: f64, duration: f64, easing: Easing) {
-        if self.open != open {
-            self.open = open;
-            self.from = self.value;
-            self.start = now + delay;
-        }
-        let target = f32::from(open);
-        let elapsed = (now - self.start).max(0.);
-        self.value = if elapsed >= duration || self.from == target {
-            target
-        } else {
-            self.from + (target - self.from) * easing.eval((elapsed / duration) as f32)
-        };
+    /// Whether it is at the open end or on its way there.
+    pub fn open(self) -> bool {
+        self.target == 1.
     }
 
     pub fn moving(self) -> bool {
-        self.value != f32::from(self.open)
+        self.value != self.target
+    }
+
+    /// Arrive without travel.
+    pub fn jump(&mut self, open: bool) {
+        *self = Self::default();
+        self.target = f32::from(open);
+        self.value = self.target;
+    }
+
+    /// Go towards an end. A new one is taken up from the value and the speed
+    /// that were last drawn, and this frame draws them again.
+    pub fn step(&mut self, open: bool, tick: Tick) {
+        let Tick { now, frame } = tick;
+        if self.open() != open {
+            self.target = f32::from(open);
+            self.spent = 0.;
+            self.last = now;
+            self.first = [frame; 2];
+            return;
+        }
+        if !self.moving() {
+            return;
+        }
+        let mut dt = (now - self.last).max(0.);
+        self.last = now;
+        let [start, next] = self.first;
+        if frame == start {
+            return;
+        }
+        if next == start {
+            self.first[1] = frame;
+        }
+        if frame == self.first[1] {
+            dt = dt.min(FIRST - self.spent);
+        }
+        self.spent += dt;
+        (self.value, self.speed) = SPRING.sample(self.value, self.speed, self.target, dt as f32);
+        let near =
+            (self.value - self.target).abs() < NEAR && self.speed.abs() < NEAR * SPRING.omega();
+        if near || self.spent >= REST {
+            self.jump(open);
+        }
+    }
+
+    /// Travel, or arrive at once when nothing may move.
+    pub fn follow(&mut self, open: bool, tick: Tick, travel: bool) {
+        if travel {
+            self.step(open, tick);
+        } else {
+            self.jump(open);
+        }
     }
 }
 
@@ -279,6 +340,9 @@ pub fn press(el: El, scale: f32) -> El {
     el.press_scale(scale)
         .press_motion(PRESS.merge().velocity(Velocity::Zero), RELEASE)
 }
+
+#[cfg(test)]
+mod checks;
 
 #[cfg(all(test, feature = "probe"))]
 mod tests {

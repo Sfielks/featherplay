@@ -668,7 +668,7 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
     rt.click("queue-tab-up-next");
     assert!(!crate::queue::side_lyrics(&rt.state));
     // The full view keeps the lookup alive until the closing slide settles.
-    for _ in 0..20 {
+    for _ in 0..32 {
         if !rt.state.stage.holds_lyrics() {
             break;
         }

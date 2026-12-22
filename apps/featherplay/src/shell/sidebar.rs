@@ -5,10 +5,7 @@ use std::time::Duration;
 
 use rune::{Color, El, Tx, col, el, row};
 
-use crate::ui::{
-    self, Icon, hit, line,
-    motion::{DRAWER, EASE_OUT, Slide},
-};
+use crate::ui::{self, Icon, hit, line, motion};
 use crate::{Page, State, browse, chrome, home, search};
 
 const RAIL: f32 = 72.;
@@ -18,39 +15,29 @@ const BAR: f32 = 98.;
 
 #[derive(Clone, Copy, Default)]
 struct Motion {
-    edge: Slide,
-    labels: Slide,
-    drawer: Slide,
-    shade: Slide,
+    edge: motion::Motion,
+    drawer: motion::Motion,
+    shade: motion::Motion,
 }
 
 impl Motion {
     fn moving(self) -> bool {
-        self.edge.moving() || self.labels.moving() || self.drawer.moving() || self.shade.moving()
+        self.edge.moving() || self.drawer.moving() || self.shade.moving()
     }
 
-    fn update(&mut self, fold: bool, drawer: bool, now: f64, reduced: bool, snap: bool) {
-        self.shade.scrim(drawer, now, reduced, snap);
-        if snap || reduced {
-            self.edge.snap(fold);
-            self.labels.snap(!fold);
-            self.drawer.snap(drawer);
-            return;
-        }
-        // Folding starts by hiding the text. Unfolding reveals it only
-        // after there is room to read it. Reverse from the displayed value.
-        self.edge
-            .delayed(fold, now, if fold { 0.04 } else { 0. }, 0.24, DRAWER);
-        self.labels.delayed(
-            !fold,
-            now,
-            if fold { 0. } else { 0.16 },
-            if fold { 0.09 } else { 0.14 },
-            EASE_OUT,
-        );
-        self.drawer
-            .tick(drawer, now, if drawer { 0.24 } else { 0.192 }, DRAWER);
+    fn update(&mut self, fold: bool, drawer: bool, tick: motion::Tick, reduced: bool, snap: bool) {
+        // Reduce Motion keeps the scrim's fade in.
+        self.shade
+            .follow(drawer, tick, !snap && (drawer || !reduced));
+        self.edge.follow(fold, tick, !snap && !reduced);
+        self.drawer.follow(drawer, tick, !snap && !reduced);
     }
+}
+
+/// The text is gone before the edge reaches it, and comes back once there is
+/// room to read it.
+fn labels(fold: f32) -> f32 {
+    (1. - 2.5 * fold).max(0.)
 }
 
 #[derive(Default)]
@@ -99,10 +86,10 @@ pub(crate) fn poll(s: &State, tx: &mut Tx) -> bool {
         return false;
     };
     let (fold, drawer) = s.sidebar.target(s);
-    if !motion.moving() && motion.edge.open == fold && motion.shade.open == drawer {
+    if !motion.moving() && motion.edge.open() == fold && motion.shade.open() == drawer {
         return false;
     }
-    motion.update(fold, drawer, tx.clock(), s.wheel.reduced.get(), s.hidden);
+    motion.update(fold, drawer, (&*tx).into(), s.wheel.reduced.get(), s.hidden);
     s.sidebar.motion.set(Some(motion));
     if motion.moving() {
         tx.wake_after(Duration::ZERO);
@@ -134,11 +121,11 @@ impl Layout {
         let (fold, drawer) = side.target(s);
         let mut motion = side.motion.get().unwrap_or_default();
         if resized || hidden || side.motion.get().is_none() {
-            motion.update(fold, drawer, 0., false, true);
+            motion.update(fold, drawer, motion::Tick::NONE, false, true);
             side.motion.set(Some(motion));
         }
         let overlay =
-            drawer || motion.drawer.value > 0. || (forced && !small && motion.edge.moving());
+            drawer || motion.drawer.value() > 0. || (forced && !small && motion.edge.moving());
         let mut rail = if hidden || small {
             0.
         } else if forced || fold {
@@ -146,8 +133,8 @@ impl Layout {
         } else {
             FULL
         };
-        let mut edge = FULL - TRAVEL * motion.edge.value;
-        let mut labels = motion.labels.value;
+        let mut edge = FULL - TRAVEL * motion.edge.value();
+        let mut shown = labels(motion.edge.value());
         // A narrow range of widths fits Up next only alongside the rail.
         // Couple both edges to its slide, including mid-flight reversals.
         if (1100. ..FULL + 340. + 540.).contains(&width)
@@ -159,7 +146,7 @@ impl Layout {
             let k = (push / 340.).clamp(0., 1.);
             rail = FULL - TRAVEL * k;
             edge = rail;
-            labels = (1. - 2.5 * k).max(0.);
+            shown = labels(k);
         }
         if rail == 0. && !overlay {
             edge = 0.;
@@ -167,11 +154,11 @@ impl Layout {
         Self {
             rail,
             edge,
-            labels,
+            labels: shown,
             forced,
-            drawer: motion.drawer.value,
+            drawer: motion.drawer.value(),
             overlay,
-            shade: motion.shade.value,
+            shade: motion.shade.value(),
             small,
         }
     }

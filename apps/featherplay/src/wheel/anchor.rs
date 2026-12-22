@@ -344,7 +344,9 @@ fn middle_click_scrolls_the_original_list_even_over_the_bar() {
         rt.button_up(490., y, PointerButton::Middle);
         rt.frame(0.);
     };
-    rt.frame(0.21); // Let the page finish its eight-point entrance.
+    // Let the page finish its eight-point entrance.
+    rt.frame(0.02);
+    rt.frame(0.5);
     click(&mut rt, 760.);
     assert!(!rt.state.wheel.middle.active());
     click(&mut rt, 410.);

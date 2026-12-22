@@ -3,23 +3,25 @@
 //! without asking the catalog to rebuild on each animation frame.
 use rune::{Live, Tx};
 
-use crate::{Page, State, menus, ui::motion::EASE_OUT};
+use crate::{Page, State, menus, ui::motion::Motion};
 
-const TIME: f64 = 0.2;
 const DISTANCE: f32 = 8.;
 
 pub(crate) struct Rise {
     pub(super) translation: Live<[f32; 2]>,
     pending: bool,
-    start: Option<f64>,
+    /// Open while the page is in its place.
+    arrival: Motion,
 }
 
 impl Default for Rise {
     fn default() -> Self {
+        let mut arrival = Motion::default();
+        arrival.jump(true);
         Self {
             translation: Live::new([0.; 2]),
             pending: false,
-            start: None,
+            arrival,
         }
     }
 }
@@ -34,20 +36,21 @@ impl Rise {
     pub(super) fn keyboard(&mut self, repeated: bool) {
         // A held shortcut must not stack entries or repeatedly bump
         // the page back down eight points.
-        if self.pending && (repeated || self.start.is_some()) {
+        let rising = DISTANCE * (1. - self.arrival.value()) > 1.;
+        if self.pending && (repeated || rising) {
             self.finish();
         }
     }
 
     fn finish(&mut self) {
         self.pending = false;
-        self.start = None;
+        self.arrival.jump(true);
         self.translation.set([0.; 2]);
     }
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
-    if !s.rise.pending && s.rise.start.is_none() {
+    if !s.rise.pending && !s.rise.arrival.moving() {
         return;
     }
     if s.hidden || s.wheel.reduced.get() || s.page.is_stage() || menus::visible(s) {
@@ -55,19 +58,14 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
         return;
     }
     let rise = &mut s.rise;
-    let now = tx.clock();
     if std::mem::take(&mut rise.pending) {
-        rise.start = Some(now);
+        rise.arrival.jump(false);
     }
-    if let Some(start) = rise.start {
-        let t = (now - start) / TIME;
-        if t >= 1. {
-            rise.finish();
-        } else {
-            rise.translation
-                .set([0., DISTANCE * (1. - EASE_OUT.eval(t as f32))]);
-            tx.wake_after(std::time::Duration::ZERO);
-        }
+    rise.arrival.step(true, (&*tx).into());
+    rise.translation
+        .set([0., DISTANCE * (1. - rise.arrival.value())]);
+    if rise.arrival.moving() {
+        tx.wake_after(std::time::Duration::ZERO);
     }
 }
 
@@ -85,16 +83,20 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     rt.click("settings");
     assert_eq!(rt.state.page, Page::Settings);
     assert!((y(&rt) - top - DISTANCE).abs() < 0.1);
-    rt.frame(TIME / 4.);
-    let expected = top + DISTANCE * (1. - EASE_OUT.eval(0.25));
-    assert!((y(&rt) - expected).abs() < 0.1);
+    // A late first frame costs no more of the way than one on time.
+    rt.frame(0.25);
+    let first = y(&rt) - top;
+    assert!(first > 0.9 * DISTANCE && first < DISTANCE, "{first} left");
+    rt.frame(0.05);
+    let later = y(&rt) - top;
+    assert!(later > 0. && later < 0.8 * first, "{later} left");
     assert_eq!(rt.presented("back").unwrap().0, back);
-    rt.frame(0.16);
+    rt.frame(0.45);
     assert_eq!(y(&rt), top);
     rt.set_system_reduced_motion(true);
     rt.frame(0.);
     rt.click("library");
     assert_eq!(rt.state.page, Page::Library);
     assert_eq!(y(&rt), top);
-    assert!(rt.state.rise.start.is_none());
+    assert!(!rt.state.rise.arrival.moving());
 }

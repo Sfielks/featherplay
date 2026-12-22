@@ -294,20 +294,17 @@ fn now_playing_opened_from_the_keyboard_is_seen_to_enter() {
 }
 
 #[test]
-#[ignore = "known fault: a slow first frame uses up the entrance"]
 fn now_playing_is_seen_to_enter_after_a_100_ms_frame() {
     check("late-100", Way::Click, 0.1);
 }
 
 #[test]
-#[ignore = "known fault: a slow first frame uses up the entrance"]
 fn now_playing_is_seen_to_enter_after_a_250_ms_frame() {
     check("late-250", Way::Click, 0.25);
 }
 
 /// Nothing covers the view here, so only the lost time can hide it.
 #[test]
-#[ignore = "known fault: a slow first frame uses up the entrance"]
 fn now_playing_opened_without_fades_survives_a_slow_first_frame() {
     check("uncovered-late", Way::Uncovered, 0.1);
 }

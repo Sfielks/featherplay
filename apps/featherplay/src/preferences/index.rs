@@ -132,6 +132,14 @@ mod tests {
         rt.check_live_only(false);
         rt.frame(0.);
         rt.frame(0.5);
+        // Let the page rise into place and its covers arrive.
+        rt.frame(0.5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::art::perf_ready(&rt.state) {
+            assert!(std::time::Instant::now() < deadline, "missing covers");
+            std::thread::park_timeout(std::time::Duration::from_millis(2));
+            rt.frame(0.);
+        }
         rt
     }
 

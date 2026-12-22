@@ -162,6 +162,12 @@ fn press(rt: &mut Runtime<State>, key: impl Into<KeyEvent>) {
 }
 
 #[track_caller]
+/// Let the stage travel to its end. Its first frame counts as a short one.
+fn arrive(rt: &mut Runtime<State>) {
+    rt.frame(0.02);
+    rt.frame(0.5);
+}
+
 fn wait_for(rt: &mut Runtime<State>, key: &str) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while rt.find(key).is_none() {
@@ -510,7 +516,7 @@ fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
     rt.frame(0.);
     rt.frame(0.15);
     let half = cover(&rt);
-    rt.frame(0.16);
+    arrive(&mut rt);
     let large = cover(&rt);
     assert!(
         small[2] < half[2] && half[2] < large[2],
@@ -535,15 +541,15 @@ fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
     assert_eq!(pill_label(&rt.state), "Retry lyrics");
     rt.click("now-lyrics");
     wait_for(&mut rt, "lyric-0");
-    rt.frame(0.4);
+    arrive(&mut rt);
     assert_eq!(cover(&rt), small);
     assert!(rt.find("lyrics-note").is_none());
 
     rt.click("bar-current");
-    rt.frame(0.4);
+    arrive(&mut rt);
     assert_eq!(rt.state.page, Page::Home);
     rt.click("bar-current");
-    rt.frame(0.4);
+    arrive(&mut rt);
     assert!(showing(&rt.state), "returning forgot the session choice");
     press(
         &mut rt,
@@ -552,7 +558,7 @@ fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
             mods: Mods::CMD,
         },
     );
-    rt.frame(0.4);
+    arrive(&mut rt);
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert_eq!(cover(&rt), large);
     assert!(rt.state.lyrics.request.is_none());

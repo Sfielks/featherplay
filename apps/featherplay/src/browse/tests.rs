@@ -233,6 +233,8 @@ fn playlist_removal_and_undo_keep_the_viewport_and_refresh_row_actions() {
     rt.frame(0.);
     rt.update(|s, tx| tx.scroll_to_instant(format!("browse-{}", s.browse.visit), 0., 5600.));
     rt.frame(0.25);
+    // The page has risen into place.
+    rt.frame(0.5);
     let row = "playlist-pick-100";
     let (_, y) = rt.find(row).expect("row 100 visible");
     for undo in [false, true] {
@@ -284,6 +286,8 @@ fn playlist_gaps_ease_out_for_surviving_rows_and_snap_under_reduced_motion() {
     rt.set_system_reduced_motion(false);
     rt.frame(0.);
     rt.frame(0.25);
+    // The page has risen into place.
+    rt.frame(0.5);
     let y = |rt: &rune::Runtime<State>, i| rt.find(&format!("playlist-pick-{i}")).unwrap().1;
     let before = y(&rt, 1);
     let after = y(&rt, 2);
