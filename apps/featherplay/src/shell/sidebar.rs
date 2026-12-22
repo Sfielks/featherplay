@@ -332,7 +332,7 @@ impl Layout {
         if self.overlay {
             el().w(self.rail).h(height).fill(s.theme.sidebar())
         } else {
-            navigation(s, &self.within(s), height, self.foot, false)
+            navigation(s, &self.within(s), height, self.foot, false, None)
         }
     }
 
@@ -350,7 +350,14 @@ impl Layout {
         };
         let shade = if s.theme.dark { 0.702 } else { 0.4 };
         let scrim = fold.follow(move |at| Color::srgb(0).alpha(at.shade * shade));
-        let mut panel = navigation(s, &fold, h, self.foot, self.small)
+        // The glass comes in as it opens out of the rail, not at once.
+        let ground = (!self.small && s.frosted.get()).then(|| {
+            el().key("sidebar-ground")
+                .fill(s.theme.sidebar())
+                .live_opacity(&fold.follow(|at| 1. - at.drawer))
+                .inert()
+        });
+        let mut panel = navigation(s, &fold, h, self.foot, self.small, ground)
             .absolute(0., 0.)
             .hit();
         if self.small {
@@ -576,8 +583,15 @@ fn heading(s: &State) -> El {
 }
 
 /// Its ground reaches the window's foot, and what stands on it ends above the
-/// player bar, which takes `foot` there.
-fn navigation(s: &State, fold: &Fold, height: f32, foot: f32, headed: bool) -> El {
+/// player bar, which takes `foot` there. `under` lies over the whole ground.
+fn navigation(
+    s: &State,
+    fold: &Fold,
+    height: f32,
+    foot: f32,
+    headed: bool,
+    under: Option<El>,
+) -> El {
     let look = &s.look;
     let library = s.library();
     let liked = browse::showing_liked(s);
@@ -648,6 +662,7 @@ fn navigation(s: &State, fold: &Fold, height: f32, foot: f32, headed: bool) -> E
         .items_start()
         .clip_rounded(0.)
         .fill(s.theme.sidebar())
+        .children(under.map(|under| under.absolute(0., 0.).size(FULL, height)))
         .children(headed.then(|| heading(s)))
         .children(mark);
     let mut top = if tight {
