@@ -261,10 +261,12 @@ To animate something, give it one of the named transitions in that file or add o
 wrap the element after its children are in place. What the song covers or uncovers goes
 through `scene.rs`, and `scene/tests.rs` checks the layers, input, focus and scroll in every
 frame between its places. The library is still in the tree under the song, so `rt.find`
-finds its controls there: Back on the song is `song-back`. `probe::switches` goes between every
-pair of main views and opens the menus, dialogs and notes. It fails when an old view
-stays in the tree, or when an element could move without a name. `ui/motion/checks.rs`
-fails when a native window's view does not end in `motion::still`.
+finds its controls there: Back on the song is `song-back`. A shortcut that acts on the
+library's page has to ask `State::library_live`, or it changes a page nobody sees.
+`probe::switches` goes between every pair of main views and opens the menus, dialogs and
+notes. It fails when an old view stays in the tree, or when an element could move without a
+name. `ui/motion/checks.rs` fails when a native window's view does not end in
+`motion::still`.
 
 When the layout has to follow a movement, keep a `motion::Motion` in the state, step it
 from `poll` and ask for the next frame while it is moving. It can turn round at any moment,

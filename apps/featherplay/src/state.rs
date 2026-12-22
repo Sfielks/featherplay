@@ -559,6 +559,7 @@ impl State {
     pub(crate) fn dismiss_overlays(&mut self) {
         self.sidebar.open = false;
         self.hide_compact_queue();
+        browse::close_sort(self);
         menus::close(self);
     }
 

@@ -261,6 +261,72 @@ fn narrow_queue_dismisses_without_changing_the_desktop_panels() {
     assert_eq!(rt.state.page, Page::Lyrics);
 }
 
+/// Tab stays in the sheet and the player bar, whatever is under them, and the
+/// focus goes back to what opened the sheet.
+#[test]
+fn the_queue_sheet_keeps_the_keyboard_from_what_it_covers() {
+    let _scope = HeadlessScopeGuard::enter();
+    // The layers Tab stops in on its way round.
+    let walk = |rt: &mut Runtime<State>| {
+        let mut layers = std::collections::BTreeSet::new();
+        rt.update(|_, tx| tx.focus("queue", true));
+        rt.frame(0.);
+        for stops in 0.. {
+            assert!(stops < 200, "Tab never came round");
+            press(rt, Key::Tab);
+            let elements = rt.elements();
+            let Some(e) = elements.iter().find(|e| e.focused) else {
+                continue;
+            };
+            for layer in ["library-layer", "now-field", "queue-overlay", "player-bar"] {
+                if e.path.split('/').any(|part| part == layer) {
+                    layers.insert(layer);
+                }
+            }
+            if e.key.as_deref() == Some("queue") {
+                break;
+            }
+        }
+        layers.into_iter().collect::<Vec<_>>()
+    };
+    for (page, under) in [
+        ("still-library", "library-layer"),
+        ("still-now-playing", "now-field"),
+    ] {
+        let mut state = super::start(page, true).unwrap();
+        state.settings.queue_open = false;
+        state.settings.nowplaying_side_open = false;
+        let mut rt = shell::app(state).headless_runtime((1039., 700.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        assert_eq!(walk(&mut rt), [under, "player-bar"], "{page}");
+        for close in ["Escape", "Enter", "click", "resize"] {
+            rt.update(|_, tx| tx.focus("queue", true));
+            rt.frame(0.);
+            press(&mut rt, Key::Enter);
+            assert!(rt.state.queue_sheet_open(), "{page}");
+            if close == "Escape" {
+                assert_eq!(walk(&mut rt), ["player-bar", "queue-overlay"], "{page}");
+            }
+            rt.update(|_, tx| tx.focus("close-queue", true));
+            rt.frame(0.);
+            match close {
+                "Escape" => press(&mut rt, Key::Escape),
+                "Enter" => press(&mut rt, Key::Enter),
+                "click" => rt.click("close-queue"),
+                _ => {
+                    rt.set_viewport((1040., 700.), 1.);
+                    rt.frame(1. / 60.);
+                }
+            }
+            rt.frame(1. / 60.);
+            assert!(!rt.state.queue_sheet_open(), "{page}, {close}");
+            assert_eq!(rt.presented_focus_key(), Some("queue"), "{page}, {close}");
+        }
+        assert_eq!(walk(&mut rt), [under, "player-bar"], "{page}, wider");
+    }
+}
+
 #[test]
 fn leaving_room_releases_secure_focus_and_library_filters_its_own_rows() {
     let _scope = HeadlessScopeGuard::enter();

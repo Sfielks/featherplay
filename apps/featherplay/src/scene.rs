@@ -73,10 +73,14 @@ pub(crate) struct Scene {
     /// The place at the last poll, and what opened each larger one.
     seen: Place,
     openers: [Option<Focus>; 2],
-    /// Whether the focus is in the library's page, the song and its card.
-    within: [bool; 3],
+    /// The same for the queue sheet.
+    seen_sheet: bool,
+    sheet_opener: Option<Focus>,
+    /// Whether the focus is in the library's page, the song, its card and the
+    /// queue sheet.
+    within: [bool; 4],
     /// The same at the last poll, and what had the focus.
-    had_within: [bool; 3],
+    had_within: [bool; 4],
     had: Option<Focus>,
     spot: Spot,
     /// The page that was replaced since then.
@@ -101,8 +105,10 @@ impl Default for Scene {
             kept: Cell::default(),
             seen: Place::Bar,
             openers: [None, None],
-            within: [false; 3],
-            had_within: [false; 3],
+            seen_sheet: false,
+            sheet_opener: None,
+            within: [false; 4],
+            had_within: [false; 4],
             had: None,
             spot: Spot::default(),
             leaving: None,
@@ -141,6 +147,16 @@ impl Scene {
         } else {
             Place::Bar
         };
+    }
+
+    /// Whether the song leaves the library to be seen and used, wholly or
+    /// beside it, or is on its way to do so.
+    fn shows_library(&self) -> bool {
+        match self.place {
+            Place::Bar => true,
+            Place::Beside => self.class() > Class::Narrow,
+            Place::Whole => false,
+        }
     }
 
     /// Replace the library's page.
@@ -195,6 +211,16 @@ impl Scene {
 
     pub(crate) fn moving(&self) -> bool {
         self.slides.get().moving()
+    }
+}
+
+impl State {
+    /// Whether the library is what the person sees and can use. It stays in the
+    /// tree under the song, so whatever acts on its page from outside of it, a
+    /// shortcut, a bar over it or a menu, has to ask this first. Replies to
+    /// what was asked earlier do not: they go by `State::library`.
+    pub(crate) fn library_live(&self) -> bool {
+        self.scene.shows_library() && !self.sidebar.open && !self.queue_sheet_open()
     }
 }
 
@@ -372,8 +398,25 @@ pub(crate) fn key(s: &mut State, tx: &mut Tx) {
 }
 
 /// Note what had the focus before a change, and hand it back after one.
-fn follow(s: &mut State, tx: &mut Tx, had: Option<Focus>, within: [bool; 3]) {
+fn follow(s: &mut State, tx: &mut Tx, mut had: Option<Focus>, within: [bool; 4]) {
+    let sheet = s.queue_sheet_open();
+    let docked = !sheet && s.queue_visible();
     let scene = &mut s.scene;
+    if sheet && !scene.seen_sheet {
+        scene.sheet_opener.clone_from(&had);
+    } else if scene.seen_sheet && !sheet {
+        let opener = scene.sheet_opener.take();
+        // In a window that grew the docked Up next takes over, focus and all.
+        if (within[3] && !docked || tx.focused().is_none())
+            && let Some((key, ring)) = opener.clone()
+        {
+            tx.return_focus(key, ring);
+        }
+        if within[3] {
+            had = opener;
+        }
+    }
+    scene.seen_sheet = sheet;
     if let Some(spot) = scene.leaving.take()
         && within[0]
     {
@@ -389,7 +432,7 @@ fn follow(s: &mut State, tx: &mut Tx, had: Option<Focus>, within: [bool; 3]) {
             .iter_mut()
             .fold(None, |first, o| first.or(o.take()));
         // The focus stays on anything that stays, such as the player bar.
-        if (within[1] || within[2] || tx.focused().is_none())
+        if (within[1..].contains(&true) || tx.focused().is_none())
             && let Some((key, ring)) = opener
         {
             tx.return_focus(key, ring);
@@ -444,7 +487,10 @@ pub(crate) struct Frame {
     place: Place,
     slides: Slides,
     size: (f32, f32),
-    covers: bool,
+    /// Whether the library is there to be used, but for the queue sheet.
+    library: bool,
+    /// The queue sheet is open and takes the input from all but the bar.
+    sheet: bool,
 }
 
 impl Frame {
@@ -476,7 +522,8 @@ impl Frame {
             place: s.scene.place,
             slides,
             size,
-            covers,
+            library: !covers || s.scene.shows_library(),
+            sheet: layout.compact && !immersive && s.queue_sheet_open(),
         }
     }
 
@@ -540,18 +587,7 @@ impl Frame {
     /// The song has the whole window and has come to rest, so nothing below
     /// it can be seen.
     pub(crate) fn covered(&self) -> bool {
-        self.covers && !self.library_live() && self.slides.rise.value() == 1. && self.song().0 == 0.
-    }
-
-    /// Whether the library takes input: always, unless the song is on its way
-    /// to all of the window.
-    fn library_live(&self) -> bool {
-        !self.covers
-            || match self.place {
-                Place::Bar => true,
-                Place::Beside => self.layout.beside < self.size.0,
-                Place::Whole => false,
-            }
+        !self.library && self.slides.rise.value() == 1. && self.song().0 == 0.
     }
 
     /// The library. While it is covered it stays mounted, keeps its scroll
@@ -581,8 +617,8 @@ impl Frame {
     /// them take input. What is on its way out takes none, so a press goes to
     /// what is arriving under it.
     pub(crate) fn draw(&self, root: El, layers: Layers) -> El {
-        let library = self.library_live();
-        let song = self.place != Place::Bar;
+        let library = self.library && !self.sheet;
+        let song = self.place != Place::Bar && !self.sheet;
         let gate = |live: bool, el: El| if live { el } else { el.inert() };
         root.child(gate(library, layers.library))
             .children(
@@ -600,12 +636,13 @@ impl Frame {
                     .card
                     .map(|el| gate(song && self.card().open(), watch(el, 2))),
             )
-            .children(layers.sheet.map(|el| gate(self.sheet().open(), el)))
+            .children(layers.sheet.map(|el| gate(self.sheet, watch(el, 3))))
             .children(layers.bar)
     }
 }
 
-/// Note whether the focus is in the library's page (0), the song or its card.
+/// Note whether the focus is in the library's page (0), the song, its card or
+/// the queue sheet.
 pub(crate) fn watch(el: El, part: usize) -> El {
     el.on_focus_within_change(move |s: &mut State, within, tx| {
         s.scene.within[part] = within;

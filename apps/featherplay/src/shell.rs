@@ -154,11 +154,14 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
             s.sidebar.open = false;
         }
     }
-    if !event.mods.shift && event.is_command('f') && browse::can_find(s) {
+    if !event.mods.shift && event.is_command('f') {
+        // Either field is out from under the sheet.
         s.hide_compact_queue();
-        search::dismiss(s);
-        tx.focus("browse-find", false);
-        return true;
+        if s.library_live() && browse::can_find(s) {
+            search::dismiss(s);
+            tx.focus("browse-find", false);
+            return true;
+        }
     }
     if !event.mods.shift && (event.is_command('k') || event.is_command('f')) {
         lyrics::exit_immersive(s);
@@ -182,9 +185,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods.shift {
         return false;
     }
-    if !s.sidebar.open
-        && !s.queue_sheet_open()
-        && !tx.key_repeat()
+    if !tx.key_repeat()
         && (crate::playlists::selection_key(s, event) || crate::playlists::move_key(s, event, tx))
     {
         return true;

@@ -34,7 +34,7 @@ fn selected(s: &State, (sort, direction, _): Choice) -> bool {
     order.sort == sort && (s.library() != Page::Library || order.direction == direction)
 }
 
-fn close(s: &mut State) {
+pub(crate) fn close(s: &mut State) {
     s.browse.order.sort_open = false;
 }
 
@@ -179,7 +179,7 @@ pub(super) fn menu(s: &State) -> El {
 #[test]
 fn dismiss_and_pick_library_sort() {
     let _scope = rune::tooling::HeadlessScopeGuard::enter();
-    let state = crate::probe::start("library", true).unwrap();
+    let state = crate::probe::start("still-library", true).unwrap();
     let mut rt = crate::shell::app(state).headless_runtime((1100., 760.), rune::Env::new(true, 1.));
     rt.frame(0.);
     rt.click(ANCHOR);
@@ -204,4 +204,18 @@ fn dismiss_and_pick_library_sort() {
     assert_eq!(rt.state.browse.order.sort, PlaylistSort::Title);
     assert_eq!(rt.state.browse.order.direction, SortDirection::Descending);
     assert!(rt.state.browse.order.shown.is_some());
+
+    // The menu is drawn over every layer, so it has to go with its page.
+    rt.click(ANCHOR);
+    rt.key(rune::KeyEvent {
+        key: Key::Command('l'),
+        mods: rune::Mods::CMD,
+    });
+    rt.frame(0.1);
+    rt.frame(1.);
+    assert_eq!(rt.state.page, Page::Lyrics);
+    assert!(rt.find("browse-sort-menu").is_none());
+    rt.update(|s, _| s.back());
+    rt.frame(0.1);
+    assert!(rt.find("browse-sort-menu").is_none());
 }

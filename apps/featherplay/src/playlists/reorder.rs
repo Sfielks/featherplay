@@ -178,10 +178,10 @@ pub(super) fn finished(s: &mut State, serial: u64, result: Result<(), ApiError>)
         while writes.front().is_some_and(|w| w.visit == write.visit) {
             undo.push(writes.pop_front().unwrap().moved);
         }
-        if s.browse.visit == write.visit && browse::Visit::capture(s).is_playlist(&write.playlist) {
+        if s.browse.visit == write.visit && browse::Visit::shows_playlist(s, &write.playlist) {
             // Only reverse permutations over the exact same rows. A new
             // read filters pending removals by entry, including repeats.
-            let back = active(s, &write.source).is_some()
+            let back = loaded(s, &write.source).is_some()
                 && apply(s, |order, entries| {
                     undo.iter()
                         .rev()

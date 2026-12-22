@@ -285,11 +285,24 @@ fn menu_key_opens_the_selected_queue_row_and_its_links_leave_playback_alone() {
     assert_eq!(row.id, upcoming[1].id);
     let album = row.album.as_ref().unwrap().id.clone();
     rt.click("song-album");
-    assert!(browse::showing_place(&rt.state, &Place::Album(album)));
+    assert!(browse::showing_place(
+        &rt.state,
+        &Place::Album(album.clone())
+    ));
     rt.update(|s, _| s.open_track_menu(row, s.source()));
     rt.frame(0.);
     assert!(rt.find("song-album").is_none());
     assert!(rt.find("song-add").is_some());
+    // Under the song nobody sees that album, so the link is there again.
+    let row = rt.state.menus.song.as_ref().unwrap().0.clone();
+    rt.update(|s, _| {
+        s.navigate(Page::NowPlaying);
+        s.open_track_menu(row, s.source());
+    });
+    rt.frame(0.);
+    rt.click("song-album");
+    assert_eq!(rt.state.page, Page::List);
+    assert!(browse::showing_place(&rt.state, &Place::Album(album)));
     assert_eq!(rt.state.current().unwrap().id, current);
     assert_eq!(rt.state.player.as_ref().unwrap().upcoming, upcoming);
 }

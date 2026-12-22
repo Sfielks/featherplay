@@ -397,6 +397,29 @@ fn search_focus_uses_the_settings_field_after_leaving_now_playing_and_on_quick_s
     assert_eq!(rt.presented_focus_key(), Some("preferences-search"));
 }
 
+/// Find belongs to the page only while that is what the person sees. A sheet
+/// over it closes first.
+#[test]
+fn find_reaches_the_page_but_never_one_under_the_song() {
+    let _scope = HeadlessScopeGuard::enter();
+    for page in ["still-playlist", "still-library"] {
+        let state = super::start(page, true).unwrap();
+        let mut rt = shell::app(state).headless_runtime((900., 760.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.update(|s, _| s.toggle_queue());
+        rt.frame(0.);
+        assert!(rt.state.queue_sheet_open());
+        press(&mut rt, command('f'));
+        assert!(!rt.state.queue_sheet_open());
+        assert_eq!(rt.presented_focus_key(), Some("browse-find"), "{page}");
+        rt.update(|s, _| s.navigate(Page::NowPlaying));
+        rt.frame(0.);
+        press(&mut rt, command('f'));
+        assert!(!rt.state.page.is_stage(), "{page}");
+        assert_eq!(rt.presented_focus_key(), Some("search"), "{page}");
+    }
+}
+
 #[test]
 fn shortcut_list_toggles_with_slash_and_shifted_question_mark_but_not_while_typing() {
     let _scope = HeadlessScopeGuard::enter();

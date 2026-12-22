@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 use data::{Content, Rows};
-pub(crate) use view::{can_find, collection_open, top_wash, view};
+pub(crate) use view::{can_find, close_sort, collection_open, top_wash, view};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
@@ -300,6 +300,7 @@ fn select_library(s: &mut State, tab: Tab) {
     start(s, Page::Library, false);
 }
 
+/// Whether the library shows this place, also under the song.
 pub(crate) fn showing_place(s: &State, place: &Place) -> bool {
     if s.library() != Page::List {
         return false;
@@ -310,6 +311,12 @@ pub(crate) fn showing_place(s: &State, place: &Place) -> bool {
         (Some(Detail::Artist(a)), Place::Artist(b)) => a == b,
         _ => false,
     }
+}
+
+/// Whether the person is looking at this place, so that a menu has no use for a
+/// link to it.
+pub(crate) fn at_place(s: &State, place: &Place) -> bool {
+    s.library_live() && showing_place(s, place)
 }
 
 pub(crate) fn showing_liked(s: &State) -> bool {

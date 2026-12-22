@@ -137,7 +137,7 @@ pub(super) fn panel(s: &State, width: f32, card: &Arc<Card>) -> Option<El> {
                 let id = artist.id.as_ref()?.0.trim();
                 (!id.is_empty() && !id.starts_with(NAMED)).then(|| ArtistId(id.into()))
             })
-            && !browse::showing_place(s, &Place::Artist(id.clone()))
+            && !browse::at_place(s, &Place::Artist(id.clone()))
         {
             items.push(action(
                 "card-artist",

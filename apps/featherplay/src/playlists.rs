@@ -282,7 +282,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
                         "Removed {n} song" | "Removed {n} songs" % p.count
                     ));
                     s.toast_action = Some(ToastAction::UndoRemoval(p.id));
-                    if browse::Visit::capture(s).is_playlist(&p.playlist) {
+                    if browse::Visit::shows_playlist(s, &p.playlist) {
                         browse::drop_removed(s, p.id);
                     }
                 }
@@ -359,7 +359,13 @@ pub(crate) fn toolbar(s: &State) -> El {
     }))
 }
 
+/// The list that `source` loaded, while the person can act on it.
 fn active<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
+    loaded(s, source).filter(|_| s.library_live())
+}
+
+/// The same for the reply to an earlier edit, which may come under the song.
+fn loaded<'a>(s: &'a State, source: &Arc<Source>) -> Option<&'a Playlist> {
     if !Arc::ptr_eq(&browse::playlist_source(s)?, source) || !menus::current(s, source) {
         return None;
     }
@@ -374,7 +380,7 @@ pub(crate) fn has_picks(s: &State) -> bool {
 }
 
 pub(crate) fn selection_visible(s: &State) -> bool {
-    has_picks(s) && !s.sidebar.open && !s.queue_sheet_open() && !s.playlists.reorder.dragging()
+    has_picks(s) && s.library_live() && !s.playlists.reorder.dragging()
 }
 
 pub(crate) fn clear_selection(s: &mut State) {
@@ -576,12 +582,16 @@ fn a_failed_reorder_keeps_the_rows_and_non_adjacent_picks_for_retry() {
     bulk(&mut s, Bulk::Up);
     assert_eq!(s.playlists.selection.visible(&source, None), [1, 2]);
     // The fixture only acknowledges moves. Deliver a refusal before the
-    // window drains that reply, as a live write could fail here.
+    // window drains that reply, as a live write could fail here. The song
+    // has covered the list by then, and Back does not read it again.
+    s.navigate(Page::NowPlaying);
     reorder::finished(
         &mut s,
         serial,
         Err(featherplay_ytm::ApiError::Network("offline".into())),
     );
+    s.back();
+    assert_eq!(s.page, Page::List);
     assert_eq!(browse::playlist(&s), Some(&original));
     assert_eq!(s.playlists.selection.visible(&source, None), [0, 2]);
     let expected = s

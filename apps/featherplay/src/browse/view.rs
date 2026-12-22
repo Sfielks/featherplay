@@ -20,6 +20,7 @@ use crate::ui::{
 
 mod collection;
 mod sort;
+pub(crate) use sort::close as close_sort;
 
 fn empty_groups(s: &State) -> bool {
     s.browse

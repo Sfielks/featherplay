@@ -120,7 +120,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     let links = items.len();
     for (i, artist) in track.artists.iter().enumerate() {
         let Some(id) = &artist.id else { continue };
-        if id.0.is_empty() || browse::showing_place(s, &Place::Artist(id.clone())) {
+        if id.0.is_empty() || browse::at_place(s, &Place::Artist(id.clone())) {
             continue;
         }
         let mut label = s.tr("Go to artist");
@@ -155,7 +155,7 @@ fn actions(s: &State, track: &Track) -> Vec<Option<El>> {
     }
     if let Some(album) = &track.album
         && !album.id.0.is_empty()
-        && !browse::showing_place(s, &Place::Album(album.id.clone()))
+        && !browse::at_place(s, &Place::Album(album.id.clone()))
     {
         items.push(item("song-album", "Go to album", Icon::Album, Pick::Album));
     }

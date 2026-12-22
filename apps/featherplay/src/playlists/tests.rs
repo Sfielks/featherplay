@@ -157,6 +157,81 @@ fn playlist_drag_moves_the_group_and_escape_cancels_an_edge_scroll() {
     assert_eq!(rt.state.playlists.selection.visible(&source, None), [2]);
 }
 
+/// Neither the shortcuts nor the selection bar reach a list under the song or
+/// under the queue sheet. The picks are there again when it is uncovered.
+#[cfg(feature = "probe")]
+#[test]
+fn a_covered_playlist_keeps_its_rows_and_its_picks() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    for (width, page) in [(1280., Page::NowPlaying), (900., Page::List)] {
+        let mut s = crate::probe::start("still-playlist", true).unwrap();
+        let source = browse::playlist_source(&s).unwrap();
+        pick(&mut s, 1, 0, Mods::NONE);
+        let rows = browse::playlist(&s).unwrap().clone();
+        let mut rt = crate::shell::app(s).headless_runtime((width, 800.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        assert!(rt.find("playlist-selection").is_some());
+        rt.update(move |s, _| {
+            if page.is_stage() {
+                s.navigate(page);
+            } else {
+                s.toggle_queue();
+            }
+        });
+        rt.frame(0.);
+        let press = |rt: &mut rune::Runtime<State>, key, mods| {
+            let event = KeyEvent { key, mods };
+            rt.key(event.clone());
+            rt.key_up(event);
+            rt.frame(0.1);
+        };
+        // At once, and again when the change is over.
+        for _ in 0..2 {
+            press(&mut rt, Key::Down, Mods::ALT);
+            press(&mut rt, Key::Command('a'), Mods::CMD);
+            assert_eq!(browse::playlist(&rt.state), Some(&rows), "{page:?}");
+            let picks = rt.state.playlists.selection.visible(&source, None);
+            assert_eq!(picks, [1], "{page:?}");
+            rt.frame(1.);
+        }
+        assert!(rt.find("playlist-selection").is_none(), "{page:?}");
+        press(&mut rt, Key::Escape, Mods::NONE);
+        assert_eq!(rt.state.page, Page::List);
+        assert!(!rt.state.queue_sheet_open());
+        assert!(rt.find("playlist-selection").is_some(), "{page:?}");
+        press(&mut rt, Key::Down, Mods::ALT);
+        let picks = rt.state.playlists.selection.visible(&source, None);
+        assert_eq!(picks, [2], "{page:?}");
+    }
+}
+
+#[cfg(feature = "probe")]
+#[test]
+fn a_removal_confirmed_under_the_song_is_gone_on_return() {
+    let mut s = crate::probe::start("playlist", true).unwrap();
+    let mut rows = browse::playlist(&s).unwrap().clone();
+    let playlist = rows.summary.id.clone();
+    let entry = rows.entries.remove(0).unwrap();
+    rows.tracks.remove(0);
+    // An earlier visit asked for it, so this one still shows the row.
+    s.transport.catalog.removing(900, &playlist, vec![entry]);
+    s.navigate(Page::NowPlaying);
+    let pending = PendingRemovalState {
+        id: 900,
+        playlist,
+        count: 1,
+        hold: std::time::Duration::from_secs(5),
+    };
+    event(
+        &mut s,
+        &UiEvent::Playlist(PlaylistEvent::PendingRemoval(Some(pending))),
+    );
+    s.back();
+    assert_eq!(browse::playlist(&s), Some(&rows));
+}
+
 #[test]
 fn selection_follows_visible_order_and_expires_on_a_new_visit() {
     let source = Arc::new(Source::Unreachable);
