@@ -63,7 +63,7 @@ impl<'a> Say<'a> {
         Self { can, ..self }
     }
 
-    fn live(&self) -> bool {
+    pub(crate) fn live(&self) -> bool {
         self.can == Can::Yes
     }
 }

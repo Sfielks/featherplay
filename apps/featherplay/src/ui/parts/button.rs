@@ -129,42 +129,43 @@ pub(crate) fn marked(
 pub(crate) const PLAY: f32 = 44.;
 
 /// Play at 0 and Pause at 1, on the icons' grid of 20. In between, the two
-/// halves of the triangle are on their way to the two bars.
-pub(crate) fn play_mark(shape: Shape, at: f32, ink: Color) -> Shape {
-    const HALVES: [([[f32; 2]; 4], [f32; 2]); 2] = [
-        (
-            [[6.95, 3.75], [10.6, 6.27], [10.6, 13.73], [6.95, 16.25]],
-            [5.5, 8.7],
-        ),
-        (
-            [[10.6, 6.27], [16., 10.], [16., 10.], [10.6, 13.73]],
-            [11.3, 14.5],
-        ),
-    ];
+/// halves of the triangle are on their way to the two bars. They are one shape
+/// until they have gone two thirds of it.
+fn play_mark(shape: Shape, at: f32, ink: Color) -> Shape {
     let shape = shape.view_box(20., 20.);
     if at <= 0. {
         let whole = [[6.95, 3.75], [16., 10.], [6.95, 16.25]];
         return shape.fill(rounded(&whole, 0.75), ink);
     }
-    HALVES
-        .into_iter()
-        .fold(shape, |shape, (half, [left, right])| {
-            let bar = [[left, 3.8], [right, 3.8], [right, 16.2], [left, 16.2]];
-            let mix = |a: f32, b: f32| a + (b - a) * at;
-            let points: [[f32; 2]; 4] =
-                std::array::from_fn(|i| [mix(half[i][0], bar[i][0]), mix(half[i][1], bar[i][1])]);
-            shape.fill(rounded(&points, 0.75 * (1. - at)), ink)
-        })
+    let mix = |a: f32, b: f32, k: f32| a + (b - a) * k;
+    // The outer edge is one line over both halves the whole time.
+    let (x, y) = (mix(6.95, 5.5, at), mix(3.75, 3.8, at));
+    let slope = (mix(6.27, 3.8, at) - y) / (mix(10.6, 8.7, at) - x);
+    let edge = |to: f32| (y + slope * (to - x)).min(10.);
+    let apart = 1. - ((1. - at) / 0.35).min(1.);
+    let sides = [
+        (x, mix(10.6, 8.7, apart)),
+        (mix(10.6, 11.3, apart), mix(16., 14.5, at)),
+    ];
+    sides.into_iter().fold(shape, |shape, (left, right)| {
+        let (a, b) = (edge(left), edge(right));
+        let points = [[left, a], [right, b], [right, 20. - b], [left, 20. - a]];
+        shape.fill(rounded(&points, 0.75 * (1. - at)), ink)
+    })
 }
 
-/// The same where nothing moves it.
+/// Draws one of its layers, from 0 for Play to 1 for Pause.
+pub(crate) type Turns = Box<dyn Fn(f32, Shape) -> Shape>;
+
+/// For `play`, where nothing moves it.
 #[cfg(feature = "probe")]
-pub(crate) fn still_mark(playing: bool) -> impl FnOnce(Color) -> LiveShape {
-    move |ink| LiveShape::new(play_mark(Shape::new(), f32::from(playing), ink))
+pub(crate) fn still(playing: bool) -> impl Fn(Turns) -> LiveShape {
+    move |draw| LiveShape::new(draw(f32::from(playing), Shape::new()))
 }
 
 /// A convex shape, clockwise, this much larger all round and round at its
-/// corners.
+/// corners. One that is too small to be seen as round is a plain corner, or
+/// its points would leave a spur.
 fn rounded(points: &[[f32; 2]], by: f32) -> Vec<[f32; 2]> {
     const STEPS: usize = 6;
     let n = points.len();
@@ -176,6 +177,12 @@ fn rounded(points: &[[f32; 2]], by: f32) -> Vec<[f32; 2]> {
     for (i, [x, y]) in points.iter().enumerate() {
         let from = away(i + n - 1);
         let turn = (away(i) - from).rem_euclid(std::f32::consts::TAU);
+        if by < 0.3 {
+            let far = by / (turn * 0.5).cos();
+            let (sin, cos) = (from + turn * 0.5).sin_cos();
+            out.push([x + far * cos, y + far * sin]);
+            continue;
+        }
         for step in 0..=STEPS {
             let (sin, cos) = (from + turn * step as f32 / STEPS as f32).sin_cos();
             out.push([x + by * cos, y + by * sin]);
@@ -184,18 +191,16 @@ fn rounded(points: &[[f32; 2]], by: f32) -> Vec<[f32; 2]> {
     out
 }
 
-/// The one solid button of a view. Its icon and its shape follow what plays,
-/// and a second press turns them round halfway: while it plays, a square with
-/// round corners covers the circle.
+/// The one solid button of a view. Its icon and its corners follow what plays
+/// on one value, and a second press turns both round halfway.
 ///
-/// `mark` draws the icon in the ink it is given.
+/// `turns` keeps each layer at how far Play has turned into Pause.
 pub(crate) fn play(
     look: &Look,
     say: Say<'_>,
     side: f32,
     playing: bool,
-    still: bool,
-    mark: impl FnOnce(Color) -> LiveShape,
+    turns: impl Fn(Turns) -> LiveShape,
 ) -> El {
     let live = say.live();
     let ink = if live {
@@ -205,26 +210,34 @@ pub(crate) fn play(
     };
     let size = (side * 0.48).round();
     let at = (side - size) * 0.5;
-    let icon = canvas_live(&mark(ink))
+    let icon = turns(Box::new(move |k, shape| play_mark(shape, k, ink)));
+    let icon = canvas_live(&icon)
         .absolute(at, at)
         .size(size, size)
         .inert()
         .a11y_hidden();
     let corner = (side * 0.32).round();
-    let ground = |corner: f32| {
-        let base = el().absolute(0., 0.).size(side, side).radius(corner);
-        if live {
-            let hover = look.solid.mix(look.on_solid, 0.1);
-            base.fill(look.solid).group_fill(hover)
-        } else {
-            base.fill(look.tone)
-        }
+    let ground = |ink: Color| {
+        let shape = turns(Box::new(move |k, shape| {
+            let round = side * 0.5 + (corner - side * 0.5) * k;
+            let shape = shape.view_box(side, side);
+            shape.rounded_rect([0., 0., side, side], round, ink)
+        }));
+        canvas_live(&shape)
+            .absolute(0., 0.)
+            .size(side, side)
+            .inert()
+            .a11y_hidden()
     };
-    let square = ground(corner).opacity(f32::from(live && playing));
-    let square = if still {
-        square
+    let grounds = if live {
+        let hover = look.solid.mix(look.on_solid, 0.1);
+        let hover = ground(hover)
+            .group_opacity(0., 1.)
+            .group_motion(motion::HOVER, motion::HOVER);
+        vec![ground(look.solid), hover]
     } else {
-        motion::moves("play-shape", square.opacity_motion(motion::SLIDE))
+        let round = el().absolute(0., 0.).size(side, side).radius(side * 0.5);
+        vec![round.fill(look.tone)]
     };
     let mut base = target(look, say, false)
         .size(side, side)
@@ -234,8 +247,7 @@ pub(crate) fn play(
     } else if let Some(edge) = look.edge {
         base = base.border(1., edge);
     }
-    let base = base.child(ground(side * 0.5)).child(square).child(icon);
-    told(base, say)
+    told(base.children(grounds).child(icon), say)
 }
 
 /// A button with a word. A view has at most one that is solid. It keeps its

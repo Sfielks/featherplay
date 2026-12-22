@@ -1,12 +1,14 @@
 //! The bar's two lines: the place in the song, and the volume.
 
 use featherplay_controller::controller::Action;
+use featherplay_core::model::TrackId;
 use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, WakeKey, WheelEvent};
 
 use super::bar::Places;
 use super::volume;
 use super::words::Whys;
 use crate::State;
+use crate::ui::motion::{Trail, speed};
 use crate::ui::parts::slide::{self, Kind, Range, Shown, Slid, Slide};
 use crate::ui::parts::{Can, Glyph, Inks, Say};
 use crate::ui::size::Class;
@@ -58,8 +60,64 @@ fn next_step(ms: u64, end: u64, pixels: f32, speed: f32) -> f64 {
     (remaining.ceil() / 1000. / f64::from(speed.clamp(0.1, 4.))).max(MIN_STEP)
 }
 
+/// What the line is on its way for.
+#[derive(Default)]
+pub(super) struct Run {
+    song: Option<TrackId>,
+    held: bool,
+    lag: Trail,
+    omega: f32,
+}
+
+impl Run {
+    pub(super) fn moving(&self) -> bool {
+        self.lag.moving()
+    }
+}
+
+/// The line runs to where the next song is, and back from a drag that was
+/// given up.
+fn run(s: &mut State, tx: &Tx) {
+    let now = tx.clock();
+    let travels = super::visible(s) && !s.wheel.reduced.get();
+    let id = s.current().map(|t| &t.id);
+    let end = duration(s).unwrap_or(0);
+    let at = if end > 0 {
+        s.position_ms.min(end) as f32 / end as f32
+    } else {
+        0.
+    };
+    let c = &s.controls;
+    let held = c.seek.held();
+    let other = c.run.song.as_ref() != id;
+    let starts = travels && !held && (c.run.held || other && c.run.song.is_some());
+    let omega = if other { speed::MARK } else { speed::MOVE };
+    let from = c.seek.drawn();
+    let song = other.then(|| id.cloned());
+    let c = &mut s.controls;
+    if let Some(song) = song {
+        c.run.song = song;
+    }
+    c.run.held = held;
+    if starts {
+        let by = from - at - c.run.lag.value();
+        c.run.lag.push(by, now);
+        c.run.omega = omega;
+    } else if c.run.moving() {
+        let omega = c.run.omega;
+        c.run.lag.step(0., omega, now, travels && !held);
+    } else {
+        return;
+    }
+    c.seek.lags(c.run.lag.value());
+    if !held {
+        c.seek.set(at, &c.silences);
+    }
+}
+
 /// Between two seconds only the line moves on.
 pub(super) fn poll(s: &mut State, tx: &mut Tx) {
+    run(s, tx);
     let end = duration(s);
     let playing = s.player.as_deref().filter(|p| {
         p.playing && p.audible && !p.loading && super::visible(s) && !s.controls.seek.held()

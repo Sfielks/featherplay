@@ -349,11 +349,7 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.frame(0.);
-    let lit = |rt: &Runtime<State>| {
-        let all = rt.elements();
-        all.iter().any(|e| e.path.contains("/bar-light/"))
-    };
-    assert!(!lit(&rt));
+    assert!(crate::art::sleeve(&rt.state).is_none());
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while !crate::art::perf_ready(&rt.state) {
         assert!(std::time::Instant::now() < deadline, "missing cover");
@@ -362,7 +358,7 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     }
     rt.update(|s, _| s.update_theme());
     rt.frame(0.);
-    assert!(lit(&rt));
+    assert!(crate::art::sleeve(&rt.state).is_some());
     assert_eq!(rt.find("repeat"), Some((x, y)));
     assert!(sent(&mut actions).is_empty());
     rt.pointer_up(x, y);

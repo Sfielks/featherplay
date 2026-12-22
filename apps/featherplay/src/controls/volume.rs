@@ -9,7 +9,7 @@ mod tests;
 
 pub(super) use hand::{Popup, RESTS, button, escape, key, name, poll, pressed, said};
 use hand::{SLIDER, elsewhere, keeps_open};
-use rune::{Color, El, LineCap, Shape, col, el, row};
+use rune::{Color, El, LineCap, Shape, canvas_live, col, el, row};
 
 use super::bar::{Places, TOOL};
 use super::sliders;
@@ -108,10 +108,15 @@ pub(super) fn view(s: &State, p: &Places, at: [f32; 2], still: bool) -> Option<[
     Some([ground, around])
 }
 
-/// The speaker on the icons' grid of 20. `off` takes its waves away, the outer
-/// one first, and then its cross grows.
-pub(super) fn speaker(shape: Shape, loud: bool, off: f32, ink: Color) -> Shape {
+/// The speaker on the icons' grid of 20. Its inner wave comes over the first
+/// 30 of the level, the outer one from 35 to 75. `off` takes both away, the
+/// outer one first, and then its cross grows.
+fn speaker(shape: Shape, level: f32, off: f32, ink: Color) -> Shape {
     let left = |from: f32| 1. - ((off - from) / 0.35).clamp(0., 1.);
+    let comes = |from: f32, over: f32| {
+        let k = ((level - from) / over).clamp(0., 1.);
+        k * k * (3. - 2. * k)
+    };
     let line = |shape: Shape, path: &str, there: f32| {
         if there <= 0. {
             return shape;
@@ -120,8 +125,12 @@ pub(super) fn speaker(shape: Shape, loud: bool, off: f32, ink: Color) -> Shape {
     };
     let shape = shape.view_box(20., 20.);
     let shape = line(shape, "M3.5 8v4h2.7l3.6 3V5L6.2 8z", 1.);
-    let shape = line(shape, "M12.7 7.5a3.6 3.6 0 0 1 0 5", left(0.15));
-    let outer = left(0.) * f32::from(loud);
+    let shape = line(
+        shape,
+        "M12.7 7.5a3.6 3.6 0 0 1 0 5",
+        left(0.15) * comes(0., 0.3),
+    );
+    let outer = left(0.) * comes(0.35, 0.4);
     let shape = line(shape, "M14.9 5.3a6.7 6.7 0 0 1 0 9.4", outer);
     let arm = 2. * ((off - 0.5) / 0.5).clamp(0., 1.);
     if arm < 0.05 {
@@ -129,6 +138,24 @@ pub(super) fn speaker(shape: Shape, loud: bool, off: f32, ink: Color) -> Shape {
     }
     let (l, r, t, b) = (15. - arm, 15. + arm, 10. - arm, 10. + arm);
     line(shape, &format!("M{l} {t}L{r} {b}M{r} {t}L{l} {b}"), 1.)
+}
+
+/// The same in the bar, in the ink at rest and in the pointer's over it.
+pub(super) fn waves(s: &State, inks: [Color; 2], size: f32) -> El {
+    let [rest, over] = inks.map(|ink| {
+        let shape = s
+            .controls
+            .shape(move |m, shape| speaker(shape, m.level, m.off, ink));
+        canvas_live(&shape).absolute(0., 0.).size(size, size)
+    });
+    let over = over
+        .group_opacity(0., 1.)
+        .group_motion(motion::HOVER, motion::HOVER);
+    el().size(size, size)
+        .inert()
+        .a11y_hidden()
+        .child(rest)
+        .child(over)
 }
 
 /// The number alone, over More, while the volume changes in a narrow bar.

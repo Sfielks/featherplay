@@ -7,6 +7,7 @@ pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as pla
 mod light;
 mod more;
 mod now_playing;
+mod order;
 pub(crate) use now_playing::{release, transport_button};
 mod panels;
 #[cfg(all(test, feature = "probe"))]
@@ -26,7 +27,8 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{SleepState, SpeakersState, UiEvent};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
-use rune::{LiveShape, Shape};
+use rune::live::LiveValue;
+use rune::{Live, LiveShape, Shape};
 
 use crate::State;
 use crate::ui::motion::{self, Followers, Swell, Trail};
@@ -43,6 +45,11 @@ pub(crate) struct Controls {
     /// What follows the moves in the last view of the bar.
     followers: Followers<Moves>,
     light: light::Light,
+    /// Where the cover and Shuffle are along the bar, from the last view.
+    along: std::cell::Cell<[f32; 2]>,
+    order: order::Order,
+    /// The line on its way to another place.
+    run: sliders::Run,
     /// The song a drag on the seek line began in.
     scrub: Option<TrackId>,
     seek: Slide,
@@ -86,6 +93,9 @@ struct Moves {
     /// The capsule's size, and what it holds.
     volume: [f32; 2],
     off: f32,
+    /// The volume, as its waves show it.
+    level: f32,
+    order: order::Drawn,
 }
 
 impl Controls {
@@ -94,11 +104,17 @@ impl Controls {
             play: self.play.value(),
             volume: self.volume_popup.opening().at(),
             off: self.off.value(),
+            level: self.level.value(),
+            order: self.order.drawn(self.light.song()),
         }
     }
 
     fn shape(&self, draw: impl Fn(&Moves, Shape) -> Shape + 'static) -> LiveShape {
         self.followers.shape(&self.moves(), draw)
+    }
+
+    fn live<T: LiveValue>(&self, value: impl Fn(&Moves) -> T + 'static) -> Live<T> {
+        self.followers.live(&self.moves(), value)
     }
 }
 
@@ -132,7 +148,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
         .player
         .as_deref()
         .is_some_and(|p| p.current.is_some() && p.playing);
-    let turns = !s.wheel.reduced.get() && (flips || s.controls.play.moving());
+    let turns = visible(s) && (flips || s.controls.play.moving());
     s.controls
         .play
         .step(playing, motion::speed::MARK, tx.clock(), turns);
@@ -140,6 +156,9 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     words::poll(s, tx);
     sliders::poll(s, tx);
     let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx) | volume::poll(s, tx);
+    let shuffled = order::poll(s, tx);
+    let along = s.controls.along.get();
+    light::poll(s, tx, along, shuffled);
     let moves = s.controls.moves();
     if moves != was {
         s.controls.followers.at(&moves);
@@ -147,7 +166,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     let c = &s.controls;
     let volume =
         c.volume_popup.opening().moving() || c.level.moving() || c.off.moving() || c.taken.moving();
-    if c.play.moving() || volume {
+    let song = c.light.moving() || c.order.moving() || c.run.moving();
+    if c.play.moving() || volume || song {
         tx.wake_after(std::time::Duration::ZERO);
     }
     dirty

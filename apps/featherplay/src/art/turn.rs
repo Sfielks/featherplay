@@ -18,6 +18,8 @@ pub(super) struct Turn {
     mid: f64,
     end: f64,
     due: f64,
+    /// When the sound begins to change, and how long it does.
+    sound: [f64; 2],
     prefetch: Overlay,
     frame: Option<Frame>,
 }
@@ -54,6 +56,7 @@ pub(crate) fn begin_turn(s: &mut State, incoming: &Track, mid: f64, fade: Durati
         mid,
         end: start + span,
         due: start,
+        sound: [mid - fade.as_secs_f64() / 2., fade.as_secs_f64()],
         prefetch,
         frame: None,
     });
@@ -61,6 +64,14 @@ pub(crate) fn begin_turn(s: &mut State, incoming: &Track, mid: f64, fade: Durati
 
 pub(crate) fn next_turn(s: &State) -> Option<f64> {
     Some(s.art.turn.as_ref()?.due)
+}
+
+/// The cover of the song that comes, once it is there, with the time its sound
+/// takes: from when, and how long.
+pub(crate) fn turning(s: &State) -> Option<(Arc<str>, [f64; 2])> {
+    let turn = s.art.turn.as_ref()?;
+    s.art.entries.get(&turn.to)?.ready.as_ref()?;
+    Some((turn.to.clone(), turn.sound))
 }
 
 pub(super) fn frame(s: &State) -> Option<&Frame> {

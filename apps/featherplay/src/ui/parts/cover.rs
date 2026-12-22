@@ -57,36 +57,54 @@ fn sample(light: &Cells, u: f32, v: f32) -> [f32; 3] {
     })
 }
 
-fn paint(w: u32, h: u32, at: impl Fn(f32, f32) -> [f32; 3]) -> Pixels {
-    let mut bytes = Vec::with_capacity((w * h * 4) as usize);
-    for i in 0..w * h {
-        let (x, y) = (i % w, i / w);
-        let [l, a, b] = at(x as f32 / (w - 1) as f32, y as f32 / (h - 1) as f32);
+/// Each place of a picture this large, row by row.
+fn places((w, h): (usize, usize)) -> impl Iterator<Item = (f32, f32)> {
+    let along = |i: usize, of: usize| i as f32 / (of - 1) as f32;
+    (0..w * h).map(move |i| (along(i % w, w), along(i / w, h)))
+}
+
+/// Colours in OKLab as the bytes of a picture.
+pub(crate) fn bytes(field: impl ExactSizeIterator<Item = [f32; 3]>) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(field.len() * 4);
+    for [l, a, b] in field {
         let c = Color::from_oklab_mapped([l, a, b, 1.]).premul_srgb(1.);
         bytes.extend(c.map(|v| (v * 255.).round().clamp(0., 255.) as u8));
     }
-    Pixels::from_rgba(w, h, bytes)
+    bytes
 }
 
 /// The song's light over its whole room, to be laid behind it with `fade`.
+#[cfg(feature = "probe")]
 pub(crate) fn room(light: &Cells) -> Pixels {
-    paint(96, 96, |u, v| sample(light, u, v * 0.94))
+    let field: Vec<_> = places((96, 96))
+        .map(|(u, v)| sample(light, u, v * 0.94))
+        .collect();
+    Pixels::from_rgba(96, 96, bytes(field.into_iter()))
 }
 
 /// What the player bar is made of: the mean of the light at its foot, with the
 /// light itself over it at half strength, so that the card belongs to the room
 /// it floats in and still stands off from it.
-pub(crate) fn bar(light: &Cells, dark: bool) -> Pixels {
+pub(crate) fn bar_field(light: &Cells, dark: bool, size: (usize, usize)) -> Vec<[f32; 3]> {
     let (lift, chroma) = if dark { (-0.025, 1.) } else { (0.012, 1.05) };
     let near = |[l, a, b]: [f32; 3]| [(l + lift).min(0.99), a * chroma, b * chroma];
     let foot = &light[SIDE * (SIDE - 3)..];
     let tone = near(std::array::from_fn(|c| {
         foot.iter().map(|cell| cell[c]).sum::<f32>() / foot.len() as f32
     }));
-    paint(256, 16, |x, y| {
-        let lit = near(sample(light, x, 0.9 + 0.1 * y));
-        std::array::from_fn(|c| (tone[c] + lit[c]) * 0.5)
-    })
+    places(size)
+        .map(|(x, y)| {
+            let lit = near(sample(light, x, 0.9 + 0.1 * y));
+            std::array::from_fn(|c| (tone[c] + lit[c]) * 0.5)
+        })
+        .collect()
+}
+
+/// The same as a picture.
+#[cfg(feature = "probe")]
+pub(crate) fn bar(light: &Cells, dark: bool) -> Pixels {
+    let field = bar_field(light, dark, (256, 16));
+    Pixels::from_rgba(256, 16, bytes(field.into_iter()))
 }
 
 /// A light laid over what is below, soft at its left edge and its top.

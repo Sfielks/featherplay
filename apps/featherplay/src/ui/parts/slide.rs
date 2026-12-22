@@ -184,6 +184,8 @@ impl Paint {
 #[derive(Default)]
 pub(crate) struct Slide {
     at: Cell<f32>,
+    /// How far from there it is still drawn, on its way.
+    lag: Cell<f32>,
     /// Where it is while it is held. What it stands for changes on release.
     held: Option<f32>,
     /// How far from the knob's middle a hand took it.
@@ -250,6 +252,16 @@ impl Slide {
         self.held.is_some()
     }
 
+    /// Where it shows, which is not there yet while it runs.
+    pub(crate) fn drawn(&self) -> f32 {
+        self.held
+            .unwrap_or_else(|| (self.at.get() + self.lag.get()).clamp(0., 1.))
+    }
+
+    pub(crate) fn lags(&self, by: f32) {
+        self.lag.set(by);
+    }
+
     /// Where a press would go: the tip belongs there.
     pub(crate) fn pointer(&self) -> Option<f32> {
         self.held
@@ -302,7 +314,7 @@ impl Slide {
         let corner = thick * 0.5;
         let [left, right] = p.kind.insets();
         let long = p.width - left - right;
-        let x = self.at() * long;
+        let x = self.drawn() * long;
         if p.kind.upright() {
             // The hand has it where it is.
             let down = self.pose.get()[0] * f32::from(!self.held());

@@ -239,7 +239,7 @@ impl Palette {
 
 /// The speeds of the design, one for each kind of movement: a critically damped
 /// spring, this many a second. 99 % of the way takes 6.6 divided by it, so 83 ms
-/// at 80 and 415 at 16. Lines of lyrics have their own time.
+/// at 80 and 600 at 11. Lines of lyrics have their own time.
 #[allow(dead_code, reason = "the screens take them as they are rebuilt")]
 pub(crate) mod speed {
     /// A press, a pointer over something, ink that leaves.
@@ -472,6 +472,8 @@ pub(crate) struct Trail {
     speed: f32,
     to: f32,
     last: f64,
+    /// It was pushed, and no frame has moved it yet.
+    fresh: bool,
 }
 
 impl Trail {
@@ -483,10 +485,16 @@ impl Trail {
         self.value != self.to
     }
 
+    /// Be this much further from where it goes, and come from there.
+    pub fn push(&mut self, by: f32, now: f64) {
+        self.value += by;
+        (self.last, self.fresh) = (now, true);
+    }
+
     /// Go towards `to` this many a second, or be there at once.
     pub fn step(&mut self, to: f32, omega: f32, now: f64, travel: bool) {
         let rested = !self.moving();
-        let dt = now - self.last;
+        let mut dt = now - self.last;
         (self.to, self.last) = (to, now);
         if !travel {
             (self.value, self.speed) = (to, 0.);
@@ -495,6 +503,9 @@ impl Trail {
         // The time it lay still is no part of the way.
         if rested || dt <= 0. {
             return;
+        }
+        if std::mem::take(&mut self.fresh) {
+            dt = dt.min(FIRST);
         }
         let spring = Spring::from_omega_zeta(omega, 1.);
         (self.value, self.speed) = spring.sample(self.value, self.speed, to, dt as f32);

@@ -173,7 +173,7 @@ impl Song {
             tx.wake_at_key(COLOURS, due);
             return false;
         }
-        let ground = Ground::new(art::playing_cells(s, false).as_ref(), &s.theme, &s.look);
+        let ground = Ground::new(art::playing_cells(s).as_ref(), &s.theme, &s.look);
         s.song.inks = Some(inks(&ground, &s.theme, &s.look));
         s.song.bar = (!plain).then(|| ground.raised(s.theme.dark));
         s.song.place = Some(if plain {

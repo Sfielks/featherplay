@@ -8,11 +8,11 @@ use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{Color, Cx, El, Live, Shadow, Tx, canvas_live, el, text};
+use rune::{Color, Cx, El, Live, Shadow, Tx, el, text};
 
 use super::panels::{self, Panel};
 use super::words::{self, Whys};
-use super::{artists, light, more, next_repeat, sliders, visualizer, volume};
+use super::{artists, light, more, next_repeat, order, sliders, visualizer, volume};
 use crate::ui::parts::button::{self, On, PLAY, Spot};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
 use crate::ui::size::{BAR_MOST, BAR_STANDS, Class};
@@ -105,6 +105,18 @@ impl Places {
         } else {
             (self.width * 0.5, 31.)
         }
+    }
+
+    /// The middles of the cover and of what turns Shuffle on, as shares of the
+    /// width. The song's colour and Shuffle's wave begin there.
+    fn along(&self) -> [f32; 2] {
+        let (side, inset) = self.cover();
+        let shuffle = if self.narrow() {
+            self.more() + TOOL.0 * 0.5
+        } else {
+            self.play().0 - 92.
+        };
+        [inset + side * 0.5, shuffle].map(|x| x / self.width)
     }
 
     /// The cover's side, and its distance from the bar's edges.
@@ -247,8 +259,18 @@ impl Tools<'_> {
         on: On,
         act: impl Fn(&mut State, &mut Tx) + 'static,
     ) -> El {
-        let top = at.1 - TOOL.1 * 0.5;
         let base = button::round(&self.s.look, self.inks, spot, say, glyph, on);
+        self.place(base, at, say, act)
+    }
+
+    fn place(
+        &self,
+        base: El,
+        at: (f32, f32),
+        say: Say<'_>,
+        act: impl Fn(&mut State, &mut Tx) + 'static,
+    ) -> El {
+        let top = at.1 - TOOL.1 * 0.5;
         let base = lid(self.s, say.key, base, top).absolute(at.0, top);
         if say.can == Can::Yes {
             base.on_press(act)
@@ -258,7 +280,7 @@ impl Tools<'_> {
     }
 }
 
-fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
+fn transport(b: &Tools<'_>, p: &Places, whys: &Whys) -> Vec<El> {
     let s = b.s;
     let player = s.player.as_deref().filter(|p| p.current.is_some());
     let (play_x, y) = p.play();
@@ -273,12 +295,10 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
         let on = player.is_some_and(|p| p.shuffle);
         let name = s.tr(if on { "Shuffle on" } else { "Shuffle off" });
         let say = Say::new("shuffle", &name).hint("Ctrl S").can(whys.order());
-        let on_as = if on { On::Tone } else { On::Off };
-        out.push(
-            b.round(Spot::Order, at, say, Glyph::Shuffle, on_as, move |s, _| {
-                s.send(Action::SetShuffle(!on));
-            }),
-        );
+        let base = order::button(s, b.inks, say, on, Glyph::Shuffle);
+        out.push(b.place(base, at, say, move |s, _| {
+            s.send(Action::SetShuffle(!on));
+        }));
     }
     if let Some(at) = previous {
         let name = s.tr("Previous");
@@ -300,9 +320,8 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
         let space = s.tr("Space");
         let say = Say::new("play", &name).hint(&space).can(whys.song());
         let top = y - side * 0.5;
-        let play = button::play(&s.look, say, side, playing, still, |ink| {
-            s.controls
-                .shape(move |m, shape| button::play_mark(shape, m.play, ink))
+        let play = button::play(&s.look, say, side, playing, |draw| {
+            s.controls.shape(move |m, shape| draw(m.play, shape))
         });
         let play = lid(s, "play", play, top).absolute(play_x - side * 0.5, top);
         out.push(if player.is_some() {
@@ -329,12 +348,9 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
         };
         let name = s.tr(name);
         let say = Say::new("repeat", &name).hint("Ctrl R").can(whys.order());
-        let on = if mode == RepeatMode::Off {
-            On::Off
-        } else {
-            On::Tone
-        };
-        out.push(b.round(Spot::Order, at, say, glyph, on, move |s, _| {
+        let on = mode != RepeatMode::Off;
+        let base = order::button(s, b.inks, say, on, glyph);
+        out.push(b.place(base, at, say, move |s, _| {
             s.send(Action::SetRepeat(next_repeat(mode)));
         }));
     }
@@ -353,7 +369,7 @@ fn tools(
     let s = b.s;
     let mut out = Vec::new();
     if let Some(x) = p.volume() {
-        let (name, glyph) = sliders::mute_label(s);
+        let (name, _) = sliders::mute_label(s);
         let say = Say::new("mute", &name);
         let mut inks = b.inks;
         if capsule.is_some() {
@@ -368,17 +384,9 @@ fn tools(
             Some([left, top]) => (Spot::Foot, (left, top + volume::SIZE.1 - volume::SIZE.0)),
             None => (Spot::Bar, (x, p.middle - TOOL.1 * 0.5)),
         };
-        let base = if capsule.is_some() {
-            let loud = sliders::shows(s).0 >= 0.5;
-            button::marked(&s.look, inks, spot, say, On::Never, |size, ink| {
-                let mark = s
-                    .controls
-                    .shape(move |m, shape| volume::speaker(shape, loud, m.off, ink));
-                canvas_live(&mark).size(size, size).inert().a11y_hidden()
-            })
-        } else {
-            button::round(&s.look, inks, spot, say, glyph, On::Never)
-        };
+        let base = button::marked(&s.look, inks, spot, say, On::Never, |size, ink| {
+            volume::waves(s, [ink, inks.ink], size)
+        });
         let button = volume::button(s, base.absolute(at.0, at.1));
         // The slider is next to it for the keyboard too.
         let (ground, slider) = capsule.map(|[a, b]| (a, b)).unzip();
@@ -469,16 +477,16 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
 
 /// A record that looks out behind its sleeve while it plays. Remove this and
 /// its one call to be without it.
-fn disc(s: &State, track: &Track, side: f32, out: f32, still: bool) -> Option<El> {
+fn disc(s: &State, track: &Track, side: f32) -> Option<El> {
     if track.video_type == VideoType::Episode
         || s.look.edge.is_some()
         || crate::art::sleeve(s).is_none()
     {
         return None;
     }
-    let playing = s.player.as_deref().is_some_and(|p| p.playing);
     let round = side * 0.95;
     let inset = (side - round) * 0.5;
+    let out = s.controls.live(|m| [7. * m.play, 0.]);
     let disc = el()
         .key("bar-disc")
         .absolute(inset, inset)
@@ -488,17 +496,12 @@ fn disc(s: &State, track: &Track, side: f32, out: f32, still: bool) -> Option<El
         .border(1., Color::WHITE.alpha(0.24))
         .inert()
         .a11y_hidden()
-        .offset(if playing { out } else { 0. }, 0.);
-    Some(if still {
-        disc
-    } else {
-        let slide = rune::Curve::tween(0.42, motion::EASE_OUT);
-        motion::moves("disc", disc.offset_motion(slide))
-    })
+        .live_offset(&out);
+    Some(disc)
 }
 
 /// One target from the cover to the end of the name.
-fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool, lit: Option<&Lit>) -> El {
+fn song(b: &Tools<'_>, p: &Places, under: Option<El>, lit: Option<&Lit>) -> El {
     let s = b.s;
     let look = &s.look;
     let (side, cover) = p.cover();
@@ -622,7 +625,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool, lit: Option<&
             )
         }
         None => {
-            let disc = disc(s, track, side, if p.narrow() { 7. } else { 10. }, still);
+            let disc = disc(s, track, side);
             let arrow = if up { Glyph::Down } else { Glyph::Up };
             let place = || el().absolute(cover, cover).size(side, side);
             base.children(disc.map(|d| place().inert().child(d)))
@@ -771,11 +774,12 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let whys = Whys::new(s);
     let told = words::view(s, inks, &p);
     s.controls.followers.clear();
+    s.controls.along.set(p.along());
     let seek_y = if p.narrow() { 57. } else { 48. };
     // In the order the eye reads, which is the one the keyboard goes in.
     let mut bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
         .children(visualizer::view(s, cx, &p))
-        .child(song(&b, &p, told.song, still, lit.as_ref()))
+        .child(song(&b, &p, told.song, lit.as_ref()))
         .children(heart(&b, &p, &whys).map(|heart| {
             let out = lit.as_ref().and_then(|lit| lit.place.as_ref());
             match out {
@@ -783,7 +787,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
                 None => heart,
             }
         }))
-        .children(transport(&b, &p, &whys, still))
+        .children(transport(&b, &p, &whys))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
         .children(told.under)
         .children(tools(
