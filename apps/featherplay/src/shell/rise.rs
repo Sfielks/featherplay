@@ -1,17 +1,26 @@
 //! Page entry moves only the content. The header, scroll geometry and
 //! player bar remain fixed. A live translation also moves hit testing
 //! without asking the catalog to rebuild on each animation frame.
+use std::{cell::Cell, rc::Rc, time::Duration};
+
 use rune::{Live, Tx};
 
 use crate::{Page, State, menus, ui::motion::Motion};
 
 const DISTANCE: f32 = 8.;
+/// Rune does not report a release the system swallows, as it may after a
+/// window drag. The page must not stay short of its place for that.
+const LONGEST_HOLD: f64 = 1.;
 
 pub(crate) struct Rise {
     pub(super) translation: Live<[f32; 2]>,
     pending: bool,
     /// Open while the page is in its place.
     arrival: Motion,
+    /// Whether a mouse button is down, from the window's pointer events.
+    pub(crate) button: Rc<Cell<bool>>,
+    /// When the page stopped for it.
+    held: Option<f64>,
 }
 
 impl Default for Rise {
@@ -22,6 +31,8 @@ impl Default for Rise {
             translation: Live::new([0.; 2]),
             pending: false,
             arrival,
+            button: Rc::default(),
+            held: None,
         }
     }
 }
@@ -60,12 +71,26 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) {
     let rise = &mut s.rise;
     if std::mem::take(&mut rise.pending) {
         rise.arrival.jump(false);
+        rise.held = None;
+    }
+    // Wait out a held button. A row must not leave from under the pointer
+    // between the press and its release.
+    if rise.button.get() {
+        let now = tx.clock();
+        let left = LONGEST_HOLD - (now - *rise.held.get_or_insert(now));
+        if left > 0. {
+            rise.arrival.hold();
+            tx.wake_after(Duration::from_secs_f64(left));
+            return;
+        }
+    } else {
+        rise.held = None;
     }
     rise.arrival.step(true, (&*tx).into());
     rise.translation
         .set([0., DISTANCE * (1. - rise.arrival.value())]);
     if rise.arrival.moving() {
-        tx.wake_after(std::time::Duration::ZERO);
+        tx.wake_after(Duration::ZERO);
     }
 }
 
@@ -98,5 +123,53 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     rt.click("library");
     assert_eq!(rt.state.page, Page::Library);
     assert_eq!(y(&rt), top);
+    assert!(!rt.state.rise.arrival.moving());
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_page_waits_for_a_held_button_and_goes_on_from_there() {
+    use rune::{Env, Runtime, tooling::HeadlessScopeGuard};
+    let _scope = HeadlessScopeGuard::enter();
+    let state = crate::probe::start("library", true).unwrap();
+    let mut rt = crate::shell::app(state).headless_runtime((1280., 800.), Env::new(true, 1.));
+    let y = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0[1];
+    let steps = |rt: &mut Runtime<State>, n: usize| {
+        for _ in 0..n {
+            rt.frame(1. / 60.);
+        }
+    };
+    rt.frame(0.);
+    let first = y(&rt);
+    steps(&mut rt, 5);
+    let (px, py) = rt.find("library-albums").unwrap();
+    rt.pointer_down(px, py);
+    let held = y(&rt);
+    assert!(held < first && held > first - DISTANCE + 1., "{held}");
+    steps(&mut rt, 20);
+    assert_eq!(y(&rt), held);
+    // Away from the button, so the release changes nothing else.
+    rt.pointer_move(px, py + 300.);
+    rt.pointer_up(px, py + 300.);
+    rt.frame(0.2);
+    assert!(
+        (y(&rt) - held).abs() < 1.,
+        "jumped from {held} to {}",
+        y(&rt)
+    );
+    steps(&mut rt, 30);
+    assert_eq!(y(&rt), first - DISTANCE);
+
+    // A release the window never hears about.
+    rt.state.rise.enter(Page::Home, Page::Library);
+    rt.update(|_, _| ());
+    steps(&mut rt, 5);
+    rt.pointer_down(px, py);
+    let held = y(&rt);
+    assert!(held > first - DISTANCE + 1., "{held}");
+    steps(&mut rt, 50);
+    assert_eq!(y(&rt), held);
+    steps(&mut rt, 45);
+    assert_eq!(y(&rt), first - DISTANCE);
     assert!(!rt.state.rise.arrival.moving());
 }

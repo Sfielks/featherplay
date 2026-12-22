@@ -309,6 +309,12 @@ impl Motion {
         }
     }
 
+    /// Stay where it was last drawn. The next step goes on from there, at the
+    /// same speed, however long that takes.
+    pub fn hold(&mut self) {
+        self.last = f64::INFINITY;
+    }
+
     /// Travel, or arrive at once when nothing may move.
     pub fn follow(&mut self, open: bool, tick: Tick, travel: bool) {
         if travel {

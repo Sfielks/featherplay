@@ -18,6 +18,7 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
     let middle = state.wheel.middle.pointer.clone();
     let pressed = state.wheel.pressed.clone();
     let anchor = state.wheel.anchor.clone();
+    let button = state.rise.button.clone();
     let wake = state.wake();
     let bar_top = state.wheel.bar_top.clone();
     app.with_state(state)
@@ -28,6 +29,12 @@ pub(crate) fn configure(app: App<State>, state: State) -> App<State> {
             let pos = event.pos();
             if middle.observe(event.kind(), pos) {
                 wake();
+            }
+            match event.kind() {
+                WindowPointerKind::Down => button.set(true),
+                // A page that waited for this goes on rising.
+                WindowPointerKind::Up if button.replace(false) => wake(),
+                _ => {}
             }
             let held = anchor.get();
             match event.kind() {
