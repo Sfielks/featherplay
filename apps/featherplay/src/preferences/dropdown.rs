@@ -102,9 +102,10 @@ impl Form<'_> {
                     }
                 }));
             }
+            let list = crate::frosted::Surface::Popover.apply(s, list);
             button = button.portal(
                 "home-popup",
-                crate::frosted::Surface::Popover.apply(s, list),
+                crate::ui::motion::menu(list, s.wheel.reduced.get()),
             );
         }
         self.push_field(name, button, stack);

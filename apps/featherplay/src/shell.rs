@@ -478,7 +478,7 @@ fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<E
     }
     let note = lyrics::note(s).map(|text| {
         let width = (right_edge - 12.).clamp(120., 320.);
-        let mut note = col()
+        let note = col()
             .key("lyrics-note")
             .absolute(right_edge - width, chrome::HEIGHT + 2.)
             .w(width)
@@ -488,13 +488,7 @@ fn now_header(s: &State, width: f32, (left, right): (f32, f32)) -> (El, Option<E
             .border(1., t.border)
             .shadow(4., 8., Color::BLACK.alpha(0.25))
             .child(body(t, &s.tr(text)).wrap());
-        if !s.wheel.reduced.get() {
-            note = note
-                .transition(rune::Transition::offset(0., -4.).combined(rune::Transition::opacity()))
-                .transition_motion(ui::motion::FAST, ui::motion::FAST)
-                .enter_in_instant();
-        }
-        note
+        ui::motion::header_note(note, s.wheel.reduced.get())
     });
     (bar, note)
 }
@@ -571,6 +565,10 @@ fn close_dialog(s: &State, width: f32) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    ui::motion::still(window(s, cx))
+}
+
+fn window(s: &State, cx: &mut Cx<State>) -> El {
     let background = crate::appearance::view(s, cx);
     crate::frosted::begin(s, cx, background);
     s.wheel.reduced.set(cx.is_reduced_motion());
@@ -812,7 +810,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 )
                 .on_press(State::dismiss_notice),
             );
-        root = root.child(crate::frosted::Surface::Toast.apply(s, toast));
+        let toast = crate::frosted::Surface::Toast.apply(s, toast);
+        root = root.child(ui::motion::note(toast, s.wheel.reduced.get()));
     }
     if !immersive
         && !stage.open
@@ -821,7 +820,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     {
         root = root.child(suggestions.absolute(header.field, chrome::HEIGHT + 2.));
     } else {
-        root = root.children(preferences::recovery::overlay(s, width, height));
+        let notice = preferences::recovery::overlay(s, width, height);
+        root = root.children(notice.map(|n| ui::motion::note(n, s.wheel.reduced.get())));
     }
     root = root.child(
         el().key("popup-host")
@@ -850,22 +850,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         if !popup {
             layer = layer.fill(Color::srgb(0).alpha(0.48));
         }
-        root = root.child(
-            layer.hit().on_press(dismiss).child(
-                dialog
-                    .modal(true, move |s: &mut State| {
-                        if popup {
-                            // Keep the modal mounted until Rune has finished
-                            // routing this wheel turn, including any repost.
-                            s.post().send(dismiss);
-                        } else {
-                            dismiss(s);
-                        }
-                    })
-                    .modal_wheel_outside(popup)
-                    .hit(),
-            ),
+        let layer = layer.hit().on_press(dismiss).child(
+            dialog
+                .modal(true, move |s: &mut State| {
+                    if popup {
+                        // Keep the modal mounted until Rune has finished
+                        // routing this wheel turn, including any repost.
+                        s.post().send(dismiss);
+                    } else {
+                        dismiss(s);
+                    }
+                })
+                .modal_wheel_outside(popup)
+                .hit(),
         );
+        root = root.child(ui::motion::dialog(layer, s.wheel.reduced.get()));
     }
     crate::wheel::anchor::root(root.children(chrome::buttons(s, cx)), s, width)
 }

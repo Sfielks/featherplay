@@ -153,7 +153,8 @@ fn menu(s: &State, charts: &Charts, current: usize) -> El {
         .focus_return(ANCHOR)
         .hit()
         .child(list);
-    crate::frosted::Surface::Popover.apply(s, panel)
+    let panel = crate::frosted::Surface::Popover.apply(s, panel);
+    crate::ui::motion::menu(panel, s.wheel.reduced.get())
 }
 
 #[cfg(test)]

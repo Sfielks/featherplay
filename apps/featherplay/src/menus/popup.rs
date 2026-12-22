@@ -1,5 +1,5 @@
 //! Anchored menus share motion, scrolling, focus and placement above the player.
-use rune::{Color, Curve, Edge, El, KeyEvent, PointerPress, Transition, Tx, col, el, row};
+use rune::{Color, Edge, El, KeyEvent, PointerPress, Transition, Tx, col, el, row};
 
 use crate::ui::{Icon, body, hit, meta, motion, muted, scroll, title};
 use crate::{State, chrome, frosted};
@@ -141,18 +141,7 @@ pub(super) fn panel(
     let y = if up { y - height } else { y + h };
     // Keep layout and the hit targets at full size while the mask opens
     // from the resolved edge. Only the contents travel six points.
-    let unfold = |node: El, effect: Transition| {
-        if s.wheel.reduced.get() {
-            node.transition(Transition::none())
-        } else {
-            node.transition(effect.fade_last(0.01))
-                .transition_motion(
-                    Curve::tween(0.16, motion::EASE_OUT),
-                    Curve::tween(0.14, motion::DRAWER),
-                )
-                .enter_in_instant()
-        }
-    };
+    let unfold = |node, effect| motion::unfold(node, effect, s.wheel.reduced.get());
     let contents = col()
         .w_full()
         .h_full()

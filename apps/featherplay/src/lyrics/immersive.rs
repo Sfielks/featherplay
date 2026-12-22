@@ -175,7 +175,8 @@ pub(super) fn menu(s: &State) -> El {
         }
         panel = panel.child(item.on_press(move |s: &mut State, tx: &mut Tx| choose(s, key, tx)));
     }
-    crate::frosted::Surface::Popover.apply(s, panel)
+    let panel = crate::frosted::Surface::Popover.apply(s, panel);
+    crate::ui::motion::menu(panel, s.wheel.reduced.get())
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]

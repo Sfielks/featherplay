@@ -559,7 +559,8 @@ fn toggle(s: &State, room: f32) -> El {
         };
         let opacity = if shown { 1. } else { 0. };
         let hidden = moving && !shown;
-        button = button.child(
+        button = button.child(motion::moves(
+            "play",
             icon.element(18., t.on_solid)
                 .absolute(x, 11.)
                 .motion(motion::MORPH)
@@ -567,9 +568,10 @@ fn toggle(s: &State, room: f32) -> El {
                 .opacity_motion(fade)
                 .scale(if hidden { 0.6 } else { 1. })
                 .icon_rotation(if hidden { turn } else { 0. }),
-        );
+        ));
         if full {
-            button = button.child(
+            button = button.child(motion::moves(
+                "play",
                 row()
                     .absolute(x + 26., 0.)
                     .h(40.)
@@ -577,7 +579,7 @@ fn toggle(s: &State, room: f32) -> El {
                     .opacity(opacity)
                     .opacity_motion(fade)
                     .child(line(text, 14., 600., t.on_solid)),
-            );
+            ));
         }
     }
     button

@@ -282,7 +282,7 @@ fn overlay(strip: &Strip, cx: &mut Cx<Strip>) -> El {
         turn: moving.then_some(strip.turn),
         opening: strip.opening,
     };
-    panel(
+    let panel = panel(
         &strip.theme,
         words,
         f.size,
@@ -293,5 +293,6 @@ fn overlay(strip: &Strip, cx: &mut Cx<Strip>) -> El {
         },
         |strip, inside| strip.hovering = inside,
     )
-    .on_screen_layout_handler(LayoutHandler::new(place::moved))
+    .on_screen_layout_handler(LayoutHandler::new(place::moved));
+    crate::ui::motion::still(panel)
 }

@@ -142,7 +142,8 @@ pub(super) fn popup(s: &State, panel: Panel) -> El {
                 ),
         )
         .child(scroll("bar-popup-content").gap(6.).child(content));
-    crate::frosted::Surface::Popover.apply(s, popup)
+    let popup = crate::frosted::Surface::Popover.apply(s, popup);
+    crate::ui::motion::menu(popup, s.wheel.reduced.get())
 }
 
 pub(super) fn speed_label(value: u8) -> String {

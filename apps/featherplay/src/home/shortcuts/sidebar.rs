@@ -206,7 +206,7 @@ pub(crate) fn sidebar(s: &State, width: f32, opacity: f32, shared_scroll: bool) 
     }
     if let Some(menu) = context_menu(s) {
         let menu = crate::frosted::Surface::Popover.apply(s, menu);
-        group = group.portal("home-popup", menu);
+        group = group.portal("home-popup", ui::motion::menu(menu, s.wheel.reduced.get()));
     }
     group.child(list)
 }

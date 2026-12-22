@@ -325,6 +325,8 @@ mod interactions;
 mod motion;
 #[cfg(test)]
 mod radio_art;
+#[cfg(test)]
+mod switches;
 
 #[test]
 fn desktop_flags_never_reach_the_offline_runtime() {

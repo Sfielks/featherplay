@@ -255,6 +255,13 @@ cargo nextest run -p featherplay --features probe --run-ignored only -E 'test(/^
 Set `FEATHERPLAY_TEST_SHOTS` to an existing folder to keep the frames that matter
 of each journey and a list of what every frame drew.
 
+Rune fades whatever a commit adds or removes and springs whatever it moves. featherplay
+turns that off once per window, with `motion::still` in `apps/featherplay/src/ui/motion.rs`.
+To animate something, give it one of the named transitions in that file or add one, and
+wrap the element after its children are in place. `probe::switches` goes between every
+pair of main views and opens the menus, dialogs and notes. It fails when an old view
+stays in the tree, or when an element could move without a name.
+
 ### Linux tests
 
 CI runs on Ubuntu x86_64 and aarch64. Install the [Linux packages](#linux) above and

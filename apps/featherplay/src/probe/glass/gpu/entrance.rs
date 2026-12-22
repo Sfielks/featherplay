@@ -24,7 +24,7 @@ const FRAMES: usize = 26;
 enum Way {
     Click,
     Keyboard,
-    /// Without Rune's own fades, so nothing covers the view.
+    /// Without any fade of Rune's, so nothing covers the view.
     Uncovered,
 }
 
@@ -268,7 +268,7 @@ fn a_cut_is_not_seen_as_an_entrance() {
     assert_eq!(cut.strength(), 0., "{}", cut.report());
 }
 
-/// The same animation as in the ignored tests below, with nothing over it.
+/// The same animation as in the tests below, in a commit that never fades.
 #[test]
 fn now_playing_opened_without_fades_is_seen_to_enter() {
     check("uncovered", Way::Uncovered, 0.);
@@ -284,13 +284,11 @@ fn reduced_motion_opens_now_playing_without_travel() {
 }
 
 #[test]
-#[ignore = "known fault: the fades hide the entrance of Now Playing"]
 fn now_playing_opened_by_a_click_is_seen_to_enter() {
     check("click", Way::Click, 0.);
 }
 
 #[test]
-#[ignore = "known fault: the fades hide the entrance of Now Playing"]
 fn now_playing_opened_from_the_keyboard_is_seen_to_enter() {
     check("keyboard", Way::Keyboard, 0.);
 }

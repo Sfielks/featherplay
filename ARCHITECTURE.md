@@ -53,6 +53,7 @@ Under `apps/featherplay/src/`, start with these modules.
 - `controls.rs` owns the player controls and Now playing. `lyrics.rs` coordinates lyrics
   across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   `ui.rs` and `ui/` supply the shared controls, fonts, icons and colours.
+  `ui/motion.rs` turns off the fades Rune adds by default and names the few that stay.
 - `launch.rs` attaches native integrations, the mini player and desktop lyrics once Rune
   supplies a window handle. A Wayland window recreated after hiding gets a fresh handle.
   `desktop/live.rs` connects the window to the tray, media controls, hotkeys and session

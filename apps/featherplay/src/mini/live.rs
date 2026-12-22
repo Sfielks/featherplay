@@ -10,7 +10,10 @@ use rune::{
 use super::{
     COMPACT, Command, Follow, Frame, Seek, Stage, Target, close, cover, is_open, panel_key,
 };
-use crate::{Post, State, art, ui::Theme};
+use crate::{
+    Post, State, art,
+    ui::{Theme, motion},
+};
 
 #[cfg(windows)]
 mod taskbar;
@@ -92,10 +95,12 @@ fn overlay(panel: &Panel, cx: &mut Cx<Panel>) -> El {
         .as_ref()
         .map(|pixels| cover::tile(pixels, frame.cover_size(), moving));
     // The host can keep a hidden tree. Replay the entrance only on a fresh opening.
-    frame
-        .render::<Panel>(frame.size().0, cover, &panel.seek, moving)
-        .fill(crate::frosted::popup(cx, &frame.theme, frame.theme.panel))
-        .key(format!("mini-player-{}", shown.opening))
+    motion::still(
+        frame
+            .render::<Panel>(frame.size().0, cover, &panel.seek, moving)
+            .fill(crate::frosted::popup(cx, &frame.theme, frame.theme.panel))
+            .key(format!("mini-player-{}", shown.opening)),
+    )
 }
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {

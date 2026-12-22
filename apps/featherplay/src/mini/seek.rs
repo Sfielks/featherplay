@@ -69,9 +69,12 @@ impl Frame {
             let tip_width = clock_width + 12.;
             let tip_x = (pointer - tip_width / 2.).clamp(0., (width - tip_width).max(0.));
             let tip = clock(seek_time(pointer, width, end));
-            let hover = stripe(t, width, fill, 6.)
-                .opacity(active)
-                .opacity_motion(motion::HOVER);
+            let hover = motion::moves(
+                "seek",
+                stripe(t, width, fill, 6.)
+                    .opacity(active)
+                    .opacity_motion(motion::HOVER),
+            );
             rail = rail
                 .key("mini-seek")
                 .role("slider")
@@ -82,7 +85,8 @@ impl Frame {
                 .range_step(1.)
                 .a11y_value(elapsed.as_str())
                 .child(hover)
-                .child(
+                .child(motion::moves(
+                    "seek",
                     el().absolute(fill - 7., 1.)
                         .size(14., 14.)
                         .radius(7.)
@@ -92,8 +96,9 @@ impl Frame {
                         .scale(0.5 + 0.5 * active)
                         .scale_motion(motion::FAST)
                         .a11y_hidden(),
-                )
-                .child(
+                ))
+                .child(motion::moves(
+                    "seek",
                     el().absolute(tip_x, -27.)
                         .size(tip_width, 24.)
                         .center()
@@ -104,7 +109,7 @@ impl Frame {
                         .opacity_motion(motion::FAST)
                         .child(title(t, &tip, 12.))
                         .a11y_hidden(),
-                )
+                ))
                 .on_pointer_move_local(|model: &mut T, event, tx| {
                     if event.pressing {
                         return;

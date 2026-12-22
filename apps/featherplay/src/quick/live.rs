@@ -63,7 +63,7 @@ impl Target for Panel {
 fn render(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     cx.zoom(panel.zoom);
     let frame = &panel.frame;
-    view::render::<Panel>(
+    let panel = view::render::<Panel>(
         &panel.input,
         &frame.theme,
         &frame.playing,
@@ -90,7 +90,8 @@ fn render(panel: &Panel, cx: &mut Cx<Panel>) -> El {
             }
         },
     )
-    .fill(crate::frosted::popup(cx, &frame.theme, frame.theme.panel))
+    .fill(crate::frosted::popup(cx, &frame.theme, frame.theme.panel));
+    crate::ui::motion::still(panel)
 }
 
 pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {

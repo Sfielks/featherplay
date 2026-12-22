@@ -233,7 +233,6 @@ impl Frame {
                 .key("now-field")
                 .absolute(0., 0.)
                 .size(w, h)
-                .instant_changes()
                 .fill(s.theme.bg)
                 .layer_opacity(opacity);
             if !s.theme.high_contrast {
@@ -371,7 +370,6 @@ impl Frame {
         };
         let mut panel = col()
             .key("queue-panel")
-            .instant_changes()
             .absolute(x, card_top * k)
             .size(width - INSET * k, h - (h - card_bottom + card_top) * k)
             .fill(if k > 0. && s.frosted.get().is_some() {
@@ -439,7 +437,6 @@ impl Frame {
         let y = bar_top - (height + 8.) * sheet.value;
         let mut overlay = col()
             .key("queue-overlay")
-            .instant_changes()
             .absolute(0., 0.)
             .size(w, bar_top)
             .clip_rounded(0.);

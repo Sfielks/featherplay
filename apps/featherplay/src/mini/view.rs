@@ -1,7 +1,5 @@
 use featherplay_core::{i18n, model::LikeStatus, text::plain};
-use rune::{
-    Beat, Curve, Easing, El, Family, LoopSpec, Sequence, TextStyle, Transition, col, el, row, text,
-};
+use rune::{Beat, Curve, Easing, El, Family, LoopSpec, Sequence, TextStyle, col, el, row, text};
 
 use super::{Command, Frame, Seek, Stage, Target, panel_key};
 use crate::controls::transport_button;
@@ -371,18 +369,17 @@ impl Stage {
     }
 
     fn content<T: Target>(&self, t: &Theme, moving: bool, track: &str) -> El {
-        let fade = motion::fade(Curve::tween(
-            if moving { 0.2 } else { 0.12 },
-            motion::EASE_OUT,
-        ));
+        let fade = Curve::tween(if moving { 0.2 } else { 0.12 }, motion::EASE_OUT);
+        motion::crossfade(self.page::<T>(t, moving, track), fade)
+    }
+
+    fn page<T: Target>(&self, t: &Theme, moving: bool, track: &str) -> El {
         let stage = col()
             .key(format!("mini-content-{}-{track}", self.presentation().0))
             .w_full()
             .grow(1.)
             .min_h(0.)
-            .gap(6.)
-            .transition(Transition::opacity())
-            .transition_motion(fade, fade);
+            .gap(6.);
         if self.is_empty() {
             if self.status == "Finding lyrics…" {
                 let mut bars = col().pt(12.).px(4.).gap(13.).a11y_hidden();
@@ -512,11 +509,12 @@ impl Stage {
                 .origin(0., 0.5)
                 .scale(zoom)
                 .scale_motion(Curve::tween(0.4, Easing::cubic(0.42, 0., 0.18, 1.)));
+            let label = motion::moves("line", label.shrink().min_w(0.));
             let mut item = hit(t, &format!("mini-line-{i}"), line)
                 .w_full()
                 .padding(4.)
                 .a11y_selected(active)
-                .child(label.shrink().min_w(0.))
+                .child(label)
                 .on_press(move |m: &mut T, tx: &mut rune::Tx| {
                     m.follow().resume(tx);
                     m.issue(Command::Line(i));

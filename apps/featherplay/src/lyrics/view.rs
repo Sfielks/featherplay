@@ -173,12 +173,7 @@ pub(crate) fn stage_lines(
 ) -> (El, bool) {
     let l = &s.lyrics;
     let expanded = stage_width < 800. && (l.menu || l.picker.open || l.taps.is_some());
-    let mut page = col()
-        .key("lyrics-page")
-        .gap(6.)
-        .min_h(0.)
-        .min_w(0.)
-        .instant_changes();
+    let mut page = col().key("lyrics-page").gap(6.).min_h(0.).min_w(0.);
     page = if expanded {
         page.absolute(x, 0.).size(width, y + height)
     } else {

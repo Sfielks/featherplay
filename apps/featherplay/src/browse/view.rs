@@ -622,7 +622,8 @@ fn card_view(s: &State) -> El {
                 pick_view(s, size);
             }
         })
-        .child(
+        .child(motion::moves(
+            "library view",
             el().key("library-view-pill")
                 .absolute(3., 3.)
                 .size(32., 30.)
@@ -639,7 +640,7 @@ fn card_view(s: &State) -> El {
                     rune::Easing::cubic(0.22, 1.25, 0.36, 1.),
                 ))
                 .a11y_hidden(),
-        );
+        ));
     for (i, (size, label)) in VIEWS.iter().copied().enumerate() {
         let name = s.tr(label);
         let ink = if i == at { t.text } else { t.dim };

@@ -119,8 +119,7 @@ fn artwork(s: &State, size: f32, visual: f32, radius: f32) -> El {
         .size(size, size)
         .absolute(0., 0.)
         .origin(0., 0.)
-        .scale(visual / size)
-        .instant_changes();
+        .scale(visual / size);
     if !t.high_contrast {
         let shadow = |inset: f32, offset, blur, color| {
             let edge = size - 2. * inset;

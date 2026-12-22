@@ -684,11 +684,12 @@ fn switch_control(s: &State, id: &str, name: &'static str, on: bool) -> El {
         .size(44., 36.)
         .center()
         .child(
-            track.child(
+            track.child(crate::ui::motion::travels(
+                "switch",
                 el().size(14., 14.)
                     .radius(7.)
                     .fill(if on { t.on_solid } else { t.dim }),
-            ),
+            )),
         )
 }
 

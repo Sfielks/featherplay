@@ -245,7 +245,7 @@ fn the_controls_hold_at_150_percent_and_120_frames_a_second() {
 }
 
 #[test]
-#[ignore = "known fault: the old page stays readable through the bar"]
+#[ignore = "passes, but only because the old page is cut at once"]
 fn lyrics_opened_by_a_click_hides_settings_behind_the_bar() {
     let pair = Pair::play(|run| {
         run.shoot();
@@ -305,19 +305,19 @@ fn reopen(name: &str, frames: usize) {
 }
 
 #[test]
-#[ignore = "known fault: the old page stays readable through the bar"]
+#[ignore = "passes, but only because the old page is cut at once"]
 fn reopening_lyrics_early_hides_settings_behind_the_bar() {
     reopen("reopen-early", 2);
 }
 
 #[test]
-#[ignore = "known fault: the old page stays readable through the bar"]
+#[ignore = "passes, but only because the old page is cut at once"]
 fn reopening_lyrics_midway_hides_settings_behind_the_bar() {
     reopen("reopen-midway", 7);
 }
 
 #[test]
-#[ignore = "known fault: the old page stays readable through the bar"]
+#[ignore = "passes, but only because the old page is cut at once"]
 fn reopening_lyrics_late_hides_settings_behind_the_bar() {
     reopen("reopen-late", 13);
 }

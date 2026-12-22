@@ -168,7 +168,8 @@ pub(super) fn menu(s: &State) -> El {
             super::reorder(s);
         }));
     }
-    crate::frosted::Surface::Popover.apply(s, panel)
+    let panel = crate::frosted::Surface::Popover.apply(s, panel);
+    crate::ui::motion::menu(panel, s.wheel.reduced.get())
 }
 
 #[cfg(all(test, feature = "probe"))]

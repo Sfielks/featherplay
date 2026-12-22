@@ -1,8 +1,8 @@
 use featherplay_core::text::plain;
 use featherplay_ytm::HomeItem;
 use rune::{
-    Align, Color, Cursor, Curve, Edge, El, Family, Key, KeyEvent, SelectionStyle, Span, Spring,
-    TextEdit, TextStyle, Transition, Tx, col, el, row, text_input,
+    Align, Color, Cursor, Edge, El, Family, Key, KeyEvent, SelectionStyle, Span, Spring, TextEdit,
+    TextStyle, Transition, Tx, col, el, row, text_input,
 };
 
 use super::{current, dismiss, edited, pick, query, submit};
@@ -188,7 +188,6 @@ pub(crate) fn search_box(
     if !edit.text.is_empty() {
         let label = s.tr("Clear search");
         let base = target(t, clear_key, &label);
-        let fade = Curve::tween(0.1, motion::EASE_OUT);
         let button = face(t, base, 16., 0.96, (t.hover, t.pressed()))
             .absolute(width - 36., 2.)
             .size(32., 32.)
@@ -196,16 +195,12 @@ pub(crate) fn search_box(
             .preserve_focus_on_press(true)
             .on_press(clear)
             .help(t.tooltip(&label))
-            .transition(Transition::scale(0.88).allow_small_scale())
-            .transition_motion(fade, fade)
-            .enter_in_instant()
             .child(Icon::Close.element(18., t.dim).group_color(t.text));
-        bar = bar.child(button);
+        bar = bar.child(motion::clear(button));
     } else if width >= 400. && !edit.focused {
         let caps = row()
             .gap(4.)
             .a11y_hidden()
-            .transition(Transition::none())
             .children([s.tr("Ctrl").as_str(), "K"].map(|key| {
                 row()
                     .h(20.)
@@ -416,7 +411,7 @@ pub(crate) fn overlay(s: &State, width: f32, room: f32) -> Option<El> {
     } else {
         t.overlay(0.051, 0.078)
     };
-    let mut panel = col()
+    let panel = col()
         .key("search-panel")
         .w(width)
         .h((height + 16.).min(room.max(0.)))
@@ -430,28 +425,15 @@ pub(crate) fn overlay(s: &State, width: f32, room: f32) -> Option<El> {
         .border(1., edge);
     // Keep the card and the moving rows mounted across answers. The
     // scroll view itself gets a fresh key so each new result starts at 0.
-    let mut rows = col()
-        .w_full()
-        .h_full()
-        .padding(8.)
-        .instant_changes()
-        .child(items);
-    if s.wheel.reduced.get() {
-        panel = panel.transition(Transition::none());
-        rows = rows.transition(Transition::none());
-    } else {
-        let unfold = |view: El, effect: Transition| {
-            view.transition(effect.fade_last(0.01))
-                .transition_motion(
-                    Curve::tween(0.16, motion::EASE_OUT),
-                    Curve::tween(0.14, motion::DRAWER),
-                )
-                .enter_in_instant()
-        };
-        panel = unfold(panel, Transition::reveal(Edge::Top));
-        rows = unfold(rows, Transition::move_edge(Edge::Top));
-    }
-    Some(crate::frosted::Surface::Popover.apply(s, panel).child(rows))
+    let rows = col().w_full().h_full().padding(8.).child(items);
+    let reduced = s.wheel.reduced.get();
+    let rows = motion::unfold(rows, Transition::move_edge(Edge::Top), reduced);
+    let panel = crate::frosted::Surface::Popover.apply(s, panel).child(rows);
+    Some(motion::unfold(
+        panel,
+        Transition::reveal(Edge::Top),
+        reduced,
+    ))
 }
 
 fn divider(s: &State) -> El {

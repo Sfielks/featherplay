@@ -10,10 +10,7 @@ use featherplay_core::tr;
 #[cfg(any(not(feature = "probe"), test))]
 use featherplay_store::ReduceMotion;
 use featherplay_store::{DesktopLyrics, StripSize};
-use rune::{
-    Align, Beat, Color, Curve, El, Family, Sequence, TextStyle, Transition, col, el, icon, row,
-    text,
-};
+use rune::{Align, Beat, Color, Curve, El, Family, Sequence, TextStyle, col, el, icon, row, text};
 use std::{borrow::Cow, time::Duration};
 
 #[cfg(not(feature = "probe"))]
@@ -463,7 +460,8 @@ fn content(t: &Theme, words: Words<'_>, size: StripSize, hovering: bool) -> El {
                 .max_lines(2)
                 .help(words.line),
         )
-        .child(
+        .child(motion::moves(
+            "strip controls",
             row()
                 .w_full()
                 .h(24.)
@@ -471,15 +469,10 @@ fn content(t: &Theme, words: Words<'_>, size: StripSize, hovering: bool) -> El {
                 .opacity(f32::from(!hovering))
                 .opacity_motion(FADE)
                 .child(text(next).font(style).color(t.dim).truncate().help(next)),
-        );
+        ));
     // Both lines travel as a unit. The controls keep their position and focus.
     let Some(turn) = words.turn else { return group };
-    let rise = Transition::asymmetric(Transition::offset(0., 14.), Transition::offset(0., -14.));
-    let curve = Curve::tween(0.23, crate::ui::motion::EASE_OUT);
-    group
-        .key(format!("strip-line-{turn}"))
-        .transition(rise.combined(Transition::opacity()))
-        .transition_motion(curve, curve)
+    motion::strip_line(group.key(format!("strip-line-{turn}")))
 }
 
 #[cfg(any(not(feature = "probe"), test))]
@@ -857,9 +850,5 @@ fn panel<S: 'static>(
                 .center()
                 .child(tools),
         );
-    panel.child(
-        chrome
-            .transition(Transition::opacity())
-            .transition_motion(FADE, FADE),
-    )
+    panel.child(motion::strip_controls(chrome, FADE))
 }

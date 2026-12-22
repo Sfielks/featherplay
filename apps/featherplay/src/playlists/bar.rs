@@ -3,7 +3,7 @@ use super::{Bulk, active, apply_bulk, clear_selection};
 use crate::ui::{self, Icon, motion};
 use crate::{State, browse};
 use featherplay_controller::catalog::Source;
-use rune::{Curve, El, Key, Transition, row};
+use rune::{El, Key, row};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
@@ -122,12 +122,5 @@ pub(crate) fn selection_bar(s: &State, width: f32, bottom: f32) -> Option<El> {
         .size(width, 48.)
         .center()
         .child(bar);
-    Some(if s.wheel.reduced.get() {
-        container.transition(Transition::none())
-    } else {
-        container
-            .transition(Transition::opacity().combined(Transition::offset(0., 8.)))
-            .transition_motion(Curve::tween(0.22, motion::EASE_OUT), motion::FAST)
-            .enter_in_instant()
-    })
+    Some(motion::selection(container, s.wheel.reduced.get()))
 }

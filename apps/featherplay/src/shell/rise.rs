@@ -81,14 +81,14 @@ fn page_rises_under_a_fixed_header_and_stops_for_reduced_motion() {
     rt.frame(0.);
     let y = |rt: &Runtime<State>| rt.presented("page-content").unwrap().0[1];
     let top = y(&rt);
-    let search = rt.presented("search").unwrap().0;
+    let back = rt.presented("back").unwrap().0;
     rt.click("settings");
     assert_eq!(rt.state.page, Page::Settings);
     assert!((y(&rt) - top - DISTANCE).abs() < 0.1);
     rt.frame(TIME / 4.);
     let expected = top + DISTANCE * (1. - EASE_OUT.eval(0.25));
     assert!((y(&rt) - expected).abs() < 0.1);
-    assert_eq!(rt.presented("search").unwrap().0, search);
+    assert_eq!(rt.presented("back").unwrap().0, back);
     rt.frame(0.16);
     assert_eq!(y(&rt), top);
     rt.set_system_reduced_motion(true);

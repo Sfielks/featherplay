@@ -1,6 +1,6 @@
 //! Motion shared by the player windows. Rune measures durations in seconds.
 
-use rune::{Anim, AnimExt, Curve, Easing, El, Spring, Velocity};
+use rune::{Anim, AnimExt, Curve, Easing, El, Spring, Transition, Velocity};
 
 pub const EASE_OUT: Easing = Easing::cubic(0.23, 1., 0.32, 1.);
 pub const DRAWER: Easing = Easing::cubic(0.32, 0.72, 0., 1.);
@@ -11,6 +11,145 @@ pub const MORPH: Spring = Spring::new(0.24, 0.25);
 const ROW: Curve = Curve::tween(0.1, Easing::cubic(0.25, 0.1, 0.25, 1.));
 const PRESS: Curve = Curve::tween(0.1, EASE_OUT);
 const RELEASE: Spring = Spring::new(0.32, 0.2);
+
+/// Rune fades whatever a commit adds or removes and springs whatever it moves,
+/// unless an ancestor says otherwise. Every window's view ends here, so nothing
+/// it holds does either, popups included. The transitions below are the only
+/// exceptions, and `probe::switches` fails on an element outside both.
+pub(crate) fn still(root: El) -> El {
+    root.instant_changes().transition(Transition::none())
+}
+
+/// Let one element out of `still`, under a name the checks can read. What it
+/// holds stays still, so call this once its children are in place.
+fn named(name: &'static str, mut el: El) -> El {
+    for child in &mut el.children {
+        if child.cold.trace_name.is_none() {
+            let held = std::mem::replace(child, rune::el());
+            *child = still(held);
+        }
+    }
+    el.animated_changes()
+        .trace_name(name)
+        .transition(Transition::none())
+}
+
+fn shown(
+    name: &'static str,
+    el: El,
+    transition: Transition,
+    enter: impl Into<Anim>,
+    exit: impl Into<Anim>,
+) -> El {
+    named(name, el)
+        .frame_motion(Anim::INSTANT)
+        .transition(transition)
+        .transition_motion(enter, exit)
+}
+
+/// An element that is always there and changes opacity, scale, corners or
+/// offset on its own curves. Its place in the layout still changes at once.
+pub(crate) fn moves(name: &'static str, el: El) -> El {
+    named(name, el).frame_motion(Anim::INSTANT)
+}
+
+/// The same for one that travels because its parent lays it out elsewhere.
+pub(crate) fn travels(name: &'static str, el: El) -> El {
+    named(name, el)
+}
+
+/// A menu or a small panel beside its button.
+pub(crate) fn menu(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let exit = Curve::tween(0.12, EASE_OUT);
+    shown("menu", el, Transition::opacity(), FAST, exit)
+}
+
+/// The layer that holds a dialog or a song's menu, with its scrim.
+pub(crate) fn dialog(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let (enter, exit) = (Curve::tween(0.18, EASE_OUT), FAST);
+    shown("dialog", el, Transition::opacity(), enter, exit)
+}
+
+/// A message above the bar.
+pub(crate) fn note(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let (enter, exit) = (Curve::tween(0.18, EASE_OUT), FAST);
+    shown("note", el, Transition::opacity(), enter, exit)
+}
+
+/// A message that drops from the header, also when a shortcut caused it.
+pub(crate) fn header_note(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let drop = Transition::offset(0., -4.).combined(Transition::opacity());
+    shown("note", el, drop, FAST, FAST).enter_in_instant()
+}
+
+/// A menu that opens from an edge. Its layout and hit targets are at full size
+/// from the first frame.
+pub(crate) fn unfold(el: El, effect: Transition, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let (enter, exit) = (Curve::tween(0.16, EASE_OUT), Curve::tween(0.14, DRAWER));
+    shown("unfold", el, effect.fade_last(0.01), enter, exit).enter_in_instant()
+}
+
+/// The commands for the picked songs, above the bar.
+pub(crate) fn selection(el: El, reduced: bool) -> El {
+    if reduced {
+        return el;
+    }
+    let rise = Transition::opacity().combined(Transition::offset(0., 8.));
+    let enter = Curve::tween(0.22, EASE_OUT);
+    shown("selection", el, rise, enter, FAST).enter_in_instant()
+}
+
+/// The button that empties a search field.
+pub(crate) fn clear(el: El) -> El {
+    let grow = Transition::scale(0.88).allow_small_scale();
+    shown("clear", el, grow, REDUCED_FAST, REDUCED_FAST).enter_in_instant()
+}
+
+/// One tab of the queue panel taking over from another.
+pub(crate) fn pane(el: El, reduced: bool) -> El {
+    let fade = Transition::opacity();
+    if reduced {
+        let curve = REDUCED_FAST.merge().preserve_reduced_easing();
+        shown("pane", el, fade, curve, curve)
+    } else {
+        let rise = fade.combined(Transition::offset(0., 4.));
+        shown("pane", el, rise, FAST.merge(), FAST.merge())
+    }
+}
+
+/// A cover or a page of the mini player taking over from another.
+pub(crate) fn crossfade(el: El, curve: Curve) -> El {
+    let curve = fade(curve);
+    shown("crossfade", el, Transition::opacity(), curve, curve)
+}
+
+/// The next lines of the desktop lyrics push the last ones out.
+pub(crate) fn strip_line(el: El) -> El {
+    let rise = Transition::asymmetric(Transition::offset(0., 14.), Transition::offset(0., -14.));
+    let curve = Curve::tween(0.23, EASE_OUT);
+    let rise = rise.combined(Transition::opacity());
+    shown("strip line", el, rise, curve, curve)
+}
+
+/// The desktop lyrics' buttons, under the pointer.
+pub(crate) fn strip_controls(el: El, curve: Curve) -> El {
+    shown("strip controls", el, Transition::opacity(), curve, curve)
+}
 
 /// Rune lands updates from an idle window immediately. A change to the
 /// displayed palette is a visual event even if it came from the OS or a

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rune::{Curve, El, Pixels, Transition, el};
+use rune::{Curve, El, Pixels, el};
 
 use super::Frame;
 use crate::ui::motion;
@@ -19,16 +19,13 @@ pub(super) fn waiting(
 }
 
 pub(super) fn tile(pixels: &Pixels, size: f32, moving: bool) -> El {
-    let fade = motion::fade(Curve::tween(
-        if moving { 0.24 } else { 0.12 },
-        motion::EASE_OUT,
-    ));
+    let fade = Curve::tween(if moving { 0.24 } else { 0.12 }, motion::EASE_OUT);
     let (id, version) = pixels.signature();
-    el().size(size, size)
+    let cover = el()
+        .size(size, size)
         .key(format!("mini-cover-{id}-{version}"))
-        .pixels(pixels)
-        .transition(Transition::opacity())
-        .transition_motion(fade, fade)
+        .pixels(pixels);
+    motion::crossfade(cover, fade)
 }
 
 #[cfg(all(test, feature = "probe"))]

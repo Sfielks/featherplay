@@ -500,6 +500,7 @@ pub(super) fn row_view(s: &State, width: f32, beside: bool) -> Option<El> {
             _ => None,
         };
         if let Some(menu) = menu {
+            let menu = crate::ui::motion::menu(menu, s.wheel.reduced.get());
             grid = grid.portal("home-popup", menu);
         }
     }

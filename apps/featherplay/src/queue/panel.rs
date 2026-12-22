@@ -5,9 +5,7 @@ use featherplay_controller::controller::{Action, PlayingFrom, QueueAction};
 use featherplay_core::filters::Filtered;
 use featherplay_core::model::Track;
 use featherplay_core::text::plain;
-use rune::{
-    Align, AnimExt, Color, Cx, El, GrowthSpec, Key, ScrollSpec, Transition, Tx, col, el, row,
-};
+use rune::{Align, Color, Cx, El, GrowthSpec, Key, ScrollSpec, Tx, col, el, row};
 
 use super::{Edit, Tab, open_source, related, tab};
 use crate::State;
@@ -51,30 +49,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, sheet: bool) -> El
         Tab::Related => ("related-pane", recommendations(s, source)),
         Tab::Lyrics => ("lyrics-pane", crate::lyrics::side(s, cx, width - 32.)),
     };
-    let mut pane = col()
-        .key(key)
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .child(contents.instant_changes());
-    if !s.stage.moving() {
-        let (transition, fade) = if cx.is_reduced_motion() {
-            (
-                Transition::opacity(),
-                motion::REDUCED_FAST.merge().preserve_reduced_easing(),
-            )
-        } else {
-            (
-                Transition::opacity().combined(Transition::offset(0., 4.)),
-                motion::FAST.merge(),
-            )
-        };
-        pane = pane
-            .animated_changes()
-            .transition(transition)
-            .transition_motion(fade, fade);
-    }
-    panel.child(pane)
+    let pane = col().key(key).w_full().grow(1.).min_h(0.).child(contents);
+    panel.child(if s.stage.moving() {
+        pane
+    } else {
+        motion::pane(pane, cx.is_reduced_motion())
+    })
 }
 
 fn up_next(s: &State, cx: &Cx<State>, source: Arc<Source>, sheet: bool) -> El {

@@ -288,12 +288,14 @@ pub(super) fn position(s: &State, t: &Theme, rail: rune::Color, width: f32, movi
             }
         })
         .child(layer(&progress.canvas))
-        .child(
+        .child(motion::moves(
+            "seek",
             layer(&progress.hover)
                 .opacity(active)
                 .opacity_motion(motion::HOVER),
-        )
-        .child(
+        ))
+        .child(motion::moves(
+            "seek",
             el().key("seek-thumb")
                 .absolute(-7., 1.)
                 .live_offset(progress.thumb())
@@ -307,13 +309,14 @@ pub(super) fn position(s: &State, t: &Theme, rail: rune::Color, width: f32, movi
                 .opacity_motion(motion::FAST)
                 .inert()
                 .a11y_hidden(),
-        )
-        .child(
+        ))
+        .child(motion::moves(
+            "seek",
             tip(s, t, &stamp, tip_width)
                 .absolute(range * preview - tip_width / 2., -27.)
                 .opacity(active)
                 .opacity_motion(motion::FAST),
-        )
+        ))
         .range_value(ms as f64 / 1000., 0., end as f64 / 1000.)
         .range_step(1.)
         .a11y_value(time(ms))
@@ -533,7 +536,8 @@ pub(super) fn volume(s: &State, t: &Theme, rail: rune::Color, width: f32) -> El 
                 .group_fill(t.text)
                 .group_motion(motion::HOVER, motion::HOVER),
         )
-        .child(
+        .child(motion::moves(
+            "volume",
             tip(s, t, &percent, 52.)
                 .absolute(0., -16.)
                 .offset((width * value - 26.).clamp(0., width - 52.), 0.)
@@ -544,7 +548,7 @@ pub(super) fn volume(s: &State, t: &Theme, rail: rune::Color, width: f32) -> El 
                 })
                 .opacity(f32::from(changing))
                 .opacity_motion(motion::fade(fade)),
-        )
+        ))
         .range_value(f64::from(value) * 100., 0., 100.)
         .range_step(f64::from(s.settings.volume_step))
         .a11y_value(&percent)

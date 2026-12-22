@@ -226,7 +226,8 @@ pub fn play_button(
     let radius = size * if playing { 0.3 } else { 0.5 };
     let glyph = |icon: Icon, shown: bool, turn: f32| {
         let hidden = moving && !shown;
-        icon.element(size * 0.5, if enabled { t.on_solid } else { t.dim })
+        let glyph = icon
+            .element(size * 0.5, if enabled { t.on_solid } else { t.dim })
             .absolute(size * 0.25, size * 0.25)
             .opacity(if shown { 1. } else { 0. })
             .opacity_motion(motion::fade(if moving {
@@ -235,16 +236,18 @@ pub fn play_button(
                 motion::REDUCED_FAST
             }))
             .scale(if hidden { 0.6 } else { 1. })
-            .icon_rotation(if hidden { turn } else { 0. })
+            .icon_rotation(if hidden { turn } else { 0. });
+        motion::moves("play", glyph)
     };
     let base = target(t, id, label)
         .size(size, size)
         .disabled(!enabled)
         .fill(if enabled { t.solid } else { t.selected() })
         .motion(motion::MORPH);
-    face(t, base, radius, 0.94, t.solid_states())
+    let disc = face(t, base, radius, 0.94, t.solid_states())
         .child(glyph(Icon::Play, !playing, std::f32::consts::FRAC_PI_2))
-        .child(glyph(Icon::Pause, playing, -std::f32::consts::FRAC_PI_2))
+        .child(glyph(Icon::Pause, playing, -std::f32::consts::FRAC_PI_2));
+    motion::moves("play", disc)
 }
 
 /// An outside wheel step dismisses the popup and stops there. Rune drops its
