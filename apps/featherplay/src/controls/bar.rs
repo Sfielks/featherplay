@@ -12,7 +12,7 @@ use rune::{Color, Cx, El, Shadow, Tx, el, text};
 
 use super::panels::{self, Panel};
 use super::words::{self, Whys};
-use super::{artists, light, more, next_repeat, sliders, visualizer};
+use super::{artists, light, more, next_repeat, sliders, visualizer, volume};
 use crate::ui::parts::button::{self, On, PLAY, Spot};
 use crate::ui::parts::{self, Can, Glyph, Inks, Say, cover, float};
 use crate::ui::size::{BAR_MOST, BAR_STANDS, Class};
@@ -21,9 +21,7 @@ use crate::ui::{font, motion};
 use crate::{State, lyrics};
 
 /// The target of a round button.
-const TOOL: (f32, f32) = (36., 40.);
-/// What floats over the bar starts this far above it.
-const CLEAR: f32 = 8.;
+pub(super) const TOOL: (f32, f32) = (36., 40.);
 
 /// Where everything stands, from the left and the top edge of the bar.
 #[derive(Clone, Copy)]
@@ -31,7 +29,7 @@ pub(super) struct Places {
     pub class: Class,
     pub width: f32,
     /// The middle of the cover, the song's words and the tools.
-    middle: f32,
+    pub(super) middle: f32,
     /// The left end of the song's line, and its length.
     pub line: (f32, f32),
     /// The most the song's name may take.
@@ -81,13 +79,20 @@ impl Places {
         self.width - right - TOOL.0
     }
 
-    fn more(&self) -> f32 {
+    pub(super) fn more(&self) -> f32 {
         self.before_edge(if self.narrow() { 6. } else { 12. })
     }
 
     /// None in a narrow bar, whose volume is in More.
-    fn volume(&self) -> Option<f32> {
+    pub(super) fn volume(&self) -> Option<f32> {
         (!self.narrow()).then(|| self.before_edge(140.))
+    }
+
+    /// The volume's line and its number, which end at its button.
+    pub(super) fn level(&self) -> Option<[f32; 4]> {
+        let room = ((self.width - self.line.1) * 0.5).floor() - 184.;
+        let wide = room.min(174.);
+        Some([self.volume()? - wide, self.middle - 20., wide, 40.])
     }
 
     /// The middle of Play and of what stands beside it.
@@ -302,16 +307,21 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
 }
 
 /// The tools at the right end: the volume, the lyrics, Up next and More.
-fn tools(b: &Tools<'_>, p: &Places, whys: &Whys, hidden: &[String]) -> Vec<El> {
+fn tools(b: &Tools<'_>, p: &Places, whys: &Whys, hidden: &[String], slider: Option<El>) -> Vec<El> {
     let s = b.s;
     let mut out = Vec::new();
     if let Some(x) = p.volume() {
         let (name, glyph) = sliders::mute_label(s);
         let say = Say::new("mute", &name);
-        let at = (x, p.middle);
-        out.push(b.round(Spot::Bar, at, say, glyph, On::Never, |s, _| {
-            sliders::mute(s);
-        }));
+        let top = p.middle - TOOL.1 * 0.5;
+        let mut inks = b.inks;
+        if slider.is_some() || s.look.edge.is_some() {
+            inks.ink2 = inks.ink;
+        }
+        let base = button::round(&s.look, inks, Spot::Bar, say, glyph, On::Never);
+        out.push(volume::button(s, base.absolute(x, top)));
+        // Next to it for the keyboard too.
+        out.extend(slider);
     }
     let x = p.before_edge(if p.narrow() { 46. } else { 92. });
     out.push(microphone(b, (x, p.middle), whys));
@@ -559,24 +569,6 @@ fn credit(b: &Tools<'_>, track: &Track, by: &str) -> El {
         .on_press(move |s: &mut State| s.open_item(HomeItem::Artist(summary.clone())))
 }
 
-/// The volume while it changes, over its button or over More.
-fn level(s: &State, p: &Places) -> Option<El> {
-    if !sliders::volume_changing(s) || s.controls.panel.is_some() {
-        return None;
-    }
-    let value = sliders::level(s);
-    let said = format!("{} {}", s.tr("Volume"), sliders::percent(value));
-    let middle = p.volume().unwrap_or(p.more()) + TOOL.0 * 0.5;
-    let wide = float::stamp_width(&said, "");
-    let x = (middle - wide * 0.5).clamp(CLEAR, p.width - CLEAR - wide);
-    let stamp = float::stamp(&s.look, &said, "")
-        .key("bar-level")
-        .w(wide)
-        .absolute(x, -CLEAR - float::STAMP)
-        .inert();
-    Some(motion::pop(stamp, s.wheel.reduced.get()))
-}
-
 /// The bar without its parts, and the only place that decides what it is: its
 /// corners, its tone, the song's light, its edge and its shadow.
 fn ground(s: &State, p: &Places) -> El {
@@ -658,8 +650,14 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
         .children(transport(&b, &p, &whys, still))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
         .children(told.under)
-        .children(tools(&b, &p, &whys, &told.hidden))
-        .children(level(s, &p));
+        .children(tools(
+            &b,
+            &p,
+            &whys,
+            &told.hidden,
+            volume::view(s, &p, [x, y], still),
+        ))
+        .children(volume::number(s, &p));
     if let Some(open) = s.controls.panel {
         bar = bar.child(panels::popup(s, open, &p));
     }

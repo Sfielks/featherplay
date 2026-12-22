@@ -106,6 +106,10 @@ pub(super) fn speakers_changed(s: &mut State, next: &SpeakersState) {
     if old.and_then(active) != active(&next.output) {
         // A gesture or saved mute level for one output must not change another.
         s.controls.volume_drag = None;
+        s.controls.volume.let_go();
+        s.controls.more_volume.let_go();
+        s.controls.volume_popup.let_go();
+        s.controls.silenced = false;
         s.controls.volume_hint = super::sliders::VolumeHint::Off;
         s.controls.unmuted = None;
     }

@@ -74,6 +74,10 @@ Under `apps/featherplay/src/`, start with these modules.
   `ui::past_bar`, so that its last row clears the card. `controls/words.rs` picks the words
   under the song's line that say what is wrong or set, and why a control is dimmed.
   `controls/light.rs` paints the song's light on the card and fades it between songs.
+  `controls/volume.rs` draws the volume's line, which slides out of its button inside the bar,
+  and `controls/volume/hand.rs` decides when it opens and what the button, the wheel and the
+  keys do. `ui/parts/opening.rs` is the movement of what opens out of a button. It only sets
+  live values, so no view is built on the way.
   `lyrics.rs` coordinates lyrics across views. `account.rs`, `preferences.rs`, `rooms.rs` and `stats.rs` own their pages.
   Settings are listed once, in `preferences/table.rs`, with the section, the words people search
   for and the setting each hangs under. The page, its search, the suggestions in the music search

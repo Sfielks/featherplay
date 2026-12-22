@@ -136,6 +136,7 @@ fn seek<const N: usize>(
                 silences: marks,
                 tip,
                 still: s.wheel.reduced.get(),
+                ..Default::default()
             },
             at::<N>,
             slid::<N>,

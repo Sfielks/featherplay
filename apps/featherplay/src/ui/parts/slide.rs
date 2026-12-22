@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, OnceCell};
 
-use rune::{Drag, Easing, Live, LiveShape, LoopSpec, Orientation, Phase, Tx, canvas_live};
+use rune::{Drag, Easing, Live, LiveShape, LoopSpec, Orientation, Phase, Shape, Tx, canvas_live};
 
 use super::*;
 
@@ -12,6 +12,8 @@ pub(crate) enum Kind {
     Seek,
     /// The same at the foot of a narrow bar, from 3 to 5.
     Edge,
+    /// The volume. A mark on its level takes the place of a knob, and a hand
+    /// that takes it there moves it from where it is.
     Volume,
     /// On a settings page.
     Setting,
@@ -28,6 +30,7 @@ impl Kind {
         match self {
             Self::Seek => 26.,
             Self::Edge => 25.,
+            Self::Volume => 40.,
             Self::Hue => 24.,
             _ => 32.,
         }
@@ -47,6 +50,7 @@ impl Kind {
         match self {
             Self::Seek => 15.,
             Self::Edge => 9.,
+            Self::Volume => 20.,
             Self::Hue => 12.,
             _ => 16.,
         }
@@ -75,14 +79,19 @@ impl Kind {
         }
     }
 
-    fn knob(self) -> f32 {
-        if self.stays() { 16. } else { 12. }
+    fn knob(self) -> (f32, f32) {
+        match self {
+            Self::Volume => (2., 10.),
+            _ if self.stays() => (16., 16.),
+            _ => (12., 12.),
+        }
     }
 
     /// Room at either end, so that a knob which always shows stays inside.
     fn inset(self) -> f32 {
         match self {
             Self::Hue => 12.,
+            Self::Volume => 8.,
             _ if self.stays() => 8.,
             _ => 0.,
         }
@@ -101,6 +110,44 @@ struct Paint {
     hot: bool,
     done: Color,
     rail: Color,
+    /// The volume is off, and its line broken in this ink.
+    muted: Option<Color>,
+    /// In high contrast the rest of the volume's line is dotted.
+    dots: bool,
+}
+
+impl Paint {
+    /// The volume's line: thick up to its level, then a gap and a thin rest.
+    fn level(self, shape: Shape, left: f32, long: f32, x: f32) -> Shape {
+        let broken = |shape: Shape, [from, to]: [f32; 2], thick: f32, [on, off]: [f32; 2], ink| {
+            let mut shape = shape;
+            let mut at = from;
+            while at < to {
+                let y = self.kind.top(thick);
+                shape = shape.rect([left + at, y, on.min(to - at), thick], ink);
+                at += on + off;
+            }
+            shape
+        };
+        let whole = |shape: Shape, [from, to]: [f32; 2], thick: f32, ink| {
+            let long = to - from;
+            if long < 0.05 {
+                return shape;
+            }
+            let rect = [left + from, self.kind.top(thick), long, thick];
+            shape.rounded_rect(rect, (thick * 0.5).min(long * 0.5), ink)
+        };
+        let shape = match self.muted {
+            Some(ink) => broken(shape, [0., x], 4., [4., 3.], ink),
+            None => whole(shape, [0., x], 4., self.done),
+        };
+        let rest = [if x > 0. { x + 4. } else { 0. }, long];
+        if self.dots {
+            broken(shape, rest, 2., [2., 3.], self.rail)
+        } else {
+            whole(shape, rest, 2., self.rail)
+        }
+    }
 }
 
 /// What a slider remembers from one view to the next. `set` moves it without
@@ -110,6 +157,8 @@ pub(crate) struct Slide {
     at: Cell<f32>,
     /// Where it is while it is held. What it stands for changes on release.
     held: Option<f32>,
+    /// How far from the knob's middle a hand took it.
+    grip: f32,
     pointer: Option<f32>,
     /// The keyboard is on it, and shows its ring.
     keys: bool,
@@ -207,6 +256,13 @@ impl Slide {
         if p.kind == Kind::Hue {
             return;
         }
+        if p.kind == Kind::Volume {
+            self.line.update(|shape| {
+                let shape = shape.view_box(p.width, p.kind.height());
+                p.level(shape, left, long, x)
+            });
+            return;
+        }
         if p.kind.centred() {
             let (from, length) = (x.min(long * 0.5), (x - long * 0.5).abs());
             self.line.update(|shape| {
@@ -230,18 +286,16 @@ impl Slide {
             return;
         }
         // What lies between two places, in the ink of the side it is on.
-        let run = |mut shape: rune::Shape, from: f32, to: f32, round: [bool; 2]| {
+        let run = |mut shape: Shape, from: f32, to: f32, round: [bool; 2]| {
             for (a, b, colour, ends) in [
                 (from, to.min(x), p.done, [round[0], round[1] && to <= x]),
                 (from.max(x), to, p.rail, [round[0] && from >= x, round[1]]),
             ] {
                 if b - a > 0.05 {
                     let r = ends.map(|on| if on { corner.min((b - a) * 0.5) } else { 0. });
-                    shape = shape.rounded_rect_corners(
-                        [left + a, y, b - a, thick],
-                        [r[0], r[1], r[1], r[0]],
-                        colour,
-                    );
+                    let corners = [r[0], r[1], r[1], r[0]];
+                    let rect = [left + a, y, b - a, thick];
+                    shape = shape.rounded_rect_corners(rect, corners, colour);
                 }
             }
             shape
@@ -281,11 +335,15 @@ pub(crate) struct Range<'a> {
 }
 
 /// What a slider shows besides its place.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct Shown<'a> {
     pub silences: &'a [(f32, f32)],
     /// Over the pointer: what is there, and more about it in a second ink.
     pub tip: Option<(&'a str, &'a str)>,
+    /// The volume's own: it is off, and the line shows what comes back.
+    pub muted: bool,
+    /// Goes round what is drawn. The hand has the whole slider meanwhile.
+    pub cover: Option<&'a dyn Fn(El) -> El>,
     pub still: bool,
 }
 
@@ -308,17 +366,14 @@ pub(crate) fn slide<S: 'static>(
 ) -> El {
     // While its song is on the way a slider can still be used.
     let hot = !matches!(say.can, Can::No(_)) && slide.hot();
-    let done = if kind == Kind::Volume && !hot {
-        inks.ink2
-    } else {
-        inks.ink
-    };
     slide.paint.set(Some(Paint {
         kind,
         width,
         hot,
-        done,
+        done: inks.ink,
         rail: inks.rail,
+        muted: shown.muted.then_some(inks.ink2),
+        dots: look.edge.is_some(),
     }));
     slide.draw(shown.silences);
     let height = kind.height();
@@ -328,6 +383,11 @@ pub(crate) fn slide<S: 'static>(
         (width, height)
     };
     let least = if kind.centred() { -range.end } else { 0. };
+    let all = |base: El| base.absolute(0., 0.).size(across, down);
+    let cover = |drawn: El| match shown.cover {
+        Some(cover) => cover(drawn),
+        None => all(drawn),
+    };
     let mut base = el()
         .key(say.key)
         .size(across, down)
@@ -339,12 +399,7 @@ pub(crate) fn slide<S: 'static>(
         .range_step(range.step)
         .a11y_value(range.said)
         .hit()
-        .child(
-            canvas_live(&slide.line)
-                .absolute(0., 0.)
-                .size(across, down)
-                .a11y_hidden(),
-        );
+        .child(cover(all(canvas_live(&slide.line)).a11y_hidden()));
     if kind.upright() {
         base = base.orientation(Orientation::Vertical);
     }
@@ -357,8 +412,8 @@ pub(crate) fn slide<S: 'static>(
     if say.can == Can::Busy {
         base = base.busy(true).child(sheen(kind, inks, width, shown.still));
     }
-    let side = kind.knob();
-    let axis = kind.axis() - side * 0.5;
+    let (side, tall) = kind.knob();
+    let axis = kind.axis() - tall * 0.5;
     let (x, y) = if kind.upright() {
         (axis, -side * 0.5)
     } else {
@@ -367,22 +422,34 @@ pub(crate) fn slide<S: 'static>(
     let mut knob = el()
         .absolute(x, y)
         .live_offset(slide.knob())
-        .size(side, side)
+        .size(side, tall)
         .radius(side * 0.5)
         .fill(inks.ink)
         .opacity(f32::from(hot || kind.stays()))
-        .focus_ring_for(say.key, 2., 3., inks.ink)
         .inert()
         .a11y_hidden();
     if kind == Kind::Hue {
         // It has to be seen on every colour.
         knob = knob.fill(Color::WHITE).border(1., Color::BLACK.alpha(0.4));
     }
-    base = base.child(if shown.still {
+    // The volume's mark is too small for a ring, which goes round the line.
+    let ringed = |base: El, away: f32| base.focus_ring_for(say.key, 2., away, inks.ink);
+    if kind != Kind::Volume {
+        knob = ringed(knob, 3.);
+    }
+    let knob = if shown.still {
         knob
     } else {
         motion::moves("slider", knob.opacity_motion(motion::fade(motion::HOVER)))
-    });
+    };
+    base = if kind == Kind::Volume {
+        let round = ringed(all(el()).radius(6.), -2.);
+        base.child(cover(
+            all(el()).inert().a11y_hidden().child(knob).child(round),
+        ))
+    } else {
+        base.child(knob)
+    };
     if let Can::No(why) = say.can {
         // Its ring goes round the knob, where it has one.
         base = if kind.stays() {
@@ -404,6 +471,7 @@ pub(crate) fn slide<S: 'static>(
         let (x, w) = if kind.upright() { (h - y, h) } else { (x, w) };
         ((x - inset) / (w - 2. * inset).max(1.)).clamp(0., 1.)
     };
+    let muted = shown.muted;
     base.on_pointer_move_local(move |s: &mut S, e, tx| {
         let at = place([e.x, e.y, e.w, e.h]);
         let slide = get(s);
@@ -420,8 +488,20 @@ pub(crate) fn slide<S: 'static>(
     })
     .on_focus_change(move |s: &mut S, on, tx| get(s).keys = on && tx.focus_visible())
     .on_drag(move |s: &mut S, drag: &mut Drag, tx| {
-        let at = place([drag.x, drag.y, drag.w, drag.h]);
+        let (x, w) = (drag.x, drag.w);
         let slide = get(s);
+        if drag.phase == Phase::Down {
+            let was = slide.at();
+            let off = x - inset - was * (w - 2. * inset);
+            let by_mark = kind == Kind::Volume && !muted && was > 0. && was < 1.;
+            slide.grip = if by_mark && off.abs() < 3. { off } else { 0. };
+        }
+        let at = place([x - slide.grip, drag.y, w, drag.h]);
+        let at = if kind == Kind::Volume {
+            (at * 100.).round() / 100.
+        } else {
+            at
+        };
         let slid = match drag.phase {
             // Twice in one place is back to the middle.
             Phase::Down if kind.centred() && drag.clicks == 2 => {

@@ -93,7 +93,8 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
 - If the output device you picked goes away, playback pauses and moves to the default one;
   with Keep playing when the output device changes (Settings > Sound) it plays on there.
   The volume follows a curve that matches how loudness sounds, in steps you choose, and the
-  mouse wheel anywhere over the player bar sets it.
+  mouse wheel anywhere over the player bar sets it. Rest on the speaker for its slider, or drag
+  the speaker itself up or to the right for louder. A click on it mutes.
 - **Proxy** (Settings > Playback > Proxy) routes requests through a custom `http://`,
   `https://`, `socks4://`, `socks4a://`, `socks5://` or `socks5h://` proxy instead of your
   system proxy, keeping any proxy username and password in your system credential store and

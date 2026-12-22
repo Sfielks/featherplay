@@ -18,6 +18,7 @@ pub(crate) use panels::{
 mod sliders;
 pub(crate) use sliders::{flush_volume, step as step_volume, wheel_step};
 mod visualizer;
+mod volume;
 mod words;
 
 use std::sync::Arc;
@@ -47,12 +48,16 @@ pub(crate) struct Controls {
     /// When the line moves on by a pixel.
     seek_due: Option<f64>,
     volume: Slide,
+    volume_popup: volume::Popup,
     more_volume: Slide,
     silences: Vec<featherplay_controller::controller::Mark>,
     volume_hint: sliders::VolumeHint,
-    volume_drag: Option<f32>,
+    /// The level a drag began at, and whether it was off by Mute.
+    volume_drag: Option<(f32, bool)>,
     volume_wake: Option<f64>,
     unmuted: Option<f32>,
+    /// Off by Mute, rather than turned down to nothing.
+    silenced: bool,
     panel: Option<panels::Open>,
     /// The song that could not be played.
     failed: Option<TrackId>,
@@ -71,12 +76,15 @@ pub(crate) struct Controls {
 #[derive(Clone, Copy, PartialEq)]
 struct Moves {
     play: f32,
+    /// The slider's size, and what it holds.
+    volume: [f32; 2],
 }
 
 impl Controls {
     fn moves(&self) -> Moves {
         Moves {
             play: self.play.value(),
+            volume: self.volume_popup.opening().at(),
         }
     }
 
@@ -89,9 +97,14 @@ pub(crate) fn busy(s: &State) -> bool {
     s.controls.panel.is_some() || s.controls.scrub.is_some() || s.controls.volume_drag.is_some()
 }
 
-/// Escape gives a drag up.
-pub(crate) fn let_go(s: &mut State) -> bool {
-    sliders::let_go(s)
+/// Escape gives a drag up, or else closes the volume's slider.
+pub(crate) fn let_go(s: &mut State, tx: &mut rune::Tx) -> bool {
+    sliders::let_go(s) || volume::escape(s, tx)
+}
+
+/// A press anywhere in the window.
+pub(crate) fn pressed(s: &mut State, at: [f32; 2]) {
+    volume::pressed(s, at);
 }
 
 fn visible(s: &State) -> bool {
@@ -117,12 +130,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut rune::Tx) -> bool {
     now_playing::poll(s);
     words::poll(s, tx);
     sliders::poll(s, tx);
-    let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx);
+    let dirty = visualizer::poll(s, tx) | sliders::poll_hint(s, tx) | volume::poll(s, tx);
     let moves = s.controls.moves();
     if moves != was {
         s.controls.followers.at(&moves);
     }
-    if s.controls.play.moving() {
+    if s.controls.play.moving() || s.controls.volume_popup.opening().moving() {
         tx.wake_after(std::time::Duration::ZERO);
     }
     dirty

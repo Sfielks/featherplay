@@ -1,9 +1,10 @@
 //! The bar's two lines: the place in the song, and the volume.
 
 use featherplay_controller::controller::Action;
-use rune::{El, Key, KeyEvent, Mods, Tx, WakeKey, WheelEvent};
+use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, WakeKey, WheelEvent};
 
 use super::bar::Places;
+use super::volume;
 use super::words::Whys;
 use crate::State;
 use crate::ui::parts::slide::{self, Kind, Range, Shown, Slid, Slide};
@@ -180,6 +181,7 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
             silences: marks,
             tip: tip.as_ref().map(|(at, more)| (at.as_str(), more.as_str())),
             still,
+            ..Default::default()
         },
         |s: &mut State| &mut s.controls.seek,
         seek_slid,
@@ -191,7 +193,7 @@ pub(super) fn seek(s: &State, inks: Inks, p: &Places, whys: &Whys, still: bool) 
 pub(super) fn let_go(s: &mut State) -> bool {
     let seek = s.controls.seek.let_go();
     s.controls.scrub = None;
-    let bar = s.controls.volume.let_go();
+    let bar = s.controls.volume.let_go() | s.controls.volume_popup.let_go();
     let menu = s.controls.more_volume.let_go();
     if bar || menu {
         restore(s);
@@ -208,6 +210,10 @@ pub(super) fn level(s: &State) -> f32 {
 
 fn set(s: &mut State, value: f32, save: bool) {
     let value = value.clamp(0., 1.);
+    // Saving what the wheel has set is no change.
+    if (value - level(s)).abs() > 1e-6 {
+        s.controls.volume_popup.changed();
+    }
     if s.send(Action::SetVolume { value, save }) && save {
         // A release, mute or accessible value replaces a pending wheel save.
         s.controls.volume_hint = VolumeHint::Off;
@@ -226,13 +232,42 @@ fn stepped(value: f32, step: u8, steps: i32) -> f32 {
 }
 
 pub(crate) fn step(s: &mut State, steps: i32) {
-    if steps != 0 {
-        let value = stepped(level(s), s.settings.volume_step, steps);
+    go(s, s.settings.volume_step, steps);
+}
+
+/// By this many percent, whatever the listener's own step is.
+pub(super) fn by(s: &mut State, points: i32) {
+    if points.abs() == 1 {
+        go(s, 1, points);
+    } else {
+        let value = (level(s) + points as f32 / 100.).clamp(0., 1.);
         change(s, value);
     }
 }
 
+fn go(s: &mut State, grid: u8, steps: i32) {
+    if steps != 0 {
+        let value = stepped(level(s), grid, steps);
+        change(s, value);
+    }
+}
+
+/// Off by Mute, rather than turned down to nothing.
+pub(super) fn muted(s: &State) -> bool {
+    level(s) <= 0. && s.controls.silenced
+}
+
+/// The level, or the one that comes back after a mute.
+pub(super) fn kept(s: &State) -> f32 {
+    match s.controls.unmuted {
+        Some(level) if muted(s) => level,
+        _ => level(s),
+    }
+}
+
 fn change(s: &mut State, value: f32) {
+    s.controls.silenced &= value <= 0.;
+    s.controls.volume_popup.changed();
     if s.send(Action::SetVolume { value, save: false }) {
         s.controls.volume_hint = VolumeHint::Pending;
     }
@@ -258,15 +293,22 @@ pub(crate) fn wheel_step(s: &mut State, ticks: f32) {
 
 /// Back to where a drag began. A change by the wheel before it is kept.
 fn restore(s: &mut State) {
-    if let Some(original) = s.controls.volume_drag.take() {
+    if let Some((original, silenced)) = s.controls.volume_drag.take() {
         let save = s.controls.volume_hint.unsaved();
         set(s, original, save);
+        s.controls.silenced = silenced;
     }
 }
 
-fn volume_slid(s: &mut State, slid: Slid, tx: &mut Tx) {
+/// What a hand did to a volume slider, or to the button as one.
+pub(super) fn slid(s: &mut State, slid: Slid, tx: &mut Tx) {
+    let silenced = s.controls.silenced;
+    if matches!(slid, Slid::To(_) | Slid::Release(_) | Slid::End(_)) {
+        // What the hand sets to nothing is not muted.
+        s.controls.silenced = false;
+    }
     match slid {
-        Slid::Grab => s.controls.volume_drag = Some(level(s)),
+        Slid::Grab => s.controls.volume_drag = Some((level(s), silenced)),
         Slid::To(at) => set(s, at, false),
         Slid::Release(at) => {
             set(s, at, true);
@@ -279,7 +321,11 @@ fn volume_slid(s: &mut State, slid: Slid, tx: &mut Tx) {
             s.controls.volume_hint = VolumeHint::Until(tx.clock() + 0.4);
         }
         Slid::Step(steps) => step(s, steps),
-        Slid::End(end) => set(s, if end { 1. } else { 0. }, true),
+        Slid::End(end) => {
+            set(s, if end { 1. } else { 0. }, true);
+            s.controls.volume_popup.changed();
+            s.controls.volume_hint = VolumeHint::Until(tx.clock() + volume::RESTS);
+        }
     }
 }
 
@@ -301,8 +347,8 @@ impl VolumeHint {
 // Hiding or closing can suspend the window clock. Don't persist a drag preview.
 pub(crate) fn flush_volume(s: &mut State) {
     let save = s.controls.volume_hint.unsaved();
-    if let Some(original) = s.controls.volume_drag.take() {
-        set(s, original, save);
+    if s.controls.volume_drag.is_some() {
+        restore(s);
     } else if save {
         let current = level(s);
         set(s, current, true);
@@ -336,6 +382,11 @@ pub(super) fn poll_hint(s: &mut State, tx: &mut Tx) -> bool {
         VolumeHint::Until(end) if now < end => Some(end),
         VolumeHint::Until(_) => {
             s.controls.volume_hint = VolumeHint::Off;
+            // One value for a reader, once the changes stop. The slider that
+            // has the focus tells its own.
+            if !matches!(tx.focused(), Some("volume" | "more-volume")) {
+                tx.announce(volume::said(s), LiveRegion::Polite);
+            }
             tx.animated();
             dirty = true;
             None
@@ -362,56 +413,74 @@ pub(super) fn percent(value: f32) -> String {
 }
 
 pub(super) fn mute_label(s: &State) -> (String, Glyph) {
-    if level(s) > 0. {
-        (s.tr("Mute"), Glyph::Volume)
-    } else {
-        (s.tr("Unmute"), Glyph::Muted)
+    match level(s) {
+        _ if muted(s) => (s.tr("Unmute"), Glyph::Muted),
+        level if level <= 0. => (s.tr("Unmute"), Glyph::VolumeNone),
+        level if level < 0.5 => (s.tr("Mute"), Glyph::VolumeLow),
+        _ => (s.tr("Mute"), Glyph::Volume),
     }
 }
 
 pub(super) fn mute(s: &mut State) {
+    if s.controls.volume_drag.is_some() {
+        return;
+    }
     let current = level(s);
     if current > 0. {
         s.controls.unmuted = Some(current);
         set(s, 0., true);
+        s.controls.silenced = true;
     } else {
-        let restore = s.controls.unmuted.unwrap_or(0.7);
+        s.controls.silenced = false;
+        let restore = s.controls.unmuted.take().unwrap_or(0.7);
         set(s, restore, true);
     }
+    s.controls.volume_hint = VolumeHint::Until(s.clock + volume::RESTS);
 }
 
 /// The one in the bar and the one in More are never told apart by what they
-/// do, but each remembers its own pointer and width.
-pub(super) fn volume(s: &State, inks: Inks, width: f32, more: bool, still: bool) -> El {
+/// do, but each remembers its own pointer and width. `cover` uncovers what is
+/// drawn of it.
+pub(super) fn volume(
+    s: &State,
+    inks: Inks,
+    width: f32,
+    key: &str,
+    cover: Option<&dyn Fn(El) -> El>,
+    still: bool,
+) -> El {
     let value = level(s);
-    let (key, line, get): (_, _, fn(&mut State) -> &mut Slide) = if more {
-        ("more-volume", &s.controls.more_volume, |s| {
-            &mut s.controls.more_volume
-        })
+    let (line, get): (_, fn(&mut State) -> &mut Slide) = if key == "more-volume" {
+        (&s.controls.more_volume, |s| &mut s.controls.more_volume)
     } else {
-        ("volume", &s.controls.volume, |s| &mut s.controls.volume)
+        (&s.controls.volume, |s| &mut s.controls.volume)
     };
-    line.set(value, &[]);
+    let muted = muted(s);
+    line.set(kept(s), &[]);
+    let said = if muted { s.tr("Muted") } else { percent(value) };
     slide::slide(
         &s.look,
         inks,
         Kind::Volume,
-        Say::new(key, &s.tr("Volume")),
+        Say::new(key, &volume::name(s)),
         width,
         Range {
             now: f64::from(value) * 100.,
             end: 100.,
             step: f64::from(s.settings.volume_step),
-            said: &percent(value),
+            said: &said,
         },
         line,
         Shown {
             still,
+            muted,
+            cover,
             ..Default::default()
         },
         get,
-        volume_slid,
+        slid,
     )
+    .on_key(volume::key)
 }
 
 #[cfg(test)]
@@ -528,13 +597,6 @@ mod tests {
     fn fractional_wheel_over_seek_and_volume_saves_once_after_rest() {
         use rune::{App, AppSpec, Env, tooling::HeadlessScopeGuard};
 
-        fn hint(rt: &rune::Runtime<State>, label: &str) -> f32 {
-            rt.elements()
-                .iter()
-                .find(|e| e.text.as_deref() == Some(label))
-                .map_or(0., |e| e.opacity)
-        }
-
         let _scope = HeadlessScopeGuard::enter();
         let mut s = crate::probe::start("now-playing", true).unwrap();
         s.settings.volume_step = 5;
@@ -542,7 +604,11 @@ mod tests {
         let pos = s.position_ms;
         let size = (1100., 104.);
         let mut spec = AppSpec::without_init("test", size, crate::controls::bar);
-        spec.poll = Some(|s, _, tx| crate::wheel::poll(s, tx) | poll_hint(s, tx));
+        spec.poll = Some(|s, _, tx| {
+            let dirty = crate::wheel::poll(s, tx) | poll_hint(s, tx) | volume::poll(s, tx);
+            s.controls.followers.at(&s.controls.moves());
+            dirty
+        });
         let mut rt = App::new(spec)
             .with_state(s)
             .headless_runtime(size, Env::new(true, 1.));
@@ -575,17 +641,47 @@ mod tests {
             rt.state.controls.volume_hint,
             VolumeHint::Until(_)
         ));
-        rt.frame(0.48);
-        assert_eq!(hint(&rt, "Volume 52 %"), 1.);
-        rt.frame(0.02);
+        rt.frame(0.52);
         assert!(matches!(rt.state.controls.volume_hint, VolumeHint::Off));
-        rt.frame(0.06);
-        let opacity = hint(&rt, "Volume 52 %");
-        assert!(opacity > 0. && opacity < 1., "fade opacity {opacity}");
-        rt.frame(0.3);
-        assert_eq!(hint(&rt, "Volume 52 %"), 0.);
+        assert!(rt.find("volume").is_some());
+        rt.pointer_leave();
+        // The line leaves some time after the last change, without a wake
+        // left behind.
+        for _ in 0..12 {
+            rt.frame(0.05);
+        }
+        assert!(rt.find("volume").is_none());
         assert!(actions.is_empty());
         assert!(rt.wake_deadline().is_none());
+
+        // A drag takes over a pending wheel save. Holding it past the
+        // deadline must never persist the preview, only the release.
+        rt.pointer_move(x, y);
+        for _ in 0..20 {
+            rt.frame(0.05);
+        }
+        let (x, y) = rt.find("volume").unwrap();
+        rt.pointer_move(x, y);
+        rt.wheel_event(WheelEvent::new(0., 15.).precise(true).at(x, y));
+        rt.frame(0.);
+        expect_volume(&mut actions, 0.525, false);
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        // It was taken by its knob, so it moves from where it is.
+        while actions.try_recv().is_ok() {}
+        rt.pointer_move(x - 16., y);
+        rt.frame(0.);
+        expect_volume(&mut actions, 0.38, false);
+        rt.frame(1.1);
+        rt.frame(1.9);
+        assert!(actions.is_empty(), "held for three seconds");
+        rt.pointer_up(x - 16., y);
+        rt.frame(0.);
+        expect_volume(&mut actions, 0.38, true);
+        rt.frame(0.42);
+        rt.frame(1.2);
+        assert!(matches!(rt.state.controls.volume_hint, VolumeHint::Off));
+        assert!(actions.is_empty());
     }
 
     #[cfg(feature = "probe")]

@@ -101,6 +101,7 @@ pub(crate) fn root(root: El, s: &State, width: f32) -> El {
     // Rune offers Linux primary selection paste before bubbling on_button.
     let root = root
         .on_any_press(|s: &mut State, button, p, tx| {
+            controls::pressed(s, [p.window_x, p.window_y]);
             let start = button == PointerButton::Middle
                 && !s.wheel.middle.active()
                 && allowed(s, p.window_y, tx);

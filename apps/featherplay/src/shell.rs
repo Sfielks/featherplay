@@ -133,7 +133,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if event.key == Key::Escape && controls::let_go(s) {
+    if event.key == Key::Escape && controls::let_go(s, tx) {
         return true;
     }
     if !s.ready() || s.confirm_close || menus::visible(s) || controls::busy(s) {

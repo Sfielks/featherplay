@@ -11,6 +11,7 @@ pub(crate) mod float;
 pub(crate) mod glyph;
 pub(crate) mod list;
 pub(crate) mod menu;
+pub(crate) mod opening;
 pub(crate) mod setting;
 pub(crate) mod slide;
 

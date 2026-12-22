@@ -3,17 +3,16 @@
 use featherplay_controller::controller::{Action, SleepKind, SpeakerOutput};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track};
 use featherplay_core::tr;
-use rune::{El, el, row};
+use rune::El;
 
 use super::bar::Places;
 use super::panels::{self, Panel, close};
 use super::words::Whys;
-use super::{next_repeat, sliders};
-use crate::ui::parts::button::{self, On, Spot};
+use super::{next_repeat, volume};
+use crate::ui::parts::button::On;
 use crate::ui::parts::menu::{self, Row};
-use crate::ui::parts::{Can, Glyph, Inks, Say};
+use crate::ui::parts::{Can, Glyph, Say};
 use crate::ui::size::Class;
-use crate::ui::tokens::Type;
 use crate::{Page, State, mini, rooms};
 
 /// How a mark on the song shows, in the bar and here.
@@ -193,9 +192,11 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         close(s);
         mini::toggle(s);
     });
-    rows.group();
-    if let Some(group) = rows.groups.last_mut() {
-        group.push(volume(s));
+    if narrow {
+        rows.group();
+        if let Some(group) = rows.groups.last_mut() {
+            group.push(volume::in_more(s, menu::WIDTH - 16.));
+        }
     }
     let mut out = Vec::new();
     for group in rows.groups.into_iter().filter(|g| !g.is_empty()) {
@@ -205,31 +206,4 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         out.extend(group);
     }
     out
-}
-
-fn volume(s: &State) -> El {
-    const FIGURES: f32 = 40.;
-    let inks = Inks::plain(&s.look);
-    let (name, glyph) = sliders::mute_label(s);
-    let say = Say::new("more-mute", &name);
-    let mute = button::round(&s.look, inks, Spot::Row, say, glyph, On::Never)
-        .on_press(|s: &mut State| sliders::mute(s));
-    let wide = menu::WIDTH - 16. - 4. - 32. - 8. - 10. - FIGURES - 10.;
-    let said = sliders::percent(sliders::level(s));
-    row()
-        .w_full()
-        .h(40.)
-        .pl(4.)
-        .pr(10.)
-        .center_y()
-        .child(mute)
-        .child(el().size(8., 1.))
-        .child(sliders::volume(s, inks, wide, true, s.wheel.reduced.get()))
-        .child(
-            row()
-                .w(FIGURES + 10.)
-                .justify_end()
-                .a11y_hidden()
-                .child(crate::ui::parts::say(&said, Type::Time, s.look.ink2)),
-        )
 }
