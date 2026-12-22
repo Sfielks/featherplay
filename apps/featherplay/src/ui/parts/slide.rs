@@ -32,7 +32,7 @@ pub(crate) enum Kind {
 impl Kind {
     pub(crate) fn height(self) -> f32 {
         match self {
-            Self::Seek => 26.,
+            Self::Seek => 24.,
             Self::Edge => 25.,
             Self::Volume => 40.,
             Self::Level => 44.,
@@ -53,7 +53,7 @@ impl Kind {
     /// The middle of the line, from the top of the target.
     fn axis(self) -> f32 {
         match self {
-            Self::Seek => 15.,
+            Self::Seek => 12.,
             Self::Edge => 9.,
             Self::Volume => 20.,
             Self::Level => 22.,
@@ -70,7 +70,7 @@ impl Kind {
     /// song's line stands clear of the bar.
     fn tip(self) -> f32 {
         match self {
-            Self::Seek => 58.,
+            Self::Seek => 56.,
             Self::Edge => 65.,
             _ => 0.,
         }

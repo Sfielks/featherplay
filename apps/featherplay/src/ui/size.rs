@@ -16,7 +16,7 @@ pub(crate) enum Class {
 pub(crate) const LEAST: (f32, f32) = (480., 600.);
 
 /// How long a page takes to fade out under the bar.
-pub(crate) const FADE: f32 = 56.;
+pub(crate) const FADE: f32 = 42.;
 
 /// From this width on the bar no longer grows: it stands in the middle, and
 /// what is beside it can be seen and used down to the window's foot.
@@ -68,10 +68,10 @@ impl Class {
         self.bar() + self.bar_gap()
     }
 
-    /// How far above the window's foot a page is gone. It runs on under the
-    /// bar and fades there, over `FADE`.
+    /// How far above the window's foot a page is gone, which is 8 above the
+    /// bar's lower edge: no half line shows under the bar. It fades over `FADE`.
     pub(crate) fn page_end(self) -> f32 {
-        self.bar_gap() + 2.
+        self.bar_gap() + 8.
     }
 
     /// From the edge of the page to its text.

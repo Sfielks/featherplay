@@ -460,8 +460,9 @@ fn every_state_keeps_the_places_and_more_holds_the_rest() {
         for (i, (key, [x, y, w, h])) in boxes.iter().enumerate() {
             assert!(*x >= 0. && x + w <= width, "{key} at {width}");
             for (other, [x2, y2, w2, h2]) in &boxes[i + 1..] {
-                // The line's target may begin 3 points higher than Play ends.
-                let apart = x + w <= *x2 || x2 + w2 <= *x || y + h <= y2 + 3. || y2 + h2 <= *y;
+                // The buttons lie over the top of the line's target.
+                let over = if **other == "seek" { 5. } else { 0. };
+                let apart = x + w <= *x2 || x2 + w2 <= *x || y + h <= y2 + over || y2 + h2 <= *y;
                 assert!(apart, "{key} lies on {other} at {width}");
             }
         }

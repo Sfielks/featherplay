@@ -200,7 +200,7 @@ pub(super) struct Told {
     pub hidden: Vec<String>,
 }
 
-const TOP: f32 = 70.;
+const TOP: f32 = 65.;
 /// A dot between two words, with the room on either side of it.
 const DOT: f32 = 17.;
 const MARGIN: f32 = 12.;

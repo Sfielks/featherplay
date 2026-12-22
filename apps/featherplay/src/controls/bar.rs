@@ -304,7 +304,8 @@ fn transport(b: &Tools<'_>, p: &Places, whys: &Whys, still: bool) -> Vec<El> {
             s.send(Action::SetRepeat(next_repeat(mode)));
         }));
     }
-    out
+    // The line's target reaches over their feet, which stay theirs.
+    out.into_iter().map(|b| b.paint_order(1)).collect()
 }
 
 /// The tools at the right end: the volume, the lyrics, Up next and More.
@@ -669,7 +670,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
     let whys = Whys::new(s);
     let told = words::view(s, inks, &p);
     s.controls.followers.clear();
-    let seek_y = if p.narrow() { 57. } else { 50. };
+    let seek_y = if p.narrow() { 57. } else { 48. };
     // In the order the eye reads, which is the one the keyboard goes in.
     let mut bar = crate::wheel::bounded(ground(s, &p), sliders::wheel)
         .children(visualizer::view(s, cx, &p))

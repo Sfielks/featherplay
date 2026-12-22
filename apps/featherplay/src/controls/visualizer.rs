@@ -83,8 +83,8 @@ pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places) -> Option<El> {
     // no wider than they are it is low enough to lie under them.
     let (height, foot) = match p.class {
         Class::Narrow => (9., 65.),
-        Class::Medium => (8., 61.),
-        _ => (40., 61.),
+        Class::Medium => (8., 56.),
+        _ => (40., 56.),
     };
     let area = Area {
         span: p.line.1,
