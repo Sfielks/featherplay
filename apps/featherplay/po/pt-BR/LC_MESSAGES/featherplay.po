@@ -1,12 +1,17 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: featherplay\n"
-"Language: pt_BR\n"
+"Language: pt-BR\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+"Plural-Forms: nplurals=2; plural=n > 1;\n"
 "X-Language-Name: Português (Brasil)\n"
+"PO-Revision-Date: 2026-12-22 04:05+0000\n"
+"Last-Translator: Lucas Arantes <sfielks@users.noreply.hosted.weblate.org>\n"
+"Language-Team: Portuguese (Brazil) <https://hosted.weblate.org/projects/"
+"featherplay/featherplay/pt_BR/>\n"
+"X-Generator: Weblate 2027.1.0.dev0\n"
 
 #: ../../crates/controller/src/controller.rs:891
 msgid "No sound output found. Connect speakers or headphones."
@@ -3572,7 +3577,7 @@ msgstr "ter."
 #: src/pages/stats.rs:1151
 msgctxt "weekday"
 msgid "Wed"
-msgstr "qua."
+msgstr "Qua."
 
 #: src/pages/stats.rs:1152
 msgctxt "weekday"
@@ -3602,7 +3607,7 @@ msgstr "S"
 #: src/pages/stats.rs:1162
 msgctxt "Tuesday initial"
 msgid "T"
-msgstr ""
+msgstr "T"
 
 #: src/pages/stats.rs:1163
 msgctxt "weekday initial"
@@ -3612,7 +3617,7 @@ msgstr "Q"
 #: src/pages/stats.rs:1164
 msgctxt "Thursday initial"
 msgid "T"
-msgstr ""
+msgstr "Q"
 
 #: src/pages/stats.rs:1165
 msgctxt "weekday initial"
@@ -3622,12 +3627,12 @@ msgstr "S"
 #: src/pages/stats.rs:1166
 msgctxt "Saturday initial"
 msgid "S"
-msgstr ""
+msgstr "S"
 
 #: src/pages/stats.rs:1167
 msgctxt "Sunday initial"
 msgid "S"
-msgstr ""
+msgstr "D"
 
 #: src/play_on.rs:134
 msgid "Network speaker"
