@@ -2,7 +2,7 @@
 
 use featherplay_controller::controller::Action;
 use featherplay_core::model::TrackId;
-use rune::{El, Key, KeyEvent, LiveRegion, Mods, Tx, WakeKey, WheelEvent};
+use rune::{El, Key, KeyEvent, LiveRegion, LiveText, Mods, Tx, WakeKey, WheelEvent};
 
 use super::bar::Places;
 use super::volume;
@@ -28,10 +28,28 @@ fn duration(s: &State) -> Option<u64> {
 }
 
 /// The clocks under the line: where the song is, or would be, and its length.
-pub(super) fn clocks(s: &State) -> Option<(String, String)> {
+/// The first also runs on by itself between views (`poll`).
+pub(super) fn clocks(s: &State) -> Option<(&LiveText, String, String)> {
     s.current()?;
     let end = duration(s).unwrap_or(0);
-    Some((time(shown(s, end)), time(end)))
+    let at = shown(s, end);
+    let now = time(at);
+    let live = s.controls.clock.get_or_init(|| LiveText::new(""));
+    live.set(now.as_str());
+    s.controls.second.set(Some(at / 1_000));
+    Some((live, now, time(end)))
+}
+
+/// A poll can come with every frame: the clock is written again only when its
+/// second changes.
+fn tick(s: &State) {
+    let Some(live) = s.controls.clock.get().filter(|_| s.current().is_some()) else {
+        return;
+    };
+    let at = shown(s, duration(s).unwrap_or(0));
+    if s.controls.second.replace(Some(at / 1_000)) != Some(at / 1_000) {
+        live.set(time(at).as_str());
+    }
 }
 
 fn shown(s: &State, end: u64) -> u64 {
@@ -120,9 +138,12 @@ fn run(s: &mut State, tx: &Tx) {
     }
 }
 
-/// Between two seconds only the line moves on.
+/// Between views only the clock and the line move on.
 pub(super) fn poll(s: &mut State, tx: &mut Tx) {
     run(s, tx);
+    if super::visible(s) {
+        tick(s);
+    }
     let end = duration(s);
     let playing = s.player.as_deref().filter(|p| {
         p.playing && p.audible && !p.loading && super::visible(s) && !s.controls.seek.held()

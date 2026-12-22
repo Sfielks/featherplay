@@ -310,7 +310,7 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
             ..Default::default()
         };
     }
-    let Some((now, end)) = sliders::clocks(s) else {
+    let Some((live, now, end)) = sliders::clocks(s) else {
         return Told {
             said: alone(),
             ..Default::default()
@@ -342,7 +342,16 @@ pub(super) fn view(s: &State, inks: Inks, p: &Places) -> Told {
     let aside = aside == Some(true);
     let line = if aside { line } else { covered(line) };
     let under = under
-        .child(figures(&now).absolute(0., 0.))
+        .child(
+            rune::text(&now)
+                .key("bar-time")
+                .font(Type::Time.style())
+                .color(inks.ink2)
+                .w(clock)
+                .pt(2.)
+                .live_text(live)
+                .absolute(0., 0.),
+        )
         .child(line)
         .child(
             row()

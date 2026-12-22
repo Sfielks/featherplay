@@ -30,13 +30,14 @@ mod visualizer;
 mod volume;
 mod words;
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{SleepState, SpeakersState, UiEvent};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
 use rune::live::LiveValue;
-use rune::{Live, LiveShape, Shape};
+use rune::{Live, LiveShape, LiveText, Shape};
 
 use crate::State;
 use crate::ui::motion::{self, Followers, Swell, Trail};
@@ -65,6 +66,10 @@ pub(crate) struct Controls {
     seek: Slide,
     /// When the line moves on by a pixel.
     seek_due: Option<f64>,
+    /// The time under the line, which runs on without a new view.
+    clock: OnceCell<LiveText>,
+    /// The second it shows.
+    second: std::cell::Cell<Option<u64>>,
     volume: Slide,
     /// Its knob, on the way to a level that no hand holds it at.
     level: Trail,

@@ -1253,14 +1253,15 @@ impl State {
                     ),
                 );
             }
-            // A live visualizer can wake independently at 30 Hz. Only
-            // invalidate the view when the displayed clock needs a step.
-            let main_interval = if cfg!(feature = "probe") && mini_open {
-                100
-            } else {
-                1_000
-            };
-            dirty |= self.position_ms / main_interval != next / main_interval
+            // The bar's clock runs on without a view. One is built for a
+            // line of lyrics, or each second while the seek line has the
+            // focus or a screen reader reads the window, as the line's value
+            // tells the time.
+            let second = self.position_ms / 1_000 != next / 1_000;
+            let probe_mini = cfg!(feature = "probe") && mini_open;
+            let told = tx.focused() == Some("seek") || tx.assistive_technology();
+            dirty |= (second && told)
+                || (probe_mini && self.position_ms / 100 != next / 100)
                 || (crossed && (main || (cfg!(feature = "probe") && secondary)));
             self.position_ms = next;
         } else {

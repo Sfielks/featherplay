@@ -98,7 +98,8 @@ fn start_playing(rt: &mut Runtime<State>, start_ms: u64) -> Instant {
     if let Some(track) = p.current.as_mut() {
         track.duration = Some(Duration::from_secs(240));
     }
-    rt.state.event(UiEvent::Player(p));
+    // As from the controller: the next frame builds a view.
+    rt.update(|s, _| s.event(UiEvent::Player(p)));
     let started = Instant::now();
     rt.frame(0.);
     for _ in 0..30 {
@@ -108,7 +109,7 @@ fn start_playing(rt: &mut Runtime<State>, start_ms: u64) -> Instant {
     // Re-anchor at start_ms after settling the initial play-button morph.
     let mut p = rt.state.player.clone().unwrap();
     p.position = Duration::from_millis(start_ms);
-    rt.state.event(UiEvent::Player(p));
+    rt.update(|s, _| s.event(UiEvent::Player(p)));
     let started = Instant::now();
     rt.frame(0.);
     started
@@ -122,7 +123,8 @@ fn set_song_ms(rt: &mut Runtime<State>, started: Instant, target_ms: u64) {
 }
 
 /// Ten seconds of playback from `start_ms`, with a look at every frame. Returns
-/// how often the view was built.
+/// how often the view was built. The bar's clock must show each second as it
+/// comes, without a view of its own.
 fn play_ten_seconds(
     rt: &mut Runtime<State>,
     start_ms: u64,
@@ -139,16 +141,26 @@ fn play_ten_seconds(
         );
         rt.step_headless(STEP);
         assert!(rt.panic_report().is_none() && !rt.state.quit);
+        assert!(
+            clock_current(rt),
+            "{label}: the clock fell behind on frame {frame}"
+        );
         look(rt);
     }
     let advanced = rt.state.position_ms.saturating_sub(from);
     assert!(advanced >= 9_500, "{label}: only advanced {advanced} ms");
-    let commits = rt.stats.commits - first;
-    assert!(
-        commits >= 9,
-        "{label}: the clock was only drawn {commits} times"
-    );
-    commits
+    rt.stats.commits - first
+}
+
+/// Whether the bar's clock shows the second the song is at.
+fn clock_current(rt: &Runtime<State>) -> bool {
+    let sec = rt.state.position_ms / 1_000;
+    let shown = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("bar-time"))
+        .and_then(|e| e.text);
+    shown == Some(format!("{}:{:02}", sec / 60, sec % 60))
 }
 
 /// How many elements the library has, and how many covers they show.

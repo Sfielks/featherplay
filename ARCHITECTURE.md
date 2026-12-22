@@ -423,8 +423,11 @@ Rune installed the wake callback. `State::event` gives the feature modules their
 and refreshes the window's playback snapshot.
 
 While an audible track is playing, `State::poll` advances the displayed position from
-the last sample and playback speed. It schedules a wake after 200 ms, or 50 ms for
-lyrics and secondary views. Hiding or minimising the window trims art and asks the
+the last sample and playback speed. It wakes for the bar's next second, the next line or
+word of lyrics, or the mini player's next tenth of a second. The bar's clock is a Rune
+`LiveText` (`controls/sliders.rs`), set again only when its second changes, so a second
+builds no view, except while the seek line has the focus or a screen reader reads the
+window: the line's value tells the time. Hiding or minimising the window trims art and asks the
 controller to trim memory. A visible secondary view can still need progress updates.
 Shutdown flushes placement and stops desktop services. `Transport::stop` queues Quit
 behind pending changes on the actions channel and waits for the controller to finish.
