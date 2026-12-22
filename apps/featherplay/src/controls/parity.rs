@@ -337,7 +337,12 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
     let _scope = HeadlessScopeGuard::enter();
     // Let the cover load but control exactly when the result reaches the bar.
     let s = crate::probe::start("still-home", true).unwrap();
-    let mut rt = Runtime::new(s, super::bar, (1100., 104.), Env::new(true, 1.));
+    let mut rt = Runtime::new(
+        s,
+        |s, cx| super::bar(s, cx, None),
+        (1100., 104.),
+        Env::new(true, 1.),
+    );
     rt.frame(0.);
     let mut actions = rt.state.transport.capture_actions();
     let (x, y) = rt.find("repeat").unwrap();

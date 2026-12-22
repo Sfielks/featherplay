@@ -1,154 +1,386 @@
-//! Keep the current cover mounted through a track change. Only the outgoing
-//! sleeve fades, so a cache miss still starts the incoming request immediately.
+//! The next song's sleeve slides over the last one, from the side of the skip.
+//! It sets off when its picture is there. What was on screen stays for a
+//! moment, then an empty sleeve lies in its place until then.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
+use featherplay_controller::controller::PlayerState;
 use featherplay_core::model::Track;
-use rune::{El, Live, Tx, WakeKey};
+use rune::{Color, El, Live, Tx, WakeKey, el};
 
-use crate::{State, art, ui::motion::Motion};
+use crate::ui::motion::{Glide, speed};
+use crate::ui::parts::cover::cover;
+use crate::{State, art};
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"bar-art "));
+/// How long the last sleeve waits for the next one, and how long its colours do.
+const BARE: f64 = 0.1;
+const LONG: f64 = 2.;
+/// How far the name begins from where it rests.
+const NAME: f32 = 8.;
+/// Two skips this close are one search. What is slow to read waits this long
+/// after the last of them.
+const QUICK: f64 = 0.26;
+const RESTED: f64 = 0.14;
 
+/// The sleeves of a change on their way, the last one on top. The lowest one
+/// lies still. None of them when nothing moves.
 #[derive(Default)]
-pub(super) enum Dissolve {
-    #[default]
-    Idle,
+pub(super) struct Sleeves {
+    all: Vec<Sleeve>,
+    count: u32,
+    /// The picture of the song before, whose colours stay until the next has some.
+    old: Option<String>,
+    /// The song changed, or has no picture, and no poll has seen it yet.
+    news: Option<News>,
+    /// Since when the song's own picture is awaited.
+    waits: Option<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum News {
+    Next,
     Clear,
-    Start(String),
-    Waiting(String, f64),
-    Fading(String, Fade),
 }
 
-/// How much of the last sleeve still covers the new one. The opacity is live,
-/// so the fade asks for no view commits until the layer goes.
-pub(super) struct Fade {
-    cover: Motion,
-    opacity: Live<f32>,
+struct Sleeve {
+    id: u32,
+    /// None for an empty one.
+    url: Option<String>,
+    way: Glide,
+    /// 1 from the right, -1 from the left, 0 where it lies.
+    from: f32,
+    marks: RefCell<Vec<Marks>>,
 }
 
-impl Fade {
-    fn start(tx: &Tx) -> Self {
-        let mut cover = Motion::default();
-        cover.jump(true);
-        cover.step(false, tx.into());
+/// Where a sleeve and its picture are, for a cover of one size. Or, when
+/// nothing may travel, how much of it is seen.
+struct Marks {
+    side: f32,
+    sleeve: Live<[f32; 2]>,
+    picture: Live<[f32; 2]>,
+    seen: Live<f32>,
+}
+
+impl Sleeve {
+    /// How far it is from its place, as a share of its side.
+    fn left(&self) -> f32 {
+        (1. - self.way.value()) * self.from
+    }
+
+    fn set(&self, marks: &Marks, pushed: f32) {
+        let side = marks.side;
+        marks.sleeve.set([self.left() * side, 0.]);
+        // The picture lags behind its sleeve, and gives way to the next one.
+        let picture = self.left() * -0.78 + pushed * -0.14;
+        marks.picture.set([picture * side, 0.]);
+        let seen = if self.from == 0. {
+            self.way.value()
+        } else {
+            1.
+        };
+        marks.seen.set(seen);
+    }
+}
+
+impl Sleeves {
+    fn push(&mut self, url: Option<String>, from: Option<f32>, now: f64) {
+        let mut way = Glide::default();
+        match from {
+            None => way.jump(1.),
+            Some(0.) => way.go(1., speed::MARK, now),
+            Some(_) => way.go(1., speed::MOVE, now),
+        }
+        self.count = self.count.wrapping_add(1);
+        self.all.push(Sleeve {
+            id: self.count,
+            url,
+            way,
+            from: from.unwrap_or(0.),
+            marks: RefCell::default(),
+        });
+    }
+
+    /// How far the sleeve over this one has pushed it.
+    fn pushed(&self, i: usize) -> f32 {
+        let over = self.all.get(i + 1);
+        over.map_or(0., |s| s.way.value() * s.from)
+    }
+
+    /// There is no song to show any more.
+    pub(super) fn drop_all(&mut self) {
+        *self = Self {
+            count: self.count,
+            news: Some(News::Clear),
+            ..Self::default()
+        };
+    }
+
+    /// Whether an empty one is on top.
+    fn bare(&self) -> bool {
+        self.all.last().is_some_and(|s| s.url.is_none())
+    }
+
+    /// Move on. Whether a sleeve is covered whole and can go.
+    fn step(&mut self, now: f64) -> bool {
+        for sleeve in &mut self.all {
+            sleeve.way.step(now);
+        }
+        let whole = self.all.iter().rposition(|s| !s.way.moving()).unwrap_or(0);
+        self.all.drain(..whole);
+        for (i, sleeve) in self.all.iter().enumerate() {
+            for marks in &*sleeve.marks.borrow() {
+                sleeve.set(marks, self.pushed(i));
+            }
+        }
+        whole > 0
+    }
+
+    fn moving(&self) -> bool {
+        self.all.iter().any(|s| s.way.moving())
+    }
+}
+
+/// The way the names of the song arrive: at once, and then the last few points.
+pub(crate) struct Names {
+    way: Glide,
+    /// The side the song came from.
+    pub(crate) from: f32,
+    /// A song came that no poll has seen, when the last one did, and when its
+    /// words and colours may set off.
+    fresh: bool,
+    came: f64,
+    pub(crate) due: f64,
+    /// In the bar and on the page.
+    pub(crate) at: [Live<[f32; 2]>; 2],
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        let mut way = Glide::default();
+        way.jump(1.);
         Self {
-            cover,
-            opacity: Live::new(1.),
+            way,
+            from: 1.,
+            fresh: false,
+            came: f64::NEG_INFINITY,
+            due: 0.,
+            at: std::array::from_fn(|_| Live::new([0.; 2])),
         }
     }
 }
 
-pub(super) fn change(s: &mut State, next: Option<&Track>) {
-    let Some(next) = next.and_then(art::track_url) else {
-        s.controls.cover = Dissolve::Clear;
+/// From which side the next song comes: from the left when the one that played
+/// is the next one again.
+fn side(old: &PlayerState, new: &PlayerState) -> f32 {
+    let id = |t: Option<&Track>| t.map(|t| t.id.clone());
+    let ahead = id(old.upcoming.first()) == id(new.current.as_ref());
+    if !ahead && id(new.upcoming.first()) == id(old.current.as_ref()) {
+        -1.
+    } else {
+        1.
+    }
+}
+
+pub(super) fn change(s: &mut State, new: &PlayerState) {
+    let id = |p: &PlayerState| p.current.as_ref().map(|t| t.id.clone());
+    if let Some(old) = s.player.as_deref()
+        && id(old).is_some()
+        && id(old) != id(new)
+    {
+        s.controls.names.from = side(old, new);
+        s.controls.names.fresh = true;
+    }
+    let Some(next) = new.current.as_ref().and_then(art::track_url) else {
+        s.controls.cover.drop_all();
         return;
     };
     // Several player events can arrive together. Keep the last sleeve the
     // user saw, skipping tracks which never made it to the screen.
-    if matches!(s.controls.cover, Dissolve::Start(_) | Dissolve::Waiting(..)) {
+    if s.controls.cover.news == Some(News::Next) || s.controls.cover.waits.is_some() {
         return;
     }
     if let Some(old) = s.current().and_then(art::track_url)
         && old != next
         && art::dominant_for(s, &old).is_some()
     {
-        s.controls.cover = Dissolve::Start(old.into_owned());
+        let old = old.into_owned();
+        let sleeves = &mut s.controls.cover;
+        if sleeves.all.is_empty() {
+            sleeves.push(Some(old.clone()), None, 0.);
+        }
+        sleeves.old = Some(old);
+        sleeves.news = Some(News::Next);
     }
 }
 
 /// Only the playing surface can borrow the previous sleeve. List rows
 /// and integrations must always resolve their own song.
 pub(crate) fn pending(s: &State) -> Option<&str> {
-    match &s.controls.cover {
-        Dissolve::Start(url) | Dissolve::Waiting(url, _) => Some(url),
-        _ => None,
+    let sleeves = &s.controls.cover;
+    let waits = sleeves.news == Some(News::Next) || sleeves.waits.is_some();
+    sleeves.old.as_deref().filter(|_| waits)
+}
+
+/// Whether anyone sees the playing cover change.
+fn seen(s: &State) -> bool {
+    super::visible(s) || !s.hidden && !crate::account::pending(s) && s.scene.song_there()
+}
+
+fn poll_names(s: &mut State, tx: &mut Tx) {
+    let travel = seen(s) && !s.wheel.reduced.get();
+    let now = tx.clock();
+    let names = &mut s.controls.names;
+    if std::mem::take(&mut names.fresh) {
+        let quick = now - names.came < QUICK;
+        names.came = now;
+        names.due = if quick { now + RESTED } else { now };
+        names.way.jump(if travel { 0. } else { 1. });
+        names.way.go(1., speed::MOVE, now);
+    } else if !names.way.moving() {
+        return;
+    }
+    names.way.step(now);
+    let left = (1. - names.way.value()) * names.from * NAME;
+    for at in &names.at {
+        at.set([left, 0.]);
+    }
+    if names.way.moving() {
+        tx.wake_after(Duration::ZERO);
     }
 }
 
 pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
-    use Dissolve::*;
+    poll_names(s, tx);
     let now = tx.clock();
-    let (old, until) = match &s.controls.cover {
-        Idle => return false,
-        Clear => return clear(s, tx),
-        Start(url) => (url, now + 2.),
-        Waiting(url, until) => (url, *until),
-        Fading(url, _) => (url, f64::INFINITY),
+    let news = s.controls.cover.news.take();
+    if news == Some(News::Clear) {
+        return clear(s, tx);
+    }
+    let Some(old) = s.controls.cover.old.as_deref() else {
+        return false;
     };
     let Some(next) = s.current().and_then(art::track_url) else {
         return clear(s, tx);
     };
+    let waits = news.is_some() || s.controls.cover.waits.is_some();
+    let since = s.controls.cover.waits.unwrap_or(now);
     let ready = art::dominant_for(s, &next).is_some();
     if s.hidden
         || crate::account::pending(s)
-        || (ready && (!super::visible(s) || s.wheel.reduced.get()))
-        || now >= until
-        || next == old.as_str()
-        || art::failed(s, &next)
+        || (ready && !seen(s))
+        || waits && (now >= since + LONG || next == old)
         || art::dominant_for(s, old).is_none()
+        || art::failed(s, &next)
     {
         return clear(s, tx);
     }
-    if matches!(s.controls.cover, Fading(..)) {
-        return fade(s, tx);
-    }
-    if !ready && matches!(s.controls.cover, Waiting(..)) {
-        return false;
-    }
-    let old = old.clone();
-    s.controls.cover = if ready {
-        tx.cancel_wake(WAKE);
-        tx.wake_after(Duration::ZERO);
-        Fading(old, Fade::start(tx))
+    let from = if s.wheel.reduced.get() {
+        0.
     } else {
+        s.controls.names.from
+    };
+    let next = next.into_owned();
+    let sleeves = &mut s.controls.cover;
+    let mut dirty = news.is_some();
+    if waits && ready {
+        tx.cancel_wake(WAKE);
+        sleeves.waits = None;
+        sleeves.push(Some(next), Some(from), now);
+        dirty = true;
+    } else if waits {
+        sleeves.waits = Some(since);
+        if !sleeves.bare() && now >= since + BARE {
+            // Only pictures slide. An empty sleeve comes where it lies.
+            sleeves.push(None, Some(0.), now);
+            dirty = true;
+        }
         // A single deadline bounds a stalled request.
-        tx.wake_at_key(WAKE, until);
-        Waiting(old, until)
-    };
-    true
-}
-
-fn fade(s: &mut State, tx: &mut Tx) -> bool {
-    let Dissolve::Fading(_, fade) = &mut s.controls.cover else {
-        return false;
-    };
-    fade.cover.step(false, (&*tx).into());
-    fade.opacity.set(fade.cover.value());
-    if !fade.cover.moving() {
+        tx.wake_at_key(WAKE, since + if sleeves.bare() { LONG } else { BARE });
+    }
+    dirty |= sleeves.step(now);
+    if sleeves.moving() {
+        tx.wake_after(Duration::ZERO);
+    } else if sleeves.waits.is_none() {
         return clear(s, tx);
     }
-    tx.wake_after(Duration::ZERO);
-    false
+    dirty
 }
 
 fn clear(s: &mut State, tx: &mut Tx) -> bool {
-    s.controls.cover = Dissolve::Idle;
+    let sleeves = &mut s.controls.cover;
+    sleeves.all.clear();
+    (sleeves.old, sleeves.news, sleeves.waits) = (None, None, None);
     tx.cancel_wake(WAKE);
     true
 }
 
-pub(super) fn view(s: &State, track: &Track, side: f32) -> El {
-    let radius = crate::ui::tokens::radius::BAR_COVER;
-    let tile = s.playing_cover(Some(track), side).radius(radius);
-    let Dissolve::Fading(old, fade) = &s.controls.cover else {
-        return tile;
+/// The playing song's cover, with what is left of the last ones. An `edge` is
+/// drawn over them all.
+pub(crate) fn view(
+    s: &State,
+    track: Option<&Track>,
+    side: f32,
+    corner: f32,
+    edge: Option<Color>,
+) -> El {
+    let sleeves = &s.controls.cover;
+    let mut tile = s.playing_cover(track, side).radius(corner);
+    let layer = || {
+        el().absolute(0., 0.)
+            .size(side, side)
+            .radius(corner)
+            .clip_rounded(corner)
     };
-    if s.wheel.reduced.get() || art::dominant_for(s, old).is_none() {
-        return tile;
+    // A change that no poll has seen yet shows what was there.
+    let moves = sleeves.all.len() > 1 || sleeves.bare();
+    for (i, sleeve) in sleeves.all.iter().enumerate().filter(|_| moves) {
+        let picture = match &sleeve.url {
+            Some(url) => s.image(Some(url), side),
+            None => cover(&s.look, side, None),
+        };
+        let mut all = sleeve.marks.borrow_mut();
+        let at = all.iter().position(|m| m.side == side);
+        let at = at.unwrap_or_else(|| {
+            all.push(Marks {
+                side,
+                sleeve: Live::new([0.; 2]),
+                picture: Live::new([0.; 2]),
+                seen: Live::new(1.),
+            });
+            all.len() - 1
+        });
+        let marks = &all[at];
+        sleeve.set(marks, sleeves.pushed(i));
+        tile = tile.child(
+            layer()
+                .inert()
+                .key(format!("cover-clip-{}", sleeve.id))
+                .child(
+                    el().key(format!("cover-{}", sleeve.id))
+                        .size(side, side)
+                        .radius(corner)
+                        .shadow(0., 24., Color::BLACK.alpha(0.5))
+                        .live_offset(&marks.sleeve)
+                        .live_opacity(&marks.seen)
+                        .child(layer().child(picture.radius(corner).live_offset(&marks.picture))),
+                ),
+        );
     }
-    let overlay = s.image(Some(old), side).radius(radius).absolute(0., 0.);
-    tile.child(
-        overlay
-            .fill(rune::Color::TRANSPARENT)
-            .key("bar-fade")
-            .live_opacity(&fade.opacity),
-    )
+    tile.children(edge.map(|edge| {
+        el().key("cover-edge")
+            .absolute(0., 0.)
+            .size(side, side)
+            .radius(corner)
+            .border(1., edge)
+            .inert()
+    }))
 }
 
 #[cfg(all(test, feature = "probe"))]
 #[test]
-fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure() {
+fn a_sleeve_slides_in_from_the_skip_once_its_picture_is_there() {
     use std::time::Instant;
 
     use featherplay_controller::controller::UiEvent;
@@ -171,7 +403,7 @@ fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure(
     let s = crate::probe::start("still-queue", true).unwrap();
     let size = (56., 56.);
     let mut spec = AppSpec::without_init("test", size, |s: &State, _| {
-        view(s, s.current().unwrap(), 56.)
+        view(s, s.current(), 56., 8., None)
     });
     spec.poll = Some(|s, _, tx| poll(s, tx));
     let mut rt = App::new(spec)
@@ -185,10 +417,21 @@ fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure(
     let before = rt.state.theme.accent;
     let field = art::current_field(&rt.state).unwrap().mean;
     let mut p = rt.state.player.clone().unwrap();
-    p.current = Some(p.upcoming[0].clone());
+    let played = p.current.replace(p.upcoming[0].clone()).unwrap();
     rt.update(|s, _| s.event(UiEvent::Player(p.clone())));
     rt.frame(0.);
-    assert!(matches!(rt.state.controls.cover, Dissolve::Waiting(..)));
+    let on_top = |rt: &Runtime<State>| {
+        let id = rt.state.controls.cover.all.last()?.id;
+        let (at, _) = rt.presented(&format!("cover-{id}"))?;
+        Some(at[0])
+    };
+    // The last sleeve waits a moment, then an empty one lies in its place.
+    rt.frame(0.09);
+    assert!(!rt.state.controls.cover.bare());
+    rt.frame(0.02);
+    rt.frame(0.03);
+    assert!(rt.state.controls.cover.bare());
+    assert_eq!(on_top(&rt), Some(0.));
     rt.state.update_theme();
     assert_eq!(
         art::current_field(&rt.state).map(|f| f.mean),
@@ -200,28 +443,33 @@ fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure(
     rt.state.update_theme();
     assert!(art::current_field(&rt.state).is_some());
     let commits = rt.stats.commits;
-    let opacity = |rt: &Runtime<State>| {
-        let all = rt.elements();
-        let old = all.iter().find(|e| e.key.as_deref() == Some("bar-fade"));
-        old.unwrap().opacity
-    };
-    // The frame that decodes and uploads a sleeve can be late. That costs no
-    // more of the fade than a frame on time.
-    rt.frame(0.3);
-    let first = opacity(&rt);
-    assert!(first > 0.9 && first < 1., "{first}");
-    rt.frame(0.12);
-    let later = opacity(&rt);
-    assert!((later - 0.243).abs() < 0.03, "{later}");
+    rt.frame(0.017);
+    let first = on_top(&rt).unwrap();
+    assert!(40. < first && first < 56., "{first}");
+    rt.frame(0.05);
+    let later = on_top(&rt).unwrap();
+    assert!(0. < later && later < first * 0.6, "{later}");
     assert_eq!(rt.stats.commits, commits);
-    rt.frame(0.4);
-    assert!(matches!(rt.state.controls.cover, Dissolve::Idle));
+
+    // Back to the one that played before it has arrived: that one comes from
+    // the other side, over what is there.
+    let next = p.current.replace(played).unwrap();
+    let ahead = std::iter::once(next).chain(p.upcoming.iter().cloned());
+    p.upcoming = ahead.collect::<Vec<_>>().into();
+    rt.update(|s, _| s.event(UiEvent::Player(p.clone())));
+    rt.frame(0.);
+    rt.frame(0.01);
+    assert!(on_top(&rt).is_some_and(|x| x < 0.), "{:?}", on_top(&rt));
+    assert!(rt.state.controls.cover.all.len() > 2);
+    rt.frame(0.6);
+    rt.frame(0.);
+    assert!(rt.state.controls.cover.all.is_empty());
     assert!(rt.wake_deadline().is_none());
 
     p.current.as_mut().unwrap().thumbnail = Some("demo://missing-cover".into());
     rt.update(|s, _| s.event(UiEvent::Player(p)));
     rt.frame(0.);
-    assert!(matches!(rt.state.controls.cover, Dissolve::Waiting(..)));
+    assert!(rt.state.controls.cover.waits.is_some());
     deliver(&mut rt);
     assert!(art::failed(&rt.state, "demo://missing-cover"));
     rt.state.update_theme();
@@ -232,6 +480,6 @@ fn cover_waits_for_pixels_then_fades_without_rebuilding_and_releases_on_failure(
         0x3a3a3a
     };
     assert_eq!(rt.state.theme.accent, rune::Color::srgb(neutral));
-    assert!(matches!(rt.state.controls.cover, Dissolve::Idle));
+    assert!(rt.state.controls.cover.all.is_empty());
     assert!(rt.wake_deadline().is_none());
 }

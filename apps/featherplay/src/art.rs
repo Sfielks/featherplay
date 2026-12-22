@@ -408,13 +408,26 @@ pub(crate) fn sleeve(s: &State) -> Option<Arc<str>> {
     Some(playing_entry(s)?.0.clone())
 }
 
-/// The playing cover as the patches of colour its light is made of.
-pub(crate) fn playing_cells(s: &State) -> Option<crate::ui::light::Cells> {
+/// Whether the playing song's own cover is still on its way.
+pub(crate) fn awaited(s: &State) -> bool {
+    s.current().and_then(track_url).is_some_and(|url| {
+        let entry = s.art.entries.get(url.as_ref());
+        entry.is_none_or(|e| e.ready.is_none() && e.retry_at.is_none())
+    })
+}
+
+/// The playing cover as the patches of colour its light is made of: softened
+/// for the player bar, or as they are for the song's page.
+pub(crate) fn playing_cells(s: &State, soft: bool) -> Option<crate::ui::light::Cells> {
     let pixels = &playing_entry(s)?.1.pixels;
     pixels
         .with_rgba(|w, h, bytes| {
             let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
-            Some(field::cells(&image))
+            Some(if soft {
+                field::cells(&image)
+            } else {
+                field::plain_cells(&image)
+            })
         })
         .flatten()
 }

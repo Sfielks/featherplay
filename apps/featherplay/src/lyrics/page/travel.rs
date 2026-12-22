@@ -1,9 +1,6 @@
 //! How the page travels: from its present place, speed and acceleration to rest
 //! at a given moment, on the smoothest curve between the two.
 
-/// How much later than the page the farthest line follows, in ms.
-const RIPPLE: f64 = 90.;
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Travel {
     start: f64,
@@ -59,53 +56,30 @@ impl Travel {
     }
 }
 
-/// The last few travels: lines that follow late still move on the one before.
-#[derive(Clone, Debug, Default)]
-pub(super) struct Trips {
-    list: Vec<Travel>,
-}
+/// The page on its way.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Trips(Option<Travel>);
 
 impl Trips {
     pub fn clear(&mut self) {
-        self.list.clear();
+        self.0 = None;
     }
 
     pub fn target(&self) -> Option<f64> {
-        self.list.last().map(|t| t.to)
+        self.0.map(|t| t.to)
     }
 
     pub fn moving(&self, now: f64) -> bool {
-        self.list.last().is_some_and(|t| now < t.end() + RIPPLE)
+        self.0.is_some_and(|t| now < t.end())
     }
 
     /// Set off from where the page is, or turn towards a new end on the way.
     pub fn go(&mut self, now: f64, time: f64, rest: f64, to: f64) {
-        let from = self.list.last().map_or([rest, 0., 0.], |t| t.at(now));
-        if self.list.len() == 3 {
-            self.list.remove(0);
-        }
-        self.list.push(Travel::new(now, time, from, to));
+        let from = self.0.map_or([rest, 0., 0.], |t| t.at(now));
+        self.0 = Some(Travel::new(now, time, from, to));
     }
 
     pub fn place(&self, now: f64) -> Option<f64> {
-        let on = self.list.iter().rev().find(|t| t.start <= now);
-        on.or(self.list.first()).map(|t| t.at(now)[0])
-    }
-
-    /// How far behind the page a line is that stands `away` of the way to the
-    /// farthest one from the reading place, negative above it.
-    pub fn behind(&self, now: f64, away: f64) -> f64 {
-        let Some((page, late)) = self
-            .place(now)
-            .zip(self.place(now - RIPPLE * away.abs().min(1.)))
-        else {
-            return 0.;
-        };
-        // A line only ever trails into the open space, never into its neighbour.
-        if away > 0. {
-            (page - late).max(0.)
-        } else {
-            (page - late).min(0.)
-        }
+        self.0.map(|t| t.at(now)[0])
     }
 }

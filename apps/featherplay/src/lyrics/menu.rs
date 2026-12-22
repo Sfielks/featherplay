@@ -1,0 +1,557 @@
+//! What the page can do with its words: two buttons for the lines under them,
+//! full screen, and a menu for the rest. They stand in a row under the song's
+//! title, or beside Back where there is no room for one. The strip that times them and the
+//! search for others open from there.
+use featherplay_controller::controller::Change;
+use featherplay_core::tr;
+use featherplay_store::LyricsSize;
+use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
+
+use super::{change, finish_taps, immersive, lookup, options, strip, view};
+use crate::ui::motion;
+use crate::ui::parts::button::{On, Spot, pill, round};
+use crate::ui::parts::menu::{self, Row};
+use crate::ui::parts::{self, Can, Glyph, Inks, Say, float};
+use crate::ui::tokens::{Type, radius};
+use crate::{Page, State, menus, queue};
+
+pub(super) const TRIGGER: &str = "lyrics-menu";
+pub(super) const FULL: &str = "lyrics-immersive";
+const MENU: &str = "lyrics-settings";
+const WIDTH: f32 = 316.;
+
+/// Where the page's buttons stand.
+#[derive(Clone, Copy)]
+pub(crate) struct Stand {
+    /// Under the song's title, not beside Back.
+    pub under: bool,
+    pub small: bool,
+    /// The cover has the page to itself.
+    pub cover: bool,
+}
+
+/// The page's buttons, from what changes the words to what changes the page.
+pub(crate) fn tools(s: &State, stand: Stand, inks: Inks) -> Vec<El> {
+    let button = |key: &str, name: &str, hint: &str, glyph, on| {
+        let say = Say::new(key, name).hint(hint);
+        round(&s.look, inks, Spot::Song, say, glyph, on)
+    };
+    let l = &s.lyrics;
+    let switch = |on| if on { On::Tone } else { On::Off };
+    let mut out = Vec::new();
+    let words = l
+        .sheet
+        .as_ref()
+        .is_some_and(|sheet| !sheet.lines.is_empty() || !sheet.plain.is_empty());
+    if words && s.settings.lyrics {
+        let on = s.settings.lyrics_translation;
+        let name = tr!("Translate to {}", language(s));
+        let why = s.tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.");
+        let key = "lyrics-translation-toggle";
+        out.push(
+            button(key, &name, "T", Glyph::Translate, switch(on))
+                .help_row(&*why)
+                .on_press(translate),
+        );
+        if l.non_latin && !stand.cover {
+            let on = s.settings.lyrics_romanization;
+            let (key, name) = ("lyrics-romanization-toggle", s.tr("Romanize"));
+            out.push(
+                button(key, &name, "", Glyph::Roman, switch(on))
+                    .on_press(move |s: &mut State| change(s, Change::LyricsRomanization(!on))),
+            );
+        }
+    }
+    if s.settings.lyrics && (!stand.small || l.immersive) {
+        let (name, glyph) = if l.immersive {
+            (/* tr */ "Exit full screen", Glyph::NotFull)
+        } else {
+            (/* tr */ "Full screen", Glyph::Full)
+        };
+        out.push(
+            button(FULL, &s.tr(name), "F11", glyph, On::Never)
+                .on_press(|s: &mut State| immersive::toggle(s)),
+        );
+    }
+    let open = l.menu && l.asked.is_none();
+    let on = if open { On::Tone } else { On::Never };
+    let more = button(TRIGGER, &s.tr("More"), "", Glyph::More, on)
+        .has_popup(rune::HasPopup::Menu)
+        .expanded(open)
+        .on_press(|s: &mut State| {
+            s.lyrics.asked = None;
+            s.lyrics.menu = !s.lyrics.menu;
+        });
+    out.push(if open {
+        more.portal("home-popup", panel(s, stand.under))
+    } else {
+        more
+    });
+    out
+}
+
+pub(super) fn translate(s: &mut State) {
+    let on = s.settings.lyrics_translation;
+    change(s, Change::LyricsTranslation(!on));
+}
+
+fn language(s: &State) -> &'static str {
+    let lang = lookup::language(&s.settings.lyrics_translation_target);
+    featherplay_core::i18n::languages()
+        .iter()
+        .find(|l| l.code == lang)
+        .map_or("English", |l| l.name)
+}
+
+fn close(s: &mut State) {
+    s.lyrics.menu = false;
+    s.lyrics.asked = None;
+}
+
+/// What can be done with one line, where it was asked for.
+pub(crate) fn line_menu(s: &State) -> Option<El> {
+    let line = s.lyrics.asked.as_ref().filter(|_| s.lyrics.menu)?;
+    let look = &s.look;
+    let item = |key: &str, name: &'static str| {
+        menu::item(look, Say::new(key, &s.tr(name)), Row::default())
+    };
+    let play = line
+        .start
+        .filter(|_| s.lyrics.taps.is_none())
+        .map(|(_, ms)| {
+            item("line-play", /* tr */ "Play from this line").on_press(move |s: &mut State| {
+                close(s);
+                s.seek(ms.max(0.) as u64);
+                super::mount::follow(s);
+            })
+        });
+    let text = line.text.clone();
+    let [x, y] = line.at;
+    let base = menu::menu(look, "line-menu", &line.text, &line.key, 240.)
+        .modal(true, |s: &mut State| s.post().send(close))
+        .modal_wheel_outside(true)
+        .anchored_rect([x, y, 0., 0.], Side::Bottom, Align::Start, 4.)
+        .children(play)
+        .child(
+            item("line-copy", /* tr */ "Copy line").on_press(move |s: &mut State| {
+                close(s);
+                to_clipboard(&text);
+            }),
+        )
+        .child(
+            item("line-copy-all", "Copy lyrics").on_press(|s: &mut State| {
+                close(s);
+                copy(s);
+            }),
+        );
+    Some(motion::pop(
+        crate::frosted::Surface::Popover.apply(s, base),
+        s.wheel.reduced.get(),
+    ))
+}
+
+/// What the page shows, as three small pictures side by side.
+fn looks(s: &State) -> El {
+    let look = &s.look;
+    let ready = s.lyrics.karaoke_ready();
+    let words = super::showing(s);
+    let ink = |on| if on { look.ink } else { look.ink2 };
+    let why = s.tr("Needs synced lyrics");
+    let bar =
+        |x: f32, y: f32, w: f32, h: f32, c| el().absolute(x, y).size(w, h).radius(h * 0.5).fill(c);
+    let sleeve =
+        |x: f32, y: f32, side: f32, c| el().absolute(x, y).size(side, side).radius(2.5).fill(c);
+    let choice =
+        |key: &'static str, name: &'static str, on: bool, can: bool, act: fn(&mut State)| {
+            let live = can;
+            let can = if can { Can::Yes } else { Can::No(&why) };
+            let c = if live { ink(on) } else { look.ink3 };
+            let picture = el().size(44., 26.);
+            let picture = match key {
+                "lyrics-look-both" => picture
+                    .child(sleeve(1., 5., 16., c))
+                    .child(bar(23., 7., 16., 2.2, c))
+                    .child(bar(23., 12., 20., 2.2, c))
+                    .child(bar(23., 17., 12., 2.2, c)),
+                "lyrics-look-alone" => picture
+                    .child(bar(10., 5., 24., 2.8, c))
+                    .child(bar(6., 12., 32., 2.8, c))
+                    .child(bar(13., 19., 18., 2.8, c)),
+                _ => picture.child(sleeve(11., 2., 22., c)),
+            };
+            let name = s.tr(name);
+            let style = if on { Type::Label } else { Type::Time };
+            let base = parts::target(look, Say::new(key, &name).can(can), true)
+                .role("menuitemradio")
+                .checked(on)
+                .grow(1.)
+                .h(64.)
+                .radius(12.);
+            let base = if on { base.fill(look.tone) } else { base };
+            let base = if live { base.hover(look.hover) } else { base };
+            let base = base.child(
+                col()
+                    .center()
+                    .gap(7.)
+                    .child(picture)
+                    .child(parts::say(&name, style, c)),
+            );
+            if live { base.on_press(act) } else { base }
+        };
+    let alone = words && s.lyrics.karaoke;
+    row()
+        .w_full()
+        .gap(6.)
+        .pb(2.)
+        .child(choice(
+            "lyrics-look-both",
+            /* tr */ "Cover and words",
+            words && !alone,
+            true,
+            |s| set_look(s, true, false),
+        ))
+        .child(choice(
+            "lyrics-look-alone",
+            /* tr */ "Words alone",
+            alone,
+            ready,
+            |s| set_look(s, true, true),
+        ))
+        .child(choice(
+            "lyrics-look-cover",
+            /* tr */ "Cover",
+            !words,
+            true,
+            |s| set_look(s, false, false),
+        ))
+}
+
+pub(super) fn set_look(s: &mut State, words: bool, alone: bool) {
+    s.lyrics.karaoke = alone;
+    let page = if words {
+        Page::Lyrics
+    } else {
+        Page::NowPlaying
+    };
+    if s.page != page {
+        s.navigate(page);
+    }
+}
+
+fn sizes(s: &State) -> El {
+    let look = &s.look;
+    let choice = |(size, (short, name)): (LyricsSize, (&str, &'static str))| {
+        let on = s.settings.lyrics_size == size;
+        let label = s.tr(name);
+        let key = format!("lyrics-size-{name}");
+        let ink = if on { look.ink } else { look.ink2 };
+        let base = parts::target(look, Say::new(&key, &label), true)
+            .role("menuitemradio")
+            .checked(on)
+            .size(32., 28.)
+            .radius(14.)
+            .hover(look.hover)
+            .help(&*label);
+        let base = if on { base.fill(look.tone) } else { base };
+        base.child(parts::say(short, Type::Button, ink))
+            .on_press(move |s: &mut State| change(s, Change::LyricsSize(size)))
+    };
+    let names = [("S", "Small"), ("M", "Medium"), ("L", "Large")];
+    row()
+        .w_full()
+        .h(38.)
+        .pl(10.)
+        .pr(6.)
+        .gap(2.)
+        .center_y()
+        .child(parts::say(&s.tr("Text size"), Type::Text, look.ink).grow(1.))
+        .children(LyricsSize::ALL.into_iter().zip(names).map(choice))
+}
+
+fn copy(s: &mut State) {
+    let l = &s.lyrics;
+    let Some(sheet) = &l.sheet else { return };
+    let lines = l.lines();
+    let text = if lines.is_empty() {
+        sheet.plain.join("\n")
+    } else {
+        let lines: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        lines.join("\n")
+    };
+    to_clipboard(&text);
+}
+
+pub(super) fn to_clipboard(text: &str) {
+    if let Err(e) = featherplay_platform::clipboard::copy_text(text) {
+        featherplay_controller::log!("lyrics copy: {e}");
+    }
+}
+
+fn panel(s: &State, above: bool) -> El {
+    let look = &s.look;
+    let l = &s.lyrics;
+    let settings = &s.settings;
+    let item = |key: &str, name: &'static str, end: &str, act: fn(&mut State, &mut Tx)| {
+        let name = s.tr(name);
+        let row = Row {
+            end,
+            ..Row::default()
+        };
+        menu::item(look, Say::new(key, &name), row).on_press(act)
+    };
+    let mut rows = Vec::new();
+    if settings.lyrics {
+        rows.extend([looks(s), menu::line(look), sizes(s)]);
+        for (key, name, on, edit) in [
+            (
+                "lyrics-words",
+                /* tr */ "Word by word",
+                settings.lyrics_word_timed,
+                Change::LyricsWordTimed as fn(bool) -> Change,
+            ),
+            (
+                "lyrics-effects",
+                /* tr */ "Glow and depth",
+                settings.lyrics_effects,
+                Change::LyricsEffects,
+            ),
+            (
+                "lyrics-library",
+                "Look up synced lyrics on LRCLIB",
+                settings.lyrics_lrclib,
+                Change::LyricsLrclib,
+            ),
+        ] {
+            // The demo has its lyrics from one place.
+            if cfg!(feature = "probe") && key != "lyrics-effects" {
+                continue;
+            }
+            let name = s.tr(name);
+            let end = s.tr(if on { "On" } else { "Off" });
+            let row = Row {
+                end: &end,
+                ..Row::default()
+            };
+            rows.push(
+                menu::item(look, Say::new(key, &name), row)
+                    .role("menuitemcheckbox")
+                    .checked(on)
+                    .on_press(move |s: &mut State| change(s, edit(!on))),
+            );
+        }
+        rows.push(menu::line(look));
+        let sheet = l.sheet.as_deref();
+        if sheet.is_some_and(|sheet| !sheet.tappable().is_empty()) {
+            let other = sheet.is_some_and(|sheet| sheet.lines.is_empty()) && !l.tapped;
+            let end = if other {
+                s.tr("Another version")
+            } else {
+                view::timing_label(s)
+            };
+            rows.push(item(
+                "lyrics-timing-open",
+                /* tr */ "Timing",
+                &end,
+                |s, tx| {
+                    close(s);
+                    s.lyrics.fit = true;
+                    tx.focus("lyrics-sooner", tx.focus_visible());
+                },
+            ));
+        }
+        if settings.lyrics_lrclib && sheet.is_some() {
+            rows.push(item(
+                "lyrics-choose",
+                "Choose other lyrics…",
+                "",
+                |s, tx| {
+                    close(s);
+                    options::open(s, tx);
+                },
+            ));
+        }
+        if sheet.is_some_and(|sheet| !sheet.plain.is_empty() || !l.lines().is_empty()) {
+            rows.push(item(
+                "lyrics-copy",
+                /* tr */ "Copy lyrics",
+                "",
+                |s, _| {
+                    close(s);
+                    copy(s);
+                },
+            ));
+        }
+        if strip::supported() {
+            let on = settings.desktop_lyrics.on;
+            let end = s.tr(if on { "On" } else { "Off" });
+            rows.push(item("lyrics-desktop", "Desktop lyrics", &end, |s, _| {
+                strip::edit_desktop(s, |d| d.on = !d.on);
+            }));
+            if on {
+                let lock = if settings.desktop_lyrics.locked {
+                    "Unlock desktop lyrics"
+                } else {
+                    "Lock desktop lyrics"
+                };
+                rows.push(item("lyrics-lock", lock, "", |s, _| {
+                    strip::edit_desktop(s, |d| d.locked = !d.locked);
+                }));
+            }
+        }
+    }
+    let room = s.rooms.view.is_none();
+    if !rows.is_empty() && (room || s.current().is_some()) {
+        rows.push(menu::line(look));
+    }
+    if room {
+        rows.push(item(
+            "now-room",
+            /* tr */ "Listen together",
+            "",
+            |s, _| {
+                close(s);
+                crate::rooms::details(s);
+            },
+        ));
+    }
+    if s.current().is_some() {
+        let from = s.player.as_deref().map(|p| &p.queue.playing_from.label);
+        if let Some(from) = from.filter(|label| !label.is_empty()) {
+            let name = tr!("Go to {}", from);
+            let source = menu::item(look, Say::new("now-source", &name), Row::default());
+            rows.push(source.on_press(|s: &mut State| {
+                close(s);
+                queue::open_source(s);
+            }));
+        }
+        let name = s.tr("Song menu");
+        let song = menu::item(look, Say::new("now-menu", &name), Row::default());
+        rows.push(song.on_press(menus::opener::button(|s: &mut State| {
+            close(s);
+            song_menu(s);
+        })));
+    }
+    let label = s.tr("Lyrics menu");
+    let (from, side) = if above {
+        ("now-tools", Side::Top)
+    } else {
+        (TRIGGER, Side::Bottom)
+    };
+    let base = menu::menu(look, MENU, &label, TRIGGER, WIDTH)
+        .modal(true, |s: &mut State| s.post().send(close))
+        .modal_wheel_outside(true)
+        .anchored_fit(from, side, Align::Start, 8.)
+        .child(
+            col()
+                .key("lyrics-settings-rows")
+                .w_full()
+                .shrink()
+                .min_h(0.)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .children(rows),
+        );
+    motion::pop(
+        crate::frosted::Surface::Popover.apply(s, base),
+        s.wheel.reduced.get(),
+    )
+}
+
+/// What the player can do with this song.
+pub(crate) fn song_menu(s: &mut State) {
+    if let Some(track) = s.current().cloned() {
+        let source = s.source();
+        s.open_track_menu(track, source);
+    }
+}
+
+/// The strip at the page's foot that times the words, in this much room.
+pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
+    let l = &s.lyrics;
+    if !l.fit && l.taps.is_none() {
+        return None;
+    }
+    let look = &s.look;
+    let button = |key: &str, name: &'static str, act: fn(&mut State)| {
+        let name = s.tr(name);
+        pill(look, Say::new(key, &name), false, None).on_press(act)
+    };
+    let label = if l.taps.is_some() {
+        s.tr("Click each line as you hear it start")
+    } else {
+        view::timing_label(s)
+    };
+    let mut base = float::surface(look, radius::SURFACE)
+        .key("lyrics-timing")
+        .role("group")
+        .label(s.tr("Timing"))
+        .max_w(room)
+        .padding(10.)
+        .child(
+            row()
+                .gap(6.)
+                .flex_wrap()
+                .center_y()
+                .child(
+                    parts::say(&label, Type::RowTitle, look.ink)
+                        .key("lyrics-tap-help")
+                        .px(8.),
+                )
+                .children(l.taps.is_none().then(|| {
+                    button(
+                        "lyrics-sooner",
+                        /* tr */ "Sooner",
+                        |s| view::nudge(s, -1),
+                    )
+                    .description(s.tr("Lines half a second sooner"))
+                }))
+                .children(l.taps.is_none().then(|| {
+                    button("lyrics-later", "Later", |s| view::nudge(s, 1))
+                        .description(s.tr("Lines half a second later"))
+                }))
+                .children(l.taps.is_none().then(|| {
+                    let name = s.tr("Sync by tapping");
+                    let say = Say::new("lyrics-tap", &name);
+                    pill(look, say, false, None).on_press(view::tap_along)
+                }))
+                .child(button("lyrics-reset", "Reset", view::reset_timing))
+                .child(button("lyrics-tap-done", "Done", |s| {
+                    s.lyrics.fit = false;
+                    finish_taps(s);
+                })),
+        );
+    base = crate::frosted::Surface::Popover.apply(s, base);
+    Some(motion::pop(base, s.wheel.reduced.get()))
+}
+
+/// The search for other lyrics, over the page.
+pub(crate) fn chooser(s: &State, (w, h): (f32, f32)) -> Option<El> {
+    if !s.lyrics.picker.open || !s.page.is_stage() {
+        return None;
+    }
+    let look = &s.look;
+    let dialog = float::surface(look, radius::SURFACE)
+        .key("lyrics-dialog")
+        .role("dialog")
+        .label(s.tr("Choose other lyrics"))
+        .w((w - 40.).min(560.))
+        .h((h - 80.).min(620.))
+        .padding(12.)
+        .child(options::chooser(s));
+    let dialog = crate::frosted::Surface::Dialog.apply(s, dialog);
+    let layer = col()
+        .key("lyrics-dialog-layer")
+        .absolute(0., 0.)
+        .size(w, h)
+        .center()
+        .fill(look.scrim)
+        .hit()
+        .on_press(options::dismiss)
+        .child(
+            dialog
+                .modal(true, |s: &mut State| s.lyrics.picker.close())
+                .hit(),
+        );
+    Some(motion::dialog(layer, s.wheel.reduced.get()))
+}

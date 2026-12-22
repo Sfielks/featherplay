@@ -82,7 +82,7 @@ fn the_song_commits_only_where_it_starts_turns_and_rests() {
     commit_only_where_they_start_turn_and_rest(&[
         ("song", "bar-cover", (1280., 800.), false, false),
         ("song with Up next", "bar-cover", (1280., 800.), false, true),
-        ("lyrics", "now-lyrics", (1280., 800.), true, false),
+        ("lyrics", "bar-lyrics", (1280., 800.), true, false),
         ("Up next as card", "queue", (1280., 800.), true, false),
     ]);
 }

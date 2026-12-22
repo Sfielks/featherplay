@@ -1,0 +1,853 @@
+//! The song on the whole window: its cover, its title and its words on the
+//! cover's own colours. `measure` says where each part stands, `ground` what
+//! it stands on, and `lyrics` has the words. Up next beside it is `stage`'s.
+use std::cell::Cell;
+use std::sync::Arc;
+use std::time::Duration;
+
+use featherplay_controller::place;
+use featherplay_core::model::Track;
+use featherplay_core::text::plain;
+use rune::{Color, Cx, El, Family, Live, RenderTier, TextStyle, Tx, WakeKey, col, el, row, text};
+
+use crate::controls::{self, artists};
+use crate::lyrics::page::Inks;
+use crate::scene::{At, Frame, smooth};
+use crate::ui::light::Change;
+use crate::ui::motion::{Glide, speed};
+use crate::ui::parts::button::{self, On, Spot, round};
+use crate::ui::parts::{self, Glyph, Say};
+use crate::ui::{self, Theme, tokens};
+use crate::{State, art, browse, chrome, lyrics, menus};
+
+pub(crate) mod ground;
+pub(crate) mod measure;
+
+use ground::{Ground, Light, Spread, Turn};
+use measure::{ABOVE, BUTTONS, Look, Measures, NOTE, Room};
+
+const COLOURS: WakeKey = WakeKey::new(u64::from_be_bytes(*b"song-lit"));
+
+/// What the ground was made from.
+#[derive(Clone, PartialEq)]
+struct Made {
+    sleeve: Option<Arc<str>>,
+    theme: [Color; 3],
+    kind: [bool; 4],
+}
+
+#[derive(Default)]
+pub(crate) struct Song {
+    made: Option<Made>,
+    light: Light,
+    inks: Option<Inks>,
+    /// The player bar's ground while it lies on the page, and as it is shown.
+    bar: Option<Color>,
+    tone: Option<Live<Color>>,
+    /// This song's colours on their way over what was shown, and the bar's own
+    /// tone when they set off.
+    turn: Option<(Glide, Option<[f32; 2]>, Color)>,
+    turns: bool,
+    /// Whether the page was there at the last poll.
+    there: bool,
+    /// The tones of the place in it that the cover has left.
+    place: Option<[Color; 2]>,
+    /// The window as the last view had it, and whether a graphics card draws it.
+    window: Cell<[f32; 2]>,
+    graphics: Cell<bool>,
+}
+
+/// The light behind the letters on a light page.
+fn pale() -> [Color; 2] {
+    [0.75, 0.96].map(|k| Color::WHITE.alpha(k))
+}
+
+/// The inks that can be read on this ground.
+pub(crate) fn inks(ground: &Ground, t: &Theme, look: &ui::look::Look) -> Inks {
+    let on = &look.light;
+    if t.high_contrast || t.system {
+        return Inks {
+            pale: !t.dark,
+            voice: look.accent,
+            ahead: on.ink,
+            near: on.ink,
+            soft: on.ink,
+            softer: on.ink,
+            read: on.ink,
+            quiet: on.ink,
+            halo: None,
+        };
+    }
+    if t.themed {
+        let far = |k: f32| on.ink2.mix(on.ink3, k);
+        return Inks {
+            pale: !t.dark,
+            voice: on.ink,
+            ahead: on.ink2,
+            near: on.ink2,
+            soft: far(0.6),
+            softer: far(1.),
+            read: on.ink2,
+            quiet: on.ink2,
+            halo: Some(if t.dark {
+                [0.42, 0.64].map(|k| on.ink.alpha(k))
+            } else {
+                pale()
+            }),
+        };
+    }
+    let ink = |[l, c]: [f32; 2]| ground.ink(l, c);
+    let [voice, ahead, near, soft, softer, read, quiet] = if t.dark {
+        [
+            [1., 0.],
+            [0.86, 0.028],
+            [0.775, 0.034],
+            [0.635, 0.042],
+            [0.558, 0.05],
+            [0.765, 0.034],
+            [0.815, 0.026],
+        ]
+    } else {
+        [
+            [0.19, 0.03],
+            [0.39, 0.05],
+            [0.465, 0.052],
+            [0.545, 0.052],
+            [0.615, 0.052],
+            [0.465, 0.052],
+            [0.42, 0.035],
+        ]
+    }
+    .map(ink);
+    Inks {
+        pale: !t.dark,
+        voice,
+        ahead,
+        near,
+        soft,
+        softer,
+        read,
+        quiet,
+        halo: Some(if t.dark {
+            [ink([0.93, 0.07]).alpha(0.42), ink([0.8, 0.12]).alpha(0.64)]
+        } else {
+            pale()
+        }),
+    }
+}
+
+impl Song {
+    pub(crate) fn inks(&self) -> Option<&Inks> {
+        self.inks.as_ref()
+    }
+
+    pub(crate) fn bar(&self) -> Option<&Live<Color>> {
+        self.bar.and(self.tone.as_ref())
+    }
+
+    pub(crate) fn graphics(&self) -> bool {
+        self.graphics.get()
+    }
+
+    fn colour(s: &mut State, tx: &mut Tx) -> bool {
+        let t = &s.theme;
+        let plain = t.high_contrast || t.system || t.themed;
+        // The accent can come from the cover, and only a plain page shows it.
+        let accent = if plain { t.accent } else { Color::TRANSPARENT };
+        let made = Made {
+            sleeve: art::sleeve(s),
+            theme: [t.bg, t.text, accent],
+            kind: [t.dark, t.themed, t.high_contrast, t.system],
+        };
+        if s.song.made.as_ref() == Some(&made) {
+            return false;
+        }
+        // A cover that is still on its way leaves the last one's light.
+        let waits = made.sleeve.is_none() && art::awaited(s);
+        if waits && s.song.made.is_some() {
+            return false;
+        }
+        // While someone skips along, the colours wait for the last song.
+        let due = s.controls.names.due;
+        if s.song.there && tx.clock() < due {
+            tx.wake_at_key(COLOURS, due);
+            return false;
+        }
+        let ground = Ground::new(art::playing_cells(s, false).as_ref(), &s.theme, &s.look);
+        s.song.inks = Some(inks(&ground, &s.theme, &s.look));
+        s.song.bar = (!plain).then(|| ground.raised(s.theme.dark));
+        s.song.place = Some(if plain {
+            [s.look.tone, s.look.tone_hover]
+        } else if s.theme.dark {
+            [0.13, 0.22].map(|k| ground.ink(0.93, 0.05).alpha(k))
+        } else {
+            [0.11, 0.19].map(|k| ground.ink(0.45, 0.09).alpha(k))
+        });
+        let last = s.song.made.replace(made);
+        let next = last.zip(s.song.made.as_ref()).is_some_and(|(last, made)| {
+            last.sleeve != made.sleeve && (last.theme, last.kind) == (made.theme, made.kind)
+        });
+        let new = s.song.light.set(ground);
+        s.song.turn = None;
+        s.song.turns = new && next && s.song.there;
+        if !s.song.turns {
+            s.song.tone = s.song.bar.map(Live::new);
+        }
+        new
+    }
+
+    /// Move the colours on, over a window with the cover here. Whether they are
+    /// still on their way.
+    fn turn(&mut self, cover: Option<[f32; 2]>, window: [f32; 2], now: f64) -> Option<Turn> {
+        if std::mem::take(&mut self.turns) {
+            let shown = self.tone.as_ref().map(Live::get).or(self.bar);
+            let mut way = Glide::default();
+            let pace = if cover.is_some() {
+                speed::LIGHT
+            } else {
+                speed::MARK
+            };
+            way.go(1., pace, now);
+            self.turn = Some((way, cover, shown.unwrap_or(Color::TRANSPARENT)));
+        }
+        let (way, from, shown) = self.turn.as_mut()?;
+        way.step(now);
+        let turn = Turn {
+            from: *from,
+            way: way.value(),
+        };
+        let over = Change::over(turn.way);
+        if let Some((tone, bar)) = self.tone.as_ref().zip(self.bar) {
+            let law = turn.law(Change {
+                wide: Change::PAGE.wide,
+                ..Change::BAR
+            });
+            let at = turn.over(window)(window[0] * 0.5, window[1] - 58.);
+            let lab = |c: Color| {
+                let [l, a, b, _] = c.to_oklab();
+                [l, a, b]
+            };
+            let [l, a, b] = law.between(lab(*shown), lab(bar), at);
+            tone.set(if over {
+                bar
+            } else {
+                Color::from_oklab_mapped([l, a, b, 1.])
+            });
+        }
+        if over {
+            self.turn = None;
+        }
+        (!over).then_some(turn)
+    }
+}
+
+/// Where everything stands with the cover alone and with the words, each
+/// without and with the card of Up next.
+pub(crate) fn measures(s: &State, window: [f32; 2]) -> [[Measures; 2]; 2] {
+    let words = if lyrics::karaoke(s) {
+        Look::Alone
+    } else {
+        Look::Both
+    };
+    [Look::Cover, words].map(|look| {
+        [false, true].map(|card| {
+            Measures::new(Room {
+                window,
+                look,
+                letters: s.settings.lyrics_size,
+                full: lyrics::immersive(s),
+                card,
+            })
+        })
+    })
+}
+
+/// Move the light and the words. Whether the view changed.
+pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
+    let window = s.song.window.get();
+    let there = s.scene.song_there() && !s.hidden;
+    if !there || window[0] == 0. {
+        s.song.there = false;
+        return lyrics::poll_page(s, tx, None);
+    }
+    let dirty = Song::colour(s, tx);
+    s.song.there = true;
+    let from = controls::cover_slot((window[0], window[1]));
+    let open = Spread::new([from[0] + from[2] * 0.5, from[1] + from[2] * 0.5], window);
+    let (words, card) = (s.scene.words(), s.scene.card());
+    let measures = measures(s, window).map(|m| m[usize::from(card.open())]);
+    let [x, y, side] = if s.scene.cover_out() {
+        measures[usize::from(words.open())].cover
+    } else {
+        from
+    };
+    let middle = [x + side * 0.5, y + side * 0.5];
+    let middle = (!s.wheel.reduced.get()).then_some(middle);
+    let turns = s.song.turn.is_some();
+    let turn = s.song.turn(middle, window, tx.clock());
+    if turn.is_some() {
+        tx.wake_after(Duration::ZERO);
+    }
+    // At rest the page has another picture.
+    let dirty = dirty || turns && turn.is_none();
+    let rise = s.scene.rise();
+    let open = open.at_way(rise.value());
+    s.song.light.paint(Some(open), turn, window);
+    let open = rise.moving().then_some(open);
+    // Under Up next they stay where they are until nothing of them is left.
+    let gives = measures[1].hidden && (card.moving() || s.scene.alone().moving());
+    let mut at = measures[1];
+    if gives {
+        at.hidden = false;
+        at.words = lyrics::page_place(s).unwrap_or(at.words);
+    }
+    let at = (words.open() || words.moving()).then_some((&at, card, open));
+    lyrics::poll_page(s, tx, at) || dirty
+}
+
+fn mix(from: f32, to: f32, k: f32) -> f32 {
+    from + (to - from) * k
+}
+
+/// The cover's place and its title's, for one position of the movements.
+fn pose(m: &[[Measures; 2]; 2], at: &At) -> ([f32; 3], [f32; 2]) {
+    let over = |f: fn(&Measures) -> f32| {
+        let of = |m: &[Measures; 2]| mix(f(&m[0]), f(&m[1]), at.card);
+        mix(of(&m[0]), of(&m[1]), at.words)
+    };
+    (
+        [
+            over(|m| m.cover[0]),
+            over(|m| m.cover[1]),
+            over(|m| m.cover[2]),
+        ],
+        [over(|m| m.title[0]), over(|m| m.title[1])],
+    )
+}
+
+/// The cover's place on its way out of the bar: up first, then across, so
+/// that it is lifted and not dragged.
+fn flown(m: &[[Measures; 2]; 2], slot: [f32; 3], at: &At) -> [f32; 3] {
+    let [x, y, side] = pose(m, at).0;
+    let [from_x, from_y, small] = slot;
+    let out = at.out();
+    let wide = mix(small, side, out);
+    let middle = |from: f32, to: f32, k: f32| mix(from + small * 0.5, to + side * 0.5, k);
+    [
+        middle(from_x, x, out.powf(1.35)) - wide * 0.5,
+        middle(from_y, y, out) - wide * 0.5,
+        wide,
+    ]
+}
+
+/// What the player bar shows of the page.
+pub(crate) fn lit(s: &State, f: &Frame) -> controls::Lit {
+    let m = measures(s, [f.size.0, f.size.1]);
+    let slot = controls::cover_slot(f.size);
+    let (own, closer) = controls::place(f.size.0);
+    let side = slot[2];
+    // How high the cover stands over its place in the bar.
+    let rise = move |at: &At| slot[1] - flown(&m, slot, at)[1];
+    let shrunk = move |at: &At| smooth((rise(at) - 8.) / 150.);
+    controls::Lit {
+        page: f.follow(|at| at.rise * at.veil),
+        place: s.scene.cover_out().then(|| controls::Place {
+            seen: f.follow(move |at| smooth(rise(at) / 36.) * at.veil),
+            cover: f.dissolves().then(|| f.follow(|at| 1. - at.veil)),
+            scale: f.follow(move |at| mix(side, own, shrunk(at)) / own),
+            arrow: f.follow(move |at| smooth((shrunk(at) - 0.5) * 2.)),
+            words: f.follow(move |at| [-closer * smooth((rise(at) - side * 0.9) / 110.), 0.]),
+            tones: s.song.place.unwrap_or([Color::TRANSPARENT; 2]),
+        }),
+    }
+}
+
+/// The cover at one size, scaled to where it is.
+fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
+    let (end, _) = pose(m, &f.end());
+    let [x, y, side] = end;
+    let look = &s.look;
+    let edge = look.edge.unwrap_or(look.rim);
+    let corner = tokens::radius::cover(side);
+    let sleeve = controls::playing_cover(s, s.current(), side, corner, Some(edge));
+    let mut cover = tokens::lifted(look, sleeve)
+        .key("now-cover")
+        .size(side, side)
+        .absolute(x, y)
+        .origin(0., 0.)
+        .on_secondary_press(menus::opener::secondary(|s| {
+            if let Some(track) = s.current().cloned() {
+                s.open_track_menu(track, s.source());
+            }
+        }));
+    if flies(f) && look.edge.is_none() {
+        // It throws the deepest shadow half-way, where it is highest.
+        let high = f.follow(|at| 4. * at.out() * (1. - at.out()));
+        let shade = el()
+            .absolute(0., 0.)
+            .size(side, side)
+            .radius(tokens::radius::cover(side))
+            .shadow(
+                30.,
+                70.,
+                Color::BLACK.alpha(if s.theme.dark { 0.6 } else { 0.3 }),
+            )
+            .live_opacity(&high);
+        cover = el()
+            .key("now-flight")
+            .size(side, side)
+            .absolute(x, y)
+            .origin(0., 0.)
+            .child(shade)
+            .child(cover.absolute(0., 0.));
+    }
+    if !(flies(f) || f.lyrics().moving() || f.card().moving()) {
+        return cover;
+    }
+    let slot = controls::cover_slot(f.size);
+    let m = *m;
+    let (at, of) = (m, m);
+    cover
+        .live_offset(&f.follow(move |now| {
+            let [left, top, _] = flown(&at, slot, now);
+            [left - x, top - y]
+        }))
+        .live_scale(&f.follow(move |now| flown(&of, slot, now)[2] / side))
+}
+
+/// Whether Up next takes the place of words that stand beside the cover.
+fn taken(s: &State, window: [f32; 2]) -> bool {
+    Measures::new(Room {
+        window,
+        look: Look::Both,
+        letters: s.settings.lyrics_size,
+        full: lyrics::immersive(s),
+        card: true,
+    })
+    .hidden
+}
+
+/// Whether the cover is between the bar and the page.
+fn flies(f: &Frame) -> bool {
+    f.rise().moving() || f.alone().moving()
+}
+
+fn link(
+    s: &State,
+    key: &str,
+    name: &str,
+    (style, line): (TextStyle, f32),
+    ink: Color,
+    to: Option<place::Place>,
+) -> El {
+    let label = text(name)
+        .font(style)
+        .color(ink)
+        .truncate()
+        .help_when_truncated(name);
+    let Some(to) = to else {
+        return label.key(key.to_owned());
+    };
+    let source = s.source();
+    parts::target(&s.look, Say::new(key, name), false)
+        .shrink()
+        .min_w(0.)
+        .radius(4.)
+        .hover_group_pointer()
+        .child(label)
+        .child(el().absolute(0., line - 1.).h(1.).w_full().group_fill(ink))
+        .on_press(move |s: &mut State| {
+            if menus::current(s, &source) {
+                browse::open_place(s, to.clone());
+            }
+        })
+}
+
+fn heading(size: f32, line: f32) -> TextStyle {
+    TextStyle::new(size, 700.)
+        .family(Family::Named("Manrope"))
+        .lh(line)
+        .tracking(-0.014 * size)
+}
+
+/// The title, who it is by and where it is from.
+fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
+    let wide = m.title[2];
+    let (big, by, from) = match m {
+        m if m.small => ((18., 24.), (14., 20.), (13., 19.)),
+        m if m.low => ((19., 25.), (15., 21.), (13., 19.)),
+        m if m.huge => ((26., 33.), (17., 24.), (14., 20.)),
+        m if m.large => ((26., 33.), (15., 21.), (13., 19.)),
+        _ => ((22., 28.), (15., 21.), (13., 19.)),
+    };
+    let rows = if m.small || m.low { 1 } else { 2 };
+    let Some(track) = s.current() else {
+        return col().w(wide).child(
+            text(s.tr("Nothing playing"))
+                .font(heading(big.0, big.1))
+                .color(inks.quiet),
+        );
+    };
+    let name = track.display_title();
+    let mut block = col().w(wide).items_start().child(
+        text(plain(&name).as_ref())
+            .key("now-title")
+            .font(heading(big.0, big.1))
+            .color(inks.voice)
+            .w(wide)
+            .max_lines(rows)
+            .help_when_truncated(plain(&name).as_ref()),
+    );
+    let artist = artists(track);
+    if !artist.is_empty() {
+        let to = track.artists.iter().find_map(|a| a.id.clone());
+        let style = (ui::font(by.0, 600.).lh(by.1), by.1);
+        let ink = inks.voice.alpha(0.88);
+        let to = to.map(place::Place::Artist);
+        block = block
+            .child(el().h(if rows == 1 { 2. } else { 5. }))
+            .child(link(s, "now-artist", &plain(&artist), style, ink, to).max_w(wide));
+    }
+    let style = (ui::font(from.0, 400.).lh(from.1), from.1);
+    block =
+        block.children(album(s, track, &name, style, inks.quiet).map(|el| el.mt(1.).max_w(wide)));
+    if !has_words(s) && !m.small {
+        block = block.children(sung(s, inks, m));
+    }
+    block.children(crate::rooms::sit_out_line(s, cx, &s.theme))
+}
+
+/// Whether the cover shows the line that is sung.
+pub(crate) fn shows_line(s: &State) -> bool {
+    s.page.is_stage() && s.settings.lyrics && !lyrics::showing(s)
+}
+
+/// Whether the words have a place on the page. It keeps them as it closes.
+fn has_words(s: &State) -> bool {
+    s.scene.words().open()
+}
+
+/// What can be done where there are no words, and what is said there.
+fn offer(s: &State) -> Option<(&'static str, Option<El>)> {
+    let pill = |key: &str, name: &'static str| {
+        button::pill(&s.look, Say::new(key, &s.tr(name)), false, None)
+    };
+    match lyrics::status(s) {
+        lyrics::Match::Missing => {
+            let choose = s.settings.lyrics_lrclib.then(|| {
+                pill("now-choose", /* tr */ "Choose lyrics").on_press(lyrics::choose)
+            });
+            Some(("No lyrics for this song", choose))
+        }
+        lyrics::Match::Failed => {
+            let again = pill("lyrics-retry", "Try again").on_press(lyrics::reload);
+            Some(("Couldn't load lyrics", Some(again)))
+        }
+        _ => None,
+    }
+}
+
+/// Under the cover alone: the line that is sung, or that there are no words.
+/// Above the buttons it keeps its room, so that they stand still.
+fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
+    if !s.settings.lyrics {
+        return m.below.then(|| el().h(NOTE));
+    }
+    let wide = m.title[2];
+    let room = |above: f32| {
+        let room = col().w(wide).items_start().pt(above);
+        if m.below { room.h(NOTE) } else { room }
+    };
+    if let Some((name, button)) = offer(s) {
+        let name = s.tr(name);
+        let told = text(&*name)
+            .key("now-none")
+            .font(ui::font(14., 600.).lh(20.))
+            .color(inks.voice)
+            .truncate();
+        let told = match lyrics::status(s) {
+            lyrics::Match::Missing => told.help(&*s.tr(lyrics::searched(s))),
+            _ => told,
+        };
+        return Some(match button.filter(|_| !m.below) {
+            Some(button) if m.low => {
+                let line = row().h(32.).mt(6.).max_w(wide).gap(10.).center_y();
+                line.child(told).child(button.h(28.))
+            }
+            Some(button) => room(18.).child(told).child(button.mt(12.)),
+            None => room(18.).child(told),
+        });
+    }
+    let line = lyrics::sung(s).filter(|_| lyrics::status(s) == lyrics::Match::Found);
+    let line = line.map(|line| {
+        parts::target(&s.look, Say::new("now-line", &line), false)
+            .h(24.)
+            .max_w(wide)
+            .min_w(0.)
+            .radius(4.)
+            .child(
+                text(&*line)
+                    .font(ui::font(15., 600.).lh(24.))
+                    .color(inks.voice)
+                    .truncate(),
+            )
+            .on_press(lyrics::toggle)
+    });
+    Some(room(if m.low { 4. } else { 14. }).children(line))
+}
+
+fn album(s: &State, track: &Track, song: &str, style: (TextStyle, f32), ink: Color) -> Option<El> {
+    let album = track.album.as_ref().filter(|a| !a.title.is_empty())?;
+    let release = controls::release(s, &album.id);
+    let single = album.title == song && release.is_some_and(|r| r.1);
+    let year = release.and_then(|r| r.0).filter(|y| !y.is_empty());
+    let mut line = row().min_w(0.);
+    let linked = album.title != song || single;
+    if linked {
+        let to = (!album.id.0.is_empty()).then(|| place::Place::Album(album.id.clone()));
+        let name = if single {
+            s.tr("Single").into()
+        } else {
+            plain(&album.title)
+        };
+        line = line.child(link(s, "now-album", &name, style, ink, to));
+    }
+    if let Some(year) = year {
+        let before = if linked { ", " } else { "" };
+        let year = text(format!("{before}{}", plain(year)));
+        line = line.child(
+            year.key("now-year")
+                .font(style.0)
+                .color(ink)
+                .nowrap()
+                .shrink_by(0.),
+        );
+    }
+    Some(line)
+}
+
+/// The buttons' own inks on the page.
+fn tool_inks(s: &State) -> parts::Inks {
+    s.song.inks().map_or_else(
+        || parts::Inks::lit(&s.look),
+        |inks| parts::Inks {
+            ink: inks.voice,
+            ink2: inks.quiet,
+            rail: s.look.light.rail,
+        },
+    )
+}
+
+/// The buttons under the title, as one capsule. What is offered where there
+/// are no words stands before it.
+fn tools(s: &State) -> El {
+    let stand = lyrics::Stand {
+        under: true,
+        small: false,
+        cover: !has_words(s),
+    };
+    let t = &s.theme;
+    let tone = match t.dark {
+        _ if t.high_contrast || t.system || t.themed => s.look.tone,
+        true => Color::WHITE.alpha(0.07),
+        false => Color::WHITE.alpha(0.42),
+    };
+    let mut capsule = row()
+        .key("now-tools")
+        .h(BUTTONS)
+        .px(4.)
+        .radius(BUTTONS * 0.5)
+        .fill(tone)
+        .children(lyrics::tools(s, stand, tool_inks(s)));
+    if let Some(edge) = s.look.edge {
+        capsule = capsule.border(1., edge);
+    }
+    let offer = (s.settings.lyrics && !has_words(s)).then(|| offer(s)?.1);
+    let offer = offer.flatten();
+    let offer = offer.map(|button| {
+        let button = button.h(BUTTONS).radius(BUTTONS * 0.5).min_w(124.);
+        button.justify_center()
+    });
+    row().mt(ABOVE).gap(8.).children(offer).child(capsule)
+}
+
+/// The way back at the left, and beside it what can be done with the words
+/// when that has no place under the title.
+fn head(s: &State, f: &Frame, margins: (f32, f32), m: &Measures) -> El {
+    let small = f.size.0 < 800.;
+    let inks = tool_inks(s);
+    let button = |key: &str, name: &str, hint: &str, glyph, on| {
+        let say = Say::new(key, name).hint(hint);
+        round(&s.look, inks, Spot::Tool, say, glyph, on)
+    };
+    let left = margins.0 + if small { 8. } else { 14. };
+    let back = button("song-back", &s.tr("Back"), "Esc", Glyph::Down, On::Never)
+        .absolute(left, 8.)
+        .on_press(State::back);
+    // In a room, its page is one press away.
+    let room = s.rooms.view.is_some().then(|| {
+        let name = crate::rooms::label(s);
+        button("song-room", &name, "", Glyph::People, On::Tone)
+            .absolute(left + 40., 8.)
+            .on_press(crate::rooms::details)
+    });
+    let lead = if room.is_some() { 76. } else { 36. };
+    let mut hits = vec![(left, lead)];
+    let beside = (!m.below).then(|| {
+        let stand = lyrics::Stand {
+            under: false,
+            small,
+            cover: !has_words(s),
+        };
+        let buttons = lyrics::tools(s, stand, inks);
+        let from = left + lead + 20.;
+        hits.push((from, buttons.len() as f32 * 44.));
+        let line = el()
+            .absolute(-10., 13.)
+            .size(1., 18.)
+            .fill(s.look.light.rail);
+        row()
+            .key("now-tools")
+            .absolute(from, 4.)
+            .child(line)
+            .children(buttons)
+    });
+    if s.page.is_stage() {
+        chrome::hits(s, &hits);
+    }
+    row()
+        .w_full()
+        .h(chrome::HEIGHT)
+        .window_drag()
+        .child(back)
+        .children(room)
+        .children(beside)
+}
+
+/// Its light, its head, and the cover, the title and the words.
+pub(crate) fn view(
+    s: &State,
+    cx: &mut Cx<State>,
+    f: &Frame,
+    margins: (f32, f32),
+) -> crate::scene::Song {
+    let (w, h) = f.size;
+    let layer = || el().absolute(0., 0.).size(w, h);
+    let mut light = layer().key("now-light");
+    if !f.rise().moving() {
+        light = light.fill(s.theme.bg);
+    }
+    if let Some(pixels) = s.song.light.pixels() {
+        light = light.pixels(&pixels);
+    }
+    let m = measures(s, [w, h]);
+    let end = f.end();
+    let now = m[usize::from(end.words > 0.5)][usize::from(end.card > 0.5)];
+    // Without words the cover has the page, and nothing of them is left on it.
+    let gives = f.card().moving() || f.alone().moving();
+    let shown = (f.lyrics().open() || f.lyrics().moving()) && (!now.hidden || gives);
+    let words = if shown { lyrics::page_view(s) } else { el() };
+    let words = if shown && now.hidden {
+        words.inert()
+    } else {
+        words
+    };
+    let taken = gives && taken(s, [w, h]);
+    let words = if shown && (f.lyrics().moving() || f.rise().moving() || taken) {
+        let come = |k: f32| smooth((k - 0.4) / 0.37);
+        let slot = controls::cover_slot(f.size);
+        // A small cover rises over the words' own place. They are seen only
+        // where its foot is clear of them.
+        let foot = move |at: &At| {
+            let [_, y, side] = flown(&m, slot, at);
+            if now.small { y + side } else { 0. }
+        };
+        let words = words
+            .live_opacity(&f.follow(move |at| {
+                let under = if taken { at.card * (1. - at.alone) } else { 0. };
+                come(at.words * (1. - under))
+            }))
+            .live_offset(&f.follow(move |at| [0., -foot(at)]));
+        if now.small && flies(f) {
+            layer()
+                .inert()
+                .clip_fade(0., 32., 0., 0.)
+                .live_offset(&f.follow(move |at| [0., foot(at)]))
+                .child(words)
+        } else {
+            words
+        }
+    } else {
+        words
+    };
+    let mut flight = None;
+    let mut room = layer().key("now-stage");
+    if let Some(inks) = s.song.inks()
+        && (f.alone().moving() || !f.alone().open())
+    {
+        let (_, [x, y]) = pose(&m, &end);
+        let names = title(s, cx, &now, inks).live_offset(&s.controls.names.at[1]);
+        let tools = (now.below && lyrics::controls_visible(s)).then(|| tools(s));
+        let mut block = col()
+            .absolute(x, y)
+            .items_start()
+            .child(names)
+            .children(tools);
+        if flies(f) || f.lyrics().moving() || f.card().moving() {
+            // It keeps to the cover: under it, or beside a small one.
+            let slot = controls::cover_slot(f.size);
+            let beside = f32::from(now.small);
+            block = block.live_offset(&f.follow(move |at| {
+                let (rest, [left, top]) = pose(&m, at);
+                let gone = flown(&m, slot, at);
+                let less = gone[2] - rest[2];
+                [
+                    left - x + gone[0] - rest[0] + less * beside,
+                    top - y + gone[1] - rest[1] + less * (1. - beside),
+                ]
+            }));
+        }
+        if flies(f) {
+            let come = f.follow(|at| smooth((at.out() - 0.4) / 0.35));
+            block = block.live_opacity(&come);
+            flight = Some(cover(s, f, &m));
+        } else {
+            room = room.child(cover(s, f, &m));
+        }
+        room = room.child(block.key("now-song"));
+    }
+    room = room.child(words);
+    if let Some(menu) = lyrics::line_menu(s) {
+        room = room.portal("home-popup", menu);
+    }
+    if let Some(strip) = lyrics::timing(s, w - 24.) {
+        let foot = f.layout.class.foot();
+        let strip = row().w_full().center().child(strip);
+        room = room.child(
+            col()
+                .absolute(0., 0.)
+                .size(w, h - foot - 10.)
+                .justify_end()
+                .child(strip),
+        );
+    }
+    crate::scene::Song {
+        light,
+        head: lyrics::controls_visible(s).then(|| head(s, f, margins, &now).absolute(0., 0.)),
+        room,
+        flight,
+    }
+}
+
+/// Note the window the page is painted and laid out for, which the poll does.
+pub(crate) fn sees(s: &State, cx: &mut Cx<State>) {
+    let (w, h) = cx.window_size();
+    let card = cfg!(feature = "probe") || cx.render_tier() == Some(RenderTier::HardwareGpu);
+    let known = s.song.graphics.replace(card) == card;
+    if (s.song.window.replace([w, h]) != [w, h] || !known) && s.scene.song_there() {
+        s.post().send(|_: &mut State| {});
+    }
+}
+
+#[cfg(test)]
+mod tests;

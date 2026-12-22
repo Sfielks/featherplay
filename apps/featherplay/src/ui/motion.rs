@@ -130,15 +130,6 @@ pub(crate) fn note(el: El, reduced: bool) -> El {
     shown("note", el, Transition::opacity(), enter, exit)
 }
 
-/// A message that drops from the header, also when a shortcut caused it.
-pub(crate) fn header_note(el: El, reduced: bool) -> El {
-    if reduced {
-        return el;
-    }
-    let drop = Transition::offset(0., -4.).combined(Transition::opacity());
-    shown("note", el, drop, FAST, FAST).enter_in_instant()
-}
-
 /// A menu that opens from an edge. Its layout and hit targets are at full size
 /// from the first frame.
 pub(crate) fn unfold(el: El, effect: Transition, reduced: bool) -> El {

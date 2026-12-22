@@ -70,7 +70,26 @@ Under `apps/featherplay/src/`, start with these modules.
   shelf for all kinds: it builds only the cards in sight, and takes its room from
   `Shelf::room`, which the shell sets. `search.rs` owns the search field and suggestions. `playlists.rs`, `menus.rs`
   and `queue.rs` handle edits and actions for the displayed items.
-- `controls.rs` owns the player controls and Now playing. The bar is in `controls/bar.rs`: a
+- `song.rs` draws the song's page: the cover, the title and the words on the cover's own
+  colours. `song/measure.rs` says where each part stands for a window, a look (cover, cover
+  and words, words alone) and a text size. `song/ground.rs` makes the ground, an 80 by 50
+  picture in a narrow band of lightness per theme, so that one set of inks can be read on
+  every cover. At rest it is a finer opaque picture with a fixed noise, so that no bands show.
+  The page opens as a circle of light from the bar's cover while the cover flies
+  to its place over everything else. `scene.rs` holds the positions, and the poll paints the
+  light and moves the rest without building a view. With reduced motion everything stands at
+  one of its ends and only `scene.rs`'s `veil` dissolves.
+- Another song: `controls/cover.rs` slides its sleeve over the last one, in the bar and on the
+  page, once its picture is there. Its `Names` say when the words and the colours may set
+  off, which is later while someone skips along. The colours leave the cover by
+  one law, `Change` in `ui/light.rs`, at `speed::LIGHT`: `Change::PAGE` for the ground and
+  `Change::BAR` for the bar.
+- `lyrics/page/` lays out and moves the words on that page and knows nothing of the app.
+  `lyrics/page/back.rs` is the way back to the line that is sung, once someone has read ahead.
+  `lyrics/mount.rs` hands it the song, the clock and the inks. `lyrics/menu.rs` holds what can
+  be done with the words, and `lyrics/immersive.rs` full screen and the page's keys.
+  `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
+- `controls.rs` owns the player controls. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for
   the width of the window, and what has no place there is in More (`controls/more.rs`), in one
   order. `ground` alone decides what the card is made of. The page runs on under the card and

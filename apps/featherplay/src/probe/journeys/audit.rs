@@ -20,10 +20,14 @@ pub(super) fn broken(rule: &'static str, what: String) -> Verdict {
 }
 
 /// The most a spring of the app covers in one frame, with some room.
-const STEP: f32 = 0.13;
+const STEP: f32 = 0.2;
 /// Moved by `scene` and by the sidebar on their own clocks.
-const LAYERS: [&str; 6] = [
+const LAYERS: [&str; 10] = [
     "now-field",
+    "now-flight",
+    "bar-page",
+    "bar-cover",
+    "bar-arrow",
     "queue-panel",
     "queue-card",
     "queue-overlay",
@@ -107,6 +111,7 @@ pub(super) struct Look {
     size: (f32, f32),
     moving: bool,
     place: Place,
+    rise: f32,
 }
 
 impl Look {
@@ -143,6 +148,7 @@ impl Look {
             size,
             moving,
             place: rt.state.scene.place(),
+            rise: rt.state.scene.rise().value(),
         }
     }
 
@@ -299,11 +305,7 @@ fn reach(rt: &Runtime<State>, now: &Look) -> Verdict {
 fn jumps(now: &Look, was: &Look) -> Verdict {
     let both = |key: &str| Some((was.find(key)?.rect, now.find(key)?.rect));
     let shown = |key: &str| both(key).filter(|(a, b)| a[2] > 0. && b[2] > 0.);
-    // How much of the window its light has.
-    let song = [was, now].map(|l| {
-        let light = l.find("now-rise").map(|e| e.rect);
-        light.map_or(0., |r| 1. - r[1] / (r[1] + r[3]))
-    });
+    let song = [was.rise, now.rise];
     // The lyrics on their own replace the song at once.
     let swapped = [was, now].iter().any(|l| l.find("lyrics-window").is_some());
     if (song[0] - song[1]).abs() > STEP && !swapped {
@@ -329,7 +331,11 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
 
 /// The lines on screen belong to the song that is shown.
 pub(super) fn lines(now: &Look, first: Option<&str>, song: &str) -> Verdict {
-    let Some(row) = now.find("lyric-0") else {
+    let opening = |e: &&Item| {
+        let key = e.key.as_deref().unwrap_or_default();
+        key == "lyric-0" || key.starts_with("lyrics-page-") && key.ends_with("-line-0")
+    };
+    let Some(row) = now.items.iter().find(opening) else {
         return Ok(());
     };
     let text: String = now

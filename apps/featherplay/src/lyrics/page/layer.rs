@@ -2,14 +2,17 @@
 //! each set of words is drawn.
 use rune::{Color, Easing, Live, Tx};
 
-use super::place::{HOLD, Kind, Layout, Place};
+use super::place::{Kind, Layout, Place};
 use super::plan::{Stop, TRAVEL, What};
 use super::sets::{Share, Turn};
 use super::travel::Trips;
 use super::{Body, Inks, Stage, song, viewport, word};
-use crate::ui::motion::Motion;
+use crate::scene::smooth;
+use crate::ui::motion::{Glide, Motion, speed};
 
 const SMALL: f32 = 0.93;
+/// Where on the way to the next song its words begin.
+const COMES: f32 = 0.3;
 /// A line farther away than this share of the height is not travelled to: the
 /// words dissolve and arrive from a little way off.
 const FAR: f64 = 0.6;
@@ -31,14 +34,6 @@ pub(super) struct Fade {
 }
 
 impl Fade {
-    const DONE: Self = Self {
-        from: 1.,
-        to: 1.,
-        start: 0.,
-        time: 0.,
-        curve: Easing::Linear,
-    };
-
     pub fn at(&self, now: f64) -> f32 {
         if self.over(now) {
             return self.to;
@@ -50,6 +45,18 @@ impl Fade {
     pub fn over(&self, now: f64) -> bool {
         now >= self.start + self.time
     }
+}
+
+/// How much of a line this far from the light is seen a little blurred, and
+/// blurred. The next two and the one that is sung are sharp.
+fn blur(k: f32) -> [f32; 2] {
+    let past = |edge: f32| ((k.abs() - edge) / 0.5 + 0.5).clamp(0., 1.);
+    let (soft, softer) = if k < 0. {
+        (past(0.5), past(1.5))
+    } else {
+        (past(2.5), past(4.5))
+    };
+    [soft - softer, softer]
 }
 
 /// The words leave, and arrive somewhere else.
@@ -64,8 +71,12 @@ pub(super) struct Lives {
     /// What a sung row leaves of its own ink.
     pub rest: Vec<Live<f32>>,
     pub second: [Live<Color>; 2],
+    /// How much of the line is seen sharp, a little blurred and blurred.
+    pub focus: [Live<f32>; 3],
     pub scale: Live<f32>,
-    pub shift: Live<[f32; 2]>,
+    /// How much of it is there while the words come or go, and how far aside.
+    pub seen: Live<f32>,
+    pub aside: Live<[f32; 2]>,
 }
 
 /// The words in one place.
@@ -81,12 +92,10 @@ pub(super) struct Set {
     pub sent: Option<f64>,
     pub key: String,
     pub trips: Trips,
-    pub trailing: bool,
     pub dissolve: Option<Dissolve>,
     /// The blocks that are built.
     pub built: std::ops::Range<usize>,
     pub runs: Vec<word::Run>,
-    pub pools: Vec<word::Pool>,
     /// From the place before, while the same rows move to another.
     pub slide: Option<[f32; 2]>,
     pub slid: Live<[f32; 2]>,
@@ -111,8 +120,21 @@ pub(super) struct Layer {
     /// The same a poll ago, kept for its memory.
     before: Lit,
     pub sets: Vec<Set>,
+    /// Which line the light is on, on its way from one to the next, and
+    /// whether it is on none, as in a break.
+    ride: (f64, Trips),
+    hush: (f64, Trips),
+    /// Lines beside that one that are still sung, and since when they are not.
+    voices: Vec<(usize, Option<f64>)>,
     pub turn: Option<(Turn, bool)>,
-    pub fade: Fade,
+    /// A song's words on their way in, from which side, and out. And when they
+    /// may set off, while that is still to come.
+    comes: Glide,
+    side: f32,
+    goes: Glide,
+    pub due: Option<f64>,
+    /// Whether all of it was drawn whole.
+    whole: bool,
     pub dots: [Live<f32>; 3],
     /// Bars that say the words are on their way, after a moment.
     pub bars: (f64, Live<f32>),
@@ -135,11 +157,9 @@ impl Set {
             sent: None,
             key: viewport(*ids),
             trips: Trips::default(),
-            trailing: false,
             dissolve: None,
             built: 0..0,
             runs: Vec::new(),
-            pools: Vec::new(),
             slide: None,
             slid: Live::new([0.; 2]),
         };
@@ -163,28 +183,19 @@ impl Set {
                     .collect(),
                 rest: block.words.list.iter().map(|_| Live::new(1.)).collect(),
                 second: [0, 1].map(|_| Live::new(Color::TRANSPARENT)),
+                focus: [1., 0., 0.].map(Live::new),
                 scale: Live::new(1.),
-                shift: Live::new([0.; 2]),
+                seen: Live::new(1.),
+                aside: Live::new([0.; 2]),
             })
             .collect();
         self.runs.clear();
-        self.pools.clear();
         self.built = 0..0;
     }
 
     pub fn stop(&mut self) {
         self.trips.clear();
         self.dissolve = None;
-        self.level();
-    }
-
-    /// No line trails any more.
-    pub fn level(&mut self) {
-        if std::mem::take(&mut self.trailing) {
-            for live in &self.lives {
-                live.shift.set([0.; 2]);
-            }
-        }
     }
 
     pub fn jump(&mut self, to: f64) {
@@ -239,9 +250,16 @@ impl Layer {
             lit: Lit::default(),
             before: Lit::default(),
             sets: Vec::new(),
+            ride: (0., Trips::default()),
+            hush: (1., Trips::default()),
+            voices: Vec::new(),
             turn: None,
-            fade: Fade::DONE,
-            dots: [0, 1, 2].map(|_| Live::new(0.34)),
+            comes: Glide::at(1.),
+            side: 0.,
+            goes: Glide::at(0.),
+            due: None,
+            whole: true,
+            dots: [0, 1, 2].map(|_| Live::new(0.26)),
             bars: (clock, Live::new(0.)),
         };
         layer.plan = layer.plan(speed);
@@ -267,7 +285,7 @@ impl Layer {
     }
 
     /// Lay every set out anew. The line that is read keeps its height.
-    pub fn relay(&mut self, stage: &Stage, extras: [bool; 2], inks: &Inks) {
+    pub fn relay(&mut self, extras: [bool; 2]) {
         let lead = Kind::Line(self.lit.lead.unwrap_or(0));
         for set in &mut self.sets {
             let before = set.layout.find(lead).map(|i| set.layout.blocks[i].y);
@@ -279,10 +297,9 @@ impl Layer {
                 set.y = (set.y + f64::from(b - a)).clamp(0., end);
             }
         }
-        self.tone(inks, stage, true);
     }
 
-    pub fn move_all(&mut self, stage: &Stage, extras: [bool; 2], inks: &Inks) {
+    pub fn move_all(&mut self, stage: &Stage, extras: [bool; 2]) {
         if let Some(mut set) = self.sets.pop() {
             set.place = stage.place;
             set.share = Share::FULL;
@@ -291,7 +308,7 @@ impl Layer {
             self.sets = vec![set];
         }
         self.turn = None;
-        self.relay(stage, extras, inks);
+        self.relay(extras);
     }
 
     /// The words go to another place, as far as `drive` has.
@@ -316,17 +333,14 @@ impl Layer {
             set.place = place;
             // The height decides where the lines begin.
             let shares = set.share;
-            let (runs, pools) = (
-                std::mem::take(&mut set.runs),
-                std::mem::take(&mut set.pools),
-            );
+            let runs = std::mem::take(&mut set.runs);
             let lead = Kind::Line(self.lit.lead.unwrap_or(0));
             let before = set.layout.find(lead).map(|i| set.layout.blocks[i].y);
             set.layout = match self.body.words() {
                 Some(words) => Layout::new(words, &place, extras[0], extras[1]),
                 None => set.layout,
             };
-            (set.runs, set.pools) = (runs, pools);
+            set.runs = runs;
             set.share = shares;
             set.built = 0..0;
             set.stop();
@@ -339,10 +353,10 @@ impl Layer {
             let mut set = Set::new(&self.body, place, extras, ids);
             // Someone reading ahead goes on at the same line.
             if let Some(last) = self.sets.last() {
-                let y = last.y as f32 + last.place.h * HOLD;
+                let y = last.y as f32 + last.place.h * last.place.hold;
                 let i = last.layout.blocks.partition_point(|b| b.y + b.h <= y);
                 if i < set.layout.blocks.len() {
-                    set.y = set.layout.offset(i, place.h, HOLD);
+                    set.y = set.layout.offset(i, &place);
                 }
             }
             set
@@ -412,82 +426,152 @@ impl Layer {
         (self.lit != self.before, self.lit.stop != self.before.stop)
     }
 
-    /// Every line in the ink it has now, and the light in those that are sung.
-    pub fn tone(&mut self, inks: &Inks, stage: &Stage, at_once: bool) {
-        let Some(words) = self.body.words() else {
+    /// Keep the light of every line that is sung, and of the last one.
+    pub fn kindle(&mut self) {
+        let Some(words) = self.body.words().filter(|w| w.timed) else {
             return;
         };
-        let light = words.by_word;
+        let (lit, last) = (&self.lit.lines, self.before.lead);
         for set in &mut self.sets {
-            for (block, lives) in set.layout.blocks.iter().zip(&set.lives) {
-                let Kind::Line(i) = block.kind else { continue };
-                let on = self.lit.lines.contains(&i);
-                let sung = !on && self.lit.lead.is_some_and(|lead| i <= lead);
-                let ink = match (words.timed, on, sung) {
-                    (false, ..) => inks.voice,
-                    (_, true, _) if light => inks.line,
-                    (_, true, _) => inks.voice,
-                    (_, _, true) => inks.sung,
-                    _ => inks.ahead,
-                };
-                let lit = set.runs.iter().any(|r| r.line == i);
-                for (live, rest) in lives.ink.iter().zip(&lives.rest) {
-                    if at_once {
-                        live.snap(ink);
-                    } else if !(on && lit) {
-                        live.set(ink);
-                    }
-                    if !on {
-                        rest.set(1.);
-                    }
-                }
-                let second = if sung { inks.second_sung } else { inks.second };
-                let first = if on { inks.line } else { second };
-                let small = words.timed && stage.effects && !on;
-                let scale = if small { SMALL } else { 1. };
-                for (live, ink) in lives.second.iter().zip([first, second]) {
-                    if at_once {
-                        live.snap(ink)
-                    } else {
-                        live.set(ink)
-                    };
-                }
-                if at_once {
-                    lives.scale.snap(scale)
-                } else {
-                    lives.scale.set(scale)
-                };
-            }
-            if !light {
-                continue;
-            }
-            set.runs.retain(|r| self.lit.lines.contains(&r.line));
-            if at_once {
-                set.runs.iter().for_each(word::Run::forget);
-            }
-            set.pools.retain(|p| self.lit.lines.contains(&p.line));
-            for &i in &self.lit.lines {
+            set.runs
+                .retain(|r| lit.contains(&r.line) || Some(r.line) == last);
+            for &i in lit {
                 let verse = &words.verses[i];
-                if verse.parts.is_empty() || set.runs.iter().any(|r| r.line == i) {
+                if set.runs.iter().any(|r| r.line == i) {
                     continue;
                 }
                 let Some(at) = set.layout.find(Kind::Line(i)) else {
                     continue;
                 };
                 let rows = &set.layout.blocks[at].words;
-                let (runs, pools) = word::light(
-                    (i, at),
+                set.runs.extend(word::light(
+                    i,
                     verse,
                     rows,
-                    set.place.inner(),
                     song::face(rows.size, true, verse.script),
                     &set.lives[at].rest,
                     verse.script == song::Script::Right,
-                );
-                set.runs.extend(runs);
-                if stage.effects && !stage.reduced {
-                    set.pools.extend(pools);
+                ));
+            }
+        }
+    }
+
+    /// Send the light to the line that is sung, over the time the page takes.
+    pub fn follow(&mut self, stage: &Stage, clock: f64, at_once: bool) {
+        let rests = self.lit.gap.is_some() || self.lit.lead.is_none();
+        let to = match self.lit.lead {
+            // In a break the next lines are the ones to read.
+            Some(i) if rests => i as f64 + 1.,
+            Some(i) => i as f64,
+            None => 0.,
+        };
+        let time = if stage.reduced {
+            180.
+        } else {
+            self.time(stage)
+        };
+        for ((now, trip), to) in [
+            (&mut self.ride, to),
+            (&mut self.hush, f64::from(u8::from(rests))),
+        ] {
+            if at_once {
+                trip.clear();
+                *now = to;
+            } else if trip.target().unwrap_or(*now) != to {
+                trip.go(clock, time, *now, to);
+            }
+        }
+        let lead = self.lit.lead;
+        for &i in &self.lit.lines {
+            if Some(i) != lead && !self.voices.iter().any(|v| v.0 == i) {
+                self.voices.push((i, None));
+            }
+        }
+        if at_once {
+            self.voices.retain(|v| self.lit.lines.contains(&v.0));
+        }
+        for (i, since) in &mut self.voices {
+            if !self.lit.lines.contains(i) {
+                since.get_or_insert(clock);
+            }
+        }
+    }
+
+    /// Move the light along. Whether there is more to come.
+    pub fn ride(&mut self, clock: f64) -> bool {
+        const LEAVES: f64 = 300.;
+        let mut frames = false;
+        for (now, trip) in [&mut self.ride, &mut self.hush] {
+            if let Some(at) = trip.place(clock) {
+                *now = at;
+                if trip.moving(clock) {
+                    frames = true;
+                } else {
+                    trip.clear();
                 }
+            }
+        }
+        let count = self.voices.len();
+        self.voices
+            .retain(|(_, since)| since.is_none_or(|at| clock < at + LEAVES));
+        frames |= self.voices.iter().any(|v| v.1.is_some());
+        frames || self.voices.len() != count
+    }
+
+    /// Every line in the ink, the size and the focus of its distance from the
+    /// light. `reading` brings all of them into focus, `glow` is how much of
+    /// the halo is left.
+    pub fn tone(&self, inks: &Inks, stage: &Stage, clock: f64, reading: f32, glow: f32) {
+        let Some(words) = self.body.words() else {
+            return;
+        };
+        let (r, hush) = (self.ride.0 as f32, self.hush.0.clamp(0., 1.) as f32);
+        let now = stage.position_ms;
+        for set in &self.sets {
+            for n in set.built.clone() {
+                let (block, lives) = (&set.layout.blocks[n], &set.lives[n]);
+                let Kind::Line(i) = block.kind else { continue };
+                if !words.timed {
+                    for live in &lives.ink {
+                        live.set(inks.voice);
+                    }
+                    for live in &lives.second {
+                        live.set(inks.read);
+                    }
+                    continue;
+                }
+                let stays = self.voices.iter().find(|v| v.0 == i).map_or(0., |v| {
+                    v.1.map_or(1., |at| 1. - ((clock - at) / 300.).clamp(0., 1.) as f32)
+                });
+                let k = (i as f32 - r) * (1. - stays);
+                let sung = ((1. - k.abs()).max(0.) * (1. - hush)).max(stays);
+                let base = inks.at(k).mix(inks.read, reading);
+                let ahead = base.mix(inks.ahead, sung);
+                let voice = base.mix(inks.voice, sung);
+                let runs = || set.runs.iter().filter(|run| run.line == i);
+                let held = runs().map(|run| run.held(now)).fold(0., f32::max);
+                for (row, (live, rest)) in lives.ink.iter().zip(&lives.rest).enumerate() {
+                    let run = runs().find(|run| run.row == row);
+                    let done = run.is_none_or(word::Run::done);
+                    live.set(if done { voice } else { ahead });
+                    if run.is_none() {
+                        rest.set(1.);
+                    }
+                    if let Some(run) = run {
+                        run.shine(now, held, sung * glow);
+                    }
+                }
+                lives.second[0].set(ahead);
+                lives.second[1].set(base.mix(inks.near, sung));
+                let [soft, softer] = if stage.effects && !stage.reduced {
+                    blur(k).map(|share| share * (1. - reading))
+                } else {
+                    [0.; 2]
+                };
+                lives.focus[0].set((1. - soft - softer).max(0.));
+                lives.focus[1].set(soft);
+                lives.focus[2].set(softer);
+                lives.scale.set(SMALL + (1. - SMALL) * sung);
             }
         }
     }
@@ -508,7 +592,7 @@ impl Layer {
 
     pub fn hold(&self, set: &Set, now: f64) -> f64 {
         let block = self.spot(now).and_then(|stop| Self::block(set, stop));
-        block.map_or(0., |i| set.layout.offset(i, set.place.h, HOLD))
+        block.map_or(0., |i| set.layout.offset(i, &set.place))
     }
 
     /// Where the page turns to with reduced motion: nowhere while the line that
@@ -518,7 +602,20 @@ impl Layer {
         let h = set.place.h;
         let b = &set.layout.blocks[block];
         let y = b.y - set.y as f32;
-        (y < 40. || y + b.h > h * 0.74).then(|| set.layout.offset(block, h, 0.16))
+        (y < 40. || y + b.h > h * 0.74).then(|| set.layout.turned(block, h, 0.16))
+    }
+
+    /// How long the page has, to arrive with the voice.
+    fn time(&self, stage: &Stage) -> f64 {
+        let now = stage.position_ms / stage.speed;
+        self.spot(now).map_or(TRAVEL, |stop| {
+            let left = stop.by - now;
+            if left > 0. && stop.go <= now + 60. && left <= 600. {
+                left.max(200.)
+            } else {
+                TRAVEL
+            }
+        })
     }
 
     /// Send the page to where the song is.
@@ -527,14 +624,7 @@ impl Layer {
             return;
         }
         let now = stage.position_ms / stage.speed;
-        let time = self.spot(now).map_or(TRAVEL, |stop| {
-            let left = stop.by - now;
-            if left > 0. && stop.go <= now + 60. && left <= 600. {
-                left.max(200.)
-            } else {
-                TRAVEL
-            }
-        });
+        let time = self.time(stage);
         let ends: Vec<_> = self
             .sets
             .iter()
@@ -592,22 +682,10 @@ impl Layer {
             frames |= set.dissolve.is_some();
             if let Some(y) = set.trips.place(clock) {
                 set.y = y;
-                let h = set.place.h;
-                let hold = f64::from(h * HOLD);
                 if set.trips.moving(clock) {
                     frames = true;
-                    if stage.effects && !stage.reduced {
-                        set.trailing = true;
-                        for n in set.built.clone() {
-                            let away = f64::from(set.layout.blocks[n].y) - y - hold;
-                            let away = away / (f64::from(h) * FAR);
-                            let late = set.trips.behind(clock, away) as f32;
-                            set.lives[n].shift.set([0., late]);
-                        }
-                    }
                 } else {
                     set.trips.clear();
-                    set.level();
                 }
             }
             if set.sent != Some(set.y) && self.body.words().is_some() {
@@ -625,34 +703,118 @@ impl Layer {
             .fold(false, |any, set| set.reach() | any)
     }
 
-    /// Draw the voice. Whether it is drawn differently on the next frame.
-    pub fn sing(&mut self, stage: &Stage, inks: &Inks) -> bool {
+    /// Draw the voice. Whether it is drawn differently on the next frame, and
+    /// whether a row has been sung to its end or not any more.
+    pub fn sing(&self, stage: &Stage) -> (bool, bool) {
         let Some(words) = self.body.words() else {
-            return false;
+            return (false, false);
         };
         let now = stage.position_ms;
         if let Some(gap) = self.lit.gap.map(|i| &words.gaps[i]) {
             let long = (gap.end - 300. - gap.start).max(1.);
             let k = ((now - gap.start) / long).clamp(0., 1.) * 3.;
             for (i, dot) in self.dots.iter().enumerate() {
-                dot.set((0.34 + 0.66 * (k - i as f64).clamp(0., 1.)) as f32);
+                dot.set((0.26 + 0.74 * (k - i as f64).clamp(0., 1.)) as f32);
             }
         }
-        let mut frames = false;
-        for set in &self.sets {
-            for run in &set.runs {
-                let ink = &set.lives[run.block].ink[run.row];
-                frames |= run.step(now, stage.reduced, ink, [inks.line, inks.voice]);
-            }
-            for pool in &set.pools {
-                frames |= pool.step(now);
-            }
+        let (mut frames, mut turned) = (false, false);
+        for run in self.sets.iter().flat_map(|set| &set.runs) {
+            let (more, other) = run.step(now, stage.reduced);
+            // The halo of a held note goes on for a moment after it.
+            frames |= more || run.held(now) > 0.;
+            turned |= other;
         }
-        frames
+        (frames, turned)
     }
 
-    pub fn fade(&mut self, clock: f64) -> bool {
-        let layer = self.fade.at(clock);
+    /// Take the place of another song's words from this moment on.
+    pub fn come(&mut self, side: f32, due: f64) {
+        self.comes = Glide::at(0.);
+        (self.side, self.due) = (side, Some(due));
+    }
+
+    pub fn unseen(&self) -> bool {
+        self.comes.value() < COMES
+    }
+
+    /// Make room for another song's.
+    pub fn quit(&mut self, reduced: bool, clock: f64) {
+        self.comes = Glide::at(self.comes.value());
+        self.due = None;
+        let pace = if reduced { speed::MARK } else { speed::MOVE };
+        self.goes.go(1., pace, clock / 1000.);
+    }
+
+    pub fn gone(&self) -> bool {
+        self.goes.value() >= 0.99
+    }
+
+    /// Every line's part in a song that comes or goes and in the page opening.
+    /// The lines around the one that is sung are the first. Whether there is
+    /// more to come.
+    pub fn pass(&mut self, stage: &Stage, clock: f64) -> bool {
+        let now = clock / 1000.;
+        if self.due.is_some_and(|due| clock >= due) {
+            self.due = None;
+            let pace = if stage.reduced {
+                speed::MARK
+            } else {
+                speed::MOVE
+            };
+            self.comes.go(1., pace, now);
+        }
+        self.comes.step(now);
+        self.goes.step(now);
+        let (comes, goes) = (self.comes.value(), self.goes.value());
+        let whole = comes == 1. && goes == 0. && stage.open.is_none();
+        if whole && self.whole {
+            return false;
+        }
+        self.whole = whole;
+        for set in &self.sets {
+            for (block, lives) in set.layout.blocks.iter().zip(&set.lives) {
+                let y = block.y + block.h * 0.5 - set.y as f32;
+                let (seen, aside) = self.part(stage, &set.place, y);
+                lives.seen.set(seen);
+                lives.aside.set([aside, 0.]);
+            }
+        }
+        self.comes.moving() || self.goes.moving()
+    }
+
+    /// How much is there of what stands `y` below the top of its place, and how
+    /// far aside it is.
+    fn part(&self, stage: &Stage, p: &Place, y: f32) -> (f32, f32) {
+        let (comes, goes) = (self.comes.value(), self.goes.value());
+        let away = ((y - p.h * p.hold).abs() / (p.h * 0.55)).min(1.);
+        let (mut seen, mut aside) = if stage.reduced {
+            (comes * (1. - goes), 0.)
+        } else {
+            let late = comes - 0.3 * away;
+            let gone = smooth((goes - 0.2 * away) / 0.22);
+            let left = 1. - smooth((late - COMES + 0.12) / 0.4);
+            let seen = smooth((late - COMES) / 0.28) * (1. - gone);
+            (seen, left * self.side * 12.)
+        };
+        if let Some(open) = stage.open {
+            let lit = open.at(p.x + p.w * 0.55, p.y + y);
+            let on = smooth((open.way - 0.4 - 0.16 * away) / 0.37);
+            let on = on.min(smooth((lit - 0.65) / 0.25));
+            seen *= on;
+            if !stage.reduced {
+                aside -= (1. - on) * 26.;
+            }
+        }
+        (seen, aside)
+    }
+
+    pub fn fade(&mut self, stage: &Stage, clock: f64) {
+        // What has no lines comes and goes as one.
+        let whole = self.whole || self.body.words().is_some();
+        let layer = self.sets.last().filter(|_| !whole).map_or(1., |set| {
+            let p = set.place;
+            self.part(stage, &p, p.h * p.hold).0
+        });
         for set in &mut self.sets {
             let dissolve = match set.dissolve {
                 Some(Dissolve::Out(f) | Dissolve::In(f)) => f.at(clock),
@@ -664,7 +826,6 @@ impl Layer {
             let k = ((clock - self.bars.0 - 400.) / 300.).clamp(0., 1.);
             self.bars.1.set(k as f32);
         }
-        !self.fade.over(clock)
     }
 
     /// How many milliseconds from now something begins or ends.
@@ -674,9 +835,8 @@ impl Layer {
         let stops = self.plan.iter().flat_map(|s| [s.enter, s.leave]);
         let set = self.sets.last()?;
         let runs = set.runs.iter().filter_map(|r| r.next(stage.position_ms));
-        let pools = set.pools.iter().filter_map(|p| p.next(stage.position_ms));
         let dots = self.lit.gap.map(|_| now + DOT);
-        let words = runs.chain(pools).map(|at| at / speed);
+        let words = runs.map(|at| at / speed);
         let next = stops.chain(words).chain(dots).filter(|&at| at > now);
         next.reduce(f64::min)
             .filter(|at| at.is_finite())

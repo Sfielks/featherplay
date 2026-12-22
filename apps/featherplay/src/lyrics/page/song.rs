@@ -13,7 +13,7 @@ const GAP: f64 = 10_000.;
 const AFTER: f64 = 800.;
 /// Widths are measured at this size and scaled.
 const MEASURE: f32 = 100.;
-const TRACKING: f32 = -0.012;
+const TRACKING: f32 = -0.014;
 
 pub(super) struct Piece {
     pub bytes: Range<usize>,
@@ -78,13 +78,13 @@ impl Script {
         match self {
             Self::Cjk => (0.94, if timed { 1.34 } else { 1.4 }),
             Self::Right => (1., 1.42),
-            Self::Latin => (1., if timed { 1.26 } else { 1.4 }),
+            Self::Latin => (1., if timed { 1.2 } else { 1.4 }),
         }
     }
 }
 
 pub(super) fn face(size: f32, timed: bool, script: Script) -> TextStyle {
-    TextStyle::new(size, if timed { 700. } else { 600. })
+    TextStyle::new(size, if timed { 650. } else { 600. })
         // The kana of Windows' other Japanese face are set too wide for a title.
         .family(Family::Named(if script == Script::Cjk && cfg!(windows) {
             "Manrope, Yu Gothic UI, Malgun Gothic"
@@ -99,7 +99,7 @@ pub(super) fn face(size: f32, timed: bool, script: Script) -> TextStyle {
 }
 
 pub(super) fn romanized(size: f32) -> TextStyle {
-    crate::ui::font(size, 600.)
+    crate::ui::font(size, 400.)
 }
 
 pub(super) fn translated(size: f32) -> TextStyle {
@@ -107,6 +107,8 @@ pub(super) fn translated(size: f32) -> TextStyle {
 }
 
 pub(super) struct Verse {
+    /// Which of the lyrics' lines it is, the blank ones counted.
+    pub line: usize,
     /// Empty between verses of plain lyrics.
     pub words: Flow,
     pub script: Script,
@@ -131,7 +133,7 @@ pub(crate) struct Words {
     pub(super) timed: bool,
     pub(super) by_word: bool,
     pub(super) language: Option<&'static str>,
-    pub(super) credit: String,
+    pub(super) foot: bool,
 }
 
 impl Words {
@@ -165,7 +167,7 @@ impl Words {
                 })
                 .collect();
             let end = pieces.iter().map(|p| p.end).reduce(f64::max);
-            verses.push(Verse::new(text, start, end, pieces, true));
+            verses.push(Verse::new(i, text, start, end, pieces, true));
         }
         let mut words = Self::of(key, verses);
         words.timed = true;
@@ -185,8 +187,9 @@ impl Words {
 
     /// Lyrics without times.
     pub(crate) fn plain(key: &str, lines: &[String]) -> Self {
-        let verse = |line: &String| Verse::new(line.trim(), 0., None, Vec::new(), false);
-        Self::of(key, lines.iter().map(verse).collect())
+        let verse =
+            |(i, line): (usize, &String)| Verse::new(i, line.trim(), 0., None, Vec::new(), false);
+        Self::of(key, lines.iter().enumerate().map(verse).collect())
     }
 
     fn of(key: &str, verses: Vec<Verse>) -> Self {
@@ -209,29 +212,26 @@ impl Words {
             timed: false,
             by_word: false,
             language,
-            credit: String::new(),
+            foot: false,
         }
     }
 
-    /// One entry per line that has words.
-    pub(crate) fn with_romanized(mut self, lines: Vec<Option<String>>) -> Self {
-        for (verse, line) in self.verses.iter_mut().zip(lines) {
+    /// What stands under the lines, by the lyrics' own count of them.
+    pub(crate) fn with_added(mut self, latin: &[Option<String>], other: &[Option<String>]) -> Self {
+        let of = |rows: &[Option<String>], i: usize| rows.get(i).cloned().flatten();
+        for verse in &mut self.verses {
             // A syllable at the end of a row must not lose its hyphen's other half.
-            let line = line.map(|l| l.replace('-', "\u{2011}"));
+            let line = of(latin, verse.line).map(|l| l.replace('-', "\u{2011}"));
             verse.romanized = line.map(|l| Flow::new(l, std::iter::empty(), romanized));
-        }
-        self
-    }
-
-    pub(crate) fn with_translated(mut self, lines: Vec<Option<String>>) -> Self {
-        for (verse, line) in self.verses.iter_mut().zip(lines) {
+            let line = of(other, verse.line);
             verse.translated = line.map(|l| Flow::new(l, std::iter::empty(), translated));
         }
         self
     }
 
-    pub(crate) fn with_credit(mut self, credit: &str) -> Self {
-        self.credit = credit.to_owned();
+    /// Whether something stands after the last line.
+    pub(crate) fn with_foot(mut self, foot: bool) -> Self {
+        self.foot = foot;
         self
     }
 
@@ -266,7 +266,14 @@ impl Words {
 }
 
 impl Verse {
-    fn new(text: &str, start: f64, end: Option<f64>, parts: Vec<Piece>, timed: bool) -> Self {
+    fn new(
+        line: usize,
+        text: &str,
+        start: f64,
+        end: Option<f64>,
+        parts: Vec<Piece>,
+        timed: bool,
+    ) -> Self {
         let script = Script::of(text);
         let words = Flow::new(
             text.to_owned(),
@@ -274,6 +281,7 @@ impl Verse {
             |size| face(size, timed, script),
         );
         Self {
+            line,
             words,
             script,
             start,

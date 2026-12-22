@@ -7,12 +7,11 @@ pub(crate) use sidebar::{
     line, open as open_sidebar, poll as poll_sidebar,
 };
 
-use crate::scene::PANEL;
 use crate::ui::size::{self, Class, FADE};
 use crate::ui::{Icon, body, button, hit, icon_button, title};
 use crate::{
     Page, State, account, browse, chrome, controls, desktop, home, lyrics, menus, mini,
-    preferences, queue, rooms, search, stats, ui,
+    preferences, rooms, search, stats, ui,
 };
 use featherplay_controller::controller::{AccountAction, Action, Change};
 use featherplay_store::CloseAction;
@@ -372,149 +371,6 @@ impl Header {
     }
 }
 
-/// Everything on its right keeps clear of the card and the caption buttons, and
-/// moves with the card.
-fn now_header(s: &State, f: &crate::scene::Frame, (left, right): (f32, f32)) -> (El, Option<El>) {
-    let t = &s.theme;
-    let active = s.page.is_stage();
-    let window = f.size.0;
-    let lead = left + 12.;
-    let edge = move |card: f32| window - right.max(PANEL * card) - 16.;
-    let card = f.end().card;
-    let right_edge = edge(card);
-    let shift = |el: El| {
-        if f.card().moving() {
-            el.live_offset(&f.follow(move |at| [edge(at.card) - right_edge, 0.]))
-        } else {
-            el
-        }
-    };
-    let label = s.settings.lyrics.then(|| s.tr(lyrics::pill_label(s)));
-    let span = label.as_ref().map_or(0., |text| {
-        let needed = controls::measured(text, 14., 600.) + 52.;
-        needed.max(93.).min((right_edge - lead - 88.).max(40.))
-    });
-    let start = lead + 88.;
-    let tools_end = right_edge - span - 12.;
-    let tools = lyrics::stage_tools(s, tools_end - start);
-    let tools_start = tools
-        .as_ref()
-        .map_or(right_edge - span, |(_, w)| tools_end - w);
-    let end = (tools_start - 8.).max(start);
-    let mut bar = row()
-        .w_full()
-        .h(chrome::HEIGHT)
-        .window_drag()
-        .child(
-            icon_button(t, "song-back", &s.tr("Back"), Icon::Back, false)
-                .absolute(lead, 6.)
-                .size(36., 36.)
-                .on_press(State::back),
-        )
-        .child(
-            rooms::button(s)
-                .key("song-room")
-                .absolute(lead + 40., 6.)
-                .size(36., 36.),
-        );
-    let from = s.player.as_deref().map(|p| &p.queue.playing_from);
-    let source = from.map(|p| &p.label).filter(|text| !text.is_empty());
-    let source_width = if let Some(text) = source.filter(|_| end - start >= 84.) {
-        (controls::measured(text, 14., 600.) + 26.)
-            .max(controls::measured(&s.tr("Playing from"), 12., 400.) + 8.)
-            .clamp(84., (end - start).min(320.))
-    } else {
-        0.
-    };
-    let source_at = move |card: f32| {
-        let end = end + edge(card) - right_edge;
-        ((window - PANEL * card - source_width) * 0.5).clamp(start, (end - source_width).max(start))
-    };
-    let source_x = source_at(card);
-    if let Some(label) = source.filter(|_| source_width > 0.) {
-        let mut button = hit(
-            t,
-            "now-source",
-            &featherplay_core::tr!("Playing from {}", label),
-        )
-        .absolute(source_x, 1.)
-        .size(source_width, 46.)
-        .center()
-        .child(
-            col()
-                .w_full()
-                .center()
-                .child(ui::line(&s.tr("Playing from"), 12., 400., t.dim))
-                .child(
-                    row()
-                        .gap(2.)
-                        .center_y()
-                        .child(
-                            title(t, label, 14.)
-                                .max_w(source_width - 18.)
-                                .help_when_truncated(label.as_str()),
-                        )
-                        .child(Icon::Forward.element(16., t.dim)),
-                ),
-        )
-        .on_press(queue::open_source);
-        if f.card().moving() {
-            button = button.live_offset(&f.follow(move |at| [source_at(at.card) - source_x, 0.]));
-        }
-        bar = bar.child(button);
-    }
-    if let Some((actions, width)) = tools {
-        bar = bar.child(shift(actions.absolute(tools_start, 6.).size(width, 36.)));
-    }
-    if let Some(label) = label {
-        let on = lyrics::showing(s);
-        let ink = if on { t.on_solid } else { t.text };
-        bar = bar.child(shift(
-            hit(t, "now-lyrics", &label)
-                .absolute(right_edge - span, 6.)
-                .size(span, 36.)
-                .center()
-                .radius(18.)
-                .gap(6.)
-                .fill(if on { t.solid } else { t.selected() })
-                .child(Icon::Lyrics.element(18., ink))
-                .child(
-                    title(t, &label, 14.)
-                        .color(ink)
-                        .min_w(0.)
-                        .shrink()
-                        .help_when_truncated(&label),
-                )
-                .on_press(lyrics::toggle),
-        ));
-    }
-    if active {
-        chrome::hits(
-            s,
-            &[
-                (lead, 76.),
-                (source_x, source_width),
-                (tools_start, right_edge - tools_start),
-            ],
-        );
-    }
-    let note = lyrics::note(s).map(|text| {
-        let width = (right_edge - 12.).clamp(120., 320.);
-        let note = col()
-            .key("lyrics-note")
-            .absolute(right_edge - width, chrome::HEIGHT + 2.)
-            .w(width)
-            .padding(12.)
-            .radius(8.)
-            .fill(t.raised)
-            .border(1., t.border)
-            .shadow(4., 8., Color::BLACK.alpha(0.25))
-            .child(body(t, &s.tr(text)).wrap());
-        shift(ui::motion::header_note(note, s.wheel.reduced.get()))
-    });
-    (bar, note)
-}
-
 fn choose_close(s: &mut State, action: CloseAction) {
     // A tray can disappear while the question is open. Do not remember
     // an unavailable action or close the window instead.
@@ -691,27 +547,6 @@ fn library(
     view.child(body.child(crate::scene::watch(page, 0)))
 }
 
-/// The lyrics on their own, with nothing beside them.
-fn lines_page(s: &State, cx: &mut Cx<State>, class: Class, handle: Option<El>) -> El {
-    let (width, height) = cx.window_size();
-    let gutter = gutter(class, 0.);
-    col()
-        .key("lyrics-window")
-        .absolute(0., 0.)
-        .size(width, height)
-        .children(handle)
-        .child(
-            col()
-                .key("lyrics-page")
-                .w(width)
-                .h(height - class.foot())
-                .min_h(0.)
-                .px(gutter)
-                .py(10.)
-                .child(lyrics::view(s, cx, (width - 2. * gutter).max(1.))),
-        )
-}
-
 fn window(s: &State, cx: &mut Cx<State>) -> El {
     let background = crate::appearance::view(s, cx);
     crate::frosted::begin(s, cx);
@@ -748,6 +583,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     let compact = class <= Class::Medium;
     s.queue_layout(compact);
     let scene = crate::scene::Frame::new(s, cx, class, immersive, !choosing);
+    crate::song::sees(s, cx);
     let margins = chrome::margins(s, cx);
     let side = sidebar::Layout::new(s, class, width, scene.side(), immersive);
     let mut header = Header::layout(width, width - scene.clear(), &side, margins);
@@ -770,7 +606,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         let header = (!immersive).then_some(&header);
         library(s, cx, &side, &scene, header, handle.clone())
     });
-    if immersive {
+    if choosing {
         chrome::hits(s, &[]);
     }
     let (dock, card) = if immersive {
@@ -778,18 +614,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         crate::stage::panels(s, cx, &scene, background.a == 0.)
     };
-    let song = if lines {
-        Some(crate::scene::Song {
-            light: el(),
-            head: None,
-            room: lines_page(s, cx, class, handle),
-        })
-    } else {
-        (!immersive && scene.song_shown()).then(|| {
-            let header = now_header(s, &scene, margins);
-            crate::stage::song(s, cx, &scene, header)
-        })
-    };
+    let song = (!choosing && scene.song_shown()).then(|| crate::song::view(s, cx, &scene, margins));
     let bar = !choosing && lyrics::controls_visible(s);
     let bar_top = controls::outer((width, height))[1];
     s.wheel.bar_top.set(if bar { bar_top } else { height });
@@ -804,7 +629,10 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
         sheet: compact
             .then(|| crate::stage::sheet(s, cx, &scene))
             .flatten(),
-        bar: bar.then(|| controls::bar(s, cx)),
+        bar: bar.then(|| {
+            let lit = scene.song_shown().then(|| crate::song::lit(s, &scene));
+            controls::bar(s, cx, lit)
+        }),
     };
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
@@ -895,6 +723,7 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .overlay_target("home-popup"),
     );
+    root = root.children(lyrics::chooser(s, (width, height)));
     let modal = if s.confirm_close {
         Some(close_dialog(s, width))
     } else {

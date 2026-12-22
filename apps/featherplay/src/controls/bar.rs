@@ -8,7 +8,7 @@ use featherplay_controller::controller::Action;
 use featherplay_core::model::{RepeatMode, Track, VideoType};
 use featherplay_core::tr;
 use featherplay_ytm::{ArtistSummary, HomeItem};
-use rune::{Color, Cx, El, Shadow, Tx, canvas_live, el, text};
+use rune::{Color, Cx, El, Live, Shadow, Tx, canvas_live, el, text};
 
 use super::panels::{self, Panel};
 use super::words::{self, Whys};
@@ -28,6 +28,7 @@ pub(super) const TOOL: (f32, f32) = (36., 40.);
 pub(super) struct Places {
     pub class: Class,
     pub width: f32,
+    window: f32,
     /// The middle of the cover, the song's words and the tools.
     pub(super) middle: f32,
     /// The left end of the song's line, and its length.
@@ -59,6 +60,7 @@ impl Places {
         Self {
             class,
             width,
+            window,
             middle: if class == Class::Narrow { 34. } else { 46. },
             line: (side.floor(), line),
             name: name.floor().min(340.),
@@ -159,12 +161,44 @@ pub(crate) fn outer((width, height): (f32, f32)) -> [f32; 4] {
     [x, height - p.class.foot(), p.width, p.class.bar()]
 }
 
-/// The middle of the cover in the window, which the song grows out of.
-pub(crate) fn cover_middle(window: (f32, f32)) -> (f32, f32) {
+/// The cover in a window of this size, which the song's page grows out of: its
+/// left and its top edge, and its side.
+pub(crate) fn cover_slot(window: (f32, f32)) -> [f32; 3] {
     let [x, y, ..] = outer(window);
-    let p = Places::new(window.0);
-    let (side, inset) = p.cover();
-    (x + inset + side * 0.5, y + p.middle)
+    let (side, inset) = Places::new(window.0).cover();
+    [x + inset, y + inset, side]
+}
+
+/// What the song's page lends the bar while it is out.
+pub(crate) struct Lit {
+    /// How far the page is out, whose colour the bar takes.
+    pub page: Live<f32>,
+    /// The cover is on the page, and a small place with the way back stands
+    /// for it.
+    pub place: Option<Place>,
+}
+
+/// Every value follows the cover, so it goes the same way back.
+pub(crate) struct Place {
+    pub seen: Live<f32>,
+    /// How much of the cover is still there, where nothing may travel.
+    pub cover: Option<Live<f32>>,
+    /// From the cover's size down to its own.
+    pub scale: Live<f32>,
+    pub arrow: Live<f32>,
+    /// How much closer the song's words stand.
+    pub words: Live<[f32; 2]>,
+    /// Its tone at rest and under the pointer.
+    pub tones: [Color; 2],
+}
+
+/// The side of that place, and how much closer the song's words come to it.
+pub(crate) fn place(window: f32) -> (f32, f32) {
+    if Class::of(window) == Class::Narrow {
+        (36., 8.)
+    } else {
+        (44., 16.)
+    }
 }
 
 pub(crate) fn measured(text: &str, size: f32, weight: f32) -> f32 {
@@ -464,14 +498,16 @@ fn disc(s: &State, track: &Track, side: f32, out: f32, still: bool) -> Option<El
 }
 
 /// One target from the cover to the end of the name.
-fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
+fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool, lit: Option<&Lit>) -> El {
     let s = b.s;
     let look = &s.look;
     let (side, cover) = p.cover();
     let (text_x, title_y) = p.words();
     // What is said in the artist's place may be longer than the name.
     let room = if under.is_some() { p.name } else { p.takes(s) };
-    let wide = text_x + room + 10.;
+    let out = lit.and_then(|lit| lit.place.as_ref());
+    let closer = out.map_or(0., |_| place(p.window).1);
+    let wide = text_x + room + 10. - closer;
     // In a narrow bar the line is under it.
     let (height, inset, corner) = if p.narrow() {
         (57., 5., 11.)
@@ -490,7 +526,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
         .focus_ring_for("bar-current", 2., 0., b.inks.ink)
         .inert()
         .a11y_hidden();
-    let place = |base: El| {
+    let placed = |base: El| {
         base.absolute(0., 0.)
             .size(wide, height)
             .radius(0.)
@@ -499,7 +535,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
     let Some(track) = s.current() else {
         let name = s.tr("Nothing playing");
         let base = parts::target(look, Say::new("bar-current", &name), false);
-        return place(base.aria_disabled(true))
+        return placed(base.aria_disabled(true))
             .child(ground)
             .child(
                 cover::cover(look, side, None)
@@ -518,7 +554,7 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
     let up = s.page.is_stage();
     let base = parts::target(look, Say::new("bar-current", &label), false);
     let cut = room >= p.name;
-    let mut base = parts::felt(place(base), 1.)
+    let mut base = parts::felt(placed(base), 1.)
         .description(&by)
         .expanded(up)
         .on_secondary_press(crate::menus::opener::secondary(|s| {
@@ -527,7 +563,9 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
             }
         }))
         .on_press(|s: &mut State| {
-            if s.page.is_stage() {
+            if lyrics::leave_alone(s) {
+                // The words had the page. The cover comes out to them.
+            } else if s.page.is_stage() {
                 s.back()
             } else {
                 s.navigate(lyrics::destination(s))
@@ -541,42 +579,93 @@ fn song(b: &Tools<'_>, p: &Places, under: Option<El>, still: bool) -> El {
             0.,
         );
     }
-    let arrow = if up { Glyph::Down } else { Glyph::Up };
-    base = base
-        .child(ground.group_fill(look.hover))
-        .children(
-            disc(s, track, side, if p.narrow() { 7. } else { 10. }, still).map(|d| {
-                el().absolute(cover, cover)
-                    .size(side, side)
-                    .inert()
-                    .child(d)
-            }),
-        )
-        .child(
-            tokens::lifted(look, super::cover::view(s, track, side))
-                .key("bar-cover")
-                .absolute(cover, cover),
-        )
-        .child(
-            el().absolute(cover, cover)
-                .size(side, side)
-                .radius(tokens::radius::BAR_COVER)
-                .center()
-                .fill(Color::BLACK.alpha(0.42))
-                .group_opacity(0., 1.)
-                .group_motion(motion::HOVER, motion::HOVER)
-                .child(arrow.el(20., Color::WHITE)),
-        )
-        .child(
-            text(name.as_ref())
-                .font(title.style())
-                .color(b.inks.ink)
-                .truncate()
-                .absolute(text_x, title_y)
-                .w(room),
-        );
+    let ground = match out {
+        // The place itself answers the pointer.
+        Some(_) => ground,
+        None => ground.group_fill(look.hover),
+    };
+    base = base.child(ground);
+    base = match out {
+        Some(out) => {
+            let own = place(p.window).0;
+            let at = cover + (side - own) * 0.5;
+            let [rest, over] = out.tones;
+            let ground = el()
+                .absolute(0., 0.)
+                .size(own, own)
+                .radius(if p.narrow() { 9. } else { 10. })
+                .fill(rest)
+                .group_fill(over)
+                .live_scale(&out.scale);
+            let ground = match look.edge {
+                Some(edge) => ground.border(1., edge),
+                None => ground,
+            };
+            let left = out.cover.as_ref().map(|left| {
+                super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER, None)
+                    .absolute(cover, cover)
+                    .live_opacity(left)
+            });
+            base.children(left).child(
+                el().key("bar-cover")
+                    .absolute(at, at)
+                    .size(own, own)
+                    .center()
+                    .live_opacity(&out.seen)
+                    .child(ground)
+                    .child(
+                        Glyph::Down
+                            .el(20., b.inks.ink2)
+                            .group_color(b.inks.ink)
+                            .live_opacity(&out.arrow),
+                    ),
+            )
+        }
+        None => {
+            let disc = disc(s, track, side, if p.narrow() { 7. } else { 10. }, still);
+            let arrow = if up { Glyph::Down } else { Glyph::Up };
+            let place = || el().absolute(cover, cover).size(side, side);
+            base.children(disc.map(|d| place().inert().child(d)))
+                .child(
+                    tokens::lifted(
+                        look,
+                        super::cover::view(s, Some(track), side, tokens::radius::BAR_COVER, None),
+                    )
+                    .key("bar-cover")
+                    .absolute(cover, cover),
+                )
+                .child(
+                    place()
+                        .key("bar-arrow")
+                        .radius(tokens::radius::BAR_COVER)
+                        .center()
+                        .fill(Color::BLACK.alpha(0.42))
+                        .group_opacity(0., 1.)
+                        .group_motion(motion::HOVER, motion::HOVER)
+                        .child(arrow.el(20., Color::WHITE)),
+                )
+        }
+    };
+    let along = |el: El| match out {
+        Some(out) => el.live_offset(&out.words),
+        None => el,
+    };
+    // The next song's name is there at once, and then moves to its place.
+    let words = el()
+        .key("bar-names")
+        .absolute(0., 0.)
+        .live_offset(&s.controls.names.at[0]);
+    let words = words.child(along(
+        text(name.as_ref())
+            .key("bar-title")
+            .font(title.style())
+            .color(b.inks.ink)
+            .truncate()
+            .absolute(text_x, title_y)
+            .w(room),
+    ));
     let second = under.unwrap_or_else(|| credit(b, track, &by));
-    base.child(second.max_w(room).absolute(text_x, p.second()))
+    base.child(words.child(along(second.max_w(room).absolute(text_x, p.second()))))
 }
 
 /// The artist, who has a page when there is just one.
@@ -600,7 +689,7 @@ fn credit(b: &Tools<'_>, track: &Track, by: &str) -> El {
 
 /// The bar without its parts, and the only place that decides what it is: its
 /// corners, its tone, the song's light, its edge and its shadow.
-fn ground(s: &State, p: &Places) -> El {
+fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
     let look = &s.look;
     #[cfg(all(test, feature = "probe"))]
     let clear = crate::probe::glass::fault() == crate::probe::glass::Fault::ClearBar;
@@ -615,6 +704,7 @@ fn ground(s: &State, p: &Places) -> El {
         .fill(if clear { look.bar.alpha(0.5) } else { look.bar })
         .hit();
     let over = el()
+        .key("bar-edge")
         .absolute(0., 0.)
         .size(size.0, size.1)
         .radius(corner)
@@ -628,6 +718,17 @@ fn ground(s: &State, p: &Places) -> El {
     } else {
         bar.child(light::view(s, size, corner))
     };
+    let page = lit.zip(s.song.bar()).map(|(lit, tone)| {
+        el().key("bar-page")
+            .absolute(0., 0.)
+            .size(size.0, size.1)
+            .radius(corner)
+            .inert()
+            .a11y_hidden()
+            .live_fill(tone)
+            .live_opacity(&lit.page)
+    });
+    let bar = bar.children(page);
     let (shadows, top, low) = if s.theme.dark {
         let shadows = [
             (0., 0., 0.5, 0x66),
@@ -658,7 +759,7 @@ fn ground(s: &State, p: &Places) -> El {
     ))
 }
 
-pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
+pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let look = &s.look;
     let window = cx.window_size();
     let [x, y, ..] = outer(window);
@@ -672,10 +773,16 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>) -> El {
     s.controls.followers.clear();
     let seek_y = if p.narrow() { 57. } else { 48. };
     // In the order the eye reads, which is the one the keyboard goes in.
-    let mut bar = crate::wheel::bounded(ground(s, &p), sliders::wheel)
+    let mut bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
         .children(visualizer::view(s, cx, &p))
-        .child(song(&b, &p, told.song, still))
-        .children(heart(&b, &p, &whys))
+        .child(song(&b, &p, told.song, still, lit.as_ref()))
+        .children(heart(&b, &p, &whys).map(|heart| {
+            let out = lit.as_ref().and_then(|lit| lit.place.as_ref());
+            match out {
+                Some(out) => heart.live_offset(&out.words),
+                None => heart,
+            }
+        }))
         .children(transport(&b, &p, &whys, still))
         .child(sliders::seek(s, inks, &p, &whys, still).absolute(p.line.0, seek_y))
         .children(told.under)

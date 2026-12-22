@@ -249,7 +249,7 @@ fn check_memory(limit_mib: u64) {
 fn paused_now_playing_stops_drawing() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(super::start("now-playing", true).unwrap());
-    assert!(rt.find("now-playing-page").is_some());
+    assert!(rt.find("now-stage").is_some());
     assert_idle(&mut rt);
 
     // Drive the same visibility transition as the tray. Keep the 4K runtime
@@ -278,7 +278,7 @@ fn paused_now_playing_stops_drawing() {
     }
     rt.state.desktop.hidden = false;
     rt.frame(STEP);
-    assert!(!rt.state.hidden && rt.find("now-playing-page").is_some());
+    assert!(!rt.state.hidden && rt.find("now-stage").is_some());
 }
 
 fn check_rows(rt: &Runtime<State>) {

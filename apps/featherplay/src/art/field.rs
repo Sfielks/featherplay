@@ -27,15 +27,29 @@ impl Field {
     }
 }
 
+fn small(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Vec<[f32; 3]> {
+    let n = SIDE as u32;
+    let thumbnail = imageops::resize(cover, n, n, imageops::FilterType::Triangle);
+    let px = thumbnail.pixels();
+    px.map(|p| [p[0], p[1], p[2]].map(f32::from)).collect()
+}
+
+fn lab(px: &[[f32; 3]]) -> Cells {
+    std::array::from_fn(|i| {
+        let [l, a, b, _] = rgb(px[i]).to_oklab();
+        [l, a, b]
+    })
+}
+
+/// The cover in as few cells, as it is.
+pub(crate) fn plain_cells(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Cells {
+    lab(&small(cover))
+}
+
 /// The cover as a few soft patches of colour. `light::cast` makes the song's
 /// light from them.
 pub(crate) fn cells(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Cells {
-    let n = SIDE as u32;
-    let thumbnail = imageops::resize(cover, n, n, imageops::FilterType::Triangle);
-    let mut px: Vec<_> = thumbnail
-        .pixels()
-        .map(|p| [p[0], p[1], p[2]].map(f32::from))
-        .collect();
+    let mut px = small(cover);
     // Three 7-tap box passes match the original radius. Repeat the edge
     // texel so the sides never pick up a dark border.
     for _ in 0..3 {
@@ -51,10 +65,7 @@ pub(crate) fn cells(cover: &impl GenericImageView<Pixel = Rgba<u8>>) -> Cells {
             }
         }
     }
-    std::array::from_fn(|i| {
-        let [l, a, b, _] = rgb(px[i]).to_oklab();
-        [l, a, b]
-    })
+    lab(&px)
 }
 
 fn byte(v: f32) -> u8 {

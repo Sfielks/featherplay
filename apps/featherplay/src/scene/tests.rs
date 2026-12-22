@@ -21,9 +21,9 @@ use crate::{Page, State, art, browse, lyrics, shell};
 
 const FRAME: f64 = 1. / 60.;
 /// Every movement rests by then, and one more frame draws the result.
-const REST: usize = 31;
+const REST: usize = 38;
 /// The most a spring of ours covers in one frame, with some room.
-const STEP: f32 = 0.13;
+const STEP: f32 = 0.2;
 /// Turned round on its first frame, midway and just before it arrives.
 const TURNS: [usize; 3] = [2, 7, 20];
 
@@ -79,11 +79,12 @@ fn settle(rt: &mut Runtime<State>) {
 /// How much of the window the song's light had in the last frame, 0 when it is
 /// not there.
 fn song(rt: &Runtime<State>) -> f32 {
-    let elements = rt.elements();
-    let light = elements
-        .iter()
-        .find(|e| e.key.as_deref() == Some("now-rise"));
-    light.map_or(0., |e| 1. - e.rect[1] / elements[0].rect[3])
+    rt.state.scene.rise().value()
+}
+
+/// The key of the first line that is built on the song's page.
+fn first(rt: &Runtime<State>) -> Option<String> {
+    lyrics::regressions::line_key(rt)
 }
 
 /// What has to hold in every frame, whatever is on its way.
@@ -128,8 +129,8 @@ fn audit(rt: &Runtime<State>, what: &str) {
             place == Place::Bar,
             "{what}: the song's input at {place:?}"
         );
-        let light = info("now-rise").unwrap();
-        assert!(!hidden || light.rect[1] == 0., "{what}: hidden early");
+        let there = rt.state.scene.rise().value() == 1.;
+        assert!(!hidden || there, "{what}: hidden early");
     } else {
         assert!(place == Place::Bar && !hidden, "{what}: nothing is shown");
     }
@@ -306,7 +307,7 @@ fn lyrics_that_are_not_loaded_yet_open_the_same_way() {
     play(&mut w.rt, 3, "not loaded, back");
     w.go(Page::Lyrics, "not loaded, again");
     play(&mut w.rt, 8, "not loaded, again");
-    assert!(!lyrics::ready(&w.rt.state) && w.rt.find("lyric-0").is_none());
+    assert!(!lyrics::ready(&w.rt.state) && first(&w.rt).is_none());
     drop(gate);
     // However long that takes, no time passes in the window.
     while !lyrics::ready(&w.rt.state) {
@@ -314,7 +315,7 @@ fn lyrics_that_are_not_loaded_yet_open_the_same_way() {
         w.rt.step_headless(0.);
     }
     arrive(&mut w.rt, "loaded");
-    assert!(w.rt.find("lyric-0").is_some(), "the lyrics never came");
+    assert!(first(&w.rt).is_some(), "the lyrics never came");
     settle(&mut w.rt);
     assert_rests(&mut w.rt, "loaded");
     escape(&mut w.rt);
@@ -332,16 +333,17 @@ fn the_lines_stay_on_the_song_until_it_has_left() {
     w.go(Page::Lyrics, "open");
     settle(&mut w.rt);
     for turned in [true, false] {
-        let line = w.rt.presented("lyric-0").expect("no lines").0;
+        let key = first(&w.rt).expect("no lines");
+        let line = w.rt.presented(&key).unwrap().0;
         escape(&mut w.rt);
         play(&mut w.rt, 1, "closing");
-        assert_eq!(w.rt.presented("lyric-0").map(|l| l.0), Some(line));
+        assert_eq!(w.rt.presented(&key).map(|l| l.0), Some(line));
         while song(&w.rt) > 0. {
-            assert!(w.rt.find("lyric-0").is_some(), "at {}", song(&w.rt));
+            assert!(first(&w.rt).is_some(), "at {}", song(&w.rt));
             play(&mut w.rt, 1, "closing");
             if turned && song(&w.rt) < 0.5 {
                 w.go(Page::Lyrics, "turned");
-                assert!(w.rt.find("lyric-0").is_some(), "turned");
+                assert!(first(&w.rt).is_some(), "turned");
                 settle(&mut w.rt);
                 break;
             }
@@ -355,15 +357,13 @@ fn the_lines_stay_on_the_song_until_it_has_left() {
         settle(&mut w.rt);
         w.go(Page::Lyrics, "narrow");
         settle(&mut w.rt);
-        w.go(Page::NowPlaying, "narrow");
+        w.go(Page::Settings, "narrow");
         play(&mut w.rt, 5, "narrow");
         w.rt.set_viewport((width, 800.), 1.);
         w.rt.step_headless(FRAME);
         assert_eq!(w.rt.state.scene.moving(), still, "resized to {width}");
         settle(&mut w.rt);
         assert!(!loaded(&w.rt), "the lines outlive a resize to {width}");
-        w.go(Page::Settings, "back");
-        settle(&mut w.rt);
     }
 }
 
@@ -752,6 +752,7 @@ fn plain(s: &State, cx: &mut Cx<State>) -> El {
             light: el(),
             head: None,
             room,
+            flight: None,
         }),
         card: None,
         sheet: None,

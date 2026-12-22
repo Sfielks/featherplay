@@ -7,12 +7,12 @@
 //! or the reader scrolls past the lines that are built.
 use std::rc::Rc;
 
-use rune::{Color, Easing, El, Key, KeyEvent, Live, Tx, WakeKey};
+use rune::{Color, El, Key, KeyEvent, Tx, WakeKey};
 
-use crate::ui::Theme;
-use crate::ui::look::Look;
-use crate::ui::motion::{Motion, Tick};
+use crate::song::ground::Spread;
+use crate::ui::motion::{Motion, Tick, speed};
 
+mod back;
 mod breaks;
 mod layer;
 mod place;
@@ -27,11 +27,11 @@ mod travel;
 mod view;
 mod word;
 
-#[allow(unused_imports, reason = "whoever mounts the page picks the letters")]
-pub(crate) use place::{Letters, Place};
+pub(crate) use place::Place;
 pub(crate) use song::Words;
 
-use layer::{Fade, Layer};
+use back::{Back, Reader};
+use layer::Layer;
 use place::Kind;
 
 const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-page"));
@@ -71,59 +71,57 @@ impl Body {
     }
 }
 
-/// What the inks are made of, to see that a theme has changed: working them out
-/// is too much for every frame.
-type Skin = ([Color; 6], [bool; 4]);
-
-fn skin(t: &Theme) -> Skin {
-    (
-        [t.bg, t.panel, t.raised, t.text, t.dim, t.hover],
-        [t.dark, t.themed, t.high_contrast, t.system],
-    )
-}
-
-/// The four inks of a line, and those of what stands under it.
-#[derive(Clone, Copy, PartialEq)]
-struct Inks {
-    voice: Color,
-    /// The rest of the line that is sung, lines to come and lines sung.
-    line: Color,
-    ahead: Color,
-    sung: Color,
-    second: Color,
-    second_sung: Color,
+/// The inks of the lines, by how far they are from the one that is sung.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Inks {
+    /// What has been sung of that line, and what of it is to come.
+    pub voice: Color,
+    /// They stand on a light page.
+    pub pale: bool,
+    pub ahead: Color,
+    /// The next two, the two after them with the one before, and the rest.
+    pub near: Color,
+    pub soft: Color,
+    pub softer: Color,
+    /// Every other line while someone reads, and what stands under them.
+    pub read: Color,
+    pub quiet: Color,
+    /// Behind the letters of the line that is sung: close to them, and wide.
+    pub halo: Option<[Color; 2]>,
 }
 
 impl Inks {
-    fn new(t: &Theme) -> Self {
-        let ink = Look::new(t).light;
-        let [line, ahead, sung] = if t.themed || t.high_contrast || t.system {
-            [ink.ink2, ink.ink2.mix(ink.ink3, 0.5), ink.ink3]
-        } else if t.dark {
-            [0xc6c6c4, 0xa9a9a7, 0x939391].map(Color::srgb)
-        } else {
-            [0x5a5a58, 0x60605e, 0x757572].map(Color::srgb)
-        };
-        Self {
-            voice: ink.ink,
-            line,
-            ahead,
-            sung,
-            second: ink.ink2,
-            second_sung: ink.ink2.mix(ink.ink3, 0.4),
+    /// `k` lines after the one that is sung.
+    fn at(&self, k: f32) -> Color {
+        let [near, soft, softer] = [self.near, self.soft, self.softer];
+        match k {
+            k if k <= -1. => soft.mix(softer, (-1. - k).min(1.)),
+            k if k < 0. => near.mix(soft, -k),
+            k if k <= 2. => near,
+            k if k <= 3. => near.mix(soft, k - 2.),
+            k if k <= 4. => soft,
+            k => soft.mix(softer, (k - 4.).min(1.)),
         }
     }
 }
 
 /// What the page is drawn for, on every poll.
 pub(crate) struct Stage<'a> {
-    pub theme: &'a Theme,
+    pub inks: &'a Inks,
     /// Where the words end up, not where the window has got to.
     pub place: Place,
     /// The spring that takes the window there.
     pub drive: Motion,
+    /// The light the page opens with, while it opens or closes.
+    pub open: Option<Spread>,
+    /// When the words of this song may come, and from which side: 1 from the
+    /// right.
+    pub due: f64,
+    pub side: f32,
     pub reduced: bool,
-    /// The setting "glow and depth".
+    /// The strip that times the words is out at the foot.
+    pub raised: bool,
+    /// Halo and blur: the setting "glow and depth", on a graphics card.
     pub effects: bool,
     pub romanized: bool,
     pub translated: bool,
@@ -132,16 +130,31 @@ pub(crate) struct Stage<'a> {
     /// The song's clock.
     pub position_ms: f64,
     pub running: bool,
+    /// Not paused, though the sound may still be on its way.
+    pub playing: bool,
     pub speed: f64,
 }
 
 /// How the page reaches the state it lives in.
 pub(crate) struct Host<S> {
     pub page: fn(&mut S) -> &mut Page,
-    pub seek: fn(&mut S, f64, &mut Tx),
+    /// A place in the song, and the line it belongs to as the lyrics count.
+    pub seek: fn(&mut S, Option<usize>, f64, &mut Tx),
     pub retry: fn(&mut S, &mut Tx),
+    /// A line was asked for its menu, or to be copied.
+    pub menu: fn(&mut S, Asked),
+    pub copy: fn(&mut S, &str),
     /// A scrolling column with this key, with the wheel as the app has it.
     pub scroll: fn(&str) -> El,
+}
+
+/// One line of the words, and the point of the window it was asked at.
+pub(crate) struct Asked {
+    pub key: String,
+    pub text: String,
+    /// Its place in the song, as `Host::seek` takes it.
+    pub start: Option<(Option<usize>, f64)>,
+    pub at: [f32; 2],
 }
 
 impl<S> Clone for Host<S> {
@@ -153,13 +166,11 @@ impl<S> Clone for Host<S> {
 impl<S> Copy for Host<S> {}
 
 /// The words, wherever they are shown.
-#[derive(Default)]
 pub(crate) struct Page {
     body: Option<Body>,
     layer: Option<Layer>,
     leaving: Option<Layer>,
     inks: Option<Inks>,
-    skin: Option<Skin>,
     seen: bool,
     armed: bool,
     speed: f64,
@@ -173,17 +184,47 @@ pub(crate) struct Page {
     away: Option<Away>,
     /// They asked for the line that is sung.
     asked: bool,
-    back: Option<Fade>,
-    back_alpha: Option<Live<f32>>,
+    back: Back,
+    /// Someone reads: all lines are sharp. And the halo while a song plays.
+    pointed: bool,
+    reading: Motion,
+    glow: Motion,
+    toned: bool,
     /// The line that Tab reaches.
     stop: Option<usize>,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            body: None,
+            layer: None,
+            leaving: None,
+            inks: None,
+            seen: false,
+            armed: false,
+            speed: 1.,
+            extras: [false; 2],
+            effects: false,
+            reduced: false,
+            own: Motion::default(),
+            ids: 0,
+            away: None,
+            asked: false,
+            back: Back::default(),
+            pointed: false,
+            reading: Motion::paced(speed::MARK, speed::MARK),
+            glow: Motion::paced(speed::MARK, speed::MARK),
+            toned: false,
+            stop: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
 struct Away {
     far: f64,
     last: f64,
-    up: bool,
 }
 
 impl Page {
@@ -191,6 +232,12 @@ impl Page {
     /// same one is laid out anew where it stands.
     pub(crate) fn show(&mut self, body: Body) {
         self.body = Some(body);
+    }
+
+    /// Where the words lie, while they can be seen.
+    pub(crate) fn place(&self) -> Option<Place> {
+        let layer = self.layer.as_ref().filter(|_| self.seen)?;
+        layer.sets.last().map(|set| set.place)
     }
 
     /// Whether the page goes with the song.
@@ -215,14 +262,8 @@ impl Page {
         let now = stage.position_ms;
         let mut dirty = false;
 
-        let skin = skin(stage.theme);
-        let tinted = self.skin != Some(skin);
-        if tinted {
-            self.skin = Some(skin);
-            self.inks = Some(Inks::new(stage.theme));
-            dirty = true;
-        }
-        let Some(inks) = self.inks else { return dirty };
+        let inks = *stage.inks;
+        dirty |= self.inks.replace(inks) != Some(inks);
         let extras = [stage.romanized, stage.translated];
         let mut relaid = std::mem::replace(&mut self.extras, extras) != extras;
         relaid |= std::mem::replace(&mut self.speed, stage.speed) != stage.speed;
@@ -238,31 +279,20 @@ impl Page {
             if same && let Some(layer) = &mut self.layer {
                 layer.body = body;
                 layer.plan = layer.plan(stage.speed);
-                layer.relay(stage, extras, &inks);
+                layer.relay(extras);
             } else {
                 self.stop = None;
                 self.away = None;
-                self.back = None;
-                self.leaving = self.layer.take().filter(|_| !fresh).map(|mut old| {
-                    let from = old.fade.at(clock);
-                    old.fade = Fade {
-                        from,
-                        to: 0.,
-                        start: clock,
-                        time: 180.,
-                        curve: Easing::cubic(0.4, 0., 0.8, 0.6),
-                    };
-                    old
-                });
+                let last = self.layer.take().filter(|_| !fresh);
+                let other = last.as_ref().is_some_and(|l| l.body.key() != body.key());
                 let mut layer = Layer::new(body, stage.speed, clock);
-                if self.leaving.is_some() {
-                    layer.fade = Fade {
-                        from: 0.,
-                        to: 1.,
-                        start: clock,
-                        time: 240.,
-                        curve: Easing::cubic(0.3, 0.2, 0.4, 1.),
-                    };
+                if last.is_some() {
+                    layer.come(if other { stage.side } else { 0. }, stage.due.max(clock));
+                }
+                // Words that nobody has seen yet leave the ones before to go.
+                if let Some(mut old) = last.filter(|l| !l.unseen()) {
+                    old.quit(stage.reduced, clock);
+                    self.leaving = Some(old);
                 }
                 layer.snap(stage, extras, &mut self.ids);
                 self.layer = Some(layer);
@@ -271,10 +301,10 @@ impl Page {
             dirty = true;
         } else if relaid && let Some(layer) = &mut self.layer {
             layer.plan = layer.plan(stage.speed);
-            layer.relay(stage, extras, &inks);
+            layer.relay(extras);
             dirty = true;
         }
-        if self.leaving.as_ref().is_some_and(|l| l.fade.over(clock)) {
+        if self.leaving.as_ref().is_some_and(Layer::gone) {
             self.leaving = None;
             dirty = true;
         }
@@ -292,7 +322,7 @@ impl Page {
             let resized = here.is_some_and(|h| h.size == stage.place.size);
             if !rides && resized {
                 // The window itself changed size: everything stands at once.
-                layer.move_all(stage, extras, &inks);
+                layer.move_all(stage, extras);
                 jump = self.away.is_none();
             } else {
                 if !rides {
@@ -313,11 +343,12 @@ impl Page {
         let (relit, moved_on) = layer.light(now / stage.speed);
         dirty |= relit;
         if dirty {
-            layer.tone(&inks, stage, tinted || jump);
+            layer.kindle();
         }
-        if tinted && let Some(old) = &mut self.leaving {
-            old.tone(&inks, stage, true);
+        if relit || jump {
+            layer.follow(stage, clock, jump);
         }
+        let riding = layer.ride(clock);
 
         // Where the page stands.
         let mut resumed = std::mem::take(&mut self.asked);
@@ -329,8 +360,6 @@ impl Page {
             let to = set.map_or(0., |s| layer.hold(s, now / stage.speed));
             let y = set.map_or(0., |s| s.y);
             away.far = away.far.max((y - to).abs());
-            let up = to < y;
-            dirty |= std::mem::replace(&mut away.up, up) != up;
             // Bringing the line back by hand counts as asking for it.
             if away.far > LOOKED && (y - to).abs() < BACK && clock >= away.last + RESTS {
                 self.away = None;
@@ -346,35 +375,49 @@ impl Page {
         dirty |= layer.reach();
 
         // The way back to the line.
-        let back = self.back_alpha.get_or_insert_with(|| Live::new(0.));
-        let shown = !follows && layer.body.words().is_some_and(|w| w.timed);
-        let to = f32::from(shown);
-        if self.back.map_or(shown, |b| b.to != to) {
-            self.back = Some(Fade {
-                from: self.back.map_or(0., |b| b.at(clock)),
-                to,
-                start: clock,
-                time: 160.,
-                curve: Easing::Linear,
-            });
-            dirty = true;
-        }
-        if let Some(fade) = self.back {
-            back.set(fade.at(clock));
-            frames |= !fade.over(clock);
-            if fade.over(clock) && !shown {
-                self.back = None;
-                dirty = true;
-            }
-        }
+        let timed = layer.body.words().is_some_and(|w| w.timed);
+        let set = layer.sets.last();
+        let reader = set.filter(|_| !follows && timed);
+        let reader = reader.map(|set| Reader {
+            layer,
+            set,
+            off: layer.hold(set, now / stage.speed) - set.y,
+            raised: stage.raised,
+        });
+        dirty |= if fresh {
+            self.back.hide();
+            true
+        } else {
+            self.back.poll(set, reader, tick.now, !stage.reduced, &inks)
+        };
+        frames |= self.back.moving();
 
-        let sings = layer.sing(stage, &inks) && stage.running;
+        // How it is read, and what is drawn of the voice.
+        let over = layer
+            .plan
+            .last()
+            .is_some_and(|s| s.leave <= now / stage.speed);
+        let reads = !follows || self.pointed || !stage.playing || over;
+        self.reading.follow(reads, tick, !fresh);
+        self.glow.follow(stage.playing, tick, !fresh);
+        let turns = self.reading.moving() || self.glow.moving();
+        let (sings, turned) = layer.sing(stage);
+        let sings = sings && stage.running;
+        frames |= riding || turns;
+        if dirty || riding || turns || turned || sings || self.toned {
+            let glow = word::PAUSED + (1. - word::PAUSED) * self.glow.value();
+            layer.tone(&inks, stage, clock, self.reading.value(), glow);
+            // Once more when all of it has come to rest.
+            self.toned = riding || turns || sings;
+        }
         for layer in [Some(&mut *layer), self.leaving.as_mut()]
             .into_iter()
             .flatten()
         {
-            frames |= layer.fade(clock);
+            frames |= layer.pass(stage, clock);
+            layer.fade(stage, clock);
         }
+        let due = layer.due.filter(|&at| at > clock);
         frames |= layer.turn.is_some();
         let next = layer.next(stage).filter(|_| stage.running);
         let bars = matches!(layer.body, Body::Looking(_)) && clock < layer.bars.0 + 700.;
@@ -383,6 +426,7 @@ impl Page {
             frames.then_some(clock),
             sings.then_some(clock + LIGHT),
             next.map(|ms| clock + ms),
+            due,
             bars.then(|| clock.max(layer.bars.0 + 400.)),
             look,
         ];
@@ -403,12 +447,12 @@ impl Page {
     }
 
     /// Closed or covered. The next time it is seen it stands where it belongs.
-    fn sleep(&mut self, tx: &mut Tx) {
+    pub(crate) fn sleep(&mut self, tx: &mut Tx) {
         self.rest(tx);
         if std::mem::take(&mut self.seen) {
             self.leaving = None;
             self.away = None;
-            self.back = None;
+            self.pointed = false;
             self.own.jump(true);
         }
     }
@@ -429,6 +473,11 @@ impl Page {
         }
         let away = self.away.get_or_insert_default();
         away.last = now;
+    }
+
+    /// The pointer is over the words, or has left them.
+    fn point(&mut self, on: bool) {
+        self.pointed = on;
     }
 
     /// Whether there are words, but no times for them.
@@ -464,19 +513,34 @@ impl Page {
         }
     }
 
+    /// What a menu needs to know about a line.
+    fn asked(&self, i: usize, at: [f32; 2]) -> Option<Asked> {
+        let layer = self.layer.as_ref()?;
+        let words = layer.body.words()?;
+        let verse = words.verses.get(i)?;
+        let start = (Some(verse.line), verse.start + INTO);
+        Some(Asked {
+            key: key(layer.sets.last()?.id, Kind::Line(i)),
+            text: verse.words.text.to_string(),
+            start: words.timed.then_some(start),
+            at,
+        })
+    }
+
     /// Go to a line by its place in the song, and light it.
-    fn press(&mut self, kind: Kind) -> Option<f64> {
+    fn press(&mut self, kind: Kind) -> Option<(Option<usize>, f64)> {
         let words = self.layer.as_ref()?.body.words()?;
         let at = match kind {
             Kind::Line(i) => {
                 self.stop = Some(i);
-                words.verses.get(i)?.start
+                let verse = words.verses.get(i)?;
+                (Some(verse.line), verse.start + INTO)
             }
-            Kind::Gap(i) => words.gaps.get(i)?.end,
+            Kind::Gap(i) => (None, words.gaps.get(i)?.end + INTO),
             Kind::Note | Kind::Credit => return None,
         };
         self.follow();
-        Some(at + INTO)
+        Some(at)
     }
 
     /// Move the focus between lines. The page stays where the reader takes it.

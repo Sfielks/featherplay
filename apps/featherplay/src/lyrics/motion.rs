@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use rune::{Curve, Cx, Easing, El, Live, ScrollSource, Tx, WakeKey, el};
 
-use crate::{Page, State};
+use crate::State;
 
 pub(super) const LIST: &str = "lyrics-lines";
 pub(super) const BODY: &str = "lyrics-rows";
@@ -19,10 +19,9 @@ const BANDS: usize = RIPPLE * 2 + 1;
 const LYRIC: Easing = Easing::cubic(0.42, 0., 0.18, 1.);
 
 // Playback commits are instant. Keep the same live sources on neighbouring
-// lines so only their text scale and karaoke opacity ease between changes.
+// lines so only their text scale eases between changes.
 struct Emphasis {
     scale: Live<f32>,
-    opacity: Live<f32>,
 }
 
 // The outer bands include every row at least four lines away. Both sides
@@ -38,8 +37,6 @@ struct Target {
     active: Option<usize>,
     y: f32,
     height: f32,
-    karaoke: bool,
-    side: bool,
     reduced: bool,
 }
 
@@ -125,16 +122,9 @@ impl Follow {
             .retain(|&i, _| !reduced && i.abs_diff(centre) <= RIPPLE);
     }
 
-    pub(super) fn lift(
-        &self,
-        group: El,
-        i: usize,
-        active: Option<usize>,
-        effects: bool,
-        karaoke: bool,
-    ) -> El {
+    pub(super) fn lift(&self, group: El, i: usize, active: Option<usize>, effects: bool) -> El {
         // Keep the full-width press target and wrap fixed while the text lifts.
-        let group = group.origin(if karaoke { 0.5 } else { 0. }, 0.5);
+        let group = group.origin(0., 0.5);
         if i.abs_diff(active.unwrap_or(0)) > RIPPLE {
             return group.scale(0.9);
         }
@@ -146,37 +136,9 @@ impl Follow {
         let mut lines = self.emphasis.borrow_mut();
         let line = lines.entry(i).or_insert_with(|| Emphasis {
             scale: Live::new(scale),
-            opacity: Live::new(0.),
         });
         line.scale.set(scale);
         group.live_scale(line.scale.smooth_with(Curve::tween(TIME as f32, LYRIC)))
-    }
-
-    pub(super) fn karaoke(
-        &self,
-        item: El,
-        i: usize,
-        active: Option<usize>,
-        preview: Option<usize>,
-    ) -> El {
-        let opacity = if active == Some(i) {
-            1.
-        } else if preview == Some(i) {
-            0.45
-        } else {
-            0.
-        };
-        let item = if opacity == 0. { item.inert() } else { item };
-        let lines = self.emphasis.borrow();
-        let Some(line) = lines.get(&i) else {
-            return item.opacity(opacity);
-        };
-        line.opacity.set(opacity);
-        let duration = if opacity == 0. { 0.24 } else { 0.4 };
-        item.live_opacity(
-            line.opacity
-                .smooth_with(Curve::tween(duration, crate::ui::motion::EASE_OUT)),
-        )
     }
 
     fn wake(&mut self, tx: &mut Tx, at: f64) {
@@ -211,8 +173,6 @@ impl Follow {
         // more land immediately. A resume can move within the same line.
         if let Some(old) = old
             && !target.reduced
-            && old.side == target.side
-            && old.karaoke == target.karaoke
             && (old.active != target.active || old.y == target.y)
             && travel > 0.
             && travel < target.height
@@ -256,15 +216,19 @@ impl Follow {
 }
 
 pub(crate) fn poll_follow(s: &mut State, tx: &mut Tx) -> bool {
+    let side = crate::queue::side_lyrics(s);
+    move_lines(s, side, tx)
+}
+
+fn move_lines(s: &mut State, side: bool, tx: &mut Tx) -> bool {
     if s.lyrics.follow.target.is_none() && !s.lyrics.follow.armed {
         return false;
     }
     if s.hidden
-        || (s.page != Page::Lyrics && !crate::queue::side_lyrics(s))
+        || !side
         || !s.settings.lyrics
         || s.lyrics.lines().is_empty()
-        || s.lyrics.menu
-        || s.lyrics.picker.open
+        || s.lyrics.picker.in_side()
     {
         s.lyrics.follow.reset();
         s.lyrics.follow.cancel(tx);
@@ -293,21 +257,15 @@ pub(crate) fn wheel(s: &mut State, key: &str, tx: &mut Tx) {
     if key == LIST && !s.lyrics.lines().is_empty() {
         s.lyrics.follow.interrupt(tx);
     }
+    super::mount::wheel(s, key, tx);
 }
 
-pub(super) fn track(s: &State, cx: &Cx<State>, list: El, active: Option<usize>, side: bool) -> El {
-    let karaoke = s.lyrics.karaoke;
+pub(super) fn track(s: &State, cx: &Cx<State>, list: El, active: Option<usize>) -> El {
     let list = list.on_scroll_offset_state(move |s: &mut State, pos, tx| {
         let f = &mut s.lyrics.follow;
         f.offset = pos.offset[1];
         if matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum) {
-            if karaoke {
-                if let Some(target) = f.target {
-                    tx.scroll_to_instant(LIST, 0., target.y);
-                }
-            } else {
-                f.interrupt(tx);
-            }
+            f.interrupt(tx);
         }
         tx.live_only();
     });
@@ -322,8 +280,7 @@ pub(super) fn track(s: &State, cx: &Cx<State>, list: El, active: Option<usize>, 
         return list;
     };
     let y = if let Some([_, y, _, h]) = row {
-        let anchor = if karaoke { height * 0.42 } else { height / 3. };
-        (y - top + h * 0.5 - anchor).clamp(0., (content - height).max(0.))
+        (y - top + h * 0.5 - height / 3.).clamp(0., (content - height).max(0.))
     } else {
         0.
     };
@@ -332,14 +289,12 @@ pub(super) fn track(s: &State, cx: &Cx<State>, list: El, active: Option<usize>, 
         active,
         y,
         height,
-        karaoke,
-        side,
         reduced,
     };
     // Layout reads are unscrolled. Only a new destination mounts a marker,
     // so word highlighting and the glide itself never restart the motion.
     let key = format!(
-        "follow-{}-{active:?}-{y}-{height}-{karaoke}-{side}-{reduced}",
+        "follow-{}-{active:?}-{y}-{height}-{reduced}",
         s.lyrics.generation
     );
     list.child(
@@ -377,7 +332,7 @@ mod tests {
     use rune::{App, AppSpec, Env, Runtime, WheelEvent, col, tooling::HeadlessScopeGuard};
 
     fn lyrics() -> Runtime<State> {
-        let mut s = crate::probe::start("lyrics", true).unwrap();
+        let mut s = crate::probe::start("now-playing", true).unwrap();
         long_sheet(&mut s);
         s.position_ms = 11_000;
         // Drive only the lyrics view and wheel with Rune's logical clock.
@@ -385,13 +340,13 @@ mod tests {
         let spec = AppSpec {
             poll: Some(|s: &mut State, _, tx| {
                 s.wheel.poll(tx);
-                poll_follow(s, tx)
+                move_lines(s, true, tx)
             }),
             ..AppSpec::without_init("lyrics", (720., 540.), |s, cx| {
                 col()
                     .w_full()
                     .h_full()
-                    .child(crate::lyrics::view(s, cx, 720.))
+                    .child(crate::lyrics::side(s, cx, 720.))
             })
         };
         let mut rt = crate::wheel::configure(App::new(spec), s)
@@ -514,93 +469,6 @@ mod tests {
         assert!(rt.find("lyrics-follow").is_none());
         rt.frame(0.54);
         assert_eq!(offset(&rt), start);
-        assert_eq!(rt.wake_deadline(), None);
-    }
-
-    #[test]
-    fn karaoke_marks_a_gap_and_previews_the_next_sung_line() {
-        let _scope = HeadlessScopeGuard::enter();
-        let mut rt = lyrics();
-        rt.update(|s, _| {
-            let mut sheet = crate::lyrics::lookup::Sheet::default();
-            sheet.lines = s.lyrics.lines().to_vec();
-            sheet.lines[11].text.clear();
-            sheet.lines[12].text = "  ".into();
-            s.lyrics.show(sheet.into(), true);
-            s.lyrics.karaoke = true;
-        });
-        rt.frame(0.);
-        let anchor = line(&rt, 10);
-        for reduced in [false, true] {
-            rt.set_system_reduced_motion(reduced);
-            rt.update(|s, _| s.position_ms = 12_000);
-            rt.frame(0.);
-            if !reduced {
-                rt.frame(0.6);
-            }
-            let (x, y) = rt.find("lyrics-gap").expect("instrumental cue");
-            assert!((x - rt.find(LIST).unwrap().0).abs() < 1.);
-            assert!((y - anchor).abs() < 1.);
-            let rows = rt.elements();
-            assert!(
-                rows.iter()
-                    .any(|e| e.text.as_deref() == Some("Instrumental"))
-            );
-            let next = rows
-                .iter()
-                .find(|e| e.key.as_deref() == Some("lyric-13"))
-                .unwrap();
-            assert!(next.opacity > 0. && next.opacity < 1. && line(&rt, 13) > y);
-            rt.update(|s, _| s.position_ms = 13_000);
-            rt.frame(0.);
-            assert_eq!(rt.find("lyrics-gap"), Some((x, y)));
-            assert!(rt.state.lyrics.follow.glide.is_none());
-            rt.update(|s, _| s.position_ms = 14_000);
-            rt.frame(0.);
-            if !reduced {
-                rt.frame(0.6);
-            }
-            assert!(rt.find("lyrics-gap").is_none());
-            assert!((line(&rt, 13) - anchor).abs() < 1.);
-        }
-    }
-
-    #[test]
-    fn karaoke_ignores_wheels_and_reduced_motion_lands_immediately() {
-        let _scope = HeadlessScopeGuard::enter();
-        let mut rt = lyrics();
-        let normal_anchor = line(&rt, 10);
-        rt.update(|s, _| s.position_ms = 12_000);
-        rt.frame(0.);
-        rt.frame(0.1);
-        rt.set_system_reduced_motion(true);
-        rt.frame(0.);
-        assert!((line(&rt, 11) - normal_anchor).abs() < 0.1);
-        assert!(rt.state.lyrics.follow.glide.is_none());
-        rt.update(|s, _| s.lyrics.karaoke = true);
-        rt.frame(0.);
-        let anchor = line(&rt, 11);
-        let start = offset(&rt);
-        turn(&mut rt);
-        rt.frame(0.3);
-        assert!(!rt.state.lyrics.follow.paused());
-        assert_eq!(offset(&rt), start);
-        rt.update(|s, _| s.position_ms = 13_000);
-        rt.frame(0.);
-        assert!((line(&rt, 12) - anchor).abs() < 0.1);
-        assert!(rt.state.lyrics.follow.glide.is_none());
-        rt.set_system_reduced_motion(false);
-        rt.frame(0.);
-        rt.update(|s, _| s.position_ms = 14_000);
-        rt.frame(0.);
-        rt.frame(0.1);
-        let next = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("lyric-13"))
-            .unwrap();
-        assert!(next.opacity > 0.45 && next.opacity < 1.);
-        rt.frame(0.6);
         assert_eq!(rt.wake_deadline(), None);
     }
 }

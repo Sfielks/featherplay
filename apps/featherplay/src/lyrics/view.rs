@@ -4,10 +4,10 @@ use featherplay_controller::task;
 use featherplay_core::tr;
 use featherplay_lyrics::tap::Timing;
 use featherplay_store::LyricsSize;
-use rune::{Align, Color, Cx, El, Family, TextStyle, col, el, row, text};
+use rune::{Color, Cx, El, Family, TextStyle, Tx, col, el, row, text};
 
 use super::{
-    change, lookup,
+    lookup,
     motion::{self, BODY, LIST},
     online, options, press_line, reload, tick,
 };
@@ -40,11 +40,11 @@ pub(crate) fn side(s: &State, cx: &mut Cx<State>, width: f32) -> El {
         .padding(6.)
         .radius(10.)
         .fill(t.raised);
-    if l.picker.open {
+    if l.picker.in_side() {
         return page.child(options::chooser(s));
     }
     let page = with_indicator(s, page);
-    content(s, cx, page, side_size(s.settings.lyrics_size), true)
+    content(s, cx, page, side_size(s.settings.lyrics_size))
 }
 
 fn side_size(size: LyricsSize) -> f32 {
@@ -52,27 +52,6 @@ fn side_size(size: LyricsSize) -> f32 {
         LyricsSize::Small => 17.,
         LyricsSize::Medium => 20.,
         LyricsSize::Large => 24.,
-    }
-}
-
-fn full_size(size: LyricsSize, width: f32, height: f32, karaoke: bool) -> f32 {
-    if karaoke {
-        let scale = match size {
-            LyricsSize::Small => 0.86,
-            LyricsSize::Medium => 1.,
-            LyricsSize::Large => 1.14,
-        };
-        return (height * 0.056).min(width * 0.034).clamp(36., 84.) * scale;
-    }
-    if width < 800. {
-        return side_size(size) + if width < 560. { 0. } else { 2. };
-    }
-    match size {
-        LyricsSize::Small => 20.,
-        LyricsSize::Medium if width < 1200. => 24.,
-        LyricsSize::Medium => 26.,
-        LyricsSize::Large if width < 1200. => 30.,
-        LyricsSize::Large => 32.,
     }
 }
 
@@ -111,218 +90,11 @@ fn with_indicator(s: &State, parent: El) -> El {
     parent.child(slot)
 }
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32) -> El {
-    let t = &s.theme;
-    let l = &s.lyrics;
-    let page = col()
-        .key("lyrics-page")
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .min_w(0.)
-        .gap(12.)
-        .padding(12.);
-    if !s.settings.lyrics {
-        return page.center().child(
-            button(t, "lyrics-enable", &s.tr("Show lyrics"), false).on_press(|s: &mut State| {
-                change(s, featherplay_controller::controller::Change::Lyrics(true))
-            }),
-        );
-    }
-    let mut bar = row().key("lyrics-header").w_full().gap(10.).center_y();
-    if let Some(track) = s.current() {
-        if !l.karaoke && width >= 380. {
-            let edge = if width >= 820. { 78. } else { 46. };
-            bar = bar.child(s.cover(track, edge));
-        }
-        let artist = track.artists.first().map_or("", |a| a.name.as_str());
-        bar = bar.child(
-            col()
-                .grow(1.)
-                .min_w(0.)
-                .child(title(
-                    t,
-                    &track.display_title(),
-                    if width >= 820. { 24. } else { 18. },
-                ))
-                .child(muted(t, artist)),
-        );
-    } else {
-        bar = bar.child(title(t, &s.tr("Lyrics"), 20.).grow(1.));
-    }
-    if super::controls_visible(s) && !l.picker.open {
-        if !l.menu && !l.karaoke {
-            bar = with_indicator(s, bar);
-        }
-        if wants_follow(s) {
-            bar = bar.child(follow(s));
-        }
-        bar = header_controls(s, bar);
-    }
-    full_content(s, cx, page.child(bar), width)
-}
-
-// The stage already has a cover and song caption. Only its lyrics controls
-// and list belong in this column. In a short stacked view, let the chooser,
-// menu and tap editor use the header's space so actions stay reachable.
-pub(crate) fn stage_lines(
-    s: &State,
-    cx: &mut Cx<State>,
-    stage_width: f32,
-    [x, y, width, height]: [f32; 4],
-) -> (El, bool) {
-    let l = &s.lyrics;
-    let expanded = stage_width < 800. && (l.menu || l.picker.open || l.taps.is_some());
-    let mut page = col().key("lyrics-page").gap(6.).min_h(0.).min_w(0.);
-    page = if expanded {
-        page.absolute(x, 0.).size(width, y + height)
-    } else {
-        page.absolute(x, y).size(width, height)
-    };
-    (full_content(s, cx, page, stage_width), expanded)
-}
-
-fn wants_follow(s: &State) -> bool {
-    let l = &s.lyrics;
-    l.follow.paused() && !l.lines().is_empty() && !l.menu
-}
-
-// Keep the song and lyric baselines still as requests complete, new
-// decorations arrive, or the listener takes over scrolling.
-pub(crate) fn stage_tools(s: &State, available: f32) -> Option<(El, f32)> {
-    use featherplay_controller::controller::Change;
-
-    let l = &s.lyrics;
-    if !super::showing(s) || l.picker.open || available < 80. {
-        return None;
-    }
-    let mut bar = row().key("lyrics-header").gap(8.).center_y();
-    // Immersive and menu take precedence in narrow windows. The same
-    // decoration choices are always available inside the menu.
-    let mut used = 80.;
-    if wants_follow(s) && available >= used + 44. {
-        bar = bar.child(
-            follow(s)
-                .size(36., 36.)
-                .radius(18.)
-                .fill(s.theme.selected()),
-        );
-        used += 44.;
-    }
-    if l.sheet
-        .as_ref()
-        .is_some_and(|sheet| !sheet.lines.is_empty() || !sheet.plain.is_empty())
-        && available >= used + 44.
-    {
-        let lang = lookup::language(&s.settings.lyrics_translation_target);
-        let name = featherplay_core::i18n::languages()
-            .iter()
-            .find(|l| l.code == lang)
-            .map_or("English", |l| l.name);
-        let on = s.settings.lyrics_translation;
-        let label = tr!("Translate to {}", name);
-        bar = bar.child(
-            tool(s, "lyrics-translation-toggle", &label, Icon::Translate, on)
-                .help(s.theme.tooltip(&s.tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.")))
-                .on_press(move |s: &mut State| change(s, Change::LyricsTranslation(!on))),
-        );
-        used += 44.;
-        if l.non_latin && available >= used + 44. {
-            let on = s.settings.lyrics_romanization;
-            bar = bar.child(
-                tool(
-                    s,
-                    "lyrics-romanization-toggle",
-                    &s.tr("Romanize"),
-                    Icon::Romanize,
-                    on,
-                )
-                .on_press(move |s: &mut State| change(s, Change::LyricsRomanization(!on))),
-            );
-            used += 44.;
-        }
-    }
-    Some((header_controls(s, bar), used))
-}
-
-fn tool(s: &State, id: &str, label: &str, icon: Icon, active: bool) -> El {
-    let t = &s.theme;
-    let base = crate::ui::target(t, id, label).a11y_selected(active);
-    crate::ui::face(t, base, 18., 0.96, (t.hover, t.pressed()))
-        .size(36., 36.)
-        .fill(if active { t.solid } else { t.selected() })
-        .help(t.tooltip(label))
-        .child(icon.element(18., if active { t.on_solid } else { t.text }))
-}
-
-fn full_content(s: &State, cx: &mut Cx<State>, mut page: El, width: f32) -> El {
-    let l = &s.lyrics;
-    let t = &s.theme;
-    if l.picker.open {
-        return page.child(options::chooser(s));
-    }
-    if l.menu {
-        return page.child(options::menu(s));
-    }
-    if l.taps.is_some() {
-        page = page
-            .child(body(t, &s.tr("Click each line as you hear it start")).key("lyrics-tap-help"))
-            .child(timing_controls(s));
-    }
-    let size = full_size(s.settings.lyrics_size, width, cx.window_height(), l.karaoke);
-    content(s, cx, page, size, false)
-}
-
-fn header_controls(s: &State, mut bar: El) -> El {
-    let l = &s.lyrics;
-    let mode = if !l.immersive {
-        "Immersive mode"
-    } else if l.karaoke {
-        "Immersive: Karaoke"
-    } else {
-        "Immersive: Regular full screen"
-    };
-    let icon = if l.karaoke {
-        Icon::Lyrics
-    } else {
-        Icon::Immersive
-    };
-    bar = bar.child(
-        tool(s, super::immersive::TRIGGER, &s.tr(mode), icon, l.immersive)
-            .has_popup(rune::HasPopup::Menu)
-            .expanded(l.modes_open)
-            .on_press(super::immersive::open),
-    );
-    if l.modes_open {
-        bar = bar.portal("home-popup", super::immersive::menu(s));
-    }
-    if l.taps.is_some() {
-        bar = bar.child(
-            tool(s, "lyrics-tap-done", &s.tr("Done"), Icon::Check, true)
-                .on_press(super::finish_taps),
-        );
-    } else {
-        bar = bar.child(
-            tool(
-                s,
-                "lyrics-menu",
-                &s.tr(if l.menu { "Close" } else { "Lyrics menu" }),
-                if l.menu { Icon::Close } else { Icon::More },
-                l.menu,
-            )
-            .on_press(|s: &mut State| {
-                s.lyrics.menu = !s.lyrics.menu;
-            }),
-        );
-    }
-    bar
-}
-
-fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32, side: bool) -> El {
+fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32) -> El {
     let t = &s.theme;
     let l = &s.lyrics;
     let Some(sheet) = &l.sheet else {
-        return page.child(status(s, side));
+        return page.child(status(s));
     };
     if sheet.failed {
         let label = if sheet.plain.is_empty() {
@@ -330,11 +102,7 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32, side: bool) -
         } else {
             let why =
                 s.tr("Synced lyrics are unavailable right now. Showing plain lyrics instead.");
-            if side {
-                muted(t, &s.tr("Synced unavailable")).help(why)
-            } else {
-                muted(t, &why)
-            }
+            muted(t, &s.tr("Synced unavailable")).help(why)
         };
         page = page.child(
             row()
@@ -350,23 +118,10 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32, side: bool) -
         return if sheet.failed {
             page
         } else {
-            page.child(status(s, side))
+            page.child(status(s))
         };
     }
-    let mut active = l.active(s.position_ms);
-    if l.karaoke
-        && let Some(i) = active
-        && lines[i].text.trim().is_empty()
-    {
-        // Several blank stamps can describe one break. Keep one stationary
-        // cue and leave room for the preview even on a short stage.
-        active = Some(
-            lines[..i]
-                .iter()
-                .rposition(|line| !line.text.trim().is_empty())
-                .map_or(0, |j| j + 1),
-        );
-    }
+    let active = l.active(s.position_ms);
     // Clip changes are live. Only reduced motion uses whole-word steps.
     let reduced = cx.is_reduced_motion();
     let sung = reduced.then(|| l.sung(active, s.position_ms));
@@ -376,20 +131,13 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32, side: bool) -
     } else {
         cx.layout_size(LIST).map_or(0., |r| r[1])
     };
-    let staged = !side && !l.immersive && !l.karaoke;
-    let field = if staged && !t.themed && !t.high_contrast && !lines.is_empty() {
-        crate::art::current_field(s).map(|field| field.mean)
-    } else {
-        None
-    };
     let version = (
         l.generation,
         l.extra.revision,
         active,
         sung,
         size.to_bits(),
-        l.karaoke,
-        (height.to_bits(), reduced, staged, t.high_contrast, field),
+        (height.to_bits(), reduced),
         (
             l.taps.is_some(),
             l.tapped,
@@ -404,24 +152,15 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32, side: bool) -
     let list = if lines.is_empty() {
         scroll(LIST)
     } else {
-        // The outer lines dissolve into the artwork as they leave the viewport.
+        // The outer lines dissolve into the panel as they leave the viewport.
         let list = crate::ui::plain_scroll(LIST).scroll_edge_fade(24.);
-        let list = if l.karaoke {
-            list.on_wheel(|_: &mut State, _, tx| {
-                tx.live_only();
-                true
-            })
-        } else {
-            crate::wheel::listen(list, LIST)
-        };
-        motion::track(s, cx, list, active, side)
+        motion::track(s, cx, crate::wheel::listen(list, LIST), active)
     };
     let rows = rune::memo(BODY, version, || {
-        let style = LineStyle::new(t, staged, field);
-        lyric_rows(s, size, active, height, reduced, style)
+        lyric_rows(s, size, active, height, reduced)
     });
     page = page.child(list.w_full().child(rows));
-    let resume = side && l.follow.paused() && !lines.is_empty();
+    let resume = l.follow.paused() && !lines.is_empty();
     let fixed_credit = lines.is_empty() && (!sheet.credit.is_empty() || sheet.by.is_some());
     if fixed_credit || resume {
         let mut footer = row()
@@ -434,88 +173,14 @@ fn content(s: &State, cx: &mut Cx<State>, mut page: El, size: f32, side: bool) -
             footer = footer.child(follow(s));
         }
         if fixed_credit {
-            footer = credits(s, sheet, footer);
+            footer = credits(s, sheet, footer, t.dim);
         }
         page = page.child(footer);
     }
     page
 }
 
-#[derive(Clone, Copy)]
-struct LineStyle {
-    staged: bool,
-    next: Color,
-    past: Color,
-}
-
-impl LineStyle {
-    fn new(t: &Theme, staged: bool, field: Option<Color>) -> Self {
-        let (next, past) = if let Some(mean) = field {
-            // The field's OKLab lightness is at most 0.36 on dark and at least
-            // 0.87 on light. Opaque inks keep 4.5:1 and 3:1 even at those
-            // edges, including the black press overlay on light artwork.
-            let [_, a, b, _] = mean.to_oklab();
-            let (next, past, tint) = if t.dark {
-                (0.845, 0.66, 0.35)
-            } else {
-                (0.355, 0.455, 0.9)
-            };
-            let ink = |l| Color::from_oklab_mapped([l, a * tint, b * tint, 1.]);
-            (ink(next), ink(past))
-        } else if staged && !t.high_contrast {
-            (t.dim, t.dim.alpha(0.7))
-        } else {
-            (t.dim, t.dim)
-        };
-        Self { staged, next, past }
-    }
-}
-
-#[test]
-fn staged_lines_keep_their_contrast_on_the_cover_field() {
-    let check = |theme: &Theme, mean: Color, ground: Color| {
-        let style = LineStyle::new(theme, true, Some(mean));
-        let bg = ground.luminance() + 0.05;
-        for (ink, floor) in [(theme.text, 7.), (style.next, 4.5), (style.past, 3.)] {
-            assert_eq!(ink.a, 1.);
-            let fg = ink.luminance() + 0.05;
-            assert!(fg.max(bg) / fg.min(bg) >= floor, "{ink:?} on {ground:?}");
-        }
-    };
-    for dark in [false, true] {
-        let t = Theme::new(&Default::default(), dark);
-        // Black art on light, white art on dark. The mean hue may also
-        // differ from the patch behind a line on a multicoloured cover.
-        let ground = Color::srgb(if dark { 0x3D3D3D } else { 0xD4D4D4 });
-        check(&t, ground, ground);
-        for degrees in (0..360).step_by(30) {
-            let (sin, cos) = (degrees as f32).to_radians().sin_cos();
-            let (l, c) = if dark { (0.36, 0.1) } else { (0.87, 0.055) };
-            let mean = Color::from_oklab_mapped([l, c * cos, c * sin, 1.]);
-            check(&t, mean, ground);
-            check(&t, mean, mean);
-            if !dark {
-                let [r, g, b, _] = mean.premul_srgb(1.);
-                let pressed = |v: f32| (v * (1. - t.pressed().a) * 255.).round() as u8;
-                check(&t, mean, Color::srgb_u8(pressed(r), pressed(g), pressed(b)));
-            }
-        }
-        let side = LineStyle::new(&t, false, None);
-        assert_eq!((side.next, side.past), (t.dim, t.dim));
-        let plain = LineStyle::new(&t, true, None);
-        assert_eq!((plain.next, plain.past), (t.dim, t.dim.alpha(0.7)));
-    }
-}
-
-fn lyric_rows(
-    s: &State,
-    size: f32,
-    active: Option<usize>,
-    height: f32,
-    reduced: bool,
-    style: LineStyle,
-) -> El {
-    let staged = style.staged;
+fn lyric_rows(s: &State, size: f32, active: Option<usize>, height: f32, reduced: bool) -> El {
     let l = &s.lyrics;
     let t = &s.theme;
     let lines = l.lines();
@@ -524,100 +189,49 @@ fn lyric_rows(
     if lines.is_empty() {
         let size = (size * 0.85).round();
         for (i, value) in sheet.plain.iter().enumerate() {
-            list = list.child(
-                decorated(
-                    t,
-                    [&l.extra.romanized, &l.extra.translated],
-                    i,
-                    text(value.as_str())
-                        .font(lyric_font(size, 600.).lh(size * 1.5))
-                        .color(t.text)
-                        .wrap()
-                        .min_h(size),
-                )
-                .px(if staged { 12. } else { 10. }),
-            );
+            let line = text(value.as_str())
+                .font(lyric_font(size, 600.).lh(size * 1.5))
+                .color(t.text)
+                .wrap()
+                .min_h(size);
+            let extra = [&l.extra.romanized, &l.extra.translated];
+            list = list.child(decorated(t, extra, i, line).px(10.));
         }
-    } else {
-        list = if l.karaoke {
-            list.pt(height * 0.42).pb(height * 0.6).gap(size * 0.5)
-        } else {
-            list.pt(24.).pb(height * 0.5).gap(size * 0.18)
-        };
-        l.follow.prepare(active, reduced);
-        let preview = if l.karaoke { l.next_sung(active) } else { None };
-        for (i, line) in lines.iter().enumerate() {
-            let mut item = if line.text.trim().is_empty() {
-                if l.karaoke && i > 0 && lines[i - 1].text.trim().is_empty() {
-                    continue;
-                }
-                let gap = el()
-                    .key(format!("lyric-{i}"))
-                    .h(size * if staged { 0.6 } else { 0.75 });
-                if l.karaoke && active == Some(i) {
-                    gap.w_full().center().child(instrumental(s))
-                } else {
-                    gap
-                }
-            } else {
-                lyric(s, i, &line.text, size, active, reduced, style)
-            };
-            if l.karaoke {
-                item = l.follow.karaoke(item, i, active, preview);
-            }
-            if !reduced {
-                item = l.follow.row(item, i, active);
-            }
-            list = list.child(item);
-        }
-        // The source is the entry after the last line. Give it the same
-        // stagger so it doesn't run into the lines as the song ends.
-        if !l.karaoke
-            && (!sheet.credit.is_empty()
-                || sheet.by.is_some()
-                || l.tapped
-                || !l.timing.is_identity())
-        {
-            let sources = credits(
-                s,
-                sheet,
-                row()
-                    .key("lyrics-sources")
-                    .w_full()
-                    .center_y()
-                    .gap(6.)
-                    .flex_wrap(),
-            );
-            list = list.child(if reduced {
-                sources
-            } else {
-                l.follow.row(sources, lines.len(), active)
-            });
-        }
+        return list;
     }
-
+    list = list.pt(24.).pb(height * 0.5).gap(size * 0.18);
+    l.follow.prepare(active, reduced);
+    for (i, line) in lines.iter().enumerate() {
+        let mut item = if line.text.trim().is_empty() {
+            el().key(format!("lyric-{i}")).h(size * 0.75)
+        } else {
+            lyric(s, i, &line.text, size, active, reduced)
+        };
+        if !reduced {
+            item = l.follow.row(item, i, active);
+        }
+        list = list.child(item);
+    }
+    // The source is the entry after the last line. Give it the same
+    // stagger so it doesn't run into the lines as the song ends.
+    if !sheet.credit.is_empty() || sheet.by.is_some() || l.tapped || !l.timing.is_identity() {
+        let row = row()
+            .key("lyrics-sources")
+            .w_full()
+            .center_y()
+            .gap(6.)
+            .flex_wrap();
+        let sources = credits(s, sheet, row, t.dim);
+        list = list.child(if reduced {
+            sources
+        } else {
+            l.follow.row(sources, lines.len(), active)
+        });
+    }
     list
 }
 
-fn instrumental(s: &State) -> El {
-    let t = &s.theme;
-    let mut dots = row().gap(4.).a11y_hidden();
-    for alpha in [0.9, 0.65, 0.42] {
-        dots = dots.child(el().size(5., 5.).radius(2.5).fill(t.dim.alpha(alpha)));
-    }
-    row()
-        .key("lyrics-gap")
-        .h(20.)
-        .px(10.)
-        .center_y()
-        .gap(8.)
-        .radius(10.)
-        .fill(t.hover)
-        .child(dots)
-        .child(crate::ui::line(&s.tr("Instrumental"), 12., 600., t.dim))
-}
-
-fn status(s: &State, side: bool) -> El {
+fn status(s: &State) -> El {
     let t = &s.theme;
     let message = s.tr(status_text(s));
     let Some(sheet) = s
@@ -652,7 +266,7 @@ fn status(s: &State, side: bool) -> El {
         )
         .child(title(t, &message, 20.).wrap())
         .child(body(t, &s.tr(why)).color(t.dim).wrap());
-    let mut actions = if side { col() } else { row().flex_wrap() }.gap(10.);
+    let mut actions = col().gap(10.);
     if library {
         let label = if sheet.picked {
             "Choose other lyrics…"
@@ -693,13 +307,14 @@ pub(super) fn status_text(s: &State) -> &'static str {
     }
 }
 
-fn credits(s: &State, sheet: &lookup::Sheet, mut row: El) -> El {
+pub(super) fn credits(s: &State, sheet: &lookup::Sheet, mut row: El, ink: Color) -> El {
     if !sheet.credit.is_empty() {
         row = row.child(credit(
             s,
             "lyrics-credit",
             &sheet.credit,
             sheet.url.as_deref(),
+            ink,
         ));
     }
     if let Some((name, url)) = &sheet.by {
@@ -708,6 +323,7 @@ fn credits(s: &State, sheet: &lookup::Sheet, mut row: El) -> El {
             "lyrics-curator",
             &tr!(", timed by {}", name),
             url.as_deref(),
+            ink,
         ));
     }
     if !s.lyrics.lines().is_empty()
@@ -717,7 +333,12 @@ fn credits(s: &State, sheet: &lookup::Sheet, mut row: El) -> El {
             !sheet.credit.is_empty() || sheet.by.is_some(),
         )
     {
-        row = row.child(muted(&s.theme, &note).key("lyrics-timing-note").wrap());
+        row = row.child(
+            muted(&s.theme, &note)
+                .color(ink)
+                .key("lyrics-timing-note")
+                .wrap(),
+        );
     }
     row
 }
@@ -747,9 +368,9 @@ fn timing_note(timing: Timing, tapped: bool, has_source: bool) -> Option<String>
     })
 }
 
-fn credit(s: &State, id: &str, value: &str, url: Option<&str>) -> El {
+fn credit(s: &State, id: &str, value: &str, url: Option<&str>, ink: Color) -> El {
     let t = &s.theme;
-    let label = muted(t, value).wrap();
+    let label = muted(t, value).color(ink).wrap();
     let Some(url) = url.filter(|_| online(&s.source())) else {
         return label;
     };
@@ -758,7 +379,7 @@ fn credit(s: &State, id: &str, value: &str, url: Option<&str>) -> El {
         .shrink()
         .min_w(0.)
         .padding(5.)
-        .child(label.color(t.accent))
+        .child(label)
         .on_press(move |s: &mut State| {
             if !online(&s.source()) {
                 return;
@@ -779,25 +400,14 @@ fn lyric(
     size: f32,
     active: Option<usize>,
     reduced: bool,
-    style: LineStyle,
 ) -> El {
-    let staged = style.staged;
     let t = &s.theme;
     let l = &s.lyrics;
     let current = active == Some(index);
     let mut line = text(value)
         .font(lyric_font(size, 700.).lh(size * 1.4))
-        .color(if current {
-            t.text
-        } else if active.is_some_and(|i| index < i) {
-            style.past
-        } else {
-            style.next
-        })
+        .color(if current { t.text } else { t.dim })
         .wrap();
-    if l.karaoke {
-        line = line.align(Align::Center);
-    }
     if current {
         if s.settings.lyrics_effects {
             line = line.text_shadow(0., 0., 8., t.accent.alpha(0.22));
@@ -830,13 +440,13 @@ fn lyric(
     if !reduced {
         group = l
             .follow
-            .lift(group, index, active, s.settings.lyrics_effects, l.karaoke);
+            .lift(group, index, active, s.settings.lyrics_effects);
     }
     let mut item = hit(t, &format!("lyric-{index}"), value)
         .help(t.tooltip(&s.tr(action)))
         .w_full()
-        .px(if staged { 12. } else { 10. })
-        .py(if staged { size / 6. } else { 7. })
+        .px(10.)
+        .py(7.)
         .child(group)
         .on_press(move |s: &mut State| {
             if s.lyrics.generation == generation && s.lyrics.extra.revision == revision {
@@ -844,10 +454,7 @@ fn lyric(
             }
         });
     if current {
-        item = item.a11y_selected(true);
-        if !staged || t.high_contrast {
-            item = item.fill(t.active);
-        }
+        item = item.a11y_selected(true).fill(t.active);
     }
     item
 }
@@ -867,7 +474,7 @@ pub(super) fn decorated<const N: usize>(
     group
 }
 
-fn timing_label(s: &State) -> String {
+pub(super) fn timing_label(s: &State) -> String {
     let timing = s.lyrics.timing;
     let first = s
         .lyrics
@@ -896,40 +503,25 @@ fn timing_label(s: &State) -> String {
     format!("{shift} · {pace}")
 }
 
-pub(super) fn timing_controls(s: &State) -> El {
-    let t = &s.theme;
-    let mut controls = row()
-        .key("lyrics-timing")
-        .gap(8.)
-        .center_y()
-        .flex_wrap()
-        .child(body(t, &timing_label(s)));
-    if s.lyrics.taps.is_none() {
-        for (dir, id, label, glyph) in [
-            (-1, "lyrics-sooner", "Lines half a second sooner", "−"),
-            (1, "lyrics-later", "Lines half a second later", "+"),
-        ] {
-            controls = controls.child(
-                hit(t, id, &s.tr(label))
-                    .help(t.tooltip(&s.tr(label)))
-                    .size(32., 32.)
-                    .center()
-                    .child(title(t, glyph, 18.))
-                    .on_press(move |s: &mut State| {
-                        s.lyrics.nudge(dir);
-                        tick(s);
-                    }),
-            );
-        }
+/// Half a second later, or sooner.
+pub(super) fn nudge(s: &mut State, by: i64) {
+    s.lyrics.nudge(by);
+    tick(s);
+}
+
+pub(super) fn reset_timing(s: &mut State) {
+    if let Some(taps) = &mut s.lyrics.taps {
+        taps.clear();
     }
-    controls.child(
-        button(t, "lyrics-reset", &s.tr("Reset"), false).on_press(|s: &mut State| {
-            if let Some(taps) = &mut s.lyrics.taps {
-                taps.clear();
-            }
-            s.lyrics.set_timing(Timing::default(), false);
-            lookup::decorate(s);
-            tick(s);
-        }),
-    )
+    s.lyrics.set_timing(Timing::default(), false);
+    lookup::decorate(s);
+    tick(s);
+}
+
+/// From now on a press on a line says that it starts.
+pub(super) fn tap_along(s: &mut State, tx: &mut Tx) {
+    tx.blur();
+    s.lyrics.karaoke = false;
+    s.lyrics.taps = Some(Vec::new());
+    lookup::decorate(s);
 }

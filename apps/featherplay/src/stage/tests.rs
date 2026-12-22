@@ -9,8 +9,6 @@ use crate::{Page, State, art};
 
 const TICK: f64 = 1. / 240.;
 const FRAME: f64 = 1. / 60.;
-/// The slowest a movement may be, from the frame that starts it.
-const REST: f64 = 0.485;
 
 #[derive(Clone, Copy, Debug)]
 enum Journey {
@@ -30,11 +28,19 @@ impl Journey {
         }
     }
 
+    /// The slowest it may be, from the frame that starts it.
+    fn rest(self) -> f64 {
+        match self {
+            Self::NowPlaying => 0.61,
+            _ => 0.485,
+        }
+    }
+
     /// The element that travels, and the axis it travels along.
     fn mover(self) -> (&'static str, usize) {
         match self {
-            Self::NowPlaying => ("now-artwork", 1),
-            Self::Lyrics => ("now-artwork", 0),
+            Self::NowPlaying => ("now-cover", 1),
+            Self::Lyrics => ("now-cover", 0),
             Self::UpNext => ("queue-panel", 0),
         }
     }
@@ -79,15 +85,16 @@ impl Rig {
             // The cover only makes room once the words are there.
             crate::probe::wait(&mut rig.rt.state, |s| Ok(crate::lyrics::ready(s))).unwrap();
             rig.settle();
-            assert!(rig.rt.find("lyric-0").is_some(), "no words");
+            let first = crate::lyrics::regressions::line_key(&rig.rt);
+            assert!(first.is_some(), "no words");
         }
         let open = rig.at().expect("the mover is not there");
         rig.turn(TICK);
         rig.settle();
         let closed = closed.unwrap_or(match journey {
             Journey::UpNext => 1280.,
-            // Now Playing grows by 4 % about the middle of the bar's cover.
-            _ => 746. + (open - 746.) * 0.96,
+            // The cover comes out of the bar.
+            _ => crate::controls::cover_slot((1280., 800.))[1],
         });
         rig.ends = [closed, open];
         rig
@@ -144,7 +151,7 @@ impl Rig {
     }
 
     fn wait(&mut self, mut spent: f64) {
-        while spent < REST + FRAME {
+        while spent < self.journey.rest() + FRAME {
             self.rt.step_headless(FRAME);
             spent += FRAME;
         }
@@ -202,7 +209,7 @@ fn turns_round(rig: &mut Rig) {
             rig.rt.step_headless(TICK);
             let (before, after) = (last[1] - last[0], rig.at().unwrap() - turned);
             // The spring cannot pull harder than this between two frames.
-            let pull = 2. * 400. * rig.span() * (TICK * TICK) as f32;
+            let pull = 2. * 900. * rig.span() * (TICK * TICK) as f32;
             assert!(
                 (after - before).abs() <= pull + 0.05,
                 "{name}: moved {before} px a frame, then {after}, with {pull} allowed"
@@ -236,7 +243,7 @@ fn a_slow_first_frame_delays_the_start(rig: &mut Rig) {
         rig.rt.step_headless(late);
         let done = rig.done();
         assert!(
-            done > 0. && done < 0.06,
+            done > 0. && done < 0.1,
             "{:?}: a {late} s frame used up {done} of the way",
             rig.journey
         );
@@ -303,8 +310,19 @@ fn nothing_travels_with_reduced_motion() {
         let mut rig = Rig::new(journey, ReduceMotion::On);
         for open in [1., 0.] {
             rig.turn(FRAME);
+            // What dissolves stands at one of its ends all the way.
+            let mut was = rig.done();
             for _ in 0..12 {
-                assert!((rig.done() - open).abs() < 0.001, "{journey:?} travelled");
+                let done = rig.done();
+                assert!(
+                    done.abs() < 0.001 || (done - 1.).abs() < 0.001,
+                    "{journey:?} travelled"
+                );
+                assert!(
+                    (done - open).abs() <= (was - open).abs(),
+                    "{journey:?} went back"
+                );
+                was = done;
                 rig.rt.step_headless(FRAME);
             }
             rig.settle();

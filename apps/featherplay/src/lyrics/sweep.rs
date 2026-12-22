@@ -10,7 +10,7 @@ use featherplay_lyrics::{Part, tap::Timing};
 use rune::{Align, El, Live, Span, Tx, WakeKey, col, el, text};
 
 use super::MiniLines;
-use crate::{Page, State, state::Wake, ui::Theme};
+use crate::{State, state::Wake, ui::Theme};
 
 const SWEEP: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-word"));
 
@@ -262,13 +262,15 @@ impl MiniLines {
 }
 
 pub(crate) fn poll_sweep(s: &mut State, tx: &mut Tx) {
+    let side = crate::queue::side_lyrics(s);
+    move_words(s, side, tx);
+}
+
+/// `side` says whether the panel beside the page shows them.
+pub(super) fn move_words(s: &mut State, side: bool, tx: &mut Tx) {
     let l = &s.lyrics;
     let position = Duration::from_millis(s.position_ms);
-    let main = !s.hidden
-        && s.settings.lyrics
-        && !l.menu
-        && !l.picker.open
-        && (s.page == Page::Lyrics || crate::queue::side_lyrics(s));
+    let main = !s.hidden && s.settings.lyrics && !l.picker.in_side() && side;
     let mini = crate::mini::expanded(s);
     let timed = (main || mini)
         && l.active(s.position_ms)

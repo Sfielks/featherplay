@@ -38,7 +38,7 @@ pub(super) fn view(s: &State, size: (f32, f32), corner: f32) -> El {
     };
     let same = |lit: &Lit| lit.sleeve == sleeve && lit.band == band;
     if !lit.as_ref().is_some_and(same) {
-        *lit = art::playing_cells(s).map(|cells| Lit {
+        *lit = art::playing_cells(s, true).map(|cells| Lit {
             pixels: cover::bar(&cast(Some(&cells), band), band.dark()),
             sleeve,
             band,

@@ -1,13 +1,13 @@
 //! The transport, current track and Now playing page share the controller's projection.
 
 mod bar;
-pub(crate) use bar::{bar, cover_middle, measured, outer};
+pub(crate) use bar::{Lit, Place, bar, cover_slot, outer, place};
 mod cover;
-pub(crate) use cover::{pending as pending_cover, poll as poll_cover};
+pub(crate) use cover::{pending as pending_cover, poll as poll_cover, view as playing_cover};
 mod light;
 mod more;
 mod now_playing;
-pub(crate) use now_playing::{transport_button, view as now_playing};
+pub(crate) use now_playing::{release, transport_button};
 mod panels;
 #[cfg(all(test, feature = "probe"))]
 mod parity;
@@ -26,7 +26,7 @@ use std::sync::Arc;
 use featherplay_controller::catalog::Source;
 use featherplay_controller::controller::{SleepState, SpeakersState, UiEvent};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track, TrackId};
-use rune::{El, LiveShape, Shape};
+use rune::{LiveShape, Shape};
 
 use crate::State;
 use crate::ui::motion::{self, Followers, Swell, Trail};
@@ -35,7 +35,8 @@ use crate::ui::parts::slide::Slide;
 #[derive(Default)]
 pub(crate) struct Controls {
     releases: now_playing::Releases,
-    cover: cover::Dissolve,
+    cover: cover::Sleeves,
+    pub(crate) names: cover::Names,
     morph_play: bool,
     /// Play into Pause and back.
     play: Swell,
@@ -156,7 +157,7 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
     words::event(s, event);
     match event {
         UiEvent::Player(p) => {
-            cover::change(s, p.current.as_ref());
+            cover::change(s, p);
             // A poll can drain several updates. A second flip cancels the
             // first, and a track replacement starts with a fresh disc.
             if let Some(old) = &s.player
@@ -187,29 +188,19 @@ pub(crate) fn event(s: &mut State, event: &UiEvent) {
         | UiEvent::AskIdentity
         | UiEvent::Unreachable => {
             s.controls.releases = Default::default();
-            s.controls.cover = cover::Dissolve::Clear;
+            s.controls.cover.drop_all();
         }
         _ => {}
     }
 }
 
-fn artists(track: &Track) -> String {
+pub(crate) fn artists(track: &Track) -> String {
     track
         .artists
         .iter()
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-fn like_action(s: &State, track: &Track, button: El) -> El {
-    let source = s.source();
-    let track_id = track.id.clone();
-    button.on_press(move |s: &mut State| {
-        if let Some(track) = s.current().filter(|t| t.id == track_id).cloned() {
-            rate_like(s, &track, source.clone());
-        }
-    })
 }
 
 fn rate_like(s: &mut State, track: &Track, source: Arc<Source>) {
@@ -219,16 +210,6 @@ fn rate_like(s: &mut State, track: &Track, source: Arc<Source>) {
         LikeStatus::Like
     };
     s.rate(track, status, source);
-}
-
-fn dislike_action(s: &State, track: &Track, button: El) -> El {
-    let source = s.source();
-    let track_id = track.id.clone();
-    button.on_press(move |s: &mut State| {
-        if let Some(track) = s.current().filter(|t| t.id == track_id).cloned() {
-            rate_dislike(s, track, source.clone());
-        }
-    })
 }
 
 fn rate_dislike(s: &mut State, track: Track, source: Arc<Source>) {

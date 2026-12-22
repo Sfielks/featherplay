@@ -37,6 +37,7 @@ mod rooms;
 mod scene;
 mod search;
 mod shell;
+mod song;
 mod stage;
 mod state;
 mod stats;

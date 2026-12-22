@@ -1,24 +1,24 @@
 //! What the page looks like. Everything that moves is a `Live` value.
-use rune::{Color, Curve, Easing, El, Live, ScrollSource, Tx, col, el, row, text};
+use rune::{El, Key, Live, PointerPress, ScrollSource, Tx, col, el, row, text};
 
 use super::layer::{Layer, Set};
 use super::place::{Kind, Place, Rows};
 use super::{Body, Host, Inks, Page, key, song, viewport, word};
-use crate::ui::Theme;
 use crate::ui::look::Look;
+use crate::ui::parts::{Say, button};
 
-const COLOUR: Curve = Curve::tween(0.3, Easing::EASE);
-const COLOUR_REDUCED: Curve = Curve::tween(0.18, Easing::EASE);
-const GROW: Curve = Curve::tween(0.42, Easing::cubic(0.35, 0., 0.15, 1.));
+/// The note above plain lyrics, or what stands after the last line.
+pub(crate) type More<'a> = dyn Fn(bool) -> El + 'a;
 
 impl Page {
     /// The words in every place they are seen in, over the layer `Place` counts in.
-    pub(crate) fn view<S: 'static>(&self, t: &Theme, host: Host<S>) -> El {
+    /// `more` draws what stands above plain lyrics, and after the last line.
+    pub(crate) fn view<S: 'static>(&self, look: &Look, host: Host<S>, more: &More) -> El {
         let mut root = el().key("lyrics-page").absolute(0., 0.).w_full().h_full();
         let Some(inks) = self.inks else { return root };
         if let Some(old) = &self.leaving {
             for set in &old.sets {
-                root = root.child(self.set(t, host, old, set, &inks, false));
+                root = root.child(self.set(look, host, more, old, set, &inks, false));
             }
         }
         let Some(layer) = &self.layer else {
@@ -26,19 +26,22 @@ impl Page {
         };
         for (i, set) in layer.sets.iter().enumerate() {
             let current = i + 1 == layer.sets.len();
-            root = root.child(self.set(t, host, layer, set, &inks, current));
+            root = root.child(self.set(look, host, more, layer, set, &inks, current));
         }
-        if let (Some(_), Some(alpha), Some(set)) = (&self.back, &self.back_alpha, layer.sets.last())
+        if self.back.there()
+            && let Some(set) = layer.sets.last()
         {
-            root = root.child(self.back(t, host, set).live_opacity(alpha));
+            root = root.child(self.back.view(look, host, layer, set, &inks));
         }
         root
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one set of one song")]
     fn set<S: 'static>(
         &self,
-        t: &Theme,
+        look: &Look,
         host: Host<S>,
+        more: &More,
         layer: &Layer,
         set: &Set,
         inks: &Inks,
@@ -58,7 +61,7 @@ impl Page {
             frame.inert().a11y_hidden()
         };
         let Some(words) = layer.body.words() else {
-            return frame.child(self.notice(t, host, layer, &p));
+            return frame.child(self.notice(look, host, layer, &p));
         };
         let mut body = col().w(p.w).h(set.layout.total);
         let count = words
@@ -68,26 +71,16 @@ impl Page {
             .count();
         for n in set.built.clone() {
             let block = &set.layout.blocks[n];
-            let lives = &set.lives[n];
             let content = match block.kind {
-                Kind::Note => el().child(
-                    text(featherplay_core::tr!(
-                        "These lyrics aren't synced to the song."
-                    ))
-                    .font(crate::ui::font(13., 400.).lh(19.5))
-                    .color(inks.second)
-                    .absolute(0., 13.),
-                ),
-                Kind::Credit => el().child(
-                    text(words.credit.as_str())
-                        .font(crate::ui::font(12., 400.).lh(19.2))
-                        .color(inks.second)
-                        .absolute(0., 22.),
-                ),
-                Kind::Gap(i) => self.gap(t, host, layer, i, inks),
+                Kind::Note => el().child(more(true).w(p.inner()).absolute(0., 0.)),
+                Kind::Credit => {
+                    let foot = more(false).w(p.inner()).absolute(0., 26.);
+                    el().child(if p.middle { foot.center() } else { foot })
+                }
+                Kind::Gap(i) => self.gap(look, host, layer, &p, i, inks),
                 Kind::Line(i) if words.verses[i].words.text.is_empty() => continue,
                 Kind::Line(i) => self
-                    .line(t, host, layer, set, n, i, inks)
+                    .line(look, host, layer, set, n, i, inks)
                     .position_in_set(i + 1, count),
             };
             body = body.child(
@@ -95,7 +88,8 @@ impl Page {
                     .key(key(id, block.kind))
                     .absolute(p.pads[0], block.y)
                     .size(p.inner(), block.h)
-                    .live_offset(&lives.shift),
+                    .live_opacity(&set.lives[n].seen)
+                    .live_offset(&set.lives[n].aside),
             );
         }
         if let Some(language) = words.language {
@@ -104,7 +98,11 @@ impl Page {
         let start = set.y as f32;
         let page = host.page;
         let list = (host.scroll)(&set.key)
-            .clip_fade_linear(0., 44., 0., 72.)
+            .on_hover_change(move |s: &mut S, over, tx| {
+                page(s).point(over);
+                tx.live_only();
+                tx.request_poll();
+            })
             .on_mount(move |_: &mut S, tx| tx.scroll_to_instant(viewport(id), 0., start))
             .on_scroll_offset_state(move |s: &mut S, pos, tx| {
                 let by_hand = matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum);
@@ -114,13 +112,25 @@ impl Page {
                 tx.live_only();
             })
             .child(body);
-        frame.child(col().size(p.w, p.h).child(list))
+        let list = col().size(p.w, p.h).child(list);
+        // Two boxes fade the words at the top and at the foot, and give way to
+        // the button that leads back to the line.
+        let [top, foot] = p.fades();
+        let within = |y: f32, live: &Live<f32>| {
+            el().absolute(0., 0.)
+                .size(p.w, p.h)
+                .origin(0.5, y)
+                .live_h_frac(live)
+        };
+        let above = within(0., &self.back.above).clip_fade(0., 0., 0., foot);
+        let under = within(1., &self.back.under).clip_fade(0., top, 0., 0.);
+        frame.child(under.child(above.child(list)))
     }
 
     #[allow(clippy::too_many_arguments, reason = "one line of one set of one song")]
     fn line<S: 'static>(
         &self,
-        t: &Theme,
+        look: &Look,
         host: Host<S>,
         layer: &Layer,
         set: &Set,
@@ -136,33 +146,57 @@ impl Page {
         let lives = &set.lives[n];
         let width = set.place.inner();
         let right = verse.script == song::Script::Right;
-        let colour = if self.reduced { COLOUR_REDUCED } else { COLOUR };
         let on = layer.lit.lines.contains(&i);
+        let middle = set.place.middle;
         let mut group = el()
             .size(width, block.h)
-            .origin(f32::from(right), 0.5)
-            .live_scale(lives.scale.smooth_with(GROW));
-        for pool in set.pools.iter().filter(|p| p.line == i) {
-            group = group.child(pool.view(t.dark));
-        }
+            .origin(if middle { 0.5 } else { f32::from(right) }, 0.5)
+            .live_scale(&lives.scale);
+        // One row in all its strengths: sharp, and twice out of focus.
+        let left = |wide: f32, right: bool| match (middle, right) {
+            (true, _) => (width - wide) / 2.,
+            (_, true) => width - wide,
+            _ => 0.,
+        };
+        let blurs = words.timed && self.effects && !self.reduced;
+        let unsharp = |mut line: El, letters: &El| {
+            if blurs {
+                for (n, ink) in [inks.soft, inks.softer].into_iter().enumerate() {
+                    line = line.child(
+                        word::soft(letters.clone(), 2. * set.place.blur[n], ink)
+                            .absolute(0., 0.)
+                            .live_opacity(&lives.focus[n + 1]),
+                    );
+                }
+            }
+            line
+        };
         let rows = &block.words;
-        let size = [width, rows.height];
         let style = song::face(rows.size, words.timed, verse.script);
         for (r, range) in rows.list.iter().enumerate() {
             let value = &verse.words.text[range.clone()];
+            let size = [rows.wide[r], rows.height];
             let letters = word::row(value, style, size, right).a11y_hidden();
-            let ink = lives.ink[r].smooth_with(colour);
-            let own = letters.clone().color(inks.ahead).live_text_color(ink);
+            let own = letters
+                .clone()
+                .color(inks.softer)
+                .live_text_color(&lives.ink[r])
+                .live_opacity(&lives.focus[0]);
             let own = if words.timed {
                 own.group_color(inks.voice)
             } else {
                 own
             };
             let mut line = el()
-                .absolute(0., rows.y + rows.height * r as f32)
-                .size(width, rows.height)
-                .child(word::own(own, rows.size, size, right, &lives.rest[r]));
-            if on && let Some(run) = set.runs.iter().find(|x| x.line == i && x.row == r) {
+                .absolute(left(size[0], right), rows.y + rows.height * r as f32)
+                .size(size[0], size[1]);
+            let run = set.runs.iter().find(|x| x.line == i && x.row == r);
+            if blurs && let Some((run, halo)) = run.zip(inks.halo) {
+                line = line.child(run.halo(letters.clone(), rows.height, halo));
+            }
+            line = unsharp(line, &letters);
+            line = line.child(word::own(own, rows.size, size, right, &lives.rest[r]));
+            if let Some(run) = run {
                 line = line.child(run.view(letters, rows.height, inks.voice));
             }
             group = group.child(line);
@@ -170,26 +204,23 @@ impl Page {
         let added = |rows: &Option<Rows>,
                      flow: &Option<song::Flow>,
                      face: fn(f32) -> rune::TextStyle,
-                     live: &Live<Color>| {
+                     live: &Live<rune::Color>| {
             let (Some(rows), Some(flow)) = (rows, flow) else {
                 return Vec::new();
             };
             let row = |(r, range): (usize, &std::ops::Range<usize>)| {
-                word::row(
-                    &flow.text[range.clone()],
-                    face(rows.size),
-                    [width, rows.height],
-                    false,
+                let size = [rows.wide[r], rows.height];
+                let letters = word::row(&flow.text[range.clone()], face(rows.size), size, false);
+                let letters = letters.a11y_hidden();
+                let line = el()
+                    .absolute(left(size[0], right), rows.y + rows.height * r as f32)
+                    .size(size[0], size[1]);
+                unsharp(line, &letters).child(
+                    letters
+                        .color(inks.softer)
+                        .live_text_color(live)
+                        .live_opacity(&lives.focus[0]),
                 )
-                .align(if right {
-                    rune::Align::End
-                } else {
-                    rune::Align::Start
-                })
-                .absolute(0., rows.y + rows.height * r as f32)
-                .color(inks.second)
-                .live_text_color(live.smooth_with(colour))
-                .a11y_hidden()
             };
             rows.list.iter().enumerate().map(row).collect()
         };
@@ -234,9 +265,14 @@ impl Page {
             });
         let stop = if shown(stop) { Some(stop) } else { first };
         let line = self
-            .target(t, host, Kind::Line(i), &label)
+            .target(look, host, Kind::Line(i), &label)
             .tab_index(if stop == Some(i) { 0 } else { -1 })
             .hover_group()
+            .on_secondary_press(move |s: &mut S, at: PointerPress, _: &mut Tx| {
+                if let Some(asked) = (host.page)(s).asked(i, [at.x, at.y]) {
+                    (host.menu)(s, asked);
+                }
+            })
             .child(group);
         if on {
             line.current(rune::Current::True)
@@ -246,52 +282,75 @@ impl Page {
     }
 
     /// A line or a gap that goes to its place in the song.
-    fn target<S: 'static>(&self, t: &Theme, host: Host<S>, kind: Kind, label: &str) -> El {
+    fn target<S: 'static>(&self, look: &Look, host: Host<S>, kind: Kind, label: &str) -> El {
         el().role("button")
             .label(label)
             .focusable(true)
             .press_on_return()
-            .radius(8.)
-            .focus_ring(2., 2., t.accent)
+            .radius(10.)
+            .focus_ring(2., 2., look.ink)
             .on_press(move |s: &mut S, tx: &mut Tx| {
-                if let Some(ms) = (host.page)(s).press(kind) {
-                    (host.seek)(s, ms, tx);
+                if let Some((line, ms)) = (host.page)(s).press(kind) {
+                    (host.seek)(s, line, ms, tx);
                     tx.request_poll();
                 }
             })
-            .on_key(move |s: &mut S, e, tx| (host.page)(s).walk(kind, e, tx))
+            .on_key(move |s: &mut S, e, tx| {
+                if let Kind::Line(i) = kind
+                    && matches!(&e.key, Key::Text(k) if k.eq_ignore_ascii_case("c"))
+                    && e.mods.ctrl
+                    && let Some(asked) = (host.page)(s).asked(i, [0.; 2])
+                {
+                    (host.copy)(s, &asked.text);
+                    return true;
+                }
+                (host.page)(s).walk(kind, e, tx)
+            })
     }
 
     fn gap<S: 'static>(
         &self,
-        t: &Theme,
+        look: &Look,
         host: Host<S>,
         layer: &Layer,
+        p: &Place,
         i: usize,
         inks: &Inks,
     ) -> El {
         let label = featherplay_core::tr!("Instrumental. Go to the next line");
         let on = layer.lit.gap == Some(i);
-        let mut dots = row().h_full().center_y().gap(10.);
+        let em = p.size;
+        let mut dots = row().w_full().h_full().center_y().gap(em * 0.4);
+        if p.middle {
+            dots = dots.center();
+        }
         for live in &layer.dots {
-            let dot = el().size(9., 9.).radius(4.5).fill(inks.voice);
+            let dot = el()
+                .size(em * 0.3, em * 0.3)
+                .radius(em * 0.15)
+                .fill(inks.voice);
             dots = dots.child(if on {
                 dot.live_opacity(live)
             } else {
-                dot.opacity(0.34)
+                dot.opacity(0.26)
             });
         }
-        self.target(t, host, Kind::Gap(i), label)
+        self.target(look, host, Kind::Gap(i), label)
             .tab_index(-1)
             .child(dots)
     }
 
     /// What stands where there are no words.
-    fn notice<S: 'static>(&self, t: &Theme, host: Host<S>, layer: &Layer, p: &Place) -> El {
+    fn notice<S: 'static>(&self, look: &Look, host: Host<S>, layer: &Layer, p: &Place) -> El {
         use featherplay_core::tr;
-        let look = Look::new(t);
         let width = p.inner();
-        let top = p.h * 0.3;
+        // Level with the cover beside it.
+        let [top, end] = p.ends;
+        let place = col()
+            .absolute(p.pads[0], top)
+            .size(width, end - top)
+            .justify_center()
+            .items_start();
         let (title, more) = match &layer.body {
             Body::Failed(_) => (
                 tr!("Couldn't load lyrics"),
@@ -305,26 +364,21 @@ impl Page {
                     .map(|share| el().size(width * share, 15.).radius(5.).fill(look.tone));
                 return bars
                     .into_iter()
-                    .fold(col().absolute(p.pads[0], top).gap(24.), El::child)
+                    .fold(place.gap(24.), El::child)
                     .role("status")
                     .label(tr!("Finding lyrics…"))
                     .live_opacity(&layer.bars.1);
             }
         };
-        let mut notice = col()
-            .absolute(p.pads[0], top)
-            .w(width)
-            .items_start()
-            .gap(5.)
-            .child(
-                text(title)
-                    .font(
-                        rune::TextStyle::new(20., 700.)
-                            .family(rune::Family::Named("Manrope"))
-                            .lh(26.),
-                    )
-                    .color(look.light.ink),
-            );
+        let mut notice = place.gap(5.).child(
+            text(title)
+                .font(
+                    rune::TextStyle::new(20., 700.)
+                        .family(rune::Family::Named("Manrope"))
+                        .lh(26.),
+                )
+                .color(look.light.ink),
+        );
         if let Some(more) = more {
             notice = notice
                 .child(
@@ -335,50 +389,16 @@ impl Page {
                         .max_w(290.),
                 )
                 .child(
-                    crate::ui::button(t, "lyrics-page-retry", tr!("Try again"), true)
-                        .mt(9.)
-                        .on_press(move |s: &mut S, tx: &mut Tx| (host.retry)(s, tx)),
+                    button::pill(
+                        look,
+                        Say::new("lyrics-page-retry", tr!("Try again")),
+                        false,
+                        None,
+                    )
+                    .mt(9.)
+                    .on_press(move |s: &mut S, tx: &mut Tx| (host.retry)(s, tx)),
                 );
         }
         notice
-    }
-
-    fn back<S: 'static>(&self, t: &Theme, host: Host<S>, set: &Set) -> El {
-        let look = Look::new(t);
-        let p = set.place;
-        let up = self.away.is_some_and(|a| a.up);
-        let label = featherplay_core::tr!("Back to the line");
-        let turn = if up {
-            -std::f32::consts::FRAC_PI_2
-        } else {
-            std::f32::consts::FRAC_PI_2
-        };
-        let arrow = crate::ui::Icon::Forward
-            .element(16., look.on_solid)
-            .rotate(turn);
-        crate::ui::target(t, "lyrics-page-back", label)
-            .absolute(p.x + p.pads[0], p.y + p.h - 16. - 36.)
-            .h(36.)
-            .pl(12.)
-            .pr(16.)
-            .gap(6.)
-            .radius(18.)
-            .fill(look.solid)
-            .box_shadow(rune::Shadow {
-                y: 4.,
-                blur: 16.,
-                color: Color::BLACK.alpha(0.27),
-                ..rune::Shadow::default()
-            })
-            .child(arrow)
-            .child(
-                text(label)
-                    .font(crate::ui::font(13., 600.).lh(20.))
-                    .color(look.on_solid),
-            )
-            .on_press(move |s: &mut S, tx: &mut Tx| {
-                (host.page)(s).follow();
-                tx.request_poll();
-            })
     }
 }

@@ -2,7 +2,6 @@
 //! these out: hosted runners only have a software adapter.
 //!
 //! Set `FEATHERPLAY_TEST_SHOTS` to a folder to keep the frames.
-mod entrance;
 
 use std::path::PathBuf;
 
@@ -334,7 +333,7 @@ fn lyrics_through_now_playing_or_over_an_empty_page_hide_it_behind_the_bar() {
         run.rig.rt().update(|s, _| s.navigate(Page::NowPlaying));
         run.record(5);
         assert_eq!(run.shots.last().unwrap().page, Page::NowPlaying);
-        for (key, page) in [("now-lyrics", Page::Lyrics), ("song-back", Page::Settings)] {
+        for (key, page) in [("bar-lyrics", Page::Lyrics), ("song-back", Page::Settings)] {
             run.rig.press(key);
             run.arrive();
             assert_eq!(run.shots.last().unwrap().page, page);

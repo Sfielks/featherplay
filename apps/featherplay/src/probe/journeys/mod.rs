@@ -67,14 +67,13 @@ const PAGES: [&str; 8] = [
     "liked-songs",
     "account",
 ];
-const CONTROLS: [&str; 32] = [
+const CONTROLS: [&str; 30] = [
     "back",
     "forward",
     "sidebar",
     "song-back",
     "bar-current",
     "bar-lyrics",
-    "now-lyrics",
     "queue",
     "close-queue",
     "queue-tab-up-next",
@@ -84,7 +83,6 @@ const CONTROLS: [&str; 32] = [
     "next",
     "previous",
     "like",
-    "now-like",
     "now-menu",
     "sleep",
     "bar-speed",

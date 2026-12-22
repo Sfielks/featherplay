@@ -136,6 +136,7 @@ pub(crate) struct State {
     // choice belongs to the current view, separate from both saved panels.
     compact_queue: Cell<Option<bool>>,
     pub lyrics: lyrics::Lyrics,
+    pub song: crate::song::Song,
     pub rooms: rooms::Rooms,
     #[cfg(not(feature = "probe"))]
     pub account: account::Account,
@@ -258,6 +259,7 @@ impl State {
             sidebar: Default::default(),
             rise: Default::default(),
             lyrics: Default::default(),
+            song: Default::default(),
             rooms: Default::default(),
             #[cfg(not(feature = "probe"))]
             account: Default::default(),
@@ -1201,11 +1203,16 @@ impl State {
             // Wake for an actual lyric boundary, the bar's next second or
             // the mini player's next tenth of a second.
             let mini_open = mini::is_open(self);
-            let main = !hidden && (self.page == Page::Lyrics || queue::side_lyrics(self));
-            let words = main || mini::expanded(self);
+            // The song's page moves its own words. A view is only built for
+            // the line under the cover and for the panel's lines, whose words
+            // step without movement.
+            let side = !hidden && queue::side_lyrics(self);
+            let main = side || !hidden && crate::song::shows_line(self);
+            let words = mini::expanded(self) || side && self.wheel.reduced.get();
+            let lines = main || words;
             let strip = lyrics::desktop_visible(self);
             let next_cue = |ms| {
-                if !words && !strip {
+                if !lines && !strip {
                     return None;
                 }
                 let line = self.lyrics.next_cue(ms, words);
@@ -1281,8 +1288,9 @@ impl State {
             tx,
             hidden || self.page != Page::List || self.wheel.reduced.get(),
         );
-        dirty |= lyrics::poll_panel(self, tx);
+        lyrics::poll_panel(self);
         let moved = crate::scene::poll(self, tx);
+        dirty |= crate::song::poll(self, tx);
         dirty |= crate::shell::poll_sidebar(self, tx);
         queue::poll(self, tx);
         dirty |= search::poll(self, tx);

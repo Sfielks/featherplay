@@ -24,14 +24,18 @@ use lookup::Sheet;
 
 mod immersive;
 mod lookup;
+mod menu;
 mod motion;
+mod mount;
 mod options;
-#[allow(dead_code, reason = "the new player screen mounts it")]
 pub(crate) mod page;
 mod panel;
-use panel::searched;
+pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
+pub(crate) use mount::{page_place, page_view, poll_page};
+pub(crate) use options::open as choose;
 pub(crate) use panel::{
-    destination, entering, microphone, note, peek, pill_label, poll_panel, showing, sung, toggle,
+    Match, destination, entering, microphone, peek, poll_panel, searched, showing, status, sung,
+    toggle,
 };
 #[cfg(all(test, feature = "probe"))]
 pub(crate) mod regressions;
@@ -47,7 +51,7 @@ pub(crate) use strip::desktop;
 pub(crate) use strip::{attach, flush_place};
 pub(crate) use strip::{edit_desktop, set_desktop, strip_cue, strip_seek, tick};
 pub(crate) use sweep::poll_sweep;
-pub(crate) use view::{side, stage_lines, stage_tools, view};
+pub(crate) use view::side;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Request {
@@ -133,9 +137,12 @@ pub(crate) struct Lyrics {
     immersive: bool,
     controls: immersive::Controls,
     karaoke: bool,
-    resume_karaoke: bool,
-    modes_open: bool,
     menu: bool,
+    /// The line whose own menu it is.
+    asked: Option<page::Asked>,
+    /// The strip that times the words is open.
+    fit: bool,
+    mount: mount::Mount,
     picker: options::Picker,
     extra: lookup::Decorations,
     strip: strip::Host,
@@ -144,12 +151,7 @@ pub(crate) struct Lyrics {
 
 impl Lyrics {
     fn leave_immersive(&mut self) {
-        self.modes_open = false;
-        if self.immersive {
-            self.resume_karaoke = self.karaoke;
-        }
         self.immersive = false;
-        self.karaoke = false;
     }
 
     fn clear(&mut self) {
@@ -233,7 +235,6 @@ impl Lyrics {
     fn check_karaoke(&mut self) {
         if !self.karaoke_ready() {
             self.karaoke = false;
-            self.resume_karaoke = false;
         }
     }
 
@@ -306,7 +307,21 @@ impl Lyrics {
 }
 
 pub(crate) fn immersive(s: &State) -> bool {
-    s.page == Page::Lyrics && s.settings.lyrics && s.lyrics.immersive
+    s.page.is_stage() && s.settings.lyrics && s.lyrics.immersive
+}
+
+/// Whether the words have the page to themselves.
+pub(crate) fn karaoke(s: &State) -> bool {
+    s.lyrics.karaoke && showing(s)
+}
+
+/// Bring the cover back to words that had the page alone. Whether they had.
+pub(crate) fn leave_alone(s: &mut State) -> bool {
+    let alone = karaoke(s);
+    if alone {
+        s.lyrics.karaoke = false;
+    }
+    alone
 }
 
 #[cfg(feature = "probe")]
@@ -322,13 +337,7 @@ pub(crate) fn preview_immersive(s: &mut State) {
 pub(crate) fn exit_immersive(s: &mut State) -> bool {
     let active = immersive(s);
     s.lyrics.leave_immersive();
-    if !active {
-        return false;
-    }
-    s.lyrics.menu = false;
-    s.lyrics.picker.close();
-    finish_taps(s);
-    true
+    active
 }
 
 pub(crate) fn reset(s: &mut State) {
@@ -336,17 +345,18 @@ pub(crate) fn reset(s: &mut State) {
     // handle, but no session's results or pending callbacks.
     s.lyrics.clear();
     s.lyrics.cache.clear();
-    panel::dismiss(s);
     s.lyrics.local.clear();
     s.lyrics.leave_immersive();
-    s.lyrics.resume_karaoke = false;
+    s.lyrics.karaoke = false;
     s.lyrics.menu = false;
+    s.lyrics.fit = false;
     s.lyrics.strip.hide();
 }
 
 // The desktop strip uses the same lookup but has no translations or romanization.
 fn lines_visible(s: &State) -> bool {
-    (!s.hidden && s.page == Page::Lyrics)
+    // The cover shows the line that is sung.
+    (!s.hidden && s.page.is_stage())
         || crate::queue::side_lyrics(s)
         || crate::mini::expanded(s)
         || panel::peeking(s)
@@ -361,9 +371,13 @@ pub(crate) fn desktop_visible(s: &State) -> bool {
 }
 
 pub(crate) fn sync(s: &mut State) {
-    if s.page != Page::Lyrics || !s.settings.lyrics {
+    if !s.page.is_stage() || !s.settings.lyrics {
         s.lyrics.leave_immersive();
+        s.lyrics.karaoke = false;
         s.lyrics.menu = false;
+        s.lyrics.fit = false;
+    }
+    if s.page != Page::Lyrics || !s.settings.lyrics {
         if s.lyrics.taps.is_some() {
             finish_taps(s);
         }
@@ -408,9 +422,6 @@ pub(crate) fn sync(s: &mut State) {
             .request
             .as_ref()
             .is_some_and(|old| old.id != key.id);
-        if switching {
-            panel::dismiss(s);
-        }
         s.lyrics.clear();
         s.lyrics.request = Some(key.clone());
         let generation = s.lyrics.generation;
@@ -645,9 +656,10 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
             ..Default::default()
         },
     );
-    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), rune::Env::new(true, 1.));
+    reload(&mut s);
+    // Wide enough for the words beside Up next.
+    let mut rt = crate::shell::app(s).headless_runtime((1600., 800.), rune::Env::new(true, 1.));
     rt.frame(0.);
-    assert!(rt.state.lyrics.request.is_none());
     rt.click("queue-tab-lyrics");
     let deadline = Instant::now() + Duration::from_secs(10);
     while rt.find("lyric-0").is_none() {
@@ -672,7 +684,9 @@ fn side_lyrics_seek_with_saved_timing_and_share_the_full_views_lookup() {
     assert_eq!(rt.state.lyrics.generation, generation);
     rt.click("queue-tab-up-next");
     assert!(!crate::queue::side_lyrics(&rt.state));
-    // The full view keeps the lookup alive until the closing slide settles.
+    // The cover shows the line that is sung, so only without the song's page
+    // is there no use for them.
+    rt.click("song-back");
     for _ in 0..32 {
         if !rt.state.scene.holds_lyrics() {
             break;
@@ -783,6 +797,8 @@ pub(crate) fn press_line(s: &mut State, index: usize) {
         return;
     };
     l.follow.resume();
+    mount::follow(s);
+    let l = &mut s.lyrics;
     if let Some(taps) = &mut l.taps {
         taps.retain(|tap| tap.lyric != lyric);
         taps.push(Tap {

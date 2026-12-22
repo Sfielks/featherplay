@@ -130,6 +130,8 @@ All off until you turn them on, except Match song volumes.
   `Left` and `Right` seek five seconds and `Up` and `Down` change the volume.
 - `Ctrl+Left` and `Ctrl+Right` change song, `Ctrl+S` shuffles and `Ctrl+R` steps through
   Repeat. `Ctrl+L` shows or hides lyrics when enabled. `Ctrl+M` toggles the mini player.
+- `F` opens and closes the song's page. On it, `W` leaves the words alone and `T` shows
+  their translation.
 - `Ctrl+B` folds or unfolds the sidebar, `Ctrl+K` searches, `Ctrl+F` focuses the filter
   in Library or a playlist, and `Alt+Left` goes back. On Linux, `Ctrl+Q` quits.
 - **Start when you sign in to Windows** in Settings > Window is off by default. Turn it

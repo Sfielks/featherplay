@@ -1,24 +1,28 @@
 //! The words by themselves, for pictures and for the tests:
-//! `--page words-SONG-PLACE-MS`, then any of `-paused`, `-reduced`, `-plain`,
-//! `-ro`, `-tr` and `-turn` (to the other place after a second).
+//! `--page words-SONG-LOOK-MS`, where the look is `both` or `alone`, then any of
+//! `-paused`, `-reduced`, `-plain`, `-ro`, `-tr` and `-turn` (to the other look
+//! after a second).
 use std::rc::Rc;
 use std::time::Duration;
 
 use featherplay_lyrics::{Line, Part, tap::Timing};
-use rune::{App, AppSpec, Cx, El, Env, Tx, el};
+use rune::{App, AppSpec, Cx, El, Tx, el};
 
-use super::{Body, Host, Letters, Page, Place, Stage, Words};
+use super::{Body, Host, Inks, Page, Place, Stage, Words};
+use crate::song::ground::Ground;
+use crate::song::measure::{self, Measures, Room};
 use crate::ui::{self, Theme, look::Look, motion::Motion};
+use featherplay_store::LyricsSize;
 
 pub(crate) struct Preview {
     pub page: Page,
     pub theme: Theme,
     pub size: [f32; 2],
-    pub whole: bool,
+    pub alone: bool,
     pub drive: Motion,
     pub reduced: bool,
     pub extras: [bool; 2],
-    pub letters: Letters,
+    pub letters: LyricsSize,
     pub running: bool,
     pub seen: bool,
     /// The song's place at the frame clock's `since`.
@@ -41,28 +45,28 @@ impl Preview {
     }
 
     pub fn place(&self) -> Place {
-        let [w, h] = self.size;
-        let class = ui::size::Class::of(w);
-        let bar = class.foot();
-        if self.whole {
-            // The cover as the design has it.
-            let side = class.sidebar(false);
-            let words = if w < 1040. {
-                class.song(w)
-            } else {
-                Place::column(w)
-            };
-            let cover = (w - side - words - 72.).clamp(0., 560.);
-            let left = side + ((w - side - words - cover - 12.) / 2.).max(24.);
-            let x = if w < 800. {
-                0.
-            } else {
-                (left + cover + 12.).round()
-            };
-            return Place::whole(x, 48., h - 48. - bar, self.size, self.letters);
-        }
-        let song = class.song(w);
-        Place::beside([w - song, 48., song, h - 48. - bar], w, self.letters)
+        self.measures().words
+    }
+
+    pub fn measures(&self) -> Measures {
+        let look = if self.alone {
+            measure::Look::Alone
+        } else {
+            measure::Look::Both
+        };
+        let room = Room {
+            window: self.size,
+            look,
+            letters: self.letters,
+            full: false,
+            card: false,
+        };
+        Measures::new(room)
+    }
+
+    pub fn inks(&self) -> Inks {
+        let look = Look::new(&self.theme);
+        crate::song::inks(&Ground::new(None, &self.theme, &look), &self.theme, &look)
     }
 }
 
@@ -74,26 +78,32 @@ fn poll(s: &mut Preview, _: f64, tx: &mut Tx) -> bool {
     let clock = tx.clock();
     if s.turn.is_some_and(|at| clock >= at) {
         s.turn = None;
-        s.whole = !s.whole;
+        s.alone = !s.alone;
     }
     if let Some(at) = s.turn {
         tx.wake_at(at);
     }
-    s.drive.step(s.whole, (&*tx).into());
+    s.drive.step(s.alone, (&*tx).into());
     if s.drive.moving() {
         tx.wake_at(clock);
     }
+    let inks = s.inks();
     let stage = Stage {
-        theme: &s.theme,
+        inks: &inks,
         place: s.place(),
         drive: s.drive,
+        open: None,
+        due: 0.,
+        side: 1.,
         reduced: s.reduced,
+        raised: false,
         effects: true,
         romanized: s.extras[0],
         translated: s.extras[1],
         seen: s.seen,
         position_ms: s.now(clock),
         running: s.running,
+        playing: s.running,
         speed: 1.,
     };
     s.page.poll(&stage, tx)
@@ -102,34 +112,38 @@ fn poll(s: &mut Preview, _: f64, tx: &mut Tx) -> bool {
 fn view(s: &Preview, _: &mut Cx<Preview>) -> El {
     let host = Host {
         page: |s: &mut Preview| &mut s.page,
-        seek: |s, ms, tx| (s.position, s.since) = (ms, tx.clock()),
+        seek: |s, _, ms, tx| (s.position, s.since) = (ms, tx.clock()),
         retry: |s, _| s.page.show(Body::Looking("retry".into())),
+        menu: |_, _| {},
+        copy: |_, _| {},
         scroll: ui::plain_scroll,
     };
     let root = el().w_full().h_full().fill(Look::new(&s.theme).ground);
-    ui::motion::still(root.child(s.page.view(&s.theme, host)))
+    ui::motion::still(root.child(s.page.view(&Look::new(&s.theme), host, &|_| {
+        rune::text("Lyrics from LRCLIB")
+    })))
 }
 
 pub(crate) fn state(name: &str, dark: bool, size: [f32; 2]) -> Result<Preview, String> {
     let mut words = name.split('-');
-    let mut next = || words.next().ok_or("Expected words-SONG-PLACE-MS");
+    let mut next = || words.next().ok_or("Expected words-SONG-LOOK-MS");
     let (song, place, at) = (next()?, next()?, next()?);
     let options: Vec<_> = words.collect();
     let on = |name| options.contains(&name);
-    let whole = place == "whole";
+    let alone = place == "alone";
     let mut drive = Motion::default();
-    drive.jump(whole);
+    drive.jump(alone);
     let settings = featherplay_store::Settings::default();
     Ok(Preview {
         page: Page::default(),
         words: Some((song.to_owned(), on("plain"))),
         theme: Theme::new(&settings, dark),
         size,
-        whole,
+        alone,
         drive,
         reduced: on("reduced"),
         extras: [on("ro"), on("tr")],
-        letters: Letters::Medium,
+        letters: LyricsSize::Medium,
         running: !on("paused"),
         seen: true,
         position: at.parse().map_err(|_| "Expected milliseconds")?,
@@ -150,9 +164,10 @@ pub(crate) fn app(state: Preview) -> App<Preview> {
     App::new(spec).with_state(state)
 }
 
+#[cfg(all(test, feature = "probe"))]
 pub(crate) fn runtime(state: Preview) -> rune::Runtime<Preview> {
     let (dark, size) = (state.theme.dark, state.size);
-    app(state).headless_runtime((size[0], size[1]), Env::new(dark, 1.))
+    app(state).headless_runtime((size[0], size[1]), rune::Env::new(dark, 1.))
 }
 
 /// When a line starts, how long it is sung, and its words.
@@ -174,9 +189,7 @@ pub(crate) fn body(song: &str, plain: bool) -> Body {
     let ms = Duration::from_millis;
     if plain {
         let lines: Vec<_> = lines.iter().map(|l| shown(l.2)).collect();
-        return Body::Words(Rc::new(
-            Words::plain(song, &lines).with_credit("From the song"),
-        ));
+        return Body::Words(Rc::new(Words::plain(song, &lines).with_foot(true)));
     }
     let (lines, parts): (Vec<_>, Vec<_>) = lines
         .iter()
@@ -188,11 +201,11 @@ pub(crate) fn body(song: &str, plain: bool) -> Body {
             (line, parts(at, long, text))
         })
         .unzip();
-    let given = |f: fn(&(&str, &str)) -> String| extra.iter().map(|e| Some(f(e))).collect();
+    let given =
+        |f: fn(&(&str, &str)) -> String| -> Vec<_> { extra.iter().map(|e| Some(f(e))).collect() };
     let words = Words::new(song, &lines, &parts, Timing::default())
-        .with_romanized(given(|e| e.0.into()))
-        .with_translated(given(|e| e.1.into()))
-        .with_credit("Lyrics from LRCLIB");
+        .with_added(&given(|e| e.0.into()), &given(|e| e.1.into()))
+        .with_foot(true);
     Body::Words(Rc::new(words))
 }
 

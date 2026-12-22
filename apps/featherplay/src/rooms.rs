@@ -237,7 +237,7 @@ pub(crate) fn dismiss(s: &mut State) {
     s.rooms.dismiss();
 }
 
-fn details(s: &mut State) {
+pub(crate) fn details(s: &mut State) {
     if s.toast_action == Some(ToastAction::RoomDetails) {
         s.dismiss_notice();
     }

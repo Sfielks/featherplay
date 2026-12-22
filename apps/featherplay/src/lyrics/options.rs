@@ -6,7 +6,7 @@ use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text_input};
 
 use super::{Job, change, lookup, online, pick};
 use crate::{
-    Page, State,
+    State,
     ui::{Icon, body, button, hit, icon_button, muted, scroll, section},
 };
 
@@ -59,8 +59,13 @@ impl Picker {
             && if self.side {
                 crate::queue::side_lyrics(s)
             } else {
-                s.page == Page::Lyrics
+                s.page.is_stage()
             }
+    }
+
+    /// Without the song's page the side panel shows it. That page has a dialog.
+    pub fn in_side(&self) -> bool {
+        self.open && self.side
     }
 
     pub fn close(&mut self) {
@@ -73,12 +78,12 @@ impl Picker {
     }
 }
 
-pub(super) fn open(s: &mut State, tx: &mut Tx) {
+pub(crate) fn open(s: &mut State, tx: &mut Tx) {
     let Some(track) = s.current() else { return };
     let title = track.display_title();
     let artist = track.artists.first().map_or("", |a| a.name.as_str());
     s.lyrics.picker.query = TextEdit::new(format!("{title} {artist}").trim().to_owned());
-    s.lyrics.picker.side = s.page != Page::Lyrics;
+    s.lyrics.picker.side = !s.page.is_stage();
     s.lyrics.picker.open = true;
     tx.focus("lyrics-query", true);
     search(s);
@@ -86,7 +91,13 @@ pub(super) fn open(s: &mut State, tx: &mut Tx) {
 
 pub(super) fn dismiss(s: &mut State, tx: &mut Tx) {
     s.lyrics.picker.close();
-    tx.focus("lyrics-choose", true);
+    let stage = s.page.is_stage();
+    let from = if stage {
+        super::menu::TRIGGER
+    } else {
+        "lyrics-choose"
+    };
+    tx.focus(from, true);
 }
 
 fn search(s: &mut State) {
@@ -323,140 +334,4 @@ fn match_row(s: &State, key: &str, label: &str, first: &str, in_use: bool) -> El
             .a11y_selected(true);
     }
     item
-}
-
-pub(super) fn menu(s: &State) -> El {
-    let t = &s.theme;
-    let l = &s.lyrics;
-    let settings = &s.settings;
-    let mut sizes = row().gap(6.).flex_wrap();
-    for (size, name) in LyricsSize::ALL
-        .into_iter()
-        .zip(["Small", "Medium", "Large"])
-    {
-        sizes = sizes.child(
-            button(
-                t,
-                &format!("lyrics-size-{name}"),
-                &s.tr(name),
-                settings.lyrics_size == size,
-            )
-            .on_press(move |s: &mut State| change(s, Change::LyricsSize(size))),
-        );
-    }
-    let mut menu = scroll("lyrics-settings")
-        .gap(12.)
-        .padding(8.)
-        .child(section(t, &s.tr("Text size")))
-        .child(sizes);
-    if let Some(sheet) = &l.sheet
-        && !sheet.tappable().is_empty()
-    {
-        if sheet.lines.is_empty() && !l.tapped {
-            menu = menu.child(muted(
-                t,
-                &s.tr("These lines were timed for another version"),
-            ));
-        }
-        menu = menu
-            .child(super::view::timing_controls(s))
-            .child(row().flex_wrap().gap(8.).child(
-                button(t, "lyrics-tap", &s.tr("Sync by tapping"), false).on_press(
-                    |s: &mut State, tx: &mut Tx| {
-                        tx.blur();
-                        s.lyrics.menu = false;
-                        s.lyrics.karaoke = false;
-                        s.lyrics.taps = Some(Vec::new());
-                        lookup::decorate(s);
-                    },
-                ),
-            ));
-    }
-    let mut sources = row().flex_wrap().gap(8.);
-    for (id, name, on, edit) in [
-        (
-            "lyrics-library",
-            "Look up synced lyrics on LRCLIB",
-            settings.lyrics_lrclib,
-            Change::LyricsLrclib as fn(bool) -> Change,
-        ),
-        (
-            "lyrics-words",
-            "Lyrics timed by the word",
-            settings.lyrics_word_timed,
-            Change::LyricsWordTimed,
-        ),
-        (
-            "lyrics-translate",
-            "Translate",
-            settings.lyrics_translation,
-            Change::LyricsTranslation,
-        ),
-        (
-            "lyrics-romanize",
-            "Romanize",
-            settings.lyrics_romanization,
-            Change::LyricsRomanization,
-        ),
-        (
-            "lyrics-effects",
-            "Lyrics glow and depth",
-            settings.lyrics_effects,
-            Change::LyricsEffects,
-        ),
-    ] {
-        if cfg!(feature = "probe") && id != "lyrics-effects" {
-            continue;
-        }
-        sources = sources.child(
-            button(t, id, &s.tr(name), on).on_press(move |s: &mut State| change(s, edit(!on))),
-        );
-    }
-    menu = menu.child(section(t, &s.tr("Lyrics"))).child(sources);
-    if !cfg!(feature = "probe") {
-        menu = menu.child(muted(t, &s.tr("Show a translation under each line. While it's on, the lines on screen go to Google Translate.")).wrap());
-    }
-    if settings.lyrics_lrclib && l.sheet.is_some() {
-        menu = menu
-            .child(button(t, "lyrics-choose", &s.tr("Choose other lyrics…"), false).on_press(open));
-    }
-    let mut mode = row().gap(8.).flex_wrap();
-    if super::strip::supported() {
-        mode = mode.child(
-            button(
-                t,
-                "lyrics-desktop",
-                &s.tr("Desktop lyrics"),
-                settings.desktop_lyrics.on,
-            )
-            .on_press(|s: &mut State| super::edit_desktop(s, |d| d.on = !d.on)),
-        );
-        if settings.desktop_lyrics.on {
-            let lock = if settings.desktop_lyrics.locked {
-                "Unlock desktop lyrics"
-            } else {
-                "Lock desktop lyrics"
-            };
-            mode = mode.child(
-                button(
-                    t,
-                    "lyrics-lock",
-                    &s.tr(lock),
-                    settings.desktop_lyrics.locked,
-                )
-                .on_press(|s: &mut State| super::edit_desktop(s, |d| d.locked = !d.locked)),
-            );
-        }
-    }
-    let label = if l.immersive {
-        "Exit immersive mode"
-    } else {
-        "Immersive mode"
-    };
-    menu.child(
-        mode.child(
-            button(t, "lyrics-immersive-toggle", &s.tr(label), l.immersive)
-                .on_press(super::immersive::toggle),
-        ),
-    )
 }

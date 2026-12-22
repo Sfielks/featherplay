@@ -348,7 +348,7 @@ impl World {
             return broken("acted once", format!("{key} did nothing"));
         }
         if let [Action::RateFrom(id, ..)] = sent
-            && matches!(key, "like" | "now-like")
+            && key == "like"
             && Some(id) != song
         {
             return broken("acted once", format!("{key} rated {id:?}, not {song:?}"));
@@ -538,7 +538,7 @@ fn wanted(key: &str) -> &'static [&'static str] {
         "play" => &["Toggle"],
         "next" => &["Next"],
         "previous" => &["Previous"],
-        "like" | "now-like" => &["RateFrom"],
+        "like" => &["RateFrom"],
         "browse-play-0" => &["QueueFrom"],
         _ => &[],
     }

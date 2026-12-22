@@ -2,18 +2,14 @@
 //! place at that size.
 use std::ops::Range;
 
-use super::song::{Flow, Words};
-use crate::ui::size::Class;
+use rune::TextStyle;
 
-/// Where the line that is sung stands, as a share of the height, and where a
-/// turned page puts it with reduced motion.
-pub(super) const HOLD: f32 = 0.34;
-/// At the left and the right of the words.
-const PADS: [f32; 2] = [44., 24.];
-/// The height of the three dots.
-const DOTS: f32 = 52.;
-const NOTE: f32 = 13. + 19.5 + 17.;
-const FOOT: f32 = 22. * 2. + 12. * 1.6;
+use super::song::{self, Flow, Words};
+
+/// The height of the three dots, in em.
+const DOTS: f32 = 2.;
+const NOTE: f32 = 20. + 20.;
+const FOOT: f32 = 26. + 20. + 8.;
 
 /// A place for the words, in points of the layer they lie in.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,77 +21,41 @@ pub(crate) struct Place {
     /// Free space at the left and the right, inside `w`.
     pub pads: [f32; 2],
     pub size: f32,
-}
-
-/// The size of the letters in the settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Letters {
-    Small,
-    #[default]
-    Medium,
-    Large,
-}
-
-impl Letters {
-    fn of(self, size: f32) -> f32 {
-        let size = match self {
-            Self::Small => size * 0.86,
-            Self::Medium => size,
-            Self::Large => size * 1.18,
-        };
-        (size.max(20.2) * 10.).round() / 10.
-    }
+    /// Where the middle of the line that is sung stands, as a share of the height.
+    pub hold: f32,
+    /// Where the first line's text begins at the start of the song, and where
+    /// the last one's ends at its end: level with the cover beside them.
+    pub ends: [f32; 2],
+    /// Where the way back to the line stands when the line is above, and when it
+    /// is below, in the same points as `y`.
+    pub dock: [f32; 2],
+    /// How far lines are out of focus: those near the voice, and the others.
+    pub blur: [f32; 2],
+    /// Every row in the middle, as when the words are alone.
+    pub middle: bool,
 }
 
 impl Place {
-    /// Beside the library, or over all of a narrow window.
-    pub(crate) fn beside([x, y, w, h]: [f32; 4], window: f32, letters: Letters) -> Self {
-        let (left, size) = match Class::of(window) {
-            Class::Narrow => (32., 28.),
-            Class::Medium => (PADS[0], 23.),
-            Class::Wide => (PADS[0], 26.),
-            Class::ExtraWide => (PADS[0], 30.),
-        };
-        Self {
-            x,
-            y,
-            w,
-            h,
-            pads: [left, PADS[1]],
-            size: letters.of(size),
-        }
-    }
-
-    /// In the whole window, from 12 points beside the cover on.
-    pub(crate) fn whole(x: f32, y: f32, h: f32, window: [f32; 2], letters: Letters) -> Self {
-        let [across, down] = window;
-        if across < 1040. {
-            let w = Class::of(across).song(across);
-            return Self::beside([x, y, w, h], across, letters);
-        }
-        Self {
-            x,
-            y,
-            w: Self::column(across),
-            h,
-            pads: PADS,
-            size: letters.of((down * 0.04).round().clamp(30., 46.)),
-        }
-    }
-
-    /// The width of the words in a whole window from 1040 points on.
-    pub(crate) fn column(window: f32) -> f32 {
-        let least = 480_f32.min(window * 0.52);
-        (window * 0.42).clamp(least, 860.).round()
-    }
-
     pub(super) fn inner(&self) -> f32 {
         (self.w - self.pads[0] - self.pads[1]).max(1.)
     }
 
+    /// How far words fade in at the top and out at the foot. The first
+    /// line and the last one are clear of it.
+    pub(super) fn fades(&self) -> [f32; 2] {
+        let [first, last] = self.ends;
+        [
+            (first - self.size * 0.4).clamp(10., 130.),
+            (self.h - last - FOOT).clamp(12., 110.),
+        ]
+    }
+
     /// Whether the same rows fit both.
     pub(super) fn same_rows(&self, other: &Self) -> bool {
-        self.w == other.w && self.pads == other.pads && self.size == other.size
+        self.w == other.w
+            && self.pads == other.pads
+            && self.size == other.size
+            && self.middle == other.middle
     }
 }
 
@@ -115,15 +75,21 @@ pub(super) struct Rows {
     pub size: f32,
     pub height: f32,
     pub list: Vec<Range<usize>>,
+    /// How long each of them is, with a hair for rounding.
+    pub wide: Vec<f32>,
 }
 
 impl Rows {
-    fn new(flow: &Flow, y: f32, width: f32, size: f32, leading: f32) -> Self {
+    fn new(flow: &Flow, y: f32, width: f32, style: TextStyle, leading: f32) -> Self {
+        let size = style.size;
+        let list = flow.rows(width, size);
+        let long = |row: &Range<usize>| rune::text::advance(&flow.text[row.clone()], style);
         Self {
             y,
             size,
             height: size * leading,
-            list: flow.rows(width, size),
+            wide: list.iter().map(|row| long(row).ceil() + 1.).collect(),
+            list,
         }
     }
 
@@ -155,7 +121,7 @@ impl Layout {
         let ro = |i: usize| song.verses[i].romanized.as_ref().filter(|_| romanized);
         let tr = |i: usize| song.verses[i].translated.as_ref().filter(|_| translated);
         let airy = (0..song.verses.len()).any(|i| ro(i).is_some() || tr(i).is_some());
-        let mut y = if song.timed { place.h * HOLD } else { 14. };
+        let mut y = 0.;
         let mut blocks: Vec<Block> = Vec::with_capacity(song.verses.len() + 2);
         let mut add = |kind, h, words, romanized, translated| {
             blocks.push(Block {
@@ -175,7 +141,13 @@ impl Layout {
             if song.timed
                 && let Some(gap) = song.gap_before(i)
             {
-                add(Kind::Gap(gap), DOTS, Rows::default(), None, None);
+                add(
+                    Kind::Gap(gap),
+                    place.size * DOTS,
+                    Rows::default(),
+                    None,
+                    None,
+                );
             }
             let em = if song.timed {
                 place.size
@@ -189,38 +161,69 @@ impl Layout {
             let pad = em
                 * match (song.timed, airy) {
                     (false, _) => 0.1,
-                    (true, false) => 0.42,
-                    (true, true) => 0.46,
+                    _ if place.middle => 0.3,
+                    (true, false) => 0.4,
+                    (true, true) => 0.42,
                 };
             let (scale, leading) = verse.script.size(song.timed);
-            let words = Rows::new(&verse.words, pad, width, em * scale, leading);
+            let words = {
+                let style = song::face(em * scale, song.timed, verse.script);
+                Rows::new(&verse.words, pad, width, style, leading)
+            };
             let mut end = words.end();
-            let small = (em * 0.6).max(14.);
-            let ro = ro(i).map(|f| Rows::new(f, end + small * 0.3, width, small, 1.36));
+            let small = (em * 0.56).max(14.);
+            let ro =
+                ro(i).map(|f| Rows::new(f, end + small * 0.22, width, song::romanized(small), 1.4));
             end = ro.as_ref().map_or(end, Rows::end);
-            let above = if ro.is_some() { 0.1 } else { 0.16 };
-            let tr = tr(i).map(|f| Rows::new(f, end + small * above, width, small, 1.36));
+            let above = if ro.is_some() { 0.04 } else { 0.22 };
+            let tr = tr(i)
+                .map(|f| Rows::new(f, end + small * above, width, song::translated(small), 1.4));
             end = tr.as_ref().map_or(end, Rows::end);
             add(Kind::Line(i), end + pad, words, ro, tr);
         }
-        if !song.credit.is_empty() {
+        if song.foot {
             add(Kind::Credit, FOOT, Rows::default(), None, None);
         }
-        let below = if song.timed { place.h * 0.6 } else { 40. };
-        Self {
-            total: y + below,
-            blocks,
+        let mut texts = blocks.iter().filter(|b| !b.words.list.is_empty());
+        let (mut start, mut total) = (0., y);
+        if let Some(first) = texts.next() {
+            // The scroll stops at both ends, so the light walks down to where
+            // it is read, and only then do the words move. The dots before the
+            // first line and the credit after the last do not count.
+            let last = texts.next_back().unwrap_or(first);
+            // What stands above lyrics that are not timed does.
+            let above = if song.timed {
+                first.y + first.words.y
+            } else {
+                0.
+            };
+            let text = [above, last.y + last.h - last.words.y];
+            start = (place.ends[0] - text[0]).max(0.);
+            total = start + (text[1] + place.h - place.ends[1]).max(y);
         }
+        for block in &mut blocks {
+            block.y += start;
+        }
+        Self { total, blocks }
     }
 
     pub fn find(&self, kind: Kind) -> Option<usize> {
         self.blocks.iter().position(|b| b.kind == kind)
     }
 
-    /// The scroll offset that puts a block at `share` of the height.
-    pub fn offset(&self, block: usize, height: f32, share: f32) -> f64 {
-        let y = self.blocks[block].y - height * share;
-        f64::from(y.round().clamp(0., self.end(height)))
+    /// The scroll offset that puts the middle of a block where it is read.
+    pub fn offset(&self, block: usize, place: &Place) -> f64 {
+        let block = &self.blocks[block];
+        self.at(block.y + block.h / 2., place.h, place.hold)
+    }
+
+    /// The one that puts its top at `share` of the height.
+    pub fn turned(&self, block: usize, height: f32, share: f32) -> f64 {
+        self.at(self.blocks[block].y, height, share)
+    }
+
+    fn at(&self, y: f32, height: f32, share: f32) -> f64 {
+        f64::from((y - height * share).round().clamp(0., self.end(height)))
     }
 
     pub fn end(&self, height: f32) -> f32 {

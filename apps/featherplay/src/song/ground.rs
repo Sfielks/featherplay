@@ -1,0 +1,513 @@
+//! The page's ground: the cover's own colours, blurred wide, in a narrow band
+//! of lightness, so that one set of inks can be read on every cover. While a
+//! light spreads over it, it is one small picture that is painted anew. At rest
+//! it is a finer one, made once, with a little noise in place of steps.
+use std::cell::RefCell;
+
+use rune::{Color, Pixels};
+
+use crate::scene::smooth;
+use crate::ui::Theme;
+use crate::ui::light::{Cells, Change, SIDE, cast};
+use crate::ui::look::Look;
+
+/// The picture's cells. Rune smooths between them.
+const WIDE: usize = 80;
+const HIGH: usize = 50;
+
+/// How light and how colourful one theme's page is.
+struct Tone {
+    lo: f32,
+    hi: f32,
+    cap: f32,
+    gain: f32,
+    none: f32,
+    most: f32,
+}
+
+const DARK: Tone = Tone {
+    lo: 0.15,
+    hi: 0.322,
+    cap: 0.1,
+    gain: 1.15,
+    none: 0.235,
+    most: 0.33,
+};
+
+const LIGHT: Tone = Tone {
+    lo: 0.88,
+    hi: 0.962,
+    cap: 0.068,
+    gain: 0.9,
+    none: 0.93,
+    most: 0.972,
+};
+
+fn mix(from: f32, to: f32, k: f32) -> f32 {
+    from + (to - from) * k
+}
+
+fn blurred(cells: &Cells, reach: isize, passes: usize) -> Cells {
+    let mut cells = *cells;
+    let last = SIDE as isize - 1;
+    let count = (2 * reach + 1) as f32;
+    for step in [1, SIDE].repeat(passes) {
+        cells = std::array::from_fn(|i| {
+            let at = (i / step % SIDE) as isize;
+            let line = i - at as usize * step;
+            (-reach..=reach).fold([0.; 3], |sum, d| {
+                let c = cells[line + (at + d).clamp(0, last) as usize * step];
+                std::array::from_fn(|k| sum[k] + c[k] / count)
+            })
+        });
+    }
+    cells
+}
+
+/// What a cover is made of.
+struct Cover {
+    /// Its patches, wide and soft.
+    cells: Cells,
+    /// Its main colour: each cell counts by how colourful it is.
+    main: [f32; 2],
+    /// 1 where all its colours are one hue, 0 where they pull apart.
+    one: f32,
+    /// The darkest and the lightest of it, without the last few cells.
+    dim: f32,
+    bright: f32,
+}
+
+impl Cover {
+    fn new(cover: &Cells) -> Self {
+        let (mut sum, mut weight, mut square) = ([0.; 2], 1e-6, 1e-6);
+        for &[_, a, b] in cover {
+            let c = a.hypot(b);
+            sum = [sum[0] + a * c, sum[1] + b * c];
+            weight += c;
+            square += c * c;
+        }
+        let main = sum.map(|v| v / weight);
+        let cells = blurred(cover, 3, 2);
+        let mut light = cells.map(|c| c[0]);
+        light.sort_by(f32::total_cmp);
+        Self {
+            main,
+            one: (main[0].hypot(main[1]) / (square / weight)).clamp(0., 1.),
+            dim: light[light.len() / 25],
+            bright: light[light.len() * 24 / 25],
+            cells,
+        }
+    }
+
+    /// The page's colour at one cell. The light stands behind the album and
+    /// the first words, and falls off to the corners and to the bar.
+    fn cast(&self, i: usize, dark: bool) -> [f32; 3] {
+        let tone = if dark { &DARK } else { &LIGHT };
+        let [u, v] = [i % SIDE, i / SIDE].map(|n| n as f32 / (SIDE - 1) as f32);
+        let [l, a, b] = self.cells[i];
+        let glow = glow(u, v);
+        // Its own light, stretched over the band, so that a dark cover has
+        // depth and a pale one is not one sheet.
+        let range = self.bright - self.dim;
+        let wide = (range / 0.12).clamp(0., 1.);
+        let even = ((l - self.dim) / range.max(0.12)).clamp(0., 1.);
+        let own = mix(l, even, 0.55 * wide).clamp(0., 1.);
+        let lit = if dark {
+            own * (0.45 + 0.8 * glow) + 0.16 * glow
+        } else {
+            1. - (1. - own) * (0.55 + 0.5 * (1. - glow)) - 0.1 * (1. - glow)
+        };
+        let mut light = mix(tone.lo, tone.hi, lit.clamp(0., 1.));
+        // A cover of one tone has no light of its own. A neutral pool behind
+        // the album sets it off.
+        let pool = 1. - smooth(((u - 0.38) / 0.62).hypot((v - 0.46) / 0.7));
+        let pool = match dark {
+            true if l < 0.4 => Some(0.16 + 0.092 * pool),
+            false if l > 0.75 => Some(0.958 - 0.042 * pool),
+            _ => None,
+        };
+        light = pool.map_or(light, |pool| mix(light, pool, 1. - wide));
+
+        // A pale or grey part takes the main colour, or it would be a patch.
+        let main = self.main[0].hypot(self.main[1]) + 1e-6;
+        let pale = (1. - a.hypot(b) / main).clamp(0., 1.);
+        let own = 0.88 * (1. - (pale * (0.35 + (l - 0.45).max(0.) * 5.)).min(1.));
+        let colour = [mix(self.main[0], a, own), mix(self.main[1], b, own)];
+        // A cover of one hue turns a little across the page.
+        let across = (u - 0.5) * 0.9 - (v - 0.5) * 0.7;
+        let mut colour = turned(colour, self.one.powi(3) * 0.16 * across);
+        if dark {
+            // A dark orange is brown and a dark yellow is olive. A little to
+            // the red they read as embers.
+            let hue = colour[1].atan2(colour[0]).to_degrees();
+            let warm = smooth((hue - 28.) / 26.) * (1. - smooth((hue - 96.) / 24.));
+            colour = turned(colour, -0.19 * warm);
+        }
+        let full = colour[0].hypot(colour[1]);
+        let share = if dark {
+            0.72 + 0.4 * glow
+        } else {
+            0.8 + 0.3 * (1. - glow)
+        };
+        let seen = ((full - 0.006) / 0.02).clamp(0., 1.);
+        let c = ((full * tone.gain).min(tone.cap) * seen * share).min(tone.cap);
+        let mut k = if full > 1e-4 { c / full } else { 0. };
+        let light = light.clamp(0., tone.most);
+        // Never more colour than the screen has at this lightness: a clipped
+        // channel turns navy into violet and red into brown.
+        for _ in 0..4 {
+            let shown = srgb([light, colour[0] * k, colour[1] * k]);
+            if shown.iter().all(|v| (1. ..=254.5).contains(v)) {
+                break;
+            }
+            k *= 0.92;
+        }
+        [light, colour[0] * k, colour[1] * k]
+    }
+}
+
+fn glow(u: f32, v: f32) -> f32 {
+    1. - smooth(((u - 0.4) / 0.72).hypot((v - 0.4) / 0.78))
+}
+
+fn turned([a, b]: [f32; 2], by: f32) -> [f32; 2] {
+    let (sin, cos) = by.sin_cos();
+    [a * cos - b * sin, a * sin + b * cos]
+}
+
+/// The colours of the page, and the hue its inks take a little of.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Ground {
+    cells: Cells,
+    hue: [f32; 2],
+}
+
+impl Ground {
+    pub(crate) fn new(cover: Option<&Cells>, t: &Theme, look: &Look) -> Self {
+        let plain = |c: Color| {
+            let [l, a, b, _] = c.to_oklab();
+            Self {
+                cells: [[l, a, b]; SIDE * SIDE],
+                hue: [0.; 2],
+            }
+        };
+        if t.high_contrast || t.system {
+            return plain(t.bg);
+        }
+        if t.themed {
+            // A theme's own ground decides how far a cover may go.
+            let Some(band) = look.light.band else {
+                return plain(t.bg);
+            };
+            let wide = cover.map(|c| blurred(c, 3, 2));
+            return Self {
+                cells: cast(wide.as_ref(), band),
+                hue: [0.; 2],
+            };
+        }
+        let Some(cover) = cover.map(Cover::new) else {
+            let (none, deep) = if t.dark {
+                (DARK.none, 0.05)
+            } else {
+                (LIGHT.none, 0.02)
+            };
+            let at = |n: usize| n as f32 / (SIDE - 1) as f32;
+            return Self {
+                cells: std::array::from_fn(|i| {
+                    let glow = glow(at(i % SIDE), at(i / SIDE));
+                    [none + deep * (glow - 0.6), 0., 0.]
+                }),
+                hue: [0.; 2],
+            };
+        };
+        let cells = std::array::from_fn(|i| cover.cast(i, t.dark));
+        Self {
+            cells: blurred(&cells, 1, 1),
+            hue: cover.main,
+        }
+    }
+
+    /// An ink of this lightness with as much of the cover's hue.
+    pub(super) fn ink(&self, l: f32, chroma: f32) -> Color {
+        let full = self.hue[0].hypot(self.hue[1]);
+        let k = ((full - 0.012) / 0.05).clamp(0., 1.) * chroma / full.max(1e-6);
+        Color::from_oklab_mapped([l, self.hue[0] * k, self.hue[1] * k, 1.])
+    }
+
+    /// What stands on the page's foot: its colour there, a little lighter.
+    pub(super) fn raised(&self, dark: bool) -> Color {
+        let foot = &self.cells[SIDE * SIDE / 2..];
+        let [l, a, b] = foot.iter().fold([0.; 3], |sum, c| {
+            std::array::from_fn(|k| sum[k] + c[k] / foot.len() as f32)
+        });
+        let (l, k) = if dark {
+            ((l + 0.042).min(0.37), 1.)
+        } else {
+            ((l + 0.029).min(0.985), 0.55)
+        };
+        Color::from_oklab_mapped([l, a * k, b * k, 1.])
+    }
+
+    /// A smooth curve between the cells. Straight lines show the grid.
+    fn sample(&self, u: f32, v: f32) -> [f32; 3] {
+        let last = SIDE - 1;
+        let place = |t: f32| {
+            let t = t.clamp(0., 1.) * last as f32;
+            let i = (t as usize).min(last - 1);
+            let t = t - i as f32;
+            let (a, b) = (t * t, t * t * t);
+            let shares = [
+                1. - 3. * t + 3. * a - b,
+                4. - 6. * a + 3. * b,
+                1. + 3. * t + 3. * a - 3. * b,
+                b,
+            ];
+            let near = std::array::from_fn(|k| (i + k).saturating_sub(1).min(last));
+            (near, shares.map(|v| v / 6.))
+        };
+        let ((xs, across), (ys, down)): (([usize; 4], _), ([usize; 4], _)) = (place(u), place(v));
+        let mut out = [0.; 3];
+        for (y, down) in ys.into_iter().zip(down) {
+            for (x, across) in xs.into_iter().zip(across) {
+                let cell = self.cells[y * SIDE + x];
+                out = std::array::from_fn(|c| out[c] + cell[c] * across * down);
+            }
+        }
+        out
+    }
+
+    fn painted(&self) -> Vec<[f32; 3]> {
+        let at = |i: usize, n: usize| i as f32 / (n - 1) as f32;
+        (0..WIDE * HIGH)
+            .map(|i| self.sample(at(i % WIDE, WIDE), at(i / WIDE, HIGH)))
+            .collect()
+    }
+
+    /// The lowest contrast an ink has anywhere on it.
+    #[cfg(test)]
+    pub(super) fn least(&self, ink: Color) -> f32 {
+        let on = |&[l, a, b]: &[f32; 3]| {
+            let ground = Color::from_oklab_mapped([l, a, b, 1.]).luminance() + 0.05;
+            let ink = ink.luminance() + 0.05;
+            ink.max(ground) / ink.min(ground)
+        };
+        self.cells.iter().map(on).fold(f32::INFINITY, f32::min)
+    }
+}
+
+/// Straight sRGB, from 0 to 255 where the screen has the colour.
+fn srgb([l, a, b]: [f32; 3]) -> [f32; 3] {
+    let x = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let y = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let z = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    [
+        4.076_741_7 * x - 3.307_711_6 * y + 0.230_969_94 * z,
+        -1.268_438 * x + 2.609_757_4 * y - 0.341_319_4 * z,
+        -0.004_196_086 * x - 0.703_418_6 * y + 1.707_614_7 * z,
+    ]
+    .map(|v| {
+        let v = if v <= 0.003_130_8 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        };
+        v * 255.
+    })
+}
+
+fn bytes(cell: [f32; 3]) -> [u8; 3] {
+    srgb(cell).map(|v| (v + 0.5) as u8)
+}
+
+/// The page at rest, a point for every two of the window. A dark ground has few
+/// steps of 8 bits for its whole width. A fixed noise before the rounding turns
+/// their edges into a grain that is too fine to see.
+fn grained(cells: &[[f32; 3]], [w, h]: [usize; 2], out: &mut Vec<u8>) {
+    let cells: Vec<_> = cells.iter().map(|&cell| srgb(cell)).collect();
+    let place = |i: usize, n: usize, count: usize| {
+        let at = i as f32 / (n - 1) as f32 * (count - 1) as f32;
+        let from = (at as usize).min(count - 2);
+        (from, at - from as f32)
+    };
+    let across: Vec<_> = (0..w).map(|x| place(x, w, WIDE)).collect();
+    let mut line = [[0.; 3]; WIDE];
+    for y in 0..h {
+        let (from, k) = place(y, h, HIGH);
+        for (x, cell) in line.iter_mut().enumerate() {
+            let (a, b) = (cells[from * WIDE + x], cells[(from + 1) * WIDE + x]);
+            *cell = std::array::from_fn(|c| mix(a[c], b[c], k));
+        }
+        for (x, &(from, k)) in across.iter().enumerate() {
+            let (a, b) = (line[from], line[from + 1]);
+            let noise = (0.067_110_56 * x as f32 + 0.005_837_15 * y as f32).fract();
+            let noise = (52.982_918 * noise).fract();
+            let cell: [u8; 3] = std::array::from_fn(|c| (mix(a[c], b[c], k) + noise) as u8);
+            out.extend(cell);
+            out.push(255);
+        }
+    }
+}
+
+/// A light that spreads from the middle of a cover: how far it is there, seen
+/// from any place of the window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spread {
+    pub from: [f32; 2],
+    /// The farthest corner is this far away.
+    pub far: f32,
+    /// 0 nowhere, 1 everywhere.
+    pub way: f32,
+}
+
+impl Spread {
+    pub(super) fn new(from: [f32; 2], [w, h]: [f32; 2]) -> Self {
+        let corners = [[0., 0.], [w, 0.], [0., h], [w, h]];
+        let far = corners.map(|[x, y]: [f32; 2]| (x - from[0]).hypot(y - from[1]));
+        Self {
+            from,
+            far: far.into_iter().fold(0., f32::max),
+            way: 0.,
+        }
+    }
+
+    pub(super) fn at_way(self, way: f32) -> Self {
+        Self { way, ..self }
+    }
+
+    pub(crate) fn at(&self, x: f32, y: f32) -> f32 {
+        if self.way >= 1. {
+            return 1.;
+        }
+        let band = self.far * 0.34;
+        let away = (x - self.from[0]).hypot(y - self.from[1]);
+        smooth((self.way * (self.far + band) - away) / band)
+    }
+}
+
+/// This song's colours on their way over what was shown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Turn {
+    /// The middle of the cover they leave from. None: all of the page at once.
+    pub from: Option<[f32; 2]>,
+    /// 0 nowhere, 1 everywhere.
+    pub way: f32,
+}
+
+impl Turn {
+    /// How much of the new colour each place of a window has.
+    pub(super) fn over(self, window: [f32; 2]) -> impl Fn(f32, f32) -> f32 {
+        let spread = self.from.map(|from| Spread::new(from, window));
+        move |x, y| match spread {
+            Some(Spread { from, far, .. }) => {
+                let away = (x - from[0]).hypot(y - from[1]) / far;
+                Change::PAGE.at(self.way, away)
+            }
+            None => (self.way * 1.03).min(1.),
+        }
+    }
+
+    /// Half-way it is a little lighter, unless all of it changes at once.
+    pub(super) fn law(self, law: Change) -> Change {
+        let glow = self.from.map_or(0., |_| law.glow);
+        Change { glow, ..law }
+    }
+}
+
+/// The ground as it is drawn.
+#[derive(Default)]
+pub(crate) struct Light(RefCell<Drawn>);
+
+#[derive(Default)]
+struct Drawn {
+    now: Option<(Ground, Vec<[f32; 3]>)>,
+    /// What the present song's light spreads over.
+    before: Vec<[f32; 3]>,
+    /// The two as they were last drawn together.
+    mixed: Vec<[f32; 3]>,
+    pixels: Option<Pixels>,
+    spare: Vec<u8>,
+    drawn: Option<(Option<Spread>, Option<Turn>, [usize; 2])>,
+}
+
+impl Light {
+    /// The page has these colours from now on. Whether they are new.
+    pub(super) fn set(&self, ground: Ground) -> bool {
+        let mut d = self.0.borrow_mut();
+        if d.now.as_ref().is_some_and(|(g, _)| *g == ground) {
+            return false;
+        }
+        let cells = ground.painted();
+        let old = d.now.replace((ground, cells));
+        // A song that is skipped on its way leaves what was seen of it.
+        d.before = match std::mem::take(&mut d.mixed) {
+            mixed if !mixed.is_empty() => mixed,
+            _ => old.map_or_else(Vec::new, |(_, cells)| cells),
+        };
+        d.drawn = None;
+        true
+    }
+
+    /// Paint it: how far the page itself is open, and how far this song's
+    /// colours have spread over those of the one before.
+    pub(super) fn paint(&self, open: Option<Spread>, turn: Option<Turn>, [w, h]: [f32; 2]) {
+        let mut d = self.0.borrow_mut();
+        let open = open.filter(|s| s.way < 1.);
+        let turn = turn.filter(|_| !d.before.is_empty());
+        let rests = open.is_none() && turn.is_none();
+        let size = if rests {
+            // In steps, so that a window that is resized seldom needs another.
+            [w, h].map(|v| (v / 256.).ceil().max(1.) as usize * 128)
+        } else {
+            [WIDE, HIGH]
+        };
+        let drawn = Some((open, turn, size));
+        if d.drawn == drawn {
+            return;
+        }
+        d.drawn = drawn;
+        let Drawn {
+            now: Some((_, cells)),
+            before,
+            mixed,
+            pixels,
+            spare,
+            ..
+        } = &mut *d
+        else {
+            return;
+        };
+        let mut out = std::mem::take(spare);
+        out.clear();
+        mixed.clear();
+        let turn = turn.map(|turn| (turn.law(Change::PAGE), turn.over([w, h])));
+        if rests {
+            grained(cells, size, &mut out);
+        }
+        for (i, &cell) in cells.iter().enumerate().filter(|_| !rests) {
+            let x = (i % WIDE) as f32 / (WIDE - 1) as f32 * w;
+            let y = (i / WIDE) as f32 / (HIGH - 1) as f32 * h;
+            let (mut cell, mut alpha) = (cell, 1.);
+            // The edge of a light is a little brighter than what it leaves.
+            let up = if cell[0] < 0.5 { 0.1 } else { -0.02 };
+            if let Some((law, share)) = &turn {
+                cell = law.between(before[i], cell, share(x, y));
+                mixed.push(cell);
+            }
+            if let Some(open) = open {
+                alpha = open.at(x, y);
+                cell[0] += 4. * alpha * (1. - alpha) * (1. - open.way) * up;
+            }
+            out.extend(bytes(cell));
+            out.push((alpha * 255. + 0.5) as u8);
+        }
+        let [w, h] = size.map(|v| v as u32);
+        match pixels {
+            Some(pixels) => *spare = pixels.replace(w, h, out),
+            None => *pixels = Some(Pixels::from_rgba(w, h, out)),
+        }
+    }
+
+    pub(super) fn pixels(&self) -> Option<Pixels> {
+        self.0.borrow().pixels.clone()
+    }
+}

@@ -23,6 +23,12 @@ pub(crate) fn time_words(s: &mut State) {
     install(s, sheet.into(), true);
 }
 
+/// The key of the first line that is built on the song's page.
+pub(crate) fn line_key(rt: &Runtime<State>) -> Option<String> {
+    let mut keys = rt.elements().into_iter().filter_map(|e| e.key);
+    keys.find(|key| key.starts_with("lyrics-page-") && key.contains("-line-"))
+}
+
 /// The line that is sung, and how many of its words have begun.
 pub(crate) fn sung(s: &State) -> (Option<usize>, usize) {
     let active = s.lyrics.active(s.position_ms);
@@ -51,7 +57,7 @@ fn timed_sheet(parts: &[(&str, u64, u64)]) -> Arc<Sheet> {
 }
 
 fn syllable_runtime(mini: bool) -> Runtime<State> {
-    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    let mut s = crate::probe::start("still-now-playing", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     s.settings.lyrics_effects = false;
     s.settings.mini_lyrics = mini;
@@ -66,11 +72,11 @@ fn syllable_runtime(mini: bool) -> Runtime<State> {
         if s.settings.mini_lyrics {
             crate::mini::view(s, 368.)
         } else {
-            rune::col().w_full().h_full().child(view(s, cx, 720.))
+            rune::col().w_full().h_full().child(side(s, cx, 720.))
         }
     });
     spec.poll = Some(|s, _, tx| {
-        poll_sweep(s, tx);
+        sweep::move_words(s, true, tx);
         false
     });
     let mut rt = rune::App::new(spec)
@@ -192,6 +198,15 @@ fn arrive(rt: &mut Runtime<State>) {
     rt.frame(0.5);
 }
 
+fn wait_lines(rt: &mut Runtime<State>) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while rt.state.lyrics.lines().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no lines came");
+        std::thread::park_timeout(Duration::from_millis(5));
+        rt.frame(0.01);
+    }
+}
+
 fn wait_for(rt: &mut Runtime<State>, key: &str) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while rt.find(key).is_none() {
@@ -212,7 +227,7 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
     sync(&mut s);
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
-    wait_for(&mut rt, "lyric-0");
+    wait_lines(&mut rt);
     let original = rt.state.lyrics.lines().to_vec();
     rt.click("lyrics-menu");
     rt.click("lyrics-choose");
@@ -224,7 +239,7 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
         Some(lookup::DEMO_RECORD)
     );
     rt.click("lyrics-match-1");
-    wait_for(&mut rt, "lyric-0");
+    wait_lines(&mut rt);
     assert_ne!(rt.state.lyrics.lines()[0].text, original[0].text);
     assert_eq!(rt.state.lyrics.sheet.as_ref().unwrap().record, Some(2));
     assert!(matches!(
@@ -235,20 +250,21 @@ fn chooser_marks_the_picked_version_and_offers_both_ways_back_after_none() {
     rt.click("lyrics-choose");
     assert!(rt.find("lyrics-none").is_none());
     rt.click("lyrics-auto");
-    wait_for(&mut rt, "lyric-0");
+    wait_lines(&mut rt);
     assert_eq!(rt.state.lyrics.lines(), original);
     rt.click("lyrics-menu");
     rt.click("lyrics-choose");
     rt.click("lyrics-none");
-    wait_for(&mut rt, "lyrics-auto");
+    wait_for(&mut rt, "now-none");
     assert_eq!(rt.state.lyrics.choice().pick, Some(LyricsPick::None));
     assert!(rt.state.lyrics.lines().is_empty());
-    rt.click("lyrics-choose");
+    rt.click("now-choose");
     press(&mut rt, Key::Escape);
-    assert_eq!(rt.presented_focus_key(), Some("lyrics-choose"));
-    assert!(rt.find("lyrics-settings").is_none());
+    assert_eq!(rt.presented_focus_key(), Some("lyrics-menu"));
+    assert!(rt.find("lyrics-chooser").is_none());
+    rt.click("now-choose");
     rt.click("lyrics-auto");
-    wait_for(&mut rt, "lyric-0");
+    wait_lines(&mut rt);
     assert_eq!(rt.state.lyrics.lines(), original);
     assert_eq!(rt.state.lyrics.choice().pick, None);
 }
@@ -328,7 +344,7 @@ fn disabling_lyrics_closes_the_view_and_blocks_buttons_and_shortcuts() {
     rt.frame(0.);
     assert!(rt.find("queue-tab-lyrics").is_some());
     assert!(rt.find("bar-lyrics").is_some());
-    rt.click("now-lyrics");
+    rt.click("bar-lyrics");
     assert_eq!(rt.state.page, Page::Lyrics);
     assert!(rt.state.lyrics.request.is_some());
     rt.update(|s, _| change(s, Change::Lyrics(false)));
@@ -336,9 +352,22 @@ fn disabling_lyrics_closes_the_view_and_blocks_buttons_and_shortcuts() {
     rt.frame(0.5);
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert!(rt.find("queue-tab-up-next").is_some());
-    for key in ["queue-tab-lyrics", "now-lyrics"] {
+    // The menu stays for what the page can do with the song.
+    rt.click("lyrics-menu");
+    rt.frame(0.5);
+    assert!(rt.find("now-menu").is_some());
+    for key in [
+        "queue-tab-lyrics",
+        "lyrics-immersive",
+        "lyrics-translation-toggle",
+        "lyrics-look-both",
+        "lyrics-choose",
+        "lyrics-copy",
+    ] {
         assert!(rt.find(key).is_none(), "{key} is still available");
     }
+    rt.click("lyrics-menu");
+    rt.frame(0.5);
     // It keeps its place in the bar, and says why it does nothing.
     rt.click("bar-lyrics");
     assert_eq!(rt.state.page, Page::NowPlaying);
@@ -492,6 +521,7 @@ fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
     let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
     rt.frame(0.);
     rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
     rt.click("lyrics-tap");
     assert!(rt.find("lyrics-tap-done").is_some());
     let heard = rt.state.position_ms;
@@ -511,37 +541,32 @@ fn enter_taps_the_next_sung_line_and_escape_finishes_before_leaving_lyrics() {
     assert_eq!(rt.state.lyrics.active(heard), Some(2));
     assert_eq!(rt.state.lyrics.choice().nudge_ms, heard as i32 - 5000);
     assert!(rt.state.lyrics.choice().tapped);
-    assert!(rt.find("lyrics-timing-note").is_some());
     rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
     rt.click("lyrics-reset");
     assert_eq!(rt.state.lyrics.choice(), LyricsChoice::default());
     rt.click("lyrics-tap");
-    assert!(rt.find("lyrics-timing-note").is_none());
     rt.click("lyrics-immersive");
-    rt.click("lyrics-regular");
     assert!(immersive(&rt.state) && rt.state.lyrics.taps.is_some());
-    rt.click("lyrics-immersive");
-    rt.click("lyrics-exit");
-    assert!(!immersive(&rt.state));
-    assert!(rt.state.lyrics.taps.is_none());
+    rt.click("lyrics-tap-done");
+    assert!(immersive(&rt.state) && rt.state.lyrics.taps.is_none());
 }
 
 #[test]
-fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
+fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     let _scope = HeadlessScopeGuard::enter();
     let mut s = crate::probe::start("still-lyrics", true).unwrap();
     s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
-    s.settings.nowplaying_side_open = true;
     let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
     rt.frame(0.);
-    wait_for(&mut rt, "lyric-0");
-    let cover = |rt: &Runtime<State>| rt.presented("now-artwork").unwrap().0;
+    wait_lines(&mut rt);
+    arrive(&mut rt);
+    let cover = |rt: &Runtime<State>| rt.presented("now-cover").unwrap().0;
     let small = cover(&rt);
-    assert!(rt.find("queue-tab-lyrics").is_none());
 
     rt.update(|s, _| install(s, Arc::new(Sheet::default()), true));
     rt.frame(0.);
-    rt.frame(0.15);
+    rt.frame(0.05);
     let half = cover(&rt);
     arrive(&mut rt);
     let large = cover(&rt);
@@ -549,28 +574,14 @@ fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
         small[2] < half[2] && half[2] < large[2],
         "{small:?} {half:?} {large:?}"
     );
-    assert_eq!(pill_label(&rt.state), "No lyrics");
-    assert!(rt.find("lyrics-page").is_none() && rt.find("lyrics-note").is_none());
-    assert!(rt.find("queue-tab-lyrics").is_some());
-
-    rt.click("now-lyrics");
-    rt.frame(0.);
-    rt.frame(3.9);
-    assert!(rt.find("lyrics-note").is_some());
-    assert_eq!(cover(&rt), large);
-    assert_eq!(destination(&rt.state), Page::Lyrics);
-    rt.frame(0.3);
-    rt.frame(0.2);
-    assert!(rt.find("lyrics-note").is_none());
+    assert!(rt.find("now-none").is_some() && rt.find("now-line").is_none());
 
     rt.update(|s, _| install(s, Arc::new(Sheet::failed()), true));
     rt.frame(0.);
-    assert_eq!(pill_label(&rt.state), "Retry lyrics");
-    rt.click("now-lyrics");
-    wait_for(&mut rt, "lyric-0");
+    rt.click("bar-lyrics");
+    wait_lines(&mut rt);
     arrive(&mut rt);
     assert_eq!(cover(&rt), small);
-    assert!(rt.find("lyrics-note").is_none());
 
     rt.click("bar-cover");
     arrive(&mut rt);
@@ -584,15 +595,19 @@ fn the_cover_glides_back_on_a_miss_and_only_a_press_explains_why() {
     rt.click("bar-cover");
     arrive(&mut rt);
     assert!(showing(&rt.state), "returning forgot the session choice");
-    press(
-        &mut rt,
-        KeyEvent {
-            key: Key::Command('l'),
-            mods: Mods::CMD,
-        },
-    );
+    let shortcut = KeyEvent {
+        key: Key::Command('l'),
+        mods: Mods::CMD,
+    };
+    press(&mut rt, shortcut);
     arrive(&mut rt);
     assert_eq!(rt.state.page, Page::NowPlaying);
     assert_eq!(cover(&rt), large);
-    assert!(rt.state.lyrics.request.is_none());
+    let left = rt.elements();
+    let left = left.iter().filter_map(|e| e.key.as_deref());
+    let left: Vec<_> = left.filter(|k| k.starts_with("lyrics-page")).collect();
+    assert!(left.is_empty(), "words over the cover: {left:?}");
+    // The line that is sung brings the words back.
+    rt.click("now-line");
+    assert_eq!(rt.state.page, Page::Lyrics);
 }

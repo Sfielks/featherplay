@@ -1,5 +1,5 @@
-//! The song on the whole window: the cover or the lyrics, with Up next as a
-//! card beside them, or as a sheet in a narrow window. `scene` decides when
+//! Up next beside the page and beside the song on the whole window: docked, as
+//! a card, or as a sheet in a narrow window. `scene` decides when
 //! each is there and how far on its way. With both open the docked Up next and
 //! the card are one panel, whose background changes shape. The list in it only
 //! changes size where the change begins.
@@ -7,85 +7,15 @@
 use rune::shape::rounded_rect_points;
 use rune::{Color, Cx, El, LineCap, Tx, canvas_live, col, el};
 
-use crate::scene::{At, Frame, PANEL, Song, seen};
+use crate::scene::{At, Frame, PANEL, seen, smooth};
 use crate::ui::motion::Motion;
 use crate::ui::size::FADE;
-use crate::{State, chrome, controls, queue};
+use crate::{State, chrome, queue};
 
 const INSET: f32 = 10.;
 const SHEET_TOP: f32 = 72.;
 /// The corners of Up next as a card.
 const RADIUS: f32 = 20.;
-
-/// Its light, its header and the cover or the lyrics.
-pub(crate) fn song(
-    s: &State,
-    cx: &mut Cx<State>,
-    f: &Frame,
-    (header, note): (El, Option<El>),
-) -> Song {
-    let (w, h) = cx.window_size();
-    let own_bar = !s.settings.system_title_bar;
-    let foot = f.layout.class.foot();
-    let (cover_x, cover_y) = controls::cover_middle((w, h));
-    let end = w - PANEL * f.end().card;
-    let mut field = col()
-        .key("now-light")
-        .absolute(0., 0.)
-        .size(w, h)
-        .fill(s.theme.bg);
-    if !s.theme.high_contrast {
-        if let Some(cover) = crate::art::current_field(s) {
-            field = field.clip_rounded(0.).child(cover.background(w, h));
-            if s.theme.themed {
-                field = field.child(
-                    el().absolute(0., 0.)
-                        .size(w, h)
-                        .fill(s.theme.bg.alpha(0.45)),
-                );
-            }
-        } else if let Some(rgb) = crate::art::accent(s) {
-            let glow = s
-                .theme
-                .bg
-                .mix(Color::srgb(rgb), if s.theme.dark { 0.23 } else { 0.16 });
-            field = field.gradient(s.theme.bg, glow);
-        }
-    }
-    // The light only opens. What stands in it grows too, pivoting on the
-    // centre of the bar's cover.
-    let from = 0.04;
-    #[cfg(all(test, feature = "probe"))]
-    let from = crate::probe::glass::travel().unwrap_or(from);
-    let stage = col()
-        .key("now-stage")
-        .absolute(0., 0.)
-        .size(w, h)
-        .origin(cover_x / w, cover_y / h)
-        .live_scale(&f.follow(move |at| 1. - from * (1. - at.rise)))
-        .child(el().h(chrome::HEIGHT))
-        .child(
-            col()
-                .w(end)
-                .grow(1.)
-                .min_h(0.)
-                .pt(if own_bar { 16. } else { 24. })
-                .pb(24.)
-                .child(controls::now_playing(
-                    s,
-                    cx,
-                    f,
-                    h - foot - (if own_bar { 64. } else { 72. }) - 24.,
-                )),
-        )
-        .child(el().h(foot))
-        .children(note);
-    Song {
-        light: field,
-        head: Some(header.absolute(0., 0.)),
-        room: stage,
-    }
-}
 
 /// What Up next stands on beside the page or the song.
 #[derive(Clone, Copy, PartialEq)]
@@ -125,12 +55,12 @@ pub(crate) fn panels(
     });
     let stays = f.leads();
     let card = (f.song_shown() && there(card)).then(|| {
-        // It sets off about 40 ms behind the cover.
-        let arrival = |at: &At| ((at.rise - 0.2) / 0.8).max(0.);
+        // It comes once the light is there.
+        let arrival = |at: &At| smooth((at.rise - 0.6) / 0.35);
         let away = move |at: &At| PANEL * (1. - at.card) + 24. * (1. - arrival(at));
         panel(s, cx, f, Panel::Card, away, transparent)
             .key("queue-card")
-            .live_opacity(&f.follow(move |at| seen(arrival(at), stays)))
+            .live_opacity(&f.follow(move |at| seen(arrival(at) * at.veil, stays)))
     });
     (dock, card)
 }
@@ -325,7 +255,7 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
         }
         let mut moved = 0;
         let mut resized = 0;
-        for i in 1..=120 {
+        for i in 1..=150 {
             rt.frame(1. / 240.);
             let row = rt.presented("upcoming-0").unwrap().0;
             if previous[0] != row[0] || previous[1] != row[1] {
@@ -338,25 +268,14 @@ fn up_next_morphs_in_place_and_escape_recedes_to_the_bar() {
             let ([x, _, _, _], _) = rt.presented("queue-panel").unwrap();
             assert!((x - 1200.).abs() < 0.1);
             if i == 6 {
-                let stage = rt
-                    .elements()
-                    .into_iter()
-                    .find(|e| e.key.as_deref() == Some("now-stage"))
-                    .unwrap();
                 assert!(
                     rt.find("home").is_some(),
                     "rail must outlive the start of the fade"
                 );
-                assert!(stage.scale > 0.96 && stage.scale < 1.);
-                let elements = rt.elements();
-                let light = elements
-                    .iter()
-                    .find(|e| e.key.as_deref() == Some("now-rise"))
-                    .unwrap()
-                    .rect;
-                assert!(light[1] > 0. && light[1] < 1000.);
+                let out = rt.state.scene.rise().value();
+                assert!(out > 0. && out < 1.);
             }
-            if !entering && i > 117 {
+            if !entering && i > 147 {
                 assert!(rt.find("now-stage").is_none());
             }
         }

@@ -31,7 +31,15 @@ pub(super) const PAGES: [Page; 12] = [
 ];
 
 /// Moved by `scene` on its own clock, and gone when that stops.
-const STAGE: [&str; 3] = ["now-field", "queue-panel", "queue-card"];
+const STAGE: [&str; 7] = [
+    "now-field",
+    "now-flight",
+    "bar-page",
+    "bar-cover",
+    "bar-arrow",
+    "queue-panel",
+    "queue-card",
+];
 
 const FRAME: f64 = 1. / 60.;
 /// The most a change may take, in frames.
@@ -182,7 +190,7 @@ pub(super) fn frames_to_rest(rt: &mut Runtime<State>, what: &str, timer: bool) -
 /// Lyrics and Now Playing share a history entry, so Back never joins them.
 fn switch(rt: &mut Runtime<State>, input: Input, between_stages: bool) {
     let target = match (between_stages, rt.state.page.is_stage()) {
-        (true, _) => "now-lyrics",
+        (true, _) => "bar-lyrics",
         (false, true) => "song-back",
         (false, false) => "back",
     };
@@ -365,6 +373,13 @@ pub(super) struct Popup {
 
 impl Popup {
     pub(super) fn press(rt: &mut Runtime<State>, key: &str, secondary: bool) {
+        // No button that is always there asks for one.
+        if key == "notice" {
+            return rt.update(|s, tx| {
+                tx.animated();
+                s.notice("Saved");
+            });
+        }
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
         rt.pointer_move(x, y);
         if secondary {
@@ -512,11 +527,11 @@ popups! {
     more_shortcuts "home" "home-shortcuts-more" false None, "home-more-menu" "menu";
     shortcut_menu "home" "home-shortcut-0" true None, "home-shortcut-actions" "menu";
     sidebar_menu "home" "liked-songs" true None, "sidebar-menu" "menu";
-    immersive_menu "still-lyrics" "lyrics-immersive" false None, "lyrics-modes" "menu";
+    lyrics_menu "still-lyrics" "lyrics-menu" false None, "lyrics-settings" "pop";
     album_dialog "album" "album-tools" false None, "dialog-layer" "dialog";
     song_menu "album" "browse-track-0-0" true None, "dialog-layer" "dialog";
-    song_menu_button "still-now-playing" "now-menu" false None, "dialog-layer" "dialog";
-    notice "still-now-playing" "now-dislike" false Some("dismiss-notice"), "notice" "note";
+    song_menu_bar "still-now-playing" "bar-current" true None, "dialog-layer" "dialog";
+    notice "still-now-playing" "notice" false Some("dismiss-notice"), "notice" "note";
     selection_bar "playlist" "playlist-pick-0" false Some("picked-clear"), "selection-holder" "selection";
 }
 

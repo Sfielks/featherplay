@@ -3,6 +3,7 @@
 //! Rune shades a text gradient into a picture of every letter, anew for every
 //! change. So the row is drawn in both inks and only clips move over it, one of
 //! them with a soft edge: nothing is shaped, laid out or rasterized per frame.
+//! The halo is the same row once more, blurred: Rune keeps every blurred letter.
 use std::cell::Cell;
 
 use rune::{Color, El, Live, TextStyle, el, text};
@@ -16,10 +17,20 @@ const SOFT: f32 = 0.32;
 const WHOLE: f64 = 140.;
 const WORD: f64 = 160.;
 const REDUCED: f64 = 180.;
-/// A note held this long gets a pool of light.
+/// A note held this long brightens the halo.
 const HELD: f64 = 800.;
 const GROWS: f64 = 1400.;
 const LEAVES: f64 = 500.;
+/// How far the halo is blurred, in em: a near glow that keeps the letters'
+/// shape, and a wide one that has none.
+const HALO: [f32; 2] = [0.22, 0.95];
+/// It ends softly where the voice is, from this far behind to this far ahead,
+/// and has this much room around the row.
+const PAST: [f32; 2] = [-1.2, 0.8];
+const ROOM: f32 = 1.5;
+/// How strong it is, and how much of that is left while the song is paused.
+const GLOW: f32 = 0.72;
+pub(super) const PAUSED: f32 = 0.55;
 
 struct Edge {
     /// From the side the row is read from.
@@ -32,13 +43,13 @@ struct Edge {
 /// The light in one row. Distances count from the side it is read from.
 pub(super) struct Run {
     pub line: usize,
-    pub block: usize,
     pub row: usize,
-    done: Cell<bool>,
+    /// None in a line without timed words, which is lit as a whole.
     edges: Vec<Edge>,
-    soft: f32,
+    em: f32,
     width: f32,
     from_right: bool,
+    done: Cell<bool>,
     /// The share of the row that is lit, up to where the soft edge begins.
     lit: Live<f32>,
     /// The end of the soft edge, and of the part it is in.
@@ -46,29 +57,21 @@ pub(super) struct Run {
     stop: Live<f32>,
     rest: Live<f32>,
     alpha: Live<f32>,
-}
-
-pub(super) struct Pool {
-    pub line: usize,
-    /// In the block.
-    rect: [f32; 4],
-    start: f64,
-    end: f64,
-    alpha: Live<f32>,
+    reach: Live<f32>,
+    glow: Live<f32>,
 }
 
 /// The light for one line that is sung, row by row. `base` holds the clip of
 /// each row's own ink.
 pub(super) fn light(
-    (line, block): (usize, usize),
+    line: usize,
     verse: &Verse,
     rows: &Rows,
-    width: f32,
     style: TextStyle,
     base: &[Live<f32>],
     from_right: bool,
-) -> (Vec<Run>, Vec<Pool>) {
-    let (mut runs, mut pools) = (Vec::new(), Vec::new());
+) -> Vec<Run> {
+    let mut runs = Vec::new();
     for (n, range) in rows.list.iter().enumerate() {
         let source = &verse.words.text[range.clone()];
         let long = rune::text::advance(source, style);
@@ -96,85 +99,89 @@ pub(super) fn light(
             let at = |byte: usize| {
                 part.start + (part.end - part.start) * (byte - part.bytes.start) as f64 / count
             };
-            let edge = Edge {
+            edges.push(Edge {
                 left: from.max(0.),
                 right: to.max(from),
                 start: at(a),
                 end: at(b),
-            };
-            if edge.end - edge.start >= HELD {
-                let em = rows.size;
-                let wide = edge.right - edge.left + em * 3.;
-                let left = edge.left - em * 1.5;
-                let middle = rows.y + rows.height * (n as f32 + 0.5);
-                let x = if from_right {
-                    width - left - wide
-                } else {
-                    left
-                };
-                pools.push(Pool {
-                    line,
-                    rect: [x, middle - em * 1.6, wide, em * 3.2],
-                    start: edge.start,
-                    end: edge.end,
-                    alpha: Live::new(0.),
-                });
-            }
-            edges.push(edge);
+            });
         }
-        if edges.is_empty() {
+        if edges.is_empty() && !verse.parts.is_empty() {
             continue;
         }
         runs.push(Run {
             line,
-            block,
             row: n,
-            done: Cell::new(false),
+            done: Cell::new(edges.is_empty()),
             edges,
-            soft: SOFT * rows.size,
-            width,
+            em: rows.size,
+            width: rows.wide[n],
             from_right,
             lit: Live::new(0.),
             front: Live::new(0.),
             stop: Live::new(0.),
             rest: base[n].clone(),
             alpha: Live::new(0.),
+            reach: Live::new(1.),
+            glow: Live::new(0.),
         });
     }
-    (runs, pools)
+    runs
 }
 
 impl Run {
-    /// Draw the row at `now`. Whether it changes on the next frame.
-    pub fn step(&self, now: f64, reduced: bool, ink: &Live<Color>, inks: [Color; 2]) -> bool {
-        let [ahead, sung] = inks;
+    /// Whether the row has been sung to its end.
+    pub fn done(&self) -> bool {
+        self.done.get()
+    }
+
+    /// Draw the row at `now`. Whether it changes on the next frame, and whether
+    /// its own ink has to.
+    pub fn step(&self, now: f64, reduced: bool) -> (bool, bool) {
         let done = self.edges.iter().all(|e| e.end <= now);
-        // Only then: its own ink may still be on its way from the line before.
-        if self.done.replace(done) != done {
-            ink.snap(if done { sung } else { ahead });
-        }
+        let turned = self.done.replace(done) != done;
         if done || now < self.edges[0].start {
             self.draw(0., 0., 0., 0.);
-            return false;
+            self.reach.set(1.);
+            return (false, turned);
         }
         let on = self.edges.iter().rposition(|e| e.start <= now).unwrap_or(0);
         let e = &self.edges[on];
         let long = e.end - e.start;
+        let soft = SOFT * self.em;
+        let k = ((now - e.start) / long.max(1.)).clamp(0., 1.) as f32;
+        let front = e.left + (e.right - e.left + soft) * k;
+        let reach = (front + (ROOM + PAST[1]) * self.em) / self.halo_width();
+        self.reach.set(reach.min(1.));
         if reduced || long < WHOLE {
             let over = if reduced { REDUCED } else { WORD.min(long) };
             let k = ((now - e.start) / over.max(1.)).clamp(0., 1.);
-            self.draw(e.left, e.right, e.right + self.soft, k as f32);
-            return k < 1.;
+            self.draw(e.left, e.right, e.right + soft, k as f32);
+            return (k < 1., turned);
         }
-        let k = ((now - e.start) / long).clamp(0., 1.) as f32;
-        let front = e.left + (e.right - e.left + self.soft) * k;
-        self.draw((front - self.soft).max(e.left), e.right, front, 1.);
-        now < e.end
+        self.draw((front - soft).max(e.left), e.right, front, 1.);
+        (now < e.end, turned)
     }
 
-    /// The row was painted in another ink.
-    pub fn forget(&self) {
-        self.done.set(false);
+    /// How bright the halo is while a note is held, from 0 to 1.
+    pub fn held(&self, now: f64) -> f32 {
+        let held = |e: &Edge| {
+            if e.end - e.start < HELD || now < e.start || now >= e.end + LEAVES {
+                return 0.;
+            }
+            let up = ((now - e.start) / GROWS.min(e.end - e.start)).clamp(0., 1.);
+            let gone = 1. - ((now - e.end) / LEAVES).clamp(0., 1.);
+            up * up * (3. - 2. * up) * gone * gone
+        };
+        self.edges.iter().map(held).fold(0., f64::max) as f32
+    }
+
+    /// `share` is how much the line is the one that is sung.
+    pub fn shine(&self, now: f64, held: f32, share: f32) {
+        // It comes up with the first word instead of with the line.
+        let start = self.edges.first().map_or(1., |e| (now - e.start) / WORD);
+        let start = start.clamp(0., 1.) as f32;
+        self.glow.set((GLOW + (1. - GLOW) * held) * share * start);
     }
 
     /// When the next part begins.
@@ -184,17 +191,59 @@ impl Run {
     }
 
     fn draw(&self, lit: f32, stop: f32, front: f32, alpha: f32) {
-        let whole = self.width + self.soft;
+        let soft = SOFT * self.em;
+        let whole = self.width + soft;
         self.lit.set(lit / whole);
         self.rest.set(1. - lit / whole);
         self.stop.set(stop / whole);
-        self.front.set((front + self.soft) / (whole + self.soft));
+        self.front.set((front + soft) / (whole + soft));
         self.alpha.set(alpha);
+    }
+
+    fn halo_width(&self) -> f32 {
+        self.width + (ROOM + PAST[1].max(ROOM) + SOFT) * self.em
+    }
+
+    /// The light behind the letters.
+    pub fn halo(&self, letters: El, height: f32, inks: [Color; 2]) -> El {
+        let em = self.em;
+        let room = ROOM * em;
+        let side = f32::from(self.from_right);
+        let wide = self.halo_width();
+        let fade = (PAST[1] - PAST[0]) * em;
+        let [left, right] = if self.from_right {
+            [fade, 0.]
+        } else {
+            [0., fade]
+        };
+        let x = if self.from_right {
+            self.width + room - wide
+        } else {
+            -room
+        };
+        let at = if self.from_right {
+            wide - room - self.width
+        } else {
+            room
+        };
+
+        el().absolute(x, -room)
+            .size(wide, height + 2. * room)
+            .inert()
+            .a11y_hidden()
+            .clip_fade_x_edges(left, right)
+            .origin(side, 0.5)
+            .live_w_frac(&self.reach)
+            .live_opacity(&self.glow)
+            .children(
+                [1, 0].map(|n| soft(letters.clone(), HALO[n] * em, inks[n]).absolute(at, room)),
+            )
     }
 
     /// The row in the ink of the voice, over the row in its own.
     pub fn view(&self, words: El, height: f32, sung: Color) -> El {
-        let (soft, whole) = (self.soft, self.width + self.soft);
+        let soft = SOFT * self.em;
+        let whole = self.width + soft;
         let side = f32::from(self.from_right);
         let left = -soft * side;
         let words = words.color(sung);
@@ -252,6 +301,14 @@ pub(super) fn own(
         .child(words.absolute(soft * side, 0.))
 }
 
+/// Letters out of focus, by twice the sigma of the blur. Each letter is
+/// blurred once for a strength and kept.
+pub(super) fn soft(letters: El, blur: f32, ink: Color) -> El {
+    letters
+        .color(Color::TRANSPARENT)
+        .text_shadow(0., 0., blur, ink)
+}
+
 pub(super) fn row(
     value: &str,
     style: TextStyle,
@@ -266,38 +323,5 @@ pub(super) fn row(
         row.dir(rune::Direction::Rtl)
     } else {
         row
-    }
-}
-
-impl Pool {
-    pub fn step(&self, now: f64) -> bool {
-        let grown = ((now - self.start) / GROWS.min(self.end - self.start)).clamp(0., 1.);
-        let gone = 1. - ((now - self.end) / LEAVES).clamp(0., 1.);
-        let k = grown * grown * (3. - 2. * grown) * gone * gone;
-        self.alpha.set(k as f32);
-        now >= self.start && now < self.end + LEAVES
-    }
-
-    pub fn next(&self, now: f64) -> Option<f64> {
-        (self.start > now).then_some(self.start)
-    }
-
-    pub fn view(&self, dark: bool) -> El {
-        let [x, y, w, h] = self.rect;
-        let stops: &[(f32, u32)] = if dark {
-            &[(0., 0x24), (0.25, 0x1b), (0.55, 0x0d), (0.8, 0x04), (1., 0)]
-        } else {
-            &[(0., 0xd9), (0.5, 0x80), (1., 0)]
-        };
-        let stops: Vec<_> = stops
-            .iter()
-            .map(|&(at, a)| (at, Color::srgba(0xffffff00 | a)))
-            .collect();
-        el().absolute(x, y)
-            .size(w, h)
-            .inert()
-            .a11y_hidden()
-            .radial_gradient([0.5, 0.5], [w / 2., h / 2.], stops)
-            .live_opacity(&self.alpha)
     }
 }

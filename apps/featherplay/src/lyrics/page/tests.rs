@@ -200,13 +200,60 @@ fn top(rt: &Runtime<Preview>, line: usize) -> f32 {
     set.layout.blocks[block].y - set.y as f32
 }
 
+/// Whether the middle of a line stands where it is read.
+fn held(rt: &Runtime<Preview>, line: usize) -> bool {
+    let set = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+    let block = &set.layout.blocks[set.layout.find(Kind::Line(line)).unwrap()];
+    let place = rt.state.place();
+    (top(rt, line) + block.h / 2. - place.h * place.hold).abs() < 1.
+}
+
+#[test]
+fn the_words_start_and_end_level_with_the_cover() {
+    let _scope = HeadlessScopeGuard::enter();
+    for size in [[1100., 760.], [480., 760.]] {
+        let at = |ms: u32| {
+            let name = format!("blue-both-{ms}-paused");
+            let mut rt = runtime(state(&name, true, size).unwrap());
+            run(&mut rt, 0.1);
+            rt
+        };
+        // The top of a line's first row, and the bottom of its last.
+        let text = |rt: &Runtime<Preview>, line: usize| {
+            let set = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+            let words = &set.layout.blocks[set.layout.find(Kind::Line(line)).unwrap()].words;
+            let from = top(rt, line) + words.y;
+            [from, from + words.height * words.list.len() as f32]
+        };
+        let rt = at(0);
+        let (h, [_, y, side]) = (rt.state.place().h, rt.state.measures().cover);
+        let [first, _] = text(&rt, 0);
+        let [_, last] = text(&at(112_000), 10);
+        if size[0] > 800. {
+            assert!((first - y).abs() < 1., "{first}, the cover at {y}");
+            assert!(
+                (last - y - side).abs() < 1.,
+                "{last}, it ends at {}",
+                y + side
+            );
+        } else {
+            // Under the cover: at the top of the column, below the dots.
+            assert!((52. ..60.).contains(&first), "{first}");
+            assert!((last - h + 92.).abs() < 1., "{last} of {h}");
+        }
+        // The light walks down to where it is read, and only then they move.
+        assert_eq!(text(&at(25_000), 0)[0], first, "{size:?}");
+        assert!(held(&at(43_500), 4), "{size:?}");
+    }
+}
+
 #[test]
 fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
     let _scope = HeadlessScopeGuard::enter();
     for name in [
-        "blue-beside-38000-paused",
-        "blue-beside-38000-plain",
-        "missing-beside-0",
+        "blue-both-38000-paused",
+        "blue-both-38000-plain",
+        "missing-both-0",
     ] {
         let mut rt = open(name);
         run(&mut rt, 1.);
@@ -214,7 +261,7 @@ fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
     }
 
     // In the middle of a line: frames, but no new view.
-    let mut rt = open("blue-beside-35000");
+    let mut rt = open("blue-both-35000");
     run(&mut rt, 0.5);
     let commits = rt.stats.commits;
     run(&mut rt, 1.);
@@ -229,11 +276,10 @@ fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
     rt.state.seen = true;
     rt.update(|_, _| {});
     rt.frame(0.);
-    let height = rt.state.place().h;
-    assert!((top(&rt, 3) - height * place::HOLD).abs() < 1.);
+    assert!(held(&rt, 3));
 
     // Between two lines one timer waits, for the page to set off.
-    let mut rt = open("blue-beside-40500");
+    let mut rt = open("blue-both-40500");
     run(&mut rt, 1.);
     let polls = rt.state.polls;
     let clock = 41_500.;
@@ -249,7 +295,7 @@ fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
 #[test]
 fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     let _scope = HeadlessScopeGuard::enter();
-    let mut rt = open("blue-beside-36000");
+    let mut rt = open("blue-both-36000");
     run(&mut rt, 0.2);
     let id = rt
         .state
@@ -265,11 +311,12 @@ fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     // The arrows let the page go and take the focus along.
     rt.update(move |_, tx| tx.focus_when_shown(key(id, Kind::Line(3)), true));
     rt.frame(0.);
-    for _ in 0..5 {
+    for _ in 0..8 {
         rt.key(KeyEvent::from(Key::Down));
         rt.frame(1. / 60.);
     }
     assert!(!rt.state.page.follows());
+    run(&mut rt, 0.3);
     assert!(rt.find(&line(8)).is_some() && rt.find("lyrics-page-back").is_some());
     let away = top(&rt, 3);
     run(&mut rt, 7.5);
@@ -283,13 +330,49 @@ fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     run(&mut rt, 1.);
     assert!(rt.state.page.follows());
     assert!(rt.state.now(rt.clock()) >= 82_770.);
-    let height = rt.state.place().h;
-    assert!((top(&rt, 8) - height * place::HOLD).abs() < 1.);
+    assert!(held(&rt, 8));
     assert!(rt.find("lyrics-page-back").is_none());
 
-    // Another song takes over at its own place, with nothing left of the first.
-    rt.state.page.show(body("harbour", false));
+    // The way back turns round halfway from what is seen of it.
+    let back = |rt: &Runtime<Preview>| {
+        let all = rt.elements();
+        let button = all
+            .iter()
+            .find(|e| e.key.as_deref() == Some("lyrics-page-back"));
+        button.map_or(0., |e| e.opacity)
+    };
+    rt.update(move |_, tx| tx.focus_when_shown(key(id, Kind::Line(8)), true));
+    rt.frame(0.);
+    rt.key(KeyEvent::from(Key::Home));
+    rt.frame(1. / 60.);
+    let mut was = back(&rt);
+    for _ in 0..60 {
+        if was >= 0.4 {
+            break;
+        }
+        rt.frame(1. / 60.);
+        was = back(&rt);
+    }
+    assert!((0.4..1.).contains(&was), "{was}");
+    rt.state.page.follow();
     rt.update(|_, _| {});
+    let mut most = 0_f32;
+    for _ in 0..30 {
+        rt.frame(1. / 60.);
+        most = most.max((back(&rt) - was).abs());
+        was = back(&rt);
+    }
+    assert!(was == 0. && most < 0.4, "{was}, by steps of {most}");
+
+    // Another song takes over at its own place, with nothing left of the first.
+    // One that is skipped before it is seen leaves the first one's words to go.
+    for name in ["moss", "harbour"] {
+        rt.state.page.show(body(name, false));
+        rt.update(|_, _| {});
+        run(&mut rt, 0.017);
+        let leaving = rt.state.page.leaving.as_ref().unwrap();
+        assert_eq!(leaving.sets.last().unwrap().id, id, "{name}");
+    }
     run(&mut rt, 0.5);
     assert!(rt.find(&line(8)).is_none() && rt.state.page.leaving.is_none());
 }

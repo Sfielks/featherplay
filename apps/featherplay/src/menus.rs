@@ -553,6 +553,9 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             ("Ctrl+S", s.tr("Shuffle")),
             ("Ctrl+R", s.tr("Repeat")),
             ("Ctrl+L", s.tr("Lyrics")),
+            ("F", s.tr("Now playing")),
+            ("W", s.tr("Words alone")),
+            ("T", s.tr("Translate")),
             ("Ctrl+Shift+L", s.tr("Desktop lyrics")),
             ("Ctrl+= / -", s.tr("Lyrics text size")),
             ("Ctrl+Shift+= / -", s.tr("Zoom in or out")),
@@ -567,7 +570,7 @@ pub(crate) fn panel(s: &State, width: f32) -> Option<El> {
             ("Ctrl+Q", s.tr("Quit")),
             ("Ctrl+/", s.tr("Keyboard shortcuts")),
         ] {
-            if (matches!(binding, "Ctrl+L" | "Ctrl+= / -") && !s.settings.lyrics)
+            if (matches!(binding, "Ctrl+L" | "W" | "T" | "Ctrl+= / -") && !s.settings.lyrics)
                 || (binding == "Ctrl+Shift+L" && !crate::lyrics::desktop_offered(s))
             {
                 continue;

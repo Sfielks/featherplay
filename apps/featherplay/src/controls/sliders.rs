@@ -626,7 +626,8 @@ mod tests {
         let pos = s.position_ms;
         // Room for the capsule above the bar.
         let size = (1100., 304.);
-        let mut spec = AppSpec::without_init("test", size, crate::controls::bar);
+        let mut spec =
+            AppSpec::without_init("test", size, |s, cx| crate::controls::bar(s, cx, None));
         spec.poll = Some(|s, _, tx| {
             let dirty = crate::wheel::poll(s, tx) | poll_hint(s, tx) | volume::poll(s, tx);
             s.controls.followers.at(&s.controls.moves());

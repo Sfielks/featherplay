@@ -20,7 +20,7 @@ use std::time::Duration;
 use rune::live::LiveValue;
 use rune::{Cx, El, Live, LiveShape, Shape, Tx, col};
 
-use crate::ui::motion::{Followers, Motion, Tick};
+use crate::ui::motion::{Followers, Motion, Tick, speed};
 use crate::ui::size::Class;
 use crate::{Page, State, home, lyrics, preferences};
 
@@ -267,7 +267,35 @@ impl Scene {
     }
 
     pub(crate) fn holds_lyrics(&self) -> bool {
-        self.slides.get().words.value() > 0.
+        self.slides.get().hold_lyrics()
+    }
+
+    /// Whether the song has set out for the whole window, or is still there.
+    pub(crate) fn song_there(&self) -> bool {
+        self.place != Place::Bar || self.slides.get().rise.value() > 0.
+    }
+
+    /// The same for its words, and for Up next beside them.
+    pub(crate) fn words(&self) -> Motion {
+        self.slides.get().words
+    }
+
+    pub(crate) fn card(&self) -> Motion {
+        self.slides.get().card
+    }
+
+    pub(crate) fn rise(&self) -> Motion {
+        self.slides.get().rise
+    }
+
+    pub(crate) fn alone(&self) -> Motion {
+        self.slides.get().alone
+    }
+
+    /// Whether the cover has left the bar, or is still on its way back.
+    pub(crate) fn cover_out(&self) -> bool {
+        let alone = self.slides.get().alone;
+        self.song_there() && !(alone.open() && !alone.moving())
     }
 
     pub(crate) fn close_sheet(&self) {
@@ -337,7 +365,7 @@ impl Spot {
 }
 
 /// One movement for each thing that moves on its own.
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct Slides {
     /// The song, up out of the bar.
     rise: Motion,
@@ -348,8 +376,13 @@ struct Slides {
     list: Motion,
     side: Motion,
     card: Motion,
+    /// The words have the page to themselves, and the cover is in the bar.
+    alone: Motion,
     sheet: Motion,
     shade: Motion,
+    /// How much of the song is seen. With reduced motion it dissolves where it
+    /// stands; otherwise this is always whole.
+    veil: Motion,
     /// The song has been beside the library since it rose. The library keeps
     /// clear of it until it is gone.
     clear: bool,
@@ -364,13 +397,48 @@ pub(crate) struct At {
     pub list: f32,
     pub side: f32,
     pub card: f32,
+    pub alone: f32,
     pub sheet: f32,
     pub shade: f32,
+    pub veil: f32,
+}
+
+impl At {
+    /// How far the cover is out of the bar.
+    pub(crate) fn out(&self) -> f32 {
+        self.rise * (1. - self.alone)
+    }
+}
+
+impl Default for Slides {
+    fn default() -> Self {
+        let plain = Motion::default();
+        let glide = Motion::paced(speed::REVEAL, speed::REVEAL);
+        Self {
+            rise: Motion::paced(speed::EXPAND, speed::REVEAL),
+            whole: plain,
+            words: glide,
+            list: plain,
+            side: plain,
+            card: plain,
+            alone: glide,
+            sheet: plain,
+            shade: plain,
+            veil: Motion::paced(speed::MARK, speed::MARK),
+            clear: false,
+        }
+    }
 }
 
 /// What a view depends on besides where things are: which way each movement
 /// goes, whether it has arrived, and whether the library keeps clear.
-type Marks = ([(bool, bool); 8], bool);
+type Marks = ([(bool, bool); 10], bool);
+
+/// From 0 to 1 without a corner at either end.
+pub(crate) fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 
 /// Rune sends no press to what cannot be seen. What has set out to stay takes
 /// them from its first frame.
@@ -379,10 +447,10 @@ pub(crate) fn seen(k: f32, stays: bool) -> f32 {
 }
 
 impl Slides {
-    fn all(self) -> [Motion; 8] {
+    fn all(self) -> [Motion; 10] {
         [
-            self.rise, self.whole, self.words, self.list, self.side, self.card, self.sheet,
-            self.shade,
+            self.rise, self.whole, self.words, self.list, self.side, self.card, self.alone,
+            self.sheet, self.shade, self.veil,
         ]
     }
 
@@ -397,6 +465,12 @@ impl Slides {
     /// The same once everything has come to rest.
     fn end(self) -> At {
         At::from(self.all().map(|m| f32::from(m.open())))
+    }
+
+    /// Whether the song is still seen with its words, or with the line that is
+    /// sung under its cover.
+    fn hold_lyrics(&self) -> bool {
+        self.words.value() > 0. || self.rise.value() > 0.
     }
 
     fn update(&mut self, s: &State, layout: Layout, tick: Tick, snap: bool) {
@@ -420,15 +494,31 @@ impl Slides {
             self.words.follow(words, tick, travel && !gone);
             self.list
                 .follow(s.scene.view == View::UpNext, tick, travel && !gone);
+            self.alone.follow(lyrics::karaoke(s), tick, travel && !gone);
         } else {
             // On its way down the song stays as it is, apart from what was
             // already moving, so opening it again finds it there.
-            for slide in [&mut self.whole, &mut self.words, &mut self.list] {
+            for slide in [
+                &mut self.whole,
+                &mut self.words,
+                &mut self.list,
+                &mut self.alone,
+            ] {
                 slide.follow(slide.open(), tick, travel);
             }
         }
+        let gone = !up && (self.rise.value() == 0. || self.veil.value() == 0.);
+        if !layout.reduced {
+            self.veil.jump(true);
+        } else if gone {
+            self.veil.jump(false);
+        } else {
+            self.veil.follow(up, tick, !snap);
+        }
+        // What dissolves keeps its place until nothing of it is left.
+        let rises = up || layout.reduced && !gone && self.veil.moving();
         for (slide, open) in [
-            (&mut self.rise, up),
+            (&mut self.rise, rises),
             (
                 &mut self.side,
                 docks && s.settings.queue_open && place != Place::Beside,
@@ -441,6 +531,7 @@ impl Slides {
         if !up && self.rise.value() == 0. {
             self.words.jump(false);
             self.list.jump(false);
+            self.alone.jump(false);
         }
         // Reduce Motion keeps the scrim's fade in.
         self.shade
@@ -453,8 +544,21 @@ impl Slides {
     }
 }
 
-impl From<[f32; 8]> for At {
-    fn from([rise, whole, words, list, side, card, sheet, shade]: [f32; 8]) -> Self {
+impl From<[f32; 10]> for At {
+    fn from(
+        [
+            rise,
+            whole,
+            words,
+            list,
+            side,
+            card,
+            alone,
+            sheet,
+            shade,
+            veil,
+        ]: [f32; 10],
+    ) -> Self {
         Self {
             rise,
             whole,
@@ -462,20 +566,12 @@ impl From<[f32; 8]> for At {
             list,
             side,
             card,
+            alone,
             sheet,
             shade,
+            veil,
         }
     }
-}
-
-/// The edge of the song's cover without its card and beside it.
-pub(crate) fn cover(width: f32, available: f32) -> [f32; 2] {
-    [
-        available
-            .min((width * 0.32).clamp(440., 560.))
-            .min(width - 48.),
-        available.min(440.).min(width - PANEL - 48.),
-    ]
 }
 
 /// What scrolls in the library's page.
@@ -502,10 +598,10 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     };
     let mut slides = s.scene.slides.get();
     let was = slides.at();
-    let held = slides.words.value() > 0.;
+    let held = slides.hold_lyrics();
     slides.update(s, layout, (&*tx).into(), false);
     s.scene.slides.set(slides);
-    if held && slides.words.value() == 0. {
+    if held && !slides.hold_lyrics() {
         lyrics::sync(s);
     }
     if slides.moving() {
@@ -621,6 +717,8 @@ pub(crate) struct Song {
     pub light: El,
     pub head: Option<El>,
     pub room: El,
+    /// The cover between the bar and its place, over all the rest.
+    pub flight: Option<El>,
 }
 
 /// The layers of one frame, as the screens hand them in.
@@ -669,10 +767,10 @@ impl Frame {
         if !before.is_some_and(|before| before.resembles(layout)) {
             // First paint, resize across a breakpoint or changed accessibility
             // setting. The new layout has no old edge to glide from.
-            let held = slides.words.value() > 0.;
+            let held = slides.hold_lyrics();
             slides.update(s, layout, Tick::NONE, true);
             s.scene.slides.set(slides);
-            if held && slides.words.value() == 0. {
+            if held && !slides.hold_lyrics() {
                 // The next poll no longer sees them end.
                 s.post().send(lyrics::sync);
             }
@@ -755,8 +853,17 @@ impl Frame {
         self.slides.rise
     }
 
+    /// Whether the song comes or goes where it stands.
+    pub(crate) fn dissolves(&self) -> bool {
+        self.slides.veil.moving()
+    }
+
     pub(crate) fn lyrics(&self) -> Motion {
         self.slides.words
+    }
+
+    pub(crate) fn alone(&self) -> Motion {
+        self.slides.alone
     }
 
     pub(crate) fn side(&self) -> Motion {
@@ -776,6 +883,7 @@ impl Frame {
     pub(crate) fn covered(&self) -> bool {
         !self.library
             && self.slides.rise.value() == 1.
+            && self.slides.veil.value() == 1.
             && (self.slides.whole.value() == 1. || self.layout.beside >= self.size.0)
     }
 
@@ -825,54 +933,27 @@ impl Frame {
             .child(view)
     }
 
-    /// The song's light opens from the window's foot, and what stands in it is
-    /// drawn only where the light already is: it comes out softly just under
-    /// the light's edge. Both are cut by boxes that follow the movement. The
-    /// way back takes presses from the first frame, so it is not cut: it comes
-    /// as the light gets there.
+    /// The song's light spreads as a circle that `song` paints. What stands in
+    /// it comes once the light is there. The way back takes presses from the
+    /// first frame.
     fn open(&self, song: Song) -> El {
-        /// How long what stands in the light takes to come out of its edge.
-        const SOFT: f32 = 70.;
         let (w, h) = self.size;
-        let layer = || col().absolute(0., 0.).size(w, h);
-        let mut light = layer().key("now-rise");
-        let (mut field, mut room, mut inner) = (layer().child(song.light), layer(), layer());
+        let mut all = col().absolute(0., 0.).size(w, h).key("now-field");
         let mut head = song.head;
-        let mut all = layer().key("now-field");
-        let rise = self.rise();
-        if rise.moving() || rise.value() < 1. {
+        if self.rise().moving() {
             let stays = self.leads();
-            let edge = move |at: &At| (1. - at.rise) * h;
-            // Where the soft part begins. At rest it ends over the window's
-            // top, so that nothing is cut.
-            let from = move |at: &At| edge(at) + (3. * edge(at)).min(80.) - SOFT;
-            let comes = self.follow(move |at| seen((5. * at.rise).min(1.), stays));
-            light = light
-                .clip_rounded(0.)
-                .live_rect(&self.follow(move |at| [0., edge(at), w, h - edge(at)]));
-            field = field.live_offset(&self.follow(move |at| [0., -edge(at)]));
-            let reach = crate::chrome::HEIGHT;
-            // It lies in a layer that comes by itself, and only both together
-            // say whether it can be seen.
-            let there = self.follow(move |at| {
-                let all = seen((5. * at.rise).min(1.), stays);
-                let there = seen((1. - edge(at) / reach).max(0.), stays);
-                (there / all.max(f32::MIN_POSITIVE)).min(1.)
-            });
+            let there = self.follow(move |at| seen(smooth((at.rise - 0.6) / 0.35), stays));
             head = head.map(|el| el.live_opacity(&there));
-            room = room
-                .clip_fade(0., SOFT, 0., 0.)
-                .live_rect(&self.follow(move |at| [0., from(at), w, (h - from(at)).max(0.)]));
-            all = all.live_opacity(&comes);
-            inner = inner.live_offset(&self.follow(move |at| [0., -from(at)]));
+        }
+        if self.slides.veil.moving() {
+            let stays = self.leads();
+            all = all.live_opacity(&self.follow(move |at| seen(at.veil, stays)));
         }
         if self.slides.whole.moving() {
             let left = w - self.layout.beside;
             all = all.live_offset(&self.follow(move |at| [left * (1. - at.whole), 0.]));
         }
-        all.child(light.child(field))
-            .children(head)
-            .child(room.child(inner.child(song.room)))
+        all.child(song.light).children(head).child(song.room)
     }
 
     /// The one place that orders the layers, and says which of them take input.
@@ -882,6 +963,8 @@ impl Frame {
         let library = self.library && !self.sheet;
         let song = self.place != Place::Bar && !self.sheet;
         let gate = |live: bool, el: El| if live { el } else { el.inert() };
+        let mut layers = layers;
+        let flight = layers.song.as_mut().and_then(|song| song.flight.take());
         root.child(gate(library, layers.library))
             .children(
                 layers
@@ -897,6 +980,7 @@ impl Frame {
             )
             .children(layers.sheet.map(|el| gate(self.sheet, watch(el, 3))))
             .children(layers.bar)
+            .children(flight.map(El::inert))
     }
 }
 

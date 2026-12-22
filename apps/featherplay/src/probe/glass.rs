@@ -25,7 +25,6 @@ const CONTROL: f32 = 4.;
 
 thread_local! {
     static FAULT: Cell<Fault> = const { Cell::new(Fault::None) };
-    static TRAVEL: Cell<Option<f32>> = const { Cell::new(None) };
 }
 
 /// Faults the leak tests plant, to show that they would see them.
@@ -39,12 +38,6 @@ pub(crate) enum Fault {
 /// Read by the bar.
 pub(crate) fn fault() -> Fault {
     FAULT.get()
-}
-
-/// Read by `stage::song`: how much Now Playing grows as it opens, in
-/// place of the app's own 0.04.
-pub(crate) fn travel() -> Option<f32> {
-    TRAVEL.get()
 }
 
 fn require_hardware(tier: RenderTier, adapter: &str) -> Result<(), String> {

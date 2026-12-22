@@ -17,6 +17,8 @@ pub(crate) enum Spot {
     Order,
     /// Over the song and its lyrics.
     Tool,
+    /// Under the song's title, with more room around it for a finger.
+    Song,
     /// In a section's head and a panel's.
     Head,
     /// At the end of a song's row.
@@ -37,7 +39,8 @@ impl Spot {
             Self::Foot => (44., 44., 44., 19.),
             Self::Skip => (36., 40., 36., 22.),
             Self::Order => (36., 40., 36., 18.),
-            Self::Tool => (40., 40., 40., 20.),
+            Self::Tool => (36., 36., 36., 20.),
+            Self::Song => (44., 44., 36., 20.),
             Self::Head => (30., 30., 30., 18.),
             Self::Row => (32., 32., 32., 18.),
             Self::Cover => (32., 32., 32., 18.),
@@ -88,6 +91,9 @@ pub(crate) fn marked(
         // As a foot it stays as large as it was before that opened.
         let within = if spot == Spot::Foot { -6. } else { -2. };
         ground = ground.focus_ring_for(say.key, 2., within, look.ink);
+    } else if spot == Spot::Song {
+        base = base.no_focus_ring();
+        ground = ground.focus_ring_for(say.key, 2., 0., look.ink);
     }
     let (rest, hover, mut ink, ink_hover) = match (spot, on) {
         (Spot::Cover, _) => {

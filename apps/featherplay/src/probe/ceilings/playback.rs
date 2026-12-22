@@ -40,10 +40,8 @@ fn song_over_the_window_commits_at_most_12_times_in_10_seconds() {
     assert!(commits <= COMMIT_LIMIT, "{commits} commits");
 }
 
-/// Every word that begins still builds the view, so with words the limit is
-/// that much higher. Their sweep builds nothing.
 #[test]
-fn synced_lyrics_commit_only_for_the_clock_a_line_and_a_word() {
+fn synced_lyrics_commit_at_most_12_times_in_10_seconds() {
     for words in [false, true] {
         let mut sung = BTreeSet::new();
         let commits = views("still-lyrics", Page::Lyrics, words, |rt| {
@@ -52,10 +50,6 @@ fn synced_lyrics_commit_only_for_the_clock_a_line_and_a_word() {
         let lines: BTreeSet<_> = sung.iter().map(|(line, _)| line).collect();
         assert!(lines.len() > 1, "no line gave way to the next: {sung:?}");
         assert_eq!(sung.len() > lines.len(), words, "words: {sung:?}");
-        let begun = (sung.len() - lines.len()) as u64;
-        assert!(
-            commits <= COMMIT_LIMIT + begun,
-            "{commits} commits, {begun} words"
-        );
+        assert!(commits <= COMMIT_LIMIT, "{commits} commits, words: {words}");
     }
 }
