@@ -1218,7 +1218,7 @@ impl State {
             // The song's page moves its own words. A view is only built for
             // the line under the cover and for the panel's lines, whose words
             // step without movement.
-            let side = !hidden && queue::side_lyrics(self);
+            let side = lyrics::on_side(self);
             let main = side || !hidden && crate::song::shows_line(self);
             let words = mini::expanded(self) || side && self.wheel.reduced.get();
             let lines = main || words;

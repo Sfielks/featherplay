@@ -104,7 +104,8 @@ pub(crate) fn poll_page(
     tx: &mut Tx,
     at: Option<(&Measures, Motion, Option<Spread>)>,
 ) -> bool {
-    // The window's size decides too, which asks for no lookup.
+    // The window's size decides about both, which asks for no lookup.
+    let ended = super::end_taps(s);
     let added = super::added_visible(s);
     if std::mem::replace(&mut s.lyrics.mount.added, added) != added {
         lookup::decorate(s);
@@ -112,7 +113,7 @@ pub(crate) fn poll_page(
     let at = at.filter(|(m, ..)| !m.hidden && s.settings.lyrics);
     let Some((measures, drive, open)) = at else {
         s.lyrics.mount.page.sleep(tx);
-        return false;
+        return ended;
     };
     let made = Made {
         of: s.lyrics.of,
@@ -130,7 +131,7 @@ pub(crate) fn poll_page(
         s.lyrics.mount.made = Some(made);
     }
     let Some(inks) = s.song.inks() else {
-        return false;
+        return ended;
     };
     let player = s.player.as_deref();
     let stage = Stage {
@@ -161,7 +162,7 @@ pub(crate) fn poll_page(
         speed: player.map_or(1., |p| f64::from(p.speed.clamp(0.1, 4.))),
         act: super::act(s),
     };
-    s.lyrics.mount.page.poll(&stage, tx)
+    s.lyrics.mount.page.poll(&stage, tx) || ended
 }
 
 /// Where the words lie that are on the page.

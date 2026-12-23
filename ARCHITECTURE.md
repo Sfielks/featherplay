@@ -98,6 +98,8 @@ Under `apps/featherplay/src/`, start with these modules.
   `lyrics/page/back.rs` is the way back to the line that is sung, once someone has read ahead.
   `lyrics/mount.rs` hands it the song, the clock and the inks. `lyrics/menu.rs` holds what can
   be done with the words, and `lyrics/immersive.rs` full screen and the page's keys.
+  `song::words` is the one answer to whether the lines can be seen on that page. Tapping,
+  translation, what wakes the player and the bar's button all ask it.
   `lyrics/view.rs`, `motion.rs` and `sweep.rs` draw only the lines in the side panel.
 - `controls.rs` owns the player controls. The bar is in `controls/bar.rs`: a
   card that floats over the foot of the window. Its `Places` give every part a fixed place for

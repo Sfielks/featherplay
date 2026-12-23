@@ -62,18 +62,15 @@ pub(crate) fn entering(s: &mut State, next: Page) {
     }
 }
 
-/// Whether the words are wanted, but Up next has their place.
+/// Whether the words are wanted, but Up next has their place or lies over them.
 pub(crate) fn covered(s: &State) -> bool {
-    s.page == Page::Lyrics
-        && s.settings.lyrics
-        && !s.lyrics.karaoke
-        && matches!(status(s), Match::Found | Match::Looking)
-        && crate::song::gives_way(s)
+    use crate::song::Words;
+    matches!(crate::song::words(s), Words::Hidden | Words::Behind)
 }
 
 /// Whether the page is open and there are no words to show on it.
 pub(crate) fn none(s: &State) -> bool {
-    s.page.is_stage() && s.settings.lyrics && !covered(s) && status(s) == Match::Missing
+    s.page.is_stage() && s.settings.lyrics && status(s) == Match::Missing
 }
 
 /// Show the words, and put Up next away where it has their place, or hide them.

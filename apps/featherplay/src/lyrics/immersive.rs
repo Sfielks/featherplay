@@ -175,6 +175,7 @@ pub(crate) fn immersive_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
     }
     if s.lyrics.taps.is_some() && event.key == Key::Enter && event.mods.is_empty() {
         if !tx.key_repeat()
+            && super::on_page(s)
             && let Some(i) = s.lyrics.next_sung(s.lyrics.active(s.position_ms))
         {
             super::press_line(s, i);

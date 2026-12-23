@@ -232,6 +232,16 @@ impl Song {
     }
 }
 
+fn measure(s: &State, window: [f32; 2], look: Look, card: bool) -> Measures {
+    Measures::new(Room {
+        window,
+        look,
+        letters: s.settings.lyrics_size,
+        full: lyrics::immersive(s),
+        card,
+    })
+}
+
 /// Where everything stands with the cover alone and with the words, each
 /// without and with the card of Up next.
 pub(crate) fn measures(s: &State, window: [f32; 2]) -> [[Measures; 2]; 2] {
@@ -240,17 +250,51 @@ pub(crate) fn measures(s: &State, window: [f32; 2]) -> [[Measures; 2]; 2] {
     } else {
         Look::Both
     };
-    [Look::Cover, words].map(|look| {
-        [false, true].map(|card| {
-            Measures::new(Room {
-                window,
-                look,
-                letters: s.settings.lyrics_size,
-                full: lyrics::immersive(s),
-                card,
-            })
-        })
-    })
+    [Look::Cover, words].map(|look| [false, true].map(|card| measure(s, window, look, card)))
+}
+
+/// What has become of the words on the song's page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Words {
+    /// The cover has the page, or there is no page.
+    Away,
+    /// Up next has their place, or lies over all of them.
+    Hidden,
+    /// Up next lies over them, and some of them are seen beside it.
+    Behind,
+    /// They can be read and pressed.
+    Shown,
+}
+
+/// By the layout that is drawn. Whatever depends on a line being seen on the
+/// page asks here.
+pub(crate) fn words(s: &State) -> Words {
+    let state = lyrics::status(s);
+    if s.hidden
+        || s.page != crate::Page::Lyrics
+        || !s.settings.lyrics
+        || s.current().is_none()
+        || !matches!(state, lyrics::Match::Found | lyrics::Match::Looking)
+    {
+        return Words::Away;
+    }
+    let window = s.song.window.get();
+    if window[0] > 0. && s.queue_visible() && !lyrics::immersive(s) {
+        let m = measures(s, window)[1][1];
+        let place = m.words;
+        let next = crate::stage::next_at(window[0]);
+        if m.hidden || next <= place.x + place.pads[0] {
+            return Words::Hidden;
+        }
+        if next < place.x + place.w - place.pads[1] {
+            return Words::Behind;
+        }
+    }
+    if lyrics::showing(s) {
+        Words::Shown
+    } else {
+        Words::Away
+    }
 }
 
 /// Move the light and the words. Whether the view changed.
@@ -288,7 +332,12 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         at.hidden = false;
         at.words = lyrics::page_place(s).unwrap_or(at.words);
     }
-    let at = (words.open() || words.moving()).then_some((&at, card, open));
+    // Nothing moves them while Up next lies still over them.
+    let goes = [words, rise, s.scene.alone()];
+    let seen = matches!(self::words(s), Words::Shown | Words::Behind)
+        || s.scene.next_moves()
+        || goes.iter().any(|way| way.moving());
+    let at = (seen && (words.open() || words.moving())).then_some((&at, card, open));
     lyrics::poll_page(s, tx, at) || dirty
 }
 
@@ -406,23 +455,6 @@ fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
             [left - x, top - y]
         }))
         .live_scale(&f.follow(move |now| flown(&of, slot, now)[2] / side))
-}
-
-/// Whether Up next takes the place of words that stand beside the cover.
-fn taken(s: &State, window: [f32; 2]) -> bool {
-    Measures::new(Room {
-        window,
-        look: Look::Both,
-        letters: s.settings.lyrics_size,
-        full: lyrics::immersive(s),
-        card: true,
-    })
-    .hidden
-}
-
-/// Whether Up next is open now in the place of the words.
-pub(crate) fn gives_way(s: &State) -> bool {
-    s.queue_visible() && !lyrics::immersive(s) && taken(s, s.song.window.get())
 }
 
 /// Whether the cover is between the bar and the page.
@@ -751,7 +783,8 @@ pub(crate) fn view(
     } else {
         words
     };
-    let taken = gives && taken(s, [w, h]);
+    // Whether the card takes the place of words that stand beside the cover.
+    let taken = gives && measure(s, [w, h], Look::Both, true).hidden;
     let words = if shown && (f.lyrics().moving() || f.rise().moving() || taken) {
         let come = |k: f32| smooth((k - 0.4) / 0.37);
         let slot = controls::cover_slot(f.size);

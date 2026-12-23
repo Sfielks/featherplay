@@ -80,7 +80,6 @@ fn three_seconds(rt: &mut Runtime<State>, started: std::time::Instant) -> usize 
 /// frames: the window wakes for the clock, the seek line and the sheet's
 /// playing wave (30 a second).
 #[test]
-#[ignore = "the words under the sheet still wake every frame; on with the song page's fix"]
 fn words_under_the_sheet_ask_for_no_frames() {
     let _scope = HeadlessScopeGuard::enter();
     let mut state = super::super::start("still-lyrics", true).unwrap();

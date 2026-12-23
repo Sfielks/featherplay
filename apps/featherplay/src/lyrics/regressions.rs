@@ -76,7 +76,7 @@ fn syllable_runtime(mini: bool) -> Runtime<State> {
         }
     });
     spec.poll = Some(|s, _, tx| {
-        sweep::move_words(s, true, tx);
+        sweep::move_words(s, !s.hidden, tx);
         false
     });
     let mut rt = rune::App::new(spec)
@@ -792,6 +792,60 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     assert!(!s.lyrics.karaoke && !s.lyrics.immersive && s.queue_sheet_open());
     press(&mut rt, Key::Escape);
     assert!(!rt.state.queue_sheet_open() && rt.state.page == Page::Lyrics);
+    // The bar's button takes the sheet away too, and stays on the page.
+    rt.update(|s, _| s.toggle_queue());
+    arrive(&mut rt);
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert!(!rt.state.queue_sheet_open() && rt.state.page == Page::Lyrics);
+    assert!(asks(&rt));
+}
+
+/// The song's page with Up next open on it.
+fn with_next(size: (f32, f32)) -> Runtime<State> {
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    rt.update(|s, _| s.toggle_queue());
+    arrive(&mut rt);
+    rt
+}
+
+#[test]
+fn enter_taps_no_line_that_a_resize_took_away() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = with_next((1600., 800.));
+    rt.update(|s, _| motion::long_lines(s));
+    rt.update(|s, _| s.position_ms = 3200);
+    rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
+    rt.click("lyrics-tap");
+    arrive(&mut rt);
+    assert!(line_key(&rt).is_some() && rt.state.lyrics.taps.is_some());
+    let choice = rt.state.lyrics.choice();
+    rt.set_viewport((1100., 760.), 1.);
+    rt.frame(0.);
+    assert!(line_key(&rt).is_none());
+    press(&mut rt, Key::Enter);
+    arrive(&mut rt);
+    assert_eq!(rt.state.lyrics.choice(), choice, "a tap on no line");
+    assert!(rt.state.lyrics.taps.is_none() && rt.find("lyrics-sooner").is_some());
+}
+
+#[test]
+fn the_words_alone_beside_up_next_are_translated() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = with_next((1100., 760.));
+    rt.update(|s, _| s.settings.lyrics_translation = true);
+    arrive(&mut rt);
+    assert!(line_key(&rt).is_none() && lookup::wanted(&rt.state).is_none());
+    press(&mut rt, Key::Text("w".into()));
+    arrive(&mut rt);
+    assert!(line_key(&rt).is_some() && rt.find("queue-card").is_some());
+    assert!(lookup::wanted(&rt.state).is_some());
 }
 
 /// The words alone in full screen, in a song of one minute.

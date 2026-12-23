@@ -284,6 +284,12 @@ impl Scene {
         self.slides.get().card
     }
 
+    /// Whether Up next is on its way over the song.
+    pub(crate) fn next_moves(&self) -> bool {
+        let slides = self.slides.get();
+        slides.card.moving() || slides.sheet.moving()
+    }
+
     pub(crate) fn rise(&self) -> Motion {
         self.slides.get().rise
     }

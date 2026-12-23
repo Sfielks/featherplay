@@ -262,7 +262,7 @@ impl MiniLines {
 }
 
 pub(crate) fn poll_sweep(s: &mut State, tx: &mut Tx) {
-    let side = crate::queue::side_lyrics(s);
+    let side = super::on_side(s);
     move_words(s, side, tx);
 }
 
@@ -270,13 +270,12 @@ pub(crate) fn poll_sweep(s: &mut State, tx: &mut Tx) {
 pub(super) fn move_words(s: &mut State, side: bool, tx: &mut Tx) {
     let l = &s.lyrics;
     let position = Duration::from_millis(s.position_ms);
-    let main = !s.hidden && s.settings.lyrics && !l.picker.in_side() && side;
     let mini = crate::mini::expanded(s);
-    let timed = (main || mini)
+    let timed = (side || mini)
         && l.active(s.position_ms)
             .and_then(|i| l.sheet.as_ref()?.words.get(i))
             .is_some_and(|parts| !parts.is_empty());
-    let next = [(timed && main, &l.sweep), (timed && mini, &l.mini_sweep)]
+    let next = [(timed && side, &l.sweep), (timed && mini, &l.mini_sweep)]
         .into_iter()
         .filter(|(visible, _)| *visible)
         .filter_map(|(_, sweep)| sweep.sample(position))

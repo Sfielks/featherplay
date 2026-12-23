@@ -9,7 +9,7 @@ use rune::{Color, Cx, El, LineCap, Tx, canvas_live, col, el};
 
 use crate::scene::{At, Frame, PANEL, seen, smooth};
 use crate::ui::motion::Motion;
-use crate::ui::size::FADE;
+use crate::ui::size::{Class, FADE};
 use crate::{State, chrome, queue};
 
 const INSET: f32 = 10.;
@@ -191,6 +191,21 @@ fn panel(
     panel.child(list.absolute(-8. * k, panel_top * (1. - k)))
 }
 
+/// The left edge of Up next over the song.
+pub(crate) fn next_at(w: f32) -> f32 {
+    if Class::of(w) <= Class::Medium {
+        sheet_at(w)[0]
+    } else {
+        crate::song::measure::card_at(w)
+    }
+}
+
+/// The left edge of the sheet, and its width.
+fn sheet_at(w: f32) -> [f32; 2] {
+    let width = (w - 2. * INSET).min(640.);
+    [w - INSET - width, width]
+}
+
 /// Up next over the page or the song in a narrow window.
 pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     let sheet = f.sheet();
@@ -199,7 +214,7 @@ pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     }
     let (w, h) = cx.window_size();
     let bar_top = h - f.layout.class.foot();
-    let width = (w - 2. * INSET).min(640.);
+    let [left, width] = sheet_at(w);
     let height = bar_top - SHEET_TOP - 8.;
     let mut overlay = col()
         .key("queue-overlay")
@@ -217,7 +232,7 @@ pub(crate) fn sheet(s: &State, cx: &mut Cx<State>, f: &Frame) -> Option<El> {
     );
     let panel = col()
         .key("queue-panel")
-        .absolute(w - INSET - width, SHEET_TOP)
+        .absolute(left, SHEET_TOP)
         .size(width, height)
         .live_offset(&f.follow(move |at| [0., (height + 8.) * (1. - at.sheet)]))
         .radius(16.)

@@ -69,7 +69,7 @@ fn along(w: f32, points: &[[f32; 2]]) -> f32 {
 
 /// The left edge of Up next's card: at the window's right, or right beside the
 /// bar where there is room for it.
-fn card_at(w: f32) -> f32 {
+pub(crate) fn card_at(w: f32) -> f32 {
     let beside = (w + BAR_MOST) / 2. + 16.;
     if w >= BAR_STANDS && beside + CARD + EDGE <= w {
         beside

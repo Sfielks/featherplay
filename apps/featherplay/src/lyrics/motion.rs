@@ -216,7 +216,7 @@ impl Follow {
 }
 
 pub(crate) fn poll_follow(s: &mut State, tx: &mut Tx) -> bool {
-    let side = crate::queue::side_lyrics(s);
+    let side = super::on_side(s);
     move_lines(s, side, tx)
 }
 
@@ -224,12 +224,7 @@ fn move_lines(s: &mut State, side: bool, tx: &mut Tx) -> bool {
     if s.lyrics.follow.target.is_none() && !s.lyrics.follow.armed {
         return false;
     }
-    if s.hidden
-        || !side
-        || !s.settings.lyrics
-        || s.lyrics.lines().is_empty()
-        || s.lyrics.picker.in_side()
-    {
+    if !side || s.lyrics.lines().is_empty() {
         s.lyrics.follow.reset();
         s.lyrics.follow.cancel(tx);
         return false;

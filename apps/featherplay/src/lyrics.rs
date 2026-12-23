@@ -402,14 +402,31 @@ fn lines_visible(s: &State) -> bool {
         || panel::peeking(s)
 }
 
+/// Whether the lines can be read and pressed on the song's page.
+pub(crate) fn on_page(s: &State) -> bool {
+    crate::song::words(s) == crate::song::Words::Shown
+}
+
+/// Whether they are seen in Up next's own tab.
+pub(crate) fn on_side(s: &State) -> bool {
+    crate::queue::side_lyrics(s) && !immersive(s) && !s.lyrics.picker.in_side()
+}
+
 /// Whether a line can be seen somewhere with what is added to it. The cover,
 /// the desktop and the microphone's tip show only the line itself.
 fn added_visible(s: &State) -> bool {
-    let under = s.queue_sheet_open() && !immersive(s) || crate::song::gives_way(s);
-    let page = !s.hidden && showing(s) && !under;
-    let side = crate::queue::side_lyrics(s) && !immersive(s) && !s.lyrics.picker.in_side();
     // The mini player adds it to the line that is sung.
-    page || side || crate::mini::expanded(s) && !s.lyrics.lines().is_empty()
+    on_page(s) || on_side(s) || crate::mini::expanded(s) && !s.lyrics.lines().is_empty()
+}
+
+/// Lines are tapped on the page, and not without seeing them. Whether that ends
+/// it here. What was tapped stays.
+fn end_taps(s: &mut State) -> bool {
+    let ends = s.lyrics.taps.is_some() && !on_page(s);
+    if ends {
+        finish_taps(s);
+    }
+    ends
 }
 
 fn stands(s: &State, of: Of) -> bool {
@@ -442,13 +459,9 @@ pub(crate) fn sync(s: &mut State) {
         s.lyrics.menu = false;
         s.lyrics.fit = false;
     }
-    if s.page != Page::Lyrics || !s.settings.lyrics {
-        if s.lyrics.taps.is_some() {
-            finish_taps(s);
-        }
-        if !crate::queue::side_lyrics(s) {
-            s.lyrics.follow.reset();
-        }
+    end_taps(s);
+    if (s.page != Page::Lyrics || !s.settings.lyrics) && !crate::queue::side_lyrics(s) {
+        s.lyrics.follow.reset();
     }
     if s.hidden || !s.settings.lyrics || !s.lyrics.picker.visible(s) {
         s.lyrics.picker.close();
