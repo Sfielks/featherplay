@@ -3,13 +3,15 @@ use std::time::{Duration, Instant};
 
 use featherplay_core::i18n;
 use rune::{
-    Align, AppHandle, Availability, Cx, DisplayTarget, El, KeyPolicy, OverlayHandle, OverlayInput,
-    OverlayOptions, OverlaySpec, ScreenEdge, Tx, el,
+    Align, AppHandle, Availability, Cx, DisplayTarget, El, KeyPolicy, LayoutHandler, OverlayHandle,
+    OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, Tx, WakeKey, el,
 };
 
 use super::cover::{self, Picture};
 use super::moves::Moves;
-use super::place::Hang;
+#[cfg(windows)]
+use super::place::nearest;
+use super::place::{Hang, under};
 use super::{COMPACT, Command, EXPANDED, Frame, Target};
 use super::{close, expanded, is_open, panel_key, take_tone};
 use crate::appearance::zoom;
@@ -25,15 +27,20 @@ pub(super) struct Host {
     shown: Option<Arc<Displayed>>,
     backdrop: rune::WindowBackdrop,
     opening: u64,
-    /// How large the window was made, in the screen's points.
-    size: (f32, f32),
-    /// Where it hangs, from its opening until it closes.
+    /// The screen that it is on, and its room, in points.
+    screen: Option<(DisplayTarget, (f32, f32))>,
+    /// Where it hangs there, from its opening until it closes.
     hang: Option<Hang>,
     /// It has room for the words, and keeps it until they are gone.
     tall: bool,
-    /// The listener's zoom, and the largest one that leaves room for the words.
+    /// The listener's zoom, and what this screen leaves of it.
+    wants: f32,
     zoom: f32,
-    most: f32,
+    /// How large the window was made, in the screen's points.
+    size: (f32, f32),
+    /// It has come to rest somewhere, and the screens have changed.
+    dropped: bool,
+    changed: bool,
 }
 
 impl Host {
@@ -41,52 +48,88 @@ impl Host {
     /// the player: away from the edge of the screen that is nearest, so that Play
     /// stays where it is.
     fn place(&mut self, words: bool, zoom: f32, opening: bool) -> bool {
-        if opening {
-            self.most = most();
-            self.tall = words;
+        let old = (self.wants, self.tall);
+        self.tall = words || self.tall && !opening;
+        self.wants = zoom;
+        let dropped = std::mem::take(&mut self.dropped) || old != (zoom, self.tall);
+        let changed = std::mem::take(&mut self.changed);
+        let asked = dropped || changed || opening;
+        if self.hang.is_none() {
+            self.screen = opens_on();
+        } else if !opening && (dropped || changed && !self.measure()) {
+            // On a screen that only changed it stays as near to its edge.
+            self.find(!old.1);
         }
-        let opens = words && !self.tall;
-        self.tall |= words;
-        self.zoom = zoom.min(self.most);
-        let (wide, high) = if self.tall { EXPANDED } else { COMPACT };
-        let size = (wide * self.zoom, high * self.zoom);
-        if opening {
-            self.size = size;
-            if let Some(handle) = &self.handle {
-                handle.resize(size);
+        let hang = self.hang.get_or_insert_with(|| Hang::new(edge()));
+        if asked && let Some(handle) = &self.handle {
+            let size = if self.tall { EXPANDED } else { COMPACT };
+            let (display, room) = match &self.screen {
+                Some((display, room)) => (display.clone(), *room),
+                None => (DisplayTarget::UnderPointer, (f32::INFINITY, f32::INFINITY)),
+            };
+            let (zoom, place) = hang.fit(room, zoom, size);
+            self.zoom = zoom;
+            self.size = (size.0 * zoom, size.1 * zoom);
+            #[cfg(windows)]
+            {
+                handle.set_display(display);
+                handle.set_placement(Some(place));
             }
-        } else if self.size != size {
-            self.fit(size, opens);
+            #[cfg(not(windows))]
+            let _ = (display, place);
+            handle.resize(self.size);
         }
-        self.hang.get_or_insert_with(|| Hang::new(edge())).top
+        hang.top
     }
 
-    /// Make it this large, where it hangs.
-    fn fit(&mut self, size: (f32, f32), opens: bool) {
-        let old = std::mem::replace(&mut self.size, size);
-        let Some(handle) = &self.handle else { return };
-        #[cfg(windows)]
-        if let Some(hang) = &mut self.hang
-            && let Some((display, gaps)) = crate::appearance::overlay_gaps(handle, old)
-        {
-            hang.find(gaps, opens);
-            let room = gaps[1] + old.1 + gaps[3];
-            handle.set_display(display);
-            handle.set_placement(Some(hang.at(size.1, room)));
+    /// Take in where the window is now. `shut` while the words are.
+    #[cfg(windows)]
+    fn find(&mut self, shut: bool) {
+        let (Some(handle), Some(hang)) = (&self.handle, &mut self.hang) else {
+            return;
+        };
+        let mut screens = crate::appearance::screens(handle);
+        let areas: Vec<_> = screens.iter().map(|(_, area)| *area).collect();
+        if let Some((i, gaps)) = nearest(&areas, self.size) {
+            hang.find(gaps, shut);
+            let (display, [start, end]) = screens.swap_remove(i);
+            self.screen = Some((display, (end.0 - start.0, end.1 - start.1)));
         }
-        #[cfg(not(windows))]
-        let _ = (old, opens);
-        handle.resize(size);
+    }
+
+    /// Elsewhere a window can't tell where it is.
+    #[cfg(not(windows))]
+    fn find(&mut self, _: bool) {
+        self.measure();
+    }
+
+    /// Take the room of its screen again. Whether that is still there.
+    fn measure(&mut self) -> bool {
+        let Some((DisplayTarget::Id(id), room)) = &mut self.screen else {
+            return false;
+        };
+        let displays = rune::displays();
+        let now = displays.iter().find(|d| d.id.as_ref() == Some(&*id));
+        now.is_some_and(|now| {
+            *room = super::place::room(now);
+            true
+        })
     }
 }
 
-/// The largest zoom with which the window fits any screen with its words.
-fn most() -> f32 {
+/// The screen that the pointer is on. Where that can't be known Rune chooses it,
+/// and only a single one is sure.
+fn opens_on() -> Option<(DisplayTarget, (f32, f32))> {
     let displays = rune::displays();
-    let high = displays
-        .iter()
-        .map(|d| d.work_area().1.1 as f32 / d.scale as f32);
-    ((high.fold(f32::INFINITY, f32::min) - 16.) / EXPANDED.1).max(0.5)
+    let pointer = featherplay_platform::window::pointer();
+    let on = pointer.and_then(|at| under(at, &displays));
+    let on = on.or(match &displays[..] {
+        [only] => Some(only),
+        _ => None,
+    })?;
+    let id = on.id.clone();
+    let target = id.map_or(DisplayTarget::UnderPointer, DisplayTarget::Id);
+    Some((target, super::place::room(on)))
 }
 
 fn edge() -> ScreenEdge {
@@ -154,6 +197,9 @@ impl Displayed {
 
 /// The window's clock may be this far off, in milliseconds.
 const DRIFT: f64 = 40.;
+/// It has been dropped when it has not moved for so long, in seconds.
+const STANDS: f64 = 0.4;
+const DROPPED: WakeKey = WakeKey::new(u64::from_be_bytes(*b"minidrop"));
 /// The window fades out in this time, as at `speed::CLOSE`.
 const LEAVES: Duration = Duration::from_millis(157);
 
@@ -166,6 +212,9 @@ struct Panel {
     leaves: bool,
     /// It has told that the words are gone.
     folded: bool,
+    /// Where it was when it last moved, and when it has come to rest.
+    at: [f32; 2],
+    rests: Option<f64>,
     #[cfg(windows)]
     watch: Option<taskbar::Watch>,
 }
@@ -197,8 +246,33 @@ impl Target for Panel {
     }
 }
 
+/// The window moves in a loop of the system's own, which takes the end of the
+/// drag. So it is dropped when it has stood still for a moment.
+fn moved(panel: &mut Panel, [x, y, ..]: [f32; 4], tx: &mut Tx) {
+    tx.live_only();
+    if std::mem::replace(&mut panel.at, [x, y]) != [x, y] {
+        let due = tx.clock() + STANDS;
+        panel.rests = Some(due);
+        tx.wake_at_key(DROPPED, due);
+    }
+}
+
+/// Ask again what fits where the window is.
+fn asks(post: &Post, why: fn(&mut Host) -> &mut bool) {
+    post.send(move |s: &mut State| {
+        if is_open(s) {
+            *why(&mut s.mini.host) = true;
+            tick(s);
+        }
+    });
+}
+
 impl Panel {
     fn step(&mut self, tx: &mut Tx) -> bool {
+        if self.rests.is_some_and(|due| tx.clock() >= due) {
+            self.rests = None;
+            asks(&self.post, |host| &mut host.dropped);
+        }
         let Some(shown) = self.shown.clone() else {
             return false;
         };
@@ -230,7 +304,9 @@ fn overlay(panel: &Panel, cx: &mut Cx<Panel>) -> El {
     let glass = crate::frosted::active(cx, &frame.theme);
     let now = shown.position() as u64;
     let high = cx.window_size().1;
-    let view = frame.render::<Panel>(&panel.moves, &draw, now, glass, high);
+    let view = frame
+        .render::<Panel>(&panel.moves, &draw, now, glass, high)
+        .on_screen_layout_handler(LayoutHandler::new(moved));
     crate::ui::motion::still(view)
 }
 
@@ -240,15 +316,7 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
     if !s.mini.pinned {
         host.hang = None;
     }
-    #[cfg(windows)]
-    let place = host.handle.as_ref().zip(host.hang.as_mut());
-    #[cfg(windows)]
-    let place = place.and_then(|(handle, hang)| {
-        let size = host.size;
-        let (display, gaps) = crate::appearance::overlay_gaps(handle, size)?;
-        hang.find(gaps, false);
-        Some((display, hang.at(size.1, gaps[1] + size.1 + gaps[3])))
-    });
+    host.find(false);
     if let Some(old) = host.handle.take() {
         old.close();
         host.shown = None;
@@ -282,6 +350,7 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                 }
             })
             .on_key(panel_key::<Panel>)
+            .on_displays(|panel, _, _, _| asks(&panel.post, |host| &mut host.changed))
             .poll(|panel, _clock, tx| {
                 #[cfg(windows)]
                 taskbar::poll(panel, _clock, tx);
@@ -318,16 +387,13 @@ pub(crate) fn attach(s: &mut State, handle: AppHandle<State>) {
                 moves: Moves::default(),
                 leaves: false,
                 folded: false,
+                at: [0.; 2],
+                rests: None,
                 #[cfg(windows)]
                 watch: None,
             },
         )
     }));
-    #[cfg(windows)]
-    if let (Some((display, position)), Some(handle)) = (place, &s.mini.host.handle) {
-        handle.set_display(display);
-        handle.set_placement(Some(position));
-    }
     tick(s);
 }
 
@@ -435,13 +501,6 @@ pub(crate) fn tick(s: &mut State) {
         tx.request_poll();
     });
     if opening {
-        #[cfg(windows)]
-        if take_keys {
-            let place = host.hang.as_mut();
-            let place = place.map(|hang| hang.at(host.size.1, f32::INFINITY));
-            handle.set_display(DisplayTarget::UnderPointer);
-            handle.set_placement(place);
-        }
         handle.show();
         if take_keys {
             handle.request_keys();

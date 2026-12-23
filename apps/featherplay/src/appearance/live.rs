@@ -132,36 +132,23 @@ pub(crate) fn renderer_changed(s: &mut State, handle: rune::AppHandle<State>) {
     crate::mini::attach(s, handle);
 }
 
-/// The display that an overlay is on, and what is free around it there: left,
-/// top, right and bottom. The work area is measured in overlay points, so mixed
-/// DPI and monitors with negative origins need no special handling.
+/// Every display's work area as an overlay sees it, from its own top left corner
+/// and in its own points. So mixed DPI and monitors with negative origins need no
+/// special handling.
 #[cfg(windows)]
-pub(crate) fn overlay_gaps<T: 'static>(
+pub(crate) fn screens<T: 'static>(
     handle: &rune::OverlayHandle<T>,
-    size: (f32, f32),
-) -> Option<(rune::DisplayTarget, [f32; 4])> {
-    for display in rune::displays() {
+) -> Vec<(rune::DisplayTarget, [(f32, f32); 2])> {
+    let seen = |display: rune::Display| {
         let ((left, top), (width, height)) = display.work_area();
         let start = handle.screen_to_local((left, top))?;
         let end = handle.screen_to_local((
             left.saturating_add_unsigned(width),
             top.saturating_add_unsigned(height),
         ))?;
-        if let Some(gaps) = gaps(start, end, size) {
-            return Some((rune::DisplayTarget::Id(display.id?), gaps));
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn gaps(
-    (left, top): (f32, f32),
-    (right, bottom): (f32, f32),
-    (width, height): (f32, f32),
-) -> Option<[f32; 4]> {
-    let on = (left..right).contains(&(width / 2.)) && (top..bottom).contains(&(height / 2.));
-    on.then_some([-left, -top, right - width, bottom - height])
+        Some((rune::DisplayTarget::Id(display.id?), [start, end]))
+    };
+    rune::displays().into_iter().filter_map(seen).collect()
 }
 
 pub(crate) fn configure(app: App<State>, settings: &Settings) -> App<State> {
@@ -376,17 +363,6 @@ mod tests {
         a.sync_material(settings, hidden, &mut tx);
         assert_eq!(tx.cold().and_then(|c| c.window_transparent), None);
         tx.cold().and_then(|c| c.window_backdrop)
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn an_overlay_is_on_the_monitor_that_has_its_center() {
-        let mini = (340., 170.);
-        assert_eq!(gaps((348., -902.), (2268., 178.), mini), None);
-        assert_eq!(
-            gaps((-1572., -902.), (348., 178.), mini),
-            Some([1572., 902., 8., 8.])
-        );
     }
 
     #[cfg(windows)]

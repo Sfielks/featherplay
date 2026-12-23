@@ -840,6 +840,11 @@ pub fn active_point() -> Option<(i32, i32)> {
     if !front.is_invalid() && unsafe { GetWindowRect(front, &mut r) }.is_ok() {
         return Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2));
     }
+    pointer()
+}
+
+/// Where the pointer is on screen (physical pixels).
+pub fn pointer() -> Option<(i32, i32)> {
     let mut p = POINT::default();
     // SAFETY: an out-parameter.
     unsafe { GetCursorPos(&mut p) }.ok()?;

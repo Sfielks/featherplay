@@ -40,6 +40,14 @@ const DECK: f32 = 202.;
 const WORDS: f32 = 200.;
 pub(crate) const COMPACT: (f32, f32) = (WIDTH, DECK);
 const EXPANDED: (f32, f32) = (WIDTH, DECK + WORDS);
+/// From the edges of the screen, until it is carried somewhere.
+const GAP: f32 = 8.;
+
+/// The largest zoom up to this one with which a window of this size has room.
+pub(crate) fn fits(room: (f32, f32), zoom: f32, size: (f32, f32)) -> f32 {
+    let most = |room: f32, size: f32| (room - 2. * GAP) / size;
+    zoom.min(most(room.0, size.0)).min(most(room.1, size.1))
+}
 const REOPEN_GUARD: Duration = Duration::from_millis(400);
 
 #[derive(Default)]

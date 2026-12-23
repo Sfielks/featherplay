@@ -23,8 +23,8 @@ const DESK: f32 = 24.;
 
 /// The small windows on a desk of their own. With `State::desk` there is a
 /// picture under them, as the desktop's material would show it.
-fn desk(s: &State, top: f32, window: El) -> El {
-    let window = el().absolute(DESK, top).child(window);
+fn desk(s: &State, [left, top]: [f32; 2], window: El) -> El {
+    let window = el().absolute(left, top).child(window);
     if !s.desk {
         let grey = Color::srgb(0x5b6470);
         return el().w_full().h_full().fill(grey).child(window);
@@ -48,16 +48,27 @@ pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
     if let Some(g) = &s.gallery {
         return Some(gallery::view(s, g, cx));
     }
+    let zoom = crate::appearance::zoom(s);
+    let old = s.drawn.replace(Some(zoom)).unwrap_or(1.);
     let inside = match s.preview? {
         Preview::Mini => {
+            let high = mini::high(s);
+            // Still in the points of the last view.
+            let (w, h) = cx.window_size();
+            let room = (w * old, h * old);
+            let zoom = mini::fits(room, zoom, (mini::COMPACT.0, high));
+            cx.zoom(zoom);
+            s.drawn.set(Some(zoom));
             // Its foot stays where it is while the words open over it.
-            let top = cx.window_size().1 - DESK - mini::high(s);
-            desk(s, top, mini::view(s))
+            let left = (room.0 / zoom - mini::COMPACT.0) * 0.5;
+            let top = room.1 / zoom - high;
+            let place = [left.min(DESK), (top - DESK).max(top * 0.5)];
+            desk(s, place, mini::view(s))
         }
         Preview::Strip => foot(lyrics::desktop(s)),
         Preview::QuickSearch => {
             let [w, h] = [width, cx.window_size().1].map(|v| v - 2. * DESK);
-            desk(s, DESK, quick::preview(s, (w, h)))
+            desk(s, [DESK; 2], quick::preview(s, (w, h)))
         }
     };
     Some(

@@ -193,6 +193,9 @@ pub(crate) struct State {
     /// The small windows lie on a picture, as on a desktop.
     #[cfg(feature = "probe")]
     pub desk: bool,
+    /// The zoom that the probe's last view was drawn at.
+    #[cfg(feature = "probe")]
+    pub drawn: std::cell::Cell<Option<f32>>,
     #[cfg(feature = "probe")]
     pub gallery: Option<Box<crate::probe::gallery::Gallery>>,
     origin: Arc<Source>,
@@ -277,6 +280,8 @@ impl State {
             preview: None,
             #[cfg(feature = "probe")]
             desk: false,
+            #[cfg(feature = "probe")]
+            drawn: Default::default(),
             #[cfg(feature = "probe")]
             gallery: None,
             browse: Default::default(),
