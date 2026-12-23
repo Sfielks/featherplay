@@ -2,6 +2,7 @@
 
 use rune::Pick;
 
+use super::editor::Field;
 use super::safety::{connected, to_row};
 use super::*;
 
@@ -108,4 +109,47 @@ fn a_word_with_two_meanings_has_the_one_of_its_setting() {
             assert!(said.contains(&word), "{word} for {name}: {said:?}");
         }
     }
+}
+
+#[test]
+fn what_has_the_focus_is_in_sight_after_a_change_of_size() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut rt = window(connected);
+    to_row(&mut rt, "Port");
+    let port = Field::Port.key();
+    rt.update(|_, tx| {
+        tx.scroll_key_to(port.as_str(), 560.);
+        tx.focus(port.as_str(), true);
+    });
+    settle(&mut rt);
+    rt.set_viewport((1280., 480.), 1.);
+    settle(&mut rt);
+    assert_eq!(rt.presented_focus_key(), Some(port.as_str()));
+    assert!(in_sight(&rt, &port));
+
+    rt.set_viewport((1280., 800.), 1.);
+    look_for(&mut rt, "mono");
+    rt.update(|_, tx| tx.focus("preferences-clear", true));
+    settle(&mut rt);
+    for width in [720., 1280.] {
+        rt.set_viewport((width, 800.), 1.);
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("preferences-clear"));
+    }
+
+    // The way to a setting that is taller than what is left of the page.
+    let mut rt = small(150, |s| s.settings.colour_theme = ColourTheme::Nord);
+    rt.update(|s, _| search(s, s.tr("Theme")));
+    for _ in 0..2 {
+        settle(&mut rt);
+    }
+    let focus = rt.presented_focus_key().unwrap().to_owned();
+    assert!(focus.starts_with("pref-Theme-"), "{focus}");
+    assert!(
+        in_sight(&rt, &focus),
+        "{focus} at {:?}, the bar at {:?}, the row at {:?}",
+        at(&rt, &focus),
+        at(&rt, "player-bar"),
+        at(&rt, &row("Theme"))
+    );
 }

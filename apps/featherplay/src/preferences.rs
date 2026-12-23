@@ -71,8 +71,8 @@ pub(crate) struct Preferences {
     before: Option<String>,
     /// What had it last, besides the search.
     last: Option<String>,
-    /// Whether the list of sections was there.
-    beside: Option<bool>,
+    /// Whether the list of sections was there, and the room there was.
+    stood: Option<(bool, frame::Room)>,
     /// What the search found in each section, and the first of it.
     counts: Cell<Option<[usize; table::COUNT]>>,
     first: Cell<Option<&'static str>>,

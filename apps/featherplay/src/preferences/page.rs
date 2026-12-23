@@ -176,7 +176,7 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         let p = &mut s.preferences;
         p.resting = None;
         p.last = None;
-        p.beside = None;
+        p.stood = None;
         p.arrival.land();
         p.keys.jump(f32::from(s.settings.hotkeys.is_some()));
         return false;
@@ -231,6 +231,11 @@ fn aim(s: &mut State, tx: &mut Tx) {
         Aim::Offset(y) => {
             tx.scroll_to_instant(list, 0., y);
             (p.position.offset[1] - y).abs() < 0.5
+        }
+        // A row may be taller than what is left of the page.
+        Aim::Row(_) if last => {
+            super::frame::clear_of_bar(list, tx);
+            true
         }
         Aim::Row(name) => {
             tx.scroll_key_to(row_key(name), view * 0.34);

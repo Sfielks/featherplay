@@ -2,6 +2,8 @@
 //! opens: the list of sections in the sidebar's place, and over the page its
 //! name and the search. Where the list has no room, the name opens it.
 
+use std::{cell::Cell, rc::Rc};
+
 use featherplay_core::tr;
 use rune::{
     Align, Cursor, El, FocusGroupAxis, HasPopup, Key, KeyEvent, ScrollSpec, SelectionStyle, Side,
@@ -20,6 +22,7 @@ use crate::ui::tokens::Type;
 use crate::ui::{font, motion};
 
 const SEARCH: &str = "preferences-search";
+const CLEAR: &str = "preferences-clear";
 pub(super) const PICKER: &str = "preferences-picker";
 /// The list the picker opens.
 const PICK: &str = "preferences-picks";
@@ -36,12 +39,13 @@ const LOW: f32 = 560.;
 const FIELD: f32 = 40.;
 
 /// What the window leaves for Settings, as the shell laid it out last.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Room {
     /// The width of the list, and none where the page's name opens it.
     list: f32,
     /// What the window's own buttons take from the page's right end.
     pub(super) buttons: f32,
+    free: f32,
     height: f32,
 }
 
@@ -57,6 +61,7 @@ impl Room {
         Self {
             list,
             buttons,
+            free,
             height,
         }
     }
@@ -345,7 +350,7 @@ fn search(s: &State, tint: &Tint, width: f32, hint: bool) -> El {
         .child(motion::lit(ring, on, s.wheel.reduced.get()));
     if !edit.text.is_empty() {
         let label = s.tr("Clear search");
-        let say = Say::new("preferences-clear", &label);
+        let say = Say::new(CLEAR, &label);
         let clear = round(
             look,
             Inks::plain(look),
@@ -423,19 +428,53 @@ fn at_ways(key: &str) -> bool {
     key == PICKER || key.starts_with("preferences-tab-")
 }
 
-/// Remembers what has the focus, for the way back from the search. When the list
-/// of sections comes or goes, a focus in it goes along to the title and back.
+/// Remembers what has the focus, for the way back from the search. In a window of
+/// another size that stays in sight. When the list of sections comes or goes, a
+/// focus in it goes along to the title and back, and one at the search stays there.
 pub(super) fn follow(s: &mut State, tx: &mut Tx) {
-    let beside = beside(s);
+    let stands = (beside(s), s.preferences.room.get());
     let p = &mut s.preferences;
-    let turned = p.beside.replace(beside) == Some(!beside);
+    let was = p.stood.replace(stands).unwrap_or(stands);
     let now = tx.focused();
-    if turned && p.last.as_deref().is_some_and(at_ways) && now != Some(SEARCH) {
-        return to_ways(s, tx, tx.focus_visible());
+    if was.0 != stands.0 && now != Some(SEARCH) {
+        match p.last.as_deref() {
+            Some(last) if at_ways(last) => return to_ways(s, tx, tx.focus_visible()),
+            Some(CLEAR) => return tx.focus_when_shown(CLEAR, true),
+            _ => {}
+        }
     }
     if now != Some(SEARCH) && now != p.last.as_deref() {
         p.last = now.map(str::to_owned);
     }
+    // Somebody with a mouse may have left it out of sight.
+    if was != stands && (tx.focus_visible() || tx.text_focused()) {
+        clear_of_bar(super::page::list_key(s), tx);
+    }
+}
+
+/// What has the focus in this list goes right above the player bar, if it is under it.
+pub(super) fn clear_of_bar(list: &'static str, tx: &mut Tx) {
+    if !tx.focus_within(list) {
+        return;
+    }
+    let Some(at) = tx.focused().map(str::to_owned) else {
+        return;
+    };
+    let top = Rc::new(Cell::new(None));
+    let found = top.clone();
+    tx.read_layout(list, move |_: &mut State, rect, tx| {
+        found.set(rect.map(|[_, y, ..]| y));
+        tx.live_only();
+    });
+    tx.read_layout(at.clone(), move |s: &mut State, rect, tx| {
+        tx.live_only();
+        let end = s.wheel.bar_top.get() - 8.;
+        if let (Some(top), Some([_, y, _, h])) = (top.get(), rect)
+            && y + h > end
+        {
+            tx.scroll_key_to(at, (end - top - h).max(0.));
+        }
+    });
 }
 
 /// The keyboard goes to the open section in the list, or to what opens it.
