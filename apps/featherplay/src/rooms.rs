@@ -34,6 +34,8 @@ enum Entry {
 #[derive(Default)]
 pub(crate) struct Rooms {
     pub(crate) view: Option<Box<TogetherView>>,
+    /// What the host last asked for, until the room has it.
+    wanted: Option<RoomSettings>,
     entry: Entry,
     input: SecretInput,
     bad_code: bool,
@@ -76,7 +78,23 @@ impl Rooms {
         }
     }
 
+    /// The room's settings as they were last asked for, whether or not the room
+    /// has answered.
+    fn wanted(&self, v: &TogetherView) -> RoomSettings {
+        self.wanted.unwrap_or(v.settings)
+    }
+
     fn changed(&mut self, view: Option<Box<TogetherView>>) {
+        // An answer to an earlier change does not end the wait for the last one.
+        let same = self.view.as_deref().zip(view.as_deref());
+        if !same.is_some_and(|(old, new)| {
+            old.code == new.code
+                && new.host
+                && new.phase == Phase::Open
+                && self.wanted != Some(new.settings)
+        }) {
+            self.wanted = None;
+        }
         if self
             .view
             .as_ref()
@@ -160,7 +178,7 @@ impl Rooms {
                     .then(|| RoomAction::Remove(person.id.clone()))
             }
             _ => {
-                let mut settings = v.settings;
+                let mut settings = self.wanted(v);
                 match intent {
                     Intent::Lock => settings.locked = !settings.locked,
                     Intent::Control(control) => settings.control = control,
@@ -346,23 +364,32 @@ fn save_name(s: &mut State) -> bool {
 /// if that is one's own.
 pub(crate) fn set_defaults(s: &mut State, edit: impl FnOnce(&mut RoomSettings)) {
     let mine = s.rooms.view.as_deref().filter(|v| v.host);
-    let mut value = mine.map_or(
-        RoomSettings {
+    let mut value = match mine {
+        Some(v) if v.phase == Phase::Open => s.rooms.wanted(v),
+        _ => RoomSettings {
             control: if s.settings.listen_together_everyone {
                 Control::Everyone
             } else {
                 Control::Host
             },
             skip_unplayable: s.settings.listen_together_skip_unplayable,
-            locked: false,
+            locked: mine.is_some_and(|v| v.settings.locked),
         },
-        |v| v.settings,
-    );
+    };
     edit(&mut value);
     if s.send(Action::Together(RoomAction::Settings(value))) {
-        s.settings.listen_together_everyone = value.control == Control::Everyone;
-        s.settings.listen_together_skip_unplayable = value.skip_unplayable;
+        wants(s, value);
     }
+}
+
+/// This was sent, and the next change goes onto it.
+fn wants(s: &mut State, value: RoomSettings) {
+    s.settings.listen_together_everyone = value.control == Control::Everyone;
+    s.settings.listen_together_skip_unplayable = value.skip_unplayable;
+    let room = s.rooms.view.as_deref();
+    s.rooms.wanted = room
+        .is_some_and(|v| v.host && v.phase == Phase::Open)
+        .then_some(value);
 }
 
 fn perform(s: &mut State, intent: Intent) {
@@ -392,8 +419,7 @@ fn perform(s: &mut State, intent: Intent) {
         s.transport.catalog.replace_queue();
     }
     if let Some(value) = settings {
-        s.settings.listen_together_everyone = value.control == Control::Everyone;
-        s.settings.listen_together_skip_unplayable = value.skip_unplayable;
+        wants(s, value);
     }
 }
 

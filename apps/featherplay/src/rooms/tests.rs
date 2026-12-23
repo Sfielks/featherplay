@@ -270,6 +270,52 @@ fn lost_guests_play_alone_until_rejoin_and_stay_guarded_through_leave() {
     assert_eq!(rooms.route(&pick), Route::Local);
 }
 
+#[cfg(feature = "probe")]
+#[test]
+fn each_change_goes_onto_the_last_one_before_the_room_has_answered() {
+    let mut s = crate::probe::start("still-settings", true).unwrap();
+    let mut actions = s.transport.capture_actions();
+    let mut last = move || {
+        std::iter::from_fn(|| actions.try_recv().ok())
+            .filter_map(|a| match a {
+                Action::Together(RoomAction::Settings(v)) => {
+                    Some((v.control == Control::Everyone, v.skip_unplayable, v.locked))
+                }
+                _ => None,
+            })
+            .last()
+    };
+    let everyone = |s: &mut State| set_defaults(s, |r| r.control = Control::Everyone);
+    let skip = |s: &mut State| set_defaults(s, |r| r.skip_unplayable = !r.skip_unplayable);
+    let open = room(true, Phase::Open);
+    s.event(UiEvent::Together(Some(open.clone())));
+    everyone(&mut s);
+    assert_eq!(last(), Some((true, false, false)));
+    skip(&mut s);
+    assert_eq!(last(), Some((true, true, false)));
+    perform(&mut s, Intent::Lock);
+    assert_eq!(last(), Some((true, true, true)));
+    // The answer to the first of them comes now.
+    let mut answer = open.clone();
+    answer.settings.control = Control::Everyone;
+    s.event(UiEvent::Together(Some(answer)));
+    perform(&mut s, Intent::Control(Control::Host));
+    assert_eq!(last(), Some((false, true, true)));
+    let set = &s.settings;
+    assert!(!set.listen_together_everyone && set.listen_together_skip_unplayable);
+
+    // All have been answered, and then another room is open.
+    let mut answer = open.clone();
+    answer.settings.skip_unplayable = true;
+    answer.settings.locked = true;
+    s.event(UiEvent::Together(Some(answer)));
+    let mut other = open;
+    other.code = Some("WXYZ-2345".into());
+    s.event(UiEvent::Together(Some(other)));
+    everyone(&mut s);
+    assert_eq!(last(), Some((true, false, false)));
+}
+
 #[test]
 fn host_edits_preserve_unrelated_settings_and_member_identity() {
     let mut rooms = Rooms::default();
