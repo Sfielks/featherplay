@@ -1,0 +1,129 @@
+//! A playlist without a cover of its own shows those of its first four songs.
+//! Its songs are asked for once it is drawn, a few playlists at a time.
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use featherplay_core::model::PlaylistId;
+use featherplay_ytm::convert::{bare_playlist_id, podcast_playlist};
+use rune::{El, el};
+
+use super::State;
+use crate::menus;
+
+/// As many are asked for at a time.
+const AT_ONCE: usize = 3;
+
+#[derive(Default)]
+pub(crate) struct Covers {
+    /// By playlist. One that has none, or did not answer, is not asked again.
+    found: HashMap<String, Vec<String>>,
+    asked: HashSet<String>,
+    /// What a view had no covers for.
+    wanted: RefCell<Vec<String>>,
+}
+
+impl Covers {
+    /// Its songs are others now.
+    pub(in crate::browse) fn forget(&mut self, id: &PlaylistId) {
+        self.found.remove(bare_playlist_id(&id.0));
+    }
+
+    fn of(&self, id: &str) -> Option<&[String]> {
+        let found = self.found.get(id);
+        let mut wanted = self.wanted.borrow_mut();
+        if found.is_none() && !self.asked.contains(id) && !wanted.iter().any(|x| x == id) {
+            wanted.push(id.to_owned());
+        }
+        found.map(Vec::as_slice)
+    }
+}
+
+/// The covers of its songs, `gap` apart, for a playlist that has no picture.
+pub(crate) fn of_songs(s: &State, id: &PlaylistId, side: f32, gap: f32) -> Option<El> {
+    let id = bare_playlist_id(&id.0);
+    if podcast_playlist(id) {
+        return None;
+    }
+    let covers = s.browse.covers.of(id)?;
+    if covers.len() < 4 {
+        return covers.first().map(|url| s.image(Some(url), side));
+    }
+    let part = (side - gap) * 0.5;
+    let four = covers.iter().take(4).enumerate().map(|(i, url)| {
+        let (x, y) = ((i % 2) as f32, (i / 2) as f32);
+        let at = part + gap;
+        s.image(Some(url), part).absolute(x * at, y * at)
+    });
+    Some(el().size(side, side).children(four))
+}
+
+pub(super) fn poll(s: &mut State) {
+    let covers = &mut s.browse.covers;
+    let wanted = covers.wanted.get_mut();
+    let room = AT_ONCE.saturating_sub(covers.asked.len());
+    if wanted.is_empty() || room == 0 || !s.signed_in {
+        return;
+    }
+    let next: Vec<_> = wanted.drain(..room.min(wanted.len())).collect();
+    covers.asked.extend(next.iter().cloned());
+    let source = s.source();
+    for id in next {
+        let list = PlaylistId(id.clone());
+        let work = move |src: std::sync::Arc<super::Source>| async move {
+            src.playlist_first(&list).await.map(|(p, _)| p.tracks)
+        };
+        menus::request(s, source.clone(), work, move |s, result| {
+            let mut urls: Vec<String> = Vec::new();
+            for url in result
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|t| t.thumbnail)
+            {
+                if urls.len() < 4 && !urls.contains(&url) {
+                    urls.push(url);
+                }
+            }
+            let covers = &mut s.browse.covers;
+            covers.asked.remove(&id);
+            covers.found.insert(id, urls);
+        });
+    }
+}
+
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_playlist_without_a_picture_shows_four_of_its_songs_and_asks_once() {
+    use rune::{Env, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let s = crate::probe::start("library", true).unwrap();
+    let id = PlaylistId("VLfixture".into());
+    fn view(s: &State, _: &mut rune::Cx<State>) -> El {
+        let four = of_songs(s, &PlaylistId("VLfixture".into()), 100., 2.);
+        four.unwrap_or_else(|| el().size(1., 1.)).key("four")
+    }
+    let mut rt = rune::Runtime::new(s, view, (100., 100.), Env::new(true, 1.));
+    rt.frame(0.);
+    rt.update(|s, _| poll(s));
+    rt.frame(0.);
+    assert!(rt.state.browse.covers.asked.contains("fixture"));
+    for _ in 0..1000 {
+        rt.update(|s, _| _ = s.drain());
+        if rt.state.browse.covers.asked.is_empty() {
+            break;
+        }
+        std::thread::park_timeout(std::time::Duration::from_millis(5));
+    }
+    rt.frame(0.);
+    assert_eq!(rt.presented("four").map(|(r, _)| r[2]), Some(100.));
+    assert_eq!(rt.state.browse.covers.found["fixture"].len(), 4);
+    rt.update(|s, _| poll(s));
+    assert!(
+        rt.state.browse.covers.asked.is_empty(),
+        "it was asked again"
+    );
+    rt.update(|s, _| s.browse.forget_playlist(&id));
+    rt.frame(0.);
+    rt.update(|s, _| poll(s));
+    assert!(!rt.state.browse.covers.asked.is_empty());
+}

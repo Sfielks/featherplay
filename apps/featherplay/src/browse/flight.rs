@@ -161,6 +161,19 @@ fn receive(tile: &mut El, f: &Flight) {
     }
 }
 
+/// The picture that travels: the card's own, or the four of its songs.
+fn picture(s: &State, f: &Flight, side: f32) -> El {
+    let (corner, four) = match &f.detail {
+        Detail::Artist(_) => (side * 0.5, None),
+        Detail::Playlist(id) if f.url.is_none() => (8., super::of_songs(s, id, side, 2.)),
+        _ => (8., None),
+    };
+    match four {
+        Some(four) => four.clip_rounded(corner),
+        None => s.image(f.url.as_deref(), side).radius(corner),
+    }
+}
+
 pub(super) fn head(s: &State, cover: El, side: f32) -> El {
     let Some(f) = &s.browse.flight else {
         return cover;
@@ -171,12 +184,7 @@ pub(super) fn head(s: &State, cover: El, side: f32) -> El {
     let cover = if f.active {
         cover.opacity(0.)
     } else if s.browse.task.is_some() && s.browse.content.groups.is_empty() {
-        s.image(f.url.as_deref(), side)
-            .radius(if matches!(f.detail, Detail::Artist(_)) {
-                side * 0.5
-            } else {
-                8.
-            })
+        picture(s, f, side)
     } else {
         cover
     };
@@ -185,13 +193,11 @@ pub(super) fn head(s: &State, cover: El, side: f32) -> El {
 
 pub(crate) fn overlay(s: &State) -> Option<El> {
     let f = s.browse.flight.as_ref().filter(|f| f.active)?;
-    let round = matches!(f.detail, Detail::Artist(_));
     Some(
-        s.image(f.url.as_deref(), f.side)
+        picture(s, f, f.side)
             .key("page-flight")
             .absolute(0., 0.)
             .origin(0., 0.)
-            .radius(if round { f.side * 0.5 } else { 8. })
             .live_offset(&f.pos)
             .live_scale(&f.scale)
             .inert()

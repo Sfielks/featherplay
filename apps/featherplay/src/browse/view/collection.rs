@@ -198,6 +198,7 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     } else {
         size
     };
+    let corner = if size > 300. { 16. } else { 8. };
     let cover = if liked {
         let tile = row().size(size, size).center();
         let (tile, ink) = if t.high_contrast {
@@ -212,10 +213,15 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             )
         };
         tile.child(Icon::Unlike.element(88., ink))
+    } else if let Some(Detail::Playlist(id)) = &b.detail
+        && data.cover.is_none()
+        && let Some(four) = super::of_songs(s, id, art_side, 2.)
+    {
+        four.clip_rounded(corner)
     } else {
         s.image(data.cover.as_deref(), art_side)
     };
-    let cover = cover.radius(if size > 300. { 16. } else { 8. });
+    let cover = cover.radius(corner);
     let album = matches!(b.detail, Some(Detail::Album(_)));
     let kind = s.tr(if data.podcast {
         "Podcast"

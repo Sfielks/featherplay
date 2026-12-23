@@ -1483,7 +1483,15 @@ fn face(s: &State, item: &HomeItem) -> Face {
 }
 
 pub(super) fn art(s: &State, item: &HomeItem, side: f32, frame: Frame) -> El {
-    crate::home::artwork(s, item, side).radius(frame.corner(side))
+    let corner = frame.corner(side);
+    let four = match item {
+        HomeItem::Playlist(p) if p.thumbnail.is_none() => super::of_songs(s, &p.id, side, 2.),
+        _ => None,
+    };
+    match four {
+        Some(four) => four.clip_rounded(corner),
+        None => crate::home::artwork(s, item, side).radius(corner),
+    }
 }
 
 /// Whether what plays was started from this card.

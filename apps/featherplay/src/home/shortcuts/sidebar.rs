@@ -544,7 +544,14 @@ fn sidebar_item(s: &State, list: usize, i: usize, drawn: &Drawn, key: &str) -> E
         name.to_string()
     };
     let round = if entry.kind == Kind::Artist { 14. } else { 3. };
-    let art = s.image(entry.thumbnail.as_deref(), 28.).radius(round);
+    let four = match &place {
+        Place::Playlist(id) if entry.thumbnail.is_none() => browse::of_songs(s, id, 28., 1.),
+        _ => None,
+    };
+    let art = match four {
+        Some(four) => four.clip_rounded(round),
+        None => s.image(entry.thumbnail.as_deref(), 28.).radius(round),
+    };
     let mut item = felt(target(look, Say::new(key, &label), true), 1.)
         .w(drawn.wide)
         .h(ROW)

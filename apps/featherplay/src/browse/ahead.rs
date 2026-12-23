@@ -53,6 +53,7 @@ impl Detail {
 
 impl Browse {
     pub(crate) fn forget_playlist(&mut self, id: &PlaylistId) {
+        self.covers.forget(id);
         let pages = &mut self.ahead;
         pages.reads.retain(|r| !r.detail.is_playlist(id));
         pages.shown.retain(|(d, ..)| !d.is_playlist(id));

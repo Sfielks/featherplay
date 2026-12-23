@@ -36,7 +36,7 @@ use crate::{Page, State};
 pub(crate) use ahead::{poll, watch_card, watch_place};
 use data::{Content, Fill, Rows, Toggle};
 pub(crate) use saves::changed;
-pub(crate) use view::{Room, can_find, close_sort, pick_key, view};
+pub(crate) use view::{Room, can_find, close_sort, of_songs, pick_key, view};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
@@ -127,6 +127,7 @@ pub(crate) struct Browse {
     /// The order and the words of a Library that is gone back to.
     came: Option<Left>,
     pub(crate) shelf: view::Shelf,
+    covers: view::Covers,
     pub(crate) saves: saves::Saves,
     /// Albums that are being saved or taken out, whatever page is open.
     saving: HashSet<PlaylistId>,

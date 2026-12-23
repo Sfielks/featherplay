@@ -23,10 +23,12 @@ mod found;
 pub(super) use collection::portrait;
 pub(super) use found::search_side;
 mod coming;
+mod covers;
 mod letters;
 mod library;
 mod picks;
 mod sort;
+pub(crate) use covers::{Covers, of_songs};
 pub(crate) use library::{Room, Shelf};
 pub(super) use library::{hold, in_sight, sorts};
 pub(crate) use picks::key as pick_key;
@@ -35,6 +37,7 @@ pub(crate) use sort::close as close_sort;
 /// What moves or runs out on the Library's page. Says whether to build again.
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     coming::poll(s, tx);
+    covers::poll(s);
     library::poll_top(s, tx);
     picks::poll(s, tx) | letters::poll(s, tx)
 }
