@@ -837,10 +837,52 @@ fn enter_taps_no_line_that_a_resize_took_away() {
     assert!(rt.state.lyrics.taps.is_none() && rt.find("lyrics-sooner").is_some());
 }
 
+fn taps(rt: &Runtime<State>) -> usize {
+    rt.state.lyrics.taps.as_ref().unwrap().len()
+}
+
+/// The song's page while it times these lines, a second apart from the first.
+/// What is added to a line stands under it.
+fn tapping(
+    size: (f32, f32),
+    at: u64,
+    lines: &[&str],
+    added: Option<(usize, [&str; 2])>,
+) -> Runtime<State> {
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+    s.settings.lyrics_size = featherplay_store::LyricsSize::Large;
+    let mut rt = crate::shell::app(s).headless_runtime(size, Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    let lines: Vec<_> = (1..).zip(lines.iter().copied()).collect();
+    show_lines(&mut rt, &lines);
+    rt.update(|s, _| {
+        s.position_ms = at;
+        if let Some((line, [latin, other])) = added {
+            let only = |text: &str| {
+                let mut all = vec![None; line + 1];
+                all[line] = Some(text.to_owned());
+                all.into()
+            };
+            s.settings.lyrics_romanization = true;
+            s.settings.lyrics_translation = true;
+            let extra = &mut s.lyrics.extra;
+            (extra.romanized, extra.translated) = (only(latin), only(other));
+            extra.revision += 1;
+        }
+    });
+    rt.frame(1.);
+    rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
+    rt.click("lyrics-tap");
+    rt
+}
+
 #[test]
 fn enter_taps_only_a_line_that_is_seen() {
     let _scope = HeadlessScopeGuard::enter();
-    let taps = |rt: &Runtime<State>| rt.state.lyrics.taps.as_ref().unwrap().len();
     // The lines are still on their way in, from under Up next.
     let mut rt = with_next((1100., 760.));
     let lines: Vec<_> = (1..18).map(|at| (at, "Short")).collect();
@@ -856,17 +898,98 @@ fn enter_taps_only_a_line_that_is_seen() {
     press(&mut rt, Key::Enter);
     assert_eq!(taps(&rt), 1, "there");
 
+    // They come under a small cover that is still in their place.
+    let mut rt = tapping((480., 760.), 0, &["Short"; 17], None);
+    rt.click("lyrics-tap-done");
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
+    rt.click("lyrics-tap");
+    for frame in 0..12 {
+        press(&mut rt, Key::Enter);
+        assert_eq!(taps(&rt), 0, "frame {frame}");
+        rt.frame(1. / 60.);
+    }
+    arrive(&mut rt);
+    press(&mut rt, Key::Enter);
+    assert_eq!(taps(&rt), 1, "under the cover's foot");
+
     // A long next line waits until it is sung.
     let mut rt = full_screen();
     let long = vec!["\u{643}\u{644}\u{645}\u{627}\u{62a}"; 150].join(" ");
-    let lines = [(10, "Short"), (14, &*long), (18, &*long), (22, "Short")];
+    let lines = [(14, &*long), (18, &*long), (22, "Short"), (26, "Short")];
     show_lines(&mut rt, &lines);
     rt.update(|s, _| s.lyrics.taps = Some(Vec::new()));
-    for (at, names, count) in [(15, "line-1", 0), (19, "line-2 line-3", 1)] {
+    for (at, names, count) in [(15, "line-0", 0), (23, "line-2 line-3", 1)] {
         assert_eq!(names_at(&mut rt, at), names);
         press(&mut rt, Key::Enter);
         assert_eq!(taps(&rt), count, "at {at} s");
     }
+}
+
+#[test]
+fn a_line_beside_the_timing_strip_can_be_tapped() {
+    let _scope = HeadlessScopeGuard::enter();
+    let settle = |rt: &mut Runtime<State>| {
+        for _ in 0..4 {
+            rt.frame(1.);
+        }
+    };
+    let place = |rt: &Runtime<State>, name: &str| {
+        let all = rt.elements().into_iter();
+        let mut all = all.filter(|e| e.key.as_ref().is_some_and(|k| k.ends_with(name)));
+        all.next().unwrap().rect
+    };
+    let long = ["example"; 47].join(" ");
+    let mut lines = ["X"; 28];
+
+    // By pointer, level with the strip.
+    let mut rt = tapping((740., 600.), 6200, &lines, None);
+    settle(&mut rt);
+    let (line, strip) = (place(&rt, "-line-9"), place(&rt, "lyrics-timing"));
+    assert!(
+        line[1] + line[3] > strip[1] && strip[0] > 60.,
+        "{line:?} {strip:?}"
+    );
+    rt.pointer_down(30., strip[1] + 16.);
+    rt.pointer_up(30., strip[1] + 16.);
+    rt.frame(0.01);
+    let mut counts = vec![taps(&rt)];
+
+    // The next line, by Enter: beside the strip, and above it with what is
+    // added under the strip.
+    let added = [
+        "one two three four five six seven eight nine",
+        &["other"; 14].join(" "),
+    ];
+    let again = ["example"; 23].join(" ");
+    for (size, before, added) in [
+        ((680., 600.), &long, None),
+        ((480., 600.), &again, Some((6, added))),
+    ] {
+        lines[5] = before;
+        let mut rt = tapping(size, 6200, &lines, added);
+        settle(&mut rt);
+        let (line, strip) = (place(&rt, "-line-6"), place(&rt, "lyrics-timing"));
+        assert!(
+            line[1] < strip[1] && line[1] + line[3] > strip[1],
+            "{line:?} {strip:?}"
+        );
+        press(&mut rt, Key::Enter);
+        counts.push(taps(&rt));
+    }
+    assert_eq!(
+        counts, [1; 3],
+        "by pointer, by Enter beside it and above it"
+    );
+
+    // Behind the strip it can't be read.
+    (lines[5], lines[6]) = (&long, "example example example");
+    let mut rt = tapping((680., 600.), 6200, &lines, None);
+    settle(&mut rt);
+    press(&mut rt, Key::Enter);
+    assert_eq!(taps(&rt), 0, "behind the strip");
 }
 
 #[test]

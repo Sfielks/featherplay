@@ -58,16 +58,6 @@ impl Place {
         ]
     }
 
-    /// Where the strip that times the words begins, in the same points as `y`,
-    /// if it takes this much with the gap above it.
-    pub(super) fn strip(&self, raised: f32) -> f32 {
-        if raised > 0. {
-            self.dock[1] + 54. - raised
-        } else {
-            f32::INFINITY
-        }
-    }
-
     /// The top and the foot of what two lines alone may take.
     pub(super) fn room(&self) -> Option<[f32; 2]> {
         self.pair.map(|foot| [self.fades()[0], foot])

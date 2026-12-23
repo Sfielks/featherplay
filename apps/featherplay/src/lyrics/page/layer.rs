@@ -158,6 +158,8 @@ pub(super) struct Lives {
     /// How much of it is there while the words come or go, and how far aside.
     pub seen: Live<f32>,
     pub aside: Live<[f32; 2]>,
+    /// Where the first row of its own words was drawn, while lines are timed.
+    pub first: Live<[f32; 4]>,
 }
 
 /// The words in one place.
@@ -180,6 +182,9 @@ pub(super) struct Set {
     /// From the place before, while the same rows move to another.
     pub slide: Option<[f32; 2]>,
     pub slid: Live<[f32; 2]>,
+    /// Where the two boxes were drawn that fade the words at the top and at the
+    /// foot, while lines are timed.
+    pub clips: [Live<[f32; 4]>; 2],
 }
 
 /// What is sung now.
@@ -244,6 +249,7 @@ impl Set {
             runs: Vec::new(),
             slide: None,
             slid: Live::new([0.; 2]),
+            clips: [0, 1].map(|_| Live::new([0.; 4])),
         };
         set.lay(body, extras);
         set
@@ -269,6 +275,7 @@ impl Set {
                 scale: Live::new(1.),
                 seen: Live::new(f32::from(block.kind != Kind::Outro)),
                 aside: Live::new([0.; 2]),
+                first: Live::new([0.; 4]),
             })
             .collect();
         self.runs.clear();
@@ -1004,31 +1011,40 @@ impl Layer {
         }
     }
 
-    /// How much is seen of a line, by the lyrics' own count, as it was drawn
-    /// last: nothing if less than half of its height is clear. What stands in
-    /// the window's foot takes `raised`.
-    pub fn shows(&self, line: usize, raised: f32) -> f32 {
-        let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
-        let Some(i) = verses.iter().position(|v| v.line == line) else {
-            return 0.;
-        };
+    /// The built block of a line, by the lyrics' own count.
+    fn built(&self, set: &Set, line: usize) -> Option<usize> {
+        let verses = &self.body.words()?.verses;
+        let i = verses.iter().position(|v| v.line == line)?;
+        let n = set.layout.find(Kind::Line(i))?;
+        set.built.contains(&n).then_some(n)
+    }
+
+    /// How opaque a line was drawn.
+    pub fn opacity(&self, line: usize) -> f32 {
         let of = |set: &Set| {
-            let n = set.layout.find(Kind::Line(i))?;
-            let block = set
-                .layout
-                .blocks
-                .get(n)
-                .filter(|_| set.built.contains(&n))?;
-            let p = &set.place;
-            // Halfway through a fade it is no longer read.
-            let [top, foot] = p.fades().map(|fade| fade * 0.5);
-            let foot = (p.h - foot).min(p.strip(raised) - p.y);
-            let y = block.y - set.y as f32 + set.slid.get()[1];
-            let clear = (y + block.h).min(foot) - y.max(top);
-            let half = block.h.min(foot - top) * 0.5;
-            (clear >= half).then(|| set.lives[n].seen.get() * set.alpha.get())
+            let n = self.built(set, line)?;
+            Some(set.lives[n].seen.get() * set.alpha.get())
         };
         self.sets.iter().filter_map(of).fold(0., f32::max)
+    }
+
+    /// Whether the first row of a line was drawn whole inside the words' clip,
+    /// and clear of `strip`, with the words in one place.
+    pub fn clear(&self, line: usize, strip: [f32; 4]) -> bool {
+        let ([set], None) = (&self.sets[..], &self.turn) else {
+            return false;
+        };
+        let Some(n) = self.built(set, line) else {
+            return false;
+        };
+        let [x, y, w, h] = set.lives[n].first.get();
+        let [under, above] = [0, 1].map(|i| set.clips[i].get());
+        // Halfway through a fade it is no longer read.
+        let [top, foot] = set.place.fades().map(|fade| fade * 0.5);
+        let inside = y >= under[1] + top && y + h <= above[1] + above[3] - foot;
+        let [left, up, wide, high] = strip;
+        let over = x < left + wide && left < x + w && y < up + high && up < y + h;
+        w > 0. && inside && !over
     }
 
     /// How many milliseconds from now something begins or ends.

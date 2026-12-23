@@ -33,7 +33,7 @@ mod panel;
 #[cfg(all(test, feature = "probe"))]
 pub(crate) use menu::open_song_menu;
 pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
-pub(crate) use mount::{page_place, page_shows, page_view, poll_page};
+pub(crate) use mount::{page_opacity, page_place, page_view, poll_page};
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
     Match, covered, destination, entering, microphone, none, peek, poll_panel, searched, showing,
@@ -891,6 +891,18 @@ fn tap_line(s: &mut State, lyric: Duration) {
     }
 }
 
+/// Press the line that is sung next, once it lies where it can be read.
+fn press_next(s: &mut State) {
+    let Some(i) = s.lyrics.next_sung(s.lyrics.active(s.position_ms)) else {
+        return;
+    };
+    if crate::song::rests(s) && mount::clear(s, i) {
+        press_line(s, i);
+    } else {
+        mount::follow(s);
+    }
+}
+
 pub(crate) fn press_line(s: &mut State, index: usize) {
     match act(s) {
         // In a crossfade the next song plays already, under these words.
@@ -906,8 +918,8 @@ pub(crate) fn press_line(s: &mut State, index: usize) {
     mount::follow(s);
     let l = &mut s.lyrics;
     if l.taps.is_some() {
-        // No time is saved for a line that nobody sees.
-        if crate::song::reads(s, index) {
+        // No time is saved for a line that has as good as left.
+        if crate::song::opacity(s, index) >= 0.5 {
             tap_line(s, lyric);
         }
     } else {

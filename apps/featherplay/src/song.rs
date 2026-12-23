@@ -298,11 +298,18 @@ pub(crate) fn words(s: &State) -> Words {
     }
 }
 
-/// Whether this line, by the lyrics' own count, was drawn where it can be read,
-/// and not only where the page is going.
-pub(crate) fn reads(s: &State, line: usize) -> bool {
+/// Whether the words can be read and nothing takes them anywhere, or covers
+/// them on its own way.
+pub(crate) fn rests(s: &State) -> bool {
+    let at = &s.scene;
+    let ways = [at.rise(), at.words(), at.card(), at.alone()];
+    words(s) == Words::Shown && !ways.iter().any(|way| way.moving())
+}
+
+/// How opaque this line was drawn, by the lyrics' own count.
+pub(crate) fn opacity(s: &State, line: usize) -> f32 {
     let taken = taken(s, s.song.window.get(), [s.scene.card(), s.scene.alone()]);
-    words(s) == Words::Shown && come(&s.scene.at(), taken) * lyrics::page_shows(s, line) >= 0.5
+    come(&s.scene.at(), taken) * lyrics::page_opacity(s, line)
 }
 
 /// Whether the card of Up next takes the place of words beside the cover, or

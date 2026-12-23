@@ -134,15 +134,22 @@ pub(crate) fn poll_page(
         return ended;
     };
     let player = s.player.as_deref();
+    let raised = raised(s);
+    let mut place = measures.words;
+    if let Some(foot) = &mut place.pair {
+        // The two lines, and the last one of all, end above the strip.
+        *foot -= raised;
+        place.ends[1] -= raised;
+    }
     let stage = Stage {
         inks,
-        place: measures.words,
+        place,
         drive,
         open,
         due: s.controls.names.due * 1000.,
         side: s.controls.names.from,
         reduced: s.wheel.reduced.get(),
-        raised: raised(s),
+        raised,
         pair: super::immersive(s) && super::karaoke(s),
         effects: s.settings.lyrics_effects
             && s.settings.renderer == Renderer::Gpu
@@ -170,14 +177,20 @@ fn raised(s: &State) -> f32 {
     }
 }
 
-/// How much of this line is seen where the words lie, as they were drawn last.
-pub(crate) fn page_shows(s: &State, line: usize) -> f32 {
+/// How opaque this line was drawn on the page.
+pub(crate) fn page_opacity(s: &State, line: usize) -> f32 {
     let mount = &s.lyrics.mount;
     if stands(s, mount.of()) {
-        mount.page.shows(line, raised(s))
+        mount.page.opacity(line)
     } else {
         0.
     }
+}
+
+/// Whether this line was drawn where it can be read, beside or above the strip.
+pub(super) fn clear(s: &State, line: usize) -> bool {
+    let mount = &s.lyrics.mount;
+    stands(s, mount.of()) && mount.page.clear(line, s.lyrics.strip_size.0.get())
 }
 
 /// Where the words lie that are on the page.

@@ -146,8 +146,12 @@ impl Page {
                 .origin(0.5, y)
                 .live_h_frac(live)
         };
-        let above = within(0., &self.back.above).clip_fade(0., 0., 0., foot);
-        let under = within(1., &self.back.under).clip_fade(0., top, 0., 0.);
+        let mut above = within(0., &self.back.above).clip_fade(0., 0., 0., foot);
+        let mut under = within(1., &self.back.under).clip_fade(0., top, 0., 0.);
+        if self.act == Act::Tap {
+            under = under.drawn_rect_into(&set.clips[0]);
+            above = above.drawn_rect_into(&set.clips[1]);
+        }
         frame.child(under.child(above.child(list)))
     }
 
@@ -214,6 +218,9 @@ impl Page {
             let mut line = el()
                 .absolute(left(size[0], right), rows.y + rows.height * r as f32)
                 .size(size[0], size[1]);
+            if r == 0 && self.act == Act::Tap {
+                line = line.drawn_rect_into(&lives.first);
+            }
             let run = set.runs.iter().find(|x| x.line == i && x.row == r);
             if blurs && let Some((run, halo)) = run.zip(inks.halo) {
                 line = line.child(run.halo(letters.clone(), rows.height, halo));

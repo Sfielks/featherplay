@@ -275,11 +275,17 @@ impl Page {
         layer.sets.last().map(|set| set.place)
     }
 
-    /// How much is seen of a line, by the lyrics' own count, as it was drawn
-    /// last. `raised` is what the strip takes, as in `Stage`.
-    pub(crate) fn shows(&self, line: usize, raised: f32) -> f32 {
+    /// How opaque a line was drawn, by the lyrics' own count.
+    pub(crate) fn opacity(&self, line: usize) -> f32 {
         let layer = self.layer.as_ref().filter(|_| self.seen);
-        layer.map_or(0., |layer| layer.shows(line, raised))
+        layer.map_or(0., |layer| layer.opacity(line))
+    }
+
+    /// Whether the beginning of a line was drawn where it can be read, and not
+    /// under `strip`.
+    pub(crate) fn clear(&self, line: usize, strip: [f32; 4]) -> bool {
+        let layer = self.layer.as_ref().filter(|_| self.seen);
+        layer.is_some_and(|layer| layer.clear(line, strip))
     }
 
     /// Whether the page goes with the song.
