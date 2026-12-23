@@ -94,7 +94,8 @@ impl Displayed {
         (ms - new.ms).abs() < DRIFT
             && old.told == new.told
             && (old.running, old.speed, old.reduced) == (new.running, new.speed, new.reduced)
-            && (old.size, old.locked, old.hint) == (new.size, new.locked, new.hint)
+            && (old.size, old.width) == (new.size, new.width)
+            && (old.locked, old.hint) == (new.locked, new.hint)
             && old.tone == new.tone
             && old.look.ink == new.look.ink
             && old.look.edge == new.look.edge
@@ -233,12 +234,13 @@ pub(crate) fn tick(s: &mut State) {
     take_tone(s);
     place::aim(s);
     let old = s.lyrics.strip.shown.as_ref();
+    let (zoom, room) = super::fits(place::wide(s), zoom(s));
     let shown = Displayed {
-        frame: Frame::new(s, old.map(|old| &*old.frame)).into(),
+        frame: Frame::new(s, old.map(|old| &*old.frame), room).into(),
         place: s.settings.desktop_lyrics.place,
         tooltips: s.settings.tooltips,
         language: featherplay_core::i18n::selected(),
-        zoom: place::fitting(s, zoom(s)),
+        zoom,
         at: Instant::now(),
     };
     if old.is_some_and(|old| old.shows(&shown)) {

@@ -65,7 +65,7 @@ pub(crate) fn surface(s: &State, cx: &mut Cx<State>, width: f32) -> Option<El> {
             let place = [left.min(DESK), (top - DESK).max(top * 0.5)];
             desk(s, place, mini::view(s))
         }
-        Preview::Strip => foot(lyrics::desktop(s)),
+        Preview::Strip => foot(lyrics::desktop(s, cx.window_size().0)),
         Preview::QuickSearch => {
             let [w, h] = [width, cx.window_size().1].map(|v| v - 2. * DESK);
             desk(s, [DESK; 2], quick::preview(s, (w, h)))

@@ -149,6 +149,12 @@ impl Film {
                     lyrics::sync(s);
                 });
             }
+            // How large the desktop lyrics are: 0, 1 or 2.
+            "size" => {
+                let sizes = featherplay_store::StripSize::ALL;
+                let size = *sizes.get(number()?).ok_or("No such size")?;
+                self.change(move |s| s.settings.desktop_lyrics.size = size);
+            }
             "words" => {
                 let kind = rest.to_owned();
                 self.change(move |s| lyrics::preview_words(s, &kind));

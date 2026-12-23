@@ -9,7 +9,7 @@ use featherplay_core::tr;
 use featherplay_store::{DesktopLyrics, StripSize};
 use rune::{Color, El, Tx, el, row, text};
 
-use super::page::single::{Single, Sizes, Song};
+use super::page::single::{NARROW, Single, Sizes, Song};
 use super::{AccountAction, Action, Sheet, Timing, view::status_text};
 use crate::controls::{Pace, Way};
 use crate::ui::font;
@@ -32,6 +32,8 @@ pub(super) struct Host {
     sleeve: art::Overlay,
     tone: Option<Toned>,
     moves: Moves,
+    /// How wide the screen is, as the view last found it.
+    wide: std::cell::Cell<Option<f32>>,
 }
 
 #[cfg(feature = "probe")]
@@ -186,12 +188,26 @@ impl Told {
         }
     }
 
-    fn width(&self, sizes: &Sizes) -> f32 {
-        match self {
+    fn width(&self, sizes: &Sizes, room: f32) -> f32 {
+        let width = match self {
             Self::Song { sheet, .. } => sizes.width(sheet.tappable()),
             Self::Said(_) => sizes.bare,
-        }
+        };
+        width.min(room).max(NARROW)
     }
+}
+
+/// How near the window may come to the sides of the screen.
+const GAP: f32 = 8.;
+
+/// The zoom on a screen this wide, and how wide the window may be there, in its
+/// own points. That gives way first, and its lines wrap. If the narrowest window
+/// is still too wide, the zoom does, for all three sizes alike. So a larger size
+/// is larger on every screen.
+fn fits(wide: f32, zoom: f32) -> (f32, f32) {
+    let wide = wide - 2. * GAP;
+    let zoom = zoom.min(wide / NARROW);
+    (zoom, wide / zoom)
 }
 
 fn scale(size: StripSize) -> Sizes {
@@ -221,18 +237,22 @@ struct Frame {
     reduced: bool,
     size: StripSize,
     width: f32,
+    /// How wide it may be on this screen.
+    room: f32,
     locked: bool,
     hint: bool,
 }
 
 impl Frame {
-    fn new(s: &State, old: Option<&Self>) -> Self {
+    fn new(s: &State, old: Option<&Self>, room: f32) -> Self {
         let theme = s.theme.for_overlay();
         let (tone, pace) = Toned::of(s, s.lyrics.strip.tone.as_ref(), Kind::Strip);
         let prefs = &s.settings.desktop_lyrics;
         let told = Told::new(s);
-        let known = old.filter(|old| old.told == told && old.size == prefs.size);
-        let width = known.map_or_else(|| told.width(&scale(prefs.size)), |old| old.width);
+        let same = |old: &&Self| old.told == told && (old.size, old.room) == (prefs.size, room);
+        let width = old
+            .filter(same)
+            .map_or_else(|| told.width(&scale(prefs.size), room), |old| old.width);
         let player = s.player.as_deref();
         Self {
             look: tone.look(&theme),
@@ -245,6 +265,7 @@ impl Frame {
             reduced: !s.settings.reduce_motion.motion(!s.wheel.reduced.get()),
             size: prefs.size,
             width,
+            room,
             locked: prefs.locked,
             hint: s.lyrics.strip.hint,
         }
@@ -588,15 +609,24 @@ pub(crate) fn poll_desktop(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     take_tone(s);
-    let frame = Frame::new(s, None);
+    let frame = previewed(s);
     let moves = &mut s.lyrics.strip.moves;
     moves.clock = frame.clock(tx.clock());
     moves.poll(&frame, open, tx)
 }
 
 #[cfg(feature = "probe")]
-pub(crate) fn desktop(s: &State) -> El {
-    Frame::new(s, None).render::<State>(&s.lyrics.strip.moves)
+fn previewed(s: &State) -> Frame {
+    let wide = s.lyrics.strip.wide.get().unwrap_or(f32::INFINITY);
+    Frame::new(s, None, fits(wide, crate::appearance::zoom(s)).1)
+}
+
+/// On a desk this wide, in its own points.
+#[cfg(feature = "probe")]
+pub(crate) fn desktop(s: &State, wide: f32) -> El {
+    let wide = wide * crate::appearance::zoom(s);
+    s.lyrics.strip.wide.set(Some(wide));
+    previewed(s).render::<State>(&s.lyrics.strip.moves)
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -639,6 +669,35 @@ mod tests {
         s.player = None;
         let idle = "Play a song to see its lyrics here";
         assert_eq!(said(&s), ["Nothing playing", idle]);
+    }
+
+    #[test]
+    fn a_larger_size_is_larger_on_every_screen() {
+        for long in [0, 1, 3, 9] {
+            let mut sheet = Sheet::default();
+            sheet.lines.push(Line {
+                start: Duration::ZERO,
+                text: "Home ".to_owned() + &"on the long road that is calling ".repeat(long),
+            });
+            let told = Told::Song {
+                sheet: sheet.into(),
+                timing: Timing::default(),
+                end: None,
+            };
+            for wide in [360., 540., 720., 800., 1920.] {
+                for zoom in [0.8, 1., 1.5, 2.] {
+                    let types = StripSize::ALL.map(|size| {
+                        let (zoom, room) = fits(wide, zoom);
+                        let width = told.width(&scale(size), room);
+                        assert!(width * zoom < wide, "{width} on {wide} at {zoom}");
+                        told.song().size(0, &scale(size), width) * zoom
+                    });
+                    assert!(types.is_sorted_by(|a, b| a < b), "{types:?} on {wide}");
+                }
+            }
+        }
+        // The app's own zoom, wherever the narrowest window has room for it.
+        assert_eq!(fits(720., 2.), (2., 352.));
     }
 
     fn runtime(texts: &[&str], reduce: ReduceMotion) -> Runtime<State> {

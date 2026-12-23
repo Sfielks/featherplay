@@ -25,8 +25,9 @@ pub(crate) const SIDE: f32 = 24.;
 const BETWEEN: f32 = 3.;
 const NEXT: f32 = 30.;
 const LEAD: f32 = 1.3;
-/// A long line gets smaller down to this before it takes a third row.
-const LEAST: f32 = 17.;
+/// A long line gets this much smaller before it takes a third row. So it stays
+/// larger than any line in the next smaller of the listener's sizes.
+const LEAST: f32 = 0.85;
 
 /// Without a voice for this long, dots stand where the line was.
 const SILENCE: f64 = 10_000.;
@@ -46,6 +47,9 @@ const LEAVES: f32 = 10.;
 /// What comes in the place of something waits for it to go, in seconds.
 const CLEAR: f64 = 0.08;
 const FOLLOWS: f64 = 0.14;
+
+/// The narrowest window.
+pub(crate) const NARROW: f32 = 320.;
 
 /// The size of the line and of the next one, and how wide the window may be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,7 +82,7 @@ impl Sizes {
             .map(|t| rune::text::advance(t, small(self.next, Script::of(t), 550.)))
             .fold(0., f32::max);
         let wide = long[long.len() * 65 / 100].max(next) + 2. * SIDE + 8.;
-        ((wide / 8.).ceil() * 8.).clamp(320., self.most)
+        ((wide / 8.).ceil() * 8.).clamp(NARROW, self.most)
     }
 
     #[cfg(not(feature = "probe"))]
@@ -106,6 +110,17 @@ pub(crate) struct Song {
 }
 
 impl Song {
+    /// How large the letters of a line are.
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn size(&self, i: usize, sizes: &Sizes, width: f32) -> f32 {
+        let shown = Shown {
+            lead: What::Line(i),
+            under: Under::None,
+            pair: false,
+        };
+        Scene::new(self, shown, None, sizes, width).rows.size
+    }
+
     /// `end` is how long the song is.
     pub(crate) fn new(
         lines: &[Line],
@@ -223,8 +238,9 @@ impl Scene {
             script = verse.script;
             let mut size = sizes.line * script.size(true).0;
             let mut list = verse.words.rows(inner, size);
-            while list.len() > 2 && size > LEAST {
-                size = (size - 1.).max(LEAST);
+            let least = size * LEAST;
+            while list.len() > 2 && size > least {
+                size = (size - 1.).max(least);
                 list = verse.words.rows(inner, size);
             }
             let style = song::face(size, true, script);

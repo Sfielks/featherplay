@@ -255,11 +255,10 @@ pub(super) fn aim(s: &mut State) {
     }
 }
 
-/// The largest zoom up to this one with which its widest line fits the screen.
-pub(super) fn fitting(s: &State, zoom: f32) -> f32 {
-    let most = scale(s.settings.desktop_lyrics.size).most;
+/// How wide the screen is that it stands on.
+pub(super) fn wide(s: &State) -> f32 {
     let anchor = s.lyrics.strip.anchor.as_ref();
-    anchor.map_or(zoom, |a| zoom.min(a.room() / most))
+    anchor.map_or(f32::INFINITY, Anchor::room)
 }
 
 pub(super) fn put(s: &mut State, shown: &Displayed) {
