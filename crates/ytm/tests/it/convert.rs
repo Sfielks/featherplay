@@ -1853,8 +1853,26 @@ fn spoken_durations() {
         "2 min 1 min",
         "1 min 2 h",
         "18446744073709551615 hr",
+        "169 hr",
     ] {
         assert_eq!(d(label), None, "{label}");
+    }
+    assert_eq!(d("168 hr"), Some(604_800));
+}
+
+#[test]
+fn a_length_no_song_has_is_unknown() {
+    let d = |s| convert::parse_duration(s).map(|d| d.as_secs());
+    assert_eq!(d("7:10"), Some(430));
+    assert_eq!(d("168:00:00"), Some(604_800));
+    for text in [
+        "168:00:01",
+        "604801",
+        "18446744073709551615",
+        "307445734561825860:15",
+        "5124095576030431:00:15",
+    ] {
+        assert_eq!(d(text), None, "{text}");
     }
 }
 

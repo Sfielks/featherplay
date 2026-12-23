@@ -7,6 +7,7 @@ use super::{NativeError, Pending, failed};
 use crate::expiry::{form_value, query_param};
 use crate::lenient;
 use crate::{ResolvedStream, Via, expires_at_from_url};
+use featherplay_core::model::known_length;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -249,7 +250,12 @@ pub(crate) fn parse_player_response(
             .and_then(|d| d.length_seconds)
             .filter(|s| *s > 0)
             .map(Duration::from_secs)
-            .or_else(|| f.approx_duration_ms.map(Duration::from_millis)),
+            .and_then(known_length)
+            .or_else(|| {
+                f.approx_duration_ms
+                    .map(Duration::from_millis)
+                    .and_then(known_length)
+            }),
         video_title: details.and_then(|d| d.title.clone()),
         first_tag: details.and_then(|d| d.keywords.clone()),
         // Per format, as the web player reads it; else the one for the whole video.
@@ -747,6 +753,7 @@ mod tests {
 mod proptests {
     use std::time::Duration;
 
+    use featherplay_core::model::MAX_LENGTH;
     use proptest::prelude::*;
     use serde_json::{Map, Number, Value};
 
@@ -906,10 +913,12 @@ mod proptests {
             .and_then(val_u64_or_str)
             .filter(|s| *s > 0)
             .map(Duration::from_secs)
+            .filter(|d| *d <= MAX_LENGTH)
             .or_else(|| {
                 f.get("approxDurationMs")
                     .and_then(val_u64_or_str)
                     .map(Duration::from_millis)
+                    .filter(|d| *d <= MAX_LENGTH)
             });
         Ok(Pending {
             itag,
@@ -1698,5 +1707,17 @@ mod proptests {
         );
         let parsed = parse_player_response(&huge_br, "vid12345678", &[140]).unwrap();
         assert_eq!(parsed.bitrate_kbps, u32::MAX);
+        // A length no song has is unknown; the format's own counts when that one is possible.
+        let long = |secs: u64, ms: u64| {
+            let answer = format!(
+                r#"{{"playabilityStatus":{{"status":"OK"}},"videoDetails":{{"videoId":"vid12345678","lengthSeconds":"{secs}"}},"streamingData":{{"adaptiveFormats":[{{"itag":140,"url":"https://rr1.googlevideo.com/videoplayback","approxDurationMs":"{ms}"}}]}}}}"#
+            );
+            parse_player_response(&answer, "vid12345678", &[140])
+                .unwrap()
+                .duration
+        };
+        assert_eq!(long(604_800, 1), Some(MAX_LENGTH));
+        assert_eq!(long(604_801, 200_000), Some(Duration::from_secs(200)));
+        assert_eq!(long(u64::MAX, u64::MAX), None);
     }
 }

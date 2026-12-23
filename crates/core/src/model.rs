@@ -6,6 +6,20 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+/// The longest a song's length may be. A longer one is no length but a damaged answer, and
+/// the sums and speeds worked out from a length this long fit a `Duration` with room to spare.
+pub const MAX_LENGTH: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// `length` if a song can be that long. Every length that comes in from outside goes through
+/// here once (a row's text, a stream's answer, a saved file), so nothing past it checks again.
+pub fn known_length(length: Duration) -> Option<Duration> {
+    (length <= MAX_LENGTH).then_some(length)
+}
+
+fn saved_length<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {
+    Ok(Option::<Duration>::deserialize(d)?.and_then(known_length))
+}
+
 /// A YouTube videoId.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TrackId(pub String);
@@ -54,6 +68,8 @@ pub struct Track {
     pub title: String,
     pub artists: Vec<ArtistRef>,
     pub album: Option<AlbumRef>,
+    /// Seven days at most (`known_length`).
+    #[serde(default, deserialize_with = "saved_length")]
     pub duration: Option<Duration>,
     pub video_type: VideoType,
     pub thumbnail: Option<String>,

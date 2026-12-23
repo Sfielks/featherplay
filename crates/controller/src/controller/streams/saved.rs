@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use featherplay_core::model::{Track, TrackId};
+use featherplay_core::model::{Track, TrackId, known_length};
 use featherplay_core::player::Status;
 use featherplay_core::sync::LockExt;
 use featherplay_streams::{ResolvedStream, Via};
@@ -221,7 +221,10 @@ impl Streams {
                 bitrate_kbps: s.kbps.and_then(|k| u32::try_from(k).ok()).unwrap_or(0),
                 content_length: s.length,
                 expires_at,
-                duration: s.duration_ms.map(Duration::from_millis),
+                duration: s
+                    .duration_ms
+                    .map(Duration::from_millis)
+                    .and_then(known_length),
                 available_at: s.available_at.and_then(featherplay_streams::unix_secs),
                 video_title: s.title,
                 first_tag: s.tag,
@@ -378,6 +381,11 @@ mod tests {
         let mut before = Streams::default();
         before.done(&id("a"), Some(&from("1.2.3.4", HOURS)), &[]);
         before.done(&id("old"), Some(&from("1.2.3.4", FRESH_FOR / 2)), &[]);
+        let endless = ResolvedStream {
+            duration: Some(Duration::from_millis(u64::MAX)),
+            ..from("1.2.3.4", HOURS)
+        };
+        before.done(&id("endless"), Some(&endless), &[]);
         let mut s = Streams::default();
         s.restore(&before.saved(now), now);
         let parts = |x: &ResolvedStream| (x.url.clone(), x.video_title.clone(), x.duration);
@@ -385,6 +393,8 @@ mod tests {
             s.fresh(&id("a"), now).map(parts),
             before.get(&id("a")).map(parts)
         );
+        let endless = s.fresh(&id("endless"), now).expect("kept");
+        assert_eq!(endless.duration, None, "no song's length");
         s.done(&id("b"), Some(&from("1.2.3.4", HOURS)), &[]);
         assert!(s.fresh(&id("a"), now).is_some(), "the same address");
         assert!(

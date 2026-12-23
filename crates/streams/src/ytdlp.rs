@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use featherplay_core::model::TrackId;
+use featherplay_core::model::{TrackId, known_length};
 use featherplay_core::sync::LockExt;
 use serde::Deserialize;
 use tokio::sync::Notify;
@@ -108,6 +108,7 @@ pub fn parse_ytdlp_json(json: &str, now: SystemTime) -> Result<ResolvedStream, R
         duration: v
             .duration
             .and_then(|d| Duration::try_from_secs_f64(d).ok())
+            .and_then(known_length)
             .filter(|d| !d.is_zero()),
         available_at: v.available_at.and_then(crate::expiry::unix_secs),
         video_title: v.title,
@@ -1027,7 +1028,7 @@ mod proptests {
             .get("duration")
             .and_then(Value::as_f64)
             .and_then(|d| Duration::try_from_secs_f64(d).ok())
-            .filter(|d| !d.is_zero());
+            .filter(|d| !d.is_zero() && *d <= featherplay_core::model::MAX_LENGTH);
         let available_at = obj
             .get("available_at")
             .and_then(Value::as_u64)
@@ -1380,12 +1381,15 @@ mod proptests {
             parse_ytdlp_json(arr, now),
             Err(ResolveError::ToolFailed { code: 0, .. })
         ));
-        // Overflowing or sub-nanosecond durations become `None` without panicking.
+        // Overflowing, sub-nanosecond and week-long durations become `None` without panicking.
         let huge =
             r#"{"url":"https://rr1.googlevideo.com/videoplayback?itag=140","duration":1e300}"#;
         assert_eq!(parse_ytdlp_json(huge, now).unwrap().duration, None);
         let tiny =
             r#"{"url":"https://rr1.googlevideo.com/videoplayback?itag=140","duration":1e-308}"#;
         assert_eq!(parse_ytdlp_json(tiny, now).unwrap().duration, None);
+        let long =
+            r#"{"url":"https://rr1.googlevideo.com/videoplayback?itag=140","duration":604801.0}"#;
+        assert_eq!(parse_ytdlp_json(long, now).unwrap().duration, None);
     }
 }

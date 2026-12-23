@@ -1025,6 +1025,15 @@ fn a_large_session_flushes_its_last_partial_buffer() {
     let loaded = load_session(&paths).unwrap();
     assert_eq!(loaded.queue_tag, Some(42));
     assert_eq!(loaded.session, session);
+
+    // A length no song has comes back unknown; the song and the others stay.
+    let (known, endless) = (Duration::from_secs(7 * 24 * 3600), Duration::MAX);
+    let queue = std::sync::Arc::make_mut(&mut session.queue);
+    queue[0].duration = Some(known);
+    queue[1].duration = Some(endless);
+    save_session(&session, 43, &paths).unwrap();
+    std::sync::Arc::make_mut(&mut session.queue)[1].duration = None;
+    assert_eq!(load_session(&paths).unwrap().session, session);
 }
 
 /// The position saved after `session.json`, for its queue, is read over its own; and

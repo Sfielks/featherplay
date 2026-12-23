@@ -71,6 +71,8 @@ Notable changes to featherplay, newest first. The format follows
   you if that fails.
 - A global hotkey that another app already uses no longer turns off the others. Settings
   names it at its own row.
+- An impossible song length in an answer or a saved queue counts as unknown. It could close
+  featherplay with the sleep timer on, or when a playlist was opened.
 
 ### Security
 

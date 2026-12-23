@@ -53,7 +53,9 @@ pub use search::{
 use std::collections::HashMap;
 use std::time::Duration;
 
-use featherplay_core::model::{AlbumId, AlbumRef, ArtistId, ArtistRef, LikeStatus, VideoType};
+use featherplay_core::model::{
+    AlbumId, AlbumRef, ArtistId, ArtistRef, LikeStatus, VideoType, known_length,
+};
 use serde_json::Value;
 use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::common::{LikeStatus as YtLike, Thumbnail, YoutubeID};
@@ -77,7 +79,7 @@ const SINGLE: &str = "Single";
 // ---------------------------------------------------------------------------
 // Small conversions
 
-/// `"7:10"` or `"1:02:03"`.
+/// `"7:10"` or `"1:02:03"`; `None` past what a song can last (`known_length`).
 pub fn parse_duration(s: &str) -> Option<Duration> {
     let s = s.trim();
     if s.is_empty() {
@@ -91,11 +93,13 @@ pub fn parse_duration(s: &str) -> Option<Duration> {
             .checked_add(p.trim().parse::<u64>().ok()?)?;
         parts += 1;
     }
-    (parts <= 3).then(|| Duration::from_secs(secs))
+    (parts <= 3)
+        .then(|| Duration::from_secs(secs))
+        .and_then(known_length)
 }
 
 /// A whole episode length in descending units, including compact text like "1時間12分".
-/// Leave unfamiliar labels and partial lengths ("12 min left") unknown.
+/// Leave unfamiliar labels, partial lengths ("12 min left") and impossible ones unknown.
 pub fn parse_spoken_duration(s: &str) -> Option<Duration> {
     let mut rest = s.trim();
     let mut secs: u64 = 0;
@@ -121,7 +125,7 @@ pub fn parse_spoken_duration(s: &str) -> Option<Duration> {
         previous = unit;
         rest = rest[end..].trim_start();
         if rest.is_empty() {
-            return Some(Duration::from_secs(secs));
+            return known_length(Duration::from_secs(secs));
         }
     }
 }
