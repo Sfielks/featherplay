@@ -386,7 +386,7 @@ impl Visit {
 pub(crate) fn reset(s: &mut State) {
     // Don't reuse a generation even across a sign-out followed by sign-in.
     let generation = s.browse.generation.wrapping_add(1);
-    s.browse = Browse::default();
+    *s.browse = Browse::default();
     s.browse.generation = generation;
     s.browse.visit = generation;
 }

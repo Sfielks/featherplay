@@ -208,7 +208,7 @@ pub(crate) fn reset(s: &mut State) {
     if let Some((_, task)) = s.home.charts.task.take() {
         task.abort();
     }
-    s.home = Home {
+    *s.home = Home {
         generation: s.home.generation,
         ..Home::default()
     };

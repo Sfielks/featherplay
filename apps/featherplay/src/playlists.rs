@@ -268,7 +268,7 @@ pub(crate) fn event(s: &mut State, ev: &UiEvent) {
             // Keep the run-wide id sequence. An old undo or read cannot
             // match the next identity's dialog even if both show the same id.
             dismiss_removal(s);
-            s.playlists = Playlists {
+            *s.playlists = Playlists {
                 revision: s.playlists.revision.wrapping_add(1),
                 ..Default::default()
             };

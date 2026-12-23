@@ -124,8 +124,8 @@ pub(crate) struct State {
     #[allow(dead_code, reason = "the screens take these as they are rebuilt")]
     pub(crate) look: ui::look::Look,
     palette: ui::motion::Palette,
-    pub browse: browse::Browse,
-    pub home: home::Home,
+    pub browse: Box<browse::Browse>,
+    pub home: Box<home::Home>,
     pub search: search::Search,
     pub queue: queue::Queue,
     pub wheel: crate::wheel::Wheel,
@@ -135,12 +135,12 @@ pub(crate) struct State {
     // Narrow windows show Up next in place of the page. That temporary
     // choice belongs to the current view, separate from both saved panels.
     compact_queue: Cell<Option<bool>>,
-    pub lyrics: lyrics::Lyrics,
-    pub song: crate::song::Song,
-    pub rooms: rooms::Rooms,
+    pub lyrics: Box<lyrics::Lyrics>,
+    pub song: Box<crate::song::Song>,
+    pub rooms: Box<rooms::Rooms>,
     #[cfg(not(feature = "probe"))]
     pub account: account::Account,
-    pub preferences: preferences::Preferences,
+    pub preferences: Box<preferences::Preferences>,
     pub recovery: preferences::recovery::Recovery,
     pub menus: menus::Menus,
     pub art: art::Artwork,
@@ -151,11 +151,11 @@ pub(crate) struct State {
     pub appearance: crate::appearance::Appearance,
     #[cfg(windows)]
     pub chrome: crate::chrome::Chrome,
-    pub controls: controls::Controls,
+    pub controls: Box<controls::Controls>,
     pub keep_awake: crate::keep_awake::KeepAwake,
     pub(crate) prepare: crate::prepare::Prepare,
-    pub playlists: playlists::Playlists,
-    pub stats: stats::Stats,
+    pub playlists: Box<playlists::Playlists>,
+    pub stats: Box<stats::Stats>,
     pub mini: mini::Mini,
     pub quick: crate::quick::Host,
     pub filters: ListenFilters,
@@ -190,6 +190,11 @@ pub(crate) struct State {
     initialized: bool,
     crossing: Option<Crossing>,
 }
+
+// A start keeps several copies of the state on the main thread's stack (in a
+// debug build one in every frame it passes), and every runtime holds one. The
+// large parts are boxed; this keeps it that way.
+const _: () = assert!(std::mem::size_of::<State>() <= 12 * 1024);
 
 impl State {
     pub fn new(transport: Transport, waker: Arc<OnceLock<Wake>>) -> Self {
