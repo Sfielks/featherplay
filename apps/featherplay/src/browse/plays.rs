@@ -30,17 +30,10 @@ impl Plays {
                 let standout = known.len() >= 5
                     && n > known[known.len() - 3]
                     && 2 * u128::from(n) >= 3 * twice;
-                let (short, number) = format_count(n, i18n::selected());
-                let full = if standout {
-                    tr!(
-                        "{} public plays on YouTube Music, among the most played on this album",
-                        number
-                    )
-                } else if n == 1 {
-                    tr!("1 public play on YouTube Music").to_owned()
-                } else {
-                    tr!("{} public plays on YouTube Music", number)
-                };
+                let (short, mut full) = format_count(n, i18n::selected());
+                if standout {
+                    full = tr!("{}, among the most played on this album", full);
+                }
                 Some(Count {
                     short,
                     full,
@@ -60,31 +53,37 @@ impl Plays {
 
 fn format_count(n: u64, code: &str) -> (String, String) {
     let brazil = code == "pt-BR";
-    let (point, separator) = if brazil { (',', '.') } else { ('.', ',') };
-    let digits = n.to_string();
-    let mut full = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i != 0 && (digits.len() - i).is_multiple_of(3) {
-            full.push(separator);
-        }
-        full.push(c);
+    let point = if brazil { ',' } else { '.' };
+    if n < 1000 {
+        return (
+            n.to_string(),
+            featherplay_core::trn!(
+                "{n} public play on YouTube Music" | "{n} public plays on YouTube Music" % n
+            ),
+        );
     }
-    let units = if brazil {
-        [(1000, " mil"), (1_000_000, " mi"), (1_000_000_000, " bi")]
+    let (unit, suffix, word) = if n >= 1_000_000_000 {
+        (
+            1_000_000_000,
+            if brazil { " bi" } else { "B" },
+            tr!("billion"),
+        )
+    } else if n >= 1_000_000 {
+        (1_000_000, if brazil { " mi" } else { "M" }, tr!("million"))
     } else {
-        [(1000, "K"), (1_000_000, "M"), (1_000_000_000, "B")]
+        (1000, if brazil { " mil" } else { "K" }, tr!("thousand"))
     };
-    let Some((unit, suffix)) = units.into_iter().rev().find(|&(unit, _)| n >= unit) else {
-        return (digits, full);
-    };
-    let tenth = (n % unit) * 10 / unit;
     let whole = n / unit;
-    let short = if tenth == 0 || whole >= 100 {
-        format!("{whole}{suffix}")
+    let tenth = (n % unit) * 10 / unit;
+    let amount = if tenth == 0 {
+        whole.to_string()
     } else {
-        format!("{whole}{point}{tenth}{suffix}")
+        format!("{whole}{point}{tenth}")
     };
-    (short, full)
+    (
+        format!("{amount}{suffix}"),
+        tr!("About {} {} public plays on YouTube Music", amount, word),
+    )
 }
 
 #[test]
@@ -108,6 +107,15 @@ fn the_cutoff_needs_a_clear_lead_and_a_representative_album() {
     assert!(marks(&[u64::MAX; 6]).is_empty());
     assert_eq!(
         format_count(4_600_000, "pt-BR"),
-        ("4,6 mi".into(), "4.600.000".into())
+        (
+            "4,6 mi".into(),
+            tr!(
+                "About {} {} public plays on YouTube Music",
+                "4,6",
+                tr!("million")
+            )
+        )
     );
+    assert!(!format_count(4_600_000, "en").1.contains("000"));
+    assert_eq!(format_count(999, "en").0, "999");
 }

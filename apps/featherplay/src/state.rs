@@ -1310,6 +1310,7 @@ impl State {
             dirty = true;
         }
         browse::poll(self, tx);
+        dirty |= browse::flight::poll(self, tx);
         crate::prepare::poll(self, tx);
         lyrics::poll_sweep(self, tx);
         dirty |= lyrics::poll_follow(self, tx);

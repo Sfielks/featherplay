@@ -3,6 +3,7 @@
 mod ahead;
 mod cache;
 mod data;
+pub(crate) mod flight;
 mod plays;
 pub(crate) mod rows;
 #[cfg(test)]
@@ -83,7 +84,7 @@ impl Discography {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Request {
     Library(Tab),
     Search(String, SearchFilter),
@@ -93,6 +94,7 @@ enum Request {
 #[derive(Default)]
 pub(crate) struct Browse {
     ahead: ahead::Pages,
+    flight: Option<flight::Flight>,
     tab: Tab,
     search: Option<(String, SearchFilter)>,
     // Completed tabs of the current search only. Move rows back and forth
@@ -345,6 +347,9 @@ impl Visit {
     }
 
     pub fn restore(self, b: &mut Browse) -> (Page, Option<crate::home::Tab>) {
+        if let Some(flight) = &mut b.flight {
+            flight.restore(&self);
+        }
         b.ahead.revisiting = true;
         b.came = self.shelf;
         match self.route {

@@ -376,8 +376,9 @@ impl Demo {
             summary: Self::release_of(t),
             tracks: vec![self.track_of(t)],
             plays: Vec::new(),
+            artist_thumbnail: None,
             saved: Some(false),
-            playlist: None,
+            playlist: Some(PlaylistId(format!("fixture-audio-{}", id.0))),
         }
     }
 

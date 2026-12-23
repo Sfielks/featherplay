@@ -105,6 +105,9 @@ pub struct PlaylistSummary {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Album {
     pub summary: AlbumSummary,
+    /// Artist portrait from the album header, when present.
+    #[serde(default)]
+    pub artist_thumbnail: Option<String>,
     pub tracks: Vec<Track>,
     /// Public plays in track order. Empty on albums read before counts were available.
     #[serde(default)]

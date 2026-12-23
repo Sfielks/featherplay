@@ -90,6 +90,7 @@ fn album_tracks_inherit_album_ref() {
     assert_eq!(album.summary.title, "Homework");
     assert_eq!(album.tracks.len(), 16);
     assert_eq!(album.plays.len(), album.tracks.len());
+    assert!(album.artist_thumbnail.is_some());
     assert_eq!(album.plays[0], Some(4_600_000));
     assert_eq!(album.plays[11], Some(503_000));
     let mut old = serde_json::to_value(&album).unwrap();

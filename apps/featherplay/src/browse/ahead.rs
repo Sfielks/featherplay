@@ -160,6 +160,7 @@ pub(crate) fn watch_card(s: &State, tile: El, item: &HomeItem) -> El {
         HomeItem::Playlist(p) => Detail::Playlist(p.id.clone()),
         HomeItem::Track(_) => return tile,
     };
+    let tile = flight::card(s, tile, item, &detail);
     watch(s, tile, detail)
 }
 

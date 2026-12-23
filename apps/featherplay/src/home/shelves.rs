@@ -310,7 +310,6 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         .w(cell)
         .focusable(whole)
         .on_press(move |s: &mut State| open(s, generation, i, j));
-    tile = crate::browse::watch_card(s, tile, item);
     if let HomeItem::Track(track) = item {
         tile = prepare::Row::Home(generation, i, j).watch(tile);
         if layout.shape == Shape::Songs {
@@ -369,7 +368,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
         .group_fill(Color::BLACK.alpha(0.18))
         .group_press()
         .press_fill(Color::BLACK.alpha(if t.dark { 0.34 } else { 0.30 }));
-    let cover = motion::press(row().size(cell, layout.art), 0.96)
+    let cover = motion::press(row().key("card-cover").size(cell, layout.art), 0.96)
         .group_press()
         .child(image)
         .child(veil);
@@ -424,6 +423,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
     {
         tile = tile.child(
             row()
+                .key("card-avatar")
                 .absolute(8., layout.art - 40.)
                 .size(32., 32.)
                 .radius(16.)
@@ -432,7 +432,7 @@ fn card(s: &State, item: &HomeItem, i: usize, j: usize, layout: Layout, whole: b
                 .child(s.image(Some(url), 28.).radius(14.)),
         );
     }
-    tile
+    crate::browse::watch_card(s, tile, item)
 }
 
 #[cfg(test)]

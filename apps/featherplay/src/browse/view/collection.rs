@@ -110,11 +110,36 @@ impl Layout {
                     .help_when_truncated(name),
             );
         if !by.is_empty() {
+            let data = &s.browse.content;
+            let name = plain(by);
+            let mut maker = if let Some(id) = &data.maker {
+                let id = id.clone();
+                let generation = s.browse.generation;
+                target(t, "album-artist", &name)
+                    .h(32.)
+                    .self_start()
+                    .max_w(self.side.max(152.))
+                    .radius(8.)
+                    .hover_fill(t.hover)
+                    .on_press(move |s: &mut State| {
+                        if s.browse.generation == generation {
+                            super::open(s, Detail::Artist(id.clone()));
+                        }
+                    })
+            } else {
+                row().w_full()
+            };
+            if let Some(url) = data.avatar.as_deref() {
+                maker = maker.child(s.image(Some(url), 24.).radius(12.));
+            }
             info = info.child(
-                line(&plain(by), 14., 600., t.text)
-                    .h(20.)
-                    .w_full()
-                    .help_when_truncated(by),
+                maker.center_y().gap(8.).child(
+                    line(&name, 14., 600., t.text)
+                        .h(20.)
+                        .min_w(0.)
+                        .shrink()
+                        .help_when_truncated(by),
+                ),
             );
         }
         if let Some((kind, id)) = &s.browse.content.stats
@@ -151,6 +176,11 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     let size = layout.side;
     let liked = crate::browse::showing_liked(s);
     let brand = liked_colour(t);
+    let art_side = if !liked && data.cover.as_deref().is_none_or(str::is_empty) {
+        size.min(220.)
+    } else {
+        size
+    };
     let cover = if liked {
         let tile = row().size(size, size).center();
         let (tile, ink) = if t.high_contrast {
@@ -166,27 +196,18 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         };
         tile.child(Icon::Unlike.element(88., ink))
     } else {
-        s.image(data.cover.as_deref(), size)
+        s.image(data.cover.as_deref(), art_side)
     };
     let cover = cover.radius(if size > 300. { 16. } else { 8. });
     let album = matches!(b.detail, Some(Detail::Album(_)));
-    let mut kind = s.tr(if data.podcast {
+    let kind = s.tr(if data.podcast {
         "Podcast"
     } else if album {
         "Album"
     } else {
         "Playlist"
     });
-    let mut by = data.subtitle.as_str();
-    if album
-        && let Some((artist, year)) = by.rsplit_once(" · ")
-        && year.len() == 4
-        && year.bytes().all(|c| c.is_ascii_digit())
-    {
-        kind.push_str(", ");
-        kind.push_str(year);
-        by = artist;
-    }
+    let by = data.subtitle.as_str();
     let name = if liked {
         s.tr("Liked songs")
     } else {
@@ -194,8 +215,15 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
     };
     let info = layout.info(s, &kind, &name, if liked { "" } else { by });
     let n = data.groups.first().map_or(0, |g| g.rows.len());
+    let room = if layout.stacked {
+        layout.list - size - 16.
+    } else {
+        size
+    };
+    let compact = room < 320.;
+    let side = if compact { 36. } else { 40. };
     let mut actions = row()
-        .gap(if size < 320. { 4. } else { 8. })
+        .gap(if compact { 4. } else { 8. })
         .center_y()
         .w_full()
         .flex_wrap();
@@ -207,14 +235,39 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
             index: b.order.index(0).unwrap_or_default(),
         };
         let enabled = b.order.index(0).is_some();
+        let play = s.tr("Play");
+        let primary = pill(t, "browse-play-0", &play, Icon::Play, true);
+        let primary = if !compact {
+            primary
+        } else if crate::ui::parts::slots::wide(
+            &play,
+            crate::ui::tokens::Type::RowTitle.style(),
+            10.,
+        ) + 22.
+            + 120.
+            <= room
+        {
+            primary.h(side).px(10.).gap(4.)
+        } else {
+            face(
+                t,
+                target(t, "browse-play-0", &play).fill(t.solid),
+                side / 2.,
+                0.96,
+                t.solid_states(),
+            )
+            .px(9.)
+            .h(side)
+            .child(line(&play, 14., 600., t.on_solid))
+        };
         actions = actions.child(
-            pill(t, "browse-play-0", &s.tr("Play"), Icon::Play, true)
+            primary
                 .disabled(!enabled)
                 .on_press(move |s: &mut State| first.activate(s, Action::Play)),
         );
         if !data.podcast {
             actions = actions.child(
-                (if size >= 320. {
+                (if room >= 380. {
                     pill(t, "browse-shuffle", &s.tr("Shuffle"), Icon::Shuffle, false)
                 } else {
                     list::tool(
@@ -224,6 +277,9 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
                         None,
                         false,
                     )
+                    .size(side, side)
+                    .radius(side / 2.)
+                    .fill(t.selected())
                 })
                 .disabled(!enabled)
                 .on_press(move |s: &mut State| first.activate(s, Action::Shuffle)),
@@ -231,14 +287,25 @@ pub(super) fn header(s: &State, layout: Layout) -> El {
         }
     }
     if let Some(Toggle::Album(_, saved)) = &data.toggle {
-        actions = actions.child(save(s, *saved));
+        actions = actions.child(
+            save(s, *saved)
+                .size(side, side)
+                .radius(side / 2.)
+                .fill(t.selected()),
+        );
     }
     if let Some(album) = b.album() {
-        actions = actions.child(album_actions::toolbar(s, album.source.clone()));
+        actions = actions.child(
+            album_actions::toolbar(s, album.source.clone())
+                .size(side, side)
+                .radius(side / 2.)
+                .fill(t.selected()),
+        );
     }
     if playlist(s).is_some() {
-        actions = actions.child(crate::playlists::toolbar(s));
+        actions = actions.child(crate::playlists::toolbar(s).radius(20.).fill(t.selected()));
     }
+    let cover = crate::browse::flight::head(s, cover, art_side);
     let mut head = layout.head(cover, info, actions);
     if !layout.stacked && layout.side >= 220. && !data.frequent.is_empty() {
         let mut most = col()

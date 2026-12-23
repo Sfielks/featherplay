@@ -79,36 +79,74 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>, width: f32, gutter: f32) -> El
     let waiting = b.task.is_some() && empty_groups(s);
     let head = detail.then(|| {
         if waiting {
-            b.shelf.coming.place(
-                0,
-                el().size(layout.side, layout.side)
-                    .radius(10.)
-                    .fill(t.raised)
-                    .a11y_hidden(),
-            )
+            let place = el()
+                .size(layout.side, layout.side)
+                .radius(10.)
+                .fill(t.raised)
+                .a11y_hidden();
+            let place = b.shelf.coming.place(0, place);
+            super::flight::head(s, place, layout.side)
         } else if b.content.title.is_empty() && b.content.groups.is_empty() {
             el()
         } else {
-            b.shelf.coming.cards(0, collection::header(s, layout))
+            let head = b.shelf.coming.cards(0, collection::header(s, layout));
+            if b.shelf.coming.replacing() && b.flight.is_none() {
+                let place = el()
+                    .size(layout.side, layout.side)
+                    .absolute(0., 0.)
+                    .radius(10.)
+                    .fill(t.raised)
+                    .a11y_hidden()
+                    .inert();
+                col()
+                    .w_full()
+                    .child(b.shelf.coming.place(0, place))
+                    .child(head)
+            } else {
+                head
+            }
         }
     });
     let content = match head {
         Some(head) if !layout.stacked => {
-            let aside = scroll("browse-head")
+            let ends = std::rc::Rc::new(std::cell::Cell::new((0., 0.)));
+            let position = ends.clone();
+            let aside = crate::ui::plain_scroll("browse-head")
+                .chain_scroll_offset(move |pos| position.set((pos.offset[1], pos.max[1])))
+                .on_wheel(move |s: &mut State, e, tx| {
+                    let (at, limit) = ends.get();
+                    if !e.mods.shift
+                        && e.dy.abs() >= e.dx.abs()
+                        && ((e.dy < 0. && at >= limit) || (e.dy > 0. && at <= 0.))
+                    {
+                        tx.forward_wheel_to(crate::scene::list(s));
+                    }
+                    false
+                })
                 .w(layout.side)
                 .min_w(layout.side)
                 .max_w(layout.side)
                 .pt(14.)
                 .pb(s.class().foot() + 8.)
                 .child(head);
+            let list = if collection_open(s) {
+                layout.list.min(1120.)
+            } else {
+                layout.list
+            };
             row()
                 .w_full()
                 .grow(1.)
                 .min_h(0.)
                 .items_start()
+                .justify_center()
                 .gap(layout.gap)
                 .child(aside.h_full())
-                .child(results(s, layout.list, gutter, None).h_full())
+                .child(
+                    results(s, list, gutter, None)
+                        .max_w(list + 2. * gutter)
+                        .h_full(),
+                )
         }
         head => results(s, width, gutter, head),
     };
@@ -152,22 +190,39 @@ fn results(s: &State, width: f32, gutter: f32, head: Option<El>) -> El {
     }
     if s.library() == Page::List {
         if collection {
-            page = page.pt(14.).gap(0.);
+            page = page
+                .pt(14.)
+                .gap(0.)
+                .scroll_fade(rune::ScrollFade::strength(24.).below_sticky());
             if playlist(s).is_some() {
                 page = page.on_background_press(crate::playlists::clear_selection);
             }
             if let Some(head) = head {
                 page = page.child(head.mb(16.));
             }
-            if b.task.is_some() && empty_groups(s) {
-                let mut places = col().w_full().pt(52.).role("status").label(s.tr("Loading"));
-                for i in 0..12 {
-                    places = places.child(crate::ui::parts::list::song_place(&s.look, i));
+            let waiting = b.task.is_some() && empty_groups(s);
+            if waiting || b.shelf.coming.replacing() {
+                let album = matches!(b.detail, Some(Detail::Album(_)));
+                let places = crate::ui::parts::list::collection_places(&s.look, album);
+                let places = b.shelf.coming.place(0, places);
+                if waiting {
+                    return page.child(
+                        col()
+                            .w_full()
+                            .role("status")
+                            .label(s.tr("Loading"))
+                            .child(places),
+                    );
                 }
-                return page.child(b.shelf.coming.place(0, places));
+                page = page.child(el().w_full().h(0.).child(places.absolute(0., 0.)));
             }
             if !data.groups.is_empty() {
-                page = page.child(collection::tools(s, width).sticky_top(0.).fill(t.bg));
+                page = page.child(
+                    b.shelf
+                        .coming
+                        .cards(0, collection::tools(s, width))
+                        .sticky_top(0.),
+                );
             }
         } else if let Some(Detail::Releases(d)) = &b.detail {
             page = page

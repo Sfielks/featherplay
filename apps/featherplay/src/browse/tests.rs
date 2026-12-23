@@ -388,6 +388,15 @@ fn playlist_removal_and_undo_keep_the_viewport_and_refresh_row_actions() {
         .unwrap();
     let mut rt = crate::shell::app(s).headless_runtime((1280., 900.), Env::new(true, 1.));
     rt.frame(0.);
+    let list = crate::scene::list(&rt.state);
+    let (x, y) = rt.find("header-cover").unwrap();
+    rt.wheel_event(rune::WheelEvent::new(0., -60.).at(x, y).ticks(Some(-1.)));
+    rt.frame(0.);
+    rt.frame(0.25);
+    assert!(
+        rt.scroll_offset_f64(&list).unwrap().1 > 0.,
+        "wheel over the cover"
+    );
     rt.update(|s, tx| tx.scroll_to_instant(format!("browse-{}", s.browse.visit), 0., 5600.));
     rt.frame(0.25);
     // The page has risen into place.
@@ -731,11 +740,19 @@ fn a_mix_card_waits_for_a_still_pointer_and_hands_the_first_page_to_the_click() 
     rt.pointer_down(x + 18., y);
     rt.pointer_up(x + 18., y);
     rt.frame(0.);
+    assert!(rt.presented("page-flight").is_some());
     wait_for(&mut rt, "whole mix", |rt| {
         rt.state.page == Page::List && perf_ready(&rt.state).unwrap()
     });
     assert_eq!(playlist(&rt.state).unwrap().tracks.len(), 8);
     assert_eq!(f.reads("playlist_mix"), before + 2);
+    rt.frame(0.06);
+    rt.update(|s, _| s.back());
+    for _ in 0..24 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.presented("page-flight").is_none());
+    assert_eq!(rt.state.page, Page::Library);
 }
 
 #[cfg(feature = "probe")]

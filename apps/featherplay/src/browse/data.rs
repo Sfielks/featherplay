@@ -23,6 +23,8 @@ pub(super) struct Content {
     pub single_artist: bool,
     pub frequent: Vec<(String, usize)>,
     pub cover: Option<String>,
+    pub maker: Option<ArtistId>,
+    pub avatar: Option<String>,
     pub stats: Option<(CountOf, String)>,
     pub toggle: Option<Toggle>,
     pub saving: bool,
@@ -350,6 +352,7 @@ impl Content {
             title: p.summary.title.clone(),
             subtitle: p.summary.author.clone().unwrap_or_default(),
             cover: p.summary.thumbnail.clone(),
+            avatar: p.summary.avatar.clone(),
             podcast: podcast_playlist(&p.summary.id.0),
             dated: p.added.iter().any(Option::is_some),
             ..Self::single(Rows::Playlist(p))
@@ -508,6 +511,11 @@ pub(super) async fn load(source: &Source, request: Request) -> Result<Content, A
                         .all(|track| track.artists == a.summary.artists),
                 length: a.tracks.iter().filter_map(|t| t.duration).sum(),
                 subtitle: album_line(&a.summary),
+                maker: match a.summary.artists.as_slice() {
+                    [artist] => artist.id.clone().filter(|id| !id.0.is_empty()),
+                    _ => None,
+                },
+                avatar: a.artist_thumbnail,
                 title: a.summary.title,
                 cover: a.summary.thumbnail,
                 stats: Some((CountOf::Album, a.summary.id.0)),

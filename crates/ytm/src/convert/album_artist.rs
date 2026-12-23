@@ -173,6 +173,9 @@ pub fn album(raw: &str, id: &AlbumId) -> Result<Album, ApiError> {
         .unzip();
     let save = header_save(h.get("buttons"));
     Ok(Album {
+        artist_thumbnail: best_raw(
+            h.pointer("/straplineThumbnail/musicThumbnailRenderer/thumbnail/thumbnails"),
+        ),
         summary,
         tracks,
         plays,

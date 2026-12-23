@@ -336,7 +336,7 @@ pub(crate) fn card(
     } else {
         (look.ink3, look.ink3)
     };
-    let mut art = motion::press(el().size(side, side), 0.975).group_press();
+    let mut art = motion::press(el().key("card-cover").size(side, side), 0.975).group_press();
     if of.now == Now::Playing && frame == Frame::Square && look.edge.is_none() {
         art = art.child(disc(side));
     }
@@ -372,7 +372,7 @@ pub(crate) fn card(
             over = over.child(play.absolute(x, y));
         }
         over = over.child(more.absolute(at.0, at.1));
-        art = art.child(over.group_opacity(0., 1.));
+        art = art.child(over.key("card-tools").group_opacity(0., 1.));
     }
     let line = || {
         let line = row().w_full().h(20.).gap(8.).center_y();
@@ -479,7 +479,45 @@ fn bar(look: &Look, w: f32, h: f32) -> El {
 /// Keeps a song's place while it loads. Nothing in it moves. `nth` varies the
 /// lengths, so a list does not look like a table.
 pub(crate) fn song_place(look: &Look, nth: usize) -> El {
+    row_place(look, nth, false)
+}
+
+pub(crate) fn collection_places(look: &Look, album: bool) -> El {
+    let tools = row()
+        .w_full()
+        .h(52.)
+        .center_y()
+        .gap(8.)
+        .child(bar(look, 64., 11.))
+        .child(bar(look, 96., 10.))
+        .child(el().grow(1.))
+        .child(bar(look, 40., 10.));
+    let mut places = col().w_full().a11y_hidden().inert().child(tools);
+    for i in 0..12 {
+        places = places.child(row_place(look, i, album).mx(-space::ROW_REACH));
+    }
+    places
+}
+
+fn row_place(look: &Look, nth: usize, album: bool) -> El {
     let long = [168., 132., 196., 150., 118.][nth % 5];
+    if album {
+        return row()
+            .w_full()
+            .h(height::ALBUM_SONG)
+            .px(space::ROW_REACH)
+            .gap(12.)
+            .center_y()
+            .child(
+                row()
+                    .w(width::ROW_COVER)
+                    .center()
+                    .child(bar(look, 10., 10.)),
+            )
+            .child(bar(look, long, 11.).shrink())
+            .child(el().grow(1.))
+            .child(bar(look, 32., 10.));
+    }
     let short = [96., 118., 84., 104., 72.][nth % 5];
     row()
         .w_full()

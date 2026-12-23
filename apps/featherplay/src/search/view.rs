@@ -191,7 +191,9 @@ pub(crate) fn search_box(
     } else {
         ("search", "search-focus", "search-clear", s.tr("Search"))
     };
-    let hint = if settings || width < 380. {
+    let hint = if !settings && width < 140. {
+        String::new()
+    } else if settings || width < 380. {
         label.clone()
     } else {
         s.tr("Search songs, albums, artists")

@@ -542,6 +542,7 @@ fn library(
         page = page.clip_fade(0., 0., 0., FADE);
     }
     view.child(body.child(side.beside_inline(s, crate::scene::watch(page, 0))))
+        .children(browse::flight::overlay(s))
 }
 
 fn window(s: &State, cx: &mut Cx<State>) -> El {

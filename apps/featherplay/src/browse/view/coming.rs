@@ -114,7 +114,13 @@ impl Coming {
     }
 
     pub(super) fn place(&self, group: usize, el: El) -> El {
-        self.lists[group.min(3)].place.on(el)
+        // The waiting shape can already be fully visible when the answer
+        // arrives. Keep its outgoing opacity live until the list takes over.
+        el.live_opacity(&self.lists[group.min(3)].place.live)
+    }
+
+    pub(super) fn replacing(&self) -> bool {
+        self.lists[0].place.swell.value() > 0. && self.lists[0].ink.swell.value() < 1.
     }
 
     pub(super) fn cards(&self, group: usize, el: El) -> El {
@@ -151,8 +157,18 @@ pub(in crate::browse) fn poll(s: &mut State, tx: &mut Tx) {
             } else {
                 moving |= list.place.arrive(now);
             }
-        } else if list.since.take().is_some() {
-            list.place.jump(false);
+        } else {
+            list.since = None;
+            if list.place.swell.value() > 0. {
+                list.place.swell.step(
+                    false,
+                    speed::MARK,
+                    now,
+                    !still && list.ink.swell.value() < 1.,
+                );
+                list.place.live.set(list.place.swell.value());
+                moving |= list.place.swell.moving();
+            }
         }
         if list.ink.swell.value() < 1. {
             if still {
