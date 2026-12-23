@@ -20,6 +20,10 @@ fn saved_length<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duratio
     Ok(Option::<Duration>::deserialize(d)?.and_then(known_length))
 }
 
+/// The most bytes read of one answer of the music service. The largest page recorded for the
+/// tests (an artist's) has 454 KB, a player's script under 3 MB.
+pub const MAX_ANSWER: usize = 8 * 1024 * 1024;
+
 /// A YouTube videoId.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TrackId(pub String);

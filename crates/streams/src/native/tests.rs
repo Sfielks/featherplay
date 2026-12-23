@@ -379,6 +379,26 @@ async fn a_request_without_an_answer_is_the_networks_and_keeps_the_page() {
     assert!(r.inner.forget.lock().unwrap().is_none(), "the page is kept");
 }
 
+/// A page or a player answer larger than any real one is read no further.
+#[tokio::test]
+async fn an_answer_larger_than_any_real_one_is_refused() {
+    let (base, _log) = test_server::serve(|_, path, _| {
+        let len = MAX_ANSWER + usize::from(!path.contains("fits"));
+        (200, "x".repeat(len))
+    });
+    let (r, _dir) = seeded("too-large", &base);
+    let wait = Duration::from_secs(10);
+    let page = |path: &str| {
+        let url = format!("{base}/{path}");
+        let r = r.inner.clone();
+        async move { r.get_text(&url, None, wait).await }
+    };
+    assert_eq!(page("fits").await.unwrap().len(), MAX_ANSWER);
+    assert!(matches!(page("over").await, Err(NativeError::Failed(_))));
+    let answer = r.inner.post_player(&Value::Null, &[], wait).await;
+    assert!(matches!(answer, Err(NativeError::Failed(_))));
+}
+
 /// Songs prepared in case they're clicked fail without counting: a page of them can't
 /// turn the step off for the clicks.
 #[tokio::test]

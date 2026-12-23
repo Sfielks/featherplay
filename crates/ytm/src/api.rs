@@ -57,7 +57,7 @@ use ytmapi_rs::query::{
 
 use self::cookies::Cookies;
 use self::guest::{GuestToken, plausible_version};
-use self::http::{account_client, empty, guest_error, guest_reply, http_client, refused};
+use self::http::{account_client, empty, guest_error, guest_reply, http_client, refused, sized};
 use self::query::{
     AccountMenuQuery, Browse, HomeQuery, MOBILE_BROWSE_URL, MoveInPlaylist, Post,
     RemoveFromPlaylist, mobile_browse,
@@ -844,7 +844,8 @@ impl YtMusic {
             .0
             .raw_json_query::<Post>(&Post::of(query))
             .await
-            .map_err(map_error)?;
+            .map_err(map_error)
+            .and_then(sized)?;
         self.write_result(convert::edit_outcome(&raw, what)).await?;
         Ok(raw)
     }
@@ -1078,6 +1079,7 @@ impl YtMusic {
                     .raw_json_query::<Post>(&query)
                     .await
                     .map_err(|e| guest_error(map_error(e)))
+                    .and_then(sized)
                     .and_then(guest_reply),
             }
         })
@@ -1112,7 +1114,11 @@ impl YtMusic {
         denied: fn(&str) -> bool,
     ) -> Result<String, ApiError> {
         let (client, token) = self.account()?;
-        let raw = client.raw_json_query::<Q>(query).await.map_err(map_error)?;
+        let raw = client
+            .raw_json_query::<Q>(query)
+            .await
+            .map_err(map_error)
+            .and_then(sized)?;
         if denied(&raw) {
             // A sign-out sent to a consent page can't renew; the check still tells.
             if let Err(e) = self.renew(page_url).await {
@@ -1131,7 +1137,8 @@ impl YtMusic {
             .0
             .raw_json_query::<Q>(query)
             .await
-            .map_err(map_error)?;
+            .map_err(map_error)
+            .and_then(sized)?;
         if !denied(&raw) {
             return Ok(raw);
         }
@@ -1157,7 +1164,7 @@ impl YtMusic {
             .raw_json_query::<C>(check)
             .await
             .ok()?;
-        convert::account_check(&raw)
+        convert::account_check(&sized(raw).ok()?)
     }
 
     /// A write, sent once (it may have taken effect): a refusal is checked (`write_result`).

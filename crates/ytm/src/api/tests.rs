@@ -2,6 +2,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant, SystemTime};
 
+use featherplay_core::model::MAX_ANSWER;
+
 use super::guest::web_client_version;
 use super::http::{cookie_host, http_client_with};
 use super::query::AccountSwitcherQuery;
@@ -115,6 +117,24 @@ async fn the_mobile_lyrics_request_goes_without_the_session() {
     assert!(!head.contains("\r\ncookie:"), "cookies sent");
     assert!(!head.contains("\r\nauthorization:"), "authorization sent");
     assert!(head.contains("\r\norigin: https://music.youtube.com\r\n"));
+}
+
+/// An answer of the largest size there is counts; one byte more is refused, whether it was
+/// read by us or by ytmapi-rs.
+#[tokio::test]
+async fn an_answer_larger_than_any_page_is_refused() {
+    let public = http_client(&Identity::default()).unwrap();
+    for (len, fits) in [(MAX_ANSWER, true), (MAX_ANSWER + 1, false)] {
+        let body = "x".repeat(len);
+        let (url, served) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{body}"
+        ));
+        let read = mobile_browse(&public, &url, "MPLYt_x").await;
+        assert_eq!(read.is_ok(), fits, "{len}");
+        assert_eq!(sized(body).is_ok(), fits, "{len}");
+        // The refusing side hangs up while the rest is still being sent.
+        let _ = served.join();
+    }
 }
 
 #[test]

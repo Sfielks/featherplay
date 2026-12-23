@@ -81,6 +81,7 @@ Notable changes to featherplay, newest first. The format follows
 - Lyrics that would unfold to gigabytes, or keep the processor busy for a minute, are refused.
   The plain lyrics show instead when the song has them. The same goes for timed lyrics with a
   line of more than 5,000 characters, and a plain line that long is shown in pieces.
+- An answer of the music service larger than 8 MiB is refused.
 - Going back to 0.11.1 and forward again keeps the note that a saved proxy password belongs to
   another proxy.
 - The built-in JavaScript engine is QuickJS-NG 0.18.0, with the memory fixes of

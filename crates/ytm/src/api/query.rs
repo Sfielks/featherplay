@@ -7,6 +7,7 @@ use ytmapi_rs::auth::{AuthToken, BrowserToken};
 use ytmapi_rs::parse::{ParseFrom, ProcessedResult};
 use ytmapi_rs::query::{GetMethod, GetQuery, PostMethod, PostQuery, Query};
 
+use super::http::sized_body;
 use crate::{ApiError, PlaylistMove, PlaylistRemove};
 
 /// The Home feed's first page (`FEmusic_home`), fetched as raw JSON.
@@ -130,7 +131,7 @@ pub(super) async fn mobile_browse(
             "mobile lyrics page: status {status}"
         )));
     }
-    response.text().await.map_err(network)
+    sized_body(response).await
 }
 
 /// Moves songs within a playlist (`browse/edit_playlist`): one `ACTION_MOVE_VIDEO_BEFORE`

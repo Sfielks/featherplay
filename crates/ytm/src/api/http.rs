@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use featherplay_core::model::MAX_ANSWER;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use ytmapi_rs::YtMusicBuilder;
 use ytmapi_rs::auth::BrowserToken;
@@ -100,6 +101,36 @@ pub(super) fn guest_error(e: ApiError) -> ApiError {
         ApiError::AuthExpired => ApiError::SignInRequired,
         other => other,
     }
+}
+
+/// `raw` unless it's larger than any answer of the service (`MAX_ANSWER`): parsed, a page
+/// takes many times its size in memory. ytmapi-rs has read it whole by then.
+pub(super) fn sized(raw: String) -> Result<String, ApiError> {
+    if raw.len() > MAX_ANSWER {
+        return Err(too_large());
+    }
+    Ok(raw)
+}
+
+fn too_large() -> ApiError {
+    ApiError::Parse("an answer too large to be a page".into())
+}
+
+/// The body of a request of our own, read no further than `MAX_ANSWER`.
+pub(super) async fn sized_body(mut answer: reqwest::Response) -> Result<String, ApiError> {
+    let mut body = Vec::new();
+    while let Some(piece) = answer
+        .chunk()
+        .await
+        .map_err(|e| ApiError::Network(e.to_string()))?
+    {
+        if body.len() + piece.len() > MAX_ANSWER {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(String::from_utf8(body)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// Error answers are small; a normal page isn't parsed as JSON just to check for one.

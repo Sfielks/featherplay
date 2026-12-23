@@ -202,7 +202,8 @@ impl YtMusic {
                 .0
                 .raw_json_query::<Post>(Post::of(&FeedbackQuery(token)))
                 .await
-                .map_err(map_error)?;
+                .map_err(map_error)
+                .and_then(super::http::sized)?;
             if super::http::denied(&raw) {
                 return self.write_result(Err(ApiError::AuthExpired)).await;
             }

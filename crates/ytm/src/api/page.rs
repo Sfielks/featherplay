@@ -9,6 +9,8 @@
 
 use ytmapi_rs::auth::BrowserToken;
 
+use featherplay_core::model::MAX_ANSWER;
+
 use super::cookies::Cookies;
 use crate::ApiError;
 
@@ -53,6 +55,9 @@ pub(super) async fn sign_in(
     while let Some(piece) = page.chunk().await.map_err(network)? {
         if let Some(found) = scan.push(&piece) {
             return found;
+        }
+        if scan.page.len() > MAX_ANSWER {
+            break;
         }
     }
     Err(scan.end())

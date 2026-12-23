@@ -45,6 +45,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use featherplay_core::model::MAX_ANSWER;
 use featherplay_core::sync::LockExt;
 use serde_json::Value;
 
@@ -129,6 +130,23 @@ impl std::fmt::Display for NativeError {
 
 fn failed(m: impl std::fmt::Display) -> NativeError {
     NativeError::Failed(m.to_string())
+}
+
+/// An answer's text, read no further than any real one goes (`MAX_ANSWER`).
+async fn read_body(mut answer: reqwest::Response, what: &str) -> Result<String, NativeError> {
+    let mut body = Vec::new();
+    while let Some(piece) = answer
+        .chunk()
+        .await
+        .map_err(|e| network(format!("{what} body: {e}")))?
+    {
+        if body.len() + piece.len() > MAX_ANSWER {
+            return Err(failed(format!("{what}: the answer is too large")));
+        }
+        body.extend_from_slice(&piece);
+    }
+    Ok(String::from_utf8(body)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 fn network(m: impl std::fmt::Display) -> NativeError {
@@ -1215,9 +1233,7 @@ impl Inner {
         if !resp.status().is_success() {
             return Err(failed(format!("GET answered {}", resp.status())));
         }
-        resp.text()
-            .await
-            .map_err(|e| network(format!("GET body: {e}")))
+        read_body(resp, "GET").await
     }
 
     /// The player API's answer to `body`, sent with the client's `headers`.
@@ -1246,10 +1262,7 @@ impl Inner {
             .await
             .map_err(|e| network(format!("player API: {e}")))?;
         let status = resp.status();
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| network(format!("player API body: {e}")))?;
+        let body = read_body(resp, "player API").await?;
         if !status.is_success() {
             return Err(failed(format!("player API answered {status}")));
         }

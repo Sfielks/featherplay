@@ -385,6 +385,10 @@ const LIST_ITEMS: [&str; 3] = [
 /// read is in a shape it doesn't know at all.
 const MAX_SKIPPED: usize = 100;
 
+/// The most bytes read again for the items of one page, which is read once more for each: a
+/// page far larger than any real one gives up after fewer. Real pages keep `MAX_SKIPPED`.
+const MAX_READ_AGAIN: usize = 64 * 1024 * 1024;
+
 /// A list item ytmapi-rs couldn't read, taken out of its page by `process_lenient_value`.
 struct Skipped {
     /// Its place in its list, as the page has it.
@@ -399,8 +403,8 @@ struct Skipped {
 
 /// `process_value`, but one item of a list ytmapi-rs fails inside (a row of a shape ytmapi-rs
 /// 0.3.3 doesn't expect, `…/contents/20/musicResponsiveListItemRenderer/…`) is taken out of
-/// the page and the page parsed again, at most `MAX_SKIPPED` times. The first attempt
-/// consumes `v` with no clone or second JSON parse; only on a failing item does it build a
+/// the page and the page parsed again, at most `MAX_SKIPPED` times and `MAX_READ_AGAIN` bytes.
+/// The first attempt consumes `v` with no clone or second JSON parse; only on a failing item does it build a
 /// mutable copy from `raw` and retry directly from `Value` without re-serialising JSON.
 /// Returns what ytmapi-rs read and the items taken out, in the order they were taken. A
 /// failure outside every list item (the page itself) is the error it was.
@@ -428,6 +432,7 @@ fn without_unreadable_items(
     parse: &mut dyn FnMut(Value) -> Option<ErrorKind>,
 ) -> Result<Vec<Skipped>, ApiError> {
     check_error(&v)?;
+    let most = MAX_SKIPPED.min(MAX_READ_AGAIN / raw.len().max(1));
     let mut skipped = Vec::new();
     let mut first = Some(v);
     // Built lazily from `raw` only when an item fails and must be removed.
@@ -449,7 +454,7 @@ fn without_unreadable_items(
         let Some((list, index, renderer)) = item_at(&at) else {
             return Err(map_kind(kind));
         };
-        if skipped.len() >= MAX_SKIPPED {
+        if skipped.len() >= most {
             return Err(map_kind(kind));
         }
         let v = match &mut page {

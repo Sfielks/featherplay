@@ -121,6 +121,26 @@ fn rows_around_and_between_unreadable_ones_keep_their_places() {
     assert_eq!(ids, want);
 }
 
+/// The page is read once more for each row left out, so a huge one gives up sooner.
+#[test]
+fn a_huge_page_of_unreadable_rows_is_given_up() {
+    let mut page = fixture_json("search_songs");
+    let rows = page.pointer_mut(SEARCH_ROWS).and_then(Value::as_array_mut);
+    let rows = rows.expect("rows");
+    let broken = rows.len() - 1;
+    for row in &mut rows[..broken] {
+        row["musicResponsiveListItemRenderer"]
+            .as_object_mut()
+            .unwrap()
+            .remove("flexColumns")
+            .expect("columns");
+    }
+    assert!(broken > 9, "{broken}");
+    assert_eq!(convert::search_songs(&page.to_string()).unwrap().len(), 1);
+    page["padding"] = "x".repeat(7 * 1024 * 1024).into();
+    assert!(convert::search_songs(&page.to_string()).is_err());
+}
+
 fn search_with_unreadable_row(name: &str, index: usize) -> (String, Vec<String>) {
     let (raw, mut want) = without_field(
         name,
