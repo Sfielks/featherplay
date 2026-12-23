@@ -222,10 +222,10 @@ fn anchor_to(s: &mut State, tx: &mut Tx, button: Option<(String, String)>) {
     if popup_open(s) {
         s.menus.open.anchor = button.map(|(key, back)| Anchor::Button { key, back });
         again(s);
-        s.wheel.keep_still();
+        s.wheel.slid_under(tx);
         // A modal normally takes the first live action. After clicking,
         // Down should select that action and Enter alone should do nothing.
-        if tx.press_point().is_some() || !tx.focus_visible() {
+        if tx.press_point().is_some() {
             tx.focus("actions-panel", false);
         } else {
             s.menus.pop.open(true, false);

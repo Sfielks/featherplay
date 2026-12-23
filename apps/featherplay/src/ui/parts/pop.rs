@@ -46,7 +46,7 @@ impl Entry for El {
 }
 
 pub(crate) fn meant(s: &State, tx: &Tx) -> bool {
-    tx.press_clicks() < 2 || s.wheel.meant(tx)
+    !s.wheel.doubled(tx)
 }
 
 /// The rectangles it goes between.
@@ -170,13 +170,12 @@ impl Pop {
         self.left = None;
         let (was, shown) = (self.at(), self.shown());
         let tick: Tick = (&*tx).into();
-        let keys = tx.focus_visible();
         if open && !self.opening.open() {
             self.turn.step(true, 0., tick, false);
         }
         self.opening.step(open, tick, reduced);
         if shown || open {
-            self.turn.step(true, speed::REVEAL, tick, !reduced && !keys);
+            self.turn.step(true, speed::REVEAL, tick, !reduced);
         }
         if self.opening.moving() || self.turn.moving() && self.shown() {
             tx.wake_after(Duration::ZERO);

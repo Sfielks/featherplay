@@ -109,6 +109,8 @@ pub(crate) struct Scene {
     openers: [Option<Focus>; 2],
     /// The same for Up next.
     seen_next: bool,
+    /// A key asked for Up next, whether a ring showed or not.
+    pub(crate) by_key: bool,
     next_opener: Option<Focus>,
     /// Whether the focus is in the library's page, the song and Up next.
     within: [bool; 3],
@@ -149,6 +151,7 @@ impl Default for Scene {
             seen: Place::Bar,
             openers: [None, None],
             seen_next: false,
+            by_key: false,
             next_opener: None,
             within: [false; 3],
             had_within: [false; 3],
@@ -572,9 +575,9 @@ impl Slides {
             (&mut self.rise, rises),
             (
                 &mut self.side,
-                docks && s.settings.queue_open && place != Place::Beside,
+                docks && s.queue_open_on(false) && place != Place::Beside,
             ),
-            (&mut self.card, docks && s.settings.nowplaying_side_open),
+            (&mut self.card, docks && s.queue_open_on(true)),
         ] {
             slide.follow(open, tick, travel);
         }
@@ -627,7 +630,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let held = slides.hold_lyrics();
     let closed = !slides.next.open();
     slides.update(s, layout, (&*tx).into(), false);
-    if closed && slides.next.open() && tx.focus_visible() {
+    let keys = std::mem::take(&mut s.scene.by_key) || tx.focus_visible();
+    if closed && slides.next.open() && keys {
         // The keyboard has it at once.
         slides.next.jump(true);
     }

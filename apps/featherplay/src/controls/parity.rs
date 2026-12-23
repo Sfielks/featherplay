@@ -392,36 +392,49 @@ fn repeat_press_survives_the_arrival_of_cover_art() {
 fn the_keyboard_goes_into_a_menu_and_comes_back() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = window(1100.);
+    // The first picture has the whole of it already, and nothing moves after.
     let press = |rt: &mut Runtime<State>, key: Key| {
         rt.key(key.clone().into());
         rt.key_up(key.into());
         rt.frame(0.);
+        let there = |rt: &Runtime<State>| {
+            let key = rt.presented_focus_key().map(str::to_owned);
+            let at = key.as_deref().and_then(|key| rt.presented(key));
+            (key, at)
+        };
+        let (key, at) = there(rt);
+        if let Some((_, ink)) = at {
+            assert!(ink > 0.99, "{key:?} shows {ink}");
+        }
+        if rt.state.controls.panel.is_some() {
+            let key = key.as_deref().unwrap();
+            assert!(rt.find(key).is_some(), "{key} cannot be pressed yet");
+        }
         rt.frame(0.3);
-        rt.presented_focus_key().map(str::to_owned)
+        assert_eq!(there(rt), (key.clone(), at));
+        key
     };
     let at = |key: &str| Some(key.to_owned());
+    rt.state.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
     rt.state.settings.sleep_timer = true;
+    rt.state.settings.output_device = None;
     rt.update(|_, tx| tx.focus("more", true));
     rt.frame(0.);
     assert_eq!(press(&mut rt, Key::Enter), at("more-dislike"));
     assert_eq!(press(&mut rt, Key::Down), at("more-play-on"));
     assert_eq!(press(&mut rt, Key::Down), at("more-speed"));
-    // Another panel in its place, and back.
-    let inside = press(&mut rt, Key::Enter).unwrap();
-    assert!(
-        inside == "bar-popup-back" || inside.starts_with("speed-"),
-        "{inside}"
-    );
-    rt.update(|_, tx| tx.focus("bar-popup-back", true));
-    rt.frame(0.);
-    assert_eq!(press(&mut rt, Key::Enter), at("more-speed"));
-    // Back and Escape both lead to the row it came from.
-    for row in ["more-play-on", "more-speed", "more-sleep"] {
+    // Another panel in its place, on what is chosen there or its first row. Back and
+    // Escape both lead to the row it came from, also when a pointer took the ring away.
+    for (row, first, ring) in [
+        ("more-play-on", "play-local", true),
+        ("more-speed", "speed-100", true),
+        ("more-sleep", "sleep-15", true),
+        ("more-speed", "speed-100", false),
+    ] {
         for key in [Key::Enter, Key::Escape] {
-            rt.update(|_, tx| tx.focus(row, true));
+            rt.update(move |_, tx| tx.focus(row, ring));
             rt.frame(0.);
-            press(&mut rt, Key::Enter);
-            assert!(rt.find("bar-popup-back").is_some(), "{row}");
+            assert_eq!(press(&mut rt, Key::Enter), at(first));
             if key == Key::Enter {
                 rt.update(|_, tx| tx.focus("bar-popup-back", true));
                 rt.frame(0.);

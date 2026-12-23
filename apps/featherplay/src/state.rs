@@ -137,6 +137,9 @@ pub(crate) struct State {
     // Narrow windows show Up next in place of the page. That temporary
     // choice belongs to the current view, separate from both saved panels.
     compact_queue: Cell<Option<bool>>,
+    /// It was open there when the window became wide, and stays so on the song's page or
+    /// on the others, whatever is saved for that.
+    kept_queue: Cell<Option<bool>>,
     /// Whether a view has been laid out, so that a window made narrow is told from one
     /// that starts so.
     laid_out: Cell<bool>,
@@ -245,6 +248,7 @@ impl State {
             focus_search: false,
             quit: false,
             compact_queue: Cell::new(None),
+            kept_queue: Cell::new(None),
             laid_out: Cell::new(false),
             frosted: Cell::new(false),
             front: Default::default(),
@@ -648,6 +652,10 @@ impl State {
             // What is open takes the other shape. A window that starts narrow
             // starts without it.
             self.compact_queue.set(compact.then_some(open && !starts));
+            self.kept_queue.set(None);
+            if open && !compact && !self.queue_visible() {
+                self.kept_queue.set(Some(self.page.is_stage()));
+            }
             // Crossing the compact breakpoint can hide the lyrics pane
             // without any navigation, controller action or queue toggle.
             if open != self.queue_visible() {
@@ -660,11 +668,23 @@ impl State {
         if let Some(open) = self.compact_queue.get() {
             return open;
         }
-        if self.page.is_stage() {
+        self.queue_open_on(self.page.is_stage())
+    }
+
+    /// Whether a wide window has it open, on the song's page or on the others.
+    pub(crate) fn queue_open_on(&self, stage: bool) -> bool {
+        let saved = if stage {
             self.settings.nowplaying_side_open
         } else {
             self.settings.queue_open
-        }
+        };
+        saved || self.kept_queue.get() == Some(stage)
+    }
+
+    /// The keyboard has it at once.
+    pub(crate) fn toggle_queue_by(&mut self, tx: &rune::Tx) {
+        self.scene.by_key = tx.press_point().is_none();
+        self.toggle_queue();
     }
 
     pub fn toggle_queue(&mut self) {
@@ -684,6 +704,7 @@ impl State {
             QueueAction::PanelOpen(open)
         };
         if self.send(Action::Queue(command)) {
+            self.kept_queue.set(None);
             if now {
                 self.settings.nowplaying_side_open = open;
             } else {

@@ -157,6 +157,18 @@ fn told(s: &State, key: &str, text: &str) -> El {
     s.controls.pop.parts().name(line)
 }
 
+/// The row of what plays now.
+pub(super) fn choice(s: &State) -> String {
+    if let Some(id) = active_speaker(s) {
+        return format!("play-speaker-{id}");
+    }
+    let Some(id) = &s.settings.output_device else {
+        return "play-local".into();
+    };
+    let row = preferences::devices(s).iter().position(|d| d.id == *id);
+    row.map_or("play-device-missing".into(), |i| format!("play-device-{i}"))
+}
+
 fn local(s: &State) -> Vec<El> {
     let selected = s.settings.output_device.as_deref();
     let using_pc = active_speaker(s).is_none();

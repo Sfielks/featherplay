@@ -45,11 +45,41 @@ pub(crate) fn play_on(s: &mut State) {
     open(s, Panel::PlayOn, "more");
 }
 
-/// The same from the keyboard, which has it at once.
-pub(super) fn open_by(s: &mut State, tx: &Tx, panel: Panel, from: &'static str) {
+/// By a press on this control.
+pub(super) fn open_by(s: &mut State, tx: &mut Tx, panel: Panel, from: &'static str) {
     open(s, panel, from);
-    if tx.focus_visible() && tx.press_point().is_none() {
+    arrive(s, tx, choice(s, panel));
+}
+
+/// The keyboard has the whole of it at once, also when no ring showed yet, and
+/// this row of it.
+fn arrive(s: &mut State, tx: &mut Tx, row: Option<String>) {
+    s.wheel.slid_under(tx);
+    let keys = tx.press_point().is_none();
+    if keys {
         s.controls.pop.open(true, false);
+    }
+    if let Some(row) = row {
+        tx.focus(row, keys);
+    }
+}
+
+/// What is chosen in it, or its first row. More has nothing to choose.
+fn choice(s: &State, panel: Panel) -> Option<String> {
+    match panel {
+        Panel::More => None,
+        Panel::Speed => Some(format!("speed-{}", s.settings.playback_speed)),
+        Panel::Sleep => {
+            let kind = s.controls.sleep.map(|timer| timer.kind);
+            let player = s.player.as_ref().filter(|p| p.current.is_some());
+            let row = match (kind, player) {
+                (Some(SleepKind::SongEnd), Some(_)) => "sleep-song",
+                (Some(SleepKind::ListEnd), Some(p)) if !p.radio => "sleep-list",
+                _ => "sleep-15",
+            };
+            Some(row.to_owned())
+        }
+        Panel::PlayOn => Some(speakers::choice(s)),
     }
 }
 
@@ -64,30 +94,24 @@ pub(super) fn open(s: &mut State, panel: Panel, from: &'static str) {
     );
 }
 
-/// From one panel to another in the same place, by this row of More.
-pub(super) fn turn(s: &mut State, panel: Panel, back: Option<&'static str>) {
-    if let Some(open) = s.controls.panel {
-        set(
-            s,
-            Some(Open {
-                panel,
-                back,
-                ..open
-            }),
-        );
-    }
+/// From one panel to another in the same place: by this row of More, or back to
+/// the row that led here.
+pub(super) fn turn(s: &mut State, tx: &mut Tx, panel: Panel, by: Option<&'static str>) {
+    let Some(open) = s.controls.panel else {
+        return;
+    };
+    let next = Open {
+        panel,
+        back: by,
+        ..open
+    };
+    set(s, Some(next));
+    let row = choice(s, panel).or(open.back.map(str::to_owned));
+    arrive(s, tx, row);
 }
 
 pub(super) fn close(s: &mut State) {
     set(s, None);
-}
-
-/// Back in More, on the row that led to the panel.
-fn to_more(s: &mut State, tx: &mut Tx) {
-    if let Some(row) = s.controls.panel.and_then(|open| open.back) {
-        turn(s, Panel::More, None);
-        tx.focus(row, tx.focus_visible());
-    }
 }
 
 #[cfg(all(test, feature = "probe"))]
@@ -226,7 +250,7 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
             .modal_wheel_outside(true);
     }
     if open.panel != Panel::More {
-        let back = open.back.map(|row| {
+        let back = open.back.map(|_| {
             let name = s.tr("Back");
             let say = Say::new("bar-popup-back", &name);
             round(
@@ -237,14 +261,14 @@ pub(crate) fn popup(s: &State, cx: &Cx<State>) -> Option<El> {
                 Glyph::Left,
                 On::Never,
             )
-            .on_entry(to_more)
+            .on_entry(|s: &mut State, tx: &mut Tx| turn(s, tx, Panel::More, None))
         });
         if open.back.is_some() {
             // One level at a time. A press outside still closes it all.
             base = base.on_key_preview(|s: &mut State, event: &KeyEvent, tx| {
                 let escape = event.key == Key::Escape && event.mods.is_empty();
                 if escape && !tx.key_repeat() {
-                    to_more(s, tx);
+                    turn(s, tx, Panel::More, None);
                 }
                 escape
             });
@@ -453,6 +477,60 @@ fn outside_wheel_closes_bar_popups_without_scrolling_or_changing_volume() {
     rt.wheel_event(wheel.at(page_x, page_y));
     rt.frame(0.);
     assert!(rt.scroll_offset_f64("home-feed").unwrap().1 > offset);
+}
+
+/// A double click on a row opens its list and does nothing in there. Who goes back to
+/// the row by a key means it when they press it again, however soon.
+#[cfg(all(test, feature = "probe"))]
+#[test]
+fn a_double_click_opens_a_list_and_one_after_escape_opens_it_again() {
+    use rune::{Env, Key, Runtime, tooling::HeadlessScopeGuard};
+
+    let _scope = HeadlessScopeGuard::enter();
+    let mut slid_under = 0;
+    for (row, list) in [
+        ("more-play-on", Panel::PlayOn),
+        ("more-sleep", Panel::Sleep),
+        ("more-speed", Panel::Speed),
+    ] {
+        let mut s = crate::probe::start("still-home", true).unwrap();
+        s.settings.sleep_timer = true;
+        let mut rt = crate::shell::app(s).headless_runtime((1100., 760.), Env::new(true, 1.));
+        rt.set_system_reduced_motion(true);
+        rt.frame(0.);
+        rt.click("more");
+        rt.frame(1.);
+        let (x, y) = rt.find(row).unwrap();
+        let press = |rt: &mut Runtime<State>| {
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.05);
+            rt.state.controls.panel.map(|open| open.panel)
+        };
+        let again = |rt: &mut Runtime<State>| {
+            rt.key(Key::Escape.into());
+            rt.key_up(Key::Escape.into());
+            // Only as many frames as a window draws for it.
+            for _ in 0..9 {
+                if !rt.frame(1. / 60.) && !rt.stale() {
+                    break;
+                }
+            }
+            assert!(rt.state.controls.panel.map(|open| open.panel) == Some(Panel::More));
+            assert!(press(rt) == Some(list), "{row} after Escape");
+        };
+        rt.pointer_move(x, y);
+        assert!(press(&mut rt) == Some(list), "{row}");
+        again(&mut rt);
+        again(&mut rt);
+        // Beside the list a press closes it.
+        let ([left, top, w, h], _) = rt.presented("bar-popup").unwrap();
+        if x > left && x < left + w && y > top && y < top + h {
+            slid_under += 1;
+            assert!(press(&mut rt) == Some(list), "a double click on {row}");
+        }
+    }
+    assert!(slid_under > 1, "{slid_under}");
 }
 
 /// In every frame of the opening a press is for what is drawn under it, and

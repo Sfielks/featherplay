@@ -3,7 +3,7 @@
 use featherplay_controller::controller::{Action, SleepKind, SpeakerOutput};
 use featherplay_core::model::{LikeStatus, RepeatMode, Track};
 use featherplay_core::tr;
-use rune::El;
+use rune::{El, Tx};
 
 use super::bar::Places;
 use super::panels::{self, Panel, close};
@@ -70,9 +70,18 @@ impl Rows<'_> {
     }
 
     fn add(&mut self, say: Say<'_>, glyph: Glyph, end: &str, act: impl Fn(&mut State) + 'static) {
-        self.put(say, glyph, end, |base| {
-            base.on_entry(move |s: &mut State, _| act(s))
-        });
+        self.lead(say, glyph, end, move |s, _| act(s));
+    }
+
+    /// The same for one that leads to something the keyboard has at once.
+    fn lead(
+        &mut self,
+        say: Say<'_>,
+        glyph: Glyph,
+        end: &str,
+        act: impl Fn(&mut State, &mut Tx) + 'static,
+    ) {
+        self.put(say, glyph, end, |base| base.on_entry(act));
     }
 
     /// The same for what is about the song that plays.
@@ -115,9 +124,9 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     if narrow {
         let name = s.tr("Up next");
         let say = Say::new("more-queue", &name);
-        rows.add(say, Glyph::Queue, "", |s| {
+        rows.lead(say, Glyph::Queue, "", |s, tx| {
             close(s);
-            s.toggle_queue();
+            s.toggle_queue_by(tx);
         });
     }
     if !p.likes() {
@@ -166,15 +175,15 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
     };
     let name = s.tr("Play on");
     let say = Say::new("more-play-on", &name);
-    rows.add(say, Glyph::Speaker, &end, |s| {
-        panels::turn(s, Panel::PlayOn, Some("more-play-on"));
+    rows.lead(say, Glyph::Speaker, &end, |s, tx| {
+        panels::turn(s, tx, Panel::PlayOn, Some("more-play-on"));
     });
     let host = rooms::following(s).then(|| tr!("Only {} can change this", rooms::host_name(s)));
     let name = s.tr("Playback speed");
     let say = Say::new("more-speed", &name).can(host.as_deref().map_or(Can::Yes, Can::No));
     let end = panels::speed_label(s.settings.playback_speed);
-    rows.add(say, Glyph::Speed, &end, |s| {
-        panels::turn(s, Panel::Speed, Some("more-speed"))
+    rows.lead(say, Glyph::Speed, &end, |s, tx| {
+        panels::turn(s, tx, Panel::Speed, Some("more-speed"))
     });
     if s.settings.sleep_timer || s.controls.sleep.is_some() {
         let end = match s.controls.sleep {
@@ -188,8 +197,8 @@ pub(super) fn view(s: &State, p: &Places) -> Vec<El> {
         };
         let name = s.tr("Sleep timer");
         let say = Say::new("more-sleep", &name).can(whys.song());
-        rows.add(say, Glyph::Timer, &end, |s| {
-            panels::turn(s, Panel::Sleep, Some("more-sleep"))
+        rows.lead(say, Glyph::Timer, &end, |s, tx| {
+            panels::turn(s, tx, Panel::Sleep, Some("more-sleep"))
         });
     }
     let end = s.rooms.view.as_ref().map(|_| rooms::label(s));

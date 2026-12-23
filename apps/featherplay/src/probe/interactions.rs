@@ -393,8 +393,14 @@ fn the_queue_sheet_keeps_the_keyboard_from_what_it_covers() {
             }
             rt.frame(1. / 60.);
             assert!(!rt.state.queue_sheet_open(), "{page}, {close}");
-            assert_eq!(rt.presented_focus_key(), Some("queue"), "{page}, {close}");
+            // Beside the page it stays open, and has the focus as before.
+            let stays = close == "resize";
+            assert_eq!(rt.state.queue_visible(), stays, "{page}, {close}");
+            let focus = if stays { "queue-tab-related" } else { "queue" };
+            assert_eq!(rt.presented_focus_key(), Some(focus), "{page}, {close}");
         }
+        rt.click("queue");
+        rt.frame(0.5);
         assert_eq!(walk(&mut rt), [under, "player-bar"], "{page}, wider");
     }
 }

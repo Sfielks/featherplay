@@ -281,7 +281,7 @@ fn dispatch_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Right if event.mods.alt => s.forward(),
         Key::Text(k) if k.eq_ignore_ascii_case("u") && event.mods.is_empty() => {
             if !tx.key_repeat() {
-                s.toggle_queue();
+                s.toggle_queue_by(tx);
             }
         }
         Key::Text(_) => return playback_space(s, event, tx),

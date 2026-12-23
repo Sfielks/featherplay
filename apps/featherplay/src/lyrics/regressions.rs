@@ -813,6 +813,14 @@ fn lines_are_only_sent_out_where_what_comes_back_can_be_read() {
     arrive(&mut rt);
     assert!(!rt.state.queue_sheet_open() && rt.state.page == Page::Lyrics);
     assert!(asks(&rt));
+
+    // Opened in the narrow window it stays as that becomes wide, beside them.
+    press(&mut rt, Key::Text("u".into()));
+    arrive(&mut rt);
+    assert!(rt.state.queue_sheet_open() && !asks(&rt));
+    rt.set_viewport((1600., 800.), 1.);
+    arrive(&mut rt);
+    assert!(rt.state.queue_visible() && !rt.state.queue_sheet_open() && asks(&rt));
 }
 
 /// The song's page with Up next open on it.
