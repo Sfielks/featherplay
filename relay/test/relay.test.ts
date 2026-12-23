@@ -18,6 +18,7 @@ import {
   addressKey,
   clampPosition,
   cleanName,
+  freeName,
   isCover,
   isVideoId,
   newCode,
@@ -141,6 +142,19 @@ describe("codes, names and fields", () => {
     }
   });
 
+  it("numbers a name that looks like one already here", () => {
+    const like = ["ana", " A N A", "\u0410n\u0430", "\u0391\u03BDa", "A\uFF4Ea", "Ana\u3164", "An\u2800a"];
+    for (const name of like) expect(freeName(name, ["Bo", "Ana"])).toMatch(/ 2$/);
+    expect(freeName("Ana", ["ana", "Ana 2", "\u0410na 3"])).toBe("Ana 4");
+    expect(freeName("Lil", ["I1i"])).toBe("Lil 2");
+    expect(freeName("Ana", ["Anna", "An", "An\u00E1"])).toBe("Ana");
+    for (const long of ["x".repeat(NAME_MAX), "\u{1F3B5}".repeat(NAME_MAX)]) {
+      const name = freeName(long, [long]);
+      expect([...name]).toHaveLength(NAME_MAX);
+      expect(cleanName(name)).toBe(name);
+    }
+  });
+
   it("checks video ids, positions and tracks", () => {
     expect(isVideoId("dQw4w9WgXcQ")).toBe(true);
     for (const bad of ["dQw4w9WgXc", "dQw4w9WgXcQQ", "dQw4w9WgXc!", 12345678901, null]) {
@@ -237,6 +251,24 @@ describe("opening", () => {
     const guest = await connect(code, "&name=Bo", visitor);
     expect((await guest.next("welcome")).members).toHaveLength(2);
     expect((await host.next("members")).members).toHaveLength(2);
+  });
+
+  it("gives each person a name of their own, and keeps the host's while it's away", async () => {
+    const { host, welcome, code } = await room();
+    const join = async (query: string) => {
+      const c = await connect(code, query);
+      const w = await c.next("welcome");
+      return { c, w, name: w.members.find((m: any) => m.id === w.you).name };
+    };
+    const second = await join("&name=ana");
+    expect(second.name).toBe("ana 2");
+    // Coming back, its own old connection doesn't count, whichever way it writes its name.
+    const again = await join(`&name=ana&token=${second.w.member_token}`);
+    expect(again.name).toBe("ana 2");
+    host.ws.close();
+    await again.c.next("host_away");
+    expect((await join("&name=Ana")).name).toBe("Ana 3");
+    expect((await join(`&name=Ana&token=${welcome.host_token}`)).name).toBe("Ana");
   });
 
   it("welcomes the host and the guests, with default names", async () => {

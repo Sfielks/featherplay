@@ -39,6 +39,7 @@ import {
   newCode,
   normalizeCode,
   cleanName,
+  freeName,
   isVideoId,
   clampPosition,
   playState,
@@ -183,6 +184,8 @@ interface Settings {
 interface Meta {
   code: string;
   hostToken: string;
+  /** The host's name, which stays the host's while it's away. */
+  hostName?: string;
   settings: Settings;
   /** The host's last state, and when it came (also the room's last activity). */
   state: Record<string, unknown> | null;
@@ -393,11 +396,15 @@ export class Room extends DurableObject<Env> {
     const id = guestEntry?.member.id ?? `m${meta.nextId++}`;
     let name = cleanName(url.searchParams.get("name"));
     if (!name) name = guestEntry?.member.name ?? (asHost ? "Host" : `Guest ${meta.nextGuest++}`);
+    const oldEntry = tokenOk ? existing.find((s) => s.member.host) : guestEntry;
+    const others = oldEntry ? existing.filter((s) => s !== oldEntry) : existing;
+    const taken = others.map((s) => s.member.name);
+    if (!asHost && meta.hostName) taken.push(meta.hostName);
+    name = freeName(name, taken);
+    if (asHost) meta.hostName = name;
     await this.saveMeta(meta);
     // A host here: no wait for one; the idle check is the only alarm.
     if (asHost) await this.ctx.storage.setAlarm(meta.stateAt + IDLE_MS);
-    const oldEntry = tokenOk ? existing.find((s) => s.member.host) : guestEntry;
-    const others = oldEntry ? existing.filter((s) => s !== oldEntry) : existing;
     if (oldEntry) {
       oldEntry.ws.serializeAttachment({ ...oldEntry.member, host: false, gone: true });
       try {

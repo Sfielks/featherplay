@@ -95,6 +95,57 @@ export function cleanName(raw: string | null): string {
   return [...s].slice(0, NAME_MAX).join("").trim();
 }
 
+/** Letters that look like a Latin one or a digit's, in lower case, as the one they look like:
+ *  the common ones of Cyrillic and Greek, and Latin's own. */
+const LOOK_ALIKES = new Map(
+  [
+    ["a", "\u0430\u03B1\u0251"],
+    ["b", "\u0432\u03B2"],
+    ["c", "\u0441\u03F2"],
+    ["d", "\u0501"],
+    ["e", "\u0435\u03B5"],
+    ["g", "\u0261"],
+    ["h", "\u043D\u04BB\u03B7"],
+    ["i", "l1|\u0131\u0456\u04CF\u03B9"],
+    ["j", "\u0458\u03F3"],
+    ["k", "\u043A\u03BA"],
+    ["m", "\u043C\u03BC"],
+    ["n", "\u03BD"],
+    ["o", "0\u043E\u03BF\u0585"],
+    ["p", "\u0440\u03C1"],
+    ["q", "\u051B"],
+    ["s", "\u0455"],
+    ["t", "\u0442\u03C4"],
+    ["u", "\u057D"],
+    ["w", "\u051D"],
+    ["x", "\u0445\u03C7"],
+    ["y", "\u0443\u03C5"],
+    ["z", "\u03B6"],
+  ].flatMap(([latin, like]) => [...like].map((c) => [c, latin] as const)),
+);
+
+/** What a name looks like, for comparing: its case, spaces, invisible characters and
+ *  look-alike letters folded. Never shown. */
+function looks(name: string): string {
+  const plain = name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s\u2800\p{Default_Ignorable_Code_Point}]/gu, "");
+  return [...plain].map((c) => LOOK_ALIKES.get(c) ?? c).join("");
+}
+
+/** `name`, with a number after it if one of `taken` looks the same ("Ana 2"), within
+ *  `NAME_MAX`. */
+export function freeName(name: string, taken: string[]): string {
+  const used = new Set(taken.map(looks));
+  let free = name;
+  for (let n = 2; used.has(looks(free)); n++) {
+    const number = ` ${n}`;
+    free = [...name].slice(0, NAME_MAX - number.length).join("").trim() + number;
+  }
+  return free;
+}
+
 /** A YouTube video id: exactly 11 of `A-Z a-z 0-9 _ -`. */
 export function isVideoId(v: unknown): v is string {
   return typeof v === "string" && /^[A-Za-z0-9_-]{11}$/.test(v);

@@ -37,6 +37,10 @@ A request with an `Origin` header is refused (403) before anything is counted. B
 on every WebSocket a page opens; featherplay never sends one, and no page of its site talks to
 the relay. So a web page can't try codes or use up the limits from its visitors' addresses.
 
+A name that looks like one already in the room gets a number ("Ana 2"), whatever its case,
+spaces or look-alike letters (a short table in `src/rules.ts`). The host's name stays the
+host's while it's away.
+
 Addresses are only ever used as a SHA-256 hash with the day's salt: 32 random bytes, one for
 the whole relay, kept by the `Salt` Durable Object and replaced by a new one on the first
 request after 00:00 UTC, so the limits hold within a day and the stored keys aren't the
