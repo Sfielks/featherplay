@@ -40,6 +40,8 @@ const WAKE: WakeKey = WakeKey::new(u64::from_be_bytes(*b"lyr-page"));
 const LOOKED: f64 = 80.;
 const BACK: f64 = 28.;
 const RESTS: f64 = 260.;
+/// A pointer that lies still over the words this long reads no more.
+const STILL: f64 = 2500.;
 /// The light in a word needs no more than some 60 frames a second, whatever the
 /// screen can show. Less than a frame at 60 Hz, so that none is missed there.
 const LIGHT: f64 = 13.;
@@ -77,6 +79,8 @@ impl Body {
 pub(crate) struct Inks {
     /// What has been sung of that line, and what of it is to come.
     pub voice: Color,
+    /// The song's name and what else is small and has to be read.
+    pub name: Color,
     /// They stand on a light page.
     pub pale: bool,
     pub ahead: Color,
@@ -120,8 +124,11 @@ pub(crate) struct Stage<'a> {
     pub due: f64,
     pub side: f32,
     pub reduced: bool,
-    /// The strip that times the words is out at the foot.
-    pub raised: bool,
+    /// The strip that times the words takes this much at the foot.
+    pub raised: f32,
+    /// Only the line that is sung and the next one are there, as in full screen
+    /// with the words alone. The page always goes with the song.
+    pub pair: bool,
     /// Halo and blur: the setting "glow and depth", on a graphics card.
     pub effects: bool,
     pub romanized: bool,
@@ -196,8 +203,13 @@ pub(crate) struct Page {
     /// They asked for the line that is sung.
     asked: bool,
     back: Back,
-    /// Someone reads: all lines are sharp. And the halo while a song plays.
-    pointed: bool,
+    /// The line that is sung and the next one have the page to themselves, and
+    /// no others are built.
+    pair: Motion,
+    paired: bool,
+    /// Someone reads: all lines are sharp. The pointer last moved over them
+    /// then. And the halo while a song plays.
+    pointed: Option<f64>,
     reading: Motion,
     glow: Motion,
     toned: bool,
@@ -224,7 +236,9 @@ impl Default for Page {
             away: None,
             asked: false,
             back: Back::default(),
-            pointed: false,
+            pair: Motion::paced(speed::MARK, speed::MARK),
+            paired: false,
+            pointed: None,
             reading: Motion::paced(speed::MARK, speed::MARK),
             glow: Motion::paced(speed::MARK, speed::MARK),
             toned: false,
@@ -291,6 +305,13 @@ impl Page {
         dirty |= std::mem::replace(&mut self.reduced, stage.reduced) != stage.reduced;
         dirty |= std::mem::replace(&mut self.effects, stage.effects) != stage.effects;
         dirty |= std::mem::replace(&mut self.act, stage.act) != stage.act;
+        self.pair.follow(stage.pair, tick, !fresh);
+        let paired = stage.pair && !self.pair.moving();
+        dirty |= std::mem::replace(&mut self.paired, paired) != paired;
+        if stage.pair {
+            self.asked |= self.away.is_some();
+            self.stop = None;
+        }
 
         // Another song, or the same one with other times or more lines.
         let mut jump = fresh;
@@ -419,13 +440,14 @@ impl Page {
             .plan
             .last()
             .is_some_and(|s| s.leave <= now / stage.speed);
-        let reads = !follows || self.pointed || !stage.playing || over;
+        let looks = self.pointed.map(|at| at + STILL).filter(|&at| at > clock);
+        let reads = !follows || looks.is_some() && !stage.pair || !stage.playing || over;
         self.reading.follow(reads, tick, !fresh);
         self.glow.follow(stage.playing, tick, !fresh);
         let turns = self.reading.moving() || self.glow.moving();
         let (sings, turned) = layer.sing(stage);
         let sings = sings && stage.running;
-        frames |= riding || turns;
+        frames |= riding || turns || self.pair.moving();
         if dirty || riding || turns || turned || sings || self.toned {
             let glow = word::PAUSED + (1. - word::PAUSED) * self.glow.value();
             layer.tone(&inks, stage, clock, self.reading.value(), glow);
@@ -436,7 +458,7 @@ impl Page {
             .into_iter()
             .flatten()
         {
-            frames |= layer.pass(stage, clock);
+            frames |= layer.pass(stage, clock, self.pair.value());
             layer.fade(stage, clock);
         }
         let due = layer.due.filter(|&at| at > clock);
@@ -451,6 +473,7 @@ impl Page {
             due,
             bars.then(|| clock.max(layer.bars.0 + 400.)),
             look,
+            looks.filter(|_| stage.playing),
         ];
         match waits.into_iter().flatten().reduce(f64::min) {
             Some(at) => {
@@ -474,13 +497,20 @@ impl Page {
         if std::mem::take(&mut self.seen) {
             self.leaving = None;
             self.away = None;
-            self.pointed = false;
+            self.pointed = None;
             self.own.jump(true);
         }
     }
 
     /// The reader moved the words by hand.
     fn let_go(&mut self, id: u32, y: f64, now: f64) {
+        if self.pair.open() {
+            // They stay with the song: the next poll puts them back.
+            for set in self.layer.iter_mut().flat_map(|l| &mut l.sets) {
+                set.sent = None;
+            }
+            return;
+        }
         let Some(layer) = &mut self.layer else { return };
         for set in &mut layer.sets {
             set.stop();
@@ -497,9 +527,14 @@ impl Page {
         away.last = now;
     }
 
-    /// The pointer is over the words, or has left them.
-    fn point(&mut self, on: bool) {
-        self.pointed = on;
+    /// The pointer moved over the words, or has left them. Whether they turn.
+    fn point(&mut self, now: Option<f64>) -> bool {
+        let seen = |at: Option<f64>| at.zip(now).is_some_and(|(at, now)| now - at < STILL / 2.);
+        if seen(self.pointed) || self.pointed == now {
+            return false;
+        }
+        self.pointed = now;
+        true
     }
 
     /// Whether there are words, but no times for them.
@@ -578,7 +613,7 @@ impl Page {
             Key::End => isize::MAX / 2,
             _ => return false,
         };
-        if e.mods.ctrl || e.mods.alt || e.mods.cmd {
+        if e.mods.ctrl || e.mods.alt || e.mods.cmd || self.pair.open() {
             return false;
         }
         let Some(set) = self.layer.as_ref().and_then(|l| l.sets.last()) else {

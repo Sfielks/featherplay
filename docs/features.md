@@ -63,17 +63,21 @@ If you installed 0.11.1, see the [guide for that version](https://github.com/can
   lyrics in another script. Both are off by default. Turn them on in the Lyrics menu or
   Settings > Lyrics. While Translate is on, **Translation language** lets you follow the
   app's language or pick another of its languages.
-- In the Lyrics menu, change the text size, move the lines half a second sooner or later,
+- In the Lyrics menu, change the text size (`Ctrl+=` and `Ctrl+-`, or `Ctrl+0` for the usual
+  one), move the lines half a second sooner or later,
   or choose other lyrics from LRCLIB. The timing and lyrics choice are saved for the song.
 - **Sync by tapping** in the Lyrics menu fixes timing that drifts during a song. Click each
   line as you hear it start. One click shifts the lines. A second at least 30 seconds away
   also adjusts their speed. Click a line again to replace that mark. Choose **Done** to
   finish or **Reset** to put the song back on time. Your timing also applies to the mini
   player, desktop lyrics and karaoke.
-- **Immersive mode** opens lyrics in full screen. After three seconds of inactivity the
-  controls hide. Move the pointer, tap or press `Tab` to bring them back. Press `Esc`
-  to close an open menu or leave full screen. For synced lyrics, **Karaoke** in the
-  Lyrics menu shows the current line large and the next line below it.
+- **Full screen** (the button on the song's page or `F11`) gives the song and its lyrics
+  the whole screen. After three seconds of inactivity the controls hide, and the player
+  bar visualizer stays if you use it. Move the pointer, tap or press `Tab` to bring them
+  back. Press `Esc` to close an open menu or leave full screen.
+- For synced lyrics, **Words alone** in the page's **More** menu (or `W`) leaves the cover
+  out. In full screen that is karaoke: only the line being sung, large, and the next line
+  below it.
 - **Desktop lyrics** (Settings > Lyrics, the Lyrics menu or the tray menu, off by default)
   shows the current and next lines above other apps. Lock the strip to let clicks through.
   This option is unavailable on Wayland.

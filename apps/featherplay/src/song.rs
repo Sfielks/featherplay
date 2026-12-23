@@ -64,6 +64,7 @@ pub(crate) fn inks(ground: &Ground, t: &Theme, look: &ui::look::Look) -> Inks {
         return Inks {
             pale: !t.dark,
             voice: look.accent,
+            name: on.ink,
             ahead: on.ink,
             near: on.ink,
             soft: on.ink,
@@ -78,6 +79,7 @@ pub(crate) fn inks(ground: &Ground, t: &Theme, look: &ui::look::Look) -> Inks {
         return Inks {
             pale: !t.dark,
             voice: on.ink,
+            name: on.ink,
             ahead: on.ink2,
             near: on.ink2,
             soft: far(0.6),
@@ -117,6 +119,7 @@ pub(crate) fn inks(ground: &Ground, t: &Theme, look: &ui::look::Look) -> Inks {
     Inks {
         pale: !t.dark,
         voice,
+        name: voice,
         ahead,
         near,
         soft,
@@ -138,6 +141,10 @@ impl Song {
 
     pub(crate) fn bar(&self) -> Option<&Tones> {
         self.bar.and(self.tone.as_ref())
+    }
+
+    pub(crate) fn width(&self) -> f32 {
+        self.window.get()[0]
     }
 
     pub(crate) fn graphics(&self) -> bool {
@@ -289,12 +296,15 @@ fn mix(from: f32, to: f32, k: f32) -> f32 {
     from + (to - from) * k
 }
 
+/// One measure, for one position of the movements.
+fn over(m: &[[Measures; 2]; 2], at: &At, f: impl Fn(&Measures) -> f32) -> f32 {
+    let of = |m: &[Measures; 2]| mix(f(&m[0]), f(&m[1]), at.card);
+    mix(of(&m[0]), of(&m[1]), at.words)
+}
+
 /// The cover's place and its title's, for one position of the movements.
 fn pose(m: &[[Measures; 2]; 2], at: &At) -> ([f32; 3], [f32; 2]) {
-    let over = |f: fn(&Measures) -> f32| {
-        let of = |m: &[Measures; 2]| mix(f(&m[0]), f(&m[1]), at.card);
-        mix(of(&m[0]), of(&m[1]), at.words)
-    };
+    let over = |f: fn(&Measures) -> f32| over(m, at, f);
     (
         [
             over(|m| m.cover[0]),
@@ -355,6 +365,9 @@ fn cover(s: &State, f: &Frame, m: &[[Measures; 2]; 2]) -> El {
         .size(side, side)
         .absolute(x, y)
         .origin(0., 0.)
+        // Back has the name, the key and the focus for it.
+        .on_press(State::back)
+        .focusable(false)
         .on_secondary_press(menus::opener::secondary(|s| {
             if let Some(track) = s.current().cloned() {
                 s.open_track_menu(track, s.source());
@@ -478,7 +491,7 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
         text(plain(&name).as_ref())
             .key("now-title")
             .font(heading(big.0, big.1))
-            .color(inks.voice)
+            .color(inks.name)
             .w(wide)
             .max_lines(rows)
             .help_when_truncated(plain(&name).as_ref()),
@@ -487,7 +500,8 @@ fn title(s: &State, cx: &mut Cx<State>, m: &Measures, inks: &Inks) -> El {
     if !artist.is_empty() {
         let to = track.artists.iter().find_map(|a| a.id.clone());
         let style = (ui::font(by.0, 600.).lh(by.1), by.1);
-        let ink = inks.voice.alpha(0.88);
+        let strong = s.theme.high_contrast || s.theme.system;
+        let ink = inks.name.alpha(if strong { 1. } else { 0.88 });
         let to = to.map(place::Place::Artist);
         block = block
             .child(el().h(if rows == 1 { 2. } else { 5. }))
@@ -548,7 +562,7 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
         let told = text(&*name)
             .key("now-none")
             .font(ui::font(14., 600.).lh(20.))
-            .color(inks.voice)
+            .color(inks.name)
             .truncate();
         let told = match lyrics::status(s) {
             lyrics::Match::Missing => told.help(&*s.tr(lyrics::searched(s))),
@@ -573,7 +587,7 @@ fn sung(s: &State, inks: &Inks, m: &Measures) -> Option<El> {
             .child(
                 text(&*line)
                     .font(ui::font(15., 600.).lh(24.))
-                    .color(inks.voice)
+                    .color(inks.name)
                     .truncate(),
             )
             .on_press(lyrics::toggle)
@@ -616,7 +630,7 @@ fn tool_inks(s: &State) -> parts::Inks {
     s.song.inks().map_or_else(
         || parts::Inks::lit(&s.look),
         |inks| parts::Inks {
-            ink: inks.voice,
+            ink: inks.name,
             ink2: inks.quiet,
             rail: s.look.light.rail,
         },
@@ -805,16 +819,22 @@ pub(crate) fn view(
     if let Some(menu) = lyrics::line_menu(s) {
         room = room.portal("home-popup", menu);
     }
-    if let Some(strip) = lyrics::timing(s, w - 24.) {
-        let foot = f.layout.class.foot();
-        let strip = row().w_full().center().child(strip);
-        room = room.child(
-            col()
-                .absolute(0., 0.)
-                .size(w, h - foot - 10.)
-                .justify_end()
-                .child(strip),
-        );
+    let [middle, foot, wide] = now.strip;
+    if let Some(strip) = lyrics::timing(s, wide) {
+        let place = col()
+            .absolute(middle - wide / 2., 0.)
+            .size(wide, foot)
+            .justify_end()
+            .child(row().w_full().center().child(strip));
+        let moves = f.lyrics().moving() || f.card().moving();
+        room = room.child(if moves {
+            place.live_offset(&f.follow(move |at| {
+                let to = |n: usize| over(&m, at, |m| m.strip[n]);
+                [to(0) - middle, to(1) - foot]
+            }))
+        } else {
+            place
+        });
     }
     crate::scene::Song {
         light,

@@ -134,7 +134,13 @@ pub(crate) fn poll_page(
         due: s.controls.names.due * 1000.,
         side: s.controls.names.from,
         reduced: s.wheel.reduced.get(),
-        raised: s.lyrics.fit || s.lyrics.taps.is_some(),
+        // As high as it was drawn, with the gap above it.
+        raised: if s.lyrics.fit || s.lyrics.taps.is_some() {
+            s.lyrics.strip_size.0.get()[3].max(52.) + 8.
+        } else {
+            0.
+        },
+        pair: super::immersive(s) && super::karaoke(s),
         effects: s.settings.lyrics_effects
             && s.settings.renderer == Renderer::Gpu
             && !s.theme.high_contrast

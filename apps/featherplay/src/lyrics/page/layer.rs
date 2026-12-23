@@ -23,6 +23,9 @@ const SPARE: f32 = 0.4;
 /// The dots fill in steps this far apart, too small to be seen one by one.
 const DOT: f64 = 100.;
 
+/// How much of the next line is seen where only two have the page.
+const NEXT: f32 = 0.45;
+
 /// A value on its way between two others, in ms of the frame clock.
 #[derive(Clone, Copy)]
 pub(super) struct Fade {
@@ -44,6 +47,46 @@ impl Fade {
 
     pub fn over(&self, now: f64) -> bool {
         now >= self.start + self.time
+    }
+}
+
+/// The line that is sung, or the break, and the next one: how much of them is
+/// seen where they have the page to themselves, now and before.
+#[derive(Default)]
+struct Pair {
+    was: Vec<(Kind, f32)>,
+    now: Vec<(Kind, f32)>,
+    way: Option<Fade>,
+}
+
+impl Pair {
+    fn of(list: &[(Kind, f32)], kind: Kind) -> f32 {
+        list.iter().find(|l| l.0 == kind).map_or(0., |l| l.1)
+    }
+
+    fn level(&self, kind: Kind, clock: f64) -> f32 {
+        let (was, now) = (Self::of(&self.was, kind), Self::of(&self.now, kind));
+        let Some(way) = &self.way else { return now };
+        // What leaves is gone before the others are there.
+        let k = way.at(clock) / if now < was { 0.6 } else { 1. };
+        was + (now - was) * k.min(1.)
+    }
+
+    fn go(&mut self, now: Vec<(Kind, f32)>, clock: f64, time: Option<f64>) {
+        if self.now == now {
+            return;
+        }
+        let kinds = self.was.iter().chain(&self.now).map(|l| l.0);
+        let mut was: Vec<_> = kinds.map(|kind| (kind, self.level(kind, clock))).collect();
+        was.retain(|l| l.1 > 0.);
+        (self.was, self.now) = (was, now);
+        self.way = time.map(|time| Fade {
+            from: 0.,
+            to: 1.,
+            start: clock,
+            time,
+            curve: Easing::EASE_OUT,
+        });
     }
 }
 
@@ -124,6 +167,7 @@ pub(super) struct Layer {
     /// whether it is on none, as in a break.
     ride: (f64, Trips),
     hush: (f64, Trips),
+    pair: Pair,
     /// Lines beside that one that are still sung, and since when they are not.
     voices: Vec<(usize, Option<f64>)>,
     pub turn: Option<(Turn, bool)>,
@@ -252,6 +296,7 @@ impl Layer {
             sets: Vec::new(),
             ride: (0., Trips::default()),
             hush: (1., Trips::default()),
+            pair: Pair::default(),
             voices: Vec::new(),
             turn: None,
             comes: Trail::at(1.),
@@ -482,6 +527,19 @@ impl Layer {
             }
         }
         let lead = self.lit.lead;
+        let mut pair: Vec<_> = match (self.lit.gap, lead) {
+            (Some(gap), _) => vec![(Kind::Gap(gap), 1.)],
+            (None, Some(i)) => {
+                let beside = self.lit.lines.iter().filter(|&&l| l != i);
+                beside.chain([&i]).map(|&l| (Kind::Line(l), 1.)).collect()
+            }
+            _ => Vec::new(),
+        };
+        let after = lead.map_or(0, |i| i + 1);
+        let verses = self.body.words().map_or(&[][..], |w| &w.verses[..]);
+        let mut rest = (after..verses.len()).filter(|&i| !verses[i].words.text.is_empty());
+        pair.extend(rest.next().map(|i| (Kind::Line(i), NEXT)));
+        self.pair.go(pair, clock, (!at_once).then_some(time));
         for &i in &self.lit.lines {
             if Some(i) != lead && !self.voices.iter().any(|v| v.0 == i) {
                 self.voices.push((i, None));
@@ -571,7 +629,9 @@ impl Layer {
                 lives.focus[0].set((1. - soft - softer).max(0.));
                 lives.focus[1].set(soft);
                 lives.focus[2].set(softer);
-                lives.scale.set(SMALL + (1. - SMALL) * sung);
+                // Only ink moves with reduced motion.
+                let small = if stage.reduced { 1. } else { SMALL };
+                lives.scale.set(small + (1. - small) * sung);
             }
         }
     }
@@ -718,10 +778,11 @@ impl Layer {
             }
         }
         let (mut frames, mut turned) = (false, false);
+        let halo = stage.effects && !stage.reduced && stage.inks.halo.is_some();
         for run in self.sets.iter().flat_map(|set| &set.runs) {
             let (more, other) = run.step(now, stage.reduced);
             // The halo of a held note goes on for a moment after it.
-            frames |= more || run.held(now) > 0.;
+            frames |= more || halo && run.held(now) > 0.;
             turned |= other;
         }
         (frames, turned)
@@ -751,8 +812,8 @@ impl Layer {
 
     /// Every line's part in a song that comes or goes and in the page opening.
     /// The lines around the one that is sung are the first. Whether there is
-    /// more to come.
-    pub fn pass(&mut self, stage: &Stage, clock: f64) -> bool {
+    /// more to come. `paired` is how much the pair has the page to itself.
+    pub fn pass(&mut self, stage: &Stage, clock: f64, paired: f32) -> bool {
         let now = clock / 1000.;
         if self.due.is_some_and(|due| clock >= due) {
             self.due = None;
@@ -766,7 +827,8 @@ impl Layer {
         self.comes.step(now);
         self.goes.step(now);
         let (comes, goes) = (self.comes.value(), self.goes.value());
-        let whole = comes == 1. && goes == 0. && stage.open.is_none();
+        let fades = self.pair.way.is_some_and(|way| !way.over(clock));
+        let whole = comes == 1. && goes == 0. && stage.open.is_none() && paired == 0.;
         if whole && self.whole {
             return false;
         }
@@ -775,11 +837,22 @@ impl Layer {
             for (block, lives) in set.layout.blocks.iter().zip(&set.lives) {
                 let y = block.y + block.h * 0.5 - set.y as f32;
                 let (seen, aside) = self.part(stage, &set.place, y);
-                lives.seen.set(seen);
+                let level = if paired > 0. {
+                    1. + (self.pair.level(block.kind, clock) - 1.) * paired
+                } else {
+                    1.
+                };
+                lives.seen.set(seen * level);
                 lives.aside.set([aside, 0.]);
             }
         }
-        self.comes.moving() || self.goes.moving()
+        self.comes.moving() || self.goes.moving() || paired > 0. && fades
+    }
+
+    /// Whether the pair has this one, and whether it is on its way out.
+    pub fn paired(&self, kind: Kind) -> Option<bool> {
+        let there = Pair::of(&self.pair.now, kind) > 0.;
+        (there || Pair::of(&self.pair.was, kind) > 0.).then_some(!there)
     }
 
     /// How much is there of what stands `y` below the top of its place, and how

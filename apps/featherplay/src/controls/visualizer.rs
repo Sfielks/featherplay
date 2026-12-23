@@ -77,7 +77,8 @@ fn local(s: &State) -> bool {
         .is_none_or(|v| panels::active(&v.output).is_none())
 }
 
-pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places) -> Option<El> {
+/// `alone` while the rest of the bar is away.
+pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places, alone: bool) -> Option<El> {
     let visualizer = &s.controls.visualizer;
     // It stands on the line, on either side of the buttons. Where the line is
     // no wider than they are it is low enough to lie under them.
@@ -89,8 +90,12 @@ pub(super) fn view(s: &State, cx: &Cx<State>, p: &Places) -> Option<El> {
     let area = Area {
         span: p.line.1,
         height,
-        parted: p.class >= Class::Wide,
-        strength: if p.class == Class::Narrow { 0.5 } else { 1. },
+        parted: p.class >= Class::Wide && !alone,
+        strength: if p.class == Class::Narrow && !alone {
+            0.5
+        } else {
+            1.
+        },
     };
     let (x, y) = (p.line.0, foot - height);
     visualizer
@@ -118,7 +123,8 @@ pub(crate) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let mode = s.settings.bar_visualizer;
     let area = s.controls.visualizer.area.get().filter(|_| {
         mode != BarVisualizer::Off
-            && super::visible(s)
+            && !s.hidden
+            && !crate::account::pending(s)
             && s.settings.reduce_motion != ReduceMotion::On
             && s.player.as_deref().is_some_and(|p| {
                 p.current.is_some() && p.playing && p.audible && !p.loading && p.volume > 0.

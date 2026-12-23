@@ -65,13 +65,15 @@ impl Page {
             return frame.child(self.notice(look, host, layer, &p));
         };
         let mut body = col().w(p.w).h(set.layout.total);
-        let count = words
-            .verses
-            .iter()
-            .filter(|v| !v.words.text.is_empty())
-            .count();
+        let filled = |v: &&song::Verse| !v.words.text.is_empty();
+        let count = words.verses.iter().filter(filled).count();
         for n in set.built.clone() {
             let block = &set.layout.blocks[n];
+            let leaves = match layer.paired(block.kind) {
+                _ if !self.paired => false,
+                Some(leaves) => leaves,
+                None => continue,
+            };
             let content = match block.kind {
                 Kind::Note => el().child(more(true).w(p.inner()).absolute(0., 0.)),
                 Kind::Credit => {
@@ -82,7 +84,12 @@ impl Page {
                 Kind::Line(i) if words.verses[i].words.text.is_empty() => continue,
                 Kind::Line(i) => self
                     .line(look, host, layer, set, n, i, inks)
-                    .position_in_set(i + 1, count),
+                    .position_in_set(words.verses[..=i].iter().filter(filled).count(), count),
+            };
+            let content = if leaves {
+                content.inert().a11y_hidden()
+            } else {
+                content
             };
             body = body.child(
                 content
@@ -96,14 +103,22 @@ impl Page {
         if let Some(language) = words.language {
             body = body.lang(language);
         }
+        if self.pair.open() {
+            // The page goes with the song, whatever the wheel does.
+            body = body.on_wheel(|_: &mut S, _, _: &mut Tx| true);
+        }
         let start = set.y as f32;
         let page = host.page;
-        let list = (host.scroll)(&set.key)
-            .on_hover_change(move |s: &mut S, over, tx| {
-                page(s).point(over);
-                tx.live_only();
+        let points = move |s: &mut S, over: bool, tx: &mut Tx| {
+            let now = over.then(|| tx.clock() * 1000.);
+            if page(s).point(now) {
                 tx.request_poll();
-            })
+            }
+            tx.live_only();
+        };
+        let list = (host.scroll)(&set.key)
+            .on_pointer_move_local(move |s: &mut S, _, tx| points(s, true, tx))
+            .on_hover_change(move |s: &mut S, over, tx| points(s, over, tx))
             .on_mount(move |_: &mut S, tx| tx.scroll_to_instant(viewport(id), 0., start))
             .on_scroll_offset_state(move |s: &mut S, pos, tx| {
                 let by_hand = matches!(pos.source, ScrollSource::Direct | ScrollSource::Momentum);
@@ -237,19 +252,17 @@ impl Page {
         ) {
             group = group.child(row);
         }
-        if !words.timed {
-            return el()
-                .role("text")
-                .label(verse.words.text.as_str())
-                .child(group);
-        }
         let mut label = verse.words.text.clone();
-        if let Some(flow) = verse
-            .translated
-            .as_ref()
-            .filter(|_| block.translated.is_some())
-        {
-            label = format!("{label}. {}", flow.text);
+        for (flow, rows) in [
+            (&verse.romanized, &block.romanized),
+            (&verse.translated, &block.translated),
+        ] {
+            if let Some(flow) = flow.as_ref().filter(|_| rows.is_some()) {
+                label = format!("{label}. {}", flow.text);
+            }
+        }
+        if !words.timed {
+            return el().role("text").label(label).child(group);
         }
         // Tab reaches one line, the arrows the others.
         let stop = self.stop.or(layer.lit.lead).unwrap_or(0);
@@ -336,10 +349,7 @@ impl Page {
         let label = featherplay_core::tr!("Instrumental. Go to the next line");
         let on = layer.lit.gap == Some(i);
         let em = p.size;
-        let mut dots = row().w_full().h_full().center_y().gap(em * 0.4);
-        if p.middle {
-            dots = dots.center();
-        }
+        let mut dots = row().center_y().gap(em * 0.4);
         for live in &layer.dots {
             let dot = el()
                 .size(em * 0.3, em * 0.3)
@@ -351,9 +361,23 @@ impl Page {
                 dot.opacity(0.26)
             });
         }
+        let mut place = col().w_full().h_full().justify_center();
+        if p.middle {
+            place = place.items_center();
+        }
+        place = place.child(dots);
+        if self.paired {
+            // Nothing else around it says that there is nothing to sing.
+            place = place.gap(em * 0.3).child(
+                text(featherplay_core::tr!("Instrumental"))
+                    .font(crate::ui::font((em * 0.26).clamp(14., 20.), 600.))
+                    .color(inks.quiet)
+                    .a11y_hidden(),
+            );
+        }
         self.target(look, host, Kind::Gap(i), label)
             .tab_index(-1)
-            .child(dots)
+            .child(place)
     }
 
     /// What stands where there are no words.

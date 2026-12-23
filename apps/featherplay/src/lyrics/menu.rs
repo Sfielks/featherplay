@@ -22,6 +22,15 @@ pub(super) const FULL: &str = "lyrics-immersive";
 const MENU: &str = "lyrics-settings";
 const WIDTH: f32 = 316.;
 
+/// Where the strip was last drawn.
+pub(super) struct Drawn(pub rune::Live<[f32; 4]>);
+
+impl Default for Drawn {
+    fn default() -> Self {
+        Self(rune::Live::new([0.; 4]))
+    }
+}
+
 /// Where the page's buttons stand.
 #[derive(Clone, Copy)]
 pub(crate) struct Stand {
@@ -338,12 +347,17 @@ fn panel(s: &State, above: bool) -> El {
                 end: &end,
                 ..Row::default()
             };
-            rows.push(
-                menu::item(look, Say::new(key, &name), row)
-                    .role("menuitemcheckbox")
-                    .checked(on)
-                    .on_press(move |s: &mut State| change(s, edit(!on))),
-            );
+            let item = menu::item(look, Say::new(key, &name), row)
+                .role("menuitemcheckbox")
+                .checked(on)
+                .on_press(move |s: &mut State| change(s, edit(!on)));
+            rows.push(match view::by_line(s).filter(|_| key == "lyrics-words") {
+                Some(why) => {
+                    let why = s.tr(why);
+                    item.help(&*why).description(&*why)
+                }
+                None => item,
+            });
         }
         rows.push(menu::line(look));
         let sheet = l.sheet.as_deref();
@@ -503,6 +517,7 @@ pub(crate) fn timing(s: &State, room: f32) -> Option<El> {
     };
     let mut base = float::surface(look, radius::SURFACE)
         .key("lyrics-timing")
+        .drawn_rect_into(&l.strip_size.0)
         .role("group")
         .label(s.tr("Timing"))
         .max_w(room)

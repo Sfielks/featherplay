@@ -39,6 +39,9 @@ pub(crate) const ABOVE: f32 = 14.;
 /// Under the cover alone, between its title and the buttons: the line that is
 /// sung, or that there are no words.
 pub(crate) const NOTE: f32 = 38.;
+/// The most that stands under the title of a small cover: a second row of its
+/// name, that there are no words, and what can be done about it.
+const REST: f32 = 102.;
 /// Where the words begin and end where no cover stands beside them.
 const CLEAR: [f32; 2] = [52., 92.];
 
@@ -82,6 +85,9 @@ pub(crate) struct Measures {
     /// Left, top and width.
     pub title: [f32; 3],
     pub words: Place,
+    /// The strip that times the words: its middle, its foot, and the most it
+    /// may take. It stands on the lines it moves, or else on the cover.
+    pub strip: [f32; 3],
     /// The card stands where the words would.
     pub hidden: bool,
     /// The cover is small, with its title beside it.
@@ -207,13 +213,17 @@ impl Measures {
                     .max(110.)
                     .round();
                 x = ((across - cover) / 2.).round();
-                y = if low || small {
+                y = if small {
+                    let most = h - foot - EDGE - cover - info - REST;
+                    let middle = TOP + (free - cover - info - 32.) / 2.;
+                    middle.min(most).max(TOP + 4.)
+                } else if low {
                     TOP + ((free - cover - info - 32.) / 2.).max(4.)
                 } else {
                     ((h - foot - cover - info - NOTE - BUTTONS - EDGE) / 2.).max(TOP + 4.)
                 }
                 .round();
-                let wide = if small { w - 124. } else { cover.max(200.) };
+                let wide = if small { w - x - 20. } else { cover.max(200.) };
                 title = [x, y + cover + 20., wide];
             }
             Look::Alone => {
@@ -235,6 +245,19 @@ impl Measures {
         // As much as the halo needs, or it would be cut flat.
         let side = SIDE.max(size * 1.5).min(words_x);
         let tall = h - foot - words_y + if full { 40. } else { 0. };
+        let hidden = look == Look::Cover || card && !beside && look != Look::Alone;
+        let strip = if hidden {
+            [x + cover / 2., y + cover - 10., across - 24.]
+        } else {
+            let middle = words_x + wide / 2.;
+            let room = if look == Look::Both && !small {
+                let left = words_x - gap / 2.;
+                2. * (middle - left).min(end + 20. - middle)
+            } else {
+                across - 24.
+            };
+            [middle, h - foot - 10., room]
+        };
         Self {
             cover: [x, y, cover],
             title,
@@ -263,7 +286,8 @@ impl Measures {
                 },
                 middle: look == Look::Alone,
             },
-            hidden: look == Look::Cover || card && !beside && look != Look::Alone,
+            strip,
+            hidden,
             small: small && look != Look::Cover,
             low,
             large,

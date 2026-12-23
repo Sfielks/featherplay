@@ -1,6 +1,6 @@
 //! The words by themselves, for pictures and for the tests:
 //! `--page words-SONG-LOOK-MS`, where the look is `both` or `alone`, then any of
-//! `-paused`, `-reduced`, `-plain`, `-ro`, `-tr` and `-turn` (to the other look
+//! `-paused`, `-reduced`, `-plain`, `-full`, `-ro`, `-tr` and `-turn` (to the other look
 //! after a second).
 use std::rc::Rc;
 use std::time::Duration;
@@ -19,6 +19,8 @@ pub(crate) struct Preview {
     pub theme: Theme,
     pub size: [f32; 2],
     pub alone: bool,
+    /// In full screen.
+    pub full: bool,
     pub drive: Motion,
     pub reduced: bool,
     pub extras: [bool; 2],
@@ -58,7 +60,7 @@ impl Preview {
             window: self.size,
             look,
             letters: self.letters,
-            full: false,
+            full: self.full,
             card: false,
         };
         Measures::new(room)
@@ -96,7 +98,8 @@ fn poll(s: &mut Preview, _: f64, tx: &mut Tx) -> bool {
         due: 0.,
         side: 1.,
         reduced: s.reduced,
-        raised: false,
+        raised: 0.,
+        pair: s.alone && s.full,
         effects: true,
         romanized: s.extras[0],
         translated: s.extras[1],
@@ -144,6 +147,7 @@ pub(crate) fn state(name: &str, dark: bool, size: [f32; 2]) -> Result<Preview, S
         theme: Theme::new(&settings, dark),
         size,
         alone,
+        full: on("full"),
         drive,
         reduced: on("reduced"),
         extras: [on("ro"), on("tr")],

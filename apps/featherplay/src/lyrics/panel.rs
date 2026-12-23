@@ -71,6 +71,11 @@ pub(crate) fn covered(s: &State) -> bool {
         && crate::song::gives_way(s)
 }
 
+/// Whether the page is open and there are no words to show on it.
+pub(crate) fn none(s: &State) -> bool {
+    s.page.is_stage() && s.settings.lyrics && !covered(s) && status(s) == Match::Missing
+}
+
 /// Show the words, and put Up next away where it has their place, or hide them.
 pub(crate) fn toggle(s: &mut State) {
     if !s.settings.lyrics || s.current().is_none() {
@@ -143,7 +148,11 @@ pub(crate) fn poll_panel(s: &mut State) {
     s.lyrics.panel.hold = showing(s);
 }
 
+/// Why there are no lyrics.
 pub(crate) fn searched(s: &State) -> &'static str {
+    if s.lyrics.sheet.as_ref().is_some_and(|sheet| sheet.picked) {
+        return "You chose no lyrics for this song.";
+    }
     match (s.settings.lyrics_word_timed, s.settings.lyrics_lrclib) {
         (true, true) => "Searched Lyrictified, Unison, LRCLIB and YouTube Music.",
         (true, false) => {

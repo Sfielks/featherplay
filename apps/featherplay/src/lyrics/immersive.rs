@@ -10,6 +10,7 @@ const DELAY: f64 = 3.;
 
 pub(super) fn toggle(s: &mut State) {
     if !exit_immersive(s) && s.page.is_stage() && s.settings.lyrics {
+        s.lyrics.small = s.song.width() < 800.;
         s.lyrics.immersive = true;
         s.lyrics.menu = false;
     }
@@ -198,7 +199,9 @@ pub(crate) fn immersive_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> boo
             super::finish_taps(s);
             tx.focus(TRIGGER, true);
         } else if exit_immersive(s) {
-            tx.focus(FULL, tx.focus_visible());
+            // A narrow window has no button for full screen.
+            let button = if s.lyrics.small { TRIGGER } else { FULL };
+            tx.focus(button, tx.focus_visible());
         } else if !super::leave_alone(s) {
             return false;
         }
@@ -294,12 +297,28 @@ mod tests {
     fn idle_hides_controls_and_pointer_or_tab_recovers_them() {
         let _scope = HeadlessScopeGuard::enter();
         let mut rt = stage((1280., 800.));
+        rt.update(|s, _| {
+            s.settings.bar_visualizer = featherplay_store::BarVisualizer::Blocks;
+            s.settings.reduce_motion = featherplay_store::ReduceMotion::Off;
+            let p = s.player.as_mut().unwrap();
+            (p.playing, p.audible, p.loading, p.volume) = (true, true, false, 0.5);
+        });
+        rt.frame(0.01);
         rt.click(FULL);
         rt.take_full_screen_request();
+        rt.frame(0.01);
+        let foot = |rt: &Runtime<State>| rt.presented("bar-visualizer").map(|at| at.0);
+        let place = foot(&rt);
+        assert!(place.is_some());
         rt.frame(2.9);
         assert!(rt.find("player-bar").is_some());
         rt.frame(0.2);
         assert!(rt.find("player-bar").is_none() && rt.find(FULL).is_none());
+        // The visualizer keeps its place, and goes when nothing plays.
+        assert_eq!(foot(&rt), place);
+        rt.update(|s, _| s.player.as_mut().unwrap().playing = false);
+        rt.frame(0.01);
+        assert_eq!(foot(&rt), None);
         rt.pointer_move(643., 400.);
         rt.frame(0.01);
         rt.pointer_move(644., 400.);

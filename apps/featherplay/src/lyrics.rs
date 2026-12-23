@@ -36,8 +36,8 @@ pub(crate) use menu::{Stand, chooser, line_menu, timing, tools};
 pub(crate) use mount::{page_place, page_view, poll_page};
 pub(crate) use options::open as choose;
 pub(crate) use panel::{
-    Match, covered, destination, entering, microphone, peek, poll_panel, searched, showing, status,
-    sung, toggle,
+    Match, covered, destination, entering, microphone, none, peek, poll_panel, searched, showing,
+    status, sung, toggle,
 };
 #[cfg(all(test, feature = "probe"))]
 pub(crate) mod regressions;
@@ -154,13 +154,16 @@ pub(crate) struct Lyrics {
     mini_sweep: Arc<sweep::Sweep>,
     sweeping: bool,
     immersive: bool,
+    /// The window was narrow before it filled the screen.
+    small: bool,
     controls: immersive::Controls,
     karaoke: bool,
     menu: bool,
     /// The line whose own menu it is.
     asked: Option<(Of, page::Asked)>,
-    /// The strip that times the words is open.
+    /// The strip that times the words is open, and where it was drawn.
     fit: bool,
+    strip_size: menu::Drawn,
     mount: mount::Mount,
     picker: options::Picker,
     extra: lookup::Decorations,

@@ -329,6 +329,7 @@ fn size_shortcuts_step_only_visible_lyrics_and_leave_window_zoom_alone() {
         ('=', Medium),
         ('+', Large),
         ('=', Large),
+        ('0', Medium),
     ] {
         press(&mut rt, command(key));
         assert_eq!(rt.state.settings.lyrics_size, size);
@@ -602,6 +603,10 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
         "{small:?} {half:?} {large:?}"
     );
     assert!(rt.find("now-none").is_some() && rt.find("now-line").is_none());
+    // There is nothing to show, and the microphone says so.
+    rt.click("bar-lyrics");
+    arrive(&mut rt);
+    assert_eq!((rt.state.page, cover(&rt)), (Page::Lyrics, large));
 
     rt.update(|s, _| install(s, Arc::new(Sheet::failed()), true));
     rt.frame(0.);
@@ -610,7 +615,8 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     arrive(&mut rt);
     assert_eq!(cover(&rt), small);
 
-    rt.click("bar-cover");
+    // A press on the cover goes back.
+    rt.click("now-cover");
     arrive(&mut rt);
     assert_eq!(rt.state.page, Page::Home);
     // The microphone opens the lines, and leaves you where you were.
@@ -672,6 +678,62 @@ fn a_miss_gives_the_page_to_the_cover_and_a_press_looks_again() {
     );
     arrive(&mut rt);
     assert!(words(&rt) && rt.state.page == Page::Lyrics);
+}
+
+#[test]
+fn the_title_and_the_timing_strip_stay_in_the_window() {
+    let _scope = HeadlessScopeGuard::enter();
+    let mut s = crate::probe::start("still-lyrics", true).unwrap();
+    s.settings.nowplaying_side_open = false;
+    s.player.as_mut().unwrap().current.as_mut().unwrap().title = "A long name of a song ".repeat(6);
+    s.settings.lyrics_lrclib = true;
+    sync(&mut s);
+    let mut rt = crate::shell::app(s).headless_runtime((1280., 800.), Env::new(true, 1.));
+    rt.frame(0.);
+    wait_lines(&mut rt);
+    rt.click("lyrics-menu");
+    rt.click("lyrics-timing-open");
+    // With the words, with the cover alone, and where there are no words.
+    for look in 0..3 {
+        if look == 1 {
+            rt.click("bar-lyrics");
+        }
+        for (w, h) in [(480., 600.), (799., 600.), (1100., 760.), (1568., 480.)] {
+            rt.set_viewport((w, h), 1.);
+            arrive(&mut rt);
+            if look == 2 {
+                rt.update(|s, _| install(s, Arc::new(Sheet::default()), true));
+                arrive(&mut rt);
+            }
+            let foot = rt.presented("player-bar").unwrap().0[1];
+            let at = |key: &str| rt.presented(key).map(|at| at.0);
+            let name = format!("look {look} at {w} by {h}");
+            for key in [
+                "now-title",
+                "now-none",
+                "now-choose",
+                "now-tools",
+                "lyrics-timing",
+            ] {
+                let Some([x, y, wide, tall]) = at(key) else {
+                    continue;
+                };
+                let inside = x >= 0. && y >= 0. && x + wide <= w && y + tall <= foot;
+                assert!(inside, "{key}, {name}: {:?}, the bar at {foot}", at(key));
+            }
+            assert!(at("now-title").is_some(), "{name}");
+            assert_eq!(at("now-choose").is_some(), look == 2, "{name}");
+            let Some([x, y, wide, tall]) = at("lyrics-timing") else {
+                assert!(look == 2, "no strip, {name}");
+                continue;
+            };
+            for key in ["now-title", "now-tools"] {
+                let [a, b, c, d] = at(key).unwrap();
+                let apart = x + wide <= a || a + c <= x || y + tall <= b || b + d <= y;
+                assert!(apart, "the strip lies on {key}, {name}");
+            }
+        }
+    }
 }
 
 #[test]

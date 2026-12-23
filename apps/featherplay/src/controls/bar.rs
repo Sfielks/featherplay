@@ -471,10 +471,13 @@ fn microphone(b: &Tools<'_>, at: (f32, f32), whys: &Whys) -> El {
     let on = lyrics::showing(s) && !lyrics::covered(s);
     let name = s.tr(if on { "Hide lyrics" } else { "Show lyrics" });
     let off = s.tr("Lyrics are off in Settings");
-    let can = if s.settings.lyrics {
-        whys.song()
-    } else {
+    let none = s.tr("No lyrics for this song");
+    let can = if !s.settings.lyrics {
         Can::No(&off)
+    } else if lyrics::none(s) {
+        Can::No(&none)
+    } else {
+        whys.song()
     };
     let say = Say::new("bar-lyrics", &name).hint("Ctrl L").can(can);
     let on = if on { On::Tone } else { On::Off };
@@ -778,6 +781,16 @@ fn ground(s: &State, p: &Places, lit: Option<&Lit>) -> El {
     ))
 }
 
+/// What stays of the bar in full screen while the controls are away: its
+/// visualizer, in its place.
+pub(crate) fn foot(s: &State, cx: &Cx<State>) -> Option<El> {
+    let window = cx.window_size();
+    let [x, y, ..] = outer(window);
+    let p = Places::new(window.0);
+    let place = el().absolute(x, y).size(p.width, p.class.bar()).inert();
+    Some(place.child(visualizer::view(s, cx, &p, true)?))
+}
+
 pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let look = &s.look;
     let window = cx.window_size();
@@ -794,7 +807,7 @@ pub(crate) fn bar(s: &State, cx: &mut Cx<State>, lit: Option<Lit>) -> El {
     let seek_y = if p.narrow() { 57. } else { 48. };
     // In the order the eye reads, which is the one the keyboard goes in.
     let mut bar = crate::wheel::bounded(ground(s, &p, lit.as_ref()), sliders::wheel)
-        .children(visualizer::view(s, cx, &p))
+        .children(visualizer::view(s, cx, &p, false))
         .child(song(&b, &p, told.song, lit.as_ref()))
         .children(heart(&b, &p, &whys).map(|heart| closer(lit.as_ref(), heart)))
         .children(transport(&b, &p, &whys))

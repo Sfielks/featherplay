@@ -293,6 +293,78 @@ fn nothing_wakes_at_rest_and_a_sung_word_builds_no_view() {
 }
 
 #[test]
+fn full_screen_with_the_words_alone_shows_the_line_and_the_next() {
+    let _scope = HeadlessScopeGuard::enter();
+    let shown = |rt: &Runtime<Preview>| {
+        let all = rt.elements().into_iter();
+        let mut lines: Vec<_> = all
+            .filter(|e| e.opacity > 0.01)
+            .filter_map(|e| Some((e.key?, e.opacity)))
+            .filter(|(key, _)| key.contains("-line-") || key.contains("-gap-"))
+            .map(|(key, seen)| (key.splitn(4, '-').last().unwrap().to_owned(), seen))
+            .collect();
+        lines.sort_by(|a, b| b.1.total_cmp(&a.1));
+        lines
+    };
+    let said = |rt: &Runtime<Preview>, text: &str| {
+        let mut all = rt.elements().into_iter();
+        all.any(|e| e.text.as_deref() == Some(text))
+    };
+    let mut rt = runtime(state("blue-alone-36000-full", true, [1568., 882.]).unwrap());
+    run(&mut rt, 0.5);
+    let two = |a: &str, b: &str| vec![(a.to_owned(), 1.), (b.to_owned(), 0.45)];
+    assert_eq!(shown(&rt), two("line-3", "line-4"));
+    assert!(held(&rt, 3));
+    // It always goes with the song.
+    let (x, y) = (784., 370.);
+    rt.pointer_move(x, y);
+    rt.wheel(x, y, -240.);
+    rt.key(KeyEvent::from(Key::Down));
+    run(&mut rt, 0.3);
+    assert!(rt.state.page.follows() && held(&rt, 3));
+    // The next one takes over by fades, and none jumps.
+    run(&mut rt, 5.);
+    let mut was = shown(&rt);
+    for _ in 0..120 {
+        rt.frame(1. / 60.);
+        let now = shown(&rt);
+        for (key, seen) in &now {
+            let last = was.iter().find(|l| l.0 == *key).map_or(0., |l| l.1);
+            assert!((seen - last).abs() < 0.2, "{key}: {last} to {seen}");
+        }
+        was = now;
+    }
+    assert_eq!(was, two("line-4", "line-5"));
+    // A break has its dots and its name in the place of a line.
+    rt.state.position += 51_000.;
+    rt.update(|_, _| {});
+    run(&mut rt, 1.);
+    let gap = shown(&rt)[0].0.clone();
+    assert!(gap.starts_with("gap-"), "{gap}");
+    assert_eq!(shown(&rt), two(&gap, "line-9"));
+    assert!(said(&rt, "Instrumental"));
+
+    // With reduced motion the row that is sung keeps its size.
+    let still = |rt: &Runtime<Preview>| {
+        let set = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+        set.lives.iter().all(|l| l.scale.get() == 1.)
+    };
+    assert!(!still(&rt));
+    let mut rt = open("harbour-both-10000-ro-tr-reduced");
+    run(&mut rt, 0.5);
+    assert!(still(&rt));
+    let set = rt.state.page.layer.as_ref().unwrap().sets.last().unwrap();
+    // A line says all that stands in it.
+    let all = rt.elements();
+    let line = key(set.id, Kind::Line(0));
+    let line = all.iter().find(|e| e.key.as_ref() == Some(&line)).unwrap();
+    let name = line.accessible_name.as_deref().unwrap_or_default();
+    for part in ["Minato no akari", "The harbour lights"] {
+        assert!(name.contains(part), "{name}");
+    }
+}
+
+#[test]
 fn a_reader_goes_ahead_and_comes_back_with_a_line() {
     let _scope = HeadlessScopeGuard::enter();
     let mut rt = open("blue-both-36000");

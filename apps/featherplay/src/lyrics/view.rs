@@ -61,6 +61,18 @@ fn lyric_font(size: f32, weight: f32) -> TextStyle {
         .tracking(-0.02 * size)
 }
 
+const BY_LINE: &str =
+    /* tr */
+    "Word timing is unavailable for these lyrics, so each line lights up as a whole.";
+
+/// Why the lines of this song light up as a whole, when words were asked for.
+pub(super) fn by_line(s: &State) -> Option<&'static str> {
+    let l = &s.lyrics;
+    let whole = l.sheet.as_ref().is_some_and(|sheet| sheet.words.is_empty());
+    let found = l.loading.is_none() && !l.lines().is_empty();
+    (s.settings.lyrics_word_timed && whole && found).then_some(BY_LINE)
+}
+
 // Keep the side card's top row while word providers are pending. A final
 // line-only answer should reveal the label without moving the lyrics.
 fn with_indicator(s: &State, parent: El) -> El {
@@ -72,10 +84,7 @@ fn with_indicator(s: &State, parent: El) -> El {
         }
         ("Not synced", "These lyrics aren't synced to the song.")
     } else if s.settings.lyrics_word_timed && sheet.words.is_empty() {
-        (
-            "Timed by line",
-            "Word timing is unavailable for these lyrics, so each line lights up as a whole.",
-        )
+        ("Timed by line", BY_LINE)
     } else {
         return parent;
     };
@@ -247,11 +256,7 @@ fn status(s: &State) -> El {
             .child(muted(t, &message).wrap());
     };
     let library = s.settings.lyrics_lrclib;
-    let why = if sheet.picked {
-        "You chose no lyrics for this song."
-    } else {
-        super::searched(s)
-    };
+    let why = super::searched(s);
     let mut empty = scroll("lyrics-empty")
         .padding(14.)
         .gap(10.)

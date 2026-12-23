@@ -17,11 +17,16 @@ pub(super) fn size_key(s: &mut State, event: &KeyEvent, tx: &Tx) -> bool {
     if m.shift || m.alt || !(m.cmd || m.ctrl) || (m.logo && !cfg!(target_os = "macos")) {
         return false;
     }
-    let larger = match &event.key {
-        Key::Command('=' | '+') => true,
-        Key::Command('-') => false,
-        Key::Text(k) if k == "=" || k == "+" => true,
-        Key::Text(k) if k == "-" => false,
+    let sign = match &event.key {
+        Key::Command(sign) => Some(*sign),
+        Key::Text(k) => k.chars().next().filter(|_| k.len() == 1),
+        _ => None,
+    };
+    let by = match sign {
+        Some('=' | '+') => 1,
+        Some('-') => -1,
+        // Back to the size it comes with.
+        Some('0') => 0,
         _ => return false,
     };
     if tx.key_repeat()
@@ -32,13 +37,15 @@ pub(super) fn size_key(s: &mut State, event: &KeyEvent, tx: &Tx) -> bool {
     {
         return true;
     }
-    let size = match (s.settings.lyrics_size, larger) {
-        (LyricsSize::Medium, true) => LyricsSize::Large,
-        (LyricsSize::Medium, false) => LyricsSize::Small,
-        (LyricsSize::Small, true) | (LyricsSize::Large, false) => LyricsSize::Medium,
+    let size = match (s.settings.lyrics_size, by) {
+        (LyricsSize::Medium, 1) => LyricsSize::Large,
+        (LyricsSize::Medium, -1) => LyricsSize::Small,
+        (LyricsSize::Small, 1) | (LyricsSize::Large, -1) | (_, 0) => LyricsSize::Medium,
         _ => return true,
     };
-    change(s, Change::LyricsSize(size));
+    if size != s.settings.lyrics_size {
+        change(s, Change::LyricsSize(size));
+    }
     true
 }
 

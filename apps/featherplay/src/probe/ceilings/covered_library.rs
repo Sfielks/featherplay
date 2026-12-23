@@ -168,6 +168,20 @@ fn prove_covered_library_unreachable() {
     let sidebar_pt = rt.find("sidebar").expect("sidebar button");
     let home_pt = rt.find("home").expect("home button");
     let row_pt = rt.find(&focus_key).expect("focused row");
+    // The same row where the song's own cover, which goes back, won't lie over it.
+    let index = focus_key.rsplit('-').next().unwrap();
+    let pick = format!("playlist-pick-{index}");
+    let rows = rt.elements();
+    let row = rows.iter().find(|e| e.key.as_deref() == Some(&pick));
+    let [x, y, w, h] = row.expect("the row itself").rect;
+    let beside_pt = (x + w * 0.6, y + h * 0.5);
+    rt.pointer_move(beside_pt.0, beside_pt.1);
+    rt.frame(STEP);
+    let hovered = rt.core().pointer.hovered.as_ref();
+    assert!(
+        hovered.is_some_and(|p| p.as_str().contains(&pick)),
+        "nothing to press there while uncovered: {hovered:?}"
+    );
 
     // Uncovered baseline: tooltip, a11y nodes, and playing row's 30 Hz mark.
     rt.pointer_move(sidebar_pt.0, sidebar_pt.1);
@@ -269,7 +283,7 @@ fn prove_covered_library_unreachable() {
     };
     for (label, (x, y)) in [
         ("home", home_pt),
-        ("row", row_pt),
+        ("row", beside_pt),
         ("list", list_pt),
         ("origin", (0., 0.)),
         ("corner", (1., 1.)),

@@ -639,6 +639,9 @@ fn window(s: &State, cx: &mut Cx<State>) -> El {
     };
     let mut root = scene.draw(root, layers);
     if lyrics::immersive(s) {
+        if !lyrics::controls_visible(s) {
+            root = root.children(controls::foot(s, cx));
+        }
         root = lyrics::immersive_surface(s, root, width, height);
     }
     if let Some(selection) = crate::playlists::selection_bar(s, width, bar_top) {

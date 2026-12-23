@@ -24,8 +24,6 @@ const FAR: f64 = 48.;
 const WAY: f32 = 12.;
 /// Between it and the words, whose fade ends there.
 const GAP: f32 = 6.;
-/// The timing strip takes this much under it.
-pub(crate) const STRIP: f32 = 60.;
 
 /// Where the page is, for one poll.
 pub(super) struct Reader<'a> {
@@ -33,7 +31,8 @@ pub(super) struct Reader<'a> {
     pub set: &'a Set,
     /// How far below the page's place the line is.
     pub off: f64,
-    pub raised: bool,
+    /// This much of the foot is taken.
+    pub raised: f32,
 }
 
 pub(super) struct Back {
@@ -190,7 +189,7 @@ impl Back {
                 self.seen.go(1., speed::REVEAL, now);
                 self.off.go(0., speed::REVEAL, now);
             }
-            let raised = if r.raised { -STRIP } else { 0. };
+            let raised = -r.raised;
             if fresh || !travel {
                 self.lift.jump(raised);
             } else {

@@ -89,8 +89,20 @@ impl Change {
     /// Between two colours in OKLab.
     pub(crate) fn between(&self, from: [f32; 3], to: [f32; 3], at: f32) -> [f32; 3] {
         let mix = |a: f32, b: f32| a + (b - a) * at;
-        let [l, a, b] = std::array::from_fn(|k| mix(from[k], to[k]));
+        let [l, mut a, mut b] = std::array::from_fn(|k| mix(from[k], to[k]));
         let least = self.keep * mix(from[1].hypot(from[2]), to[1].hypot(to[2]));
+        // The straight way between two opposite hues runs through grey, where a
+        // colour has no direction to be kept strong in. It takes a small bow.
+        let (da, db) = (to[1] - from[1], to[2] - from[2]);
+        let long = da.hypot(db);
+        let strengths = from[1].hypot(from[2]) * to[1].hypot(to[2]);
+        let against = -(from[1] * to[1] + from[2] * to[2]) / strengths;
+        if against > 0. {
+            let clear = (from[2] * da - from[1] * db) / long;
+            let bow = (0.3 * least * against - clear.abs()).max(0.) * 4. * at * (1. - at);
+            let side = bow.copysign(clear) / long;
+            (a, b) = (a - db * side, b + da * side);
+        }
         let strong = a.hypot(b);
         let k = if 1e-5 < strong && strong < least {
             least / strong
@@ -228,12 +240,17 @@ pub(crate) fn cast(cover: Option<&Cells>, band: Band) -> Cells {
 
 #[cfg(test)]
 mod tests {
-    /// Blue to orange, the pair that goes through grey when it is mixed evenly.
+    /// Blue to orange, the pair that goes through grey when it is mixed evenly,
+    /// and two that are exactly opposite.
     #[test]
     fn a_new_songs_colour_leaves_the_cover_and_never_turns_grey() {
-        let (blue, orange) = ([0.25, -0.02, -0.09], [0.3, 0.06, 0.07]);
         let strong = |c: [f32; 3]| c[1].hypot(c[2]);
-        for law in [Change::BAR, Change::PAGE] {
+        let laws = [Change::BAR, Change::PAGE];
+        let pairs = [
+            ([0.25, -0.02, -0.09], [0.3, 0.06, 0.07]),
+            ([0.3, 0.06, 0.], [0.3, -0.06, 0.]),
+        ];
+        for (law, (blue, orange)) in laws.into_iter().flat_map(|law| pairs.map(|p| (law, p))) {
             for away in [0., 1.] {
                 for (way, end) in [(0., blue), (1., orange)] {
                     let shown = law.between(blue, orange, law.at(way, away));
