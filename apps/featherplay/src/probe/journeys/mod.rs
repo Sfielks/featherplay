@@ -220,6 +220,12 @@ fn the_drawer_lets_go_as_it_leaves() {
 }
 
 #[test]
+fn settings_and_the_music_each_stand_beside_their_own_side() {
+    play("still-home", &[(Click("settings"), 1)]).unwrap();
+    play("still-settings", &[(Click("bar-current"), 2)]).unwrap();
+}
+
+#[test]
 fn a_new_song_leaves_nothing_behind_at_rest() {
     play("still-home", &[(Next, 8), (Skip, 3)]).unwrap();
     let steps = [(Wheel(108), 3), (Skip, 13), (Click("dismiss-notice"), 4)];

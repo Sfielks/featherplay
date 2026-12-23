@@ -21,6 +21,8 @@ pub(super) fn broken(rule: &'static str, what: String) -> Verdict {
 
 /// The most a spring of the app covers in one frame, with some room.
 const STEP: f32 = 0.13;
+/// The most the sidebar's edge goes in one: its spring covers 0.217 of 160 points.
+const FOLD: f32 = 0.23 * 160.;
 /// The song's own spring, which sets off with more of a push.
 const RISE: f32 = 0.2;
 /// Moved by `scene` and by the sidebar on their own clocks.
@@ -187,6 +189,7 @@ pub(super) fn frame(rt: &Runtime<State>, now: &Look, was: &Look) -> Verdict {
     one_scene(rt, now)?;
     focus(rt, now)?;
     reach(rt, now)?;
+    beside(now)?;
     if now.size == was.size {
         jumps(now, was)?;
     }
@@ -309,6 +312,61 @@ fn reach(rt: &Runtime<State>, now: &Look) -> Verdict {
     Ok(())
 }
 
+/// The page starts where its side ends, also while that folds.
+fn beside(now: &Look) -> Verdict {
+    let (Some(page), Some(body)) = (now.find("page-content"), now.find("page-body")) else {
+        return Ok(());
+    };
+    // The room for the sidebar, for its rail under a drawer or for the list of
+    // Settings. A narrow window has none.
+    let side = now.items.iter().find(|e| {
+        let parent = e.path.rsplit_once('/').map(|(parent, _)| parent);
+        !e.exiting && !e.is("page-slot") && parent == Some(body.path.as_str())
+    });
+    // The sidebar goes over its room as it folds, and the page with it.
+    let panel = |room: &Item| {
+        let mut within = now.items.iter().filter(|e| inside(&e.path, &room.path));
+        within.find(|e| e.is("sidebar-panel")).map(|e| e.rect)
+    };
+    let edge = side.map_or(0., |room| {
+        let [x, _, w, _] = panel(room).unwrap_or(room.rect);
+        x + w
+    });
+    if page.rect[2] > 0. && (page.rect[0] - edge).abs() > 1. {
+        let what = format!(
+            "the page starts at {}, its side ends at {edge}",
+            page.rect[0]
+        );
+        return broken("beside", what);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_page_away_from_its_side_is_found() {
+    let _scope = rune::tooling::HeadlessScopeGuard::enter();
+    // The sidebar, its rail, none, and the list of Settings.
+    for (start, width, edge) in [
+        ("still-home", 1280., 232.),
+        ("still-home", 1000., 72.),
+        ("still-home", 480., 0.),
+        ("still-settings", 1280., 292.),
+    ] {
+        let s = crate::probe::start(start, true).unwrap();
+        let size = (width, 800.);
+        let mut rt = crate::shell::app(s).headless_runtime(size, rune::Env::new(true, 1.));
+        crate::probe::switches::rest(&mut rt);
+        let mut look = Look::new(&rt, size);
+        assert_eq!(look.find("page-content").unwrap().rect[0], edge, "{start}");
+        beside(&look).unwrap();
+        for off in [-100., 100.] {
+            let page = look.items.iter_mut().find(|e| e.is("page-content"));
+            page.unwrap().e.rect[0] = edge + off;
+            assert_eq!(beside(&look).unwrap_err().rule, "beside", "{start} {width}");
+        }
+    }
+}
+
 fn jumps(now: &Look, was: &Look) -> Verdict {
     let both = |key: &str| Some((was.find(key)?.rect, now.find(key)?.rect));
     let shown = |key: &str| both(key).filter(|(a, b)| a[2] > 0. && b[2] > 0.);
@@ -324,13 +382,16 @@ fn jumps(now: &Look, was: &Look) -> Verdict {
         let head = l.find("preferences-head");
         head.map_or(crate::chrome::HEIGHT, |e| e.rect[3])
     });
+    // Settings has a list of its own in the sidebar's place, and is there at once,
+    // also as that comes, goes or gets another width. `beside` looks at where it is.
+    let settings = [was, now].iter().any(|l| l.find("settings-rail").is_some());
     let far = |key: &str| match (key, shown(key)) {
         // The next page may start on the other side of one still on its way.
         // Within a page only the way to its place is left, frame by frame.
-        // Sideways it goes with the sidebar, 232 wide, as that folds.
+        // Sideways it goes with the sidebar as that folds.
         ("page-content", Some((a, b))) => {
             let most = if turned { 24.5 } else { 4. };
-            (a[0] - b[0]).abs() > STEP * 232. || (a[1] - before - b[1] + after).abs() > most
+            !settings && (a[0] - b[0]).abs() > FOLD || (a[1] - before - b[1] + after).abs() > most
         }
         (_, at) => at.is_some_and(|(a, b)| a != b),
     };
